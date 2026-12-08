@@ -81,8 +81,8 @@ Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever 
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
 `conform` runs the cases of the specification in a conformance directory (default: ./conformance) on a machine.
 `device check` runs the device conformance tests on one device.
-`bench` measures inference rates (LIPS): the pure engine top-down, one `all` searched by all workers, and ext(p) bottom-up
-on each device; and batches of bulk requests, several at a time, on each device.";
+`bench` measures inference rates (LIPS): the pure engine top-down, one `all` and one `once` searched by all workers, and
+ext(p) bottom-up on each device; and batches of bulk requests, several at a time, on each device.";
 
 const EX_USAGE: u8 = 64;
 const EX_REJECTED: u8 = 65;

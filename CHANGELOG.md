@@ -53,6 +53,43 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   not caught: it makes the owner wait only until the other worker takes the part again,
   and becomes a real wait without end only if a task that never ends occupies that worker,
   which no test sets up. The order is fixed in the code with a comment that says why.
+- Or-parallel `once` and `if` on the parallel runtime (`orpar`), Stage 4. A search for
+  the first answer hands its oldest untried alternatives to idle workers as `all` does,
+  and the parts are kept in depth-first order: a part split off a search comes right after
+  what that search keeps and before the parts it handed over earlier, so the task's own
+  part is always first (each part has a key: the key of the search it came from and a
+  count, compared lexicographically). A part that finds an answer stops there with its
+  bindings, and every part after it is cancelled and ends at its next turn. The first part
+  that is not exhausted decides: an answer of the task's own search is taken as before;
+  an answer a part holds counts once every part to its left is exhausted, and then the
+  task takes the bindings of its variables from that part's store; when every part is
+  exhausted, `once` fails and `if` takes `else`. While the first part neither ends nor
+  answers, the query stays undecided, whatever the parts to its right have found, so a
+  query whose depth-first search diverges before an answer still diverges. The
+  specification allows this (§4.3, the per-query obligation after Theorem 4). A worker
+  takes a part only when no task waits for it, so the work done right of the answer costs
+  no task a turn. Tested: six queries (the answer at the first leaf, at the last leaf,
+  after a left branch that fails after the whole tree, in many parts but not the task's
+  own, at the last leaf of the left branch while the right branch answers at its first,
+  and an `if` without an answer) give the answer of one worker with 2 to 16 workers
+  and turns of 1 to 4096 steps; a query whose first branch is infinite and whose second
+  answers at once stays open on sixteen workers, as `once` and as `if`; the generated
+  queries of the differential test are also run as `once` and `if`, against the
+  reference and with four workers and turns of one step (2000 programs: 20,234 runs with
+  `once` or `if`, 212 parts taken over); and a loom model of `once` over three
+  alternatives, the first of which fails, gives the second in every interleaving
+  (44,710 executions, 41,948 of them with parts handed over). Of six faults injected, four
+  were caught: an answer taken while a part to its left is open, the parts to the left
+  cancelled instead of those to the right, a new part put after the parts handed over
+  before it, and the bindings of a part's answer not taken. Not caught: a part split off
+  a part that was cancelled meanwhile is kept (it lies after the answer, so it costs only
+  work), and the owner running the part it holds rather than the first one on the list
+  (it costs time while workers are free, and would keep the query undecided only if tasks
+  occupied every worker while the owner held a part that never ends, which no test sets
+  up). After the clause guards (*Changed*), which change these trees (a leaf no longer
+  leaves a choice point behind), the first and the third fault passed five runs of the
+  five other queries; the query with the late left answer was added for them and catches
+  both in the first run.
 - The device `xpu`, begun (Stage 4): every conforming device of the machine at once.
   It holds an engine on each member, `cores` and the GPUs that open (`metal`, `opencl`;
   `cuda` is left out while it is unverified), and evaluates every batch, whole, on the
@@ -346,6 +383,31 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   query now runs 9.0 times as fast on sixteen workers as on one, and for the first time
   faster on sixteen than on twelve. A profile of sixteen workers has 5 % of its samples
   waiting for locks, against 12 % at 15:56.
+- `streamlog-pim`: the pure engine does not try a clause whose body begins with an
+  equation between a parameter and a term with a constructor when the argument there has
+  another constructor (`ClauseCode::guard`, computed when the program is compiled). That
+  branch would fail at its first step, so only the steps change. A choice point now ends
+  when no clause after the one taken may match, so a predicate that its first equations
+  make deterministic, such as `app` or `nrev` on a given list, leaves no choice point
+  behind. Found with parallel `once` and `if`: the top-down benchmark runs its loop by
+  `if` queries, and their searches, deterministic but full of such choice points, were
+  split whenever a worker was idle, mostly into parts that failed at once or took the
+  whole rest of the search with them (23,000 to 41,000 parts per run on sixteen workers,
+  and about half the inferences per second, informally, on a busy machine). **Timed** on
+  a silent machine (18:08, *Measured*), against the build before parallel `once` and
+  `if`, in alternating runs: no part at any number of workers; sixteen workers 37.38 M LIPS
+  against 37.31 M and 35.90 M; one worker 4 % less time, as fewer clauses are tried.
+  Or-parallel parts of `all` are larger for the same reason: an alternative that can only
+  fail at its first equation is no longer handed over (the "perhaps" of the ROADMAP's
+  hand-over item). One `all` over 256 leaves on sixteen workers took 0.103 s with 91
+  parts, against 0.182 s and 0.184 s with 5,695 and 5,389 parts; over 1,024 leaves it now
+  runs 11.2 times as fast on sixteen workers as on one (9.0 times at 16:28). Two faults
+  were injected, an unbound argument taken as a mismatch and the comparison of
+  constructors inverted: the or-parallel tests catch each in their first run.
+- `streamlog bench`: the or-parallel part measures `once` too, over the same tree with
+  its answer at the last leaf, so that the whole tree is searched before the first answer
+  is known (the calls are known in advance as for `all`), and the top-down table counts
+  the parts of its `if` searches that idle workers took.
 - `streamlog-pim`: loading a program (`streamlog run` without `--device`) computes `ext(p)`
   with that evaluation on the device `cores`, on every core, where it was computed by the
   evaluation over terms on one core. If the program is refused there (a relation too large
@@ -631,6 +693,35 @@ the median of five runs.
   `sample`, 2 s, informal): 5.3 % of the samples wait for a lock (11.6 % at 15:56): 3.2 %
   for the run queue's in `requeue_job`, 1.6 % for a record's, when a part left on the
   list is counted as a change. The occurs check of unification has 40.6 %.
+
+**On a silent machine a fourth time**, 2026-12-08 from 18:08:03 to 18:11:19, granted by
+the ManyTalk sessions (total CPU 5.8 % before the start, none of it this project's):
+parallel `once` and `if` with the clause guards (the working tree on commit b20ab83),
+first alone, then against the build of that commit, alternating: before, new, before. Each
+time the median of five runs.
+
+- The new build: top-down 1 worker 3.43 M LIPS (1.303 s); 4 workers 13.10 M (1.366 s);
+  8 workers 25.07 M (1.428 s); 12 workers 35.92 M (1.494 s); 16 workers 38.52 M
+  (1.858 s); no part handed over at any number of workers. Or-parallel `all` (1,024
+  leaves, 15,271,934 calls, counted in every run): 1 worker 4.541 s (3.36 M LIPS);
+  4 workers 1.158 s (3.9 times), 23 parts; 8 workers 0.599 s (7.6 times), 50 parts;
+  12 workers 0.444 s (10.2 times), 93 parts; 16 workers 0.404 s (11.2 times), 126 parts.
+  Or-parallel `once`, its answer at the last leaf (15,273,982 calls): 1 worker 4.541 s;
+  4 workers 1.159 s (3.9 times), 21 parts; 8 workers 0.617 s (7.4 times), 54 parts;
+  12 workers 0.436 s (10.4 times), 98 parts; 16 workers 0.415 s (10.9 times), 120 parts.
+- Alternating, 1 and 16 workers, a tree of 256 leaves (3,817,982 calls): top-down, before
+  1.388 s and 1.919 s, new 1.332 s and 1.915 s, before 1.388 s and 1.994 s; or-parallel
+  `all`, before 1.194 s and 0.182 s (5,695 parts), new 1.134 s and 0.103 s (91 parts),
+  before 1.192 s and 0.184 s (5,389 parts); `once` (new only) 1.141 s and 0.104 s
+  (82 parts).
+- So the engine is 4 to 5 % faster on one worker (fewer clauses tried), the top-down part
+  on sixteen workers is as fast as before (its `if` searches leave no choice point, so
+  none is split), and one `all` on sixteen workers takes 44 % less time, with a sixtieth
+  of the parts. `once` costs about what `all` costs.
+- A profile of the new build, top-down on sixteen workers (macOS `sample`, 2 s, informal):
+  no waits for a lock; idle workers waiting for work at the end of the runs, 17 % of the
+  samples; the occurs check of unification (`Store::occurs`) 48 % of all samples, 58 % of
+  those not idle; then reading the store (11 %), the search loop and unification.
 
 ### Results of the proof track (Lean 4)
 

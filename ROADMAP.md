@@ -122,9 +122,9 @@ sixteen independent tasks on sixteen workers ran 9.3 times as many inferences pe
 as one when the stage was planned (11.3 times now, after a change to the run queue). Three kinds of work still run on one core: the search of a single query (`all`,
 `once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
 oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
-to work on all three, then lets several devices work at once. The last two are done (the
-device `cores`, and `ext(p)` at load by components, on `cores`), and so is the search of a
-single `all` (`once` and `if` are not: their first answer must be the depth-first one).
+to work on all three, then lets several devices work at once. All three are done: the
+device `cores`, `ext(p)` at load by components, on `cores`, and the search of a single
+query, `all` and then `once` and `if`, whose first answer must be the depth-first one.
 Several devices at once, `xpu`, is built, conforming and timed: batches and the components
 of `ext(p)` are spread over the devices by their measured speed, and on the development
 machine, whose GPU is many times slower than its cores, that makes it exactly `cores`.
@@ -200,17 +200,23 @@ item is tested against PSI and against `cpu`, as everything before it was.
         (or itself, if it has no choice point left) directly; the owner keeps that part
         across its turns. *Timed* on a silent machine (16:28): sixteen workers 13 % less
         time than the build before, in alternating runs; on eight and twelve workers
-        within the drift of the slot. One query runs 9.0 times as fast on sixteen workers
-        as on one. Lock waits are down to 5 % of a profile's samples; the occurs check
+        within the drift of the slot. One query then ran 9.0 times as fast on sixteen
+        workers as on one. Lock waits are down to 5 % of a profile's samples; the occurs check
         has 40 %.
-      - Perhaps: hand over a choice point only if its alternatives do more than fail at
-        their first equation, which makes parts larger.
+      - [x] **No parts that only fail**, done on 2026-12-08 with `once` and `if` (below):
+        the engine does not try a clause whose first equation the argument contradicts,
+        so a choice point whose alternatives can only fail that way no longer exists, and
+        is never handed over. *Timed* on a silent machine (18:08): one query over 256
+        leaves on sixteen workers 0.103 s with 91 parts, against 0.182 s and 0.184 s with
+        5,695 and 5,389 parts for the build before, in alternating runs; over 1,024 leaves
+        11.2 times as fast on sixteen workers as on one, as much as independent tasks gain.
       The model check, the suites and the differential runs as for the hand-over itself;
       then timed against these numbers.
-- [ ] **`once` and `if` in parallel**, speculatively. The obligation demands the
-      depth-first first answer, and divergence when the depth-first search diverges before
-      reaching any answer, so an answer found in parallel may be taken only once
-      everything to its left in depth-first order is exhausted. The plan:
+- [x] **`once` and `if` in parallel**, speculatively. Done on 2026-12-08, as planned.
+      The obligation demands the depth-first first answer, and divergence when the
+      depth-first search diverges before reaching any answer, so an answer found in
+      parallel is taken only once everything to its left in depth-first order is
+      exhausted.
       - *Hand-over* as for `all`: when workers wait, the search hands its oldest untried
         alternatives to a part with a copy of the bindings.
       - *Order.* The parts of one query are kept in depth-first order. A part split off
@@ -221,20 +227,23 @@ item is tested against PSI and against `cpu`, as everything before it was.
         the depth-first first answer; the parts to its right are cancelled (each dropped
         at its next turn), and the task takes the bindings of the query's variables from
         that part's store. When every part is exhausted without an answer, `once` fails
-        and `if` takes its `else` branch, as now.
+        and `if` takes its `else` branch, as before.
       - *Divergence is kept.* While the leftmost open part neither ends nor answers, the
         query is not decided, whatever the parts to its right have found.
       - *Fairness and cost* as for `all`: only workers that would otherwise wait take
         parts, so the work wasted to the right of the answer costs no task a turn.
-      - *Tests:* generated `once` and `if` queries against PSI with four workers and turns
-        of one step; a query whose leftmost branch is infinite and whose right branch has
-        an answer must stay in the query on sixteen workers; answers on both sides must
-        give the left one; a left branch that fails after many steps must give the right
-        answer; a loom model of the decision. Faults to inject: a right answer taken while
-        a part to its left is open, the left side cancelled, a new part put in the wrong
-        place in the order.
-
-      Not needed for Gate 4.
+      *Tested* as planned (CHANGELOG): generated `once` and `if` queries against PSI with
+      four workers and turns of one step, the infinite left branch on sixteen workers,
+      answers on both sides, a left branch that fails late, and a loom model; three of
+      the planned faults, and the bindings not taken, were caught. It showed a cost the
+      plan did not foresee: the top-down benchmark runs its loop by `if`, and its
+      deterministic searches were split into useless parts whenever a worker was idle,
+      until the engine stopped leaving choice points behind that can only fail (the
+      item above). *Timed* on a silent machine (README "Speed", 2026-12-08 18:08): `once`
+      over 1,024 leaves with its answer at the last leaf ran 3.9, 7.4, 10.4 and 10.9 times
+      as fast as on one worker with 4, 8, 12 and 16 workers, against 3.9, 7.6, 10.2 and
+      11.2 for `all` over the same tree; the top-down part hands over no part and runs
+      as fast as before on sixteen workers, and 4 % faster on one.
 - [ ] **Fair work stealing** for the run queue (moved here from Stage 2), in a form that
       keeps first-in first-out fairness, if the measurements show the shared queue to be
       the bottleneck. A profile on a busy machine suggested it was, and a smaller step came
@@ -266,13 +275,14 @@ item is tested against PSI and against `cpu`, as everything before it was.
       per member fitted at two sizes (a fixed cost per launch and a cost per row), since
       the calibration at one small size understates a GPU on large relations.
 
-**The order from here** (2026-12-08, revised after the silent run of 16:28): placement by
-speed in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not
-the default), a profile of sixteen workers (done, README "Speed"), and cheaper parts for
+**The order from here** (2026-12-08, revised after `once` and `if`): placement by speed
+in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not the
+default), a profile of sixteen workers (done, README "Speed"), cheaper parts for
 or-parallel search with fewer trips through the run queue's list (done, timed: 9.0 times
-one worker on sixteen workers, where it was 7.2). Next, `once` and `if` in parallel, on
-the improved hand-over; then the cost of the occurs check, which the profile puts at a
-quarter of all samples and which shifts every top-down number, so it comes after the
+one worker on sixteen workers, where it was 7.2), and `once` and `if` in parallel (done,
+with the clause guards: 11.2 times one worker for `all` and 10.9 for `once`). Next, the
+cost of the occurs check, which the latest profile of sixteen workers (18:08) puts at
+48 % of all samples, and which shifts every top-down number, so it comes after the
 scaling work.
 
 **Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`

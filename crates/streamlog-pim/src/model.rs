@@ -235,3 +235,24 @@ fn turns_of_one_transition_lose_no_task() {
         "out!1 ✓",
     );
 }
+
+/// Or-parallel `once`: the task's own branch fails after a step, and the parts to its right
+/// answer `b` and `c`. In every interleaving the answer is `b`, taken only once everything
+/// to its left is exhausted, and its binding reaches the task.
+#[test]
+fn a_parallel_once_takes_the_first_answer() {
+    let [with_parts, ..] = explore(
+        "data trit = a | b | c\n\
+         Ext: out : ch(trit)\n\
+         pred digit : −trit\n\
+         digit(x) :- x = a . x = b . 0\n\
+         digit(x) :- x = b . 0\n\
+         digit(x) :- x = c . 0\n\
+         main = (∃x:trit) once digit(x) . out⟨x⟩ . 0\n",
+        1,
+        None,
+        "out!b ✓",
+    );
+    println!("parts were handed over in {with_parts} executions");
+    assert!(with_parts > 0, "no execution handed a part over");
+}

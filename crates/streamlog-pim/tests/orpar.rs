@@ -128,3 +128,105 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : two(x))) . out⟨r⟩ . 0
         );
     }
 }
+
+/// Words of `n` letters, as in [`words`], and queries for the first answer over them.
+fn first_answers(n: usize, main: &str) -> String {
+    let length = (0..n).fold("z".to_string(), |t, _| format!("s({t})"));
+    format!(
+        "data bit = a | b
+data bits = nil | cons(bit, bits)
+data nat = z | s(nat)
+Ext: out : ch(bits)
+
+pred digit : −bit
+digit(x) :- x = a . 0
+digit(x) :- x = b . 0
+pred word : +nat × −bits
+word(n, w) :- n = z . w = nil . 0
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+pred allb : +bits
+allb(w) :- w = nil . 0
+allb(w) :- (∃v:bits) w = cons(b, v) . allb(v) . 0
+pred last : −bits
+last(w) :- word({length}, w) . allb(w) . 0
+pred never : −bits
+never(w) :- word({length}, w) . w = nil . 0
+pred pick : −bits
+pick(w) :- never(w) . 0
+pick(w) :- w = cons(a, nil) . 0
+pred firstb : −bits
+firstb(w) :- (∃v:bits) word({length}, w) . w = cons(b, v) . 0
+pred late : −bits
+late(w) :- last(w) . 0
+late(w) :- word({length}, w) . 0
+
+P₀ = (∃w:bits) {main}
+"
+    )
+}
+
+#[test]
+fn once_and_if_take_the_first_answer_of_the_traversal_with_every_number_of_workers() {
+    let queries = [
+        // The first leaf: the task's own part answers.
+        ("once word", "once word(s(s(s(s(s(s(s(s(s(s(s(s(z)))))))))))), w) . out⟨w⟩ . 0"),
+        // The last leaf: every part to its left must be exhausted first.
+        ("once last", "once last(w) . out⟨w⟩ . 0"),
+        // The left branch fails after the whole tree; the right one answers at once.
+        ("once pick", "once pick(w) . out⟨w⟩ . 0"),
+        // Answers in many parts, none in the task's own: the leftmost must win.
+        ("once firstb", "once firstb(w) . out⟨w⟩ . 0"),
+        ("if last", "if last(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0"),
+        // The left branch answers at its last leaf, the right one at its first: the parts
+        // split off later lie to the left of those split off earlier, and an answer to the
+        // right waits for every part to its left.
+        ("once late", "once late(w) . out⟨w⟩ . 0"),
+        ("if late", "if late(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0"),
+        // No answer at all: the else branch.
+        ("if never", "if never(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0"),
+    ];
+    for (what, main) in queries {
+        let code = load(&first_answers(12, main));
+        let (alone, outcome, splits) = run(&code, Config { workers: 1, ..Config::default() });
+        assert_eq!((outcome, splits), (Outcome::Completed, 0), "{what}: one worker hands nothing over");
+        for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
+            let (first, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+            assert_eq!(
+                (&first, outcome),
+                (&alone, Outcome::Completed),
+                "{what}: {workers} workers, quantum {quantum}"
+            );
+            if what != "once word" {
+                assert!(splits > 0, "{what}: {workers} workers, quantum {quantum}: no part was handed over");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_answer_right_of_an_infinite_branch_does_not_decide() {
+    // The depth-first traversal never leaves the first branch, so `once` and `if` stay in
+    // the query, although a part to its right has an answer at once.
+    for main in ["once some(x) . out⟨x⟩ . 0", "if some(x) then out⟨x⟩ . 0 else out⟨s(z)⟩ . 0"] {
+        let src = format!(
+            "data nat = z | s(nat)
+Ext: out : ch(nat)
+
+pred deep : +nat × −nat
+deep(n, x) :- deep(s(n), x) . 0
+pred some : −nat
+some(x) :- deep(z, x) . 0
+some(x) :- x = z . 0
+
+P₀ = (∃x:nat) {main}
+"
+        );
+        let code = load(&src);
+        for workers in [1, 16] {
+            let machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+            assert_eq!(machine.next_event(Duration::from_millis(400)), None, "{main}: {workers} workers");
+            assert!(machine.trace().is_empty(), "{main}: {workers} workers");
+            assert_eq!(machine.splits() > 0, workers > 1, "{main}: {workers} workers");
+        }
+    }
+}

@@ -169,12 +169,16 @@ type Case = Box<dyn Fn(&str) -> String>;
 #[test]
 fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
     let (mut compared, mut dfs_compared, mut failures, mut splits) = (0, 0, 0, 0);
+    let (mut first_compared, mut first_splits) = (0, 0);
     for seed in 0..runs() {
         let fragment = eligible(&mut Rng::new(seed));
         let mut cases: Vec<Case> = Vec::new();
         for q in &fragment.queries {
             let (fragment, q) = (fragment.clone(), q.clone());
-            cases.push(Box::new(move |op| fragment.program(&q, op)));
+            cases.push(Box::new(move |op| match op {
+                "once" | "if" => fragment.program_first(&q, op),
+                _ => fragment.program(&q, op),
+            }));
         }
         for pair in fragment.queries.windows(2) {
             let (fragment, first, second) = (fragment.clone(), pair[0].clone(), pair[1].clone());
@@ -184,19 +188,27 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
                 }));
             }
         }
+        let singles = fragment.queries.len();
         for (i, case) in cases.iter().enumerate() {
-            for op in ["tabled all", "@gpu all", "all"] {
+            let ops: &[&str] = if i < singles {
+                &["tabled all", "@gpu all", "all", "once", "if"]
+            } else {
+                &["tabled all", "@gpu all", "all"]
+            };
+            for &op in ops {
                 let what = format!("seed {seed}, case {i}, `{op}`");
                 let src = case(op);
                 let (prog, code) = load(&src, &what);
-                // `all` may search forever; then there is nothing to compare.
-                let budget = if op == "all" { 600 } else { 10_000 };
+                // A depth-first search may go on forever; then there is nothing to compare.
+                let depth_first = matches!(op, "all" | "once" | "if");
+                let budget = if depth_first { 600 } else { 10_000 };
                 let Some(expected) = reference_trace(&prog, budget) else {
-                    assert_eq!(op, "all", "{what}: the reference has no outcome\n{src}");
+                    assert!(depth_first, "{what}: the reference has no outcome\n{src}");
                     continue;
                 };
                 failures += expected.contains("err(fail)") as usize;
                 dfs_compared += (op == "all") as usize;
+                first_compared += matches!(op, "once" | "if") as usize;
 
                 // Under the machine's own scheduler.
                 let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
@@ -207,29 +219,39 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
                     "{what}: the runtime differs from the reference\n{src}"
                 );
                 // With turns of one step on four workers, a search pauses at every step,
-                // and idle workers take over parts of the tree of `all` (`orpar`).
-                if op == "all" {
+                // and idle workers take over parts of its tree (`orpar`).
+                if depth_first {
                     let config = Config { workers: 4, quantum: 1, ..Config::default() };
                     let ((trace, ending), split) = pim_run_counted(&code, config, 0, &what);
-                    assert_eq!(show(&trace, ending), expected, "{what}: or-parallel `all` differs\n{src}");
-                    splits += split;
+                    assert_eq!(show(&trace, ending), expected, "{what}: or-parallel `{op}` differs\n{src}");
+                    if op == "all" {
+                        splits += split;
+                    } else {
+                        first_splits += split;
+                    }
                 }
 
-                // Under the controlled harness, with the default script.
-                let mut test_mode =
-                    ControlledRun::new(code.clone(), &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-                let controlled =
-                    run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-                assert_eq!(controlled.trace(), expected, "{what}: the harness changes the events\n{src}");
+                // Under the controlled harness, with the default script. (Its fragment is the
+                // bulk queries: `once` and `if` are outside it.)
+                if !matches!(op, "once" | "if") {
+                    let mut test_mode = ControlledRun::new(code.clone(), &[])
+                        .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                    let controlled =
+                        run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                    assert_eq!(controlled.trace(), expected, "{what}: the harness changes the events\n{src}");
+                }
                 compared += 1;
             }
         }
     }
     println!(
-        "{compared} runs compared, {dfs_compared} of them with `all`; {failures} end in err(fail); {splits} parts of `all` searches taken over by idle workers"
+        "{compared} runs compared, {dfs_compared} of them with `all`, {first_compared} with `once` or `if`; {failures} end in err(fail); idle workers took over {splits} parts of `all` searches and {first_splits} of `once` and `if`"
     );
-    assert!(compared > 0 && dfs_compared > 0 && failures > 0, "the generated queries are not varied enough");
-    assert!(splits > 0, "no `all` search was split");
+    assert!(
+        compared > 0 && dfs_compared > 0 && first_compared > 0 && failures > 0,
+        "the generated queries are not varied enough"
+    );
+    assert!(splits > 0 && first_splits > 0, "no `all`, or no `once` or `if` search was split");
 }
 
 #[test]

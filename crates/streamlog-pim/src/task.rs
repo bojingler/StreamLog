@@ -10,7 +10,7 @@
 
 use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, TermId};
 use crate::engine::{Found, Search};
-use crate::orpar::{self, Record};
+use crate::orpar::{self, Kind, Record};
 use crate::rt::{Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
 use std::collections::VecDeque;
@@ -58,7 +58,8 @@ pub struct Task {
     pub search: Option<Search>,
     /// The answers that `all` has collected so far.
     pub answers: Vec<Term>,
-    /// The parts of the search of `all` that workers took over (`orpar`), if any.
+    /// The parts of the search of `all`, `once` or `if` that workers took over (`orpar`),
+    /// if any.
     pub record: Option<Arc<Record>>,
     pub status: Status,
     /// The value of the R-IN step that ended the parking.
@@ -225,6 +226,57 @@ impl Task {
         let found = search.run(code, &mut self.store, &mut steps);
         *budget = steps.min(*budget);
         found
+    }
+
+    /// R-QUERY, R-SEARCH and the decision of `once` and `if`: `Some(Ok(true))` when the
+    /// first answer of the depth-first traversal is found, with its bindings in the store
+    /// (R-ONCE-YES, R-IF-YES); `Some(Ok(false))` when the traversal ends without one;
+    /// `None` while the query is undecided. Workers that wait take over parts of the tree,
+    /// on a turn of the machine's own scheduler (`orpar`).
+    fn first(
+        &mut self,
+        rt: &Shared,
+        query: GoalId,
+        budget: &mut u32,
+        mode: Mode,
+    ) -> Option<Result<bool, String>> {
+        let code: &Code = &rt.code;
+        // The task's own part is exhausted, and workers still search parts of the tree that
+        // it handed over.
+        if self.search.is_none()
+            && let Some(record) = self.record.clone()
+        {
+            let decided = orpar::decide(rt, &record, budget, &mut self.store);
+            if decided.is_some() {
+                self.record = None;
+            }
+            return decided;
+        }
+        match self.seek(code, query, budget) {
+            Found::Paused => {
+                if matches!(mode, Mode::Quantum(_))
+                    && let Some(search) = self.search.as_mut()
+                {
+                    orpar::offer_parts(rt, search, &self.store, &mut self.record, Kind::First, self.base);
+                }
+                None
+            }
+            // The task's own part comes first in depth-first order: its answer is the first.
+            Found::Answer => {
+                if let Some(search) = self.search.take() {
+                    search.commit(code, &mut self.store);
+                }
+                if let Some(record) = self.record.take() {
+                    orpar::close(&record);
+                }
+                Some(Ok(true))
+            }
+            // With parts out, the next move decides from them.
+            Found::Exhausted => {
+                self.end_search();
+                if self.record.is_some() { None } else { Some(Ok(false)) }
+            }
+        }
     }
 
     fn end_search(&mut self) {
@@ -633,32 +685,18 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                 Err(same) => task = same,
             },
             // R-QUERY, R-SEARCH, then R-ONCE-YES or R-ONCE-NO
-            CProc::Once(query, next) => match task.seek(code, *query, &mut budget) {
-                Found::Paused => {}
-                Found::Answer => {
-                    if let Some(search) = task.search.take() {
-                        search.commit(code, &mut task.store);
-                    }
-                    task.node = *next;
-                }
-                Found::Exhausted => {
-                    task.end_search();
-                    return raise(task, rt, ErrorValue::Fail);
-                }
+            CProc::Once(query, next) => match task.first(rt, *query, &mut budget, mode) {
+                None => {}
+                Some(Ok(true)) => task.node = *next,
+                Some(Ok(false)) => return raise(task, rt, ErrorValue::Fail),
+                Some(Err(why)) => return fault(task, rt, &why),
             },
             // R-QUERY, R-SEARCH, then R-IF-YES or R-IF-NO
-            CProc::If(query, then, otherwise) => match task.seek(code, *query, &mut budget) {
-                Found::Paused => {}
-                Found::Answer => {
-                    if let Some(search) = task.search.take() {
-                        search.commit(code, &mut task.store);
-                    }
-                    task.node = *then;
-                }
-                Found::Exhausted => {
-                    task.end_search();
-                    task.node = *otherwise;
-                }
+            CProc::If(query, then, otherwise) => match task.first(rt, *query, &mut budget, mode) {
+                None => {}
+                Some(Ok(true)) => task.node = *then,
+                Some(Ok(false)) => task.node = *otherwise,
+                Some(Err(why)) => return fault(task, rt, &why),
             },
             CProc::All { kind, dest, template, query, next } => {
                 if matches!(mode, Mode::Release(_)) && task.search.is_none() {
@@ -726,7 +764,7 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                                     search,
                                     &task.store,
                                     &mut task.record,
-                                    *template,
+                                    Kind::All(*template),
                                     base,
                                 );
                             }

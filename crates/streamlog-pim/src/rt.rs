@@ -538,6 +538,21 @@ impl Shared {
         job
     }
 
+    /// For `once` and `if`: the job of this record that comes first in depth-first order
+    /// among those on the list, if it comes before `before` (the owner's own job).
+    pub fn take_first_job(&self, record: &Arc<Record>, before: Option<&[u32]>) -> Option<Box<Job>> {
+        let mut queue = lock(&self.queue);
+        let at = (0..queue.jobs.len())
+            .filter(|&i| Arc::ptr_eq(&queue.jobs[i].record, record))
+            .min_by(|&i, &j| queue.jobs[i].key().cmp(queue.jobs[j].key()))?;
+        if before.is_some_and(|before| queue.jobs[at].key() >= before) {
+            return None;
+        }
+        let job = queue.jobs.remove(at);
+        self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+        job
+    }
+
     /// Whether some task waits on the run queue.
     pub fn tasks_waiting(&self) -> bool {
         self.queued.load(Ordering::SeqCst) > 0

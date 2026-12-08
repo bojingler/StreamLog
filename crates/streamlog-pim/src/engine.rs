@@ -10,8 +10,16 @@
 //!
 //! Every call to a table and every `member` call is a choice point that backtracking
 //! re-enters, with its matches in canonical order (§5; the controls B3 and B9).
+//!
+//! A clause whose body begins with an equation between a parameter and a term with a
+//! constructor is not tried when the argument there has another constructor
+//! ([`ClauseCode::guard`]): its branch would fail at that equation, so skipping it changes
+//! nothing but the steps taken. A choice point ends when no clause after the one taken may
+//! match, so a predicate that is deterministic by its first equations, such as `app` on a
+//! given list, leaves none behind; and or-parallel search (`orpar`) hands over only
+//! alternatives that do more than fail at once.
 
-use crate::code::{CGoal, CTerm, Code, GoalId, PredBody, TRUE, TermId};
+use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
 use crate::store::{Cell, Store, Tm, View};
 use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
@@ -81,6 +89,24 @@ pub struct Search {
     backtrack: bool,
 }
 
+/// Whether the clause may match the call with these arguments, read in the frame at
+/// `base`: not if its guard names a constructor and the argument has another one.
+fn may_match(code: &Code, store: &Store, clause: &ClauseCode, args: &[TermId], base: u32) -> bool {
+    let Some((at, ctor)) = &clause.guard else { return true };
+    let same = |c: &streamlog_core::Ctor| c.idx == ctor.idx && c.name == ctor.name;
+    match store.view(code, &Tm::Code(args[*at as usize], base)) {
+        View::Code(id, _) => match code.term(id) {
+            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) => same(c),
+            _ => true,
+        },
+        View::Val(v) => match v.as_ref() {
+            Term::Ctor(c, _) => same(c),
+            _ => true,
+        },
+        View::Var(_) | View::Cap(_) => true,
+    }
+}
+
 /// The elements of the set value that the term denotes, if it denotes one.
 fn elements(code: &Code, store: &Store, set: TermId, base: u32) -> Option<Arc<[Term]>> {
     let of = |t: &Term| match t {
@@ -116,6 +142,11 @@ impl Search {
         }
     }
 
+    /// The size of the store when the search began: the cells below it are the task's.
+    pub fn cells(&self) -> u32 {
+        self.cells
+    }
+
     fn pop_choice(&mut self, store: &mut Store) {
         self.choices.pop();
         store.trail_limit = self.choices.last().map_or(self.cells, |c| c.cells);
@@ -147,11 +178,16 @@ impl Search {
             match code.goal(top.call) {
                 CGoal::Call(p, args, next) => match &code.pred(*p).body {
                     PredBody::Clauses(clauses) => {
-                        let Some(clause) = clauses.get(first) else {
+                        // The first clause from here that may match, and the next one after
+                        // it: the choice point ends when there is none.
+                        let fits = |j: &usize| may_match(code, store, &clauses[*j], args, top.base);
+                        let Some(taken) = (first..clauses.len()).find(fits) else {
                             self.pop_choice(store);
                             continue;
                         };
-                        self.taken(store, top.next + 1, first + 1 == clauses.len());
+                        let after = (taken + 1..clauses.len()).find(fits);
+                        self.taken(store, after.unwrap_or(0) as u32, after.is_none());
+                        let clause = &clauses[taken];
                         // A fresh variant of the clause: a new frame, with the parameters
                         // standing for the arguments (S-CALL).
                         let frame = store.alloc(clause.slots);

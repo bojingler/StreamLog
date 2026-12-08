@@ -300,9 +300,11 @@ The other commands that concern devices: `streamlog device check <name>` runs th
 conformance tests of [`device-abi.md`](device-abi.md) on one device (status 0 passed, 1
 differs, 69 not on this machine); `streamlog conform --device <name>` runs the cases of the
 specification with the batches and `ext(p)` on that device; `streamlog bench` measures
-inference rates: the pure engine with one task per worker, one `all` searched by every
-worker (`--depth <n>`: a tree of `2ⁿ` leaves), `ext(p)` on each device (`--closures <n>`:
-the closures of `n` independent graphs, which `xpu` spreads over its members), and batches
+inference rates: the pure engine with one task per worker (and the parts of its `if`
+searches that idle workers took), one `all` and one `once` searched by every worker
+(`--depth <n>`: a tree of `2ⁿ` leaves; the answer of `once` is at the last leaf),
+`ext(p)` on each device (`--closures <n>`: the closures of `n` independent graphs, which
+`xpu` spreads over its members), and batches
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
 `--in-flight <n>`, default 4). With `--device xpu` it first measures the speeds of `xpu`'s
 members and prints them, so that the measurement is not counted in the first timed run.

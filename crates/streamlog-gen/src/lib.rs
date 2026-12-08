@@ -341,6 +341,21 @@ impl Eligible {
         )
     }
 
+    /// The declarations with an initial process that asks for the first answer of a query:
+    /// `once` reports the template of the answer (or fails), `if` reports it or, with no
+    /// answer, a constant.
+    pub fn program_first(&self, q: &BulkQuery, op: &str) -> String {
+        let (channel, otherwise) = if q.constructed { ("op", "mk(n0, n0)") } else { ("on", "n0") };
+        let body = match op {
+            "once" => format!("once {} . {channel}⟨{}⟩ . 0", q.call, q.template),
+            "if" => {
+                format!("if {} then {channel}⟨{}⟩ . 0 else {channel}⟨{otherwise}⟩ . 0", q.call, q.template)
+            }
+            _ => panic!("not an operator for the first answer: {op}"),
+        };
+        format!("{}\nmain = (∃x:n) (∃y:n) (∃z:n) {body}\n", self.decls)
+    }
+
     /// Two queries in one task, the second into the destination the first has bound: an
     /// already-bound destination that matches or does not match (§5.1, items 5 and 6).
     pub fn program_with_bound_destination(
@@ -410,7 +425,7 @@ fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)])
 /// variable, constant and constructed templates.
 pub fn eligible(rng: &mut Rng) -> Eligible {
     let mut decls = String::from(
-        "data n = n0 | n1 | n2 | n3\ndata pr = mk(n, n)\nExt: rn : ch(set(n)), rp : ch(set(pr))\n\n",
+        "data n = n0 | n1 | n2 | n3\ndata pr = mk(n, n)\nExt: rn : ch(set(n)), rp : ch(set(pr)), on : ch(n), op : ch(pr)\n\n",
     );
     let mut preds: Vec<(String, usize)> = Vec::new();
     for i in 0..2 + rng.below(2) {

@@ -6,10 +6,13 @@
 //! predicate, as the engine counts them ([`streamlog_pim::engine::calls`]); the count is
 //! also known in advance, and the two must agree.
 //!
-//! **Or-parallel.** One task and one query, `all`, over a search tree of `2ᵈ` leaves, each
-//! thirty reversals: the workers that have no task of their own take parts of the tree
-//! (`streamlog_pim::orpar`). The calls are counted as above and must be the number known
-//! in advance: a part searched twice or lost would change them.
+//! **Or-parallel.** One task and one query over a search tree of `2ᵈ` leaves, each thirty
+//! reversals: the workers that have no task of their own take parts of the tree
+//! (`streamlog_pim::orpar`). The query is `all`, and then `once` with its answer at the last
+//! leaf, so that the whole tree is searched before the first answer is known. The calls are
+//! counted as above and must be the number known in advance: a part searched twice or lost
+//! would change them. (The top-down part runs `if` queries, whose searches idle workers may
+//! take parts of too; its table counts those parts.)
 //!
 //! **Bottom-up.** `ext(path)`, the transitive closure of a random graph, by the semi-naive
 //! evaluation on a device; with `--closures <k>`, `k` closures of `k` graphs, which do not
@@ -134,17 +137,25 @@ fn task_calls(rounds: u64) -> u64 {
     rounds * (1 + 31 + 30 * nrev_calls(30)) + 1
 }
 
-/// The program of the or-parallel part: one query, `all`, whose search tree branches at
-/// every level of `depth`, and whose leaves each run thirty reversals.
-fn tree_program(depth: usize) -> String {
+/// The program of the or-parallel part: one query whose search tree branches at every
+/// level of `depth`, and whose leaves each run thirty reversals. `all` collects every leaf;
+/// `once` takes the first leaf whose path is all `b`, the last one in depth-first order.
+fn tree_program(depth: usize, once: bool) -> String {
+    let main = if once {
+        "(∃w:bits) once last(w) . out⟨w⟩ . 0"
+    } else {
+        "(∃r:set(unit)) (∃u:unit) (r = all(u : leaf(d, u))) . out⟨r⟩ . 0"
+    };
+    let ext = if once { "ch(bits)" } else { "ch(set(unit))" };
     let (thirty, depth) = (list(30), (0..depth).fold("z".to_string(), |t, _| format!("s({t})")));
     format!(
         "data elem = e
 data list = nil | cons(elem, list)
 data unit = done
 data bit = a | b
+data bits = none | more(bit, bits)
 data nat = z | s(nat)
-Ext: out : ch(set(unit))
+Ext: out : {ext}
 
 pred app : +list × +list × −list
 app(xs, ys, zs) :- (xs = nil) . (zs = ys) . 0
@@ -166,8 +177,20 @@ pred leaf : +nat × −unit
 leaf(n, u) :- (n = z) . thirty({thirty}, u) . 0
 leaf(n, u) :- (∃m:nat) (∃x:bit) (n = s(m)) . digit(x) . leaf(m, u) . 0
 
-main = (∃r:set(unit)) (∃u:unit) (r = all(u : leaf({depth}, u))) . out⟨r⟩ . 0
-"
+pred path : +nat × −bits
+path(n, w) :- (∃u:unit) (n = z) . thirty({thirty}, u) . (w = none) . 0
+path(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) (n = s(m)) . digit(x) . path(m, v) . (w = more(x, v)) . 0
+
+pred allb : +bits
+allb(w) :- (w = none) . 0
+allb(w) :- (∃v:bits) (w = more(b, v)) . allb(v) . 0
+
+pred last : −bits
+last(w) :- path({depth}, w) . allb(w) . 0
+
+main = {main}
+",
+        main = main.replace("leaf(d, u)", &format!("leaf({depth}, u)"))
     )
 }
 
@@ -176,6 +199,13 @@ main = (∃r:set(unit)) (∃u:unit) (r = all(u : leaf({depth}, u))) . out⟨r⟩
 fn tree_calls(depth: u32) -> u64 {
     let leaves = 1u64 << depth;
     (2 * leaves - 1) + (leaves - 1) + leaves * (31 + 30 * nrev_calls(30))
+}
+
+/// The calls of the `once` query of [`tree_program`]: those of the tree (`path` for
+/// `leaf`), one of `last`, and `2ᵈ⁺¹ − 1` of `allb`: on the `2ᵈ⁻ʲ` words that begin with
+/// `j` letters `b`, a call for the `j`-th, for `j` from 0 to `d`.
+fn first_calls(depth: u32) -> u64 {
+    tree_calls(depth) + 1 + ((2u64 << depth) - 1)
 }
 
 fn median(mut times: Vec<f64>) -> f64 {
@@ -245,22 +275,27 @@ fn top_down(options: &Options) -> Result<(), String> {
          queries; quantum {quantum}",
         30 * options.rounds
     );
-    println!("  {:>7} {:>7} {:>16} {:>10} {:>12}", "workers", "tasks", "inferences", "seconds", "LIPS");
+    println!(
+        "  {:>7} {:>7} {:>7} {:>16} {:>10} {:>12}",
+        "workers", "tasks", "parts", "inferences", "seconds", "LIPS"
+    );
     for workers in widths(options) {
         let src = nrev_program(workers, options.rounds);
         let expected = workers as u64 * task_calls(options.rounds as u64);
-        let mut times = Vec::new();
+        let (mut times, mut parts) = (Vec::new(), Vec::new());
         for _ in 0..options.runs {
             let config = Config { workers, quantum, ..Config::default() };
-            let (calls, _, seconds) = pim_run(&src, workers, config)?;
+            let (calls, split, seconds) = pim_run(&src, workers, config)?;
             if calls != expected {
                 return Err(format!("the engine counted {calls} calls; the program makes {expected}"));
             }
             times.push(seconds);
+            parts.push(split);
         }
         let seconds = median(times);
         println!(
-            "  {workers:>7} {workers:>7} {:>16} {seconds:>10.3} {:>12}",
+            "  {workers:>7} {workers:>7} {:>7} {:>16} {seconds:>10.3} {:>12}",
+            grouped(median_count(parts)),
             grouped(expected),
             rate(expected, seconds)
         );
@@ -271,31 +306,37 @@ fn top_down(options: &Options) -> Result<(), String> {
 fn or_parallel(options: &Options) -> Result<(), String> {
     let quantum = options.quantum.unwrap_or(Config::default().quantum);
     let depth = u32::try_from(options.depth).ok().filter(|d| *d <= 24).ok_or("the depth is at most 24")?;
-    println!(
-        "or-parallel: one `all` over a search tree of {} leaves, each thirty reversals; one task; quantum {quantum}",
-        grouped(1 << depth)
-    );
-    println!("  {:>7} {:>7} {:>16} {:>10} {:>12}", "workers", "parts", "inferences", "seconds", "LIPS");
-    let src = tree_program(options.depth);
-    let expected = tree_calls(depth);
-    for workers in widths(options) {
-        let (mut times, mut parts) = (Vec::new(), Vec::new());
-        for _ in 0..options.runs {
-            let config = Config { workers, quantum, ..Config::default() };
-            let (calls, split, seconds) = pim_run(&src, 1, config)?;
-            if calls != expected {
-                return Err(format!("the engine counted {calls} calls; the query makes {expected}"));
-            }
-            times.push(seconds);
-            parts.push(split);
-        }
-        let seconds = median(times);
+    for once in [false, true] {
         println!(
-            "  {workers:>7} {:>7} {:>16} {seconds:>10.3} {:>12}",
-            grouped(median_count(parts)),
-            grouped(expected),
-            rate(expected, seconds)
+            "or-parallel: one `{}` over a search tree of {} leaves, each thirty reversals; one task; quantum {quantum}",
+            if once { "once" } else { "all" },
+            grouped(1 << depth)
         );
+        if once {
+            println!("  (its answer is at the last leaf: the whole tree is searched)");
+        }
+        println!("  {:>7} {:>7} {:>16} {:>10} {:>12}", "workers", "parts", "inferences", "seconds", "LIPS");
+        let src = tree_program(options.depth, once);
+        let expected = if once { first_calls(depth) } else { tree_calls(depth) };
+        for workers in widths(options) {
+            let (mut times, mut parts) = (Vec::new(), Vec::new());
+            for _ in 0..options.runs {
+                let config = Config { workers, quantum, ..Config::default() };
+                let (calls, split, seconds) = pim_run(&src, 1, config)?;
+                if calls != expected {
+                    return Err(format!("the engine counted {calls} calls; the query makes {expected}"));
+                }
+                times.push(seconds);
+                parts.push(split);
+            }
+            let seconds = median(times);
+            println!(
+                "  {workers:>7} {:>7} {:>16} {seconds:>10.3} {:>12}",
+                grouped(median_count(parts)),
+                grouped(expected),
+                rate(expected, seconds)
+            );
+        }
     }
     Ok(())
 }

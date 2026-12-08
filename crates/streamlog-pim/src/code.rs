@@ -132,6 +132,11 @@ pub struct ProcCode {
 pub struct ClauseCode {
     pub slots: u32,
     pub body: GoalId,
+    /// When the body begins with an equation between a parameter and a term with a
+    /// constructor: the position of the parameter and the constructor. A call whose
+    /// argument there has another constructor would fail at that equation, so the engine
+    /// does not try the clause (`engine`, `may_match`).
+    pub guard: Option<(u32, Ctor)>,
 }
 
 #[derive(Debug)]
@@ -289,6 +294,20 @@ fn closed(t: &Term) -> bool {
 }
 
 impl Compiler<'_> {
+    /// See [`ClauseCode::guard`]. The parameters are the first `params` slots.
+    fn guard(&self, body: GoalId, params: u32) -> Option<(u32, Ctor)> {
+        let CGoal::Unify(a, b, _) = self.code.goal(body) else { return None };
+        let ctor = |t: TermId| match self.code.term(t) {
+            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) => Some(c.clone()),
+            _ => None,
+        };
+        let param = |t: TermId| match self.code.term(t) {
+            CTerm::Slot(s) if *s < params => Some(*s),
+            _ => None,
+        };
+        param(*a).zip(ctor(*b)).or_else(|| param(*b).zip(ctor(*a)))
+    }
+
     fn bind_var(&mut self, x: &Var) -> u32 {
         let slot = self.scope.slots;
         self.scope.slots += 1;
@@ -570,7 +589,8 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
                         c.bind_var(y);
                     }
                     let body = c.goal(&clause.body)?;
-                    clauses.push(ClauseCode { slots: c.scope.slots, body });
+                    let guard = c.guard(body, clause.params.len() as u32);
+                    clauses.push(ClauseCode { slots: c.scope.slots, body, guard });
                 }
                 PredBody::Clauses(clauses)
             }
