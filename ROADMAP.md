@@ -187,11 +187,22 @@ item is tested against PSI and against `cpu`, as everything before it was.
       hand-over costs waits for the lock of the query's record, which every part takes
       at every turn (`help`: the check for a fault at its start, the answers and the count
       at its end), waits for the run queue's list of parts, and a copy of the bindings for
-      each of 6,181 parts. Next, **cheaper parts**:
-      - A part that has used its quantum goes on without the list, as a task does, while
-        no task and no worker waits: far fewer turns, so far fewer locks.
-      - The fault is read from an atomic flag, not under the lock.
-      - A part keeps its answers until it ends or is put back.
+      each of 6,181 parts.
+      - [x] **Cheaper parts**, done on 2026-12-08: a part that has used its quantum goes on
+        under its worker without a lock while nothing else wants the worker; the fault is
+        read from a flag; a part keeps its answers until it is exhausted. *Timed* on a
+        silent machine (15:56): 8.3 times one worker on twelve workers, where it was 7.4;
+        side by side with the build before, a tenth less time. The profile now shows no
+        waits for the record's lock.
+      - [ ] **Fewer trips through the list**, next, by what the new profile shows: the
+        waits left are for the run queue's lock, when parts go back on its list. One part
+        that goes back makes the list longer than the number of idle workers, so the
+        parts that end a turn next go back too, until a worker takes the first one again;
+        and when the owner waits, every part goes back at once, though one would do. So:
+        a part that goes back takes the next work under the same lock, as a task does
+        (`requeue`), and the owner that waits is answered by one part, which hands it a
+        part of its own tree (or itself, if it has no choice point left) directly, not
+        through the list; the owner keeps that part across its turns.
       - Perhaps: hand over a choice point only if its alternatives do more than fail at
         their first equation, which makes parts larger.
       The model check, the suites and the differential runs as for the hand-over itself;
@@ -255,11 +266,12 @@ item is tested against PSI and against `cpu`, as everything before it was.
       per member fitted at two sizes (a fixed cost per launch and a cost per row), since
       the calibration at one small size understates a GPU on large relations.
 
-**The order from here** (2026-12-08, revised after the silent run of 15:23): placement by
+**The order from here** (2026-12-08, revised after the silent run of 15:56): placement by
 speed in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not
-the default), and a profile of sixteen workers (done, README "Speed"). Next, cheaper parts
-for or-parallel search, by what the profile showed; then `once` and `if` in parallel, on
-the improved hand-over; then the cost of the occurs check, which the profile puts at a
+the default), a profile of sixteen workers (done, README "Speed"), and cheaper parts for
+or-parallel search (done, timed: a tenth less time). Next, fewer trips of the parts
+through the run queue's list, by what the new profile shows; then `once` and `if` in
+parallel, on the improved hand-over; then the cost of the occurs check, which the profile puts at a
 quarter of all samples and which shifts every top-down number, so it comes after the
 scaling work.
 

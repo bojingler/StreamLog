@@ -95,3 +95,36 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : some(x))) . out⟨r⟩ . 0
         assert_eq!(machine.splits() > 0, workers > 1, "{workers} workers");
     }
 }
+
+#[test]
+fn a_stopped_run_takes_every_worker_back_from_the_search() {
+    // Both alternatives run for ever without a choice point, so the part that is handed
+    // over can never be split again, and nothing waits for its worker: only the stop of
+    // the run can end it.
+    let src = "data nat = z | s(nat)
+Ext: out : ch(set(nat))
+
+pred spin : −nat
+spin(x) :- spin(x) . 0
+pred two : −nat
+two(x) :- spin(x) . 0
+two(x) :- spin(x) . 0
+
+P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : two(x))) . out⟨r⟩ . 0
+";
+    let code = load(src);
+    for workers in [2, 16] {
+        let mut machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+        assert_eq!(machine.next_event(Duration::from_millis(200)), None, "{workers} workers");
+        assert_eq!(machine.splits(), 1, "{workers} workers: one part is handed over");
+        let (done, stopped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            machine.interrupt();
+            let _ = done.send(());
+        });
+        assert!(
+            stopped.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "{workers} workers: a worker did not stop"
+        );
+    }
+}

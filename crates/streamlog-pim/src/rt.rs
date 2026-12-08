@@ -478,6 +478,15 @@ impl Shared {
         self.config.workers > 1 && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
     }
 
+    /// Whether a job under a worker may go on for another turn rather than go back to the
+    /// list of jobs: no task waits, every job on the list has a waiting worker to take it,
+    /// and the run is not stopping. (Its owner may still want it back: `orpar::help`.)
+    pub fn job_may_go_on(&self) -> bool {
+        self.queued.load(Ordering::SeqCst) == 0
+            && self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst)
+            && !self.stopping.load(Ordering::SeqCst)
+    }
+
     /// A job for the workers, at the back of the jobs; a waiting worker is woken for it.
     /// Its record already counts it as open.
     pub fn offer_job(&self, job: Box<Job>) {

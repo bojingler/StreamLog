@@ -80,7 +80,7 @@ no NVIDIA GPU. It is not called conforming until it passes the device tests on o
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
 | Property tests of the theorems of §4 over generated programs | works; no violation in any run |
 | **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B9, S1–S7 (S6a and S6b as written) and G1–G19 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
-| PIM: or-parallel `all`: workers without a task of their own search parts of the tree of a running `all` | works; the same set as the reference on every generated query, with parts taken over, and the query stays open when its tree is infinite; the hand-over is model-checked. One query ran 7.4 times as fast on twelve workers as on one (see *Speed*) |
+| PIM: or-parallel `all`: workers without a task of their own search parts of the tree of a running `all` | works; the same set as the reference on every generated query, with parts taken over, and the query stays open when its tree is infinite; the hand-over is model-checked. One query ran 8.3 times as fast on twelve workers as on one (see *Speed*) |
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
 | Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and thirteen kernels in one C source for every GPU API | works |
 | Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
@@ -98,10 +98,11 @@ what has changed.
 ## Speed
 
 Measured on 2026-12-08 on an Apple M4 Max (12 performance and 4 efficiency cores):
-`streamlog bench`, release build, each time the median of five runs. The top-down and
-or-parallel parts and `xpu` were timed at 15:23 on a machine that the other sessions on it
-had made silent (total CPU 5.1 % before the start, none of it this project's); the device
-table at 12:55, with the machine otherwise quiet. These are measurements of an untuned
+`streamlog bench`, release build, each time the median of five runs. The top-down part
+and `xpu` were timed at 15:23, and the or-parallel part again at 15:56 after a change to
+it, each time on a machine that the other sessions on it had made silent (total CPU 5.1 %
+and 6.1 % before the start, none of it this project's); the device table at 12:55, with
+the machine otherwise quiet. These are measurements of an untuned
 implementation, not claims.
 
 **Top-down**: the pure engine of the parallel runtime on the benchmark the numbers of the
@@ -119,7 +120,10 @@ inference is a call of a pure predicate. Each task does the same work, alone on 
 A task that takes 1.36 s alone takes 1.52 s among twelve, as many as there are
 performance cores, and 1.92 s among sixteen, when the efficiency cores are in use. At
 12:55, before a change to the run queue (CHANGELOG), the same benchmark gave 3.15 M LIPS
-on one worker, 26.75 M on twelve and 28.14 M on sixteen (8.9 times one worker). A profile
+on one worker, 26.75 M on twelve and 28.14 M on sixteen (8.9 times one worker); at 15:56
+the build from before that change ran in the same slot as the current one: 28.75 M on
+sixteen workers, against 33.0 to 35.1 M for the current build, and 3.2 M on one worker
+for both. A profile
 of sixteen workers (macOS `sample`, same slot) shows no waits for the lock of the run
 queue now; a quarter of all samples are in the occurs check of unification. For scale: the
 PSI machine of 1984 is usually quoted at about 30 K LIPS.
@@ -130,17 +134,22 @@ tree. The calls were counted and equal to the number known in advance in every r
 
 | Workers | Parts handed over | Inferences | Seconds | LIPS | Times one worker |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0 | 15,271,934 | 4.778 | 3.20 M | 1.0 |
-| 4 | 931 | 15,271,934 | 1.269 | 12.03 M | 3.8 |
-| 8 | 2,539 | 15,271,934 | 0.787 | 19.40 M | 6.1 |
-| 12 | 4,005 | 15,271,934 | 0.642 | 23.79 M | 7.4 |
-| 16 | 6,181 | 15,271,934 | 0.667 | 22.91 M | 7.2 |
+| 1 | 0 | 15,271,934 | 4.775 | 3.20 M | 1.0 |
+| 4 | 172 | 15,271,934 | 1.219 | 12.53 M | 3.9 |
+| 8 | 2,080 | 15,271,934 | 0.707 | 21.59 M | 6.8 |
+| 12 | 4,279 | 15,271,934 | 0.573 | 26.63 M | 8.3 |
+| 16 | 5,639 | 15,271,934 | 0.591 | 25.85 M | 8.1 |
 
 A single query now uses the machine: on four workers it gains as much as independent tasks
-do, on twelve 7.4 times against their 10.7, and the efficiency cores add nothing. The
-profile of sixteen workers finds the difference in the hand-over: waits for the lock of the
-query's record, which every part takes at every turn, and for the run queue's list of
-parts, and the copies of bindings for 6,181 parts (ROADMAP, Stage 4).
+do, on twelve 8.3 times against their 10.7, and the efficiency cores add nothing. At 15:23
+it was 7.4 times on twelve; since then a part that has used its turn goes on under its
+worker while nothing else wants it, where it took the lock of the query's record twice and
+went back on the run queue's list. In the same slot the build before that change took
+0.716 s on twelve workers and 0.708 s on sixteen, and the current build 0.643 s and
+0.631 s after it (the machine slowed during the slot: the top-down part, the same code in
+both builds, went from 1.564 s to 1.804 s on twelve workers), so the change saves about a
+tenth. A profile of sixteen workers no longer shows waits for the record's lock; the waits
+left are for the lock of the run queue, when parts go back on its list (ROADMAP, Stage 4).
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows

@@ -144,7 +144,7 @@ fn worker(rt: &Shared, index: u64) {
     let quantum = rt.config.quantum.max(1);
     let mut next = rt.next_work(false);
     while let Some(work) = next {
-        let mut turn = match &mut rng {
+        let turn = match &mut rng {
             None => quantum,
             Some(x) => {
                 *x ^= *x << 13;
@@ -160,9 +160,10 @@ fn worker(rt: &Shared, index: u64) {
                 Ran::Yielded(task) => rt.requeue(task).map(Work::Task),
                 _ => rt.next_work(true),
             },
-            // A part of the search of some task's `all` (`orpar`).
+            // A part of the search of some task's `all` (`orpar`), for as many turns as
+            // nothing else wants the worker.
             Work::Job(job) => {
-                orpar::help(rt, job, &mut turn);
+                orpar::help(rt, job, turn);
                 rt.next_work(true)
             }
         };

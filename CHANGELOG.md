@@ -282,9 +282,35 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   silent machine (see *Measured*, 15:23): sixteen workers 37.32 M LIPS and twelve 35.31 M,
   against 28.14 M and 26.75 M at 12:55 before the change, and a profile of sixteen workers
   shows no waits for the lock of the queue any more. The change is the only one to the
-  top-down path between the two runs; the two builds have not yet been timed side by side
-  in one slot. (A first timed run, at 13:35, had found no gain; it was spoiled, see
+  top-down path between the two runs. Side by side in one slot (15:56, *Measured*), the
+  build from before the change ran 28.75 M LIPS on sixteen workers, the current one
+  33.0 to 35.1 M. (A first timed run, at 13:35, had found no gain; it was spoiled, see
   *Measured*.)
+- `streamlog-pim`: or-parallel parts are cheaper to hand around (Stage 4), by what the
+  profile of 15:23 showed: every part took the lock of the query's record at the start
+  and at the end of each of its turns of 256 steps, and went back on the run queue's list
+  after each. Now a part that has used its turn goes on under its worker, taking no lock,
+  while nothing else wants that worker: no task waits, every part on the list has a
+  waiting worker to take it, the run is not stopping, and the task that owns the query is
+  not waiting for a part to end its turn. Otherwise it goes back on the list as before.
+  A fault of the query is read from a flag, without the lock. A part keeps its answers
+  until it is exhausted and hands them in together with the count of open parts, under
+  one lock. Tested: the suites with 50 random configurations per worker count, the
+  differential runs (2000 programs: 14,707 runs with `all`, 372 parts taken over), the
+  loom model (15,364 executions of the or-parallel program, 11,176 of them with a part
+  handed over), and a new test that stops a run while two parts search for ever without
+  a choice point left to split, and requires every worker back within ten seconds. Of
+  twelve faults injected, six were caught: answers not handed in, the count of open parts
+  not lowered or not raised, a copied part that keeps later bindings, and a part that
+  always goes on (by the new test); the owner waiting without looking for a change was
+  caught by the model check. Not caught, because they cost only time: a part that goes on
+  although a task waits, although parts wait without a worker, although the owner waits,
+  or although the run is stopping (the owner is then back on the run queue, so a task
+  waits anyway); a part put back without counting a change; no fault check at the start
+  of a turn (no well-moded program faults there). **Timed** on a silent machine (15:56,
+  *Measured*): one query 8.3 times as fast on twelve workers as on one, where it was 7.4;
+  side by side in the same slot, 0.643 s against 0.716 s on twelve workers and 0.631 s
+  against 0.708 s on sixteen, about a tenth less.
 - `streamlog-pim`: loading a program (`streamlog run` without `--device`) computes `ext(p)`
   with that evaluation on the device `cores`, on every core, where it was computed by the
   evaluation over terms on one core. If the program is refused there (a relation too large
@@ -514,6 +540,37 @@ runs.
   `orpar::help`, which takes it at every turn of every part), for the run queue's list of
   parts (`offer_job`), copies of the bindings for new parts (`Search::split`) and their
   release.
+
+**On a silent machine again**, 2026-12-08 from 15:56:20 to 15:58:58, granted by the
+ManyTalk sessions (total CPU 6.1 % before the start, none of it this project's): the
+cheaper hand-over of or-parallel parts (the working tree on commit 7da3037), the build
+before it (3e18334; no source of the crates changed between the two commits), and the
+build from before the change to the run queue (95d8643), in that order and then the new
+build once more. Each time the median of five runs.
+
+- The new build, top-down: 1 worker 3.22 M LIPS (1.391 s); 4 workers 12.58 M (1.422 s);
+  8 workers 24.73 M (1.447 s); 12 workers 34.33 M (1.564 s); 16 workers 35.06 M
+  (2.042 s). Or-parallel `all` (1,024 leaves, 15,271,934 calls, counted in every run):
+  1 worker 4.775 s (3.20 M LIPS); 4 workers 1.219 s (3.9 times), 172 parts; 8 workers
+  0.707 s (6.8 times), 2,080 parts; 12 workers 0.573 s (8.3 times), 4,279 parts;
+  16 workers 0.591 s (8.1 times), 5,639 parts.
+- The build before the cheaper hand-over, 12 and 16 workers: top-down 1.765 s and
+  2.137 s; or-parallel 0.716 s and 0.708 s (4,149 and 6,152 parts).
+- The build before the change to the run queue, top-down: 1 worker 3.21 M LIPS
+  (1.394 s); 16 workers 28.75 M (2.490 s), as at 12:55 (28.14 M).
+- The new build once more, 12 and 16 workers: top-down 1.804 s and 2.168 s; or-parallel
+  0.643 s and 0.631 s (4,345 and 5,879 parts).
+- So the machine slowed during the slot: the top-down part, whose code is the same in the
+  three builds since the run queue changed, went from 1.564 s to 1.804 s on twelve
+  workers. Against the runs next to it, the cheaper hand-over saves about a tenth of the
+  time of one query (0.643 s against 0.716 s, 0.631 s against 0.708 s), and the run
+  queue's fast path 13 to 14 % of the time of sixteen tasks (2.137 s and 2.168 s against
+  2.490 s).
+- A profile of the new build, sixteen workers, one query of 2,048 leaves (macOS
+  `sample`, 2 s, informal): no waits for the record's lock in `help` any more (before,
+  about a tenth of all samples); the occurs check first, as before; the waits left are
+  for the lock of the run queue, when parts go back on its list (`offer_job` from
+  `put_back`, then `next_work`), about a tenth of the samples.
 
 ### Results of the proof track (Lean 4)
 
