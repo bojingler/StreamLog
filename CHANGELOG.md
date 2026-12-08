@@ -23,6 +23,18 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
 ### Added
 
 - Project documents: README, this changelog, ROADMAP, MIT license.
+- Claude Code skills for developers of StreamLog applications, in `.claude/skills/`:
+  `streamlog-programming` (the language in both syntaxes, idioms, the checker's
+  rejections and their fixes), `streamlog-run-and-test` (the command line, exit statuses,
+  diagnostics, debugging, and the script `sl-expect`, which runs a program on both machines
+  against the traces stated in its `% events:` lines), `streamlog-bulk-queries` (the query
+  forms, GPU eligibility, devices, batching) and `streamlog-embedding` (the Rust host API
+  and the line protocol over pipes). The repository is a plugin marketplace
+  (`.claude-plugin/marketplace.json`) whose plugin `streamlog` holds the same skills.
+  The test `crates/streamlog/tests/skills.rs` checks every program in them, runs those with
+  stated traces through `sl-expect` on both machines, checks that the rejected examples
+  are rejected with the stated message, and tests `sl-expect` itself. The host program of
+  `streamlog-embedding` is the example `embedding` of the `streamlog` crate.
 - `streamlog-core`: terms, types, processes and goals; the canonical order `≺` and canonical
   set values; most general unifiers with occurs check; substitution; fresh variants of
   clauses; sequential composition of a procedure body with its continuation.

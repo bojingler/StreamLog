@@ -1,0 +1,107 @@
+#!/bin/sh
+# sl-expect: run StreamLog programs on both machines and compare their visible traces
+# with the expectations written in each file.
+#
+# usage: sl-expect [--runs N] FILE...
+#
+# A file states what every run must show, in comment lines:
+#   % events: out!1 out!2 ✓    an allowed trace: the lines of `--trace`, joined by spaces
+#   % events: out!2 out!1 ✓    another allowed trace, if the program may also do this
+#   % input: inp?5             a line of standard input, in order (optional, repeatable)
+# A file without `% events:` is only type-checked.
+#
+# Each file is checked with `streamlog check`. Then it is run on the reference machine
+# (`ref run`: round-robin once, and N random schedules) and on the parallel runtime
+# (`run`: 1 worker, 4 workers, 4 workers with quantum 1, and the default; N times each).
+# Every trace must be one of the allowed traces, and every run must end with a status of
+# a run (0 to 4).
+#
+# Environment: STREAMLOG names the binary (default: `streamlog` on the PATH);
+# SL_MAX_STEPS bounds each reference run (default 100000).
+#
+# Exit status: 0 everything passed, 1 something failed, 64 usage.
+
+set -u
+
+usage() {
+  echo "usage: sl-expect [--runs N] FILE..." >&2
+  exit 64
+}
+
+bin=${STREAMLOG:-streamlog}
+steps=${SL_MAX_STEPS:-100000}
+runs=3
+if [ "${1:-}" = "--runs" ]; then
+  [ $# -ge 2 ] || usage
+  runs=$2
+  shift 2
+fi
+case $runs in '' | *[!0-9]*) usage ;; esac
+[ $# -gt 0 ] || usage
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/sl-expect.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+failed=0
+
+# try LABEL COMMAND...: runs one execution of the current file and compares its trace.
+try() {
+  label=$1
+  shift
+  "$@" < "$tmp/input" > "$tmp/out" 2> "$tmp/err"
+  status=$?
+  trace=$(tr '\n' ' ' < "$tmp/out" | sed 's/ *$//')
+  case $status in
+    0 | 1 | 2 | 3 | 4) ok_status=1 ;;
+    *) ok_status=0 ;;
+  esac
+  if [ $ok_status = 1 ] && grep -qxF -- "$trace" "$tmp/allowed"; then
+    passed=$((passed + 1))
+  else
+    bad=$((bad + 1))
+    # The first failing run of a file is shown in full; the others are counted.
+    if [ $bad = 1 ]; then
+      echo "FAIL $file: $label (status $status)"
+      echo "  got:      $trace"
+      sed 's/^/  allowed:  /' "$tmp/allowed"
+      head -n 20 "$tmp/err" | sed 's/^/  stderr:   /'
+    fi
+  fi
+}
+
+for file in "$@"; do
+  if ! "$bin" check "$file" > "$tmp/out" 2>&1; then
+    echo "FAIL $file: not accepted by \`streamlog check\`"
+    sed 's/^/  /' "$tmp/out"
+    failed=1
+    continue
+  fi
+  grep '^% events:' "$file" | sed 's/^% events:[[:space:]]*//; s/[[:space:]]*$//' > "$tmp/allowed"
+  if [ ! -s "$tmp/allowed" ]; then
+    echo "ok   $file (checked; it has no % events:)"
+    continue
+  fi
+  grep '^% input:' "$file" | sed 's/^% input:[[:space:]]*//' > "$tmp/input"
+  passed=0
+  bad=0
+  try "ref run" "$bin" ref run "$file" --trace --max-steps "$steps"
+  i=1
+  while [ $i -le "$runs" ]; do
+    try "ref run --schedule random:$i" "$bin" ref run "$file" --trace --max-steps "$steps" --schedule "random:$i"
+    try "run --workers 1" "$bin" run "$file" --trace --workers 1
+    try "run --workers 4" "$bin" run "$file" --trace --workers 4
+    try "run --workers 4 --quantum 1" "$bin" run "$file" --trace --workers 4 --quantum 1
+    try "run" "$bin" run "$file" --trace
+    i=$((i + 1))
+  done
+  if [ $bad = 0 ]; then
+    echo "ok   $file ($passed runs)"
+  else
+    echo "     $bad of $((passed + bad)) runs of $file failed"
+    failed=1
+  fi
+done
+
+exit $failed

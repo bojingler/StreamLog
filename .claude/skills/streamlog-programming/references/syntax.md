@@ -1,0 +1,177 @@
+# StreamLog concrete syntax, both front-ends
+
+Both syntaxes are read into the same core program, and all checking is done on the
+core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
+
+## Contents
+
+- Lexical rules
+- Formal syntax (`.sl`)
+- KL1-flavoured syntax (`.kl1`)
+- Desugaring table
+- Implicit variables (KL1)
+- Restrictions
+- Values in output, input and tests
+
+## Lexical rules
+
+- Identifiers: a letter or `_`, then letters, digits, `_`, `'`. Unicode letters count
+  (`φ`, `r'`), except `ν`, which is the binder keyword.
+- Integers: 64-bit; a literal outside −(2⁶³−1) … 2⁶³−1 is rejected. `-5` where a term is expected.
+- Strings: double quotes, escapes `\n \t \\ \"`.
+- `%` starts a comment to the end of the line. White space has no meaning.
+
+| Symbol | ASCII | | Symbol | ASCII |
+| --- | --- | --- | --- | --- |
+| `ν` | `new` | | `−` (mode) | `-` |
+| `∃` | `exists` | | `×` | `*` |
+| `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
+
+## Formal syntax (`.sl`)
+
+```
+program ::= item*
+
+item    ::= 'data' name '=' alt ('|' alt)*
+          | 'ext' name ':' type (',' name ':' type)*
+          | 'Ext' ':' name ':' type (',' name ':' type)*
+          | 'pred'  name ':' sig
+          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
+          | 'proc'  name ':' sig
+          | name '(' ident (',' ident)* ')' ':-' proc          clause
+          | ('main' | 'P₀' | 'P0') '=' proc                    initial process
+
+alt     ::= name [ '(' type (',' type)* ')' ]
+sig     ::= param ('×' param)*
+param   ::= '+' type | '−' type | 'prom' '(' type ')'
+type    ::= 'int' | 'string' | name | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+row     ::= '(' term (',' term)* ')'
+
+proc    ::= seq [ '|' proc ]
+seq     ::= '0'
+          | 'if' query 'then' seq 'else' seq
+          | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
+          | '(' 'ν' ident ':' type ')' seq                     new future
+          | '(' '∃' ident ':' type ')' seq
+          | '(' proc ')'
+          | action '.' seq
+
+action  ::= ident '⟨' term '⟩'                                 send
+          | ident '(' actual (',' actual)* ')'                 receive, or call
+          | equation | '(' equation ')'
+          | 'wait' ident '(' ident ')'
+          | 'spawn' name '(' actual (',' actual)* ')'
+          | 'once' query
+equation ::= term '=' term
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | ident '!' ':=' term | ident ':=' term              bind
+
+actual  ::= term | ident '!'
+query   ::= name '(' term (',' term)* ')'
+term    ::= ident | integer | string | name '(' term (',' term)* ')'
+```
+
+Notes:
+
+- Variables are not marked. An identifier denotes the innermost binder of that spelling
+  (a clause parameter, `∃`, `ν`, the variable of a receive or of a `wait`); otherwise a
+  constant, constructor or environment channel. Rebinding a spelling shadows it.
+- `f(e, …)` as an action is a receive if `f` is a channel, a procedure call if `f` is a
+  `proc`, and a pure call inside a pure clause.
+- `φ! := t` binds a future of the scope. Inside a procedure, a promise parameter `u` is
+  bound as `u := t`. In a call, `φ!` passes the capability; `u` passes a promise parameter on.
+- Pure clause bodies are written like processes, contain only `∃`, equations and pure
+  calls, and end in `0`.
+- `∃` and `ν` binders are parenthesized and scope over the rest of the sequence.
+- A table without `rows` is empty.
+
+## KL1-flavoured syntax (`.kl1`)
+
+Variables start with an upper-case letter or `_`; every other identifier is a symbol.
+Channels and futures are bound like variables, so their names are capitalized too.
+Declarations are directives; every item ends with a full stop.
+
+```
+program ::= item*
+
+item    ::= ':-' decl '.'
+          | name '(' Var (',' Var)* ')' [ ':-' body ] '.'      clause
+          | 'main' ':-' body '.'                               initial process
+
+decl    ::= 'data' name '=' alt ('|' alt)*
+          | 'ext' name ':' type (',' name ':' type)*
+          | 'pred'  name '(' param (',' param)* ')'
+          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ]
+          | 'proc'  name '(' param (',' param)* ')'
+
+body    ::= seq [ '|' body ]
+seq     ::= 'true'
+          | 'if' query 'then' seq 'else' seq
+          | '(' body ')'
+          | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
+          | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
+          | 'exists' Var ':' type [ ',' seq ]
+          | goal [ ',' seq ]
+
+goal    ::= chan '!' term                                      send
+          | chan '?' Var                                       receive
+          | Var '!' ':=' term | Var ':=' term                  bind
+          | 'wait' '(' Var ',' Var ')'
+          | 'spawn' name '(' actual (',' actual)* ')'
+          | 'once' query
+          | name '(' actual (',' actual)* ')'                  call
+          | term '=' term
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+```
+
+`alt`, `param`, `type`, `row`, `actual`, `query`, `term` are as in the formal syntax, with
+`-` for the output mode. `if` and a parenthesized body end the sequence they are in: the
+branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
+
+## Desugaring
+
+| KL1-flavoured | Formal |
+| --- | --- |
+| `G₁, G₂, …, Gₙ` | `G₁ . G₂ . … . Gₙ . 0` |
+| `true`, or a clause without a body | `0` |
+| `C ! t` | `c⟨t⟩` |
+| `C ? X` | `c(x)` |
+| `wait(F, X)` | `wait φ(x)` |
+| `F! := t`, `U := t` | `φ! := t`, `u := t` |
+| `new C : ch(τ, κ), …` | `(νc:τ, κ) …` |
+| `new F : fut(τ), …` | `(νφ:τ) …` |
+| `exists X : τ, …` | `(∃x:τ) …` |
+| `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
+| `if q then S₁ else S₂` | `if q then P₁ else P₂` |
+| `:- table t(…) = {rows}.` | `table t : … rows …` |
+
+## Implicit variables (KL1)
+
+A variable that no binder introduces is bound by `∃` at the front of its clause body,
+in order of first appearance. Binders are: clause parameters, `new`, `exists`, the
+variable of `C ? X`, and the variable of `wait(F, X)`. The type is inferred from the
+declarations: parameter types of calls and queries, constructor argument types, the
+payload type of a channel or future, the other side of an equation, the element type
+of an `all`. If nothing determines it, the program is rejected with a request to write
+`exists X : τ`. To bind a variable somewhere other than the front of the clause, write
+`exists` yourself.
+
+## Restrictions
+
+- Reserved words: `member tup all tabled once if then else wait spawn new exists data ext
+  Ext pred table proc rows row main int string ch fut set prom`.
+- A spelling is at most one of: constructor, environment channel, pure predicate,
+  procedure. Binders cannot reuse those spellings.
+- Predicates and procedures have at least one parameter. Constants are written without
+  parentheses.
+- Base types: `int`, `string`. Set element types contain no `ch` or `fut`.
+- Exactly one initial process. Mailbox capacity at least 1.
+
+## Values in output, input and tests
+
+A value is an integer, a string, a constant, a constructor applied to values, or a set
+`{v₁,…,vₙ}`. Output is canonical: no spaces, set elements in canonical order without
+duplicates (`pair(42,done)`, `{b,c,d}`). The canonical order is numeric for `int`,
+code-point lexicographic for `string`, declaration order of constructors for data types,
+then arguments left to right. On input a set may be written in any order and with
+duplicates.

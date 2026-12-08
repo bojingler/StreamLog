@@ -1,0 +1,114 @@
+---
+name: streamlog-embedding
+description: Embed and drive StreamLog programs from a host application. In Rust, through the streamlog_pim::Machine API (load, check, compile, start, wait_event, offer inputs, inspect futures, deadlock report, interrupt, devices). From any other language, through the line protocol of `streamlog run` over pipes. Use this skill whenever someone wants to call StreamLog from Rust or another program, connect environment (Ext) channels to an application, feed inputs or collect outputs programmatically, or run @gpu all on a chosen device from code.
+---
+
+# Embedding StreamLog in a host application
+
+A StreamLog program talks to the outside only through its environment channels (`Ext`).
+The host plays the environment: it receives every `c!v` the program sends, and it may
+offer an input `c?v` whenever a task is receiving on `c`. Only values of external types
+cross: data, sets, `int`, `string`; never channels or futures.
+
+There are two ways in. Pick by host language.
+
+## From Rust: `streamlog_pim::Machine`
+
+The crates are not on crates.io. Depend on a checkout of the StreamLog repository by
+path (or by git, once you have access to the repository):
+
+```toml
+[dependencies]
+streamlog-core    = { path = "../StreamLog/crates/streamlog-core" }
+streamlog-syntax  = { path = "../StreamLog/crates/streamlog-syntax" }
+streamlog-check   = { path = "../StreamLog/crates/streamlog-check" }
+streamlog-pim     = { path = "../StreamLog/crates/streamlog-pim" }
+streamlog-devices = { path = "../StreamLog/crates/streamlog-devices" }   # only to pick a device
+```
+
+Rust 1.85 or later, edition 2024. No other crates are pulled in.
+
+The steps are always the same:
+
+1. **Parse**: `streamlog_syntax::load(src, Syntax::Kl1 | Syntax::Formal)` returns a
+   `Program` or diagnostics (`Display`). `Syntax::of_path(path)` picks the syntax by file
+   extension.
+2. **Check**: `streamlog_check::check_program(&prog)`. Never skip it: the runtime trusts
+   that the program is well-typed.
+3. **Compile**: `streamlog_pim::load(&prog)` computes `ext(p)` of the eligible predicates and
+   returns the code. `load_with(&prog, &|rules| streamlog_devices::extensions(name, rules).map(|e| e.ext))`
+   computes them on a device instead.
+4. **Start**: `Machine::start(code, config)` with a `Config` (below). The run starts at once,
+   on its own worker threads.
+5. **Serve events** in a loop with `wait_event()` (or `next_event(timeout)`):
+
+| `Event` | Meaning | Host action |
+| --- | --- | --- |
+| `Label(Label::Out(c, v))` | the program sent `v` on `c` | consume it |
+| `Label(Label::Err(e))` | a task failed with `e` | log it; the run goes on |
+| `Quiescent` | nothing can move without the environment | `offer(&c, &v)` an input, or `interrupt()` to end the run |
+| `Halt(Outcome::Completed)` | `✓`: no task remains | done; errors happened if any `Err` came |
+| `Halt(Outcome::Deadlocked)` | `δ` | `deadlock_report()` says who waits on what |
+| `Stopped(Stop::Resource(_))` | the task limit was hit | report it |
+| `Stopped(Stop::Fault(_))` | an internal check failed | a StreamLog bug; keep the program |
+
+After `Halt` or `Stopped`, nothing more comes.
+
+Other calls on `Machine`:
+
+- `offer(&channel, &value) -> Result<(), String>`: refused, with nothing changed, unless a task
+  is receiving on the channel and the value has its payload type. Build values with
+  `streamlog_syntax::parse_value(&prog, "pair(42,done)")` and channel names with
+  `Symbol::new("inp")`.
+- `receiving()`: the environment channels a task is receiving on (stable while quiescent).
+- `inspect(&φ)`: the state of a future bound by the `ν` prefix of the initial process
+  (`FutState::None`, `Some(v)` or `Err(e)`).
+- `trace()`: the visible labels so far, inputs included.
+- `interrupt()`: ends the run from outside; returns whether it was waiting and whether an
+  `err` had been emitted. Needs `&mut self`.
+- `device_diagnostics()`: what a device failed on, if a batch had to fall back to `cpu`.
+
+`Config` (all fields public; start from `Config::default()`):
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `workers` | worker threads | number of cores |
+| `quantum` | transitions per turn before a task yields | 256 |
+| `max_tasks` | live tasks before a resource stop | 1,000,000 |
+| `jitter` | `Some(seed)`: random turn lengths, to shake out schedule assumptions in tests | `None` |
+| `batch` | `Some(Policy { size, timeout })` batches `@gpu all`; `None` evaluates each at its own step | size 256, timeout 1 ms |
+| `engine` | `Some(streamlog_devices::engine(name, &code.extensions())?)` evaluates batches on a device | `cpu` |
+| `record` | test mode only | `None` |
+
+A complete host, which compiles against the crates and runs on `cpu` and `metal`, is in
+[references/host.rs](references/host.rs). Read it before writing a host: it shows the
+event loop, input offering, device selection and the exit statuses used by the command
+line (0–5 for runs; 65 rejected, 69 device unavailable, 70 internal).
+
+Things to know:
+
+- `wait_event()` blocks without limit, because a StreamLog run has no time limit. Use
+  `next_event(timeout)` when the host must stay responsive.
+- A run that waits for input never ends by itself (that is the semantics, not a hang).
+  Decide in the host when the environment is done, and call `interrupt()`.
+- Inputs can be offered only while a task is receiving. To queue inputs ahead, keep them
+  in the host and offer the next one at each `Quiescent`.
+
+## From any other language: `streamlog run` over pipes
+
+Start `streamlog run <file>` as a child process (add `--trace` to also see inputs, errors
+and the outcome on standard output):
+
+- read standard output line by line: each line is `c!v` (with `--trace`, also `c?v`,
+  `err(e)`, and finally `✓` or `δ`);
+- write inputs to standard input as lines `c?v` (or `c v`). The runtime reads the next line
+  only when the run is waiting, and delivers it only if a task is receiving on that
+  channel at that moment; otherwise, and for malformed or ill-typed lines, it reports the
+  line on standard error and skips it. Writing ahead is therefore safe only when the
+  lines come in the order in which the program receives them;
+- close standard input to end a waiting run: it exits with status 4;
+- read standard error for diagnostics and the deadlock report, and use the exit status
+  (0–5 for runs, 64–70 for the tool) as the result.
+
+Values are printed canonically and without spaces (`{b,c,d}`, `pair(42,done)`), so a
+line can be split at the first `!` or `?`.

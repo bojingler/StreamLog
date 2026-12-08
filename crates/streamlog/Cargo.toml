@@ -12,6 +12,12 @@ workspace = true
 name = "streamlog"
 path = "src/main.rs"
 
+# The host program of the Claude Code skill streamlog-embedding. It is built and linted
+# with the workspace, so that it stays in step with the API it shows.
+[[example]]
+name = "embedding"
+path = "../../.claude/skills/streamlog-embedding/references/host.rs"
+
 [dependencies]
 streamlog-core.workspace = true
 streamlog-syntax.workspace = true

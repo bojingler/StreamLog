@@ -1,0 +1,134 @@
+---
+name: streamlog-bulk-queries
+description: Choose between once, if, all, tabled all and @gpu all in StreamLog, make predicates GPU-eligible (all-output, function-free Datalog over tables), model relations as tables and recursive rules, and run bulk queries on devices (cpu, metal, opencl, cuda) with batching options. Use this skill whenever a StreamLog program queries relations, computes closures or joins, uses or should use tabled all / @gpu all, is rejected as "not GPU-eligible", diverges in an all query, or when someone asks about GPU acceleration, devices, batching or query performance in StreamLog.
+---
+
+# Bulk queries in StreamLog
+
+## Pick the query form
+
+| Form | Evaluates | Terminates | Needs |
+| --- | --- | --- | --- |
+| `once p(…)` | the first answer of the depth-first search | if the search reaches an answer | any pure predicate; no answer is an error |
+| `if p(…) then … else …` | the first answer, or the else branch | if the search does | any pure predicate |
+| `D = all(T : p(…))` | every answer, depth first | only if the whole search tree is finite | any pure predicate |
+| `D = tabled all(T : p(…))` | the least fixpoint `ext(p)`, bottom up | always | `p` GPU-eligible |
+| `D = @gpu all(T : p(…))` | the same as `tabled all`, in batches on a device | always | `p` GPU-eligible |
+
+`tabled all` and `@gpu all` have the *same* meaning: `@gpu` is a placement annotation and
+never changes a result. Where `all` terminates, all three `all` forms give the same set.
+Which one runs is chosen in the source and never by the implementation, so choose
+deliberately:
+
+- Recursive relations (paths, ancestors, reachability, closures) → `tabled all`. Under
+  `all`, left recursion or a cycle in the data makes the search infinite and the task
+  never returns. Nothing is ever delivered in part.
+- Many tasks issuing the same kind of query, or large relations → `@gpu all`.
+- Predicates that need constructors, sets, `member` or input parameters → `all`, `once`
+  or `if`. Keep their search trees finite.
+
+## GPU eligibility
+
+A predicate `p` is GPU-eligible when
+
+1. `p` is a table, or is declared all-output: `pred p : −τ₁ × … × −τₙ`; and
+2. every clause of `p`, and of every predicate reachable from it, is function-free (only
+   variables and constants: no constructors, no set values, no `member`), and every
+   reachable predicate is a table or all-output too.
+
+Only the fragment reachable from `p` matters; constructors elsewhere in the program are
+fine. The checker says which condition failed:
+
+```text
+prog.sl: main: `succ` is not GPU-eligible, as `tabled all` and `@gpu all` require: it has an input parameter (gpu, §3.6)
+prog.sl: main: `wp` is not GPU-eligible, as `tabled all` and `@gpu all` require: in a clause of `wp`, the equation `x = w(z)` is not function-free (gpu, §3.6)
+```
+
+How to restructure:
+
+- **Input parameter** → make it `−` and put the constant in the query:
+  `tabled all(Y : reach(zurich, Y))`. Constants in the query select rows by unification,
+  and a repeated variable (`p(X, X)`) selects rows with equal components.
+- **Constructor in a clause** → build the term in the *template* instead:
+  `tabled all(link(X, Y) : ancestor(X, Y))`. The template is applied to each answer and may
+  use any constructor.
+- **Data that lives in terms** → flatten it into tables of constants, one column per field.
+- **Sets or `member`** → not expressible in the eligible fragment; use `all`.
+
+## Results
+
+The result is a set value in canonical order without duplicates: distinct answers with
+the same template instance count once. The destination is *unified* with the set. A
+fresh variable is bound; an equal set succeeds without effect (so `all` can serve as an
+equality test); any other value makes the task fail with `err(fail)`.
+
+There are no aggregates. To count or sum, send the set to the host, or walk it with
+`member` in pure code over a data type such as `s(z)`.
+
+## Devices and batching
+
+`streamlog run` collects the `@gpu all` queries of all tasks into batches and evaluates
+each batch on a device. With `--device`, the device also computes `ext(p)` of every
+eligible predicate when the program is loaded. `tabled all` is answered at its own step,
+on the CPU, from the same `ext(p)`. `ref run` (the reference machine) evaluates every query
+at its own step and has no batches.
+
+| Option of `run` | Meaning | Default |
+| --- | --- | --- |
+| `--device <name>` | where batches (and, with this option, `ext(p)`) are evaluated | `cpu` |
+| `--batch <n>` | flush a batch when it has n requests | 256 |
+| `--flush <ms>` or `--flush none` | flush when the oldest request has waited that long, or never by time | 1 |
+
+A batch is also flushed whenever no task can run, so a lone query is never held back.
+None of these options can change what a program does. Batching must not be observable,
+and the test suites check that.
+
+`streamlog devices` lists the devices and whether this machine has them:
+
+| Device | What it is |
+| --- | --- |
+| `cpu` | the reference device; every other device is tested against it |
+| `rows` | the definition itself, over rows of terms (slow; for checking) |
+| `host` | the GPU kernels compiled as Rust, on the CPU |
+| `metal` | Apple GPUs |
+| `opencl` | OpenCL GPUs |
+| `cuda` | NVIDIA GPUs; implemented but not yet verified on real hardware |
+
+A device that this machine does not have ends the command with status 69 before the run
+starts. A device that fails during the run is made up for on the CPU, with a diagnostic
+on standard error, and the result is the same. A device counts as conforming on a
+machine when `streamlog device check <name>` and `streamlog conform --device <name>` both
+pass there (the `conform` command needs the StreamLog repository's conformance directory).
+
+## Performance
+
+- `ext(p)` is computed once, at load time, by semi-naive bottom-up evaluation. Queries
+  are then matches against stored rows. A long load followed by fast queries is normal.
+- Devices pay a fixed cost per launch. On the machine where StreamLog is developed (Apple
+  M4 Max), `metal` computed a 5.1-million-row closure about 1.5 times faster than `cpu`,
+  and `cpu` was faster on a 0.8-million-row one. Measure your own program:
+  `time streamlog run prog.kl1 --device metal` against `--device cpu`. `streamlog bench`
+  measures the engines on synthetic programs only.
+- Many small `@gpu all` queries gain from larger batches; a single query gains nothing
+  from batching.
+
+## Example
+
+```kl1
+% events: out!{bob,cy,dee} links!{link(ann,bob),link(ann,cy),link(ann,dee),link(bob,cy),link(bob,dee),link(cy,dee)} ✓
+:- data person = ann | bob | cy | dee.
+:- data link = link(person, person).
+:- ext out : ch(set(person)).
+:- ext links : ch(set(link)).
+
+:- table parent(-person, -person) = {(ann, bob), (bob, cy), (cy, dee)}.
+:- pred ancestor(-person, -person).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Y) :- parent(X, Z), ancestor(Z, Y).
+
+main :- S = @gpu all(Y : ancestor(ann, Y)), out ! S,
+        L = tabled all(link(X, Y2) : ancestor(X, Y2)), links ! L.
+```
+
+Run it with `streamlog run family.kl1 --device metal` (or `opencl`) where the machine
+has that device; the output is the same on every device.

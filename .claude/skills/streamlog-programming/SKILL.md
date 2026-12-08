@@ -1,0 +1,123 @@
+---
+name: streamlog-programming
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, and the query forms once, if, all, tabled all and @gpu all. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+---
+
+# Writing StreamLog programs
+
+StreamLog descends from the Fifth Generation languages (KL1, GHC, Parlog). Treat it
+as a small, strict language: every program goes through a type, mode and linearity
+checker before it runs, and the checker is right more often than intuition from
+Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix before you go on.
+
+## The model in twelve rules
+
+1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
+   effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
+   declares a *procedure*: it is deterministic, has exactly one clause, and does all the
+   effects. Failure inside a search means backtracking. Failure in a procedure, for example
+   an equation that does not unify, is an error, `err(fail)`.
+2. **Effectful code reaches pure code only through a query form.** These are `once p(…)`
+   (first answer, an error if none), `if p(…) then … else …`, `D = all(T : p(…))`,
+   `D = tabled all(T : p(…))` and `D = @gpu all(T : p(…))`. Calling a `pred` directly as an
+   action is rejected.
+3. **Modes.** Every parameter is `+` (input: ground at the call) or `−` (output: ground
+   when the clause succeeds). A predicate or procedure must ground all its outputs and,
+   in pure clauses, every `∃` variable too. The analysis is conservative: if a variable
+   is ground only by aliasing, the checker does not know it.
+4. **Ground messages.** Whatever is sent on a channel, bound to a future or passed as a
+   `+` argument must be ground.
+5. **Futures.** `(νφ:τ)` (KL1: `new F : fut(τ)`) creates a future. The read side `φ` can be
+   copied freely and read with `wait φ(x)`. The write side `φ!` is *linear*: on every path
+   it is used exactly once, by `φ! := t`, by passing it to a `prom(τ)` parameter, or by
+   handing it to a `spawn`. Dropping it and using it twice are both rejected. If the task
+   that owns `φ!` fails, `φ` is poisoned and its readers get `err(poisoned(e))`.
+6. **Channels** are shared mailboxes with a capacity of at least 1: `(νc:τ, κ)` (KL1:
+   `new C : ch(τ, κ)`). A send blocks while the mailbox is full; a receive blocks while it
+   is empty. A mailbox is first in, first out. Channel names are ordinary values: put a
+   reply channel inside a request. Write capabilities are not values and cannot be sent.
+7. **Tasks.** `P | Q` in the initial process, and `spawn q(…)` anywhere, start tasks.
+   A procedure body is sequential: no `|` in it, ever. A spawned procedure gets ground
+   value arguments and moved promises; it may not have `−` parameters (results come back
+   through a future or a channel).
+8. **Variables are task-local.** Tasks share only channels and futures. `|` copies
+   variables, so binding `x` on one side does nothing to the other side.
+9. **Tables** are sets of constant rows: `table edge : −node × −node rows (a,b), (b,c)`.
+   They have no handwritten clauses, and their rows are enumerated in canonical order,
+   not in the order written.
+10. **The environment** is reached through `Ext` channels (KL1: `:- ext name : ch(τ).`). Their
+    payload types must be *external*: no channels or futures inside, and at least one value.
+    With the command line, every `c!v` goes to standard output, and inputs come from standard
+    input as lines `c?v` or `c v`.
+11. **No arithmetic, no comparison, no string operations.** `member` is the only built-in.
+    Integers and strings are literals you can match and copy, not compute with. Model
+    counters and orders with data types (`data nat = z | s(nat)`) or with tables.
+12. **Set values** are produced only by the `all` forms. They cannot be written in a
+    program, only consumed by unification or by `member(x, S)` in pure code.
+
+The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
+variables are in [references/syntax.md](references/syntax.md). Read it before writing
+anything non-trivial in a syntax you have not used in this conversation yet.
+
+## Choosing the syntax
+
+- **KL1-flavoured (`.kl1`)** is easier to write: capitalized variables, `,` between goals,
+  implicit `∃` for variables whose type follows from the declarations.
+- **Formal (`.sl`)** is the notation of the specification (`ν`, `∃`, `c⟨t⟩`, `. 0`). Every
+  Unicode symbol has an ASCII spelling (`new`, `exists`, `<t>`, `-`, `*`, `main =`).
+
+If a project already has files, keep to their syntax. `streamlog fmt <file> --kl1`,
+`--formal` or `--ascii` converts a program and is also a quick way to see how the checker
+reads it: KL1 implicit variables come out as explicit `exists`.
+
+## Workflow
+
+1. Declare the data types, the `Ext` channels and the signatures first. The modes are
+   where the design happens: decide for each argument who grounds it.
+2. Write pure predicates for decisions and searches, procedures for effects and tasks.
+3. Run `streamlog check <file>` after each change. A rejection names the clause, the
+   construct and the rule. [references/rejections.md](references/rejections.md) gives
+   the usual causes and fixes.
+4. Run it and pin down its behaviour as described in the **streamlog-run-and-test** skill.
+   For queries over larger relations, see **streamlog-bulk-queries**. To drive a program
+   from Rust, see **streamlog-embedding**.
+
+## Patterns
+
+[references/idioms.md](references/idioms.md) holds complete programs that pass the
+checker and give the stated traces on both machines:
+
+- delegating a result to a spawned task through a future;
+- a producer and consumer on a bounded channel, with a stop message;
+- a server that spawns one handler per request and is shut down cleanly;
+- searching with `once`, and collecting with `all`;
+- transitive closure with `tabled all` and `@gpu all`;
+- a loop that serves inputs from the environment;
+- consuming a set with `member`.
+
+Branching on the shape of a value is done with a pure predicate in an `if`: write
+`pred item_of : +msg × −int` with the clause `item_of(m, n) :- (m = item(n)) . 0`, then
+`if item_of(m, n) then … else …`. An equation in a procedure is not a test: if it fails,
+the task fails.
+
+## What the language does not have
+
+Don't invent these. Each has a usual workaround:
+
+| Missing | Instead |
+| --- | --- |
+| arithmetic, `<`, string functions | data types (`s(z)`), tables of facts, or a host that computes |
+| closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
+| select over several channels | one channel carrying a data type with one constructor per source |
+| sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
+| negation, cut, assert | `if … then … else …`; tables are fixed at load time |
+| aggregates (count, sum) | collect a set with `all`, then let the host count |
+| rendezvous channels | capacity 1 and a reply channel |
+
+A server that waits on its inbox after its last client has gone is *deadlocked* in the
+sense of the language (exit status 2), not idle. Stop servers with a message.
+
+## Reporting
+
+When you hand over a program, say which syntax it is in, that `streamlog check` accepts
+it, and what it printed when you ran it. If you could not run it, say so.

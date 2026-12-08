@@ -1,6 +1,6 @@
 # StreamLog
 
-> "We have decided to make it. The West must decide what to do about it."
+> "Claude and I have decided to make it. The West must decide what to do about it..."
 > — after Feigenbaum and McCorduck, *The Fifth Generation* (1983)
 
 StreamLog is a concurrent logic language in the tradition of the Fifth Generation Computer
@@ -143,7 +143,7 @@ cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theor
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults
 cargo test -p streamlog-devices   # the GPU devices of this machine; generated programs on each
-cargo test -p streamlog           # the command line and its exit statuses
+cargo test -p streamlog           # the command line and its exit statuses; the programs of the Claude Code skills
 ```
 
 The property tests generate 150 programs each by default. `STREAMLOG_PROPERTY_RUNS=2000`
@@ -227,6 +227,32 @@ The proofs need Lean 4 (the version is pinned in `proofs/lean-toolchain`):
 cd proofs && lake build
 ```
 
+## Claude Code
+
+The repository carries [Claude Code](https://code.claude.com) skills for people who write
+StreamLog programs, in `.claude/skills/`:
+
+| Skill | What it teaches |
+| --- | --- |
+| `streamlog-programming` | The language in both syntaxes, tested idioms, and why the checker rejects a program |
+| `streamlog-run-and-test` | The command line, exit statuses and diagnostics, debugging, and tests with `% events:` through the bundled `sl-expect` script |
+| `streamlog-bulk-queries` | `all`, `tabled all` and `@gpu all`, GPU eligibility, devices and batching |
+| `streamlog-embedding` | Running programs from a Rust host, or from any program over pipes |
+
+Claude Code finds them by itself in a clone of this repository. To use them in a project of
+your own, add the repository as a plugin marketplace and install the plugin `streamlog`
+(while the repository is private, this needs access to it):
+
+```
+claude plugin marketplace add ./StreamLog      # a local clone; or OWNER/StreamLog from GitHub
+claude plugin install streamlog@streamlog
+```
+
+The skills are held to the implementation. Every program in them passes the checker and
+shows its stated trace on both machines (`cargo test -p streamlog --test skills`), and the
+host program of the embedding skill is built and linted with the workspace. They change in
+the same commit as what they describe.
+
 ## Layout
 
 | Path | Contents |
@@ -245,6 +271,8 @@ cd proofs && lake build
 | `conformance/` | Every normative example and case of the specification as a file; see its README |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
+| `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
+| `.claude-plugin/` | The plugin marketplace of this repository |
 
 ## Lineage
 

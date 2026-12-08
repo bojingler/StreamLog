@@ -1,0 +1,118 @@
+# Why `streamlog check` rejects a program, and what to do
+
+A rejected program makes the tool exit with status 65. Parse errors are reported as
+`file:line:col: message`, type errors as `file: <where>: message (rule)`. `<where>` is
+`main`, `clause of q` for a procedure, or `clause n of p` for a pure predicate. The rule in
+parentheses is the typing rule of the specification that failed (`send`, `bind`, `spawn`,
+`end`, `p-end`, `query`, `gpu`, …).
+
+## Contents
+
+- Groundness and modes
+- Futures and promises (linearity)
+- Tasks and procedures
+- Queries and predicates
+- Declarations and syntax
+- Examples the test suite keeps honest
+
+## Groundness and modes
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `the message x is not known to be ground (send)` | sending a variable nothing has bound | bind it first: receive it, `wait` for it, get it from `once`, or unify it with a ground term |
+| `y must be ground when the body finishes and is not known to be (end)` | a `−` parameter of a procedure is never bound | bind every output on every path, including both branches of each `if` |
+| `w must be ground when the body finishes … (p-end)` | in a pure clause, an output or an `∃` variable is left unbound, or only equated with other unbound variables | every local of a pure clause must end up ground; drop unused locals |
+| `the input argument x of p is not known to be ground (query)` | a `+` argument of a query is unbound | ground it before the query, or make the parameter `−` |
+| `argument 1 of q, x, is not known to be ground (spawn)` | a spawned call gets an unbound value | spawns take ground values only |
+
+The analysis does not track aliasing: after `X = Y` with both unbound, binding `Y` later
+does not make `X` known to be ground. Unify with the ground term directly.
+
+## Futures and promises (linearity)
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `the write capability φ! is never used … no weakening (newf, end)` | a future is created and never bound | bind it on every path, or pass it to a `prom` parameter or a `spawn` |
+| `the write capability φ! is used more than once (bind)` | bound twice, or bound after it was passed on | one use per path; after `spawn q(φ!)` only the spawned task may bind it |
+| `u is not a write capability: it is not a promise variable of Π (bind)` | a receive, `wait` or `∃` reuses the name of a promise parameter, which shadows it | give the binder another name |
+| `expected >, found !` at `c⟨φ!⟩` | trying to send a write capability | send a reply channel instead, or spawn the task that will bind the future |
+
+## Tasks and procedures
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `a procedure body is a sequential process: it contains no \| (§1.6)` | `\|` inside a procedure | use `spawn` for each extra task; `\|` is for the initial process |
+| `q has a − value parameter and cannot be spawned (spawn)` | spawning a procedure with outputs | return the result through a `prom(τ)` parameter or a reply channel |
+| `p is a pure predicate; effectful code reaches it only through once, if or an all form` | calling a `pred` as an action | write `once p(…)`, `if p(…) then … else …`, or an `all` form |
+
+## Queries and predicates
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `q is not a declared pure predicate (query)` | the predicate is undeclared, or it is a `proc` used in `once`/`if`/`all` | declare it with `pred` or `table`; procedures cannot be queried |
+| `p takes 1 argument(s), 2 given (query)` | wrong arity | match the signature |
+| `p is not GPU-eligible … it has an input parameter (gpu, §3.6)` | `tabled all`/`@gpu all` over a predicate with a `+` parameter | make every parameter `−` and select with constants in the query |
+| `p is not GPU-eligible … the equation x = w(z) is not function-free` | a reachable clause builds or matches a constructor, a set or `member` | move term building into the template of the query; keep clauses to variables and constants |
+| `t is declared by table: … cannot head a handwritten clause` | clauses for a table | declare a `pred` that calls the table |
+
+## Declarations and syntax
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `the payload type ch(int) of an environment channel must be external` | an `Ext` channel carries channels or futures, or an uninhabited type | only data, sets, `int`, `string` cross the boundary |
+| `set values are runtime values and cannot be written in a program` | a set literal `{…}` in the source | build the set with an `all` form |
+| `a mailbox capacity κ must be at least 1` | `(νc:τ, 0)` | rendezvous channels do not exist; use capacity 1 |
+| `the type of Y cannot be inferred from the declarations; bind it with exists Y : τ` | a KL1 implicit variable with no typed position | write `exists Y : τ` |
+| `expected ., found main` | a KL1 directive without its final full stop | end every KL1 item with `.` |
+| `a program has one initial process` | two `main`/`P₀` | merge them, with `\|` or `spawn` |
+
+## Examples the test suite keeps honest
+
+Each block below must be rejected with a message that contains the text after
+`% expect-error:`. If the implementation changes a message, the repository's test
+fails and this page is updated with it.
+
+```sl
+% expect-error: is never used
+Ext: out : ch(int)
+P₀ = (νφ:int) out⟨1⟩ . 0
+```
+
+```sl
+% expect-error: is not known to be ground (send)
+Ext: out : ch(int)
+P₀ = (∃x:int) out⟨x⟩ . 0
+```
+
+```sl
+% expect-error: cannot be spawned
+Ext: out : ch(int)
+proc make : −int
+make(y) :- (y = 7) . 0
+P₀ = (∃x:int) spawn make(x) . out⟨x⟩ . 0
+```
+
+```kl1
+% expect-error: effectful code reaches it only through
+:- data d = a | b.
+:- ext out : ch(d).
+:- pred p(-d).
+p(X) :- X = a.
+main :- p(X), out ! X.
+```
+
+```sl
+% expect-error: it has an input parameter
+data node = a | b
+Ext: out : ch(set(node))
+table edge : −node × −node rows (a,b)
+pred succ : +node × −node
+succ(x, y) :- edge(x, y) . 0
+P₀ = (∃s:set(node)) (∃y:node) (s = tabled all(y : succ(a, y))) . out⟨s⟩ . 0
+```
+
+```kl1
+% expect-error: cannot be inferred
+:- ext out : ch(int).
+main :- X = Y, out ! 1.
+```

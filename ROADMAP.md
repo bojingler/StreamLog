@@ -4,8 +4,9 @@ This is where StreamLog is going. For what exists today see the status table in
 [`README.md`](README.md); for what has changed see [`CHANGELOG.md`](CHANGELOG.md).
 
 The order of work follows §6 of the specification: an executable semantics and checked
-proofs of the static layer come before any new language feature. The project runs in three
-stages, as ICOT's did. A stage ends at a gate; a gate is a list of tests that pass, not a date.
+proofs of the static layer come before any new language feature. The project ran in three
+stages, as ICOT's did; a fourth, planned, puts the whole machine to work. A stage ends at a
+gate; a gate is a list of tests that pass, not a date.
 
 ## Stage 1 — PSI: the language as a checked, executable object
 
@@ -74,8 +75,7 @@ The map from §4 to the proofs, with every hypothesis the mechanization made exp
 - [x] Host interface for environment channels: `streamlog run` and the embedding interface
 - [x] Test mode for both harnesses; `tabled all` on the CPU
 - [x] `streamlog conform`: every case of the specification on either machine
-- [ ] Fair work stealing behind the same interface. Not needed for the gate; it waits for
-      measurements that show the shared queue to be the bottleneck
+- [ ] Fair work stealing behind the same interface. Not needed for the gate; moved to Stage 4
 
 **Gate 2.** B, S and G (for `all` and `tabled all`) pass on PIM with 1 to 16 workers, and
 generated programs agree with PSI.
@@ -115,25 +115,113 @@ Both items carried from Gate 2 are closed. The batch shapes and the batch record
 tested, and the device backend got the treatment the runtime got: sixteen faults injected
 into a device and three engines that misroute a batch, all caught.
 
+## Stage 4 — The whole machine: every core, every device
+
+Planned on 2026-12-08; not started. The runtime already spreads *tasks* over all cores:
+sixteen independent tasks on sixteen workers run 9.3 times as many inferences per second
+as one. Three kinds of work still run on one core: the search of a single query (`all`,
+`once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
+oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
+to work on all three, then lets several devices work at once.
+
+Nothing in it changes the language. Every item is an evaluation strategy that the
+specification already permits: the per-query obligation after Theorem 4 (§4.3) for
+searches, the backend obligation (§3.6) and the batch record (§5.1) for bulk queries. Every
+item is tested against PSI and against `cpu`, as everything before it was.
+
+- [ ] **Measure first.** Profile `streamlog bench` at 1, 4, 8, 12 and 16 workers, with
+      performance and efficiency cores told apart, in timed runs. Find what holds the
+      top-down engine at 9.3 times on 16 workers (candidates: the shared run queue and
+      registry of resources, frames that are not reclaimed within a search, deep copies of
+      constructed terms) and where the bulk engine spends its time (known: a primitive is
+      several kernel launches, each waited for; the sort is a bitonic network; every round
+      of `ext(p)` sorts the whole relation again, where merging two sorted tables would do).
+- [ ] **A multicore CPU device, `cores`.** The kernels exist in Rust already: the `host`
+      device runs them on the calling thread. `cores` launches each grid over a pool of
+      scoped threads, with the standard library only. Where a CPU algorithm beats the
+      GPU-style one (a merge or radix sort instead of the bitonic network, a merge join),
+      `cores` uses it: the contract fixes results, not algorithms. It must conform like any
+      device: `device check cores`, `conform --device cores`, generated programs, and
+      injected faults that the tests catch.
+- [ ] **`ext(p)` in parallel at load.** Derived predicates that do not depend on each other
+      (independent strongly connected components of the dependency graph) are computed at
+      the same time; within a component, each round is spread over the device.
+- [ ] **Or-parallel `all`.** Idle workers take unexplored branches of a running `all`
+      search (splitting the stack at choice points), and the answers are merged into the
+      set. The per-query obligation allows any strategy for `all` that stays in the query
+      exactly when the reference traversal is infinite and otherwise yields the same set.
+      Exploring the whole tree in parallel does both, because the search tree is finitely
+      branching and therefore finite exactly when its traversal is. Helper steps count
+      against the issuing task's turns, so the fairness requirements F1–F6 still hold.
+      `once` and `if` come after, and only speculatively. An answer found in parallel may be
+      taken only once everything to its left in depth-first order is exhausted, because the
+      obligation demands the depth-first first answer and demands divergence when the
+      depth-first search diverges before reaching any answer.
+- [ ] **Fair work stealing** for the run queue (moved here from Stage 2), in a form that
+      keeps first-in first-out fairness, if the measurements show the shared queue to be
+      the bottleneck.
+- [ ] **A composite device, `xpu`: every device at once** (below).
+
+**Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`
+passes every suite and agrees with PSI on generated programs with 1 to 16 workers. Any new
+lock protocol is model-checked with loom. The timed runs are reported as they come out,
+including the steps that do not pay.
+
+### `xpu`: a device, not an annotation
+
+Combining every resource of the machine for bulk queries is feasible and worth doing, but
+as a device chosen when the program is run, `streamlog run prog.sl --device xpu`, and not
+as a new keyword `@xpu all`:
+
+- `@gpu` changes no result (§4.3, Theorem 4(a)). It marks a query as a bulk query, and
+  where that query runs is already decided when the program is run (`--device`). An `@xpu`
+  keyword would mean exactly what `@gpu` means, and naming hardware in the source makes
+  programs no more portable.
+- A keyword is a change to the language, which this project makes only after the
+  specification has changed (§6). If anything is proposed for v0.9, it is a neutral
+  spelling of the one bulk annotation, not a second one.
+
+The design of `xpu`:
+
+- It routes **whole batches**. The batch record of §5.1 names one device per physical
+  evaluation, and a shared batch must be one evaluation, so a batch is never split across
+  devices. Small batches go to `cores`, large ones to a GPU, by a crossover measured when
+  the device starts: on the M4 Max, Metal beat `cpu` at 5.1 million rows and lost at
+  0.8 million.
+- It keeps several batches in flight at once, on different devices.
+- At load, it computes independent components of `ext(p)` on different devices. Splitting
+  a single large join between devices comes later, and only if it pays.
+- It is exact by construction: every member is a conforming device, so no result depends
+  on the route. It is tested as a device, and also with forced routes (every batch to each
+  member in turn) and with a fault injected into one member.
+- On Apple silicon the CPU and the GPU share memory. Buffers shared without copies (Metal's
+  shared storage mode) would make moving work between them cheap; today every batch is
+  copied to the device and back.
+
+What to expect: `xpu` gains on workloads with many batches or several independent
+predicates. A single small query gains nothing. It does not become the default until timed
+runs show it beating the best single device on real programs.
+
 ## What comes next
 
-Nothing here is scheduled. In the order I would take them:
+In the order I would take them:
 
-1. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
-   two are code that compiles.
+1. **Stage 4**, above: the cores first, then every device at once.
 2. **The open proofs** of the proof room above, the unification theory first: it removes
    the one unproved hypothesis of Theorem 1.
-3. **Speed, with measurements first.** The devices were built to be right and are not
-   tuned. Known costs: a primitive is several kernel launches, each waited for; the sort
-   is a bitonic network; every round of `ext(p)` sorts the whole relation again, where a
-   merge of two sorted tables would do. In the pure
-   engine, frames are not reclaimed within one search, and the children of a constructed
-   term are copied deeply. In the runtime, all workers share one run queue and one
-   registry of resources.
-4. **Fair work stealing** behind the scheduler's interface, if measurements show the
-   shared queue to be the bottleneck.
-5. **A device that is not C**: the contract allows one that ports the kernels by hand
+3. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
+   two are code that compiles.
+4. **A device that is not C**: the contract allows one that ports the kernels by hand
    (Vulkan or WebGPU, say) and passes the same tests.
+
+Standing work, at every change: the Claude Code skills for application developers
+(`.claude/skills/`) follow the language, the command line, the devices and the host API,
+and their test keeps every program in them honest. The plugin that carries them is
+published with Alpha 0.1.0, when the repository becomes public, and not before.
+
+Known limit for developers: the reference machine (`ref run`) slows down sharply as a
+search grows. With validation, a left-recursive `all` took 5 s for 1,000 steps and 142 s
+for 3,000. It is meant for small programs; the skills say so.
 
 ## The horizon — after v0.8
 
