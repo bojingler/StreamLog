@@ -16,8 +16,10 @@ gates on the development machine: every N, B, G and S case of the specification 
 both machines, with bulk queries on the CPU, through Metal and through OpenCL; the property
 runs report no violation of configuration typing; the runs of the parallel runtime are
 executions of the reference machine; and no result disagrees with a verdict or a trace of
-the specification. The CUDA device is written and unverified: it has never been executed.
-The Lean proofs of the static layer are complete; of the dynamic layer, preservation
+the specification. Stage 4 (the whole machine: every core and every device at once) has
+passed its gate too: the devices `cores` and `xpu` are conforming, and the search of a
+single `all`, `once` or `if` is spread over idle workers with the reference's results.
+The CUDA device is written and unverified: it has never been executed. The Lean proofs of the static layer are complete; of the dynamic layer, preservation
 (Theorem 1) is proved under two stated hypotheses, one of which is not proved.
 
 ### Added
@@ -565,6 +567,44 @@ called conforming only for the hardware it was run on.
   trouble and no evidence of correctness.
 - No result disagrees with a verdict or a trace of the specification, so there is still
   no `spec/ERRATA.md`.
+
+### Results of the whole machine (Gate 4)
+
+All on the development machine, an Apple M4 Max (Darwin 27.2), on 2026-12-08, on the
+sources of commit 973a0ea (`verify.sh all`, 19:38 to 19:42, and the runs named below).
+
+- **Devices.** `cores` and `xpu` are conforming: `device check` (300 rounds; `xpu` 900,
+  300 per member), `conform --device` (124 cases each, 0 failed) and the generated programs
+  per device pass, beside `cpu`, `host`, `metal` and `opencl`. `ext(p)` is computed at load
+  by components, on `cores`.
+- **Or-parallel search.** `all` gives the reference's set on every generated query, and
+  `once` and `if` its first answer, with four workers and turns of one step (2000
+  programs: 14,707 runs with `all`, 715 parts taken over; 20,234 with `once` or `if`, 273
+  parts). The generated concurrent programs, run with 1, 2, 4 and 16 workers, are
+  executions of the reference machine (8000 runs). The or-parallel tests pass with 1 to 16
+  workers and turns of 1 to 4096 steps, and a query whose depth-first search does not end
+  stays open while parts are taken. The suites pass with `STREAMLOG_PIM_REPEATS=50`.
+- **Model check.** Ten programs, 248,212 executions at three preemptions; three of them are
+  of or-parallel search (two of `all`, one of `once`), and assert that parts were handed
+  over.
+- **Fault injection.** Each step injected its faults; what escaped is listed with it under
+  *Added* and *Changed*: in the hand-over of `all`, a change counted too early (it costs
+  only time); in `once` and `if`, a part kept after its parent was cancelled (work only)
+  and the owner running its own part first (a liveness fault no test sets up); in the
+  marks of the occurs check, a write capability counted as ground (believed to change
+  nothing).
+- **Timed** on silent machines, each step against the build before it (README "Speed",
+  *Measured*): one worker 7.95 M LIPS and sixteen 83.34 M on the top-down benchmark; one
+  query over 1,024 leaves 8.7 times as fast on sixteen workers as on one as `all`, 8.5
+  times as `once`. The steps that did not pay are reported too: `xpu` placing work in
+  turn lost to `cores`, and placed by speed it equals `cores` here, so it is not the
+  default; parallel `if` halved the top-down rate until the clause guards; after the
+  cheaper occurs check a single query gains less from the workers than before, in half
+  the time.
+- **Not done**: fair work stealing for the run queue. The profiles show no waits for the
+  queue's lock since its fast path, so it is not called for.
+- `cuda` is unverified, as before. No result disagrees with a verdict or a trace of the
+  specification; there is still no `spec/ERRATA.md`.
 
 ### Measured
 

@@ -5,7 +5,7 @@ This is where StreamLog is going. For what exists today see the status table in
 
 The order of work follows §6 of the specification: an executable semantics and checked
 proofs of the static layer come before any new language feature. The project ran in three
-stages, as ICOT's did; a fourth, planned, puts the whole machine to work. A stage ends at a
+stages, as ICOT's did; a fourth puts the whole machine to work. A stage ends at a
 gate; a gate is a list of tests that pass, not a date.
 
 ## Stage 1 — PSI: the language as a checked, executable object
@@ -117,7 +117,7 @@ into a device and three engines that misroute a batch, all caught.
 
 ## Stage 4 — The whole machine: every core, every device
 
-Planned and begun on 2026-12-08. The runtime already spreads *tasks* over all cores:
+Planned on 2026-12-08, and passed its gate the same day (below). The runtime already spread *tasks* over all cores:
 sixteen independent tasks on sixteen workers ran 9.3 times as many inferences per second
 as one when the stage was planned (10.5 to 11.3 times in the timed runs since a change to
 the run queue). Three kinds of work still ran on one core: the search of a single query (`all`,
@@ -269,8 +269,10 @@ item is tested against PSI and against `cpu`, as everything before it was.
       against 28.14 M before it, and the profile of sixteen workers shows no waits for the
       lock of the queue. A task slows down by a tenth up to twelve workers and the four
       efficiency cores add little: the shared queue is no longer the limit, so stealing is
-      not called for. Still to do: the two builds side by side in one silent slot, to
-      confirm that the gain is the change's.
+      not called for. The two builds side by side in one silent slot (15:56) confirmed
+      that the gain is the change's: 13 to 14 % of the time of sixteen tasks. Not needed for
+      Gate 4, and left open; a later profile (19:33) still shows no waits for the queue's
+      lock.
 - [x] **A composite device, `xpu`: every device at once** (below). Done on 2026-12-08:
       `xpu` exists and is conforming on the development machine, members `cores`, `metal`
       and `opencl`. It routes whole batches, and the batch record names the member; at
@@ -302,10 +304,12 @@ What the profile shows next: reading the store (21 % of the samples), and the ha
 of parts, which now limits a single query to about the performance cores. Neither is
 scheduled; Gate 4 comes first.
 
-**Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`
-passes every suite and agrees with PSI on generated programs with 1 to 16 workers. Any new
-lock protocol is model-checked with loom. The timed runs are reported as they come out,
-including the steps that do not pay.
+**Gate 4, passed on 2026-12-08** (CHANGELOG, *Results of the whole machine*). `cores` and
+`xpu` are conforming on the development machine. Or-parallel `all` passes every suite and
+agrees with PSI on generated programs with 1 to 16 workers, and so do `once` and `if`. Any
+new lock protocol is model-checked with loom: the hand-over of parts and the decision of
+`once`, in three of the ten programs. The timed runs are reported as they came out,
+including the steps that did not pay.
 
 ### `xpu`: a device, not an annotation
 
@@ -351,13 +355,15 @@ runs show it beating the best single device on real programs.
 
 In the order I would take them:
 
-1. **Stage 4**, above: the cores first, then every device at once.
-2. **The open proofs** of the proof room above, the unification theory first: it removes
+1. **The open proofs** of the proof room above, the unification theory first: it removes
    the one unproved hypothesis of Theorem 1.
-3. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
+2. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
    two are code that compiles.
-4. **A device that is not C**: the contract allows one that ports the kernels by hand
+3. **A device that is not C**: the contract allows one that ports the kernels by hand
    (Vulkan or WebGPU, say) and passes the same tests.
+4. **The engine's next costs**, if speed is wanted before the above: reading the store
+   (21 % of the latest profile of sixteen workers), and the hand-over of parts, which now
+   keeps a single query at about the gain of the performance cores.
 
 Standing work, at every change: the Claude Code skills for application developers
 (`.claude/skills/`) follow the language, the command line, the devices and the host API,

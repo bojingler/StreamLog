@@ -62,10 +62,13 @@ What the language has:
 ## Status
 
 Version `0.1.0-dev`, implementing specification v0.8. The three stages have passed their
-gates on the development machine, an Apple M4 Max. Every normative case of the
+gates on the development machine, an Apple M4 Max, and so has a fourth, which puts every
+core and device to work: the multicore device `cores`, the composite device `xpu`, and the
+search of a single query spread over idle workers. Every normative case of the
 specification passes on the reference machine and on the parallel runtime, with bulk
-queries evaluated on the CPU, on the GPU through Metal and on the GPU through OpenCL. No
-case disagrees with a verdict or a trace the specification derives by hand.
+queries evaluated on the CPU, on its cores, on the GPU through Metal and on the GPU
+through OpenCL. No case disagrees with a verdict or a trace the specification derives by
+hand.
 
 **One device is unverified.** The CUDA device is written and has never run: the machine has
 no NVIDIA GPU. It is not called conforming until it passes the device tests on one.
