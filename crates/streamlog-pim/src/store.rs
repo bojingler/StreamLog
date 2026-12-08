@@ -8,6 +8,15 @@
 //! A cell is bound to a term of the code together with the frame it is read in (structure
 //! sharing), or to a ground value that arrived at run time. Search undoes bindings through
 //! the trail.
+//!
+//! The occurs check of unification (§1.7) is exact, but it does not look inside a term that
+//! is known to be ground: a cell bound to such a term is marked (`Cell::Ground`). Without
+//! the marks, a list built one cell at a time, as `app` builds its result, is walked to its
+//! end at every cell, and the naive reverse costs a cube instead of a square. A mark is set
+//! when a cell is bound to a term found ground, and then it goes with the binding; or later,
+//! when a check finds a bound cell's term ground, but only on a cell created after the
+//! newest choice point, which backtracking removes together with every binding the mark
+//! relies on (see `scan_cell`).
 
 use crate::code::{CTerm, Code, TermId};
 use std::sync::Arc;
@@ -20,6 +29,9 @@ pub enum Cell {
     Ref(u32),
     /// Bound to a term of the code, read in the frame at this base.
     Code(TermId, u32),
+    /// Bound to a term of the code, read in the frame at this base, in which no variable is
+    /// unbound: the occurs check does not look inside it.
+    Ground(TermId, u32),
     /// Bound to a ground value.
     Val(Arc<Term>),
     /// A promise variable: the write capability of this future.
@@ -32,6 +44,18 @@ pub enum Tm {
     Code(TermId, u32),
     Cell(u32),
     Val(Arc<Term>),
+}
+
+/// What the occurs check found in a term.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scan {
+    /// The variable occurs in it.
+    Occurs,
+    /// The variable does not occur in it, but another unbound variable or a write
+    /// capability does.
+    Open,
+    /// The term is ground.
+    Ground,
 }
 
 /// A term at run time with its bindings followed: an unbound variable, a term of the code
@@ -81,7 +105,7 @@ impl Store {
             match &self.cells[cell as usize] {
                 Cell::Unbound => return View::Var(cell),
                 Cell::Ref(next) => cell = *next,
-                Cell::Code(id, base) => return View::Code(*id, *base),
+                Cell::Code(id, base) | Cell::Ground(id, base) => return View::Code(*id, *base),
                 Cell::Val(v) => return View::Val(v.clone()),
                 Cell::Cap(f) => return View::Cap(*f),
             }
@@ -116,17 +140,49 @@ impl Store {
         }
     }
 
-    /// Whether the unbound variable `var` occurs in the term of the code.
-    fn occurs(&self, code: &Code, var: u32, id: TermId, base: u32) -> bool {
+    /// The occurs check: whether the unbound variable `var` occurs in the term of the code,
+    /// and if not, whether the term is ground. Marks the bound cells it finds ground where
+    /// that is safe (`scan_cell`).
+    fn scan(&mut self, code: &Code, var: u32, id: TermId, base: u32) -> Scan {
         match code.term(id) {
-            CTerm::Ground(_) => false,
-            CTerm::Ctor(_, args) => args.iter().any(|a| self.occurs(code, var, *a, base)),
-            CTerm::Slot(slot) => match self.chase(base + slot) {
-                View::Var(cell) => cell == var,
-                View::Code(id, base) => self.occurs(code, var, id, base),
-                View::Val(_) | View::Cap(_) => false,
-            },
+            CTerm::Ground(_) => Scan::Ground,
+            CTerm::Ctor(_, args) => {
+                let mut found = Scan::Ground;
+                for a in args {
+                    match self.scan(code, var, *a, base) {
+                        Scan::Occurs => return Scan::Occurs,
+                        Scan::Open => found = Scan::Open,
+                        Scan::Ground => {}
+                    }
+                }
+                found
+            }
+            CTerm::Slot(slot) => self.scan_cell(code, var, base + slot),
         }
+    }
+
+    /// The occurs check at a cell. A cell bound to a term found ground is marked only if it
+    /// was created after the newest choice point (it is at or above `trail_limit`): the
+    /// term may be ground only through bindings made since an older choice point, but
+    /// backtracking to any choice point that exists now removes the cell itself, and a
+    /// choice point made later undoes only later bindings. A cell below the limit is left as
+    /// it is. A write capability is not a term (§1.3): the variable never occurs in it, and
+    /// a term holding one is not marked.
+    fn scan_cell(&mut self, code: &Code, var: u32, mut cell: u32) -> Scan {
+        let (id, base) = loop {
+            match &self.cells[cell as usize] {
+                Cell::Unbound if cell == var => return Scan::Occurs,
+                Cell::Unbound | Cell::Cap(_) => return Scan::Open,
+                Cell::Ref(next) => cell = *next,
+                Cell::Ground(..) | Cell::Val(_) => return Scan::Ground,
+                Cell::Code(id, base) => break (*id, *base),
+            }
+        };
+        let found = self.scan(code, var, id, base);
+        if found == Scan::Ground && cell >= self.trail_limit {
+            self.cells[cell as usize] = Cell::Ground(id, base);
+        }
+        found
     }
 
     /// Unifies a term of the code with a ground value. `v` must not borrow from this store.
@@ -169,10 +225,13 @@ impl Store {
                 true
             }
             (View::Var(x), View::Code(id, base)) | (View::Code(id, base), View::Var(x)) => {
-                if self.occurs(code, x, id, base) {
-                    return false;
-                }
-                self.bind(x, Cell::Code(id, base));
+                // A mark set with the binding is undone with it.
+                let to = match self.scan(code, x, id, base) {
+                    Scan::Occurs => return false,
+                    Scan::Open => Cell::Code(id, base),
+                    Scan::Ground => Cell::Ground(id, base),
+                };
+                self.bind(x, to);
                 true
             }
             (View::Var(x), View::Val(v)) | (View::Val(v), View::Var(x)) => {

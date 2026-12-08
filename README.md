@@ -80,7 +80,7 @@ no NVIDIA GPU. It is not called conforming until it passes the device tests on o
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
 | Property tests of the theorems of §4 over generated programs | works; no violation in any run |
 | **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B9, S1–S7 (S6a and S6b as written) and G1–G19 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
-| PIM: or-parallel search: workers without a task of their own search parts of the tree of a running `all`, `once` or `if` | works; `all` gives the same set as the reference on every generated query, with parts taken over, and stays open when its tree is infinite; `once` and `if` take the depth-first first answer, the reference's on every generated query, and stay open while the depth-first search would not reach an answer, whatever parts to its right have found; the hand-over and the decision are model-checked. One `all` ran 11.2 times as fast on sixteen workers as on one, one `once` 10.9 times (see *Speed*) |
+| PIM: or-parallel search: workers without a task of their own search parts of the tree of a running `all`, `once` or `if` | works; `all` gives the same set as the reference on every generated query, with parts taken over, and stays open when its tree is infinite; `once` and `if` take the depth-first first answer, the reference's on every generated query, and stay open while the depth-first search would not reach an answer, whatever parts to its right have found; the hand-over and the decision are model-checked. On sixteen workers one `all` ran 8.7 times as fast as on one and one `once` 8.5 times, after the occurs check became cheap (11.2 and 10.9 times before, in twice the time; see *Speed*) |
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
 | Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and thirteen kernels in one C source for every GPU API | works |
 | Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
@@ -99,8 +99,8 @@ what has changed.
 
 Measured on 2026-12-08 on an Apple M4 Max (12 performance and 4 efficiency cores):
 `streamlog bench`, release build, each time the median of five runs. The top-down and
-or-parallel parts were timed at 18:08, `xpu` at 15:23, each time on a machine that the
-other sessions on it had made silent (total CPU 5.8 % and 5.1 % before the start, none of
+or-parallel parts were timed at 19:33, `xpu` at 15:23, each time on a machine that the
+other sessions on it had made silent (total CPU 6.7 % and 5.1 % before the start, none of
 it this project's); the device table at 12:55, with the machine otherwise quiet. These are
 measurements of an untuned implementation, not claims.
 
@@ -110,25 +110,26 @@ inference is a call of a pure predicate. Each task does the same work, alone on 
 
 | Workers | Tasks | Inferences | Seconds | LIPS | Times one worker |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 4,473,601 | 1.303 | 3.43 M | 1.0 |
-| 4 | 4 | 17,894,404 | 1.366 | 13.10 M | 3.8 |
-| 8 | 8 | 35,788,808 | 1.428 | 25.07 M | 7.3 |
-| 12 | 12 | 53,683,212 | 1.494 | 35.92 M | 10.5 |
-| 16 | 16 | 71,577,616 | 1.858 | 38.52 M | 11.2 |
+| 1 | 1 | 4,473,601 | 0.562 | 7.95 M | 1.0 |
+| 4 | 4 | 17,894,404 | 0.594 | 30.10 M | 3.8 |
+| 8 | 8 | 35,788,808 | 0.632 | 56.64 M | 7.1 |
+| 12 | 12 | 53,683,212 | 0.678 | 79.16 M | 10.0 |
+| 16 | 16 | 71,577,616 | 0.859 | 83.34 M | 10.5 |
 
-A task that takes 1.30 s alone takes 1.49 s among twelve, as many as there are
-performance cores, and 1.86 s among sixteen, when the efficiency cores are in use. The
-tasks loop by `if` queries, which idle workers could now search in parallel; their
-searches are deterministic by their first equations, and the engine leaves no choice
-point behind there (CHANGELOG), so no part is handed over. In the same slot the build from
-before that change ran in alternating runs with the current one: 3.22 M LIPS on one worker
-in both of its runs against 3.36 M (the engine no longer tries clauses that fail at their
-first equation), and 37.31 M and 35.90 M on sixteen workers against 37.38 M. At 12:55,
-before a change to the run queue (CHANGELOG), the same benchmark gave 3.15 M on one worker
-and 28.14 M on sixteen (8.9 times one worker). A profile of sixteen workers (macOS
-`sample`, 18:08) shows no waits for a lock; about half of all samples (48 %) are in the
-occurs check of unification. For scale: the PSI machine of 1984 is usually quoted at about
-30 K LIPS.
+A task that takes 0.56 s alone takes 0.68 s among twelve, as many as there are
+performance cores, and 0.86 s among sixteen, when the efficiency cores are in use. The
+occurs check of unification no longer looks inside terms known to be ground (CHANGELOG):
+it had walked the list built so far at every step of `app`, which made the naive reverse
+cost a cube of the length instead of a square, and it took half of all samples of a
+profile. In the same slot the build before that change ran in alternating runs with the
+current one: 3.35 M LIPS on one worker in both of its runs against 7.86 M, and 39.50 M
+and 38.43 M on sixteen workers against 81.55 M. The tasks loop by `if` queries, which idle
+workers could search in parallel; their searches are deterministic by their first
+equations, and the engine leaves no choice point behind there (CHANGELOG), so no part is
+handed over. At 12:55, before a change to the run queue, the same benchmark gave 3.15 M on
+one worker and 28.14 M on sixteen. A profile of sixteen workers (macOS `sample`, 19:33)
+has 4 % of its samples in the occurs check; the largest cost is now reading the store
+(21 %). For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
 
 **Or-parallel**: one task and one query over a search tree of 1,024 leaves, each leaf
 thirty naive reversals; the workers without a task of their own search parts of the tree.
@@ -138,26 +139,25 @@ The calls were counted and equal to the number known in advance in every run.
 
 | Workers | `all`: parts | Seconds | LIPS | Times one worker | `once`: parts | Seconds | LIPS | Times one worker |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0 | 4.541 | 3.36 M | 1.0 | 0 | 4.541 | 3.36 M | 1.0 |
-| 4 | 23 | 1.158 | 13.19 M | 3.9 | 21 | 1.159 | 13.17 M | 3.9 |
-| 8 | 50 | 0.599 | 25.48 M | 7.6 | 54 | 0.617 | 24.76 M | 7.4 |
-| 12 | 93 | 0.444 | 34.41 M | 10.2 | 98 | 0.436 | 35.02 M | 10.4 |
-| 16 | 126 | 0.404 | 37.79 M | 11.2 | 120 | 0.415 | 36.83 M | 10.9 |
+| 1 | 0 | 1.921 | 7.95 M | 1.0 | 0 | 1.921 | 7.95 M | 1.0 |
+| 4 | 12 | 0.491 | 31.10 M | 3.9 | 17 | 0.493 | 30.99 M | 3.9 |
+| 8 | 64 | 0.288 | 53.02 M | 6.7 | 57 | 0.288 | 52.99 M | 6.7 |
+| 12 | 100 | 0.219 | 69.86 M | 8.8 | 88 | 0.235 | 64.91 M | 8.2 |
+| 16 | 136 | 0.221 | 69.00 M | 8.7 | 131 | 0.225 | 67.98 M | 8.5 |
 
-A single query now gains as much from the workers as independent tasks do: 11.2 times
-one worker on sixteen, like the top-down tasks. `once` costs about what `all` costs: keeping
-its parts in depth-first order and holding their answers is cheap next to the search. At
-16:28 the same `all` ran 9.0 times as fast on sixteen workers as on one, in 0.538 s with
-5,771 parts. Most of the difference is the clause guards (CHANGELOG): an alternative that
-can only fail at its first equation is no longer a choice point, so it is not handed over,
-the parts are larger and fewer, and every worker runs faster. In the same slot, over a
-tree of 256 leaves, the build before this change (b20ab83, without the guards and without
-parallel `once` and `if`) took 0.182 s and 0.184 s on sixteen workers, with 5,695 and
-5,389 parts, against 0.103 s with 91 parts for the current one; on one worker 1.19 s
-against 1.13 s. Two earlier changes to the hand-over, each timed in one slot with the
-build before it (CHANGELOG, *Measured*), took a tenth (15:56) and then 13 % (16:28) off the
-time on sixteen workers; the share of a profile of sixteen workers spent waiting for locks
-went from 18 % to 12 % and then to 5 %.
+`once` costs about what `all` costs: keeping its parts in depth-first order and holding
+their answers is cheap next to the search. A single query gains less from the workers
+than at 18:08, before the cheaper occurs check, when it ran 11.2 times as fast on sixteen
+workers as on one (0.404 s): every step is cheaper now and the hand-over is not, so the
+gain stops at the performance cores. In seconds it takes about half as long. Over a tree
+of 256 leaves, in alternating runs, sixteen workers took 0.055 s against 0.102 s and
+0.101 s for the build before. The steps before that, each timed in one slot with the build
+before it (CHANGELOG, *Measured*): at 15:56 and 16:28 two changes to the hand-over took a
+tenth and then 13 % off the time on sixteen workers, and the share of a profile spent
+waiting for locks went from 18 % to 12 % and then to 5 %; at 18:08 the clause guards
+(an alternative that can only fail at its first equation is no longer a choice point)
+made the parts larger and fewer, 91 instead of 5,695 over 256 leaves, and the time on
+sixteen workers 0.103 s instead of 0.182 s.
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows

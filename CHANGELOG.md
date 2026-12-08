@@ -404,6 +404,33 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   runs 11.2 times as fast on sixteen workers as on one (9.0 times at 16:28). Two faults
   were injected, an unbound argument taken as a mismatch and the comparison of
   constructors inverted: the or-parallel tests catch each in their first run.
+- `streamlog-pim`: the occurs check of unification does not look inside a term known to
+  be ground (`store.rs`). It was the largest cost of the pure engine, 48 % of a profile of
+  sixteen workers: binding a variable to a list walked the list to its end, so `app`, which
+  builds its result one cell at a time, walked the result once per cell, and the naive
+  reverse cost a cube of the length where it should cost a square. Now one walk does the
+  check and finds out whether the term is ground, and a cell bound to a ground term is
+  marked (`Cell::Ground`); later checks stop at a marked cell. The check is as exact as
+  before, so the results are the same. A mark set with a binding is undone with it. A mark
+  set later, when a check finds a bound cell's term ground, is set only on a cell created
+  after the newest choice point: the term may be ground through bindings that
+  backtracking undoes, but backtracking to any choice point that exists then removes the
+  cell itself. Tested by `tests/occurs.rs`: a term that is not ground is not marked, a mark
+  does not survive the backtracking that unbinds a variable under it, and a list of 400
+  elements reversed twice comes back. Three faults were injected (the later mark set
+  below the newest choice point, a term that is not ground marked when bound, an unbound
+  argument of a constructor ignored): the new tests catch each, and the suites and the
+  differential runs catch none. In a well-moded program a missed occurs check does not
+  change an answer, since every variable is ground when its body finishes and a finite
+  term never unifies with a cyclic one; it changes termination, so each new test runs a
+  query that must fail at once, under a timeout. A fourth fault, a write capability
+  counted as ground, is not caught and is believed to change nothing (a capability never
+  becomes a variable); the code does not mark such terms. **Timed** on a silent machine
+  (19:33, *Measured*), against the build before it in alternating runs: the top-down part
+  on one worker 0.569 s against 1.337 s and 1.335 s (7.86 M LIPS against 3.35 M), on
+  sixteen 0.878 s against 1.812 s and 1.863 s (81.55 M against 39.50 M and 38.43 M); one
+  `all` over 256 leaves on sixteen workers 0.055 s against 0.102 s and 0.101 s. The
+  occurs check went from 48 % of a profile of sixteen workers to 4 %.
 - `streamlog bench`: the or-parallel part measures `once` too, over the same tree with
   its answer at the last leaf, so that the whole tree is searched before the first answer
   is known (the calls are known in advance as for `all`), and the top-down table counts
@@ -722,6 +749,35 @@ time the median of five runs.
   no waits for a lock; idle workers waiting for work at the end of the runs, 17 % of the
   samples; the occurs check of unification (`Store::occurs`) 48 % of all samples, 58 % of
   those not idle; then reading the store (11 %), the search loop and unification.
+
+**On a silent machine a fifth time**, 2026-12-08 from 19:33:41 to 19:35:44, granted by
+the ManyTalk sessions (total CPU 6.7 % before the start, none of it this project's): the
+ground marks of the occurs check (the working tree on commit 0896cfc), first alone, then
+against the build of that commit, alternating: before, new, before. Each time the median
+of five runs.
+
+- The new build: top-down 1 worker 7.95 M LIPS (0.562 s); 4 workers 30.10 M (0.594 s),
+  3.8 times one worker; 8 workers 56.64 M (0.632 s), 7.1 times; 12 workers 79.16 M
+  (0.678 s), 10.0 times; 16 workers 83.34 M (0.859 s), 10.5 times; no part handed over.
+  Or-parallel `all` (1,024 leaves, 15,271,934 calls, counted in every run): 1 worker
+  1.921 s (7.95 M LIPS); 4 workers 0.491 s (3.9 times), 12 parts; 8 workers 0.288 s
+  (6.7 times), 64 parts; 12 workers 0.219 s (8.8 times), 100 parts; 16 workers 0.221 s
+  (8.7 times), 136 parts. Or-parallel `once`, its answer at the last leaf: 1 worker
+  1.921 s; 4 workers 0.493 s (3.9 times); 8 workers 0.288 s (6.7 times); 12 workers
+  0.235 s (8.2 times); 16 workers 0.225 s (8.5 times).
+- Alternating, 1 and 16 workers, a tree of 256 leaves: top-down, before 1.337 s and
+  1.812 s, new 0.569 s and 0.878 s, before 1.335 s and 1.863 s; or-parallel `all`, before
+  1.140 s and 0.102 s, new 0.482 s and 0.055 s, before 1.137 s and 0.101 s; `once`, before
+  1.139 s and 0.104 s, new 0.480 s and 0.056 s, before 1.137 s and 0.103 s.
+- So one worker does 2.35 times the work in the same time, and sixteen workers about
+  twice. A single query gains less from the workers than before (8.7 times one worker on
+  sixteen, against 11.2 at 18:08), as every step is cheaper and the hand-over is not; in
+  seconds it takes about half as long as at 18:08 (0.221 s against 0.404 s).
+- A profile of the new build, top-down on sixteen workers (macOS `sample`, 2 s, informal):
+  the occurs check (`Store::scan`) 4.4 % of all samples; idle workers waiting for work at
+  the end of the runs, which are shorter now, 28 %; reading the store (`Store::view`) 21 %,
+  the largest cost; then the search loop (9 %), unification (5 %), and the copying and
+  dropping of terms with their allocations.
 
 ### Results of the proof track (Lean 4)
 

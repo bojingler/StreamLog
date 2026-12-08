@@ -125,8 +125,8 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   is the same as on one worker: `all` gives the same set, and `once` and `if` still take
   the depth-first first answer. This pays when a program has fewer runnable tasks than
   cores; with a task per core there is no idle worker to help. On the development machine
-  one query over a tree of 1,024 leaves ran 11.2 times as fast on sixteen workers as on
-  one as `all`, and 10.9 times as `once` with its answer at the last leaf.
+  one query over a tree of 1,024 leaves ran 8.7 times as fast on sixteen workers as on
+  one as `all`, and 8.5 times as `once` with its answer at the last leaf.
 - Begin each clause of a predicate with the equation that tells the clauses apart, on an
   input argument (`xs = nil` in one clause, `xs = cons(x, t)` in the other). The engine
   then skips clauses that cannot match and leaves no choice point behind, so a

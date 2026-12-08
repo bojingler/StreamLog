@@ -119,7 +119,8 @@ into a device and three engines that misroute a batch, all caught.
 
 Planned and begun on 2026-12-08. The runtime already spreads *tasks* over all cores:
 sixteen independent tasks on sixteen workers ran 9.3 times as many inferences per second
-as one when the stage was planned (11.3 times now, after a change to the run queue). Three kinds of work still run on one core: the search of a single query (`all`,
+as one when the stage was planned (10.5 to 11.3 times in the timed runs since a change to
+the run queue). Three kinds of work still ran on one core: the search of a single query (`all`,
 `once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
 oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
 to work on all three, then lets several devices work at once. All three are done: the
@@ -153,7 +154,7 @@ item is tested against PSI and against `cpu`, as everything before it was.
       rest. The profile of sixteen workers in that slot shows no waits for the queue's
       lock; the occurs check of unification is the largest single cost, a quarter of all
       samples (three fifths on one worker, in the first profile): the next cost for the
-      engine itself (the last item of the order below).
+      engine itself (the occurs-check item below, done).
 - [x] **A multicore CPU device, `cores`.** Done on 2026-12-08, and conforming on the
       development machine. It does not launch the GPU kernels: every primitive is cut into
       parts on scoped threads (standard library only), with CPU algorithms where they beat
@@ -244,6 +245,21 @@ item is tested against PSI and against `cpu`, as everything before it was.
       as fast as on one worker with 4, 8, 12 and 16 workers, against 3.9, 7.6, 10.2 and
       11.2 for `all` over the same tree; the top-down part hands over no part and runs
       as fast as before on sixteen workers, and 4 % faster on one.
+- [x] **The cost of the occurs check.** Done on 2026-12-08. The check stays exact (§1.7
+      requires it), but it no longer looks inside a term known to be ground: a cell bound
+      to a ground term is marked, and later checks stop there. Before, binding a variable
+      to a list walked the list to its end, so the naive reverse cost a cube of the length;
+      the check had 48 % of a profile of sixteen workers. A mark set with a binding is
+      undone with it; a mark set later is set only on a cell that backtracking removes.
+      *Tested* by programs that must fail at once by the check, one of them after
+      backtracking under a choice point, and by three injected faults, which only these
+      tests caught (in a well-moded program a missed check changes termination, not an
+      answer). *Timed* on a silent machine (README "Speed", 2026-12-08 19:33): one worker
+      7.95 M LIPS, 2.35 times the build before; sixteen workers 83.34 M; the check is down
+      to 4 % of the profile, and reading the store, at 21 %, is now the largest cost. A
+      single query gains less from the workers than before (8.7 times one worker on
+      sixteen, against 11.2), since every step is cheaper and the hand-over is not, but it
+      takes about half the time.
 - [ ] **Fair work stealing** for the run queue (moved here from Stage 2), in a form that
       keeps first-in first-out fairness, if the measurements show the shared queue to be
       the bottleneck. A profile on a busy machine suggested it was, and a smaller step came
@@ -280,10 +296,11 @@ in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is no
 default), a profile of sixteen workers (done, README "Speed"), cheaper parts for
 or-parallel search with fewer trips through the run queue's list (done, timed: 9.0 times
 one worker on sixteen workers, where it was 7.2), and `once` and `if` in parallel (done,
-with the clause guards: 11.2 times one worker for `all` and 10.9 for `once`). Next, the
-cost of the occurs check, which the latest profile of sixteen workers (18:08) puts at
-48 % of all samples, and which shifts every top-down number, so it comes after the
-scaling work.
+with the clause guards: 11.2 times one worker for `all` and 10.9 for `once`), and the
+cost of the occurs check (done: one worker 2.35 times as fast). That completes the order.
+What the profile shows next: reading the store (21 % of the samples), and the hand-over
+of parts, which now limits a single query to about the performance cores. Neither is
+scheduled; Gate 4 comes first.
 
 **Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`
 passes every suite and agrees with PSI on generated programs with 1 to 16 workers. Any new
