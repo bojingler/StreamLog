@@ -6,33 +6,60 @@
 //! predicate, as the engine counts them ([`streamlog_pim::engine::calls`]); the count is
 //! also known in advance, and the two must agree.
 //!
+//! **Or-parallel.** One task and one query, `all`, over a search tree of `2ᵈ` leaves, each
+//! thirty reversals: the workers that have no task of their own take parts of the tree
+//! (`streamlog_pim::orpar`). The calls are counted as above and must be the number known
+//! in advance: a part searched twice or lost would change them.
+//!
 //! **Bottom-up.** `ext(path)`, the transitive closure of a random graph, by the semi-naive
-//! evaluation on a device. An inference is a head row that a rule derives, before the rows
+//! evaluation on a device; with `--closures <k>`, `k` closures of `k` graphs, which do not
+//! depend on each other and can be computed at the same time (on `xpu`, on different
+//! devices). An inference is a head row that a rule derives, before the rows
 //! already known are removed ([`streamlog_delta::datalog::Evaluation`]); every device must
 //! report the same number and the same relation.
 //!
-//! The two numbers count different things and are not comparable with each other. Each
+//! **Batches.** Requests `path(k, y)` on `ext(path)` of the same graph, in batches of
+//! 256, several batches at a time, on each device: what `xpu` spreads over its members. The
+//! answers of every request must be the same on every device. Reported in requests per
+//! second; no inferences are counted.
+//!
+//! The two numbers of inferences count different things and are not comparable with each
+//! other. Each
 //! time is the median of the runs. The command measures; it asserts nothing about speed.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use streamlog_check::check_program;
 use streamlog_core::{Label, Outcome, Symbol};
 use streamlog_delta::conformance::{Rng, constant};
-use streamlog_delta::datalog::{Atom, Rule, Rules, Slot};
+use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
+use streamlog_delta::engine::Rows;
+use streamlog_delta::{Arg, Cores, Engine, Request};
 use streamlog_pim::{Config, Event};
 use streamlog_syntax::{Syntax, load};
 
 pub struct Options {
-    /// Bottom-up: the nodes and the edges of the graph.
+    /// Bottom-up: the nodes and the edges of each graph, and the number of graphs.
     pub nodes: usize,
     pub edges: usize,
+    pub closures: usize,
     /// Top-down: how often a task runs thirty reversals.
     pub rounds: usize,
+    /// Or-parallel: the depth of the search tree.
+    pub depth: usize,
     /// Top-down: the quantum of the runtime; `None` is its default.
     pub quantum: Option<u32>,
+    /// Batches: how many batches, and how many are evaluated at a time.
+    pub batches: usize,
+    pub in_flight: usize,
     /// The measurements per number.
     pub runs: usize,
+    /// Top-down: the numbers of workers, each with as many tasks; empty: one, and one per
+    /// core.
+    pub workers: Vec<usize>,
     /// The devices of the bottom-up part; empty: every device of this machine with
     /// hardware of its own, and `cpu`.
     pub devices: Vec<String>,
@@ -40,7 +67,19 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { nodes: 2500, edges: 6500, rounds: 300, quantum: None, runs: 3, devices: Vec::new() }
+        Options {
+            nodes: 2500,
+            edges: 6500,
+            closures: 1,
+            rounds: 300,
+            depth: 10,
+            quantum: None,
+            batches: 64,
+            in_flight: 4,
+            runs: 3,
+            workers: Vec::new(),
+            devices: Vec::new(),
+        }
     }
 }
 
@@ -95,6 +134,50 @@ fn task_calls(rounds: u64) -> u64 {
     rounds * (1 + 31 + 30 * nrev_calls(30)) + 1
 }
 
+/// The program of the or-parallel part: one query, `all`, whose search tree branches at
+/// every level of `depth`, and whose leaves each run thirty reversals.
+fn tree_program(depth: usize) -> String {
+    let (thirty, depth) = (list(30), (0..depth).fold("z".to_string(), |t, _| format!("s({t})")));
+    format!(
+        "data elem = e
+data list = nil | cons(elem, list)
+data unit = done
+data bit = a | b
+data nat = z | s(nat)
+Ext: out : ch(set(unit))
+
+pred app : +list × +list × −list
+app(xs, ys, zs) :- (xs = nil) . (zs = ys) . 0
+app(xs, ys, zs) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . app(t, ys, r) . (zs = cons(x, r)) . 0
+
+pred nrev : +list × −list
+nrev(xs, ys) :- (xs = nil) . (ys = nil) . 0
+nrev(xs, ys) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
+
+pred thirty : +list × −unit
+thirty(k, u) :- (k = nil) . (u = done) . 0
+thirty(k, u) :- (∃x:elem) (∃t:list) (∃r:list) (k = cons(x, t)) . nrev({thirty}, r) . thirty(t, u) . 0
+
+pred digit : −bit
+digit(x) :- (x = a) . 0
+digit(x) :- (x = b) . 0
+
+pred leaf : +nat × −unit
+leaf(n, u) :- (n = z) . thirty({thirty}, u) . 0
+leaf(n, u) :- (∃m:nat) (∃x:bit) (n = s(m)) . digit(x) . leaf(m, u) . 0
+
+main = (∃r:set(unit)) (∃u:unit) (r = all(u : leaf({depth}, u))) . out⟨r⟩ . 0
+"
+    )
+}
+
+/// The calls of [`tree_program`]: `leaf` at each of the `2ᵈ⁺¹ − 1` nodes, `digit` at each
+/// of the `2ᵈ − 1` inner ones, and at each leaf 31 of `thirty` and thirty reversals.
+fn tree_calls(depth: u32) -> u64 {
+    let leaves = 1u64 << depth;
+    (2 * leaves - 1) + (leaves - 1) + leaves * (31 + 30 * nrev_calls(30))
+}
+
 fn median(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
     times[times.len() / 2]
@@ -117,32 +200,45 @@ fn rate(inferences: u64, seconds: f64) -> String {
     if lips >= 1e6 { format!("{:.2} M", lips / 1e6) } else { format!("{:.1} K", lips / 1e3) }
 }
 
-/// One run of the top-down program: the calls it made and the seconds it took.
-fn nrev_run(src: &str, tasks: usize, config: Config) -> Result<(u64, f64), String> {
+/// One run of a top-down program, which must send `outputs` values: the calls it made,
+/// the parts of `all` searches that other workers took, and the seconds it took.
+fn pim_run(src: &str, outputs: usize, config: Config) -> Result<(u64, u64, f64), String> {
     let prog = load(src, Syntax::Formal).map_err(|ds| format!("{}", ds[0]))?;
     check_program(&prog).map_err(|es| format!("{}", es[0]))?;
     let code = streamlog_pim::load(&prog)?;
     let before = streamlog_pim::engine::calls();
     let started = Instant::now();
     let machine = streamlog_pim::Machine::start(code, config);
-    let mut outputs = 0;
+    let mut sent = 0;
     loop {
         match machine.wait_event() {
-            Event::Label(Label::Out(..)) => outputs += 1,
+            Event::Label(Label::Out(..)) => sent += 1,
             Event::Label(other) => return Err(format!("unexpected event `{other}`")),
             Event::Halt(Outcome::Completed) => break,
             other => return Err(format!("the run ended with {other:?}")),
         }
     }
     let seconds = started.elapsed().as_secs_f64();
-    if outputs != tasks {
-        return Err(format!("{outputs} of {tasks} tasks finished"));
+    if sent != outputs {
+        return Err(format!("{sent} of {outputs} values were sent"));
     }
-    Ok((streamlog_pim::engine::calls() - before, seconds))
+    Ok((streamlog_pim::engine::calls() - before, machine.splits(), seconds))
+}
+
+/// The numbers of workers to measure: those asked for, or one and one per core.
+fn widths(options: &Options) -> Vec<usize> {
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut widths = options.workers.clone();
+    if widths.is_empty() {
+        widths.push(1);
+        if available > 1 {
+            widths.push(available);
+        }
+    }
+    widths
 }
 
 fn top_down(options: &Options) -> Result<(), String> {
-    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
     let quantum = options.quantum.unwrap_or(Config::default().quantum);
     println!(
         "top-down: naive reverse of 30 elements (496 calls), {} times per task; the pure engine, by `if` \
@@ -150,17 +246,13 @@ fn top_down(options: &Options) -> Result<(), String> {
         30 * options.rounds
     );
     println!("  {:>7} {:>7} {:>16} {:>10} {:>12}", "workers", "tasks", "inferences", "seconds", "LIPS");
-    let mut widths = vec![1];
-    if available > 1 {
-        widths.push(available);
-    }
-    for workers in widths {
+    for workers in widths(options) {
         let src = nrev_program(workers, options.rounds);
         let expected = workers as u64 * task_calls(options.rounds as u64);
         let mut times = Vec::new();
         for _ in 0..options.runs {
             let config = Config { workers, quantum, ..Config::default() };
-            let (calls, seconds) = nrev_run(&src, workers, config)?;
+            let (calls, _, seconds) = pim_run(&src, workers, config)?;
             if calls != expected {
                 return Err(format!("the engine counted {calls} calls; the program makes {expected}"));
             }
@@ -176,40 +268,94 @@ fn top_down(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// `path(x, y) :- edge(x, y).  path(x, z) :- edge(x, y), path(y, z).` over a random graph.
-fn closure(nodes: usize, edges: usize) -> Rules {
-    let rng = &mut Rng::new(0x5eed);
-    let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
-    let rows = (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]).collect();
+fn or_parallel(options: &Options) -> Result<(), String> {
+    let quantum = options.quantum.unwrap_or(Config::default().quantum);
+    let depth = u32::try_from(options.depth).ok().filter(|d| *d <= 24).ok_or("the depth is at most 24")?;
+    println!(
+        "or-parallel: one `all` over a search tree of {} leaves, each thirty reversals; one task; quantum {quantum}",
+        grouped(1 << depth)
+    );
+    println!("  {:>7} {:>7} {:>16} {:>10} {:>12}", "workers", "parts", "inferences", "seconds", "LIPS");
+    let src = tree_program(options.depth);
+    let expected = tree_calls(depth);
+    for workers in widths(options) {
+        let (mut times, mut parts) = (Vec::new(), Vec::new());
+        for _ in 0..options.runs {
+            let config = Config { workers, quantum, ..Config::default() };
+            let (calls, split, seconds) = pim_run(&src, 1, config)?;
+            if calls != expected {
+                return Err(format!("the engine counted {calls} calls; the query makes {expected}"));
+            }
+            times.push(seconds);
+            parts.push(split);
+        }
+        let seconds = median(times);
+        println!(
+            "  {workers:>7} {:>7} {:>16} {seconds:>10.3} {:>12}",
+            grouped(median_count(parts)),
+            grouped(expected),
+            rate(expected, seconds)
+        );
+    }
+    Ok(())
+}
+
+fn median_count(mut counts: Vec<u64>) -> u64 {
+    counts.sort_unstable();
+    counts[counts.len() / 2]
+}
+
+/// `path(x, y) :- edge(x, y).  path(x, z) :- edge(x, y), path(y, z).` over a random graph;
+/// for `closures` above one, as many pairs `edge<i>` and `path<i>` over as many graphs.
+fn closure(nodes: usize, edges: usize, closures: usize) -> Rules {
     let mut rules = Rules::default();
-    rules.tables.insert(edge.clone(), rows);
-    rules.arity.insert(edge.clone(), 2);
-    rules.arity.insert(path.clone(), 2);
-    let atom = |pred: &Symbol, a: usize, b: usize| Atom {
-        pred: pred.clone(),
-        args: vec![Slot::Var(a), Slot::Var(b)],
-    };
-    rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
-    rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] });
+    for i in 0..closures {
+        let rng = &mut Rng::new(0x5eed + i as u64);
+        let name =
+            |base: &str| Symbol::new(&if closures == 1 { base.to_string() } else { format!("{base}{i}") });
+        let (edge, path) = (name("edge"), name("path"));
+        let rows = (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]).collect();
+        rules.tables.insert(edge.clone(), rows);
+        rules.arity.insert(edge.clone(), 2);
+        rules.arity.insert(path.clone(), 2);
+        let atom = |pred: &Symbol, a: usize, b: usize| Atom {
+            pred: pred.clone(),
+            args: vec![Slot::Var(a), Slot::Var(b)],
+        };
+        rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
+        rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] });
+    }
     rules
 }
 
-fn bottom_up(options: &Options) -> Result<(), String> {
-    let rules = closure(options.nodes, options.edges);
-    let devices: Vec<String> = if options.devices.is_empty() {
-        ["cpu", "metal", "opencl", "cuda"]
+/// The devices to measure: those asked for, or every device of this machine with hardware
+/// of its own, and `cpu`.
+fn devices(options: &Options) -> Vec<String> {
+    if options.devices.is_empty() {
+        ["cpu", "cores", "metal", "opencl", "cuda"]
             .into_iter()
             .filter(|name| streamlog_devices::probe(name).is_ok())
             .map(str::to_string)
             .collect()
     } else {
         options.devices.clone()
-    };
-    println!(
-        "bottom-up: ext(path), the transitive closure of a random graph of {} nodes and {} edges; semi-naive, on a device",
-        grouped(options.nodes as u64),
-        grouped(options.edges as u64)
-    );
+    }
+}
+
+fn bottom_up(options: &Options) -> Result<(), String> {
+    let rules = closure(options.nodes, options.edges, options.closures);
+    let devices = devices(options);
+    let (nodes, edges) = (grouped(options.nodes as u64), grouped(options.edges as u64));
+    if options.closures == 1 {
+        println!(
+            "bottom-up: ext(path), the transitive closure of a random graph of {nodes} nodes and {edges} edges; semi-naive, on a device"
+        );
+    } else {
+        println!(
+            "bottom-up: the transitive closures of {} random graphs of {nodes} nodes and {edges} edges each, independent of each other; semi-naive, on a device",
+            options.closures
+        );
+    }
     println!(
         "  {:<8} {:>12} {:>7} {:>16} {:>10} {:>12}",
         "device", "rows", "rounds", "inferences", "seconds", "LIPS"
@@ -223,7 +369,7 @@ fn bottom_up(options: &Options) -> Result<(), String> {
             let started = Instant::now();
             let found = streamlog_devices::extensions(device, &rules)?;
             times.push(started.elapsed().as_secs_f64());
-            shape = (found.ext[&Symbol::new("path")].len(), found.rounds, found.inferences);
+            shape = (found.ext.values().map(Vec::len).sum::<usize>(), found.rounds, found.inferences);
             // Every device must compute the same relation in the same way.
             match &reference {
                 None => reference = Some(found),
@@ -245,7 +391,90 @@ fn bottom_up(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs both parts. Status 0; 69 if a device that was named is not on this machine, before
+/// The requests of a batch.
+const BATCH: usize = 256;
+
+fn batches(options: &Options) -> Result<(), String> {
+    let found = datalog::evaluate(&Cores::new(), &closure(options.nodes, options.edges, 1))?;
+    let path = Symbol::new("path");
+    let rows = found.ext[&path].len();
+    let ext: BTreeMap<Symbol, Rows> = found.ext.into_iter().map(|(p, rows)| (p, Arc::new(rows))).collect();
+    let rng = &mut Rng::new(0xba7c);
+    let request = |k: usize| Request {
+        pred: path.clone(),
+        args: vec![Arg::Const(constant(k)), Arg::Var(1)],
+        project: vec![1],
+    };
+    let batches: Vec<Vec<Request>> = (0..options.batches)
+        .map(|_| (0..BATCH).map(|_| request(rng.below(options.nodes))).collect())
+        .collect();
+    println!(
+        "batches: {} batches of {BATCH} requests `path(k, y)` on ext(path) of {} rows, {} at a time; on a device",
+        options.batches,
+        grouped(rows as u64),
+        options.in_flight
+    );
+    println!("  {:<8} {:>14} {:>10} {:>14}", "device", "answer rows", "seconds", "requests/s");
+    let mut reference: Option<Vec<usize>> = None;
+    for device in &devices(options) {
+        let engine = streamlog_devices::engine(device, &ext)?;
+        let (mut times, mut counts) = (Vec::new(), Vec::new());
+        for _ in 0..options.runs {
+            let started = Instant::now();
+            counts = in_flight(engine.as_ref(), &batches, options.in_flight)?;
+            times.push(started.elapsed().as_secs_f64());
+        }
+        // Every device must answer every request with as many rows.
+        match &reference {
+            None => reference = Some(counts.clone()),
+            Some(first) if *first != counts => {
+                return Err(format!("`{device}` answers otherwise than `{}`", devices(options)[0]));
+            }
+            Some(_) => {}
+        }
+        let seconds = median(times);
+        let requests = (options.batches * BATCH) as f64;
+        println!(
+            "  {device:<8} {:>14} {seconds:>10.3} {:>14}",
+            grouped(counts.iter().sum::<usize>() as u64),
+            grouped((requests / seconds) as u64)
+        );
+    }
+    Ok(())
+}
+
+/// The batches a thread evaluated: each by its number, with the rows of each answer.
+type Done = Vec<(usize, Vec<usize>)>;
+
+/// Evaluates the batches on `n` threads, so that up to `n` are in flight at a time: per
+/// request, in the order of the batches, the number of rows of its answer.
+fn in_flight(engine: &dyn Engine, batches: &[Vec<Request>], n: usize) -> Result<Vec<usize>, String> {
+    let next = AtomicUsize::new(0);
+    let parts: Vec<Result<Done, String>> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..n.max(1))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(batch) = batches.get(i) else { return Ok(done) };
+                        let answers = engine.evaluate(batch)?;
+                        done.push((i, answers.iter().map(|a| a.rows.len()).collect()));
+                    }
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    });
+    let mut all: Vec<(usize, Vec<usize>)> = Vec::new();
+    for part in parts {
+        all.extend(part?);
+    }
+    all.sort_unstable_by_key(|(i, _)| *i);
+    Ok(all.into_iter().flat_map(|(_, counts)| counts).collect())
+}
+
+/// Runs the four parts. Status 0; 69 if a device that was named is not on this machine, before
 /// anything is measured; 70 if a run did not do what it must.
 pub fn bench(options: &Options) -> ExitCode {
     for device in &options.devices {
@@ -255,7 +484,7 @@ pub fn bench(options: &Options) -> ExitCode {
         }
     }
     println!("StreamLog inference rates; every time is the median of {} runs", options.runs);
-    for part in [top_down, bottom_up] {
+    for part in [top_down, or_parallel, bottom_up, batches] {
         if let Err(why) = part(options) {
             eprintln!("streamlog: bench: {why}");
             return ExitCode::from(70);

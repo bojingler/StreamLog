@@ -80,10 +80,11 @@ no NVIDIA GPU. It is not called conforming until it passes the device tests on o
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
 | Property tests of the theorems of §4 over generated programs | works; no violation in any run |
 | **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B9, S1–S7 (S6a and S6b as written) and G1–G19 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
+| PIM: or-parallel `all`: workers without a task of their own search parts of the tree of a running `all` | works; the same set as the reference on every generated query, with parts taken over, and the query stays open when its tree is infinite; the hand-over is model-checked. One query ran 6.1 times as fast on sixteen workers as on one (see *Speed*) |
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
 | Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and thirteen kernels in one C source for every GPU API | works |
-| Delta: `ext(p)` computed on the device by semi-naive iteration | works; equal to the definition of the least model on generated rules and on every program of the suites |
-| Devices (`streamlog-devices`) | `cpu`, `metal` and `opencl` are **conforming** on the development machine: each passed the device tests on the real GPU. `cuda` is **unverified** |
+| Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
+| Devices (`streamlog-devices`) | `cpu`, `cores`, `metal` and `opencl` are **conforming** on the development machine: each passed the device tests there, the GPU devices on the real GPU. `cuda` is **unverified**. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Not yet timed |
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 16 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
 | Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under two hypotheses: the program is well-typed, its clause variants included; and most general unifiers preserve types ((A3) of §4.2), which the specification cites as standard and which is **not proved here**. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R22 are checked examples. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
@@ -96,38 +97,67 @@ what has changed.
 
 ## Speed
 
-Measured once, on 2026-12-08, on an Apple M4 Max (12 performance and 4 efficiency cores)
-with the machine otherwise quiet: `streamlog bench`, release build, each time the median
-of five runs. These are measurements of an untuned implementation, not claims.
+Measured on 2026-12-08 at 12:55, on an Apple M4 Max (12 performance and 4 efficiency
+cores) with the machine otherwise quiet: `streamlog bench`, release build, each time the
+median of five runs. These are measurements of an untuned implementation, not claims.
 
 **Top-down**: the pure engine of the parallel runtime on the benchmark the numbers of the
 1980s were given in, the naive reverse of a list of thirty elements (496 calls). An
-inference is a call of a pure predicate.
+inference is a call of a pure predicate. Each task does the same work, alone on a worker.
 
-| Workers | Tasks | Inferences | Seconds | LIPS |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 4,473,601 | 1.334 | 3.35 M |
-| 16 | 16 | 71,577,616 | 2.306 | 31.04 M |
+| Workers | Tasks | Inferences | Seconds | LIPS | Times one worker |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 4,473,601 | 1.422 | 3.15 M | 1.0 |
+| 4 | 4 | 17,894,404 | 1.454 | 12.31 M | 3.9 |
+| 8 | 8 | 35,788,808 | 1.656 | 21.61 M | 6.9 |
+| 12 | 12 | 53,683,212 | 2.007 | 26.75 M | 8.5 |
+| 16 | 16 | 71,577,616 | 2.543 | 28.14 M | 8.9 |
 
-Sixteen independent tasks on sixteen workers run 9.3 times as many inferences per second
-as one. For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
+A task that takes 1.42 s alone takes 1.66 s among eight and 2.54 s among sixteen. It
+already slows down while there are fewer tasks than performance cores, so the four
+efficiency cores are not the whole explanation; the rest has not been found yet (ROADMAP,
+Stage 4). An earlier run the same morning gave 3.35 M LIPS on one worker and 31.04 M on
+sixteen, and a later one, after a change to the run queue that did not pay, 2.96 M and
+28.14 M: runs on the same day differ by up to a tenth. For scale: the PSI machine of 1984 is
+usually quoted at about 30 K LIPS.
+
+**Or-parallel**: one task and one query, `all` over a search tree of 1,024 leaves, each
+leaf thirty naive reversals; the workers without a task of their own search parts of the
+tree. Measured at 14:10 the same day, in the same way. The calls were counted and equal
+to the number known in advance in every run.
+
+| Workers | Parts handed over | Inferences | Seconds | LIPS | Times one worker |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 15,271,934 | 5.328 | 2.87 M | 1.0 |
+| 4 | 635 | 15,271,934 | 1.461 | 10.45 M | 3.6 |
+| 8 | 3,003 | 15,271,934 | 0.943 | 16.20 M | 5.7 |
+| 12 | 4,494 | 15,271,934 | 0.899 | 16.98 M | 5.9 |
+| 16 | 5,285 | 15,271,934 | 0.870 | 17.55 M | 6.1 |
+
+A single query now uses the machine: up to eight workers it gains almost as much as
+independent tasks do. Beyond eight it gains little, while the parts handed over keep
+growing in number and shrinking in size (ROADMAP, Stage 4). Why it flattens there has not
+been found yet.
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows
 already known are removed. Every device computed the same relation with the same counts.
 
-| Graph | Rows of `ext(path)` | Inferences | `cpu` | `metal` | `opencl` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1,000 nodes, 2,500 edges | 826,330 | 2,069,167 | 0.555 s, 3.73 M LIPS | 1.095 s, 1.89 M LIPS | 1.438 s, 1.44 M LIPS |
-| 2,500 nodes, 6,500 edges | 5,100,800 | 13,206,455 | 3.661 s, 3.61 M LIPS | 2.503 s, 5.28 M LIPS | 4.141 s, 3.19 M LIPS |
+| Graph | Rows of `ext(path)` | Inferences | `cpu` | `cores` | `metal` | `opencl` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 nodes, 2,500 edges | 826,330 | 2,069,167 | 0.577 s, 3.58 M LIPS | 0.133 s, 15.56 M LIPS | 1.079 s, 1.92 M LIPS | 1.431 s, 1.45 M LIPS |
+| 2,500 nodes, 6,500 edges | 5,100,800 | 13,206,455 | 3.706 s, 3.56 M LIPS | 0.682 s, 19.36 M LIPS | 2.562 s, 5.15 M LIPS | 4.148 s, 3.18 M LIPS |
 
 What this says and does not say:
 
-- The GPU pays off only on the larger relation, and modestly: Metal is 1.5 times as fast
-  as the `cpu` device at five million rows and half as fast at eight hundred thousand.
+- `cores`, the same primitives cut into parts on 16 threads, is the fastest device here:
+  4.3 and 5.4 times as fast as `cpu`, and 8.1 and 3.8 times as fast as Metal. On this
+  machine, for this program, the CPU's cores beat its GPU at both sizes.
+- The GPU pays off against `cpu` only on the larger relation, and modestly: Metal is 1.4
+  times as fast as `cpu` at five million rows and half as fast at eight hundred thousand.
   OpenCL is slower than `cpu` at both sizes.
-- `cpu` is the reference device: sequential, written to be plain. A tuned CPU engine
-  would be faster than it, so "faster than `cpu`" is a low bar.
+- `cpu` is the reference device: sequential, written to be plain, so "faster than `cpu`"
+  is a low bar.
 - The two parts count different things and cannot be compared with each other.
 - One machine, one day, one program each.
 
@@ -198,8 +228,9 @@ every case passed.
 ### Devices
 
 `run` collects the queries of `@gpu all` into batches and evaluates them on a device:
-`cpu` unless `--device` names another. `--batch` and `--flush` set when a batch is sent.
-None of the three can change what a program does.
+`cpu` unless `--device` names another. `ext(p)` is computed when the program is loaded, on
+`cores` (every core of the machine) unless `--device` names another device. `--batch` and
+`--flush` set when a batch is sent. None of the three can change what a program does.
 
 ```
 cargo run -p streamlog -- devices                 # the devices, and which of them this machine has
@@ -215,9 +246,11 @@ same.
 | Device | What it is |
 | --- | --- |
 | `cpu` | The reference device, sequential, and the oracle for the others |
+| `cores` | The same primitives on every core of the machine, with algorithms suited to a CPU |
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU. **Unverified**: never executed |
+| `xpu` | Every conforming device at once: each batch, whole, on `cores` or a GPU, whichever is free. Not yet timed, so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
 
@@ -265,7 +298,7 @@ the same commit as what they describe.
 | `crates/streamlog-harness` | The controlled and the uncontrolled harness of §5, independent of the machine |
 | `crates/streamlog-gen` | Generators of well-typed programs |
 | `crates/streamlog-pim` | The parallel runtime: compiled programs, tasks, scheduler, wake protocol, test mode |
-| `crates/streamlog-delta` | The bulk engine: batcher, device contract, the `cpu` device, kernels, `ext(p)` on a device, device conformance tests |
+| `crates/streamlog-delta` | The bulk engine: batcher, device contract, the `cpu` and `cores` devices, kernels, `ext(p)` on a device, device conformance tests |
 | `crates/streamlog-devices` | The GPU devices: Metal, OpenCL, CUDA |
 | `crates/streamlog` | The command line |
 | `conformance/` | Every normative example and case of the specification as a file; see its README |

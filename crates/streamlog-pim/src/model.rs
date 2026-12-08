@@ -29,8 +29,9 @@ use streamlog_syntax::load_formal;
 const WORKERS: u64 = 2;
 
 /// Runs `src` under every interleaving within the bound. The host answers a quiescent
-/// state with `input`; the events it sees must be exactly `expected`.
-fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) {
+/// state with `input`; the events it sees must be exactly `expected`. Returns the number
+/// of executions in which a search handed parts of its tree to the other worker (`orpar`).
+fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) -> usize {
     let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
     check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
@@ -43,7 +44,8 @@ fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'stat
     builder.max_branches = 100_000;
     // The executions are counted outside the model, with a counter loom does not see.
     let executions = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = executions.clone();
+    let with_parts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counter, parts) = (executions.clone(), with_parts.clone());
     builder.check(move || {
         counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let config = Config {
@@ -90,11 +92,15 @@ fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'stat
         }
         assert_eq!(seen.join(" "), expected);
         assert_eq!(rt.next_event(Duration::ZERO), None, "an event after the outcome");
+        if rt.splits.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+            parts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     });
     let executions = executions.load(std::sync::atomic::Ordering::Relaxed);
     println!("`{expected}`: {executions} executions, preemption bound {:?}", builder.preemption_bound);
     // A model that explored a handful of executions has not interleaved the workers.
     assert!(executions > 100, "only {executions} executions were explored");
+    with_parts.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// F4 and F5 on a future: the waiter either finds the value or is woken by the bind.
@@ -168,6 +174,27 @@ fn quiescence_is_reported_once_and_the_input_restarts_the_run() {
         Some(("go", 7)),
         "quiescent out!7 ✓",
     );
+}
+
+/// Or-parallel `all` (`orpar`): when the other worker waits, the search hands it the
+/// alternatives it has not tried; the answers of both parts make the set, in every
+/// interleaving, whether the owner or the other worker runs the job, and the owner waits
+/// for a job under the other worker without missing its end.
+#[test]
+fn an_all_split_between_two_workers_loses_no_answer() {
+    let with_parts = explore(
+        "data bit = a | b\n\
+         Ext: out : ch(set(bit))\n\
+         pred digit : −bit\n\
+         digit(x) :- x = a . 0\n\
+         digit(x) :- x = b . 0\n\
+         main = (∃r:set(bit)) (∃x:bit) (r = all(x : digit(x))) . out⟨r⟩ . 0\n",
+        1,
+        None,
+        "out!{a,b} ✓",
+    );
+    println!("parts were handed over in {with_parts} executions");
+    assert!(with_parts > 0, "no execution handed a part over");
 }
 
 /// F1 and F2 with turns of one transition: a task that yields goes through the run queue

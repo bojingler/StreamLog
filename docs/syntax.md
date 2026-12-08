@@ -287,7 +287,8 @@ change what a program does, because batching must not be observable:
 - `--flush <ms>`: or when its oldest request has waited that long (default 1), or never by
   time with `--flush none`. A batch is also flushed whenever no task can run;
 - `--device <name>`: where batches are evaluated (default `cpu`). With this option the
-  device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded.
+  device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded;
+  without it, `ext(p)` is computed on every core (the device `cores`).
   `streamlog devices` lists the devices and says which of them the machine has. A device
   that the machine does not have ends the command with status 69 before the run starts. A
   device that fails later is made up for on the CPU, with a diagnostic on standard error:
@@ -299,7 +300,11 @@ The other commands that concern devices: `streamlog device check <name>` runs th
 conformance tests of [`device-abi.md`](device-abi.md) on one device (status 0 passed, 1
 differs, 69 not on this machine); `streamlog conform --device <name>` runs the cases of the
 specification with the batches and `ext(p)` on that device; `streamlog bench` measures
-inference rates.
+inference rates: the pure engine with one task per worker, one `all` searched by every
+worker (`--depth <n>`: a tree of `2ⁿ` leaves), `ext(p)` on each device (`--closures <n>`:
+the closures of `n` independent graphs, which `xpu` spreads over its members), and batches
+of bulk requests on each device, several at a time (`--batches <n>`, default 64;
+`--in-flight <n>`, default 4).
 
 Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
 fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of

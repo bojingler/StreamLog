@@ -10,13 +10,19 @@
 //! In every run the batch record must be well-formed, must name the device, and the device
 //! must not have failed: a batch that fell back to `cpu` would give the right events too.
 //!
+//! The composite device `xpu` is run with its members in turn, so that every member
+//! evaluates batches, and with a member that fails.
+//!
 //! The number of generated programs per device is `STREAMLOG_DEVICE_RUNS` (default 40).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::check_program;
 use streamlog_core::{Label, Program};
-use streamlog_devices::{engine, extensions, probe};
+use streamlog_delta::{Answer, Engine, Request};
+use streamlog_devices::xpu::{Route, Xpu};
+use streamlog_devices::{engine, extensions, probe, xpu_engine, xpu_members};
 use streamlog_gen::{Eligible, Rng, eligible};
 use streamlog_harness::{Shape, SharedLog, check_record, run_default};
 use streamlog_pim::code::Code;
@@ -30,10 +36,10 @@ fn runs() -> u64 {
     std::env::var("STREAMLOG_DEVICE_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(40)
 }
 
-/// The devices of this machine that have primitives of their own.
+/// The devices of this machine, `rows` aside.
 fn devices() -> Vec<&'static str> {
     let mut out = Vec::new();
-    for name in ["cpu", "host", "metal", "opencl", "cuda"] {
+    for name in ["cpu", "host", "cores", "metal", "opencl", "cuda", "xpu"] {
         match probe(name) {
             Ok(_) => out.push(name),
             Err(why) => eprintln!("`{name}` is not available here and was not tested: {why}"),
@@ -69,8 +75,19 @@ fn reference(prog: &Program, what: &str) -> Vec<String> {
     trace.iter().filter(|l| !matches!(l, Label::Halt(_))).map(ToString::to_string).collect()
 }
 
-/// One run on the runtime to its outcome: the labels, and the checked record.
-fn device_run(code: &Arc<Code>, config: Config, device: &str, what: &str) -> (Vec<String>, Vec<usize>) {
+/// The devices a batch record may name in a run on `device`: on `xpu`, its members.
+fn named(device: &'static str) -> Vec<&'static str> {
+    if device == "xpu" { xpu_members() } else { vec![device] }
+}
+
+/// One run on the runtime to its outcome: the labels, and of every batch of the checked
+/// record, its number of requests and its device, which must be one of `on`.
+fn device_run(
+    code: &Arc<Code>,
+    config: Config,
+    on: &[&str],
+    what: &str,
+) -> (Vec<String>, Vec<(usize, String)>) {
     let record = SharedLog::new();
     let machine = Pim::start(code.clone(), Config { record: Some(record.clone()), ..config });
     loop {
@@ -84,10 +101,14 @@ fn device_run(code: &Arc<Code>, config: Config, device: &str, what: &str) -> (Ve
     let log = record.snapshot();
     check_record(&log, &Shape::Free).unwrap_or_else(|e| panic!("{what}: {e}\n{log}"));
     for batch in &log.batches {
-        assert_eq!(batch.device, device, "{what}: batch {} was evaluated elsewhere\n{log}", batch.id);
+        assert!(
+            on.contains(&batch.device.as_str()),
+            "{what}: batch {} was evaluated elsewhere\n{log}",
+            batch.id
+        );
     }
     let labels = machine.trace().iter().map(ToString::to_string).collect();
-    (labels, log.batches.iter().map(|b| b.requests.len()).collect())
+    (labels, log.batches.iter().map(|b| (b.requests.len(), b.device.clone())).collect())
 }
 
 /// The bodies of the tasks of a fragment: every query, and every pair into one destination.
@@ -127,7 +148,7 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
                     engine: Some(on_device.clone()),
                     ..Config::default()
                 };
-                let (labels, _) = device_run(&code, config, device, &what);
+                let (labels, _) = device_run(&code, config, &named(device), &what);
                 assert_eq!(labels, expected, "{what}: the runtime differs from the reference\n{src}");
 
                 // Under the controlled harness, every request in a batch of its own.
@@ -145,7 +166,10 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
                 assert_eq!(test_mode.device_diagnostics(), Vec::<String>::new(), "{what}: the device failed");
                 let log = test_mode.test_log().expect("a record");
                 check_record(&log, &Shape::Separate(vec![])).unwrap_or_else(|e| panic!("{what}: {e}\n{log}"));
-                assert!(log.batches.iter().all(|b| b.device == device), "{what}\n{log}");
+                assert!(
+                    log.batches.iter().all(|b| named(device).contains(&b.device.as_str())),
+                    "{what}\n{log}"
+                );
                 compared += 1;
             }
         }
@@ -194,7 +218,8 @@ fn many_queries_at_once_are_batched_and_each_task_gets_its_own_answer_on_every_d
                     engine: Some(on_device.clone()),
                     ..Config::default()
                 };
-                let (mut labels, batches) = device_run(&code, config, device, &what);
+                let (mut labels, batches) = device_run(&code, config, &named(device), &what);
+                let batches: Vec<usize> = batches.into_iter().map(|(n, _)| n).collect();
                 labels.sort();
                 assert_eq!(
                     labels, expected,
@@ -211,4 +236,88 @@ fn many_queries_at_once_are_batched_and_each_task_gets_its_own_answer_on_every_d
         );
         assert!(shared > 0 && largest >= 4, "no real batch was formed on `{device}`");
     }
+}
+
+/// An engine that fails on every batch: a member of `xpu` gone wrong.
+struct Failing;
+
+impl Engine for Failing {
+    fn device(&self) -> &str {
+        "failing"
+    }
+
+    fn evaluate(&self, _: &[Request]) -> Result<Vec<Answer>, String> {
+        Err("an injected failure".into())
+    }
+}
+
+/// Many queries at once, each in a batch of its own, on `xpu` with its members in turn:
+/// every task gets the events of its own query, every batch was evaluated, whole, on one
+/// member, and every member evaluated some. Then the same with a member that fails: the
+/// batches it took are evaluated again on `cpu`, with a diagnostic for each, and the
+/// events do not change.
+#[test]
+fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
+    let members = xpu_members();
+    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut programs, mut redone) = (0, 0);
+    for seed in 0..runs() {
+        let fragment = eligible(&mut Rng::new(2000 + seed));
+        let what = format!("`xpu`, seed {}", 2000 + seed);
+        let bodies = tasks(&fragment);
+        let mut expected: Vec<String> = Vec::new();
+        for task in &bodies {
+            let (prog, _) = load(&format!("{}\nmain = {task}\n", fragment.decls), "xpu", &what);
+            expected.extend(reference(&prog, &what));
+        }
+        expected.sort();
+        let all: Vec<String> = bodies.iter().map(|t| format!("( {t} )")).collect();
+        let src = format!("{}\nmain = {}\n", fragment.decls, all.join("\n     | "));
+        let (_, code) = load(&src, "xpu", &what);
+        let config = |engine: Arc<dyn Engine>| Config {
+            workers: 4,
+            batch: Some(Policy { size: 1, timeout: None }),
+            engine: Some(engine),
+            ..Config::default()
+        };
+
+        let xpu = xpu_engine(&code.extensions(), Route::Each).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (mut labels, batches) = device_run(&code, config(Arc::new(xpu)), &members, &what);
+        labels.sort();
+        assert_eq!(labels, expected, "{what}: some task did not get the events of its own query\n{src}");
+        for (_, device) in batches {
+            *used.entry(device).or_default() += 1;
+        }
+
+        // A failing member first, then `cores`.
+        let cores = engine("cores", &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let broken = Xpu::new(vec![Arc::new(Failing), cores], Route::Each).expect("two members");
+        let machine = Pim::start(code.clone(), config(Arc::new(broken)));
+        loop {
+            match machine.next_event(WATCHDOG) {
+                Some(Event::Label(_)) => {}
+                Some(Event::Halt(_)) => break,
+                other => panic!("{what}: {other:?}; {:?}", machine.trace()),
+            }
+        }
+        let mut labels: Vec<String> = machine.trace().iter().map(ToString::to_string).collect();
+        labels.sort();
+        assert_eq!(labels, expected, "{what}: a failing member changed the events\n{src}");
+        let diagnostics = machine.device_diagnostics();
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d.contains("device `failing` failed") && d.ends_with("evaluated on `cpu`")),
+            "{what}: {diagnostics:?}"
+        );
+        redone += diagnostics.len();
+        programs += 1;
+    }
+    eprintln!(
+        "`xpu`: {programs} programs; batches per member {used:?}; {redone} batches of the failing member redone on `cpu`"
+    );
+    for member in &members {
+        assert!(used.get(*member).copied().unwrap_or(0) > 0, "`{member}` evaluated no batch: {used:?}");
+    }
+    assert!(redone > 0, "the failing member took no batch");
 }

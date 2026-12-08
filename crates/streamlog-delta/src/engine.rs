@@ -20,6 +20,13 @@ pub trait Engine: Send + Sync {
     /// the order of the requests. An answer does not depend on the other requests of the
     /// batch. `Err` reports a failure of the device; it never stands for an empty answer.
     fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String>;
+
+    /// [`evaluate`](Engine::evaluate), and the device the batch was evaluated on, as the
+    /// batch record names it (§5.1): `device()` for an engine on one device; an engine
+    /// that chooses among several devices per batch names the one it chose.
+    fn evaluate_on(&self, batch: &[Request]) -> (String, Result<Vec<Answer>, String>) {
+        (self.device().to_string(), self.evaluate(batch))
+    }
 }
 
 impl std::fmt::Debug for dyn Engine {

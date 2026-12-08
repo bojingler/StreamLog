@@ -10,8 +10,8 @@
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
-//! streamlog bench [--rounds <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--runs <n>]
-//!                 [--device <name>]...
+//! streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
+//!                 [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
 //! ```
 //!
 //! `run` executes a program on PIM, the parallel runtime; `ref run` executes it on PSI,
@@ -19,7 +19,8 @@
 //! at most `--batch` requests (256), flushed after `--flush` milliseconds (1) or when no
 //! task can run, and evaluated on `--device` (`cpu`). None of the three can change what a
 //! program does (specification §5: batching must not be observable). With `--device` the
-//! device also computes `ext(p)` of the eligible predicates when the program is loaded.
+//! device also computes `ext(p)` of the eligible predicates when the program is loaded;
+//! without it, `cores` does.
 //! A device that fails is made up for on the CPU, for the extensions or for the batch it
 //! failed on, with a diagnostic on standard error.
 //!
@@ -71,7 +72,8 @@ const USAGE: &str = "usage:
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
-  streamlog bench [--rounds <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--runs <n>] [--device <name>]...
+  streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
+                  [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
 
 A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the formal syntax.
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
@@ -79,7 +81,8 @@ Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever 
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
 `conform` runs the cases of the specification in a conformance directory (default: ./conformance) on a machine.
 `device check` runs the device conformance tests on one device.
-`bench` measures inference rates (LIPS): the pure engine top-down, and ext(p) bottom-up on each device.";
+`bench` measures inference rates (LIPS): the pure engine top-down, one `all` searched by all workers, and ext(p) bottom-up
+on each device; and batches of bulk requests, several at a time, on each device.";
 
 const EX_USAGE: u8 = 64;
 const EX_REJECTED: u8 = 65;
@@ -571,9 +574,14 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
         };
         match args[i] {
             "--rounds" => options.rounds = number()?,
+            "--depth" => options.depth = number()?,
             "--nodes" => options.nodes = number()?,
             "--edges" => options.edges = number()?,
+            "--closures" => options.closures = number()?,
+            "--batches" => options.batches = number()?,
+            "--in-flight" => options.in_flight = number()?,
             "--runs" => options.runs = number()?,
+            "--workers" => options.workers.push(number()?),
             "--quantum" => options.quantum = Some(number()?.min(u32::MAX as usize) as u32),
             "--device" if streamlog_devices::NAMES.contains(value) => options.devices.push(value.to_string()),
             "--device" => return Err(format!("there is no device `{value}`")),

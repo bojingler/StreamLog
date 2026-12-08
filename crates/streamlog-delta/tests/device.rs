@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use streamlog_core::Symbol;
-use streamlog_delta::conformance::{check, constant};
+use streamlog_delta::conformance::{self, Rng, check, constant};
+use streamlog_delta::datalog::{Site, evaluate, evaluate_spread};
 use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
 
 #[test]
@@ -331,6 +332,38 @@ fn the_kernels_on_the_host_agree_with_the_reference_device() {
 }
 
 #[test]
+fn the_primitives_on_every_core_agree_with_the_reference_device() {
+    use streamlog_delta::Cores;
+    // A grain of one cuts even the shortest input into as many parts as there are threads,
+    // so every boundary between parts is crossed; odd numbers of threads give parts of
+    // unequal length, and three threads leave an odd run in every round of the merge.
+    for (threads, grain) in [(1, 1), (2, 1), (3, 1), (5, 2), (7, 5), (16, 64)] {
+        let device = Cores::with(threads, grain);
+        assert_eq!(device.name(), "cores");
+        let found = check(&device, 23 + threads as u64, 150, 1000);
+        assert_eq!(found, Ok(150), "{threads} threads, grain {grain}");
+    }
+    // The default grain, on inputs long enough to be cut by it.
+    assert_eq!(check(&Cores::with(16, Cores::GRAIN), 29, 40, 70_000), Ok(40));
+    // Tables of four columns or more are sorted and searched by comparing rows.
+    let device = Cores::with(4, 1);
+    let rows = 300;
+    let wide: Vec<u32> = (0..5 * rows as u32).map(|v| (v * 7919) % 4 + u32::from(v % 3 == 0)).collect();
+    assert_eq!(device.sort(&wide, rows, 5), Cpu.sort(&wide, rows, 5));
+    assert_eq!(device.unique(&wide, rows, 5), Cpu.unique(&wide, rows, 5));
+    assert_eq!(device.join(&wide, rows, &wide, rows, 5), Cpu.join(&wide, rows, &wide, rows, 5));
+    let order = Cpu.sort(&wide, rows, 5).unwrap();
+    let sorted = Cpu.gather(&wide, rows, 5, &order, rows).unwrap();
+    let flags = Cpu.unique(&sorted, rows, 5).unwrap();
+    let (positions, distinct) = Cpu.scan(&flags, rows).unwrap();
+    let firsts = Cpu.compact(&flags, &positions, rows, distinct).unwrap();
+    let b = Cpu.gather(&sorted, rows, 5, &firsts, distinct).unwrap();
+    let a: Vec<u32> = wide.iter().map(|v| v ^ 1).collect();
+    assert_eq!(device.difference(&a, rows, &b, distinct, 5), Cpu.difference(&a, rows, &b, distinct, 5));
+    assert_eq!(device.difference(&wide, rows, &b, distinct, 5), Cpu.difference(&wide, rows, &b, distinct, 5));
+}
+
+#[test]
 fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
     use streamlog_delta::kernels::{CUDA, Kernel, METAL, OPENCL, SOURCE};
     for kernel in Kernel::ALL {
@@ -360,4 +393,23 @@ fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
             assert!(prelude.contains(word), "a prelude lacks `{word}`");
         }
     }
+}
+
+/// `ext(p)` with its components spread over two devices (as `xpu` spreads them): the second
+/// device does compute components. With `cpu` there, every result is the result on `cpu`;
+/// with a device whose downloads come back reversed, some result is wrong or refused.
+#[test]
+fn spread_components_are_computed_on_every_site() {
+    let (mut same, mut caught) = (0, 0);
+    for seed in 0..300 {
+        let rules = conformance::rules(&mut Rng::new(seed));
+        let alone = evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+        let two = evaluate_spread(&[Site::on(&Cpu), Site::on(&Cpu)], &rules);
+        assert_eq!(two.as_ref(), Ok(&alone), "seed {seed}: two sites differ from one");
+        same += 1;
+        let faulty = Faulty(13);
+        caught += usize::from(evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty)], &rules) != Ok(alone));
+    }
+    eprintln!("{same} spread evaluations equal to `cpu`; a faulty second site showed in {caught}");
+    assert!(caught > 0, "no component was computed on the second site");
 }

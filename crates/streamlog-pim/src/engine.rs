@@ -12,7 +12,7 @@
 //! re-enters, with its matches in canonical order (§5; the controls B3 and B9).
 
 use crate::code::{CGoal, CTerm, Code, GoalId, PredBody, TRUE, TermId};
-use crate::store::{Store, Tm, View};
+use crate::store::{Cell, Store, Tm, View};
 use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
@@ -299,5 +299,44 @@ impl Search {
     pub fn finish(self, store: &mut Store) {
         store.trail.truncate(self.trail as usize);
         store.trail_limit = 0;
+    }
+
+    /// Or-parallel search: the alternatives not yet tried at the oldest choice point, as a
+    /// search of their own over a copy of the store as it was at that choice point. This
+    /// search will not try them any more. `None` if there is no such choice point other
+    /// than the one whose first alternative is about to be taken.
+    ///
+    /// The two searches together traverse the subtrees that this one would have
+    /// traversed, each exactly once, so the answers are the same and an infinite subtree
+    /// is still traversed forever. Only their order differs, and `all` collects a set.
+    pub fn split(&mut self, store: &Store) -> Option<(Search, Store)> {
+        // While a backtrack is pending, the next move takes an alternative of the newest
+        // choice point: handing that one over would leave this search nothing to do.
+        let usable = self.choices.len().saturating_sub(usize::from(self.backtrack));
+        if usable == 0 {
+            return None;
+        }
+        let choice = self.choices.remove(0);
+        // The store at the choice point: the cells that existed then, with the bindings
+        // made since undone. The bindings made before it are final for the new search,
+        // which never backtracks past the choice point, so its trail starts empty.
+        let mut cells = store.cells[..choice.cells as usize].to_vec();
+        for cell in &store.trail[choice.trail as usize..] {
+            if let Some(c) = cells.get_mut(*cell as usize) {
+                *c = Cell::Unbound;
+            }
+        }
+        let copy = Store { cells, trail: Vec::new(), trail_limit: choice.cells };
+        let search = Search {
+            goal: choice.call,
+            base: choice.base,
+            kont: choice.kont,
+            konts: self.konts[..choice.konts as usize].to_vec(),
+            choices: vec![Choice { trail: 0, ..choice }],
+            cells: choice.cells,
+            trail: 0,
+            backtrack: true,
+        };
+        Some((search, copy))
     }
 }

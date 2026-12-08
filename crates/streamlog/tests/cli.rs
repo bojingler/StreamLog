@@ -318,11 +318,11 @@ fn available() -> Vec<String> {
 #[test]
 fn the_devices_are_listed_and_the_ones_without_hardware_are_always_there() {
     let listed = streamlog(&["devices"], "");
-    for name in ["cpu", "rows", "host", "metal", "opencl", "cuda"] {
+    for name in ["cpu", "rows", "host", "cores", "metal", "opencl", "cuda"] {
         assert!(listed.stdout.lines().any(|l| l.starts_with(name)), "{name}:\n{}", listed.stdout);
     }
     let here = available();
-    for name in ["cpu", "rows", "host"] {
+    for name in ["cpu", "rows", "host", "cores"] {
         assert!(here.iter().any(|d| d == name), "{name}: {here:?}");
     }
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -333,7 +333,7 @@ fn the_devices_are_listed_and_the_ones_without_hardware_are_always_there() {
 
 #[test]
 fn device_check_passes_on_every_device_of_this_machine_and_says_which_it_has_not() {
-    for name in ["cpu", "host", "metal", "opencl", "cuda"] {
+    for name in ["cpu", "host", "cores", "metal", "opencl", "cuda"] {
         let ran =
             streamlog(&["device", "check", name, "--rounds", "40", "--rows", "5000", "--seed", "3"], "");
         if available().iter().any(|d| d == name) {
@@ -354,7 +354,7 @@ fn device_check_passes_on_every_device_of_this_machine_and_says_which_it_has_not
 
 #[test]
 fn conform_passes_on_every_device_of_this_machine() {
-    for name in ["rows", "host", "metal", "opencl", "cuda"] {
+    for name in ["rows", "host", "cores", "metal", "opencl", "cuda"] {
         let ran = streamlog(&["conform", &conformance(""), "--device", name, "--repeats", "1"], "");
         if available().iter().any(|d| d == name) {
             assert_eq!(ran.status, 0, "{name}:\n{}\n{}", ran.stdout, ran.stderr);
@@ -475,8 +475,27 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
     // the first), not about speed.
     let ran = streamlog(
         &[
-            "bench", "--rounds", "2", "--nodes", "40", "--edges", "90", "--runs", "1", "--device", "cpu",
-            "--device", "host",
+            "bench",
+            "--rounds",
+            "2",
+            "--depth",
+            "3",
+            "--nodes",
+            "40",
+            "--edges",
+            "90",
+            "--runs",
+            "1",
+            "--workers",
+            "1",
+            "--workers",
+            "3",
+            "--device",
+            "cpu",
+            "--device",
+            "host",
+            "--device",
+            "cores",
         ],
         "",
     );
@@ -484,10 +503,66 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
     // One task, two rounds: 2 · (1 + 31 + 30 · 496) + 1 calls.
     let one = ran.stdout.lines().find(|l| l.trim_start().starts_with("1 ")).expect("the row of one worker");
     assert!(one.contains(" 29,825 "), "{one}");
-    let rows: Vec<&str> =
-        ran.stdout.lines().filter(|l| l.starts_with("  cpu") || l.starts_with("  host")).collect();
-    assert_eq!(rows.len(), 2, "{}", ran.stdout);
+    let three = ran.stdout.lines().find(|l| l.trim_start().starts_with("3 ")).expect("the row of three");
+    assert!(three.contains(" 89,475 "), "{three}");
+    // One `all` over 8 leaves: 15 calls of `leaf`, 7 of `digit`, and 8 · (31 + 30 · 496).
+    let tree: Vec<&str> =
+        ran.stdout.lines().skip_while(|l| !l.starts_with("or-parallel")).skip(2).take(2).collect();
+    assert_eq!(tree.len(), 2, "{}", ran.stdout);
+    for row in &tree {
+        assert!(row.contains(" 119,310 "), "{row}");
+    }
+    // The rows of one part's table, by its first line.
+    fn table<'a>(stdout: &'a str, part: &str) -> Vec<&'a str> {
+        stdout
+            .lines()
+            .skip_while(|l| !l.starts_with(part))
+            .skip(2)
+            .take_while(|l| l.starts_with("  "))
+            .collect()
+    }
+    let rows = table(&ran.stdout, "bottom-up");
+    assert_eq!(rows.len(), 3, "{}", ran.stdout);
     let counts = |row: &str| row.split_whitespace().skip(1).take(3).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(counts(rows[0]), counts(rows[1]), "{}", ran.stdout);
+    assert_eq!(counts(rows[0]), counts(rows[2]), "{}", ran.stdout);
+    // Batches: every device answered (the command compares the answers itself).
+    let rows = table(&ran.stdout, "batches:");
+    assert_eq!(rows.len(), 3, "{}", ran.stdout);
+    assert!(
+        rows.iter().all(|row| row.split_whitespace().nth(1) == rows[0].split_whitespace().nth(1)),
+        "{}",
+        ran.stdout
+    );
+    // Independent closures: `xpu` spreads them over its members and must count as `cpu` does.
+    let ran = streamlog(
+        &[
+            "bench",
+            "--rounds",
+            "1",
+            "--depth",
+            "1",
+            "--nodes",
+            "40",
+            "--edges",
+            "90",
+            "--closures",
+            "3",
+            "--runs",
+            "1",
+            "--workers",
+            "1",
+            "--device",
+            "cpu",
+            "--device",
+            "xpu",
+        ],
+        "",
+    );
+    assert_eq!(ran.status, 0, "{}\n{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("closures of 3 random graphs"), "{}", ran.stdout);
+    let rows = table(&ran.stdout, "bottom-up");
+    assert_eq!(rows.len(), 2, "{}", ran.stdout);
     assert_eq!(counts(rows[0]), counts(rows[1]), "{}", ran.stdout);
     assert_eq!(streamlog(&["bench", "--device", "abacus"], "").status, 64);
     assert_eq!(streamlog(&["bench", "--runs", "0"], "").status, 64);

@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term};
 use streamlog_delta::conformance::{self, Rng, constant};
-use streamlog_delta::datalog::{Atom, Rule, Rules, Slot, evaluate, evaluate_within, naive};
-use streamlog_delta::{Cpu, Host, Parallel};
+use streamlog_delta::datalog::{
+    Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, evaluate_within, naive,
+};
+use streamlog_delta::{Cores, Cpu, Host, Parallel};
 
 fn k(i: usize) -> Term {
     constant(i)
@@ -39,11 +41,21 @@ fn program(tables: &[(&str, usize, &[&[usize]])], derived: &[(&str, usize)], rul
     out
 }
 
+/// The extension with the components spread over `cpu`, `cores` and the kernels, as `xpu`
+/// spreads them over its members.
+fn spread(rules: &Rules) -> Result<streamlog_delta::datalog::Evaluation, String> {
+    let (cores, host) = (Cores::with(3, 1), Parallel(Host));
+    evaluate_spread(&[Site::on(&Cpu), Site::on(&cores), Site::on(&host)], rules)
+}
+
 /// The extension on `cpu`, checked against the definition and against the kernels.
 fn ext(rules: &Rules) -> (BTreeMap<String, Vec<Vec<Term>>>, usize, u64) {
     let found = evaluate(&Cpu, rules).unwrap();
     assert_eq!(found.ext, naive(rules).unwrap(), "the device differs from the definition");
     assert_eq!(evaluate(&Parallel(Host), rules).unwrap(), found, "the kernels differ from `cpu`");
+    // Parts of one row: every boundary between parts is exercised on these small tables.
+    assert_eq!(evaluate(&Cores::with(3, 1), rules).unwrap(), found, "`cores` differs from `cpu`");
+    assert_eq!(spread(rules).unwrap(), found, "the components spread over three devices differ");
     (found.ext.iter().map(|(p, r)| (p.to_string(), r.clone())).collect(), found.rounds, found.inferences)
 }
 
@@ -160,6 +172,57 @@ fn mutual_recursion_and_a_join_on_two_variables() {
 }
 
 #[test]
+fn components_are_evaluated_each_after_the_ones_it_reads() {
+    // Two components that do not depend on each other, and a third that reads both:
+    // near(x,y) :- a(x,y).  near(x,z) :- a(x,y), near(y,z).     a: 0 → 1 → 2 → 3
+    // loop(x,y) :- b(x,y).  loop(x,z) :- b(x,y), loop(y,z).     b: 0 → 1 → 0
+    // both(x,y) :- near(x,y), loop(x,y).
+    let closure = |path: &str, edge: &str| {
+        vec![
+            Rule { head: atom(path, &[v(0), v(1)]), body: vec![atom(edge, &[v(0), v(1)])] },
+            Rule {
+                head: atom(path, &[v(0), v(2)]),
+                body: vec![atom(edge, &[v(0), v(1)]), atom(path, &[v(1), v(2)])],
+            },
+        ]
+    };
+    let mut rules = closure("near", "a");
+    rules.extend(closure("loop", "b"));
+    rules.push(Rule {
+        head: atom("both", &[v(0), v(1)]),
+        body: vec![atom("near", &[v(0), v(1)]), atom("loop", &[v(0), v(1)])],
+    });
+    let rules = program(
+        &[("a", 2, &[&[0, 1], &[1, 2], &[2, 3]]), ("b", 2, &[&[0, 1], &[1, 0]])],
+        &[("near", 2), ("loop", 2), ("both", 2)],
+        rules,
+    );
+    let (ext, rounds, inferences) = ext(&rules);
+    assert_eq!(ext["both"], rows(&[&[0, 1]]));
+    // `near` takes 4 rounds and 6 inferences, as the chain above; `loop` 3 and 6, as the
+    // cycle. `both` reads only complete relations: one round derives (0,1), and the
+    // second has no atom on its own component to read a delta, so it adds nothing.
+    assert_eq!((rounds, inferences), (4 + 3 + 2, 6 + 6 + 1));
+}
+
+#[test]
+fn a_long_chain_of_predicates_is_evaluated_without_recursion() {
+    // p0(x) :- t(x).  p{i+1}(x) :- p{i}(x).  One component per predicate, each reading the
+    // one before: as deep as the dependency graph can be.
+    let n = 30_000;
+    let names: Vec<String> = (0..n).map(|i| format!("p{i}")).collect();
+    let mut rules = vec![Rule { head: atom(&names[0], &[v(0)]), body: vec![atom("t", &[v(0)])] }];
+    for i in 1..n {
+        rules.push(Rule { head: atom(&names[i], &[v(0)]), body: vec![atom(&names[i - 1], &[v(0)])] });
+    }
+    let derived: Vec<(&str, usize)> = names.iter().map(|p| (p.as_str(), 1)).collect();
+    let rules = program(&[("t", 1, &[&[4]])], &derived, rules);
+    let found = evaluate(&Cpu, &rules).unwrap();
+    assert_eq!(found.ext[&Symbol::new(&names[n - 1])], rows(&[&[4]]));
+    assert_eq!((found.rounds, found.inferences), (2 * n, n as u64));
+}
+
+#[test]
 fn rules_that_are_not_evaluated_are_refused() {
     let unbound = program(
         &[("t", 1, &[&[0]])],
@@ -186,6 +249,20 @@ fn rules_that_are_not_evaluated_are_refused() {
     );
     assert!(evaluate_within(&Cpu, &product, 15).unwrap_err().contains("too large for the device"));
     assert_eq!(evaluate_within(&Cpu, &product, 16).unwrap().ext[&Symbol::new("p")].len(), 16);
+    // Two components fail at the same time, `p` with 16 rows and `q` with 20: the error is
+    // the one of the first component, whichever thread finished first.
+    let two = program(
+        &[("u", 1, &[&[0], &[1], &[2], &[3]]), ("w", 1, &[&[0], &[1], &[2], &[3], &[4]])],
+        &[("p", 2), ("q", 2)],
+        vec![
+            Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("u", &[v(0)]), atom("u", &[v(1)])] },
+            Rule { head: atom("q", &[v(0), v(1)]), body: vec![atom("u", &[v(0)]), atom("w", &[v(1)])] },
+        ],
+    );
+    for _ in 0..20 {
+        let why = evaluate_within(&Cores::new(), &two, 15).unwrap_err();
+        assert!(why.contains("a table of 16 rows"), "{why}");
+    }
 }
 
 #[test]
@@ -198,6 +275,11 @@ fn generated_rules_give_the_least_model() {
         assert_eq!(found.ext, definition, "seed {seed}\n{rules:?}");
         let on_kernels = evaluate(&Parallel(Host), &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         assert_eq!(on_kernels, found, "seed {seed}\n{rules:?}");
+        let on_cores =
+            evaluate(&Cores::with(3, 1), &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+        assert_eq!(on_cores, found, "seed {seed}\n{rules:?}");
+        let spread = spread(&rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+        assert_eq!(spread, found, "seed {seed}: spread over three devices\n{rules:?}");
         nonempty += definition.values().filter(|rows| !rows.is_empty()).count();
         recursive_rounds += usize::from(found.rounds > 2);
         inferences += found.inferences;

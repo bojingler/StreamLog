@@ -1,6 +1,6 @@
 ---
 name: streamlog-bulk-queries
-description: Choose between once, if, all, tabled all and @gpu all in StreamLog, make predicates GPU-eligible (all-output, function-free Datalog over tables), model relations as tables and recursive rules, and run bulk queries on devices (cpu, metal, opencl, cuda) with batching options. Use this skill whenever a StreamLog program queries relations, computes closures or joins, uses or should use tabled all / @gpu all, is rejected as "not GPU-eligible", diverges in an all query, or when someone asks about GPU acceleration, devices, batching or query performance in StreamLog.
+description: Choose between once, if, all, tabled all and @gpu all in StreamLog, make predicates GPU-eligible (all-output, function-free Datalog over tables), model relations as tables and recursive rules, and run bulk queries on devices (cpu, cores, metal, opencl, cuda, xpu) with batching options. Use this skill whenever a StreamLog program queries relations, computes closures or joins, uses or should use tabled all / @gpu all, is rejected as "not GPU-eligible", diverges in an all query, or when someone asks about GPU acceleration, devices, batching or query performance in StreamLog.
 ---
 
 # Bulk queries in StreamLog
@@ -25,7 +25,9 @@ deliberately:
   never returns. Nothing is ever delivered in part.
 - Many tasks issuing the same kind of query, or large relations → `@gpu all`.
 - Predicates that need constructors, sets, `member` or input parameters → `all`, `once`
-  or `if`. Keep their search trees finite.
+  or `if`. Keep their search trees finite. `streamlog run` lets workers that have no task
+  of their own search parts of a large `all` at the same time; the set is the same, so a
+  program needs no change for it. `once` and `if` stay on one worker.
 
 ## GPU eligibility
 
@@ -68,14 +70,15 @@ There are no aggregates. To count or sum, send the set to the host, or walk it w
 ## Devices and batching
 
 `streamlog run` collects the `@gpu all` queries of all tasks into batches and evaluates
-each batch on a device. With `--device`, the device also computes `ext(p)` of every
-eligible predicate when the program is loaded. `tabled all` is answered at its own step,
-on the CPU, from the same `ext(p)`. `ref run` (the reference machine) evaluates every query
-at its own step and has no batches.
+each batch on a device. When the program is loaded, `ext(p)` of every eligible predicate
+is computed on every core of the CPU (the device `cores`), or with `--device` on that
+device. `tabled all` is answered at its own step, on the CPU, from the same `ext(p)`.
+`ref run` (the reference machine) evaluates every query at its own step and has no
+batches.
 
 | Option of `run` | Meaning | Default |
 | --- | --- | --- |
-| `--device <name>` | where batches (and, with this option, `ext(p)`) are evaluated | `cpu` |
+| `--device <name>` | where batches and `ext(p)` are evaluated | batches on `cpu`, `ext(p)` on `cores` |
 | `--batch <n>` | flush a batch when it has n requests | 256 |
 | `--flush <ms>` or `--flush none` | flush when the oldest request has waited that long, or never by time | 1 |
 
@@ -88,11 +91,13 @@ and the test suites check that.
 | Device | What it is |
 | --- | --- |
 | `cpu` | the reference device; every other device is tested against it |
+| `cores` | the same primitives on every core of the CPU |
 | `rows` | the definition itself, over rows of terms (slow; for checking) |
 | `host` | the GPU kernels compiled as Rust, on the CPU |
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
 | `cuda` | NVIDIA GPUs; implemented but not yet verified on real hardware |
+| `xpu` | every conforming device at once: each batch goes, whole, to `cores` or a GPU, whichever is free; the batch record names the one that evaluated it. Not yet timed, so `cores` stays the better first choice |
 
 A device that this machine does not have ends the command with status 69 before the run
 starts. A device that fails during the run is made up for on the CPU, with a diagnostic
@@ -104,11 +109,15 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
 
 - `ext(p)` is computed once, at load time, by semi-naive bottom-up evaluation. Queries
   are then matches against stored rows. A long load followed by fast queries is normal.
+- Predicates whose rules do not depend on each other (different strongly connected
+  components of the dependency graph) are computed at the same time at load. Relations
+  that need not depend on each other load faster when their rules keep them apart.
 - Devices pay a fixed cost per launch. On the machine where StreamLog is developed (Apple
-  M4 Max), `metal` computed a 5.1-million-row closure about 1.5 times faster than `cpu`,
-  and `cpu` was faster on a 0.8-million-row one. Measure your own program:
-  `time streamlog run prog.kl1 --device metal` against `--device cpu`. `streamlog bench`
-  measures the engines on synthetic programs only.
+  M4 Max, 16 cores), `cores` computed a 5.1-million-row closure 5.4 times faster than
+  `cpu` and 3.8 times faster than `metal`; `metal` beat `cpu` there (1.4 times) but lost
+  on a 0.8-million-row closure. Measure your own program:
+  `time streamlog run prog.kl1 --device metal` against `--device cores` and
+  `--device cpu`. `streamlog bench` measures the engines on synthetic programs only.
 - Many small `@gpu all` queries gain from larger batches; a single query gains nothing
   from batching.
 

@@ -21,12 +21,21 @@
 //! round on, a rule is evaluated once for each of its atoms on a derived predicate, with
 //! that atom reading the delta and the others the full relations, so no derivation is
 //! repeated from old rows alone.
+//!
+//! **By components.** The derived predicates are evaluated by the strongly connected
+//! components of their dependency graph (`p` depends on `q` if a rule for `p` has an atom
+//! on `q`), each after the components it depends on, whose relations it then reads as
+//! complete. Components that do not depend on each other are evaluated at the same time,
+//! on threads of their own, all on the one device. Every component is a least fixpoint of
+//! its own, so the result is the least model whatever the order; only the rounds and the
+//! inferences count per component.
 
 use crate::columnar::Dictionary;
 use crate::device::{ANY, CONST, Device, Res, SAME};
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use streamlog_core::{Symbol, Term};
 
 /// An argument of an atom: a variable of the rule, by number, or a constant.
@@ -205,7 +214,7 @@ impl<D: Device> Clone for Table<D> {
 pub struct Evaluation {
     /// The derived predicates with their rows, ascending in the canonical order.
     pub ext: BTreeMap<Symbol, Vec<Vec<Term>>>,
-    /// The rounds, the last of which added nothing.
+    /// The rounds, summed over the components; the last round of each added nothing.
     pub rounds: usize,
     /// The head rows that the rules derived, before the ones already known were removed:
     /// the logical inferences of the evaluation.
@@ -215,7 +224,6 @@ pub struct Evaluation {
 /// An atom of a rule, ready for the device.
 struct Step {
     pred: Symbol,
-    derived: bool,
     /// Per argument its condition: kind and value (a code, or the column it must equal).
     pattern: Vec<(u32, u32)>,
     /// The distinct variables, each with the column of its first occurrence.
@@ -244,10 +252,7 @@ struct Evaluator<'d, D: Device> {
 
 impl<D: Device> Evaluator<'_, D> {
     fn sized(&self, rows: usize, cols: usize) -> Res<()> {
-        if rows > self.limit || rows.saturating_mul(cols) as u64 >= u64::from(u32::MAX) {
-            return Err(format!("a table of {rows} rows and {cols} columns is too large for the device"));
-        }
-        Ok(())
+        fits(rows, cols, self.limit)
     }
 
     fn table(&self, data: D::Buffer, rows: usize, cols: usize) -> Table<D> {
@@ -464,12 +469,7 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Vec<Compiled> {
                     },
                 });
             }
-            steps.push(Step {
-                pred: atom.pred.clone(),
-                derived: !rules.tables.contains_key(&atom.pred),
-                pattern,
-                vars,
-            });
+            steps.push(Step { pred: atom.pred.clone(), pattern, vars });
         }
         let slots = rule.head.args.iter().map(|arg| match arg {
             Slot::Var(v) => Some(HeadSlot::Var(*v)),
@@ -489,6 +489,24 @@ pub fn evaluate<D: Device>(device: &D, rules: &Rules) -> Res<Evaluation> {
 /// As [`evaluate`], with a limit on the rows of a table on the device; an evaluation that
 /// would exceed it is an error.
 pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Res<Evaluation> {
+    evaluate_spread_within(&[Site::on(device)], rules, limit)
+}
+
+/// `ext(p)` of the derived predicates, the components spread over several devices (the
+/// composite device `xpu`): the components that can run at the same time go to the
+/// sites in turn, the first to the first site. A component reads the tables it needs on
+/// its own site; a relation computed on another site is downloaded once and uploaded
+/// there. Every site must be a conforming device: the result is then the same as on any
+/// one of them, rounds and inferences included.
+pub fn evaluate_spread(sites: &[Site<'_>], rules: &Rules) -> Res<Evaluation> {
+    evaluate_spread_within(sites, rules, MAX_ROWS)
+}
+
+/// As [`evaluate_spread`], with a limit on the rows of a table on a device.
+pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -> Res<Evaluation> {
+    if sites.is_empty() {
+        return Err("there is no device to evaluate on".into());
+    }
     rules.check()?;
     // Every constant of the tables and of the rules has a code.
     let mut constants: Vec<Vec<Term>> = rules.tables.values().flatten().cloned().collect();
@@ -502,10 +520,10 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
     }
     let dictionary = Dictionary::of(constants.iter())?;
     let compiled = compile(rules, &dictionary);
-    let mut run = Evaluator { device, limit, inferences: 0 };
 
-    // The tables, uploaded once: distinct rows, the zeros first.
-    let mut full: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    // The tables, coded on the host once: distinct rows, the zeros first. A site uploads
+    // the ones its components read.
+    let mut host: BTreeMap<Symbol, Arc<Coded>> = BTreeMap::new();
     for (p, rows) in &rules.tables {
         let arity = rules.arity[p];
         let mut coded: BTreeSet<Vec<u32>> = BTreeSet::new();
@@ -517,47 +535,321 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
             );
         }
         let n = coded.len();
-        run.sized(n, 1 + arity)?;
+        fits(n, 1 + arity, limit)?;
         let mut data = vec![0; (1 + arity) * n];
         for (i, row) in coded.iter().enumerate() {
             for (j, code) in row.iter().enumerate() {
                 data[(1 + j) * n + i] = *code;
             }
         }
-        full.insert(p.clone(), run.table(device.upload(&data)?, n, 1 + arity));
+        host.insert(p.clone(), Arc::new(Coded { data, rows: n, cols: 1 + arity }));
     }
-    let empty = |arity: usize| -> Res<Table<D>> {
-        Ok(Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 1 + arity })
-    };
     let derived: Vec<Symbol> = rules.derived().cloned().collect();
-    let mut delta: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    let components = components(&derived, &compiled);
+    // The site that computed each derived predicate.
+    let mut owner: BTreeMap<Symbol, usize> = BTreeMap::new();
+
+    // Every component whose dependencies are complete, all at the same time; then the ones
+    // that this completes, and so on.
+    let (mut rounds, mut inferences) = (0, 0);
+    let mut waiting: Vec<usize> = components.iter().map(|c| c.after.len()).collect();
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); components.len()];
+    for (c, component) in components.iter().enumerate() {
+        for d in &component.after {
+            dependents[*d].push(c);
+        }
+    }
+    let mut ready: Vec<usize> = (0..components.len()).filter(|c| waiting[*c] == 0).collect();
+    while !ready.is_empty() {
+        // Each component's site, and on it the tables it reads.
+        let site = |k: usize| &sites[k % sites.len()].0;
+        for (k, c) in ready.iter().enumerate() {
+            let preds = &components[*c].preds;
+            let reads: BTreeSet<&Symbol> = compiled
+                .iter()
+                .filter(|rule| preds.contains(&rule.head))
+                .flat_map(|rule| rule.steps.iter().map(|step| &step.pred))
+                .filter(|p| !preds.contains(p))
+                .collect();
+            for p in reads {
+                if site(k).holds(p) {
+                    continue;
+                }
+                let table = match (host.get(p), owner.get(p)) {
+                    (Some(table), _) => table.clone(),
+                    (None, Some(o)) => {
+                        let table = Arc::new(sites[*o].0.download(p)?);
+                        host.insert(p.clone(), table.clone());
+                        table
+                    }
+                    // Neither a table nor computed: the component reports it.
+                    (None, None) => continue,
+                };
+                site(k).upload(p, &table)?;
+            }
+        }
+        let results = concurrently(ready.len(), |k| {
+            site(k).component(limit, rules, &compiled, &components[ready[k]].preds)
+        });
+        // The first failure, in the order of the components: the same whatever the threads.
+        let mut next = Vec::new();
+        for (k, (c, result)) in ready.iter().zip(results).enumerate() {
+            let (r, i) = result?;
+            for p in &components[*c].preds {
+                owner.insert(p.clone(), k % sites.len());
+            }
+            rounds += r;
+            inferences += i;
+            for d in &dependents[*c] {
+                waiting[*d] -= 1;
+                if waiting[*d] == 0 {
+                    next.push(*d);
+                }
+            }
+        }
+        next.sort_unstable();
+        ready = next;
+    }
+
+    let mut ext = BTreeMap::new();
     for p in &derived {
-        full.insert(p.clone(), empty(rules.arity[p])?);
-        delta.insert(p.clone(), empty(rules.arity[p])?);
+        let t = match host.get(p) {
+            Some(t) => t.clone(),
+            None => Arc::new(sites[owner[p]].0.download(p)?),
+        };
+        let mut rows = Vec::with_capacity(t.rows);
+        for i in 0..t.rows {
+            let row: Option<Vec<Term>> =
+                (1..t.cols).map(|j| dictionary.constant(t.data[j * t.rows + i]).cloned()).collect();
+            rows.push(row.ok_or(format!("the device returned a number that is no code in `{p}`"))?);
+        }
+        // The codes ascend with the canonical order, so the rows do; a device that returns
+        // them otherwise has failed.
+        if rows.windows(2).any(|w| tuple_cmp(&w[0], &w[1]) != std::cmp::Ordering::Less) {
+            return Err(format!("the device returned the rows of `{p}` out of order"));
+        }
+        ext.insert(p.clone(), rows);
+    }
+    Ok(Evaluation { ext, rounds, inferences })
+}
+
+/// Whether a table of `rows` rows and `cols` columns may be put on a device.
+fn fits(rows: usize, cols: usize, limit: usize) -> Res<()> {
+    if rows > limit || rows.saturating_mul(cols) as u64 >= u64::from(u32::MAX) {
+        return Err(format!("a table of {rows} rows and {cols} columns is too large for the device"));
+    }
+    Ok(())
+}
+
+/// A table on the host, laid out as on a device: column by column, the zeros first.
+struct Coded {
+    data: Vec<u32>,
+    rows: usize,
+    cols: usize,
+}
+
+/// A device that components are evaluated on, with the tables it holds. The type of the
+/// device is hidden, so that one evaluation can use devices of several types.
+trait Place: Sync {
+    fn holds(&self, p: &Symbol) -> bool;
+    fn upload(&self, p: &Symbol, table: &Coded) -> Res<()>;
+    fn download(&self, p: &Symbol) -> Res<Coded>;
+    /// Evaluates a component on the tables held here, and keeps its relations here.
+    fn component(
+        &self,
+        limit: usize,
+        rules: &Rules,
+        compiled: &[Compiled],
+        preds: &[Symbol],
+    ) -> Res<(usize, u64)>;
+}
+
+/// A device for [`evaluate_spread`], with the tables that are put on it.
+pub struct Site<'d>(Box<dyn Place + 'd>);
+
+impl<'d> Site<'d> {
+    pub fn on<D: Device>(device: &'d D) -> Site<'d> {
+        Site(Box::new(Held { device, tables: Mutex::new(BTreeMap::new()) }))
+    }
+}
+
+struct Held<'d, D: Device> {
+    device: &'d D,
+    tables: Mutex<BTreeMap<Symbol, Table<D>>>,
+}
+
+impl<D: Device> Held<'_, D> {
+    fn tables(&self) -> std::sync::MutexGuard<'_, BTreeMap<Symbol, Table<D>>> {
+        self.tables.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl<D: Device> Place for Held<'_, D> {
+    fn holds(&self, p: &Symbol) -> bool {
+        self.tables().contains_key(p)
+    }
+
+    fn upload(&self, p: &Symbol, table: &Coded) -> Res<()> {
+        let data = Arc::new(self.device.upload(&table.data)?);
+        self.tables().insert(p.clone(), Table { data, rows: table.rows, cols: table.cols });
+        Ok(())
+    }
+
+    fn download(&self, p: &Symbol) -> Res<Coded> {
+        let t = self.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
+        let data = self.device.download(&t.data, t.rows * t.cols)?;
+        Ok(Coded { data, rows: t.rows, cols: t.cols })
+    }
+
+    fn component(
+        &self,
+        limit: usize,
+        rules: &Rules,
+        compiled: &[Compiled],
+        preds: &[Symbol],
+    ) -> Res<(usize, u64)> {
+        // The relations it reads are complete, and the lock is not held while it runs.
+        let known = self.tables().clone();
+        let (relations, rounds, inferences) = component(self.device, limit, rules, compiled, &known, preds)?;
+        self.tables().extend(relations);
+        Ok((rounds, inferences))
+    }
+}
+
+/// A strongly connected component of the derived predicates: its predicates, and the
+/// components (earlier in the list) that its rules read.
+struct Component {
+    preds: Vec<Symbol>,
+    after: Vec<usize>,
+}
+
+/// The components of the dependency graph, each after every component it depends on
+/// (Tarjan's algorithm, which completes a component only after those it reaches; written
+/// without recursion, so a long chain of predicates cannot exhaust the stack).
+fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
+    let index: BTreeMap<&Symbol, usize> = derived.iter().enumerate().map(|(i, p)| (p, i)).collect();
+    let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); derived.len()];
+    for rule in compiled {
+        if let Some(h) = index.get(&rule.head) {
+            edges[*h].extend(rule.steps.iter().filter_map(|step| index.get(&step.pred).copied()));
+        }
+    }
+    let next: Vec<Vec<usize>> = edges.into_iter().map(|e| e.into_iter().collect()).collect();
+
+    let n = derived.len();
+    const NONE: usize = usize::MAX;
+    let (mut order, mut low, mut of) = (vec![NONE; n], vec![0; n], vec![NONE; n]);
+    let (mut on_stack, mut stack, mut found) = (vec![false; n], Vec::new(), Vec::<Vec<usize>>::new());
+    let mut counter = 0;
+    for root in 0..n {
+        if order[root] != NONE {
+            continue;
+        }
+        // The calls in progress: a vertex and how many of its successors it has visited.
+        let mut calls = vec![(root, 0)];
+        order[root] = counter;
+        low[root] = counter;
+        counter += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        while let Some(&(v, visited)) = calls.last() {
+            if let Some(&w) = next[v].get(visited) {
+                calls.last_mut().expect("a call").1 += 1;
+                if order[w] == NONE {
+                    order[w] = counter;
+                    low[w] = counter;
+                    counter += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    calls.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(order[w]);
+                }
+                continue;
+            }
+            calls.pop();
+            if let Some(&(u, _)) = calls.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == order[v] {
+                let mut members = Vec::new();
+                loop {
+                    let w = stack.pop().expect("a vertex of the component");
+                    on_stack[w] = false;
+                    of[w] = found.len();
+                    members.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                members.sort_unstable();
+                found.push(members);
+            }
+        }
+    }
+    found
+        .iter()
+        .enumerate()
+        .map(|(c, members)| {
+            let after: BTreeSet<usize> =
+                members.iter().flat_map(|v| next[*v].iter().map(|w| of[*w])).filter(|d| *d != c).collect();
+            Component {
+                preds: members.iter().map(|v| derived[*v].clone()).collect(),
+                after: after.into_iter().collect(),
+            }
+        })
+        .collect()
+}
+
+/// What evaluating a component gives: the relations of its predicates (ascending and
+/// distinct), its rounds and its inferences.
+type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64);
+
+/// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
+/// `known` has the tables and the relations of every component it depends on, complete.
+fn component<D: Device>(
+    device: &D,
+    limit: usize,
+    rules: &Rules,
+    compiled: &[Compiled],
+    known: &BTreeMap<Symbol, Table<D>>,
+    preds: &[Symbol],
+) -> Res<Evaluated<D>> {
+    let mut run = Evaluator { device, limit, inferences: 0 };
+    let empty = |p: &Symbol| -> Res<Table<D>> {
+        Ok(Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 1 + rules.arity[p] })
+    };
+    let own: Vec<&Compiled> = compiled.iter().filter(|rule| preds.contains(&rule.head)).collect();
+    let mut full: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    let mut delta: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    for p in preds {
+        full.insert(p.clone(), empty(p)?);
+        delta.insert(p.clone(), empty(p)?);
     }
 
     let mut rounds = 0;
     loop {
         // The head rows of the round, per predicate.
         let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
-        for rule in &compiled {
-            let reading_derived: Vec<usize> =
-                (0..rule.steps.len()).filter(|i| rule.steps[*i].derived).collect();
-            // In the first round a rule is evaluated once; the derived relations are empty
-            // then. Later, once for each atom on a derived predicate, which reads the delta.
+        for rule in &own {
+            let inside: Vec<usize> =
+                (0..rule.steps.len()).filter(|i| full.contains_key(&rule.steps[*i].pred)).collect();
+            // In the first round a rule is evaluated once; the relations of the component
+            // are empty then. Later, once for each atom on a predicate of the component,
+            // which reads the delta; atoms on other predicates read complete relations.
             let variants: Vec<Option<usize>> =
-                if rounds == 0 { vec![None] } else { reading_derived.iter().map(|i| Some(*i)).collect() };
+                if rounds == 0 { vec![None] } else { inside.iter().map(|i| Some(*i)).collect() };
             for restricted in variants {
-                let sources: Vec<&Table<D>> = rule
-                    .steps
-                    .iter()
-                    .enumerate()
-                    .map(
-                        |(i, step)| {
-                            if restricted == Some(i) { &delta[&step.pred] } else { &full[&step.pred] }
-                        },
-                    )
-                    .collect();
+                let mut sources: Vec<&Table<D>> = Vec::with_capacity(rule.steps.len());
+                for (i, step) in rule.steps.iter().enumerate() {
+                    let source =
+                        if restricted == Some(i) { delta.get(&step.pred) } else { full.get(&step.pred) };
+                    sources.push(
+                        source
+                            .or_else(|| known.get(&step.pred))
+                            .ok_or(format!("`{}` was read before it was computed", step.pred))?,
+                    );
+                }
                 if sources.iter().any(|t| t.rows == 0) {
                     continue;
                 }
@@ -571,10 +863,10 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
         // What is new, against the relations as the round found them.
         let mut added = false;
         let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
-        for p in &derived {
+        for p in preds {
             let cols = 1 + rules.arity[p];
             let new = match heads.get(p) {
-                None => empty(rules.arity[p])?,
+                None => empty(p)?,
                 Some(tables) => run.fresh(&run.union(&tables.iter().collect::<Vec<_>>(), cols)?, &full[p])?,
             };
             added |= new.rows > 0;
@@ -592,23 +884,35 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
         }
         delta = next;
     }
+    Ok((full.into_iter().collect(), rounds, run.inferences))
+}
 
-    let mut ext = BTreeMap::new();
-    for p in &derived {
-        let t = &full[p];
-        let data = device.download(&t.data, t.rows * t.cols)?;
-        let mut rows = Vec::with_capacity(t.rows);
-        for i in 0..t.rows {
-            let row: Option<Vec<Term>> =
-                (1..t.cols).map(|j| dictionary.constant(data[j * t.rows + i]).cloned()).collect();
-            rows.push(row.ok_or(format!("the device returned a number that is no code in `{p}`"))?);
-        }
-        // The codes ascend with the canonical order, so the rows do; a device that returns
-        // them otherwise has failed.
-        if rows.windows(2).any(|w| tuple_cmp(&w[0], &w[1]) != std::cmp::Ordering::Less) {
-            return Err(format!("the device returned the rows of `{p}` out of order"));
-        }
-        ext.insert(p.clone(), rows);
+/// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads
+/// as the machine has; one of them is the calling thread. A panic is passed on.
+fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    if n <= 1 {
+        return (0..n).map(f).collect();
     }
-    Ok(Evaluation { ext, rounds, inferences: run.inferences })
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(n);
+    let taken = AtomicUsize::new(0);
+    let work = || {
+        let mut mine = Vec::new();
+        loop {
+            let k = taken.fetch_add(1, Ordering::Relaxed);
+            if k >= n {
+                return mine;
+            }
+            mine.push((k, f(k)));
+        }
+    };
+    let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+        let helpers: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
+        let mut all = work();
+        for helper in helpers {
+            all.extend(helper.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+        all
+    });
+    all.sort_unstable_by_key(|(k, _)| *k);
+    all.into_iter().map(|(_, r)| r).collect()
 }

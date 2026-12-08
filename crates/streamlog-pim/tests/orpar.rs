@@ -1,0 +1,97 @@
+//! Or-parallel `all` (`streamlog_pim::orpar`): parts of the search tree of one query are
+//! searched by idle workers, and the query still yields the set of answers of the
+//! reference traversal, or stays in the query when that traversal is infinite (§4.3, the
+//! per-query obligation after Theorem 4).
+
+use std::sync::Arc;
+use std::time::Duration;
+use streamlog_check::check_program;
+use streamlog_core::{Label, Outcome, Term};
+use streamlog_pim::code::Code;
+use streamlog_pim::{Config, Event, Machine};
+use streamlog_syntax::load_formal;
+
+fn load(src: &str) -> Arc<Code> {
+    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The words of `n` letters over `{a, b}`: a search tree with `2ⁿ` answers.
+fn words(n: usize) -> String {
+    let length = (0..n).fold("z".to_string(), |t, _| format!("s({t})"));
+    format!(
+        "data bit = a | b
+data bits = nil | cons(bit, bits)
+data nat = z | s(nat)
+Ext: out : ch(set(bits))
+
+pred digit : −bit
+digit(x) :- x = a . 0
+digit(x) :- x = b . 0
+pred word : +nat × −bits
+word(n, w) :- n = z . w = nil . 0
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+
+P₀ = (∃r:set(bits)) (∃w:bits) (r = all(w : word({length}, w))) . out⟨r⟩ . 0
+"
+    )
+}
+
+/// The value sent on `out`, the outcome, and the parts handed over.
+fn run(code: &Arc<Code>, config: Config) -> (Term, Outcome, u64) {
+    let machine = Machine::start(code.clone(), config);
+    let mut sent = None;
+    loop {
+        match machine.next_event(Duration::from_secs(60)).expect("the run ends within a minute") {
+            Event::Label(Label::Out(_, v)) => sent = Some(v),
+            Event::Halt(outcome) => return (sent.expect("a value on `out`"), outcome, machine.splits()),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
+    let code = load(&words(12));
+    let (alone, outcome, splits) = run(&code, Config { workers: 1, ..Config::default() });
+    assert_eq!((outcome, splits), (Outcome::Completed, 0), "one worker hands nothing over");
+    let Term::Set(answers) = &alone else { panic!("not a set: {alone}") };
+    assert_eq!(answers.len(), 1 << 12);
+    for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
+        let (set, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+        assert_eq!(
+            (set == alone, outcome),
+            (true, Outcome::Completed),
+            "{workers} workers, quantum {quantum}"
+        );
+        assert!(splits > 0, "{workers} workers, quantum {quantum}: no part was handed over");
+    }
+}
+
+#[test]
+fn an_infinite_subtree_keeps_the_query_running() {
+    // Every answer is found at once, but one subtree is infinite: the reference traversal
+    // never ends, so neither may the query, whichever worker searches which part.
+    let src = "data nat = z | s(nat)
+Ext: out : ch(set(nat))
+
+pred deep : +nat × −nat
+deep(n, x) :- x = n . 0
+deep(n, x) :- deep(s(n), x) . 0
+pred some : −nat
+some(x) :- x = z . 0
+some(x) :- x = s(z) . 0
+some(x) :- deep(z, x) . 0
+some(x) :- x = s(s(z)) . 0
+
+P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : some(x))) . out⟨r⟩ . 0
+";
+    let code = load(src);
+    for workers in [1, 16] {
+        let machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+        assert_eq!(machine.next_event(Duration::from_millis(400)), None, "{workers} workers");
+        assert!(machine.trace().is_empty(), "{workers} workers");
+        assert_eq!(machine.splits() > 0, workers > 1, "{workers} workers");
+    }
+}

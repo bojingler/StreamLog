@@ -8,6 +8,7 @@
 //!   batch record of the test mode.
 //! - [`device`]: the device contract of `docs/device-abi.md`, relational primitives over
 //!   buffers of numbers, and the `cpu` device, the oracle for the others.
+//! - [`cores`]: the `cores` device, the same primitives on every core of the machine.
 //! - [`columnar`]: the engine that evaluates a batch through the primitives of a device.
 //! - [`kernels`]: the kernels of the GPU devices, in one source for all of them.
 //! - [`parallel`]: the primitives built from those kernels, over the launcher of a GPU
@@ -21,6 +22,7 @@
 pub mod batcher;
 pub mod columnar;
 pub mod conformance;
+pub mod cores;
 pub mod datalog;
 pub mod device;
 pub mod engine;
@@ -30,6 +32,7 @@ pub mod request;
 
 pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
+pub use cores::Cores;
 pub use device::{Cpu, Device};
 pub use engine::{Engine, RowEngine, Rows};
 pub use parallel::{Host, Launcher, Parallel};

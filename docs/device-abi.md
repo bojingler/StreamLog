@@ -152,6 +152,16 @@ with that atom reading the delta and the others the full relations. The iteratio
 when a round adds nothing. A table that would exceed 2²⁶ rows is an error, never a wrong
 relation.
 
+The derived predicates are evaluated by the strongly connected components of their
+dependency graph, each component after the components it reads, whose relations are then
+complete and read like tables. "An atom on a derived predicate" above means an atom on a
+predicate of the component. Components that do not depend on each other are evaluated at
+the same time, on threads of their own, through the one device; every device is `Sync`,
+and a GPU device serializes its launches behind its own lock. The rounds and inferences
+that an evaluation reports are summed over the components. If two components fail, the
+error is the one of the component that comes first in the order of evaluation. Since the
+order of a component's own rounds does not depend on the threads, neither do the counts.
+
 ## Kernels
 
 The devices that run on a GPU share one source for their kernels
@@ -175,6 +185,16 @@ search in a sorted table, the join followed by `scan` and an expansion step. The
 written once, over a small interface that a GPU API implements (`Launcher`: allocate,
 upload, download, read one element, launch a kernel over a grid). A device may replace any
 of them, as long as each primitive returns exactly what the table above says.
+
+The `cores` device (`crates/streamlog-delta/src/cores.rs`) replaces all of them with
+algorithms suited to a CPU, and uses no kernel. Each primitive is cut into consecutive
+parts, at most one per thread and none smaller than a grain (32,768 elements by default);
+each part runs on a scoped thread, and every element of a result is written by the part
+that owns it. `sort` packs the columns of a row of up to three columns and its index into
+one integer and sorts those by a merge sort (parts sorted side by side, then merged in
+pairs); wider tables are sorted by comparing rows. `join` sorts `b` once and finds the
+equal rows of `b` for each row of `a` by binary search; `difference` searches `b` the
+same way.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
 thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and
@@ -221,18 +241,46 @@ How each is run:
 | 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
 
 The tests themselves were tested: a device with one of sixteen injected faults fails item 1
-for every fault (`crates/streamlog-delta/tests/device.rs`).
+for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
+grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
+boundary between parts is crossed; six faults put by hand at those boundaries (a wrong
+base in `scan`, a wrong range in `compact`, a wrong first row in `unique` and in the
+column-wise outputs, a misplaced odd run in the merge, a run of equal rows one short in
+`join`) were each caught by that test.
 
 | Device | What it is | State |
 | --- | --- | --- |
 | `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
+| `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
 | `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
 | `opencl` | The kernels through the OpenCL library of the system, loaded at run time | **Conforming** on the development machine, on the same day and the same GPU. macOS has deprecated OpenCL |
 | `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time | **Unverified.** Written without the hardware and never executed past loading the driver. It compiles, and it reports that the driver is missing. It is not conforming until items 1 to 5 pass on an NVIDIA GPU |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. Not timed |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.
+
+**`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. It holds
+an engine on each member and gives every batch, whole, to one of them: the first in the
+order `cores`, `metal`, `opencl` (those this machine has) that has no batch in flight, or
+else the one with the fewest. A batch is never split, since the batch record names one
+device per physical evaluation (§5.1), and the record names the member, never `xpu`
+(`Engine::evaluate_on`). Every member must be conforming, so `cuda` is left out while it is
+unverified, and no answer depends on the route. A member that fails is made up for like any
+device: the batch is evaluated again on `cpu`, with a diagnostic. How it is tested: `device
+check xpu` runs item 1 on every member; `conform --device xpu` accepts any member in the
+record; and the generated programs run with the members in turn (each member evaluated
+batches: 181, 165 and 154 of them in the first run) and with a member that fails on every
+batch. At load, `xpu` computes `ext(p)` with the components spread over its members
+(`datalog::evaluate_spread`): the components that can run at the same time go to the
+members in turn, the first to `cores`. Tables are per device, so each member keeps the
+tables its components read: a base table is uploaded from the host, and a relation
+computed on another member is downloaded from there once and uploaded. With one member
+this is exactly the evaluation on that device. Tested against `cpu` on generated rules,
+spread over `cpu`, `cores` and `host` and over the members of `xpu`; with a second site that
+reverses every download, the result differs in 16 of 300 generated rule sets (those with
+components that run at the same time), so the second site does compute.
 
 The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
 that contains `unsafe`; it has no dependency outside the workspace, and a build needs no

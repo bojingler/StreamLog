@@ -40,7 +40,22 @@ fn load(src: &str, what: &str) -> (Program, Arc<Code>) {
 /// One run on the runtime. The environment answers the first `inputs` quiescent states
 /// with an integer on the first channel that has a receiver, then stays silent.
 fn pim_run(code: &Arc<Code>, config: Config, inputs: usize, what: &str) -> (Vec<Label>, Ending) {
+    pim_run_counted(code, config, inputs, what).0
+}
+
+/// As [`pim_run`], with the parts of `all` searches that idle workers took over.
+fn pim_run_counted(
+    code: &Arc<Code>,
+    config: Config,
+    inputs: usize,
+    what: &str,
+) -> ((Vec<Label>, Ending), u64) {
     let machine = Pim::start(code.clone(), config);
+    let ended = pim_events(&machine, inputs, what);
+    (ended, machine.splits())
+}
+
+fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) {
     let (mut left, mut value) = (inputs, 40);
     loop {
         match machine.next_event(WATCHDOG) {
@@ -153,7 +168,7 @@ type Case = Box<dyn Fn(&str) -> String>;
 
 #[test]
 fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
-    let (mut compared, mut dfs_compared, mut failures) = (0, 0, 0);
+    let (mut compared, mut dfs_compared, mut failures, mut splits) = (0, 0, 0, 0);
     for seed in 0..runs() {
         let fragment = eligible(&mut Rng::new(seed));
         let mut cases: Vec<Case> = Vec::new();
@@ -191,6 +206,14 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
                     expected,
                     "{what}: the runtime differs from the reference\n{src}"
                 );
+                // With turns of one step on four workers, a search pauses at every step,
+                // and idle workers take over parts of the tree of `all` (`orpar`).
+                if op == "all" {
+                    let config = Config { workers: 4, quantum: 1, ..Config::default() };
+                    let ((trace, ending), split) = pim_run_counted(&code, config, 0, &what);
+                    assert_eq!(show(&trace, ending), expected, "{what}: or-parallel `all` differs\n{src}");
+                    splits += split;
+                }
 
                 // Under the controlled harness, with the default script.
                 let mut test_mode =
@@ -202,8 +225,11 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
             }
         }
     }
-    println!("{compared} runs compared, {dfs_compared} of them with `all`; {failures} end in err(fail)");
+    println!(
+        "{compared} runs compared, {dfs_compared} of them with `all`; {failures} end in err(fail); {splits} parts of `all` searches taken over by idle workers"
+    );
     assert!(compared > 0 && dfs_compared > 0 && failures > 0, "the generated queries are not varied enough");
+    assert!(splits > 0, "no `all` search was split");
 }
 
 #[test]

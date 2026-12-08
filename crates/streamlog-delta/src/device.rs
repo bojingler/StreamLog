@@ -177,7 +177,7 @@ fn row_of(table: &[u32], rows: usize, cols: usize, i: usize) -> impl Iterator<It
     (0..cols).map(move |j| table[j * rows + i])
 }
 
-fn need(what: &str, buffer: &[u32], len: usize) -> Res<()> {
+pub(crate) fn need(what: &str, buffer: &[u32], len: usize) -> Res<()> {
     if buffer.len() >= len {
         Ok(())
     } else {

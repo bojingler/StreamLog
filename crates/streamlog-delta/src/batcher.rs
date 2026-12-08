@@ -97,23 +97,25 @@ impl<T> Inner<T> {
             return;
         }
         let requests: Vec<Request> = batch.iter().map(|p| p.request.clone()).collect();
-        let checked = |engine: &dyn Engine| -> Result<Vec<Answer>, String> {
-            let answers = engine.evaluate(&requests)?;
-            if answers.len() == requests.len() {
-                Ok(answers)
-            } else {
-                Err(format!("{} answers for {} requests", answers.len(), requests.len()))
-            }
+        // The answers, and the device they were evaluated on.
+        let checked = |engine: &dyn Engine| -> (String, Result<Vec<Answer>, String>) {
+            let (device, answers) = engine.evaluate_on(&requests);
+            let answers = answers.and_then(|answers| {
+                if answers.len() == requests.len() {
+                    Ok(answers)
+                } else {
+                    Err(format!("{} answers for {} requests", answers.len(), requests.len()))
+                }
+            });
+            (device, answers)
         };
-        let mut device = self.engine.device().to_string();
-        let mut result = checked(self.engine.as_ref());
+        let (mut device, mut result) = checked(self.engine.as_ref());
         if let (Err(why), Some(fallback)) = (&result, &self.fallback) {
+            let (on, again) = checked(fallback.as_ref());
             lock(&self.diagnostics).push(format!(
-                "device `{device}` failed on batch {id} ({why}); the batch was evaluated on `{}`",
-                fallback.device()
+                "device `{device}` failed on batch {id} ({why}); the batch was evaluated on `{on}`"
             ));
-            device = fallback.device().to_string();
-            result = checked(fallback.as_ref());
+            (device, result) = (on, again);
         }
         match result {
             Ok(answers) => {

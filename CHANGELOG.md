@@ -22,6 +22,72 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
 
 ### Added
 
+- Or-parallel `all` on the parallel runtime (`streamlog-pim`, module `orpar`), Stage 4.
+  When a task's search for `all` ends a turn while workers wait with nothing to do, it
+  hands them its oldest untried alternatives: each part gets a copy of the bindings as
+  they were at that choice point and a trail of its own, so the parts share nothing. The
+  idle workers search the parts (a part that ends a turn goes back on a list, and may be
+  split again), and the answers of all parts join the task's own. A worker takes a part
+  only when no task is waiting for it, so the tasks keep the run queue's fairness; the task
+  that issued the query stays an ordinary task, and once its own part is done it searches
+  the parts no worker has taken, in its own turns. With one worker nothing changes. The
+  specification allows this (§4.3, the per-query obligation after Theorem 4): the whole
+  tree is searched, so the set is the reference's when the tree is finite, and the query
+  never ends when it is infinite, which is when the reference traversal is infinite.
+  If the search faults while parts are out (an answer that leaves a variable in the
+  template, which a well-moded program cannot produce), the parts end at their next turn
+  instead of searching on; no test reaches that path. `Machine::splits` counts the parts
+  handed over. Tested: a query of 4096 answers gives the
+  same set with 1 to 16 workers and turns of 1 to 4096 steps; a query with an infinite
+  tree stays open with 16 workers while parts are taken; the generated queries of the
+  differential test are also run with four workers and turns of one step, and give the
+  reference's events every time (2000 programs: 14,707 runs with `all`, 540 parts taken
+  over); and a loom model of two workers and one query finds no lost answer and no lost
+  wake-up in any interleaving within its bound of three preemptions (17,128 executions,
+  12,940 of them with a part handed over, some with the owner waiting for a part under
+  the other worker). Six
+  faults were injected: bindings not undone in a copied part, a part not counted, answers
+  dropped, and a part never counted as done were caught by the tests; the owner waiting
+  without checking for a change since it looked was caught by the model check as a
+  deadlock. Counting a part's turn as a change before the part is back on the list was
+  not caught: it makes the owner wait only until the other worker takes the part again,
+  and becomes a real wait without end only if a task that never ends occupies that worker,
+  which no test sets up. The order is fixed in the code with a comment that says why.
+- The device `xpu`, begun (Stage 4): every conforming device of the machine at once.
+  It holds an engine on each member, `cores` and the GPUs that open (`metal`, `opencl`;
+  `cuda` is left out while it is unverified), and evaluates every batch, whole, on the
+  first member that has no batch in flight, or else on the least busy. The batch record
+  names the member, never `xpu`: `Engine` has a new provided method `evaluate_on`, which
+  returns the device with the answers, and the batcher records that device, also when it
+  falls back to `cpu`. `streamlog device check xpu` checks each member; `conform --device
+  xpu` accepts any member in the record. Conforming on the development machine: `device
+  check` (900 rounds, 300 per member), `conform --device xpu` (124 cases, 0 failed), and
+  the generated programs (378 single queries; 573 shared batches of up to 33 requests),
+  plus a test that sends the batches to the members in turn (181 batches on `cores`, 165
+  on `metal`, 154 on `opencl`, every task with the events of its own query) and one with a
+  member that fails on every batch (each of its 250 batches evaluated again on `cpu`, with
+  a diagnostic, and the same events). At load, `xpu` spreads the components of `ext(p)`
+  that can run at the same time over its members, in turn
+  (`datalog::evaluate_spread`; `evaluate` is now the case of one device). Each member
+  keeps the tables its components read; a relation computed on another member is
+  downloaded once and uploaded where it is read. Tested against `cpu` on 600 generated
+  rule sets spread over `cpu`, `cores` and `host`, on 300 over the members of `xpu`, and on
+  the cases worked by hand. Four faults were injected: the wrong member recorded as a
+  relation's owner, a relation not uploaded where it is read, and the components placed on
+  the first member while the owners were recorded elsewhere, were each caught by several
+  tests; every component on the first member, consistently, was caught only by the test
+  that puts a device reversing its downloads in second place (it shows in 16 of 300 rule
+  sets). Not timed, and not the default.
+- `streamlog bench`, two more parts and three options. *Or-parallel* (`--depth <n>`), between
+  the top-down and bottom-up parts, measures one `all` over a search tree of `2ⁿ` leaves
+  (default 1024), each thirty reversals, with one task and every number of workers, and
+  checks the calls against the number known in advance. *Bottom-up* takes `--closures <n>`:
+  the closures of `n` random graphs, independent of each other, which `xpu` computes on
+  different members; every device must give the same relations and counts. *Batches*, the
+  last part (`--batches <n>`, default 64, `--in-flight <n>`, default 4), sends requests
+  `path(k, y)` in batches of 256 to each device, that many batches at a time, and requires
+  every device to answer every request with as many rows; it reports requests per
+  second.
 - Project documents: README, this changelog, ROADMAP, MIT license.
 - Claude Code skills for developers of StreamLog applications, in `.claude/skills/`:
   `streamlog-programming` (the language in both syntaxes, idioms, the checker's
@@ -35,6 +101,15 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   stated traces through `sl-expect` on both machines, checks that the rejected examples
   are rejected with the stated message, and tests `sl-expect` itself. The host program of
   `streamlog-embedding` is the example `embedding` of the `streamlog` crate.
+- The device `cores`, the first step of Stage 4: the primitives of the device contract on
+  every core of the machine, in safe Rust on scoped threads of the standard library, with
+  algorithms suited to a CPU (a merge sort of packed keys; joins and differences by binary
+  search) and no kernels. It passes the device check, every conformance case with its bulk
+  queries and `ext(p)` on it, and the generated programs, on the development machine. Its
+  own test cuts inputs into parts as small as one element, with 1 to 16 threads; six faults
+  injected by hand at the boundaries between parts were each caught.
+- `streamlog bench --workers <n>`, repeatable: the numbers of workers of the top-down part.
+  The bottom-up part measures `cores` by default, with the other devices.
 - `streamlog-core`: terms, types, processes and goals; the canonical order `≺` and canonical
   set values; most general unifiers with occurs check; substitution; fresh variants of
   clauses; sequential composition of a procedure body with its continuation.
@@ -176,6 +251,38 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   indices; `project` and `assemble` are new; `join` takes two tables of key columns;
   there is no `free`. `assemble` came last, with the kernel `sl_copy`: the evaluation of
   `ext(p)` on a device needs it to put columns and tables together.
+- `streamlog-delta`: `ext(p)` on a device is evaluated by the strongly connected components
+  of the dependency graph of the derived predicates, each component after those it reads,
+  and components that do not depend on each other at the same time, on threads of their
+  own (Stage 4). Within a component the evaluation is the semi-naive one as before, with
+  the relations of earlier components read as complete. The relations are the same; the
+  rounds and inferences are now counted per component and summed, so a program with
+  several components reports more rounds than before and, where a rule reads an earlier
+  component, usually fewer inferences. Of two components that fail, the error is the one of the
+  first, whichever thread ends first. Four faults injected by hand (all predicates in one
+  component, the dependencies dropped, an atom on an earlier component read as a delta,
+  the results of concurrent components taken out of order) were each caught; the last
+  only once a test of that choice of error was added.
+- `streamlog-pim`: the run queue is taken less often. A profile of the top-down benchmark
+  on sixteen workers (macOS `sample`, informal) had about a fifth of the workers' samples
+  waiting for the lock of the run queue, at the two places of every turn: putting the
+  task back and taking the next one. Now a worker whose task has used up its quantum goes
+  on with it without the lock when no task is waiting (that passes over no task, so F2
+  holds as before), and otherwise puts it back and takes the head under one lock, without
+  waking another worker. The queue is still the one first-in first-out queue. The model
+  check, the suites with 50 random configurations per worker count and the differential
+  runs pass; four faults injected into the new code (a stop ignored, last-in first-out,
+  going on although tasks wait, a dispatch not counted) were each caught. **It did not
+  pay**: in the timed run (see *Measured*) sixteen workers ran exactly as fast as before,
+  and the profile that suggested it was taken while other work was running on the
+  machine, which lengthens the waits for a lock. The change is kept, since it is correct
+  and takes the lock less often, but the shared queue is not shown to be what holds the
+  engine back. The same profile has the occurs check of unification as the largest cost
+  of a single worker, about three fifths of its samples.
+- `streamlog-pim`: loading a program (`streamlog run` without `--device`) computes `ext(p)`
+  with that evaluation on the device `cores`, on every core, where it was computed by the
+  evaluation over terms on one core. If the program is refused there (a relation too large
+  for 32-bit indices), the evaluation over terms computes it as before.
 
 ### Results on the reference machine (Gate 1)
 
@@ -322,6 +429,42 @@ called conforming only for the hardware it was run on.
 - So the GPU is faster than the sequential reference device only on the larger relation,
   and by a factor of 1.5 on Metal. OpenCL is slower than `cpu` at both sizes. Nothing was
   tuned for these numbers except the interning of symbols.
+
+The same benchmark with the device `cores` and the top-down part at five numbers of
+workers, on 2026-12-08 from 12:55:04 to 12:57:11, the machine otherwise quiet; release
+build of the sources with `cores` and before the evaluation by components (which changes
+nothing for `ext(path)`, a single component). Each time is the median of five runs.
+
+- Top-down: 1 worker 3.15 M LIPS (1.422 s); 4 workers 12.31 M (1.454 s); 8 workers
+  21.61 M (1.656 s); 12 workers 26.75 M (2.007 s); 16 workers 28.14 M (2.543 s), 8.9 times
+  one worker. A task slows down from eight workers on, before the efficiency cores are
+  used; the cause is not known yet. Against the morning's run the numbers are 6 % (one
+  worker) and 9 % (sixteen) lower.
+- Bottom-up, 2,500 nodes and 6,500 edges: `cpu` 3.706 s (3.56 M LIPS), `cores` 0.682 s
+  (19.36 M), `metal` 2.562 s (5.15 M), `opencl` 4.148 s (3.18 M).
+- Bottom-up, 1,000 nodes and 2,500 edges: `cpu` 0.577 s (3.58 M LIPS), `cores` 0.133 s
+  (15.56 M), `metal` 1.079 s (1.92 M), `opencl` 1.431 s (1.45 M).
+- So `cores` is 5.4 and 4.3 times as fast as `cpu`, and 3.8 and 8.1 times as fast as
+  Metal: on this machine and this program the CPU's sixteen cores beat its GPU at both
+  sizes.
+
+The top-down part once more after the change to the run queue, on 2026-12-08 from 13:35:00
+to 13:35:48, the machine otherwise quiet, the median of five runs: 1 worker 2.96 M LIPS
+(1.509 s); 4 workers 10.78 M (1.660 s); 8 workers 19.96 M (1.793 s); 12 workers 25.77 M
+(2.083 s); 16 workers 28.14 M (2.543 s). Sixteen workers are where they were at 12:55, to
+the millisecond; the smaller numbers are lower, one worker by 6 %, which the change
+cannot cause (one worker never waits for the lock) and which is within the differences
+between today's runs. The change to the run queue has no measurable effect here.
+
+Or-parallel `all`, on 2026-12-08 from 14:10:00 to 14:10:47, the machine otherwise quiet,
+the median of five runs: one query, `all` over a tree of 1,024 leaves, each thirty naive
+reversals, 15,271,934 calls (counted, and equal to the number known in advance, in every
+run). 1 worker 5.328 s, 2.87 M LIPS, no part handed over; 4 workers 1.461 s, 10.45 M (3.6
+times one worker), 635 parts; 8 workers 0.943 s, 16.20 M (5.7 times), 3,003 parts; 12
+workers 0.899 s, 16.98 M (5.9 times), 4,494 parts; 16 workers 0.870 s, 17.55 M (6.1
+times), 5,285 parts. It scales up to eight workers and then hardly at all, while the
+parts grow in number. Independent tasks reached 8.9 times on sixteen workers the same
+day.
 
 ### Results of the proof track (Lean 4)
 

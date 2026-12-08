@@ -189,8 +189,8 @@ impl<'o> Subject<'o> {
     }
 
     /// The record of a run on the parallel runtime, checked: its grouping and timing are
-    /// those of the shape, every batch ran on the device of the run, and the device did
-    /// not fail.
+    /// those of the shape, every batch ran on the device of the run (on `xpu`, on one of
+    /// its members), and the device did not fail.
     fn recorded(
         &self,
         log: Option<TestLog>,
@@ -202,10 +202,16 @@ impl<'o> Subject<'o> {
         }
         let log = log.ok_or("the run kept no batch record")?;
         check_record(&log, shape).map_err(|failure| format!("{failure}\n{log}"))?;
-        if let Some(batch) = log.batches.iter().find(|b| b.device != self.options.device) {
+        let devices = match self.options.device.as_str() {
+            "xpu" => streamlog_devices::xpu_members(),
+            device => vec![device],
+        };
+        if let Some(batch) = log.batches.iter().find(|b| !devices.contains(&b.device.as_str())) {
             return Err(format!(
-                "batch {} was evaluated on `{}`, not on `{}`",
-                batch.id, batch.device, self.options.device
+                "batch {} was evaluated on `{}`, not on {}",
+                batch.id,
+                batch.device,
+                devices.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(" or ")
             ));
         }
         Ok(log)

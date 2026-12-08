@@ -37,6 +37,7 @@
 
 use crate::Config;
 use crate::code::{Code, NodeId};
+use crate::orpar::{Job, Record};
 use crate::sync::{AtomicBool, AtomicU64, Condvar, Mutex, MutexGuard, Ordering, RwLock};
 use crate::task::{Status, Task};
 use std::collections::{BTreeMap, VecDeque};
@@ -163,10 +164,19 @@ pub struct Bulk {
     arrived: Condvar,
 }
 
+/// What a worker runs: a turn of a task, or a turn of a job of a task's `all`.
+pub enum Work {
+    Task(Box<Task>),
+    Job(Box<Job>),
+}
+
 /// The run queue.
 #[derive(Default)]
 struct RunQueue {
     tasks: VecDeque<Box<Task>>,
+    /// The jobs of or-parallel searches that no worker runs at the moment, oldest first.
+    /// A worker takes one only when no task is waiting.
+    jobs: VecDeque<Box<Job>>,
     /// The workers that are in a turn.
     busy: usize,
 }
@@ -188,6 +198,15 @@ pub struct Shared {
     events: Mutex<Events>,
     events_ready: Condvar,
     queue: Mutex<RunQueue>,
+    /// The number of tasks on the run queue: written under its lock, read without it.
+    queued: AtomicU64,
+    /// The workers waiting for work, and the jobs waiting for a worker: written under the
+    /// lock of the run queue, read without it.
+    idle: AtomicU64,
+    spare: AtomicU64,
+    /// The jobs that searches have handed over (`orpar`): a counter for tests and
+    /// measurements, no part of the protocol, so a standard atomic also under loom.
+    pub splits: std::sync::atomic::AtomicU64,
     work: Condvar,
     stopping: AtomicBool,
     /// The futures that the initial task allocated before it split, by name (`inspect`).
@@ -228,6 +247,10 @@ impl Shared {
                 events: Mutex::new(Events::default()),
                 events_ready: Condvar::new(),
                 queue: Mutex::new(RunQueue::default()),
+                queued: AtomicU64::new(0),
+                idle: AtomicU64::new(0),
+                spare: AtomicU64::new(0),
+                splits: std::sync::atomic::AtomicU64::new(0),
                 work: Condvar::new(),
                 stopping: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
@@ -374,13 +397,40 @@ impl Shared {
     /// The physical dispatch: the task becomes available to the workers, at the back of
     /// the queue (first-in first-out, so every runnable task is eventually scheduled: F2).
     pub fn dispatch(&self, task: Box<Task>) {
-        lock(&self.queue).tasks.push_back(task);
+        let mut queue = lock(&self.queue);
+        queue.tasks.push_back(task);
+        self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+        drop(queue);
         self.work.notify_one();
     }
 
-    /// The next task to run; waits while there is none. `None` when the run is over.
-    /// `after_turn`: the calling worker has just finished a turn.
-    pub fn next_task(&self, after_turn: bool) -> Option<Box<Task>> {
+    /// The task to run after `task` has used up its quantum, and is still runnable; `None`
+    /// when the run is over. The worker stays in its turn.
+    ///
+    /// If no task is waiting, the worker goes on with `task` and takes no lock: running it
+    /// again passes over no other task, so F2 holds as with the queue. A task dispatched
+    /// meanwhile is seen at the end of the quantum, so each worker goes on past it at most
+    /// once. Otherwise `task` goes to the back of the queue and the worker takes the head,
+    /// under one lock; the length of the queue is unchanged, so no waiting worker is woken.
+    pub fn requeue(&self, task: Box<Task>) -> Option<Box<Task>> {
+        if self.queued.load(Ordering::SeqCst) == 0 && !self.stopping.load(Ordering::SeqCst) {
+            return Some(task);
+        }
+        let mut queue = lock(&self.queue);
+        queue.tasks.push_back(task);
+        if self.stopping.load(Ordering::SeqCst) {
+            // The task stays on the queue, where the report of the run finds it.
+            queue.busy -= 1;
+            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+            return None;
+        }
+        queue.tasks.pop_front()
+    }
+
+    /// What to run next: the task at the head of the queue, or if there is none, the
+    /// oldest job of an or-parallel search; waits while there is neither. `None` when the
+    /// run is over. `after_turn`: the calling worker has just finished a turn.
+    pub fn next_work(&self, after_turn: bool) -> Option<Work> {
         let mut queue = lock(&self.queue);
         if after_turn {
             queue.busy -= 1;
@@ -391,7 +441,13 @@ impl Shared {
             }
             if let Some(task) = queue.tasks.pop_front() {
                 queue.busy += 1;
-                return Some(task);
+                self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+                return Some(Work::Task(task));
+            }
+            if let Some(job) = queue.jobs.pop_front() {
+                queue.busy += 1;
+                self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+                return Some(Work::Job(job));
             }
             // No task is runnable: the requests that are staged are evaluated now, so that
             // a query is never delayed while the processors have nothing to do (§5). The
@@ -408,8 +464,43 @@ impl Shared {
                 queue = lock(&self.queue);
                 continue;
             }
+            self.idle.fetch_add(1, Ordering::SeqCst);
             queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            self.idle.fetch_sub(1, Ordering::SeqCst);
         }
+    }
+
+    // -- or-parallel search ------------------------------------------------------------
+
+    /// Whether a worker waits for work that no job yet offered could give it: then a
+    /// search splits off part of its tree (`orpar`).
+    pub fn wants_work(&self) -> bool {
+        self.config.workers > 1 && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
+    }
+
+    /// A job for the workers, at the back of the jobs; a waiting worker is woken for it.
+    /// Its record already counts it as open.
+    pub fn offer_job(&self, job: Box<Job>) {
+        let mut queue = lock(&self.queue);
+        queue.jobs.push_back(job);
+        self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+        drop(queue);
+        self.work.notify_one();
+    }
+
+    /// The oldest job of this record that no worker runs at the moment: the task that
+    /// owns the record runs it in its own turn.
+    pub fn take_job(&self, record: &Arc<Record>) -> Option<Box<Job>> {
+        let mut queue = lock(&self.queue);
+        let at = queue.jobs.iter().position(|job| Arc::ptr_eq(&job.record, record))?;
+        let job = queue.jobs.remove(at);
+        self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+        job
+    }
+
+    /// Whether some task waits on the run queue.
+    pub fn tasks_waiting(&self) -> bool {
+        self.queued.load(Ordering::SeqCst) > 0
     }
 
     // -- bulk queries ------------------------------------------------------------------
@@ -527,7 +618,9 @@ impl Shared {
 
     /// Takes every task off the run queue (the controlled harness holds them itself).
     pub fn drain_queue(&self) -> Vec<Box<Task>> {
-        lock(&self.queue).tasks.drain(..).collect()
+        let mut queue = lock(&self.queue);
+        self.queued.store(0, Ordering::SeqCst);
+        queue.tasks.drain(..).collect()
     }
 
     pub fn is_stopping(&self) -> bool {

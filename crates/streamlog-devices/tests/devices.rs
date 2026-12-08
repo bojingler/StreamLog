@@ -2,7 +2,10 @@
 //! be opened is reported and skipped: whether a machine has a GPU is not a property of
 //! the code. A device that opens must pass.
 
-use streamlog_devices::{NAMES, check, probe};
+use streamlog_delta::Cpu;
+use streamlog_delta::conformance::{self, Rng};
+use streamlog_delta::datalog;
+use streamlog_devices::{NAMES, check, extensions, probe, xpu_members};
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
 fn conforms(name: &str, rounds: usize, most: usize) -> bool {
@@ -26,6 +29,7 @@ fn conforms(name: &str, rounds: usize, most: usize) -> bool {
 fn the_devices_without_hardware_always_run() {
     assert!(conforms("cpu", 100, 1000));
     assert!(conforms("host", 100, 1000));
+    assert!(conforms("cores", 100, 1000));
     assert!(check("rows", 0, 1, 1).is_err());
     assert!(check("abacus", 0, 1, 1).is_err());
     assert!(probe("abacus").is_err());
@@ -55,5 +59,24 @@ fn cuda_conforms_where_there_is_a_cuda_device_and_says_so_where_there_is_none() 
         let why = probe("cuda").unwrap_err();
         assert!(why.contains("the CUDA driver is not installed"), "{why}");
         assert!(check("cuda", 0, 1, 1).is_err());
+    }
+}
+
+/// `xpu`: the check runs on each member, and `ext(p)` with its components spread over the
+/// members (the GPUs of this machine included) is the result of `cpu` on generated rules,
+/// rounds and inferences included.
+#[test]
+fn xpu_conforms_and_spreads_ext_over_its_members() {
+    let members = xpu_members();
+    assert_eq!(members[0], "cores");
+    eprintln!("`xpu`: members {members:?}");
+    match check("xpu", 2026, 50, 1000) {
+        Ok(n) => assert_eq!(n, 50 * members.len()),
+        Err(difference) => panic!("`xpu` does not conform: {difference}"),
+    }
+    for seed in 0..300 {
+        let rules = conformance::rules(&mut Rng::new(seed));
+        let alone = datalog::evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+        assert_eq!(extensions("xpu", &rules), Ok(alone), "seed {seed}: `xpu` differs from `cpu`\n{rules:?}");
     }
 }

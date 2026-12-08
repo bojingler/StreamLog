@@ -117,12 +117,16 @@ into a device and three engines that misroute a batch, all caught.
 
 ## Stage 4 — The whole machine: every core, every device
 
-Planned on 2026-12-08; not started. The runtime already spreads *tasks* over all cores:
+Planned and begun on 2026-12-08. The runtime already spreads *tasks* over all cores:
 sixteen independent tasks on sixteen workers run 9.3 times as many inferences per second
 as one. Three kinds of work still run on one core: the search of a single query (`all`,
 `once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
 oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
-to work on all three, then lets several devices work at once.
+to work on all three, then lets several devices work at once. The last two are done (the
+device `cores`, and `ext(p)` at load by components, on `cores`), and so is the search of a
+single `all` (`once` and `if` are not: their first answer must be the depth-first one).
+Several devices at once, `xpu`, is built and conforming: batches and the components of
+`ext(p)` are spread over the devices. Whether it pays is not yet measured.
 
 Nothing in it changes the language. Every item is an evaluation strategy that the
 specification already permits: the per-query obligation after Theorem 4 (§4.3) for
@@ -136,31 +140,108 @@ item is tested against PSI and against `cpu`, as everything before it was.
       constructed terms) and where the bulk engine spends its time (known: a primitive is
       several kernel launches, each waited for; the sort is a bitonic network; every round
       of `ext(p)` sorts the whole relation again, where merging two sorted tables would do).
-- [ ] **A multicore CPU device, `cores`.** The kernels exist in Rust already: the `host`
-      device runs them on the calling thread. `cores` launches each grid over a pool of
-      scoped threads, with the standard library only. Where a CPU algorithm beats the
-      GPU-style one (a merge or radix sort instead of the bitonic network, a merge join),
-      `cores` uses it: the contract fixes results, not algorithms. It must conform like any
-      device: `device check cores`, `conform --device cores`, generated programs, and
-      injected faults that the tests catch.
-- [ ] **`ext(p)` in parallel at load.** Derived predicates that do not depend on each other
-      (independent strongly connected components of the dependency graph) are computed at
-      the same time; within a component, each round is spread over the device.
-- [ ] **Or-parallel `all`.** Idle workers take unexplored branches of a running `all`
-      search (splitting the stack at choice points), and the answers are merged into the
-      set. The per-query obligation allows any strategy for `all` that stays in the query
+      *The curve is measured* (timed run of 2026-12-08, README "Speed"): 3.9, 6.9, 8.5 and
+      8.9 times one worker at 4, 8, 12 and 16 workers. A task that takes 1.42 s alone takes
+      1.66 s among eight, before any efficiency core is needed, so the efficiency cores do
+      not explain it all. *A first profile* (informal, macOS `sample`, sixteen workers) had
+      about a fifth of the workers' samples waiting for the lock of the run queue, but it
+      was taken while other work ran on the machine, which lengthens such waits. The run
+      queue is now taken less often (see the work-stealing item below), and the timed run
+      after that change found sixteen workers exactly as fast as before: the queue is not
+      shown to be the limit. On one worker the occurs check of unification takes about
+      three fifths of the samples: the next cost to look at for the engine itself. Still
+      to come: a profile on a quiet machine, in a timed slot, that tells performance and
+      efficiency cores apart (lower clocks with more cores busy are a candidate).
+- [x] **A multicore CPU device, `cores`.** Done on 2026-12-08, and conforming on the
+      development machine. It does not launch the GPU kernels: every primitive is cut into
+      parts on scoped threads (standard library only), with CPU algorithms where they beat
+      the GPU-style ones: a merge sort of packed keys instead of the bitonic network, binary
+      search in a table sorted once. The contract fixes results, not algorithms. It passed
+      `device check cores`, `conform --device cores` and the generated programs, and its
+      own test caught six faults injected at the boundaries between parts. In the timed
+      run it computed `ext(path)` 5.4 times as fast as `cpu` on 5.1 million rows and 3.8
+      times as fast as Metal, the fastest device on this machine at both sizes measured.
+- [x] **`ext(p)` in parallel at load.** Done on 2026-12-08. Derived predicates that do not
+      depend on each other (independent strongly connected components of the dependency
+      graph) are computed at the same time, each component after those it reads; within a
+      component, each round is spread over the device. `streamlog run` now computes
+      `ext(p)` at load on `cores` unless `--device` names another device, where it used
+      the evaluation over terms on one core. Rounds and inferences are now counted per
+      component. Not yet timed: the benchmark has one component, and loading is not in it.
+- [x] **Or-parallel `all`.** Done on 2026-12-08. Idle workers take
+      unexplored branches of a running `all` search (the oldest choice points, each with a
+      copy of the bindings as they were there), and the answers are merged into the set.
+      The per-query obligation allows any strategy for `all` that stays in the query
       exactly when the reference traversal is infinite and otherwise yields the same set.
       Exploring the whole tree in parallel does both, because the search tree is finitely
-      branching and therefore finite exactly when its traversal is. Helper steps count
-      against the issuing task's turns, so the fairness requirements F1–F6 still hold.
-      `once` and `if` come after, and only speculatively. An answer found in parallel may be
-      taken only once everything to its left in depth-first order is exhausted, because the
-      obligation demands the depth-first first answer and demands divergence when the
-      depth-first search diverges before reaching any answer.
+      branching and therefore finite exactly when its traversal is. Fairness: a worker
+      takes a part only when no task is waiting for it, and the issuing task stays an
+      ordinary task that searches its leftover parts in its own turns, so F1–F6 hold as
+      before. *Timed* (README "Speed"): one query over 1,024 leaves ran 3.6, 5.7, 5.9 and
+      6.1 times as fast as on one worker with 4, 8, 12 and 16 workers, against 8.9 for
+      independent tasks: it flattens beyond eight. A suspect: towards the end of a search
+      the parts handed over get small (5,285 parts of 1,024 leaves on sixteen workers),
+      since the oldest choice point of a nearly finished part is often an alternative that
+      fails at once, and each part costs a copy of the bindings and two locks. To come: a
+      profile in a quiet slot, then larger parts (for instance, hand over a choice point
+      only if its alternatives do more than fail at their first equation).
+- [ ] **`once` and `if` in parallel**, speculatively. The obligation demands the
+      depth-first first answer, and divergence when the depth-first search diverges before
+      reaching any answer, so an answer found in parallel may be taken only once
+      everything to its left in depth-first order is exhausted. The plan:
+      - *Hand-over* as for `all`: when workers wait, the search hands its oldest untried
+        alternatives to a part with a copy of the bindings.
+      - *Order.* The parts of one query are kept in depth-first order. A part split off
+        from part P holds what lies right of P's remaining tree and left of whatever
+        followed P, so it goes right after P; the task's own part is always the leftmost.
+      - *Answers are held.* A part that finds an answer stops there and keeps its store.
+        The leftmost part that is not exhausted decides: when it holds an answer, that is
+        the depth-first first answer; the parts to its right are cancelled (each dropped
+        at its next turn), and the task takes the bindings of the query's variables from
+        that part's store. When every part is exhausted without an answer, `once` fails
+        and `if` takes its `else` branch, as now.
+      - *Divergence is kept.* While the leftmost open part neither ends nor answers, the
+        query is not decided, whatever the parts to its right have found.
+      - *Fairness and cost* as for `all`: only workers that would otherwise wait take
+        parts, so the work wasted to the right of the answer costs no task a turn.
+      - *Tests:* generated `once` and `if` queries against PSI with four workers and turns
+        of one step; a query whose leftmost branch is infinite and whose right branch has
+        an answer must stay in the query on sixteen workers; answers on both sides must
+        give the left one; a left branch that fails after many steps must give the right
+        answer; a loom model of the decision. Faults to inject: a right answer taken while
+        a part to its left is open, the left side cancelled, a new part put in the wrong
+        place in the order.
+
+      Not needed for Gate 4.
 - [ ] **Fair work stealing** for the run queue (moved here from Stage 2), in a form that
       keeps first-in first-out fairness, if the measurements show the shared queue to be
-      the bottleneck.
-- [ ] **A composite device, `xpu`: every device at once** (below).
+      the bottleneck. A profile on a busy machine suggested it was, and a smaller step came
+      first: a worker whose task has used up its quantum goes on with it, without the lock,
+      when no task is waiting, and otherwise puts it back and takes the head under one
+      lock. The timed run found no gain from it, so the measurements do not call for
+      stealing; it waits for a profile on a quiet machine.
+- [ ] **A composite device, `xpu`: every device at once** (below). Begun on 2026-12-08:
+      `xpu` exists and is conforming on the development machine, members `cores`, `metal`
+      and `opencl`. It routes whole batches, and the batch record names the member; at
+      load, the components of `ext(p)` that can run at the same time go to the members in
+      turn. The benchmark has both workloads now (`--closures`, and the part *batches*).
+      An informal run on 2026-12-08 (not a measurement) showed the placement in turn to
+      lose: three independent closures took 1.45 s on `xpu` and 0.10 s on `cores`, and
+      batches 0.09 s against 0.04 s, because every second or third piece of work went to a
+      GPU that is many times slower than `cores` here. Next: place by speed. Each member's
+      speed is estimated when `xpu` opens, and a piece of work goes to the member where it
+      would finish first, counting the work already in flight there; a slow member then
+      gets work only while the fast ones are busy enough. Then the timed comparison.
+
+**The order from here** (2026-12-08): first placement by speed in `xpu`, then a timed
+comparison of `xpu` with `cores`, on independent components (`bench --closures`) and on
+batches in flight (`bench`, part *batches*), which decides whether `xpu` is ever worth
+choosing; in the same quiet slot a
+profile of sixteen workers, to find why one `all` stops gaining beyond eight workers and
+independent tasks slow down as workers are added; then larger parts for or-parallel
+search, by what the profile shows; then `once` and `if` in parallel, on the improved
+hand-over; then the cost of the occurs check, which shifts every top-down number and so
+comes after the scaling work.
 
 **Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`
 passes every suite and agrees with PSI on generated programs with 1 to 16 workers. Any new
@@ -185,9 +266,11 @@ The design of `xpu`:
 
 - It routes **whole batches**. The batch record of §5.1 names one device per physical
   evaluation, and a shared batch must be one evaluation, so a batch is never split across
-  devices. Small batches go to `cores`, large ones to a GPU, by a crossover measured when
-  the device starts: on the M4 Max, Metal beat `cpu` at 5.1 million rows and lost at
-  0.8 million.
+  devices. *Planned* was a crossover by size, small batches to `cores` and large ones to a
+  GPU. *Built*, after the timed run of 2026-12-08 found `cores` faster than Metal at both
+  sizes measured (3.8 and 8.1 times): a batch goes to the first member, in the order
+  `cores`, `metal`, `opencl`, that has no batch in flight, and else to the one with the
+  fewest. A crossover can come back if a machine shows one.
 - It keeps several batches in flight at once, on different devices.
 - At load, it computes independent components of `ext(p)` on different devices. Splitting
   a single large join between devices comes later, and only if it pays.

@@ -10,6 +10,7 @@
 
 use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, TermId};
 use crate::engine::{Found, Search};
+use crate::orpar::{self, Record};
 use crate::rt::{Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
 use std::collections::VecDeque;
@@ -57,6 +58,8 @@ pub struct Task {
     pub search: Option<Search>,
     /// The answers that `all` has collected so far.
     pub answers: Vec<Term>,
+    /// The parts of the search of `all` that workers took over (`orpar`), if any.
+    pub record: Option<Arc<Record>>,
     pub status: Status,
     /// The value of the R-IN step that ended the parking.
     pub input: Option<Term>,
@@ -117,6 +120,7 @@ impl Task {
             owned: Vec::new(),
             search: None,
             answers: Vec::new(),
+            record: None,
             status: Status::Run,
             input: None,
             delivered: None,
@@ -694,20 +698,58 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                             }
                         }
                     },
+                    // The task's own part is exhausted, and workers still search parts of
+                    // the tree that it handed over (or-parallel `all`, `orpar`).
+                    AllKind::Dfs if task.search.is_none() && task.record.is_some() => {
+                        let record = task.record.clone().expect("a record");
+                        match orpar::finish(rt, &record, &mut budget) {
+                            None => continue,
+                            Some(Err(why)) => return fault(task, rt, &why),
+                            Some(Ok(found)) => {
+                                task.record = None;
+                                let mut answers = std::mem::take(&mut task.answers);
+                                answers.extend(found);
+                                answers
+                            }
+                        }
+                    }
                     // R-QUERY, R-SEARCH and R-ALL-ANS until the search is exhausted
                     AllKind::Dfs => match task.seek(code, *query, &mut budget) {
-                        Found::Paused => continue,
+                        Found::Paused => {
+                            // Workers that wait take over parts of the tree, on a turn of
+                            // the machine's own scheduler.
+                            if matches!(mode, Mode::Quantum(_))
+                                && let Some(search) = task.search.as_mut()
+                            {
+                                orpar::offer_parts(
+                                    rt,
+                                    search,
+                                    &task.store,
+                                    &mut task.record,
+                                    *template,
+                                    base,
+                                );
+                            }
+                            continue;
+                        }
                         Found::Answer => {
                             match task.store.resolve(code, &Tm::Code(*template, base)) {
                                 Some(v) => task.answers.push(v),
                                 None => {
-                                    return fault(task, rt, "an answer leaves a variable in the template");
+                                    let why = "an answer leaves a variable in the template";
+                                    if let Some(record) = &task.record {
+                                        orpar::abandon(record, why);
+                                    }
+                                    return fault(task, rt, why);
                                 }
                             }
                             continue;
                         }
                         Found::Exhausted => {
                             task.end_search();
+                            if task.record.is_some() {
+                                continue;
+                            }
                             std::mem::take(&mut task.answers)
                         }
                     },

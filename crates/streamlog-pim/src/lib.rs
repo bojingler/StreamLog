@@ -16,6 +16,7 @@
 pub mod code;
 pub mod controlled;
 pub mod engine;
+pub mod orpar;
 pub mod report;
 pub mod rt;
 pub mod store;
@@ -32,7 +33,7 @@ pub use streamlog_delta::{Engine, Policy};
 pub use streamlog_harness::{SharedLog, TestLog};
 
 use code::Code;
-use rt::Shared;
+use rt::{Shared, Work};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -84,8 +85,19 @@ impl Default for Config {
 
 /// Compiles a well-typed program for this machine: `ext(p)` for every GPU-eligible
 /// predicate, then the code.
+///
+/// `ext(p)` is computed on every core: by `streamlog_delta::datalog` on the device
+/// `cores`, independent components at the same time. If that evaluation refuses the
+/// program (a relation too large for its 32-bit indices, say), the evaluation by terms
+/// (`tabled::extensions`, on one core) computes it instead; both give the least model.
 pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
-    let extensions = tabled::extensions(prog)?;
+    let on_cores = tabled::rules(prog)
+        .and_then(|rules| streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules))
+        .and_then(|evaluation| tabled::extensions_from(prog, evaluation.ext));
+    let extensions = match on_cores {
+        Ok(extensions) => extensions,
+        Err(_) => tabled::extensions(prog)?,
+    };
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
 
@@ -130,10 +142,9 @@ fn worker(rt: &Shared, index: u64) {
     let _guard = OnPanic(rt);
     let mut rng = rt.config.jitter.map(|seed| (seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
     let quantum = rt.config.quantum.max(1);
-    let mut after_turn = false;
-    while let Some(task) = rt.next_task(after_turn) {
-        after_turn = true;
-        let turn = match &mut rng {
+    let mut next = rt.next_work(false);
+    while let Some(work) = next {
+        let mut turn = match &mut rng {
             None => quantum,
             Some(x) => {
                 *x ^= *x << 13;
@@ -142,10 +153,19 @@ fn worker(rt: &Shared, index: u64) {
                 1 + (*x % u64::from(quantum)) as u32
             }
         };
-        // A task that is still runnable goes to the back of the queue (F2).
-        if let Ran::Yielded(task) = task::run(task, rt, Mode::Quantum(turn)) {
-            rt.dispatch(task);
-        }
+        next = match work {
+            Work::Task(task) => match task::run(task, rt, Mode::Quantum(turn)) {
+                // A task that is still runnable goes to the back of the queue (F2), or on,
+                // if no other task is waiting.
+                Ran::Yielded(task) => rt.requeue(task).map(Work::Task),
+                _ => rt.next_work(true),
+            },
+            // A part of the search of some task's `all` (`orpar`).
+            Work::Job(job) => {
+                orpar::help(rt, job, &mut turn);
+                rt.next_work(true)
+            }
+        };
     }
 }
 
@@ -232,6 +252,12 @@ impl Machine {
     /// The deadlock diagnostic (§5). Meaningful once the run has halted with `δ`.
     pub fn deadlock_report(&self) -> String {
         report::deadlock_report(&self.rt)
+    }
+
+    /// The parts of `all` searches that were handed over to idle workers so far
+    /// (`orpar`).
+    pub fn splits(&self) -> u64 {
+        self.rt.splits.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Ends the run from outside: the workers finish their turns and stop. Returns the
