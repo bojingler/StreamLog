@@ -1,0 +1,11 @@
+% Example 2 (specification §3.9) in the KL1-flavoured syntax: search and bulk queries.
+% events: report!{b,c,d} ✓
+:- data node = a | b | c | d.
+:- ext report : ch(set(node)).
+
+:- table edge(-node, -node) = {(a,b), (b,c), (c,d)}.
+:- pred path(-node, -node).
+path(X, Y) :- edge(X, Y).
+path(X, Y) :- edge(X, Z), path(Z, Y).
+
+main :- S = @gpu all(Y : path(a, Y)), report ! S.

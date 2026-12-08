@@ -1,0 +1,170 @@
+//! Identifiers: symbols, variables, names and task identities (spec §1.1, §3.1).
+
+use std::collections::HashSet;
+use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+/// An identifier as written in a program.
+///
+/// Symbols are interned: every spelling is stored once, for the life of the process, and
+/// a symbol is a reference to it. Copying or dropping a symbol therefore touches no
+/// shared counter. That matters on the parallel runtime: every constructor term carries
+/// the name of its constructor, and workers that build and drop terms of the same
+/// constructors would otherwise all write to one reference count. The spellings of a
+/// process are those of the programs it loads, so what is kept is small and bounded.
+///
+/// Symbols compare by spelling, as strings do.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Symbol(&'static str);
+
+/// Every spelling that has been made a symbol.
+static SPELLINGS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+
+impl Symbol {
+    pub fn new(s: &str) -> Self {
+        let mut spellings =
+            SPELLINGS.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = spellings.get(s) {
+            return Symbol(known);
+        }
+        let kept: &'static str = Box::leak(s.to_owned().into_boxed_str());
+        spellings.insert(kept);
+        Symbol(kept)
+    }
+    pub fn as_str(&self) -> &str {
+        self.0
+    }
+}
+
+impl From<&str> for Symbol {
+    fn from(s: &str) -> Self {
+        Symbol::new(s)
+    }
+}
+
+impl fmt::Display for Symbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl fmt::Debug for Symbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+/// A logic variable. Variables are local to a task (§1.1); value variables and promise
+/// variables are one syntactic class (§2.1). Every binder carries its own `id`, so two
+/// binders never denote the same variable even when they are spelled alike: shadowing in
+/// the source is resolved by α-renaming when the program is lowered.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Var {
+    pub base: Symbol,
+    pub id: u32,
+}
+
+impl Var {
+    pub fn new(base: &str, id: u32) -> Self {
+        Var { base: Symbol::new(base), id }
+    }
+}
+
+impl fmt::Debug for Var {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.base, self.id)
+    }
+}
+
+/// A task identity (§3.1). Identities are never reused and are not observable. They are
+/// represented as the path by which the task came to exist, which makes them independent
+/// of the schedule: R-PAR gives the two components the children `L` and `R`, and R-SPAWN
+/// gives the k-th task spawned by `i` the child `s<k>`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TaskId(Arc<[u32]>);
+
+impl TaskId {
+    pub fn root() -> Self {
+        TaskId(Arc::from(Vec::new()))
+    }
+    fn child(&self, step: u32) -> Self {
+        let mut v = self.0.to_vec();
+        v.push(step);
+        TaskId(Arc::from(v))
+    }
+    pub fn left(&self) -> Self {
+        self.child(0)
+    }
+    pub fn right(&self) -> Self {
+        self.child(1)
+    }
+    pub fn spawned(&self, k: u32) -> Self {
+        self.child(k + 2)
+    }
+}
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("0")?;
+        for step in self.0.iter() {
+            match step {
+                0 => f.write_str(".L")?,
+                1 => f.write_str(".R")?,
+                k => write!(f, ".s{}", k - 2)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self}")
+    }
+}
+
+/// A channel or future name (§1.1). Names are global and allocated at runtime.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Name {
+    /// An environment channel declared in `Ext`.
+    Ext(Symbol),
+    /// A name bound by a `ν` that has not been executed: a placeholder, identified up to
+    /// α-conversion. It has no store entry (§3.1, closed states).
+    Bound(Symbol, u32),
+    /// A name allocated by R-NEWC or R-NEWF: the task that executed the binder and the
+    /// binder's id within that task. Fresh by construction, and schedule-independent.
+    Alloc(Symbol, TaskId, u32),
+}
+
+impl Name {
+    pub fn base(&self) -> &Symbol {
+        match self {
+            Name::Ext(b) | Name::Bound(b, _) | Name::Alloc(b, _, _) => b,
+        }
+    }
+    pub fn is_ext(&self) -> bool {
+        matches!(self, Name::Ext(_))
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Name::Ext(b) => write!(f, "{b}"),
+            Name::Bound(b, id) => write!(f, "{b}_{id}"),
+            Name::Alloc(b, t, id) => write!(f, "{b}@{t}#{id}"),
+        }
+    }
+}
+
+/// A supply of fresh identifiers for one scope unit (a task, or the resolver).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct Supply(pub u32);
+
+impl Supply {
+    pub fn fresh(&mut self) -> u32 {
+        let id = self.0;
+        self.0 += 1;
+        id
+    }
+}

@@ -1,0 +1,338 @@
+# Concrete syntax and host interface
+
+The specification defines the abstract syntax of StreamLog (§1) and leaves two things open:
+how a program is written in a file, and how the environment channels of a program are
+connected to the outside. This document settles both for this implementation. It adds
+nothing to the language: every construct below stands for a construct of §1, and the
+specification remains the authority on what it means.
+
+There are two concrete syntaxes. Both are read into the same core program, and all
+checking is done on the core.
+
+| Syntax | Files | Purpose |
+| --- | --- | --- |
+| Formal | `.sl` | The notation of the specification, so its programs can be pasted as they stand |
+| KL1-flavoured | `.kl1` | Sugar over the formal syntax, in the style of the Fifth Generation languages |
+
+`streamlog fmt <file> --formal`, `--ascii` or `--kl1` prints a program in either syntax.
+
+## Lexical rules (both syntaxes)
+
+- An **identifier** starts with a letter or `_` and continues with letters, digits, `_` and `'`.
+  Letters are Unicode letters, so `φ`, `ψ` and `r'` are identifiers. The letter `ν` is the
+  binder keyword and is never part of an identifier, so `(νc:int, 1)` reads as written.
+- An **integer** literal is a sequence of digits, optionally preceded by `-` where a term is
+  expected. Integers are 64-bit; literals range from −(2⁶³−1) to 2⁶³−1, and a literal outside
+  that range is rejected.
+- A **string** literal is enclosed in double quotes, with the escapes `\n`, `\t`, `\\` and `\"`.
+- `%` starts a comment that runs to the end of the line.
+- White space, including line breaks, separates tokens and has no other meaning.
+
+Every non-ASCII symbol has an ASCII spelling:
+
+| Symbol | ASCII | | Symbol | ASCII |
+| --- | --- | --- | --- | --- |
+| `ν` | `new` | | `−` (mode) | `-` |
+| `∃` | `exists` | | `×` | `*` |
+| `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
+
+## Formal syntax
+
+```
+program ::= item*
+
+item    ::= 'data' name '=' alt ('|' alt)*
+          | 'ext' name ':' type (',' name ':' type)*
+          | 'Ext' ':' name ':' type (',' name ':' type)*
+          | 'pred'  name ':' sig
+          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
+          | 'proc'  name ':' sig
+          | name '(' ident (',' ident)* ')' ':-' proc          clause
+          | ('main' | 'P₀' | 'P0') '=' proc                    initial process
+
+alt     ::= name [ '(' type (',' type)* ')' ]
+sig     ::= param ('×' param)*
+param   ::= '+' type | '−' type | 'prom' '(' type ')'
+type    ::= 'int' | 'string' | name | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+row     ::= '(' term (',' term)* ')'
+
+proc    ::= seq [ '|' proc ]
+seq     ::= '0'
+          | 'if' query 'then' seq 'else' seq
+          | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
+          | '(' 'ν' ident ':' type ')' seq                     new future
+          | '(' '∃' ident ':' type ')' seq
+          | '(' proc ')'
+          | action '.' seq
+
+action  ::= ident '⟨' term '⟩'                                 send
+          | ident '(' actual (',' actual)* ')'                 receive, or call
+          | equation | '(' equation ')'
+          | 'wait' ident '(' ident ')'
+          | 'spawn' name '(' actual (',' actual)* ')'
+          | 'once' query
+equation ::= term '=' term
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | ident '!' ':=' term | ident ':=' term              bind
+
+actual  ::= term | ident '!'
+query   ::= name '(' term (',' term)* ')'
+term    ::= ident | integer | string | name '(' term (',' term)* ')'
+```
+
+Notes.
+
+- **How identifiers are resolved.** The formal syntax does not mark variables. An identifier
+  denotes the innermost binder of that spelling: a clause parameter, `∃`, `ν`, or the variable
+  of a receive or a `wait`. Otherwise it denotes a constant, a constructor or an environment
+  channel. Binding a spelling again shadows the outer binder, which is α-renaming (§2.1);
+  when a program is printed, the inner binder appears with a numeric suffix (`x_1`).
+- **`f(e, …)` as an action** is a receive `c(x)` if `f` is a channel (a bound name, a variable
+  or an environment channel), a procedure call if `f` is declared by `proc`, and a pure call
+  in the body of a pure clause.
+- **Bind.** `φ! := t` binds a future of the scope through its capability. Inside a procedure,
+  a promise parameter `u` is written without the mark: `u := t`. In a call, `φ!` passes the
+  capability of a future and `u` passes a promise parameter on.
+- **Pure clause bodies** are written like processes and may contain only `∃`, equations
+  between terms and pure calls, ending in `0`.
+- **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
+  their order in the file has no meaning (§1.6).
+- **`∃` and `ν` binders** are always parenthesized, as in the specification, and scope over
+  the rest of the sequence.
+
+Example 2 of the specification, as it appears there:
+
+```
+data node = a | b | c | d
+Ext: report : ch(set(node))
+
+table edge : −node × −node          rows (a,b), (b,c), (c,d)
+pred  path : −node × −node
+path(x, y) :- edge(x, y) . 0
+path(x, y) :- (∃z:node) edge(x, z) . path(z, y) . 0
+
+P₀ = (∃s:set(node)) (∃y:node) (s = @gpu all(y : path(a, y))) . report⟨s⟩ . 0
+```
+
+## KL1-flavoured syntax
+
+Variables start with an upper-case letter or `_`. Every other identifier is a symbol: a data
+type, constructor, predicate, procedure or environment channel. Names of channels and
+futures are bound like variables and are capitalised too. Declarations are directives, goals
+are separated by commas, and every item ends with a full stop.
+
+```
+program ::= item*
+
+item    ::= ':-' decl '.'
+          | name '(' Var (',' Var)* ')' [ ':-' body ] '.'      clause
+          | 'main' ':-' body '.'                               initial process
+
+decl    ::= 'data' name '=' alt ('|' alt)*
+          | 'ext' name ':' type (',' name ':' type)*
+          | 'pred'  name '(' param (',' param)* ')'
+          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ]
+          | 'proc'  name '(' param (',' param)* ')'
+
+body    ::= seq [ '|' body ]
+seq     ::= 'true'
+          | 'if' query 'then' seq 'else' seq
+          | '(' body ')'
+          | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
+          | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
+          | 'exists' Var ':' type [ ',' seq ]
+          | goal [ ',' seq ]
+
+goal    ::= chan '!' term                                      send
+          | chan '?' Var                                       receive
+          | Var '!' ':=' term | Var ':=' term                  bind
+          | 'wait' '(' Var ',' Var ')'
+          | 'spawn' name '(' actual (',' actual)* ')'
+          | 'once' query
+          | name '(' actual (',' actual)* ')'                  call
+          | term '=' term
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+```
+
+`alt`, `param`, `type`, `row`, `actual`, `query` and `term` are as in the formal syntax,
+with `-` for the output mode.
+
+### Desugaring
+
+| KL1-flavoured | Formal |
+| --- | --- |
+| `G₁, G₂, …, Gₙ` | `G₁ . G₂ . … . Gₙ . 0` |
+| `true`, or a clause without a body | `0` |
+| `C ! t` | `c⟨t⟩` |
+| `C ? X` | `c(x)` |
+| `wait(F, X)` | `wait φ(x)` |
+| `F! := t`, `U := t` | `φ! := t`, `u := t` |
+| `new C : ch(τ, κ), …` | `(νc:τ, κ) …` |
+| `new F : fut(τ), …` | `(νφ:τ) …` |
+| `exists X : τ, …` | `(∃x:τ) …` |
+| `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
+| `if q then S₁ else S₂` | `if q then P₁ else P₂` |
+| `:- table t(…) = {rows}.` | `table t : … rows …` |
+
+`if` and a parenthesized body end the sequence they are in, as `if` and `|` do in the core:
+the branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
+
+### Implicit variables
+
+A variable that no binder introduces is bound by `∃` **at the front of its clause body**.
+The binders are added in the order in which the variables first appear in the text. A
+variable is introduced by a binder if it is a clause parameter, is bound by `new` or
+`exists`, or is the variable of a receive `C ? X` or of `wait(F, X)`.
+
+The type of an implicit variable is inferred from the declarations: from the parameter type
+of a call or query in which it is an argument, from the argument type of a constructor
+around it, from the payload type of a channel or future it is sent on or bound to, from the
+other side of an equation, and from the element type of a collection (`D = all(T : q(…))`
+relates `D : set(τ)` and `T : τ`). If the declarations do not determine the type, the
+program is rejected with a request to write the binder: `exists X : τ`.
+
+The inference only chooses the annotation. The program that results is then checked by the
+rules of the specification like any other, so a wrong guess is impossible: it would be a
+type error.
+
+To bind a variable somewhere other than at the front of the clause, write `exists`.
+
+Example 2 again:
+
+```
+:- data node = a | b | c | d.
+:- ext report : ch(set(node)).
+
+:- table edge(-node, -node) = {(a,b), (b,c), (c,d)}.
+:- pred path(-node, -node).
+path(X, Y) :- edge(X, Y).
+path(X, Y) :- edge(X, Z), path(Z, Y).
+
+main :- S = @gpu all(Y : path(a, Y)), report ! S.
+```
+
+Here `Z` in the second clause and `S`, `Y` in `main` are implicit; the program is the same
+core program as the formal version above, up to the spelling of variables.
+
+## Restrictions of the concrete syntax
+
+- **Reserved words.** These cannot be declared or bound: `member`, `tup`, `all`, `tabled`,
+  `once`, `if`, `then`, `else`, `wait`, `spawn`, `new`, `exists`, `data`, `ext`, `Ext`, `pred`,
+  `table`, `proc`, `rows`, `row`, `main`, `int`, `string`, `ch`, `fut`, `set`, `prom`.
+- **Symbol classes are disjoint** (§1.1). A spelling is at most one of: constructor,
+  environment channel, pure predicate, procedure. A binder cannot reuse the spelling of one
+  of them.
+- **Arity.** Predicates and procedures have at least one parameter. A constant is a
+  constructor without arguments and is written without parentheses.
+- **Base types** are `int` (64-bit) and `string`.
+- **Set values cannot be written in a program** (§1.3). A set is built with `all`,
+  `tabled all` or `@gpu all`. Set literals `{…}` appear only as values, in inputs and in
+  test scripts.
+- **Exactly one initial process.**
+
+## Values
+
+Values appear in the output of a run, in inputs, and in test scripts. A value is an integer,
+a string, a constant, a constructor applied to values, or a set `{v₁, …, vₙ}`. Output is
+canonical: no spaces, set elements in the canonical order `≺` without duplicates (§1.2), for
+example `pair(42,done)` and `{b,c,d}`. On input, a set may be written in any order and with
+duplicates. Values that cross the environment boundary contain no channels or futures
+(§3.2).
+
+## Host interface of `streamlog run` and `streamlog ref run`
+
+`streamlog run` executes a program on PIM, the parallel runtime; `streamlog ref run`
+executes it on PSI, the reference machine. Both connect the environment channels of the
+program (`Ext`) to the standard streams by the same line protocol.
+
+- **Output.** Each output event `c!v` is written to standard output as one line, `c!v`.
+- **Input.** Each line of standard input is one input event, written `c?v` or `c v`. Blank
+  lines and lines starting with `%` are skipped. A line is read only when the run is
+  waiting, that is, when the state is quiescent (§4.4): some task is receiving on an
+  environment channel and nothing else can move. A line that is malformed, names a channel
+  on which no task is receiving, or carries a value that is not of the channel's payload
+  type is reported on standard error and skipped; it is never delivered.
+- **Diagnostics.** `err(e)` events, the deadlock report and all other messages go to
+  standard error.
+- **`--trace`** writes the complete visible trace to standard output instead, one event per
+  line and in order: `c!v`, `c?v`, `err(e)`, and the outcome `✓` or `δ`.
+
+Exit status (§5, X1 to X5):
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Successful: the run halted with `✓` and no `err` |
+| 1 | Completed with errors: `✓`, and some `err` was emitted |
+| 2 | Deadlocked: `δ`, no `err`. The deadlock report precedes the exit |
+| 3 | Deadlocked with errors |
+| 4 | Terminated from outside: standard input ended while the run was waiting. No outcome is reported, since the run has none |
+| 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached. A diagnostic precedes the exit |
+
+A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
+A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
+`ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69 and 70 belong to the
+tool and not to a run: wrong usage, a rejected program, an unreadable file, a device that
+this machine does not have, and a failed internal check.
+
+Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
+cores); `--quantum <n>`, the transitions a task may take before it goes to the back of the
+run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one time
+(default 1,000,000).
+
+**Bulk queries.** On `run`, the queries of `@gpu all` are collected into batches and
+evaluated on a device (§5, *GPU phases*). Three options say how, and none of them can
+change what a program does, because batching must not be observable:
+
+- `--batch <n>`: a batch is flushed when it has `n` requests (default 256);
+- `--flush <ms>`: or when its oldest request has waited that long (default 1), or never by
+  time with `--flush none`. A batch is also flushed whenever no task can run;
+- `--device <name>`: where batches are evaluated (default `cpu`). With this option the
+  device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded.
+  `streamlog devices` lists the devices and says which of them the machine has. A device
+  that the machine does not have ends the command with status 69 before the run starts. A
+  device that fails later is made up for on the CPU, with a diagnostic on standard error:
+  the result is the same.
+
+`ref run` evaluates every query at its own transition and has no batches.
+
+The other commands that concern devices: `streamlog device check <name>` runs the
+conformance tests of [`device-abi.md`](device-abi.md) on one device (status 0 passed, 1
+differs, 69 not on this machine); `streamlog conform --device <name>` runs the cases of the
+specification with the batches and `ext(p)` on that device; `streamlog bench` measures
+inference rates.
+
+Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
+fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of
+configuration typing (§4.1) after every transition.
+
+### Embedding
+
+A Rust host uses the runtime without the line protocol, through `streamlog_pim::Machine`:
+
+| Call | Meaning |
+| --- | --- |
+| `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU |
+| `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |
+| `Machine::start(code, config)` | Starts a run under the machine's own scheduler |
+| `wait_event()` | The next visible label `c!v` or `err(e)`, a notice that the state has become quiescent, the outcome, or a stop. Waits for it without limit; after the outcome or a stop nothing more comes |
+| `next_event(timeout)` | The same, or nothing if no event came within the timeout |
+| `receiving()` | The environment channels on which a task is receiving |
+| `offer(c, v)` | The input `c?v`. Refused, with nothing changed, unless a task is receiving on `c` and `v` is a value of its payload type |
+| `inspect(φ)` | The store entry of a future bound by the `ν` prefix of the initial process |
+| `deadlock_report()` | The deadlock diagnostic, after the outcome `δ` |
+| `interrupt()` | Ends the run from outside and says whether it was waiting |
+| `device_diagnostics()` | What a device failed on, if a batch had to be evaluated on `cpu` instead |
+| `test_log()` | Test mode: the batch record and the test event sequence of §5.1, if the configuration asked for them |
+
+`Config` says how a run is executed: `workers`, `quantum`, `max_tasks`; `jitter`, a seed
+that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
+`Policy` of size and timeout, or `None` for no batches: `@gpu all` is then evaluated at its
+own transition), `engine` (the evaluator of the batches, from
+`streamlog_devices::engine(name, &code.extensions())`; without one, the `cpu` device) and
+`record` (a log for the batch record of the test mode).
+
+The controlled harness of §5.1 is `streamlog_pim::ControlledRun`. Its `Batching` says how
+the requests of `@gpu all` are grouped: `Separate` (every request in a batch of its own),
+`Shared(set)` (the named requests are held until all of them are staged and are then
+evaluated as one batch), `Unforced(policy)` (nothing is forced: the flush conditions fire
+by themselves) or `Off`.

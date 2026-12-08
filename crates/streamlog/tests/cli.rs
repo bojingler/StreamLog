@@ -1,0 +1,500 @@
+//! The command line as a user meets it: exit statuses X1–X5 of specification §5, the
+//! deadlock diagnostic, and the line protocol of the environment channels (docs/syntax.md).
+//! What the two machines have in common is tested on both: `run` is the parallel runtime,
+//! `ref run` the reference machine.
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+fn conformance(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);
+    path.to_str().expect("a UTF-8 path").to_string()
+}
+
+fn read(name: &str) -> String {
+    fs::read_to_string(conformance(name)).unwrap()
+}
+
+/// Writes a program to a file of its own and returns the path.
+fn program(file: &str, src: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(file);
+    fs::write(&path, src).unwrap();
+    path.to_str().expect("a UTF-8 path").to_string()
+}
+
+/// The two commands that execute a program.
+const MACHINES: [&[&str]; 2] = [&["run"], &["ref", "run"]];
+
+/// Runs `file` on a machine, with further options and the lines of standard input.
+fn run(machine: &[&str], file: &str, options: &[&str], input: &str) -> Ran {
+    let mut args = machine.to_vec();
+    args.push(file);
+    args.extend_from_slice(options);
+    streamlog(&args, input)
+}
+
+struct Ran {
+    status: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn streamlog(args: &[&str], input: &str) -> Ran {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the streamlog binary");
+    // The pipe is closed when the handle is dropped: the end of the environment's input.
+    child.stdin.take().expect("a pipe").write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    Ran {
+        status: out.status.code().expect("an exit status"),
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+#[test]
+fn x1_successful_runs_exit_with_0() {
+    for (file, line) in [
+        ("examples/ex1.sl", "out!pair(42,done)\n"),
+        ("examples/ex1.kl1", "out!pair(42,done)\n"),
+        ("examples/ex2.sl", "report!{b,c,d}\n"),
+        ("examples/ex2.kl1", "report!{b,c,d}\n"),
+    ] {
+        for machine in MACHINES {
+            let ran = run(machine, &conformance(file), &[], "");
+            assert_eq!((ran.status, ran.stdout.as_str()), (0, line), "{machine:?} {file}: {}", ran.stderr);
+            assert_eq!(ran.stderr, "", "{machine:?} {file}");
+        }
+    }
+}
+
+#[test]
+fn the_trace_option_prints_every_visible_event_and_the_outcome() {
+    let ran =
+        streamlog(&["ref", "run", &conformance("examples/ex1.sl"), "--trace", "--schedule", "random:7"], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!pair(42,done)\n✓\n"), "{}", ran.stderr);
+
+    let ran = streamlog(&["run", &conformance("examples/ex1.sl"), "--trace", "--workers", "3"], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!pair(42,done)\n✓\n"), "{}", ran.stderr);
+}
+
+#[test]
+fn x1_a_deadlock_exits_with_2_and_is_reported() {
+    // Control B1: a task that waits on a future only it can resolve.
+    let src = format!("{}\nmain = (νφ:int) wait φ(x) . (φ! := 0) . 0\n", read("fixtures/controls.sl"));
+    let path = program("b1.sl", &src);
+    for machine in MACHINES {
+        let ran = run(machine, &path, &[], "");
+        assert_eq!(ran.status, 2, "{machine:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout, "");
+        // Every remaining task, the resource it waits on, the owner of the capability, the cycle.
+        for part in
+            ["deadlock: 1 task remains", "task 0: waitf(", "this task itself owns", "cycle: task 0 → task 0"]
+        {
+            assert!(ran.stderr.contains(part), "{machine:?}: the report lacks `{part}`:\n{}", ran.stderr);
+        }
+
+        // Example 3 ends in a deadlock by design: the server waits for requests for ever.
+        let ran = run(machine, &conformance("examples/ex3.sl"), &[], "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (2, "out!7\nout!7\n"), "{machine:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("waitc("), "{machine:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("holds 0 of 4 messages"), "{machine:?}: {}", ran.stderr);
+    }
+}
+
+#[test]
+fn x1_errors_change_the_status_to_1_or_3() {
+    let completed = "ext out : ch(int)\nmain = ( (1 = 2) . out<1> . 0 | out<2> . 0 )\n";
+    let completed = program("errors.sl", completed);
+    let deadlocked =
+        "main = (new f:int) (new g:int) ( (1 = 2) . (f! := 0) . 0 | wait g(x) . (g! := x) . 0 )\n";
+    let deadlocked = program("errors-deadlock.sl", deadlocked);
+    for machine in MACHINES {
+        let ran = run(machine, &completed, &[], "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (1, "out!2\n"), "{machine:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("err(fail)"), "{machine:?}: {}", ran.stderr);
+
+        let ran = run(machine, &deadlocked, &[], "");
+        assert_eq!(ran.status, 3, "{machine:?}: {}", ran.stderr);
+        assert!(
+            ran.stderr.contains("err(fail)") && ran.stderr.contains("deadlock: 1 task remains"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+    }
+}
+
+#[test]
+fn inputs_are_read_at_quiescence_and_x4_reports_the_end_of_input() {
+    // Case S1: the run waits for `go`.
+    let src = format!("{}\nmain = (νφ:int) spawn late(φ!) . spawn show(φ) . 0\n", read("fixtures/spawn.sl"));
+    let path = program("s1.sl", &src);
+
+    for machine in MACHINES {
+        for input in ["go?7\n", "go 7\n", "% a comment\n\n  go ? 7  \n"] {
+            let ran = run(machine, &path, &[], input);
+            assert_eq!(
+                (ran.status, ran.stdout.as_str()),
+                (0, "out!7\n"),
+                "{machine:?}, input {input:?}: {}",
+                ran.stderr
+            );
+        }
+
+        // Lines that are not inputs of this state are reported and never delivered.
+        let ran = run(machine, &path, &[], "go?done\nnowhere?1\ngo2?1\ngo\ngo?7\n");
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!7\n"), "{machine:?}: {}", ran.stderr);
+        assert_eq!(ran.stderr.matches("ignored").count(), 4, "{machine:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("no task is receiving on `go2`"), "{machine:?}: {}", ran.stderr);
+        assert!(
+            ran.stderr.contains("`nowhere` is not an environment channel"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+
+        // The environment goes away while the run is waiting: no outcome, status 4 (X2, X4).
+        let ran = run(machine, &path, &["--trace"], "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (4, ""), "{machine:?}: {}", ran.stderr);
+        assert!(
+            ran.stderr.contains("the state was quiescent") && ran.stderr.contains("receiving on go"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+    }
+}
+
+#[test]
+fn x5_the_step_limit_is_a_resource_stop() {
+    // `gen` never ends and is never quiescent.
+    let src = format!("{}\nmain = spawn gen(0) . 0\n", read("fixtures/spawn.sl"));
+    let path = program("gen.sl", &src);
+    let ran = streamlog(&["ref", "run", &path, "--max-steps", "500"], "");
+    assert_eq!(ran.status, 5, "{}", ran.stderr);
+    assert!(ran.stderr.contains("resource stop") && ran.stderr.contains("not quiescent"), "{}", ran.stderr);
+}
+
+#[test]
+fn x5_the_task_limit_is_a_resource_stop() {
+    // `fork` doubles the number of tasks for ever. The limit stops the program; a spawn is
+    // never dropped or postponed (§5, task creation).
+    let src = format!("{}\nmain = spawn fork(0) . 0\n", read("fixtures/spawn.sl"));
+    let path = program("fork.sl", &src);
+    for workers in ["1", "4"] {
+        let ran = streamlog(&["run", &path, "--max-tasks", "500", "--workers", workers], "");
+        assert_eq!(ran.status, 5, "{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("resource stop") && ran.stderr.contains("the limit of 500 live tasks"),
+            "{}",
+            ran.stderr
+        );
+    }
+}
+
+#[test]
+fn a_run_that_never_ends_and_is_never_waiting_reads_no_input() {
+    // S6a: `gen` runs for ever, yet `emit` must get its turn (F1, F2). The run reaches no
+    // outcome, so the test ends it from outside after the first line of output.
+    let src = format!("{}\nmain = spawn gen(0) . spawn emit(1) . 0\n", read("fixtures/spawn.sl"));
+    let path = program("s6a.sl", &src);
+    for workers in ["1", "2", "8"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .args(["run", &path, "--workers", workers])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the streamlog binary");
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line)
+            .unwrap();
+        assert_eq!(line, "out!1\n", "{workers} worker(s)");
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+#[test]
+fn check_accepts_and_rejects() {
+    let ran = streamlog(&["check", &conformance("examples/ex3.kl1")], "");
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    assert!(ran.stdout.contains("well-formed and well-typed"));
+
+    // N1 of §2.6 is rejected, with the reason; a rejected program is never run.
+    for command in [vec!["check"], vec!["ref", "run"], vec!["run"]] {
+        let mut args = command.clone();
+        let path = conformance("static/N01.sl");
+        args.push(&path);
+        let ran = streamlog(&args, "");
+        assert_eq!(ran.status, 65, "{command:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("not a write capability"), "{}", ran.stderr);
+        assert_eq!(ran.stdout, "");
+    }
+
+    assert_eq!(streamlog(&["check", &conformance("no-such-file.sl")], "").status, 66);
+    assert_eq!(streamlog(&[], "").status, 64);
+    assert_eq!(
+        streamlog(&["ref", "run", &conformance("examples/ex1.sl"), "--schedule", "lifo"], "").status,
+        64
+    );
+    for options in [&["--workers", "0"][..], &["--workers"], &["--quantum", "many"], &["--schedule", "lifo"]]
+    {
+        assert_eq!(run(&["run"], &conformance("examples/ex1.sl"), options, "").status, 64, "{options:?}");
+    }
+}
+
+#[test]
+fn fmt_prints_each_syntax_and_the_output_is_the_same_program() {
+    let original = streamlog(&["ref", "run", &conformance("examples/ex3.sl"), "--trace"], "");
+    for (option, file) in
+        [("--formal", "ex3-formal.sl"), ("--ascii", "ex3-ascii.sl"), ("--kl1", "ex3-printed.kl1")]
+    {
+        let printed = streamlog(&["fmt", &conformance("examples/ex3.sl"), option], "");
+        assert_eq!(printed.status, 0, "{option}: {}", printed.stderr);
+        if option == "--ascii" {
+            assert!(printed.stdout.is_ascii(), "{}", printed.stdout);
+        }
+        let again = streamlog(&["ref", "run", &program(file, &printed.stdout), "--trace"], "");
+        assert_eq!(
+            (again.status, &again.stdout),
+            (original.status, &original.stdout),
+            "{option}:\n{}",
+            printed.stdout
+        );
+    }
+}
+
+/// Copies a directory and everything in it.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn conform_runs_every_case_of_the_specification_on_either_machine() {
+    // N: 13 files. Examples: 3 in each syntax. B: 10. S: 7, and S7 per operator. C: 12. G: 45
+    // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
+    // with two per operator, G19.
+    let cases = 13 + 6 + 10 + (7 + 3) + 12 + (45 + 3 + 4 * 3 + 2 * 3 + 1);
+    // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
+    // both batch shapes.
+    for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {
+        let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
+        assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
+        assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);
+        assert!(!ran.stdout.contains("FAIL"), "{machine}:\n{}", ran.stdout);
+    }
+}
+
+/// The devices this machine has, as `streamlog devices` lists them.
+fn available() -> Vec<String> {
+    let listed = streamlog(&["devices"], "");
+    assert_eq!(listed.status, 0, "{}", listed.stderr);
+    listed
+        .stdout
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            let name = words.next()?;
+            (words.next() == Some("available")).then(|| name.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn the_devices_are_listed_and_the_ones_without_hardware_are_always_there() {
+    let listed = streamlog(&["devices"], "");
+    for name in ["cpu", "rows", "host", "metal", "opencl", "cuda"] {
+        assert!(listed.stdout.lines().any(|l| l.starts_with(name)), "{name}:\n{}", listed.stdout);
+    }
+    let here = available();
+    for name in ["cpu", "rows", "host"] {
+        assert!(here.iter().any(|d| d == name), "{name}: {here:?}");
+    }
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        assert!(here.iter().any(|d| d == "metal"), "{here:?}");
+        assert!(!here.iter().any(|d| d == "cuda"), "{here:?}");
+    }
+}
+
+#[test]
+fn device_check_passes_on_every_device_of_this_machine_and_says_which_it_has_not() {
+    for name in ["cpu", "host", "metal", "opencl", "cuda"] {
+        let ran =
+            streamlog(&["device", "check", name, "--rounds", "40", "--rows", "5000", "--seed", "3"], "");
+        if available().iter().any(|d| d == name) {
+            assert_eq!(ran.status, 0, "{name}:\n{}\n{}", ran.stdout, ran.stderr);
+            assert!(ran.stdout.contains("ok    40 rounds from seed 3"), "{name}:\n{}", ran.stdout);
+        } else {
+            assert_eq!(ran.status, 69, "{name}:\n{}\n{}", ran.stdout, ran.stderr);
+            assert!(ran.stderr.contains(&format!("the device `{name}` cannot be used")), "{}", ran.stderr);
+        }
+    }
+    // `rows` is the definition: it has no primitives, and the check says so.
+    let ran = streamlog(&["device", "check", "rows"], "");
+    assert_eq!(ran.status, 1, "{}", ran.stdout);
+    assert!(ran.stdout.contains("FAIL"), "{}", ran.stdout);
+    assert_eq!(streamlog(&["device", "check", "abacus"], "").status, 64);
+    assert_eq!(streamlog(&["device", "check", "cpu", "--rounds"], "").status, 64);
+}
+
+#[test]
+fn conform_passes_on_every_device_of_this_machine() {
+    for name in ["rows", "host", "metal", "opencl", "cuda"] {
+        let ran = streamlog(&["conform", &conformance(""), "--device", name, "--repeats", "1"], "");
+        if available().iter().any(|d| d == name) {
+            assert_eq!(ran.status, 0, "{name}:\n{}\n{}", ran.stdout, ran.stderr);
+            assert!(ran.stdout.contains(" cases, 0 failed"), "{name}:\n{}", ran.stdout);
+            // The record names the device: the batches were evaluated where the run said.
+            let shared =
+                ran.stdout.lines().find(|l| l.contains("G17 σ_F with @gpu all, shared batch")).unwrap();
+            assert!(shared.ends_with(&format!("2 batches, 3 requests on {name}")), "{shared}");
+        } else {
+            assert_eq!(ran.status, 69, "{name}:\n{}\n{}", ran.stdout, ran.stderr);
+        }
+    }
+    assert_eq!(streamlog(&["conform", "--device", "abacus"], "").status, 64);
+}
+
+#[test]
+fn conform_reports_a_batch_shape_that_was_not_formed_as_such() {
+    // G17 with a set that no run can stage together: two queries of one task. The events
+    // are right in every run; the shared runs fail the batch-shape requirement alone.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("conformance-shape");
+    let _ = fs::remove_dir_all(&dir);
+    copy_dir(&PathBuf::from(conformance("")), &dir);
+    let case = dir.join("bulk/G17.sl");
+    let text = fs::read_to_string(&case).unwrap();
+    assert!(text.contains("% batch-shape: {(F,2), (G,1)}"));
+    fs::write(&case, text.replace("% batch-shape: {(F,2), (G,1)}", "% batch-shape: {(F,1), (F,2)}")).unwrap();
+
+    let ran = streamlog(&["conform", dir.to_str().unwrap(), "--repeats", "1"], "");
+    assert_eq!(ran.status, 1, "{}", ran.stdout);
+    assert!(ran.stdout.contains(" cases, 2 failed"), "{}", ran.stdout);
+    let failures: Vec<&str> = ran.stdout.lines().filter(|l| l.starts_with("FAIL")).collect();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    for line in failures {
+        assert!(line.contains("G17") && line.contains("@gpu all, shared batch"), "{line}");
+        assert!(line.contains("batch-shape requirement"), "{line}");
+    }
+    // The reference machine forms no batches, and the set does not apply to it.
+    let ran = streamlog(&["conform", dir.to_str().unwrap(), "--machine", "psi"], "");
+    assert_eq!(ran.status, 0, "{}", ran.stdout);
+}
+
+#[test]
+fn run_gives_the_same_events_on_every_device_and_under_every_batching() {
+    // S7: a query that succeeds, then one whose destination differs.
+    let fixture = read("fixtures/bulk.sl");
+    let failing =
+        program("device-s7.sl", &format!("{fixture}\n{}", read("spawn/S7.sl").replace("OP", "@gpu all")));
+    // Two tasks with a query each.
+    let routing =
+        program("device-g12.sl", &format!("{fixture}\n{}", read("bulk/G12.sl").replace("OP", "@gpu all")));
+    let mut devices = available();
+    devices.retain(|d| d != "cuda");
+    assert!(devices.len() >= 3, "{devices:?}");
+    for device in &devices {
+        for batching in
+            [&[][..], &["--batch", "1"], &["--batch", "1000", "--flush", "none"], &["--flush", "50"]]
+        {
+            let mut options = vec!["--device", device.as_str()];
+            options.extend_from_slice(batching);
+            let ran = run(&["run"], &failing, &options, "");
+            assert_eq!(ran.status, 1, "{device} {batching:?}: {}", ran.stderr);
+            assert_eq!(ran.stdout, "", "{device} {batching:?}");
+            assert!(
+                ran.stderr.starts_with("err(fail)\nerr(poisoned(fail))\n"),
+                "{device} {batching:?}: {}",
+                ran.stderr
+            );
+
+            let ran = run(&["run"], &routing, &options, "");
+            assert_eq!(ran.status, 0, "{device} {batching:?}: {}", ran.stderr);
+            let mut lines: Vec<&str> = ran.stdout.lines().collect();
+            lines.sort_unstable();
+            assert_eq!(lines, ["report!{b,c,d}", "report2!{d}"], "{device} {batching:?}");
+            assert_eq!(ran.stderr, "", "{device} {batching:?}");
+        }
+    }
+    // A device that this machine does not have ends the run before it starts.
+    if !available().iter().any(|d| d == "cuda") {
+        let ran = run(&["run"], &routing, &["--device", "cuda"], "");
+        assert_eq!(ran.status, 69, "{}", ran.stderr);
+        assert_eq!(ran.stdout, "");
+        assert!(ran.stderr.contains("the device `cuda` cannot be used"), "{}", ran.stderr);
+    }
+    assert_eq!(run(&["run"], &routing, &["--device", "abacus"], "").status, 64);
+    assert_eq!(run(&["run"], &routing, &["--batch", "0"], "").status, 64);
+    assert_eq!(run(&["run"], &routing, &["--flush", "soon"], "").status, 64);
+}
+
+#[test]
+fn conform_reports_a_case_that_fails() {
+    // The same directory with one trace altered: B2 is said to end in a deadlock.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("conformance-altered");
+    let _ = fs::remove_dir_all(&dir);
+    copy_dir(&PathBuf::from(conformance("")), &dir);
+    let table = dir.join("controls/cases.txt");
+    let text = fs::read_to_string(&table).unwrap();
+    let row = text.lines().find(|l| l.starts_with("B2 ")).expect("the row of B2");
+    assert!(row.ends_with('✓'), "{row}");
+    let altered = format!("{} δ", row.trim_end_matches('✓').trim_end());
+    fs::write(&table, text.replace(row, &altered)).unwrap();
+
+    for machine in ["pim", "psi"] {
+        let ran = streamlog(&["conform", dir.to_str().unwrap(), "--machine", machine, "--repeats", "1"], "");
+        assert_eq!(ran.status, 1, "{machine}:\n{}", ran.stdout);
+        assert!(ran.stdout.contains(" cases, 1 failed"), "{machine}:\n{}", ran.stdout);
+        let line = ran.stdout.lines().find(|l| l.starts_with("FAIL")).expect("a failing case");
+        assert!(line.contains("B2"), "{line}");
+    }
+
+    assert_eq!(streamlog(&["conform", "no-such-directory"], "").status, 66);
+    assert_eq!(streamlog(&["conform", "--machine", "delta"], "").status, 64);
+}
+
+#[test]
+fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
+    // Small sizes: the test is about the counts, which the command checks itself (the
+    // calls of the engine against the number known in advance, and every device against
+    // the first), not about speed.
+    let ran = streamlog(
+        &[
+            "bench", "--rounds", "2", "--nodes", "40", "--edges", "90", "--runs", "1", "--device", "cpu",
+            "--device", "host",
+        ],
+        "",
+    );
+    assert_eq!(ran.status, 0, "{}\n{}", ran.stdout, ran.stderr);
+    // One task, two rounds: 2 · (1 + 31 + 30 · 496) + 1 calls.
+    let one = ran.stdout.lines().find(|l| l.trim_start().starts_with("1 ")).expect("the row of one worker");
+    assert!(one.contains(" 29,825 "), "{one}");
+    let rows: Vec<&str> =
+        ran.stdout.lines().filter(|l| l.starts_with("  cpu") || l.starts_with("  host")).collect();
+    assert_eq!(rows.len(), 2, "{}", ran.stdout);
+    let counts = |row: &str| row.split_whitespace().skip(1).take(3).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(counts(rows[0]), counts(rows[1]), "{}", ran.stdout);
+    assert_eq!(streamlog(&["bench", "--device", "abacus"], "").status, 64);
+    assert_eq!(streamlog(&["bench", "--runs", "0"], "").status, 64);
+    // A device that this machine does not have ends the command before anything is measured.
+    if !available().iter().any(|d| d == "cuda") {
+        let ran = streamlog(&["bench", "--device", "cuda"], "");
+        assert_eq!(ran.status, 69, "{}", ran.stderr);
+        assert_eq!(ran.stdout, "");
+    }
+}

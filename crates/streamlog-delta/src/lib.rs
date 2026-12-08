@@ -1,0 +1,36 @@
+//! Delta: the bulk engine of StreamLog. It evaluates the requests of `@gpu all` queries
+//! against `ext(p)` (specification §3.6), in batches (§5), on a device.
+//!
+//! - [`request`]: what a task asks and what it gets back.
+//! - [`engine`]: the interface of an evaluator of batches, and the evaluator over rows of
+//!   terms that is the oracle for the others.
+//! - [`batcher`]: staging, the flush policy (size, timeout, idleness), delivery, and the
+//!   batch record of the test mode.
+//! - [`device`]: the device contract of `docs/device-abi.md`, relational primitives over
+//!   buffers of numbers, and the `cpu` device, the oracle for the others.
+//! - [`columnar`]: the engine that evaluates a batch through the primitives of a device.
+//! - [`kernels`]: the kernels of the GPU devices, in one source for all of them.
+//! - [`parallel`]: the primitives built from those kernels, over the launcher of a GPU
+//!   API; and the launcher that runs the kernels on the host.
+//! - [`datalog`]: `ext(p)` itself, computed bottom-up through the primitives of a device.
+//! - [`conformance`]: the differential tests that a device must pass against `cpu`.
+//!
+//! The machine that runs the tasks decides what an answer does: the effect of a result
+//! happens at the commit of its query and only there (§5.1).
+
+pub mod batcher;
+pub mod columnar;
+pub mod conformance;
+pub mod datalog;
+pub mod device;
+pub mod engine;
+pub mod kernels;
+pub mod parallel;
+pub mod request;
+
+pub use batcher::{Batcher, Delivery, Policy};
+pub use columnar::{ColumnEngine, Dictionary};
+pub use device::{Cpu, Device};
+pub use engine::{Engine, RowEngine, Rows};
+pub use parallel::{Host, Launcher, Parallel};
+pub use request::{Answer, Arg, Request, answer, tuple_cmp};

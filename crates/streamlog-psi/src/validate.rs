@@ -1,0 +1,189 @@
+//! Configuration typing `Δ ⊢ S` (specification §4.1), checked on concrete states.
+//!
+//! The validator decides the witnessed form of the definition: a search status is compared
+//! with the traversal configuration it carries, never with a configuration it would have
+//! to search for (§4.5, R19).
+
+use crate::machine::{Machine, State, Status, Task};
+use crate::search::stack_variant;
+use std::collections::{BTreeMap, BTreeSet};
+use streamlog_check::{Caps, Checker, Delta, Gamma, Obligations};
+use streamlog_core::{Action, AllKind, Cap, FutState, Name, Proc, Query, Term, Ty};
+
+/// The query form at the head of a process: its query and, for `all`, its template.
+fn search_form(p: &Proc) -> Option<(&Query, Option<&Term>)> {
+    match p {
+        Proc::If(q, _, _) => Some((q, None)),
+        Proc::Act(Action::Once(q), _) => Some((q, None)),
+        // `tabled all` and `@gpu all` have no search state.
+        Proc::Act(Action::All(AllKind::Dfs, _, t, q), _) => Some((q, Some(t))),
+        _ => None,
+    }
+}
+
+fn value(checker: &Checker<'_>, delta: &Delta, v: &Term, ty: &Ty) -> Result<(), String> {
+    if !v.is_ground() {
+        return Err(format!("`{v}` is not a value"));
+    }
+    checker.check(&Gamma::new(), delta, v, ty)
+}
+
+/// A task is typed under `Δ` with promise context `Π`; returns `Π`.
+pub fn task_typed(machine: &Machine<'_>, s: &State, task: &Task) -> Result<Caps, String> {
+    let checker = Checker::new(machine.prog);
+
+    // 1. Process: ∅;Γ;Δ;Π ⊢ P for a Γ that maps every variable of P to a ᵘ type.
+    let mut gamma = Gamma::new();
+    for x in task.proc.free_vars() {
+        let ty = task.var_types.get(&x).ok_or_else(|| format!("the variable `{x}` has no recorded type"))?;
+        gamma.insert(x, (ty.clone(), false));
+    }
+    let caps = checker.proc(&Obligations::new(), &gamma, &s.world, &BTreeMap::new(), &task.proc)?;
+    if let Some(c) = caps.keys().find(|c| matches!(c, Cap::Var(_))) {
+        return Err(format!(
+            "the task uses the promise variable `{}`, which no context provides",
+            streamlog_check::cap_name(c)
+        ));
+    }
+    // The capabilities a typed process uses are the ones it mentions (Lemma 9).
+    let mentioned: BTreeSet<Cap> = task.proc.fwc().into_iter().map(Cap::Fut).collect();
+    if mentioned != caps.keys().cloned().collect() {
+        return Err("fwc(P) differs from the domain of the inferred Π".into());
+    }
+
+    // 2. Status coherence.
+    match (&task.status, &task.proc) {
+        (Status::Run, _) => {}
+        (Status::WaitF(f), Proc::Act(Action::Wait(Term::Name(g), _), _)) if f == g => {}
+        (Status::WaitC(c), Proc::Act(Action::Recv(Term::Name(d), _), _))
+            if c == d && s.mailboxes.contains_key(c) => {}
+        (Status::Blk(c), Proc::Act(Action::Send(Term::Name(d), _), _))
+            if c == d && s.mailboxes.contains_key(c) => {}
+        (Status::Srch(..), p) if search_form(p).is_some() => {}
+        (status, p) => return Err(format!("the status {status:?} does not match the head of `{p}`")),
+    }
+
+    // 3. Search invariant, in its witnessed form.
+    match (&task.status, &task.witness) {
+        (Status::Srch(stack, answers), Some(witness)) => {
+            let (query, template) = search_form(&task.proc).expect("checked above");
+            if &witness.query != query {
+                return Err("the traversal witness belongs to another query".into());
+            }
+            if !stack_variant(stack, &witness.stack) {
+                return Err("the search stack is not the stack of its traversal witness (up to ≐)".into());
+            }
+            match template {
+                Some(t) => {
+                    if answers != &witness.collected(t) {
+                        return Err(
+                            "the collected answers are not the projections of the answers yielded so far"
+                                .into(),
+                        );
+                    }
+                }
+                None => {
+                    if !witness.yielded.is_empty() || !answers.is_empty() {
+                        return Err("a `once` or `if` search has yielded or collected an answer".into());
+                    }
+                }
+            }
+        }
+        (Status::Srch(..), None) => {
+            return Err("a search status without a traversal witness cannot be validated (R19, R21)".into());
+        }
+        (_, Some(_)) => return Err("a traversal witness outside a search status".into()),
+        (_, None) => {}
+    }
+    Ok(caps)
+}
+
+/// `Δ ⊢ S` for `Δ = s.world`.
+pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
+    let prog = machine.prog;
+    let checker = Checker::new(prog);
+    let delta = &s.world;
+
+    // dom Δ = dom Φ ∪ dom M ∪ Ext, dom M ∩ Ext = ∅, and Δ agrees with Δ₀ on Ext.
+    let delta0 = prog.delta0();
+    for (c, ty) in &delta0 {
+        if delta.get(c) != Some(ty) {
+            return Err(format!("Δ does not agree with Δ₀ on `{c}`"));
+        }
+    }
+    for name in delta.keys() {
+        let known =
+            s.futures.contains_key(name) || s.mailboxes.contains_key(name) || delta0.contains_key(name);
+        if !known {
+            return Err(format!("`{name}` is in Δ but is neither allocated nor an environment channel"));
+        }
+        if name.is_ext() && !delta0.contains_key(name) {
+            return Err(format!("`{name}` is not a declared environment channel"));
+        }
+    }
+    if let Some(c) = s.mailboxes.keys().find(|c| c.is_ext()) {
+        return Err(format!("the environment channel `{c}` has a mailbox"));
+    }
+
+    // Δ ⊢ Φ.
+    for (f, state) in &s.futures {
+        let Some(Ty::Fut(payload)) = delta.get(f) else {
+            return Err(format!("the future `{f}` has no type fut(τ) in Δ"));
+        };
+        if let FutState::Some(v) = state {
+            value(&checker, delta, v, payload).map_err(|why| format!("Φ({f}): {why}"))?;
+        }
+    }
+
+    // Δ ⊢ M.
+    for (c, mailbox) in &s.mailboxes {
+        let Some(Ty::Ch(payload)) = delta.get(c) else {
+            return Err(format!("the channel `{c}` has no type ch(τ) in Δ"));
+        };
+        if mailbox.capacity < 1 || mailbox.queue.len() as u32 > mailbox.capacity {
+            return Err(format!(
+                "the mailbox of `{c}` holds {} values with capacity {}",
+                mailbox.queue.len(),
+                mailbox.capacity
+            ));
+        }
+        for v in &mailbox.queue {
+            value(&checker, delta, v, payload).map_err(|why| format!("M({c}): {why}"))?;
+        }
+    }
+
+    // Every task is typed with some Πᵢ; the Πᵢ are pairwise disjoint.
+    let mut owner: BTreeMap<Name, (&streamlog_core::TaskId, Ty)> = BTreeMap::new();
+    for (id, task) in &s.tasks {
+        let caps = task_typed(machine, s, task).map_err(|why| format!("task {id}: {why}"))?;
+        for (cap, ty) in caps {
+            let Cap::Fut(f) = cap else { unreachable!("checked by task_typed") };
+            if let Some((other, _)) = owner.insert(f.clone(), (id, ty)) {
+                return Err(format!("the capability `{f}!` is held by both task {other} and task {id}"));
+            }
+        }
+    }
+
+    // Ownership invariant: ⋃ Πᵢ = { φ! : prom(τ) | Φ(φ) = None and Δ(φ) = fut(τ) }.
+    for (f, state) in &s.futures {
+        let unresolved = matches!(state, FutState::None);
+        match (unresolved, owner.get(f)) {
+            (true, None) => return Err(format!("the unresolved future `{f}` has no owner")),
+            (false, Some((id, _))) => {
+                return Err(format!("task {id} holds `{f}!`, but `{f}` is already resolved"));
+            }
+            (true, Some((id, held))) => {
+                if delta.get(f) != Some(&Ty::fut(held.clone())) {
+                    return Err(format!(
+                        "task {id} holds `{f}!` at prom({held}), which is not the payload type of `{f}` in Δ"
+                    ));
+                }
+            }
+            (false, None) => {}
+        }
+    }
+    if let Some((f, (id, _))) = owner.iter().find(|(f, _)| !s.futures.contains_key(*f)) {
+        return Err(format!("task {id} holds `{f}!`, but `{f}` is not allocated"));
+    }
+    Ok(())
+}

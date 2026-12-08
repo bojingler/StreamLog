@@ -1,0 +1,24 @@
+% Backend conformance of specification §5.1, over fixtures/bulk.sl: the cases with one component.
+% Each case: name | items of "What the tests must cover" | program after the ∃ prefix | required events on every run.
+% The omitted prefix is: (∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)
+% OP is replaced by each of: all, tabled all, @gpu all. The default script is used.
+% G11 has no completed trace under `all` (its search diverges) and is not run with it.
+% G16 is written with `all` and exists for `all` only.
+% G11-c is the further three-way case named at the end of the notes on individual cases.
+% G10, G12 and G17 have more than one component and are in files of their own.
+G1 | 1 | (s = OP(y : path(a, y))) . report⟨s⟩ . 0 | report!{b,c,d} ✓
+G2 | 2 | (s = OP(x : rel(x, x))) . report⟨s⟩ . 0 | report!{a,b} ✓
+G3 | 2, 4 | (s = OP(x : path(x, x))) . report⟨s⟩ . 0 | report!{} ✓
+G4 | 3 | (s = OP(x : path(x, y))) . report⟨s⟩ . 0 | report!{a,b,c} ✓
+G5 | 3 | (s = OP(a : path(x, y))) . report⟨s⟩ . 0 | report!{a} ✓
+G6 | 3, 4 | (s = OP(a : path(x, x))) . report⟨s⟩ . 0 | report!{} ✓
+G7 | 5 | (s = OP(x : rel(x, x))) . (s = OP(y : cyc(x, y))) . report⟨s⟩ . 0 | report!{a,b} ✓
+G8 | 5 | (s = OP(y : path(a, y))) . (s = OP(y : path(a, y))) . report⟨s⟩ . 0 | report!{b,c,d} ✓
+G9 | 6 | (s = OP(y : path(a, y))) . (s = OP(y : path(b, y))) . report⟨s⟩ . 0 | err(fail) ✓
+G11 | 7 | (s = OP(y : reach(a, y))) . report⟨s⟩ . 0 | report!{a,b} ✓
+G11-c | 4 | (s = OP(y : reach(c, y))) . report⟨s⟩ . 0 | report!{} ✓
+G13 | 3, 9 | (sb = OP(box(x) : path(x, y))) . reportb⟨sb⟩ . 0 | reportb!{box(a),box(b),box(c)} ✓
+G14 | 9 | (sp = OP(pair(y, x) : edge(x, y))) . reportp⟨sp⟩ . 0 | reportp!{pair(b,a),pair(c,a),pair(c,b),pair(d,c)} ✓
+G15 | 4, 10 | (s = OP(a : nos(s))) . report⟨s⟩ . 0 | report!{} ✓
+G16 | 11 | (bset = all(b : edge(a, y))) . (s = all(a : copy(bset, s))) . report⟨s⟩ . 0 | report!{a} ✓
+G18 | 4, 10 | (s = OP(a : tag(wrap(s)))) . report⟨s⟩ . 0 | report!{} ✓

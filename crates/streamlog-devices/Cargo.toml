@@ -1,0 +1,28 @@
+[package]
+name = "streamlog-devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# This is the one crate of the workspace that calls foreign code: the GPU APIs. It does not
+# take the workspace lints, which forbid `unsafe`; every unsafe block here states why it is
+# sound, and nothing outside the modules `metal`, `opencl`, `cuda` and `dynamic` has one.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_unsafe_on_extern = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-delta.workspace = true
+
+[dev-dependencies]
+streamlog-check.workspace = true
+streamlog-gen.workspace = true
+streamlog-harness.workspace = true
+streamlog-pim.workspace = true
+streamlog-psi.workspace = true
+streamlog-syntax.workspace = true

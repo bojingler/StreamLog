@@ -1,0 +1,12 @@
+% Behavioural controls of specification §5.3, over fixtures/controls.sl.
+% Each case: name | what it tests | initial process | required completed trace.
+B1 | A deadlock through a future alone | (νφ:int) wait φ(x) . (φ! := 0) . 0 | δ
+B2 | First answer in canonical order, not load order | (∃x:int) once item(x) . out⟨x⟩ . 0 | out!1 ✓
+B3 | First answer of the query after backtracking | (∃x:int) once two(x) . out⟨x⟩ . 0 | out!2 ✓
+B4 | `if` takes the then-branch, with an answer found after backtracking | (∃x:int) if two(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 | out!2 ✓
+B5 | `if` takes the else-branch, and no binding of the failed search survives | (∃x:int) if none(x) then out⟨x⟩ . 0 else (x = 5) . out⟨x⟩ . 0 | out!5 ✓
+B6 | `if` takes the first of several answers | (∃x:int) if item(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 | out!1 ✓
+B7 | `if` commits at the first answer and abandons the rest of the search | (∃x:int) if lead(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 | out!4 ✓
+B8 | First element of a set in canonical order (S-MEMBER) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once member(x, s) . out⟨x⟩ . 0 | out!1 ✓
+B9 | Backtracking into the elements of a set (S-MEMBER) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once pick2(s, x) . out⟨x⟩ . 0 | out!2 ✓
+B7-once | `once` on the infinite tree of `lead` | (∃x:int) once lead(x) . out⟨x⟩ . 0 | out!4 ✓

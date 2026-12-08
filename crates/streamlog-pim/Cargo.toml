@@ -1,0 +1,25 @@
+[package]
+name = "streamlog-pim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-check.workspace = true
+streamlog-harness.workspace = true
+streamlog-delta.workspace = true
+
+# The model checker, for `--cfg loom` builds only (see src/model.rs). A normal build
+# neither fetches nor compiles it.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[dev-dependencies]
+streamlog-syntax.workspace = true
+streamlog-gen.workspace = true
+streamlog-psi.workspace = true

@@ -1,0 +1,375 @@
+//! The differential tests of a device (`docs/device-abi.md`, *Conformance*, items 1 and
+//! 3 in part): every primitive against the `cpu` device on generated inputs, bit for bit,
+//! whole batches against the definition of an answer, and `ext(p)` of generated rules
+//! against the definition of the least model.
+//!
+//! The tests live in the library so that every device runs the same ones, from its own
+//! test suite and from the command line on the hardware at hand.
+
+use crate::columnar::ColumnEngine;
+use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive};
+use crate::device::{Cpu, Device};
+use crate::engine::{Engine, RowEngine, Rows};
+use crate::request::{Arg, Request};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use streamlog_core::{Ctor, Symbol, Term};
+
+/// A small deterministic generator (xorshift64*), so that a failure can be repeated from
+/// its seed.
+#[derive(Clone, Debug)]
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub fn draw(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A number below `n`; zero if `n` is zero.
+    pub fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.draw() % n as u64) as usize }
+    }
+
+    pub fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// Lengths that matter: empty, one element, powers of two and their neighbours.
+const LENGTHS: [usize; 16] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 31, 32, 33, 100, 255, 257, 1000];
+
+/// Lengths for a device with real hardware behind it: beyond one thread group, beyond a
+/// power of two, and large enough that the grid is spread over the whole GPU.
+const LARGE: [usize; 4] = [1024, 4097, 50_000, 65_537];
+
+/// A length of at most `most`. Above a thousand rows, one length in seven is a large one
+/// (or `most` itself, if that is smaller).
+fn length(rng: &mut Rng, most: usize) -> usize {
+    if most > 1000 && rng.chance(15) {
+        return LARGE[rng.below(LARGE.len())].min(most);
+    }
+    loop {
+        let n = LENGTHS[rng.below(LENGTHS.len())];
+        if n <= most {
+            return n;
+        }
+    }
+}
+
+/// A table of `cols` columns and `rows` rows over the values below `domain`.
+fn table(rng: &mut Rng, rows: usize, cols: usize, domain: usize) -> Vec<u32> {
+    (0..rows * cols).map(|_| rng.below(domain) as u32).collect()
+}
+
+/// The table with its rows in lexicographic order and without repetition; its row count.
+fn normal(t: &[u32], rows: usize, cols: usize) -> (Vec<u32>, usize) {
+    let mut all: Vec<Vec<u32>> = (0..rows).map(|i| (0..cols).map(|j| t[j * rows + i]).collect()).collect();
+    all.sort();
+    all.dedup();
+    let n = all.len();
+    let mut out = vec![0; n * cols];
+    for (i, row) in all.iter().enumerate() {
+        for (j, v) in row.iter().enumerate() {
+            out[j * n + i] = *v;
+        }
+    }
+    (out, n)
+}
+
+fn same(what: &str, seed: u64, expected: &[u32], found: &[u32]) -> Result<(), String> {
+    if expected == found {
+        return Ok(());
+    }
+    let at = expected.iter().zip(found).position(|(a, b)| a != b).unwrap_or(expected.len().min(found.len()));
+    Err(format!(
+        "{what} (seed {seed}): the device differs from `cpu` at element {at} of {}: {:?} for {:?}",
+        expected.len(),
+        found.get(at),
+        expected.get(at)
+    ))
+}
+
+/// One round of every primitive that needs no plan, on inputs drawn from the seed.
+fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), String> {
+    let cpu = Cpu;
+    let rng = &mut Rng::new(seed);
+    let up = |data: &[u32]| d.upload(data);
+
+    // upload, download
+    let n = length(rng, most);
+    let data = table(rng, n, 1, 1 << 20);
+    same("download", seed, &data, &d.download(&up(&data)?, n)?)?;
+    same("download of a prefix", seed, &data[..n / 2], &d.download(&up(&data)?, n / 2)?)?;
+
+    // assemble: ranges of two buffers, empty ranges among them, and one range twice
+    let (n, m) = (length(rng, most), length(rng, most));
+    let (a, b) = (table(rng, n, 1, 1 << 20), table(rng, m, 1, 1 << 20));
+    let range = |rng: &mut Rng, len: usize| {
+        let start = rng.below(len + 1);
+        (start, rng.below(len - start + 1))
+    };
+    let (a1, b1, a2) = (range(rng, n), range(rng, m), range(rng, n));
+    let expected =
+        cpu.assemble(&[(&a, a1.0, a1.1), (&b, b1.0, b1.1), (&a, a2.0, a2.1), (&b, 0, m), (&a, a1.0, a1.1)])?;
+    let (da, db) = (up(&a)?, up(&b)?);
+    let found = d.assemble(&[
+        (&da, a1.0, a1.1),
+        (&db, b1.0, b1.1),
+        (&da, a2.0, a2.1),
+        (&db, 0, m),
+        (&da, a1.0, a1.1),
+    ])?;
+    same("assemble", seed, &expected, &d.download(&found, expected.len())?)?;
+    same("assemble of nothing", seed, &[], &d.download(&d.assemble(&[])?, 0)?)?;
+
+    // scan, compact
+    let n = length(rng, most);
+    let density = [0, 5, 50, 95, 100][rng.below(5)];
+    let flags: Vec<u32> = (0..n).map(|_| u32::from(rng.chance(density))).collect();
+    let (expected, total) = cpu.scan(&flags, n)?;
+    let (positions, found) = d.scan(&up(&flags)?, n)?;
+    if found != total {
+        return Err(format!("scan (seed {seed}): the total is {found}, `cpu` has {total}"));
+    }
+    same("scan", seed, &expected, &d.download(&positions, n)?)?;
+    let expected_indices = cpu.compact(&flags, &expected, n, total)?;
+    let indices = d.compact(&up(&flags)?, &positions, n, total)?;
+    same("compact", seed, &expected_indices, &d.download(&indices, total)?)?;
+    // A scan of values above one.
+    let values = table(rng, n, 1, 1000);
+    let (expected, total) = cpu.scan(&values, n)?;
+    let (positions, found) = d.scan(&up(&values)?, n)?;
+    if found != total {
+        return Err(format!("scan of counts (seed {seed}): the total is {found}, `cpu` has {total}"));
+    }
+    same("scan of counts", seed, &expected, &d.download(&positions, n)?)?;
+
+    // gather
+    let (rows, cols) = (length(rng, most).max(1), 1 + rng.below(4));
+    let t = table(rng, rows, cols, 1 << 16);
+    let m = length(rng, most);
+    let index: Vec<u32> = (0..m).map(|_| rng.below(rows) as u32).collect();
+    let expected = cpu.gather(&t, rows, cols, &index, m)?;
+    same(
+        "gather",
+        seed,
+        &expected,
+        &d.download(&d.gather(&up(&t)?, rows, cols, &up(&index)?, m)?, cols * m)?,
+    )?;
+
+    // sort: few distinct values, so that many rows are equal and their order is tested
+    let (rows, cols) = (length(rng, most), 1 + rng.below(4));
+    let domain = [1, 2, 3, 10, 1 << 30][rng.below(5)];
+    let t = table(rng, rows, cols, domain);
+    let expected = cpu.sort(&t, rows, cols)?;
+    let order = d.sort(&up(&t)?, rows, cols)?;
+    same("sort", seed, &expected, &d.download(&order, rows)?)?;
+
+    // unique, on the sorted table
+    let sorted = cpu.gather(&t, rows, cols, &expected, rows)?;
+    let expected = cpu.unique(&sorted, rows, cols)?;
+    same("unique", seed, &expected, &d.download(&d.unique(&up(&sorted)?, rows, cols)?, rows)?)?;
+
+    // join
+    let cols = 1 + rng.below(3);
+    let (n, m) = (length(rng, most.min(257)), length(rng, most.min(257)));
+    let domain = [1, 2, 4, 30][rng.below(4)];
+    let (a, b) = (table(rng, n, cols, domain), table(rng, m, cols, domain));
+    let (left, right, total) = cpu.join(&a, n, &b, m, cols)?;
+    let (dl, dr, found) = d.join(&up(&a)?, n, &up(&b)?, m, cols)?;
+    if found != total {
+        return Err(format!("join (seed {seed}): {found} pairs, `cpu` has {total}"));
+    }
+    same("join, left rows", seed, &left, &d.download(&dl, total)?)?;
+    same("join, right rows", seed, &right, &d.download(&dr, total)?)?;
+
+    // difference
+    let cols = 1 + rng.below(3);
+    let (n, m) = (length(rng, most), length(rng, most));
+    let domain = [2, 5, 40][rng.below(3)];
+    let a = table(rng, n, cols, domain);
+    let (b, m) = normal(&table(rng, m, cols, domain), m, cols);
+    let expected = cpu.difference(&a, n, &b, m, cols)?;
+    same("difference", seed, &expected, &d.download(&d.difference(&up(&a)?, n, &up(&b)?, m, cols)?, n)?)?;
+    Ok(())
+}
+
+/// The constant with this number; the canonical order is the order of the numbers.
+pub fn constant(i: usize) -> Term {
+    Term::Ctor(Ctor { name: Symbol::new(&format!("k{i}")), idx: i as u32 }, vec![])
+}
+
+/// Random extensions: a few relations of one to four columns over a small domain.
+pub fn extensions(rng: &mut Rng, most: usize) -> BTreeMap<Symbol, Rows> {
+    let domain = [1, 2, 4, 9][rng.below(4)];
+    let mut ext = BTreeMap::new();
+    for p in 0..1 + rng.below(4) {
+        let (rows, cols) = (length(rng, most), 1 + rng.below(4));
+        let (t, n) = normal(&table(rng, rows, cols, domain), rows, cols);
+        let rows: Vec<Vec<Term>> =
+            (0..n).map(|i| (0..cols).map(|j| constant(t[j * n + i] as usize)).collect()).collect();
+        ext.insert(Symbol::new(&format!("p{p}")), Arc::new(rows));
+    }
+    ext
+}
+
+/// A random request on one of the relations: constants that occur and constants that do
+/// not, variables, repeated variables, arguments that match nothing, and any projection.
+pub fn request(rng: &mut Rng, ext: &BTreeMap<Symbol, Rows>) -> Request {
+    let names: Vec<&Symbol> = ext.keys().collect();
+    let pred = names[rng.below(names.len())].clone();
+    // The arity of a relation without rows is not known from its rows; one column then.
+    let arity = ext[&pred].first().map_or(1, Vec::len);
+    let mut args: Vec<Arg> = Vec::new();
+    for j in 0..arity {
+        let earlier: Vec<usize> = (0..j).filter(|k| args[*k] == Arg::Var(*k)).collect();
+        args.push(match rng.below(100) {
+            0..40 => Arg::Var(j),
+            40..60 if !earlier.is_empty() => Arg::Var(earlier[rng.below(earlier.len())]),
+            40..90 => Arg::Const(constant(rng.below(10))),
+            90..95 => Arg::Const(constant(1000)),
+            _ => Arg::Void,
+        });
+    }
+    let project = (0..arity).filter(|k| args[*k] == Arg::Var(*k) && rng.chance(60)).collect();
+    Request { pred, args, project }
+}
+
+/// One round on batches: `matches` and `project` against `cpu` on the same plan, bit for
+/// bit, and the answers of the batch against the definition.
+fn batches_once<D: Device + Clone>(d: &D, seed: u64, most: usize) -> Result<(), String> {
+    let rng = &mut Rng::new(seed ^ 0x5151_5151);
+    let ext = extensions(rng, most);
+    let batch: Vec<Request> = (0..[0, 1, 2, 7, 40][rng.below(5)]).map(|_| request(rng, &ext)).collect();
+
+    let reference = ColumnEngine::new(Cpu, &ext)?;
+    let mut engine = ColumnEngine::new(d.clone(), &ext)?;
+    // Small plans now and then, so that a batch is cut into several.
+    if rng.chance(30) {
+        let most_rows = ext.values().map(|rows| rows.len()).max().unwrap_or(0);
+        engine.max_pairs = most_rows.max(1) * (1 + rng.below(3));
+    }
+    for plan in reference.plans(&batch)? {
+        let cpu = Cpu;
+        let (store, data) = (reference.store(), &plan.data);
+        let (on_device, plan_on_device) = (d.upload(store)?, d.upload(data)?);
+        let expected = cpu.matches(store, data, plan.pairs)?;
+        let flags = d.matches(&on_device, &plan_on_device, plan.pairs)?;
+        same("matches", seed, &expected, &d.download(&flags, plan.pairs)?)?;
+        let (positions, found) = cpu.scan(&expected, plan.pairs)?;
+        let pairs = cpu.compact(&expected, &positions, plan.pairs, found)?;
+        let width = plan.width();
+        let expected = cpu.project(store, data, &pairs, found, width)?;
+        let rows = d.project(&on_device, &plan_on_device, &d.upload(&pairs)?, found, width)?;
+        same("project", seed, &expected, &d.download(&rows, (1 + width) * found)?)?;
+    }
+
+    let definition = RowEngine::new(ext).evaluate(&batch)?;
+    let answers = engine.evaluate(&batch)?;
+    if answers != definition {
+        let at = answers.iter().zip(&definition).position(|(a, b)| a != b).unwrap_or(0);
+        return Err(format!(
+            "a batch of {} requests (seed {seed}): request {at}, {:?}, is answered {:?}; the definition gives {:?}",
+            batch.len(),
+            batch.get(at),
+            answers.get(at).map(|a| &a.rows),
+            definition.get(at).map(|a| &a.rows)
+        ));
+    }
+    Ok(())
+}
+
+/// Random rules: a few tables and derived predicates of zero to three arguments over a
+/// small domain, and rules with joins, constants, repeated variables, constants that no
+/// table has, bodies without atoms, and recursion through any predicate.
+pub fn rules(rng: &mut Rng) -> Rules {
+    let domain = [1, 2, 3, 5][rng.below(4)];
+    let mut out = Rules::default();
+    for t in 0..1 + rng.below(3) {
+        let (arity, count) = (rng.below(4), [0, 1, 3, 8, 20][rng.below(5)]);
+        let rows = (0..count).map(|_| (0..arity).map(|_| constant(rng.below(domain))).collect()).collect();
+        out.tables.insert(Symbol::new(&format!("t{t}")), rows);
+        out.arity.insert(Symbol::new(&format!("t{t}")), arity);
+    }
+    let derived: Vec<Symbol> = (0..1 + rng.below(3)).map(|d| Symbol::new(&format!("d{d}"))).collect();
+    for d in &derived {
+        out.arity.insert(d.clone(), rng.below(4));
+    }
+    let names: Vec<Symbol> = out.arity.keys().cloned().collect();
+    let any = |rng: &mut Rng| if rng.chance(4) { constant(1000) } else { constant(rng.below(domain)) };
+    for d in &derived {
+        for _ in 0..1 + rng.below(3) {
+            let mut bound: Vec<usize> = Vec::new();
+            let mut body = Vec::new();
+            for _ in 0..rng.below(4) {
+                let pred = names[rng.below(names.len())].clone();
+                let args = (0..out.arity[&pred])
+                    .map(|_| {
+                        if rng.chance(20) {
+                            Slot::Const(any(rng))
+                        } else {
+                            let v = rng.below(4);
+                            bound.push(v);
+                            Slot::Var(v)
+                        }
+                    })
+                    .collect();
+                body.push(Atom { pred, args });
+            }
+            let args = (0..out.arity[d])
+                .map(|_| {
+                    if bound.is_empty() || rng.chance(15) {
+                        Slot::Const(any(rng))
+                    } else {
+                        Slot::Var(bound[rng.below(bound.len())])
+                    }
+                })
+                .collect();
+            out.rules.push(Rule { head: Atom { pred: d.clone(), args }, body });
+        }
+    }
+    out
+}
+
+/// One round on rules: `ext(p)` on the device against the definition, and the number of
+/// inferences against `cpu`.
+fn rules_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
+    let rules = rules(&mut Rng::new(seed ^ 0x7e57_ab1e));
+    let definition = naive(&rules)?;
+    let reference = evaluate(&Cpu, &rules)?;
+    let found = evaluate(d, &rules).map_err(|why| format!("ext (seed {seed}): {why}\n{rules:?}"))?;
+    if found.ext != definition {
+        let p = definition.keys().find(|p| found.ext.get(*p) != definition.get(*p));
+        return Err(format!(
+            "ext (seed {seed}): `{}` is {:?} on the device; the definition gives {:?}\n{rules:?}",
+            p.map_or("?".to_string(), ToString::to_string),
+            p.and_then(|p| found.ext.get(p)),
+            p.and_then(|p| definition.get(p))
+        ));
+    }
+    if (found.rounds, found.inferences) != (reference.rounds, reference.inferences) {
+        return Err(format!(
+            "ext (seed {seed}): {} inferences in {} rounds on the device, {} in {} on `cpu`",
+            found.inferences, found.rounds, reference.inferences, reference.rounds
+        ));
+    }
+    Ok(())
+}
+
+/// Runs `rounds` rounds of every check, with inputs of at most `most` rows. Returns the
+/// number of rounds, or the first difference found.
+pub fn check<D: Device + Clone>(device: &D, seed: u64, rounds: usize, most: usize) -> Result<usize, String> {
+    for round in 0..rounds as u64 {
+        primitives_once(device, seed.wrapping_add(round), most)?;
+        batches_once(device, seed.wrapping_add(round), most)?;
+        rules_once(device, seed.wrapping_add(round))?;
+    }
+    Ok(rounds)
+}

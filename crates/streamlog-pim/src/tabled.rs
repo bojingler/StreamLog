@@ -1,0 +1,316 @@
+//! `ext(p)` for the GPU-eligible predicates, computed bottom-up when the program is loaded
+//! (specification §3.6 and §5, *Extensions*).
+//!
+//! The evaluation is semi-naive: after the first round a clause is evaluated only with one
+//! of its calls restricted to the facts that the previous round added, so no derivation is
+//! repeated from old facts alone. The result is the least fixpoint of `T_p`, the same set
+//! that the reference machine obtains by naive iteration.
+
+use std::collections::{BTreeMap, BTreeSet};
+use streamlog_check::gpu_eligible;
+use streamlog_core::{Goal, PredKind, Program, PureClause, Symbol, Term, Var, canon_cmp};
+use streamlog_delta::datalog::{Atom, Rule, Rules, Slot};
+
+type Rows = BTreeSet<Vec<Term>>;
+
+/// The bindings of the variables of one clause, as a stack: the most recent is last.
+#[derive(Default)]
+struct Env(Vec<(Var, Term)>);
+
+impl Env {
+    /// The term with the bindings applied. Eligible clauses are function-free, so a term
+    /// is a variable or a constant.
+    fn walk(&self, t: &Term) -> Term {
+        let mut t = t.clone();
+        while let Term::Var(x) = &t {
+            match self.0.iter().rev().find(|(y, _)| y == x) {
+                Some((_, bound)) => t = bound.clone(),
+                None => break,
+            }
+        }
+        t
+    }
+
+    fn unify(&mut self, a: &Term, b: &Term) -> bool {
+        match (self.walk(a), self.walk(b)) {
+            (Term::Var(x), Term::Var(y)) if x == y => true,
+            (Term::Var(x), t) | (t, Term::Var(x)) => {
+                self.0.push((x, t));
+                true
+            }
+            (t, u) => t == u,
+        }
+    }
+}
+
+/// Where a call reads its facts from.
+struct Facts<'a> {
+    tables: &'a BTreeMap<Symbol, Vec<Vec<Term>>>,
+    full: &'a BTreeMap<Symbol, Rows>,
+    delta: &'a BTreeMap<Symbol, Rows>,
+    /// The index, among the calls to derived predicates in the body, of the call that
+    /// reads the delta. `None`: every call reads the full relation.
+    restricted: Option<usize>,
+}
+
+/// Evaluates the rest of a clause body; `derived` counts the calls to derived predicates
+/// passed so far. Every solution reports the bindings to `found`.
+fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &mut dyn FnMut(&Env)) {
+    match goal {
+        Goal::True => found(env),
+        Goal::Exists(_, _, rest) => solve(rest, env, facts, derived, found),
+        Goal::Unify(a, b, rest) => {
+            let mark = env.0.len();
+            if env.unify(a, b) {
+                solve(rest, env, facts, derived, found);
+            }
+            env.0.truncate(mark);
+        }
+        Goal::Call(q, rest) => {
+            let mut each = |row: &Vec<Term>, env: &mut Env, derived: usize| {
+                let mark = env.0.len();
+                if q.args.len() == row.len() && q.args.iter().zip(row).all(|(a, v)| env.unify(a, v)) {
+                    solve(rest, env, facts, derived, found);
+                }
+                env.0.truncate(mark);
+            };
+            if let Some(rows) = facts.tables.get(&q.pred) {
+                for row in rows {
+                    each(row, env, derived);
+                }
+            } else {
+                let source = if facts.restricted == Some(derived) { facts.delta } else { facts.full };
+                for row in source.get(&q.pred).into_iter().flatten() {
+                    each(row, env, derived + 1);
+                }
+            }
+        }
+    }
+}
+
+/// The number of calls to derived predicates in a clause body.
+fn derived_calls(goal: &Goal, tables: &BTreeMap<Symbol, Vec<Vec<Term>>>) -> usize {
+    match goal {
+        Goal::True => 0,
+        Goal::Exists(_, _, rest) | Goal::Unify(_, _, rest) => derived_calls(rest, tables),
+        Goal::Call(q, rest) => usize::from(!tables.contains_key(&q.pred)) + derived_calls(rest, tables),
+    }
+}
+
+fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String> {
+    let row: Vec<Term> = clause.params.iter().map(|y| env.walk(&Term::Var(y.clone()))).collect();
+    if row.iter().all(Term::is_ground) {
+        Ok(row)
+    } else {
+        Err(format!("a clause of `{p}` derives a non-ground atom: it is not well-moded"))
+    }
+}
+
+/// The GPU-eligible predicates of a program: the tables with their rows, and the derived
+/// predicates.
+fn eligible(prog: &Program) -> (BTreeMap<Symbol, Vec<Vec<Term>>>, Vec<&Symbol>) {
+    let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
+    let mut derived: Vec<&Symbol> = Vec::new();
+    for p in prog.preds.keys().filter(|p| gpu_eligible(prog, p).is_ok()) {
+        if prog.preds[p].kind == PredKind::Table {
+            tables.insert(p.clone(), prog.tables.get(p).cloned().unwrap_or_default());
+        } else {
+            derived.push(p);
+        }
+    }
+    (tables, derived)
+}
+
+/// The variables of a clause as classes of equal variables, each with the constant it is
+/// equated to, if any: the equations of the body, solved.
+#[derive(Default)]
+struct Classes {
+    of: BTreeMap<Var, usize>,
+    parent: Vec<usize>,
+    constant: Vec<Option<Term>>,
+}
+
+impl Classes {
+    fn class(&mut self, x: &Var) -> usize {
+        let fresh = self.parent.len();
+        let class = *self.of.entry(x.clone()).or_insert(fresh);
+        if class == fresh {
+            self.parent.push(fresh);
+            self.constant.push(None);
+        }
+        self.root(class)
+    }
+
+    fn root(&self, mut class: usize) -> usize {
+        while self.parent[class] != class {
+            class = self.parent[class];
+        }
+        class
+    }
+
+    /// Records `a = b`. `Ok(false)`: the equation cannot hold.
+    fn equate(&mut self, a: &Term, b: &Term) -> Result<bool, String> {
+        let constant = |t: &Term| {
+            if t.is_ground() { Ok(t.clone()) } else { Err(format!("`{t}` is not a variable or a constant")) }
+        };
+        Ok(match (a, b) {
+            (Term::Var(x), Term::Var(y)) => {
+                let (x, y) = (self.class(x), self.class(y));
+                if x != y {
+                    self.parent[y] = x;
+                    match (self.constant[x].clone(), self.constant[y].take()) {
+                        (Some(c), Some(d)) => return Ok(c == d),
+                        (None, d) => self.constant[x] = d,
+                        (Some(_), None) => {}
+                    }
+                }
+                true
+            }
+            (Term::Var(x), t) | (t, Term::Var(x)) => {
+                let (x, t) = (self.class(x), constant(t)?);
+                match &self.constant[x] {
+                    Some(c) => *c == t,
+                    None => {
+                        self.constant[x] = Some(t);
+                        true
+                    }
+                }
+            }
+            (t, u) => constant(t)? == constant(u)?,
+        })
+    }
+
+    /// The term as an argument of an atom: its constant, or its class.
+    fn slot(&mut self, t: &Term) -> Result<Slot, String> {
+        match t {
+            Term::Var(x) => {
+                let class = self.class(x);
+                Ok(self.constant[class].clone().map_or(Slot::Var(class), Slot::Const))
+            }
+            t if t.is_ground() => Ok(Slot::Const(t.clone())),
+            t => Err(format!("`{t}` is not a variable or a constant")),
+        }
+    }
+}
+
+/// The GPU-eligible part of the program as rules over variables and constants, for an
+/// evaluator of `streamlog_delta::datalog`. A clause body is a conjunction, so its
+/// equations are solved first: equal variables become one, a variable equated to a
+/// constant becomes the constant, and a clause whose equations cannot hold is left out.
+pub fn rules(prog: &Program) -> Result<Rules, String> {
+    let (tables, derived) = eligible(prog);
+    let mut out = Rules::default();
+    for p in tables.keys().chain(derived.iter().copied()) {
+        out.arity.insert(p.clone(), prog.preds[p].params.len());
+    }
+    out.tables = tables;
+    for p in derived {
+        'clauses: for clause in prog.clauses.get(p).into_iter().flatten() {
+            let mut classes = Classes::default();
+            let mut calls = Vec::new();
+            let mut goal = &clause.body;
+            loop {
+                goal = match goal {
+                    Goal::True => break,
+                    Goal::Exists(_, _, rest) => rest,
+                    Goal::Unify(a, b, rest) => {
+                        if !classes.equate(a, b).map_err(|why| format!("in a clause of `{p}`, {why}"))? {
+                            continue 'clauses;
+                        }
+                        rest
+                    }
+                    Goal::Call(q, rest) => {
+                        calls.push(q);
+                        rest
+                    }
+                };
+            }
+            // The atoms are made when every equation is known.
+            let mut atom = |pred: &Symbol, args: &mut dyn Iterator<Item = Term>| -> Result<Atom, String> {
+                let args: Result<Vec<Slot>, String> = args.map(|t| classes.slot(&t)).collect();
+                Ok(Atom {
+                    pred: pred.clone(),
+                    args: args.map_err(|why| format!("in a clause of `{p}`, {why}"))?,
+                })
+            };
+            let mut body = Vec::new();
+            for q in calls {
+                body.push(atom(&q.pred, &mut q.args.iter().cloned())?);
+            }
+            let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())))?;
+            out.rules.push(Rule { head, body });
+        }
+    }
+    out.check()?;
+    Ok(out)
+}
+
+/// `ext(p)` for every GPU-eligible predicate, with the rows of the derived predicates as
+/// given: from an evaluation elsewhere, on a device say. Every derived predicate must be
+/// there.
+pub fn extensions_from(
+    prog: &Program,
+    mut derived_rows: BTreeMap<Symbol, Vec<Vec<Term>>>,
+) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
+    let (mut out, derived) = eligible(prog);
+    for p in derived {
+        let rows = derived_rows.remove(p).ok_or(format!("no extension was computed for `{p}`"))?;
+        out.insert(p.clone(), rows);
+    }
+    Ok(out)
+}
+
+/// `ext(p)` for every GPU-eligible predicate of the program, each in ascending canonical
+/// order. The eligible predicates are closed under reachability (§3.6), so one fixpoint
+/// over all of them gives each its own.
+pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
+    let (tables, derived) = eligible(prog);
+
+    let mut full: BTreeMap<Symbol, Rows> = derived.iter().map(|p| ((*p).clone(), Rows::new())).collect();
+    let mut delta: BTreeMap<Symbol, Rows> = full.clone();
+    let mut first_round = true;
+    loop {
+        let mut added: BTreeMap<Symbol, Rows> = derived.iter().map(|p| ((*p).clone(), Rows::new())).collect();
+        let mut failure = None;
+        for p in &derived {
+            for clause in prog.clauses.get(*p).into_iter().flatten() {
+                let calls = derived_calls(&clause.body, &tables);
+                // In the first round every clause is evaluated once, on the tables alone.
+                // Later, once for each call to a derived predicate, which reads the delta.
+                let variants: Vec<Option<usize>> =
+                    if first_round { vec![None] } else { (0..calls).map(Some).collect() };
+                for restricted in variants {
+                    let facts = Facts { tables: &tables, full: &full, delta: &delta, restricted };
+                    let mut found = |env: &Env| match head(p, clause, env) {
+                        Ok(row) => {
+                            if !full[*p].contains(&row) {
+                                added.get_mut(*p).expect("a derived predicate").insert(row);
+                            }
+                        }
+                        Err(why) => failure = Some(why),
+                    };
+                    solve(&clause.body, &mut Env::default(), &facts, 0, &mut found);
+                }
+            }
+        }
+        if let Some(why) = failure {
+            return Err(why);
+        }
+        if added.values().all(Rows::is_empty) {
+            break;
+        }
+        for (p, rows) in &added {
+            full.get_mut(p).expect("a derived predicate").extend(rows.iter().cloned());
+        }
+        delta = added;
+        first_round = false;
+    }
+
+    let mut out = tables;
+    for (p, rows) in full {
+        let mut rows: Vec<Vec<Term>> = rows.into_iter().collect();
+        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+        out.insert(p, rows);
+    }
+    Ok(out)
+}

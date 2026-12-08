@@ -1,0 +1,184 @@
+//! Model check of the wake protocol and of halting detection (specification §5, F3 to F6
+//! and X1), with the `loom` model checker.
+//!
+//! Each test runs a small program on two workers and a host thread, with the locks, the
+//! condition variables and the atomics of the runtime replaced by loom's. Loom then
+//! executes the test under every interleaving of those operations, up to a bound on the
+//! number of preemptions, and fails if in some interleaving
+//!
+//! - a thread waits for ever: a wake that was lost, or an outcome that was never reported
+//!   (loom reports the deadlock);
+//! - the host sees anything but the events the semantics allows, in order, with exactly
+//!   one outcome and nothing after it.
+//!
+//! Run with
+//!
+//! ```text
+//! RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
+//! ```
+//!
+//! `LOOM_MAX_PREEMPTIONS` sets the bound (default here: 3).
+
+use crate::rt::{Event, Shared};
+use crate::{Config, initial_task, worker};
+use std::time::Duration;
+use streamlog_check::check_program;
+use streamlog_core::{Label, Symbol, Term};
+use streamlog_syntax::load_formal;
+
+const WORKERS: u64 = 2;
+
+/// Runs `src` under every interleaving within the bound. The host answers a quiescent
+/// state with `input`; the events it sees must be exactly `expected`.
+fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) {
+    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let code = crate::load(&prog).expect("the program compiles");
+    let input = input.map(|(c, v)| (Symbol::new(c), Term::Int(v)));
+
+    let mut builder = loom::model::Builder::new();
+    if builder.preemption_bound.is_none() {
+        builder.preemption_bound = Some(3);
+    }
+    builder.max_branches = 100_000;
+    // The executions are counted outside the model, with a counter loom does not see.
+    let executions = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = executions.clone();
+    builder.check(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let config = Config {
+            workers: WORKERS as usize,
+            quantum,
+            max_tasks: 64,
+            jitter: None,
+            batch: None,
+            engine: None,
+            record: None,
+        };
+        // A plain `Arc`: the reference count is not part of the protocol under test.
+        let rt: std::sync::Arc<Shared> = Shared::new(code.clone(), config);
+        let root = initial_task(&rt);
+        assert!(rt.born());
+        rt.dispatch(root);
+        let workers: Vec<_> = (0..WORKERS)
+            .map(|i| {
+                let rt = rt.clone();
+                loom::thread::spawn(move || worker(&rt, i))
+            })
+            .collect();
+
+        // The host: it takes every event, and answers quiescence with the input.
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            match rt.wait_event() {
+                Event::Label(label) => seen.push(label.to_string()),
+                Event::Quiescent => {
+                    seen.push("quiescent".into());
+                    let (c, v) = input.as_ref().expect("the program waits for an input");
+                    rt.offer(c, v).expect("a task is receiving");
+                }
+                Event::Halt(outcome) => {
+                    seen.push(Label::Halt(outcome).to_string());
+                    break;
+                }
+                Event::Stopped(why) => panic!("the run was stopped: {why:?}"),
+            }
+        }
+        // The outcome ends the work of the workers: none waits for a task that cannot come.
+        for worker in workers {
+            worker.join().expect("a worker does not panic");
+        }
+        assert_eq!(seen.join(" "), expected);
+        assert_eq!(rt.next_event(Duration::ZERO), None, "an event after the outcome");
+    });
+    let executions = executions.load(std::sync::atomic::Ordering::Relaxed);
+    println!("`{expected}`: {executions} executions, preemption bound {:?}", builder.preemption_bound);
+    // A model that explored a handful of executions has not interleaved the workers.
+    assert!(executions > 100, "only {executions} executions were explored");
+}
+
+/// F4 and F5 on a future: the waiter either finds the value or is woken by the bind.
+#[test]
+fn a_bind_and_a_wait_never_miss_each_other() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νφ:int) ( wait φ(x) . out⟨x⟩ . 0 | (φ! := 1) . 0 )\n",
+        256,
+        None,
+        "out!1 ✓",
+    );
+}
+
+/// F6: a resolved future wakes every waiter.
+#[test]
+fn a_bind_wakes_every_waiter() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νφ:int) ( wait φ(x) . out⟨x⟩ . 0 | ( wait φ(y) . out⟨y⟩ . 0 | (φ! := 1) . 0 ) )\n",
+        256,
+        None,
+        "out!1 out!1 ✓",
+    );
+}
+
+/// F4 to F6 on a channel of capacity one: the sender blocks on the full mailbox and the
+/// receiver waits on the empty one; each is woken by the other's step.
+#[test]
+fn a_sender_and_a_receiver_never_miss_each_other() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νc:int, 1) ( c(x) . c(y) . out⟨y⟩ . 0 | c⟨1⟩ . c⟨2⟩ . 0 )\n",
+        256,
+        None,
+        "out!2 ✓",
+    );
+}
+
+/// R-ERROR: the poisoning of an owned future wakes its waiter, after the `err` label.
+#[test]
+fn a_failing_owner_wakes_the_waiter() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νφ:int) ( wait φ(x) . out⟨x⟩ . 0 | (1 = 2) . (φ! := 1) . 0 )\n",
+        256,
+        None,
+        "err(fail) err(poisoned(fail)) ✓",
+    );
+}
+
+/// Halting: a deadlock is detected in every interleaving, once, and the workers stop.
+#[test]
+fn a_deadlock_is_reported_exactly_once() {
+    explore(
+        "main = (νφ:int) (νψ:int) ( wait φ(x) . (ψ! := x) . 0 | wait ψ(y) . (φ! := y) . 0 )\n",
+        256,
+        None,
+        "δ",
+    );
+}
+
+/// F3 and quiescence: a task parked on an environment channel is not run, the state is
+/// reported quiescent exactly when nothing else can move, and the input restarts the run.
+#[test]
+fn quiescence_is_reported_once_and_the_input_restarts_the_run() {
+    explore(
+        "Ext: out : ch(int), go : ch(int)\n\
+         main = (νφ:int) ( go(x) . (φ! := x) . 0 | wait φ(y) . out⟨y⟩ . 0 )\n",
+        256,
+        Some(("go", 7)),
+        "quiescent out!7 ✓",
+    );
+}
+
+/// F1 and F2 with turns of one transition: a task that yields goes through the run queue
+/// and is run again, by either worker.
+#[test]
+fn turns_of_one_transition_lose_no_task() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νφ:int) ( wait φ(x) . out⟨x⟩ . 0 | (φ! := 1) . 0 )\n",
+        1,
+        None,
+        "out!1 ✓",
+    );
+}

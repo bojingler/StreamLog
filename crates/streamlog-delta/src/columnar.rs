@@ -1,0 +1,334 @@
+//! The engine that evaluates batches on a device (`docs/device-abi.md`).
+//!
+//! At construction the constants of every `ext(p)` are numbered in the canonical order,
+//! so that the order of the numbers is the order `≺`, and the relations are uploaded once
+//! as columns of numbers. A batch then becomes one plan, and its evaluation is a fixed
+//! sequence of primitives over all its (request, row) pairs at once:
+//!
+//! `matches`, `scan`, `compact` (the matching pairs), `project` (their request number and
+//! projected columns), `sort`, `gather`, `unique`, `scan`, `compact`, `gather` (the
+//! distinct rows of every request, ascending). One download brings the rows of all
+//! requests back; the CPU splits them by request and decodes them.
+
+use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
+use crate::engine::{Engine, Rows};
+use crate::request::{Answer, Arg, Request};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use streamlog_core::{Symbol, Term, canon_cmp};
+
+/// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two
+/// constants of one type. One numbering serves all types, because a column holds values of
+/// one type and only values of one column, or of two columns of one type, are compared.
+#[derive(Clone, Debug, Default)]
+pub struct Dictionary {
+    constants: Vec<Term>,
+}
+
+impl Dictionary {
+    /// The dictionary of the constants that occur in the given rows.
+    pub fn of<'a>(rows: impl Iterator<Item = &'a Vec<Term>>) -> Result<Dictionary, String> {
+        let mut constants: Vec<Term> = rows.flat_map(|row| row.iter().cloned()).collect();
+        constants.sort_by(canon_cmp);
+        constants.dedup();
+        if constants.len() as u64 >= u64::from(NONE) {
+            return Err("more constants than codes".into());
+        }
+        Ok(Dictionary { constants })
+    }
+
+    pub fn len(&self) -> usize {
+        self.constants.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.constants.is_empty()
+    }
+
+    /// The code of a constant, if it has one.
+    pub fn code(&self, c: &Term) -> Option<u32> {
+        self.constants.binary_search_by(|probe| canon_cmp(probe, c)).ok().map(|i| i as u32)
+    }
+
+    pub fn constant(&self, code: u32) -> Option<&Term> {
+        self.constants.get(code as usize)
+    }
+}
+
+/// A relation on the device: `arity` columns of `rows` elements in the store, from `at`.
+#[derive(Clone, Debug)]
+struct Relation {
+    at: usize,
+    rows: usize,
+    arity: usize,
+    /// The first column, on the host: it ascends, so a constant in the first argument of a
+    /// request selects a range of rows before the device is asked.
+    first: Vec<u32>,
+}
+
+impl Relation {
+    fn column(&self, j: usize) -> u32 {
+        (self.at + j * self.rows) as u32
+    }
+}
+
+/// The most pairs one plan may have. Lengths on a device are below 2³².
+const MAX_PAIRS: usize = 1 << 28;
+
+pub struct ColumnEngine<D: Device> {
+    device: D,
+    dictionary: Dictionary,
+    relations: BTreeMap<Symbol, Relation>,
+    store: D::Buffer,
+    /// The most pairs of one plan; a larger batch is evaluated as several plans.
+    pub max_pairs: usize,
+}
+
+/// What the engine keeps of a request that is sent to the device.
+#[derive(Clone, Debug)]
+pub struct Sent {
+    /// The position of the request in the batch.
+    pub slot: usize,
+    /// The number of its projected columns.
+    pub width: usize,
+}
+
+/// A batch, or a part of one, as the device sees it.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// The encoding that `matches` and `project` read (see [`crate::device`]).
+    pub data: Vec<u32>,
+    /// The number of its (request, row) pairs; at least one.
+    pub pairs: usize,
+    /// Its requests, in the order of their numbers in the plan. Each looks at one row at
+    /// least.
+    pub sent: Vec<Sent>,
+}
+
+impl Plan {
+    /// The widest projection of its requests.
+    pub fn width(&self) -> usize {
+        self.sent.iter().map(|s| s.width).max().unwrap_or(0)
+    }
+}
+
+impl<D: Device> ColumnEngine<D> {
+    /// `ext` maps every GPU-eligible predicate to its extension: distinct rows, ascending.
+    pub fn new(device: D, ext: &BTreeMap<Symbol, Rows>) -> Result<ColumnEngine<D>, String> {
+        let dictionary = Dictionary::of(ext.values().flat_map(|rows| rows.iter()))?;
+        let mut store: Vec<u32> = Vec::new();
+        let mut relations = BTreeMap::new();
+        for (name, rows) in ext {
+            let arity = rows.first().map_or(0, Vec::len);
+            let at = store.len();
+            for j in 0..arity {
+                for row in rows.iter() {
+                    let code = row.get(j).and_then(|c| dictionary.code(c));
+                    store.push(
+                        code.ok_or_else(|| format!("a row of `{name}` does not have {arity} constants"))?,
+                    );
+                }
+            }
+            let first = if arity == 0 { Vec::new() } else { store[at..at + rows.len()].to_vec() };
+            if !first.is_sorted() {
+                return Err(format!("the rows of `{name}` do not ascend"));
+            }
+            relations.insert(name.clone(), Relation { at, rows: rows.len(), arity, first });
+        }
+        if store.len() as u64 >= u64::from(NONE) {
+            return Err("the relations do not fit in one buffer".into());
+        }
+        let store = device.upload(&store)?;
+        Ok(ColumnEngine { device, dictionary, relations, store, max_pairs: MAX_PAIRS })
+    }
+
+    pub fn dictionary(&self) -> &Dictionary {
+        &self.dictionary
+    }
+
+    /// The relations on the device, as one buffer.
+    pub fn store(&self) -> &D::Buffer {
+        &self.store
+    }
+
+    /// The plans of a batch. A request whose answer is empty whatever the rows are (an
+    /// argument that no constant unifies with, a constant that occurs in no row, an empty
+    /// range of the first column) is in no plan.
+    pub fn plans(&self, batch: &[Request]) -> Result<Vec<Plan>, String> {
+        let mut plans = Vec::new();
+        let (mut heads, mut body, mut sent, mut pairs) = (Vec::new(), Vec::new(), Vec::new(), 0);
+        for (slot, request) in batch.iter().enumerate() {
+            let (heads_before, body_before) = (heads.len(), body.len());
+            let more = self.lower(request, &mut heads, &mut body, pairs)?;
+            if more == 0 {
+                continue;
+            }
+            if more > self.max_pairs {
+                return Err(format!("a request looks at {more} rows, more than one plan may hold"));
+            }
+            if pairs + more > self.max_pairs {
+                // The plan is full, and the request opens the next one.
+                heads.truncate(heads_before);
+                body.truncate(body_before);
+                plans.push(Plan { data: assemble(&heads, &body), pairs, sent: std::mem::take(&mut sent) });
+                (heads, body, pairs) = (Vec::new(), Vec::new(), 0);
+                self.lower(request, &mut heads, &mut body, pairs)?;
+            }
+            sent.push(Sent { slot, width: request.project.len() });
+            pairs += more;
+        }
+        if pairs > 0 {
+            plans.push(Plan { data: assemble(&heads, &body), pairs, sent });
+        }
+        Ok(plans)
+    }
+
+    /// Appends the request to the plan under construction, unless its answer is empty
+    /// whatever the device says. Returns the number of its pairs.
+    fn lower(
+        &self,
+        request: &Request,
+        heads: &mut Vec<u32>,
+        body: &mut Vec<u32>,
+        pairs: usize,
+    ) -> Result<usize, String> {
+        let Some(rel) = self.relations.get(&request.pred) else {
+            return Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred));
+        };
+        // A relation without rows has no arity of its own; nothing matches in it.
+        if rel.rows == 0 {
+            return Ok(0);
+        }
+        if request.args.len() != rel.arity {
+            return Err(format!(
+                "`{}` has {} columns, the request has {}",
+                request.pred,
+                rel.arity,
+                request.args.len()
+            ));
+        }
+        let mut pattern = Vec::with_capacity(3 * rel.arity);
+        for (j, arg) in request.args.iter().enumerate() {
+            let (kind, value) = match arg {
+                Arg::Var(k) if *k == j => (ANY, 0),
+                Arg::Var(k) if *k < j => (SAME, rel.column(*k)),
+                Arg::Var(k) => return Err(format!("column {j} refers to the later column {k}")),
+                // A constant that occurs in no row has no code: no row can match.
+                Arg::Const(c) => match self.dictionary.code(c) {
+                    Some(code) => (CONST, code),
+                    None => return Ok(0),
+                },
+                Arg::Void => return Ok(0),
+            };
+            pattern.extend([rel.column(j), kind, value]);
+        }
+        if let Some(k) = request.project.iter().find(|k| **k >= rel.arity) {
+            return Err(format!("the projection names column {k} of `{}`", request.pred));
+        }
+        // The rows ascend by the first column: a constant there selects a range.
+        let (row_start, rows) = match pattern.get(1) {
+            Some(&CONST) => {
+                let c = pattern[2];
+                let low = rel.first.partition_point(|x| *x < c);
+                let high = rel.first.partition_point(|x| *x <= c);
+                (low, high - low)
+            }
+            _ => (0, rel.rows),
+        };
+        if rows == 0 {
+            return Ok(0);
+        }
+        // Indices into the plan are fixed when the heads are complete: they are stored
+        // relative to the body here.
+        let pattern_at = body.len();
+        body.extend(pattern);
+        let projection_at = body.len();
+        body.extend(request.project.iter().map(|k| rel.column(*k)));
+        heads.extend([
+            pairs as u32,
+            row_start as u32,
+            rows as u32,
+            pattern_at as u32,
+            rel.arity as u32,
+            projection_at as u32,
+            request.project.len() as u32,
+        ]);
+        Ok(rows)
+    }
+
+    /// Evaluates one plan and writes the answers of its requests.
+    fn run(&self, plan: &Plan, answers: &mut [Answer]) -> Result<(), String> {
+        let d = &self.device;
+        let (pairs, sent, width) = (plan.pairs, &plan.sent, plan.width());
+        let cols = 1 + width;
+        let plan = d.upload(&plan.data)?;
+        let flags = d.matches(&self.store, &plan, pairs)?;
+        let (positions, found) = d.scan(&flags, pairs)?;
+        if found == 0 {
+            return Ok(());
+        }
+        let matching = d.compact(&flags, &positions, pairs, found)?;
+        let rows = d.project(&self.store, &plan, &matching, found, width)?;
+        let order = d.sort(&rows, found, cols)?;
+        let sorted = d.gather(&rows, found, cols, &order, found)?;
+        let first = d.unique(&sorted, found, cols)?;
+        let (positions, distinct) = d.scan(&first, found)?;
+        let kept = d.compact(&first, &positions, found, distinct)?;
+        let result = d.gather(&sorted, found, cols, &kept, distinct)?;
+        let data = d.download(&result, cols * distinct)?;
+        if data.len() != cols * distinct {
+            return Err(format!(
+                "the device returned {} elements for {distinct} rows of {cols} columns",
+                data.len()
+            ));
+        }
+        // The rows arrive sorted by request and then by their columns, which is the
+        // canonical order of the projected tuples.
+        for u in 0..distinct {
+            let Some(s) = sent.get(data[u] as usize) else {
+                return Err(format!("the device returned a row for request {}, which was not sent", data[u]));
+            };
+            let mut row = Vec::with_capacity(s.width);
+            for w in 0..s.width {
+                let code = data[(1 + w) * distinct + u];
+                let Some(c) = self.dictionary.constant(code) else {
+                    return Err(format!("the device returned {code}, which is no code"));
+                };
+                row.push(c.clone());
+            }
+            let rows = &mut answers[s.slot].rows;
+            if rows.last().is_some_and(|last| crate::request::tuple_cmp(last, &row) != Ordering::Less) {
+                return Err("the device returned rows that do not ascend".into());
+            }
+            rows.push(row);
+        }
+        Ok(())
+    }
+}
+
+/// The plan of the heads and the body collected so far.
+fn assemble(heads: &[u32], body: &[u32]) -> Vec<u32> {
+    let requests = heads.len() / HEAD;
+    let offset = (1 + heads.len()) as u32;
+    let mut plan = Vec::with_capacity(1 + heads.len() + body.len());
+    plan.push(requests as u32);
+    for head in heads.chunks(HEAD) {
+        plan.extend([head[0], head[1], head[2], head[3] + offset, head[4], head[5] + offset, head[6]]);
+    }
+    plan.extend(body);
+    plan
+}
+
+impl<D: Device> Engine for ColumnEngine<D> {
+    fn device(&self) -> &str {
+        self.device.name()
+    }
+
+    fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
+        let mut answers = vec![Answer::default(); batch.len()];
+        for plan in self.plans(batch)? {
+            self.run(&plan, &mut answers)?;
+        }
+        Ok(answers)
+    }
+}

@@ -1,0 +1,158 @@
+/-
+StreamLog v0.8, §4: the standing hypotheses, well-moded branches (Lemma 5)
+and configuration typing `Δ ⊢ S` (§4.1). Definitions only.
+
+The search invariant of §4.1 says that a search status is a finite prefix of
+the reference traversal "up to `≐`". The mechanization does not quotient
+tasks or stacks by renaming (see `Dynamic.lean`), so the invariant is stated
+for the representative at hand: the status `(Ξ, A)` is *reached* by `↦` from
+`D₀`. A step of a task leads to a representative that is again reached, which
+is all that subject reduction needs; that reaching is unique up to `≐` is
+Lemma 6 and is not used here.
+-/
+import StreamLog.Dynamic
+import StreamLog.Subst
+
+namespace StreamLog
+
+/-- The empty obligation. -/
+def VSet.empty : VSet := fun _ => False
+
+/-- A list of terms typed against a list of types (the arguments of a tuple). -/
+inductive TyL (D : Decls) (Δ : NCtx) (Γ : Ctx) : List Term → List Ty → Prop where
+  | nil : TyL D Δ Γ [] []
+  | cons {t : Term} {τ : Ty} {ts : List Term} {τs : List Ty} :
+      HasTy D Δ Γ t τ → TyL D Δ Γ ts τs → TyL D Δ Γ (t :: ts) (τ :: τs)
+
+/-! ### Standing hypotheses (§4) -/
+
+/-- (A3) for most general unifiers: "the standard argument for many-sorted
+unification with occurs-check" (§4.2). An mgu of two well-typed tuples of the
+same types is type-preserving. (A1) and (A2) hold by the definition of
+`IsMgu`. This is a hypothesis of the statements that apply a unifier; it is
+not derived in this development (`Open.lean`). -/
+def MguTyped (D : Decls) : Prop :=
+  ∀ (Δ : NCtx) (Γ : Ctx) (ts us : List Term) (τs : List Ty) (θ : Subst),
+    TyL D Δ Γ ts τs → TyL D Δ Γ us τs → IsMgu θ ts us →
+    ∀ x τ m, Γ x = some (τ, m) → HasTy D Δ Γ (θ.app x) τ
+
+/-- `Γ₀` of a pure clause head: `+` parameters ground, `−` parameters unbound. -/
+def qparamCtx : List (IO × Ty) → List Var → Ctx
+  | (m, τ) :: sig, y :: ys => (qparamCtx sig ys).ext y τ (if m = .inp then .g else .u)
+  | _, _ => Ctx.empty
+
+/-- `O` of a pure clause head: the `−` parameters. -/
+def qparamObl : List (IO × Ty) → List Var → VSet
+  | (.out, _) :: sig, y :: ys => fun x => x = y ∨ qparamObl sig ys x
+  | _ :: sig, _ :: ys => qparamObl sig ys
+  | _, _ => fun _ => False
+
+/-- A pure clause `p(ȳ) :- G` is well-typed and well-moded (§2.4): linear
+head, `O;Γ₀;Δ ⊢ₚ G` "for any `Δ`", i.e. under the empty name context. -/
+structure PureClauseOk (D : Decls) (sig : List (IO × Ty)) (ys : List Var) (G : Goal) :
+    Prop where
+  arity : ys.length = sig.length
+  linear : ys.Nodup
+  typed : PTyped D NCtx.empty (qparamObl sig ys) (qparamCtx sig ys) G
+
+/-- The standing hypotheses of §4 on the program, as far as the results of
+this development use them. Every variant of a clause is well-typed: the
+specification types a clause as an α-equivalence class, the mechanization
+types each representative the rules may take. -/
+structure Program.Ok (P : Program) : Prop where
+  /-- `Ext` consists of channels -/
+  extCh : ∀ c σ, P.D.ext c = some σ → ∃ τ, σ = .ch τ
+  /-- a program declares finitely many environment channels -/
+  extFin : ∃ l : List Name, ∀ c, P.D.ext c ≠ none → c ∈ l
+  /-- every pure clause is well-typed and well-moded -/
+  pureOk : ∀ p cs, P.predVariants p cs →
+    ∃ sig, P.D.predSig p = some sig ∧ ∀ c, c ∈ cs → PureClauseOk P.D sig c.1 c.2
+  /-- every procedure clause is well-typed under `Δ₀` -/
+  procOk : ∀ q ys B, P.procVariant q ys B →
+    ∃ sig, P.D.procSig q = some sig ∧ ProcClauseOk P.D sig ys B
+  /-- `ext(p)` consists of tuples of constants of the declared column types -/
+  bulkTyped : ∀ p sig ā, P.D.predSig p = some sig → P.bulkExt p ā →
+    TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd)
+
+/-! ### Realized queries and well-moded branches (§3.4, Lemma 5) -/
+
+/-- `p(ū)` is realized under `Δ`: `Γ';Δ ⊢q p(ū) ⇒ Γ₁` for an all-`ᵘ` context. -/
+def Realized (D : Decls) (Δ : NCtx) (p : PredSym) (ū : List Term) : Prop :=
+  ∃ Γ Γ₁ : Ctx, Γ.AllU ∧ Query D Δ Γ p ū Γ₁
+
+/-- The typing part of "well-moded": an obligation `O` and an all-`ᵘ` context
+`Γ` with `O;Γ;Δ ⊢ₚ G`, the tuple `ts` typed under `Γ;Δ`, `vars(ts) ⊆ O`. -/
+def WM (D : Decls) (Δ : NCtx) (ts : List Term) (τs : List Ty) (G : Goal) : Prop :=
+  ∃ (O : VSet) (Γ : Ctx), Γ.AllU ∧ PTyped D Δ O Γ G ∧ TyL D Δ Γ ts τs ∧
+    ∀ x, x ∈ Term.varsL ts → O x
+
+/-- A branch `⟨r, G⟩` of the search for `p(ū)` is well-moded (Lemma 5): `WM`,
+and `r` is an instance of `tup(ū)`. `τs` are the argument types of `p`. -/
+def WellModed (D : Decls) (Δ : NCtx) (ū : List Term) (τs : List Ty) (b : Branch) : Prop :=
+  WM D Δ b.1 τs b.2 ∧ ∃ σ : Subst, b.1 = Term.substL σ ū
+
+/-- Lemma 5(e1): the invariant of a branch with history. The history entries
+are typed at the declared types of their variables and their variables are
+obligations. -/
+def WellModedH (D : Decls) (Δ : NCtx) (τs : List Ty) (b : HBranch) : Prop :=
+  WM D Δ (b.1 ++ b.2.1.map Prod.fst) (τs ++ b.2.1.map Prod.snd) b.2.2
+
+/-! ### §4.1 Configuration typing -/
+
+/-- *Status coherence*: the status matches the head of the process. -/
+def StatusCoh (M : MBoxes) (Q : Proc) : Status → Prop
+  | .run => True
+  | .srch _ _ => ∃ p ū ot, QForm Q p ū ot
+  | .waitf φ => ∃ x Q', Q = .act (.wait (.name φ) x) Q'
+  | .waitc c => (∃ x Q', Q = .act (.recv (.name c) x) Q') ∧ M c ≠ none
+  | .blk c => (∃ t Q', Q = .act (.send (.name c) t) Q') ∧ M c ≠ none
+
+/-- *Search invariant*: the status `srch(Ξ, A)` of the query form `H` is a
+finite prefix of the traversal of its query. For `all`, `A = { tη | η occurs
+in Y }` (as sets); for `once` and `if`, `Y = ε` and `A = ∅`. -/
+def SearchInv (P : Program) (H : Proc) (Ξ : Stack) (A : List Term) : Prop :=
+  ∃ (p : PredSym) (ū : List Term) (ot : Option Term) (Y : List Subst),
+    QForm H p ū ot ∧ Trav P p ū (Ξ, Y) ∧
+    match ot with
+    | none => Y = [] ∧ A = []
+    | some t => ∀ v, v ∈ A ↔ ∃ η, η ∈ Y ∧ v = t.subst η
+
+/-- A task `⟨P, s⟩` is typed under `Δ` with promise context `Π`. -/
+structure TaskTyped (P : Program) (Δ : NCtx) (M : MBoxes) (Pi : PCtx) (t : Task) : Prop where
+  /-- `∅;Γ;Δ;Π ⊢ P` for some all-`ᵘ` context `Γ` -/
+  proc : ∃ Γ : Ctx, Γ.AllU ∧ Typed P.D VSet.empty Γ Δ Pi t.proc
+  coh : StatusCoh M t.proc t.st
+  inv : ∀ Ξ A, t.st = .srch Ξ A → SearchInv P t.proc Ξ A
+
+/-- `Δ ⊢ S` with the promise contexts `Πᵢ` of the tasks made explicit. -/
+structure WTW (P : Program) (Δ : NCtx) (S : State) (Pis : Ident → PCtx) : Prop where
+  /-- `Φ`, `M` and `T` are finite maps (`Δ` is then finite, `WTW.finΔ`) -/
+  finΦ : ∃ l : List Name, ∀ n, S.Φ n ≠ none → n ∈ l
+  finM : ∃ l : List Name, ∀ n, S.M n ≠ none → n ∈ l
+  finT : ∃ l : List Ident, ∀ i, S.T i ≠ none → i ∈ l
+  /-- `dom Δ = dom Φ ∪ dom M ∪ Ext` -/
+  dom : ∀ n, Δ n ≠ none ↔ (S.Φ n ≠ none ∨ S.M n ≠ none ∨ P.D.ext n ≠ none)
+  /-- `dom M ∩ Ext = ∅` -/
+  disj : ∀ n, S.M n ≠ none → P.D.ext n = none
+  /-- `Δ` agrees with `Δ₀` on `Ext` -/
+  agree : ∀ n σ, P.D.ext n = some σ → Δ n = some σ
+  /-- `Δ ⊢ Φ` -/
+  store : ∀ φ f, S.Φ φ = some f →
+    ∃ τ, Δ φ = some (.fut τ) ∧ ∀ v, f = .val v → HasTy P.D Δ Ctx.empty v τ
+  /-- `Δ ⊢ M` -/
+  mbox : ∀ c q κ, S.M c = some (q, κ) →
+    ∃ τ, Δ c = some (.ch τ) ∧ q.length ≤ κ ∧ ∀ v, v ∈ q → HasTy P.D Δ Ctx.empty v τ
+  /-- every task is typed under `Δ` with its `Πᵢ` -/
+  tasks : ∀ i t, S.T i = some t → TaskTyped P Δ S.M (Pis i) t
+  empty : ∀ i, S.T i = none → ∀ w, Pis i w = none
+  /-- the `Πᵢ` are pairwise disjoint -/
+  disjoint : ∀ i j w, i ≠ j → Pis i w ≠ none → Pis j w = none
+  /-- ownership invariant: the union of the `Πᵢ` is exactly
+  `{φ! : prom(τ) | Φ(φ) = None and Δ(φ) = fut(τ)}` -/
+  own : ∀ w τ, (∃ i, Pis i w = some τ) ↔
+    ∃ φ, w = .fut φ ∧ S.Φ φ = some .unbound ∧ Δ φ = some (.fut τ)
+
+/-- `Δ ⊢ S`. -/
+def WT (P : Program) (Δ : NCtx) (S : State) : Prop := ∃ Pis : Ident → PCtx, WTW P Δ S Pis
+
+end StreamLog

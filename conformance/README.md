@@ -1,0 +1,82 @@
+# Conformance cases
+
+Every normative example and test case of the specification, transcribed into files that
+the test suites of every machine read. The specification is the source; where a file and
+the specification differ, the file is wrong.
+
+One directory is not from the specification: `contract/` holds cases of this implementation
+(see below).
+
+| Directory | Specification | Contents |
+| --- | --- | --- |
+| `examples/` | §3.8–§3.10 | The three worked examples, in both concrete syntaxes, with their traces |
+| `static/` | §2.6 | N1–N12: programs the type checker must accept or reject, with the reason |
+| `fixtures/` | §5.1–§5.3 | The declarations shared by the cases of a suite, without an initial process |
+| `controls/` | §5.3 | B1–B9: behavioural controls. Every run must produce exactly the given trace |
+| `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
+| `bulk/` | §5.1 | G1–G19: backend conformance, under the controlled harness |
+| `contract/` | none | C1–C12: cases of this implementation on the contract of §5; see below |
+
+## File formats
+
+Programs are written in the formal syntax (`.sl`) or the KL1-flavoured syntax (`.kl1`);
+see [`docs/syntax.md`](../docs/syntax.md). Directives are comment lines of the form
+`% key: value`.
+
+**Case tables** (`cases.txt`) have one case per line: `name | what it tests | initial
+process | script`. The program of a case is the fixture of its suite followed by
+`main = <initial process>`.
+
+**`OP`** in a program stands for a query operator. The case is run once with each of
+`all`, `tabled all` and `@gpu all`, unless its file says otherwise.
+
+**Uncontrolled scripts** (§5.2, §5.3) are sequences of
+
+- visible events: `c!v`, `err(e)`, and the outcome `✓` or `δ`;
+- `quiescent`: the run is waiting for the environment at this point;
+- `in(c, v)`: the harness supplies the input `c?v`;
+- `inspect(φ) = None | Some(v) | Err(e)`: the store entry of a future bound by the `ν`
+  prefix of the initial process;
+- `stop`: the harness stops the run here (S6, G19).
+
+A run passes if it produces exactly the script. On the reference machine a script is
+checked on every interleaving of the program.
+
+**Controlled scripts** (§5.1) are sequences of the commands `release(X)` and `commit(X, n)`,
+of the notifications `reach(X, n)`, `suspended(X)`, `ended(X)`, `failed(X)`,
+`committed(X, n)` and `woken(Y)`, each an assertion about the command before it, and of
+`inspect` assertions. `% labels:` names the components of the program in textual order;
+`% script NAME:` and `% events NAME:` give a script and the visible events it must produce.
+A case without a script uses the default script of §5.1.
+
+**Batch shapes** (§5.1). `% batch-shape: {(F,2), (G,1)}` names the queries of a case that a
+backend which batches must evaluate together. Such a backend runs each script of the case
+twice: in the *shared* run the named requests are held until all are staged and are then
+one physical batch; in the *separate* run every request is a batch of its own. Each run is
+checked against the batch record of the test mode: the grouping, and for the shared run
+that the batch was evaluated before the first commit of a named query began. A run whose
+events are right and whose record is not fails the batch-shape requirement, and is reported
+as that. The parallel runtime batches `@gpu all`; the reference machine forms no batches,
+and the directive does not apply to it.
+
+## The contract cases
+
+The suites of the specification leave some clauses of the implementation contract (§5) and
+of the rules of §3 to a single waiter, a single message or a single owner. A runtime that
+woke only one waiter of a future, served a mailbox last-in first-out, forgot a blocked
+sender, or split write capabilities wrongly at `|` passed all of them: this was found by
+injecting those faults into the parallel runtime. C1–C12 close those gaps.
+
+| Cases | What they pin down |
+| --- | --- |
+| C1, C2 | F6: a bind, and the poisoning of R-ERROR, wake every waiter of a future |
+| C3, C4 | A mailbox is first-in first-out; a freed slot wakes a blocked sender (F4) |
+| C5, C6 | Each freed slot and each message wakes one of several waiters (F4, F6) |
+| C7, C8, C9 | R-PAR and R-SPAWN: a failing task poisons only the futures it owns |
+| C10 | F2: the oldest runnable task is not bypassed for ever |
+| C11, C12 | F6: the waiter of a channel that has waited longest is served |
+
+They are not normative. Their required events are not derived by hand: the reference
+machine establishes them, under every interleaving for C1–C9, and under its round-robin
+scheduler for C10–C12, which never end and are stopped at the event, as S6 is. C10–C12
+show starvation only when a runtime has one worker; with more workers they pass trivially.

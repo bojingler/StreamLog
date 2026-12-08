@@ -1,0 +1,23 @@
+[package]
+name = "streamlog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "streamlog"
+path = "src/main.rs"
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-syntax.workspace = true
+streamlog-check.workspace = true
+streamlog-harness.workspace = true
+streamlog-psi.workspace = true
+streamlog-pim.workspace = true
+streamlog-delta.workspace = true
+streamlog-devices.workspace = true

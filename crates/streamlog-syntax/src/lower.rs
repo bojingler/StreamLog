@@ -1,0 +1,648 @@
+//! Lowering: from a surface tree to the core language. This is where identifiers are
+//! resolved, binders receive their identities (shadowing becomes α-renaming, §2.1), calls
+//! are directed by signatures (§1.3), and the well-formedness conditions of §1.1 and §1.6
+//! that concern symbols and clause heads are enforced.
+
+use crate::ast::*;
+use crate::lexer::{Diag, Pos};
+use std::collections::BTreeMap;
+use streamlog_core::{
+    Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, ParamTy, PredKind, PredSig, Proc, ProcClause,
+    ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
+};
+
+/// Words that are not constructors, predicates, procedures or variables (§1.1), and the
+/// keywords of the concrete syntax.
+const RESERVED: &[&str] = &[
+    "member", "tup", "all", "tabled", "once", "if", "then", "else", "wait", "spawn", "new", "exists", "data",
+    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "string", "ch", "fut", "set",
+    "prom",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Global {
+    Ctor,
+    Ext,
+    Pred,
+    Proc,
+}
+
+impl Global {
+    fn describe(self) -> &'static str {
+        match self {
+            Global::Ctor => "a constant or constructor",
+            Global::Ext => "an environment channel",
+            Global::Pred => "a pure predicate",
+            Global::Proc => "a procedure",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Binding {
+    Var(Var),
+    Name(Name),
+}
+
+/// Whether names may be written as literals: yes in processes, no in pure goals (§1.4).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    Pure,
+    Process,
+}
+
+struct Lower {
+    prog: Program,
+    data_names: Vec<String>,
+    globals: BTreeMap<String, Global>,
+    supply: Supply,
+    scope: Vec<(String, Binding)>,
+}
+
+type LResult<T> = Result<T, Diag>;
+
+impl Lower {
+    fn ty(&self, t: &STy) -> LResult<Ty> {
+        Ok(match t {
+            STy::Named(n, pos) => match n.as_str() {
+                "int" => Ty::Int,
+                "string" => Ty::Str,
+                _ if self.data_names.contains(n) => Ty::Data(Symbol::new(n)),
+                _ => return Err(Diag::at(*pos, format!("unknown type `{n}`"))),
+            },
+            STy::Ch(t) => Ty::ch(self.ty(t)?),
+            STy::Fut(t) => Ty::fut(self.ty(t)?),
+            STy::Set(t) => Ty::set(self.ty(t)?),
+        })
+    }
+
+    fn declare(&mut self, name: &str, kind: Global, pos: Pos) -> LResult<()> {
+        if RESERVED.contains(&name) {
+            return Err(Diag::at(pos, format!("`{name}` is a reserved word (§1.1)")));
+        }
+        if let Some(prev) = self.globals.get(name) {
+            return Err(Diag::at(
+                pos,
+                format!(
+                    "`{name}` is already declared as {}; the symbol classes are pairwise disjoint (§1.1)",
+                    prev.describe()
+                ),
+            ));
+        }
+        self.globals.insert(name.to_string(), kind);
+        Ok(())
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        self.scope.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b)
+    }
+
+    fn check_binder(&self, name: &str, pos: Pos) -> LResult<()> {
+        if RESERVED.contains(&name) {
+            return Err(Diag::at(pos, format!("`{name}` is a reserved word and cannot be bound (§1.1)")));
+        }
+        if let Some(g) = self.globals.get(name) {
+            return Err(Diag::at(
+                pos,
+                format!(
+                    "`{name}` is {} and cannot be bound: the symbol classes are pairwise disjoint (§1.1)",
+                    g.describe()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn bind_var(&mut self, name: &str, pos: Pos) -> LResult<Var> {
+        self.check_binder(name, pos)?;
+        let x = Var { base: Symbol::new(name), id: self.supply.fresh() };
+        self.scope.push((name.to_string(), Binding::Var(x.clone())));
+        Ok(x)
+    }
+
+    fn bind_name(&mut self, name: &str, pos: Pos) -> LResult<Name> {
+        self.check_binder(name, pos)?;
+        let n = Name::Bound(Symbol::new(name), self.supply.fresh());
+        self.scope.push((name.to_string(), Binding::Name(n.clone())));
+        Ok(n)
+    }
+
+    fn term(&self, t: &STerm, ctx: Ctx) -> LResult<Term> {
+        match t {
+            STerm::Int(n, _) => Ok(Term::Int(*n)),
+            STerm::Str(s, _) => Ok(Term::Str(s.as_str().into())),
+            STerm::SetLit(_, pos) => Err(Diag::at(
+                *pos,
+                "set values are runtime values and cannot be written in a program (§1.3); build one with `all`",
+            )),
+            STerm::Ident(name, pos) => {
+                match self.lookup(name) {
+                    Some(Binding::Var(x)) => return Ok(Term::Var(x.clone())),
+                    Some(Binding::Name(n)) => return Ok(Term::Name(n.clone())),
+                    None => {}
+                }
+                match self.globals.get(name.as_str()) {
+                    Some(Global::Ext) if ctx == Ctx::Process => Ok(Term::Name(Name::Ext(Symbol::new(name)))),
+                    Some(Global::Ext) => Err(Diag::at(
+                        *pos,
+                        format!("pure goals contain no names as literals (§1.4): `{name}`"),
+                    )),
+                    Some(Global::Ctor) => {
+                        let (_, ctor, tys) =
+                            self.prog.ctor(&Symbol::new(name)).expect("declared constructor");
+                        if !tys.is_empty() {
+                            return Err(Diag::at(
+                                *pos,
+                                format!("constructor `{name}` takes {} argument(s)", tys.len()),
+                            ));
+                        }
+                        Ok(Term::Ctor(ctor, Vec::new()))
+                    }
+                    Some(g) => Err(Diag::at(*pos, format!("`{name}` is {}, not a term", g.describe()))),
+                    None => Err(Diag::at(*pos, format!("unknown identifier `{name}`"))),
+                }
+            }
+            STerm::App(name, args, pos) => {
+                if self.globals.get(name.as_str()) != Some(&Global::Ctor) {
+                    return Err(Diag::at(*pos, format!("`{name}` is not a constructor")));
+                }
+                let (_, ctor, tys) = self.prog.ctor(&Symbol::new(name)).expect("declared constructor");
+                if tys.len() != args.len() {
+                    return Err(Diag::at(
+                        *pos,
+                        format!("constructor `{name}` takes {} argument(s), {} given", tys.len(), args.len()),
+                    ));
+                }
+                let args = args.iter().map(|a| self.term(a, ctx)).collect::<LResult<Vec<_>>>()?;
+                Ok(Term::Ctor(ctor, args))
+            }
+        }
+    }
+
+    fn query(&self, q: &SQuery, ctx: Ctx) -> LResult<Query> {
+        if self.lookup(&q.pred).is_some() {
+            return Err(Diag::at(
+                q.pos,
+                format!("`{}` is a variable or a name, not a pure predicate", q.pred),
+            ));
+        }
+        let args = q.args.iter().map(|a| self.term(a, ctx)).collect::<LResult<Vec<_>>>()?;
+        Ok(Query { pred: Symbol::new(&q.pred), args })
+    }
+
+    /// The channel or future position `k ::= c | φ | x` of a send, receive or wait.
+    fn position(&self, k: &str, pos: Pos) -> LResult<Term> {
+        self.term(&STerm::Ident(k.to_string(), pos), Ctx::Process)
+    }
+
+    fn cap(&self, name: &str, banged: bool, pos: Pos) -> LResult<Cap> {
+        match (self.lookup(name), banged) {
+            (Some(Binding::Name(n)), true) => Ok(Cap::Fut(n.clone())),
+            (Some(Binding::Var(x)), false) => Ok(Cap::Var(x.clone())),
+            (Some(Binding::Name(_)), false) => Err(Diag::at(
+                pos,
+                format!("the write capability of the future `{name}` is written `{name}!` (§1.3)"),
+            )),
+            (Some(Binding::Var(_)), true) => {
+                Err(Diag::at(pos, format!("`{name}` is a variable; `!` applies to a future name (§1.3)")))
+            }
+            (None, _) => Err(Diag::at(pos, format!("`{name}` is not a write capability in scope"))),
+        }
+    }
+
+    fn actuals(&self, q: &str, es: &[SActual], pos: Pos) -> LResult<Vec<Actual>> {
+        let sig = self.prog.procs.get(&Symbol::new(q)).expect("declared procedure").clone();
+        if sig.params.len() != es.len() {
+            return Err(Diag::at(
+                pos,
+                format!("procedure `{q}` takes {} argument(s), {} given", sig.params.len(), es.len()),
+            ));
+        }
+        sig.params
+            .iter()
+            .zip(es)
+            .enumerate()
+            .map(|(i, (param, e))| match (param, e) {
+                (ParamTy::Val(..), SActual::Term(t)) => Ok(Actual::Term(self.term(t, Ctx::Process)?)),
+                (ParamTy::Val(..), SActual::Bang(name, p)) => Err(Diag::at(
+                    *p,
+                    format!(
+                        "argument {} of `{q}` takes a term, not the write capability `{name}!` (§1.3)",
+                        i + 1
+                    ),
+                )),
+                (ParamTy::Prom(_), SActual::Bang(name, p)) => Ok(Actual::Cap(self.cap(name, true, *p)?)),
+                (ParamTy::Prom(_), SActual::Term(STerm::Ident(name, p))) => {
+                    Ok(Actual::Cap(self.cap(name, false, *p)?))
+                }
+                (ParamTy::Prom(_), SActual::Term(t)) => Err(Diag::at(
+                    t.pos(),
+                    format!("argument {} of `{q}` takes a write capability, not a term (§1.3)", i + 1),
+                )),
+            })
+            .collect()
+    }
+
+    fn goal(&mut self, p: &SProc) -> LResult<Goal> {
+        let effect = |pos: Pos, what: &str| {
+            Err(Diag::at(
+                pos,
+                format!("{what} is not allowed in a pure goal: pure goals contain no effects (§1.4)"),
+            ))
+        };
+        match p {
+            SProc::Nil => Ok(Goal::True),
+            SProc::Exists(x, ty, body, pos) => {
+                let ty = self.ty(ty)?;
+                let depth = self.scope.len();
+                let x = self.bind_var(x, *pos)?;
+                let body = self.goal(body);
+                self.scope.truncate(depth);
+                Ok(Goal::Exists(x, ty, Box::new(body?)))
+            }
+            SProc::Seq(act, rest) => match act {
+                SAct::Unify(a, b, _) => {
+                    let (a, b) = (self.term(a, Ctx::Pure)?, self.term(b, Ctx::Pure)?);
+                    Ok(Goal::Unify(a, b, Box::new(self.goal(rest)?)))
+                }
+                SAct::App(pred, es, pos) => {
+                    let mut args = Vec::new();
+                    for e in es {
+                        match e {
+                            SActual::Term(t) => args.push(t.clone()),
+                            SActual::Bang(_, p) => return effect(*p, "a write capability"),
+                        }
+                    }
+                    let q = self.query(&SQuery { pred: pred.clone(), args, pos: *pos }, Ctx::Pure)?;
+                    Ok(Goal::Call(q, Box::new(self.goal(rest)?)))
+                }
+                SAct::Send(_, _, pos) => effect(*pos, "a send"),
+                SAct::Recv(_, _, pos) => effect(*pos, "a receive"),
+                SAct::Bind(_, _, _, pos) => effect(*pos, "a bind"),
+                SAct::Wait(_, _, pos) => effect(*pos, "`wait`"),
+                SAct::Spawn(_, _, pos) => effect(*pos, "`spawn`"),
+                SAct::Once(q) => effect(q.pos, "`once`"),
+                SAct::All(_, _, _, _, pos) => effect(*pos, "an `all` form"),
+            },
+            SProc::If(q, _, _) => effect(q.pos, "`if`"),
+            SProc::Par(..) => Err(Diag::new("parallel composition does not occur in pure goals (§1.4)")),
+            SProc::NewChan(_, _, _, _, pos) | SProc::NewFut(_, _, _, pos) => effect(*pos, "a `ν` binder"),
+        }
+    }
+
+    fn action(&mut self, act: &SAct) -> LResult<Action> {
+        Ok(match act {
+            SAct::Send(k, t, pos) => Action::Send(self.position(k, *pos)?, self.term(t, Ctx::Process)?),
+            SAct::Recv(k, x, pos) => {
+                let k = self.position(k, *pos)?;
+                Action::Recv(k, self.bind_var(x, *pos)?)
+            }
+            SAct::Unify(a, b, _) => Action::Unify(self.term(a, Ctx::Process)?, self.term(b, Ctx::Process)?),
+            SAct::Bind(w, banged, t, pos) => {
+                Action::Bind(self.cap(w, *banged, *pos)?, self.term(t, Ctx::Process)?)
+            }
+            SAct::Wait(k, x, pos) => {
+                let k = self.position(k, *pos)?;
+                Action::Wait(k, self.bind_var(x, *pos)?)
+            }
+            SAct::Spawn(q, es, pos) => {
+                if self.globals.get(q.as_str()) != Some(&Global::Proc) || self.lookup(q).is_some() {
+                    return Err(Diag::at(*pos, format!("`spawn` needs a procedure; `{q}` is not one")));
+                }
+                Action::Spawn(Symbol::new(q), self.actuals(q, es, *pos)?)
+            }
+            SAct::Once(q) => Action::Once(self.query(q, Ctx::Process)?),
+            SAct::All(kind, d, t, q, _) => Action::All(
+                *kind,
+                self.term(d, Ctx::Process)?,
+                self.term(t, Ctx::Process)?,
+                self.query(q, Ctx::Process)?,
+            ),
+            SAct::App(f, es, pos) => {
+                let is_position =
+                    self.lookup(f).is_some() || self.globals.get(f.as_str()) == Some(&Global::Ext);
+                if is_position {
+                    // A receive `k(x)`.
+                    return match es.as_slice() {
+                        [SActual::Term(STerm::Ident(x, xpos))] => {
+                            let k = self.position(f, *pos)?;
+                            Ok(Action::Recv(k, self.bind_var(x, *xpos)?))
+                        }
+                        _ => Err(Diag::at(
+                            *pos,
+                            format!("a receive on `{f}` binds exactly one variable: `{f}(x)`"),
+                        )),
+                    };
+                }
+                match self.globals.get(f.as_str()) {
+                    Some(Global::Proc) => Action::Call(Symbol::new(f), self.actuals(f, es, *pos)?),
+                    Some(Global::Pred) => {
+                        return Err(Diag::at(
+                            *pos,
+                            format!(
+                                "`{f}` is a pure predicate; effectful code reaches it only through `once`, `if` or an `all` form (§0)"
+                            ),
+                        ));
+                    }
+                    _ if f == MEMBER => {
+                        return Err(Diag::at(
+                            *pos,
+                            "`member` is a pure predicate; use `once`, `if` or an `all` form",
+                        ));
+                    }
+                    Some(Global::Ctor) => {
+                        return Err(Diag::at(*pos, format!("`{f}` is a constructor, not an action")));
+                    }
+                    _ => return Err(Diag::at(*pos, format!("unknown procedure or channel `{f}`"))),
+                }
+            }
+        })
+    }
+
+    fn process(&mut self, p: &SProc) -> LResult<Proc> {
+        let depth = self.scope.len();
+        let result = self.process_inner(p);
+        self.scope.truncate(depth);
+        result
+    }
+
+    fn process_inner(&mut self, p: &SProc) -> LResult<Proc> {
+        Ok(match p {
+            SProc::Nil => Proc::Nil,
+            SProc::Seq(act, rest) => {
+                let act = self.action(act)?;
+                Proc::Act(act, Box::new(self.process_inner(rest)?))
+            }
+            SProc::If(q, p1, p2) => {
+                let q = self.query(q, Ctx::Process)?;
+                Proc::If(q, Box::new(self.process(p1)?), Box::new(self.process(p2)?))
+            }
+            SProc::Par(p1, p2) => Proc::Par(Box::new(self.process(p1)?), Box::new(self.process(p2)?)),
+            SProc::NewChan(c, ty, cap, body, pos) => {
+                let ty = self.ty(ty)?;
+                let c = self.bind_name(c, *pos)?;
+                Proc::NewChan(c, ty, *cap, Box::new(self.process_inner(body)?))
+            }
+            SProc::NewFut(f, ty, body, pos) => {
+                let ty = self.ty(ty)?;
+                let f = self.bind_name(f, *pos)?;
+                Proc::NewFut(f, ty, Box::new(self.process_inner(body)?))
+            }
+            SProc::Exists(x, ty, body, pos) => {
+                let ty = self.ty(ty)?;
+                let x = self.bind_var(x, *pos)?;
+                Proc::Exists(x, ty, Box::new(self.process_inner(body)?))
+            }
+        })
+    }
+
+    fn head(&mut self, head: &str, params: &[(String, Pos)], arity: usize, pos: Pos) -> LResult<Vec<Var>> {
+        if params.len() != arity {
+            return Err(Diag::at(
+                pos,
+                format!("`{head}` has {arity} parameter(s), the clause head has {}", params.len()),
+            ));
+        }
+        let mut vars = Vec::new();
+        for (i, (name, ppos)) in params.iter().enumerate() {
+            if params[..i].iter().any(|(n, _)| n == name) {
+                return Err(Diag::at(
+                    *ppos,
+                    format!(
+                        "clause heads are linear: parameter `{name}` occurs twice in the head of `{head}` (§1.6)"
+                    ),
+                ));
+            }
+            vars.push(self.bind_var(name, *ppos)?);
+        }
+        Ok(vars)
+    }
+
+    fn clause(&mut self, head: &str, params: &[(String, Pos)], body: &SProc, pos: Pos) -> LResult<()> {
+        let sym = Symbol::new(head);
+        self.scope.clear();
+        match self.globals.get(head) {
+            Some(Global::Pred) => {
+                let sig = self.prog.preds[&sym].clone();
+                if sig.kind == PredKind::Table {
+                    return Err(Diag::at(
+                        pos,
+                        format!(
+                            "`{head}` is declared by `table`: its clauses are exactly its rows, and it cannot head a handwritten clause (§1.6)"
+                        ),
+                    ));
+                }
+                let params = self.head(head, params, sig.params.len(), pos)?;
+                let body = self.goal(body)?;
+                self.prog.clauses.entry(sym).or_default().push(PureClause { params, body });
+            }
+            Some(Global::Proc) => {
+                let arity = self.prog.procs[&sym].params.len();
+                let params = self.head(head, params, arity, pos)?;
+                let body = self.process(body)?;
+                self.prog.proc_clauses.entry(sym).or_default().push(ProcClause { params, body });
+            }
+            _ if head == MEMBER => {
+                return Err(Diag::at(pos, "`member` is built in and cannot be given clauses (§3.4)"));
+            }
+            _ => {
+                return Err(Diag::at(
+                    pos,
+                    format!("clause for `{head}`, which is not declared by `pred` or `proc` (§1.6)"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn params(lo: &Lower, ps: &[SParam], what: &str, pos: Pos) -> LResult<Vec<ParamTy>> {
+    ps.iter()
+        .map(|p| match p {
+            SParam::Val(m, t) => {
+                Ok(ParamTy::Val(if *m == SMode::In { Mode::In } else { Mode::Out }, lo.ty(t)?))
+            }
+            SParam::Prom(t) if what == "proc" => Ok(ParamTy::Prom(lo.ty(t)?)),
+            SParam::Prom(_) => Err(Diag::at(
+                pos,
+                "only procedures have promise parameters; pure predicates take terms only (§1.3)",
+            )),
+        })
+        .collect()
+}
+
+/// Lowers a surface program to the core language, reporting every error found.
+pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
+    let mut lo = Lower {
+        prog: Program::empty(),
+        data_names: Vec::new(),
+        globals: BTreeMap::new(),
+        supply: Supply::default(),
+        scope: Vec::new(),
+    };
+    let mut diags = Vec::new();
+    macro_rules! attempt {
+        ($e:expr) => {
+            if let Err(d) = $e {
+                diags.push(d);
+            }
+        };
+    }
+
+    // Data type names first, so that declarations may refer to one another.
+    for item in &sp.items {
+        if let SItem::Data { name, pos, .. } = item {
+            if RESERVED.contains(&name.as_str()) || lo.data_names.contains(name) {
+                diags.push(Diag::at(*pos, format!("data type `{name}` is reserved or declared twice")));
+            } else {
+                lo.data_names.push(name.clone());
+            }
+        }
+    }
+    for item in &sp.items {
+        if let SItem::Data { name, alts, pos } = item {
+            attempt!((|| -> LResult<()> {
+                let mut lowered = Vec::new();
+                for (alt, tys) in alts {
+                    lo.declare(alt, Global::Ctor, *pos)?;
+                    lowered
+                        .push((Symbol::new(alt), tys.iter().map(|t| lo.ty(t)).collect::<LResult<Vec<_>>>()?));
+                }
+                lo.prog.datas.push(DataDecl { name: Symbol::new(name), alts: lowered });
+                Ok(())
+            })());
+        }
+    }
+    // Signatures.
+    for item in &sp.items {
+        match item {
+            SItem::Ext { name, ty, pos } => attempt!((|| -> LResult<()> {
+                let Ty::Ch(payload) = lo.ty(ty)? else {
+                    return Err(Diag::at(
+                        *pos,
+                        format!("environment channel `{name}` must have a type `ch(τ)` (§1.6)"),
+                    ));
+                };
+                lo.declare(name, Global::Ext, *pos)?;
+                lo.prog.ext.push((Symbol::new(name), *payload));
+                Ok(())
+            })()),
+            SItem::Pred { name, params: ps, pos } | SItem::Table { name, params: ps, pos, .. } => {
+                attempt!((|| -> LResult<()> {
+                    let is_table = matches!(item, SItem::Table { .. });
+                    let lowered = params(&lo, ps, "pred", *pos)?;
+                    let sig: Vec<(Mode, Ty)> = lowered
+                        .into_iter()
+                        .map(|p| match p {
+                            ParamTy::Val(m, t) => (m, t),
+                            ParamTy::Prom(_) => unreachable!("rejected above"),
+                        })
+                        .collect();
+                    if is_table && sig.iter().any(|(m, _)| *m != Mode::Out) {
+                        return Err(Diag::at(
+                            *pos,
+                            format!("every column of table `{name}` has mode `−` (§1.6)"),
+                        ));
+                    }
+                    lo.declare(name, Global::Pred, *pos)?;
+                    let kind = if is_table { PredKind::Table } else { PredKind::Pred };
+                    lo.prog.preds.insert(Symbol::new(name), PredSig { kind, params: sig });
+                    lo.prog.decl_order.push(Symbol::new(name));
+                    Ok(())
+                })())
+            }
+            SItem::Proc { name, params: ps, pos } => attempt!((|| -> LResult<()> {
+                let lowered = params(&lo, ps, "proc", *pos)?;
+                lo.declare(name, Global::Proc, *pos)?;
+                lo.prog.procs.insert(Symbol::new(name), ProcSig { params: lowered });
+                lo.prog.decl_order.push(Symbol::new(name));
+                Ok(())
+            })()),
+            _ => {}
+        }
+    }
+    // Table rows: constants only (§1.6).
+    for item in &sp.items {
+        if let SItem::Table { name, rows, pos, .. } = item {
+            let sym = Symbol::new(name);
+            let Some(arity) = lo.prog.preds.get(&sym).map(|s| s.params.len()) else { continue };
+            let mut lowered = Vec::new();
+            for row in rows {
+                attempt!((|| -> LResult<()> {
+                    if row.len() != arity {
+                        return Err(Diag::at(
+                            *pos,
+                            format!("a row of `{name}` has {} column(s), expected {arity}", row.len()),
+                        ));
+                    }
+                    let mut cells = Vec::new();
+                    for cell in row {
+                        let ok = matches!(cell, STerm::Int(..) | STerm::Str(..))
+                            || matches!(cell, STerm::Ident(c, _) if lo.globals.get(c.as_str()) == Some(&Global::Ctor));
+                        if !ok {
+                            return Err(Diag::at(
+                                cell.pos(),
+                                format!(
+                                    "rows of `{name}` consist of constants: literals and nullary constructors (§1.6)"
+                                ),
+                            ));
+                        }
+                        cells.push(lo.term(cell, Ctx::Pure)?);
+                    }
+                    lowered.push(cells);
+                    Ok(())
+                })());
+            }
+            lo.prog.set_table_rows(sym, lowered);
+        }
+    }
+    // Clauses and the initial process.
+    let mut mains = 0;
+    for item in &sp.items {
+        match item {
+            SItem::Clause { head, params, body, pos } => attempt!(lo.clause(head, params, body, *pos)),
+            SItem::Main { body, pos } => {
+                mains += 1;
+                if mains > 1 {
+                    diags.push(Diag::at(*pos, "a program has one initial process"));
+                    continue;
+                }
+                lo.scope.clear();
+                match lo.process(body) {
+                    Ok(p) => lo.prog.main = p,
+                    Err(d) => diags.push(d),
+                }
+            }
+            _ => {}
+        }
+    }
+    if mains == 0 {
+        diags.push(Diag::new("the program has no initial process (`main = …`)"));
+    }
+    lo.prog.next_id = lo.supply.0;
+    if diags.is_empty() { Ok(lo.prog) } else { Err(diags) }
+}
+
+/// Lowers a surface term to a name-free value of the program: literals, constants,
+/// constructor terms and set values. Used for inputs, scripts and expected events.
+pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
+    Ok(match t {
+        STerm::Int(n, _) => Term::Int(*n),
+        STerm::Str(s, _) => Term::Str(s.as_str().into()),
+        STerm::SetLit(elems, _) => {
+            Term::set(elems.iter().map(|e| lower_value(prog, e)).collect::<Result<Vec<_>, _>>()?)
+        }
+        STerm::Ident(name, pos) => match prog.ctor(&Symbol::new(name)) {
+            Some((_, ctor, [])) => Term::Ctor(ctor, Vec::new()),
+            _ => return Err(Diag::at(*pos, format!("`{name}` is not a constant of the program"))),
+        },
+        STerm::App(name, args, pos) => match prog.ctor(&Symbol::new(name)) {
+            Some((_, ctor, tys)) if tys.len() == args.len() => {
+                Term::Ctor(ctor, args.iter().map(|a| lower_value(prog, a)).collect::<Result<Vec<_>, _>>()?)
+            }
+            _ => {
+                return Err(Diag::at(*pos, format!("`{name}` is not a constructor of arity {}", args.len())));
+            }
+        },
+    })
+}

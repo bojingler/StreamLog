@@ -1,0 +1,6 @@
+name = "StreamLog"
+version = "0.1.0"
+defaultTargets = ["StreamLog"]
+
+[[lean_lib]]
+name = "StreamLog"

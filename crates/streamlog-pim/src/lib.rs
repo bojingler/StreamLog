@@ -1,0 +1,318 @@
+//! PIM: the parallel runtime of StreamLog on the CPU, after the implementation contract of
+//! specification §5.
+//!
+//! A program is compiled once ([`code`]) and run by a fixed number of worker threads over
+//! one first-in first-out run queue ([`rt`]). Each task is a resumable interpreter state
+//! with its own binding store ([`task`], [`store`]); pure queries run on a trail-based
+//! depth-first engine ([`engine`]); `tabled all` and `@gpu all` read `ext(p)`, computed
+//! once at load by semi-naive iteration ([`tabled`]). The requests of `@gpu all` queries
+//! go through the batcher of `streamlog-delta` and are evaluated together; the annotation
+//! does not change a result (Theorem 4(a)).
+//!
+//! [`Machine`] is the embedding interface: it starts a run and hands the visible events,
+//! quiescence and the outcome to the host, which may supply inputs. [`UncontrolledRun`]
+//! and [`ControlledRun`] are the two test modes of §5.
+
+pub mod code;
+pub mod controlled;
+pub mod engine;
+pub mod report;
+pub mod rt;
+pub mod store;
+pub mod sync;
+pub mod tabled;
+pub mod task;
+
+#[cfg(all(test, loom))]
+mod model;
+
+pub use controlled::{Batching, ControlledRun};
+pub use rt::{Census, Event, Stop};
+pub use streamlog_delta::{Engine, Policy};
+pub use streamlog_harness::{SharedLog, TestLog};
+
+use code::Code;
+use rt::Shared;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+use streamlog_core::{FutState, Label, Program, Symbol, Term};
+use streamlog_harness::{Observation, Uncontrolled};
+use task::{Mode, Ran, Task};
+
+/// How a run is executed.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The number of worker threads.
+    pub workers: usize,
+    /// The transitions a task may take in one turn before it goes to the back of the run
+    /// queue (§5, F1). Steps of a pure search count.
+    pub quantum: u32,
+    /// The limit on the number of tasks that exist at one time. Reaching it stops the run
+    /// with a diagnostic (§5, X5).
+    pub max_tasks: usize,
+    /// With a seed, the length of every turn is drawn at random between one transition
+    /// and the quantum. This varies the interleavings from run to run; F1 holds as before.
+    pub jitter: Option<u64>,
+    /// How `@gpu all` is evaluated. With a policy, the requests of the tasks that stand at
+    /// such a query are collected and evaluated in batches, which are flushed by size, by
+    /// timeout or when no task is runnable (§5). Without one there are no batches: the
+    /// query is evaluated at its own transition, as `tabled all` is.
+    pub batch: Option<Policy>,
+    /// The engine that evaluates the batches, built for the program that runs (see
+    /// [`code::Code::extensions`]). Without one the `cpu` device is used. With one, a batch
+    /// on which it fails is evaluated on the `cpu` device, and the failure is kept as a
+    /// diagnostic: a device failure changes no result.
+    pub engine: Option<Arc<dyn Engine>>,
+    /// Test mode: the batch record and the test event sequence of §5.1 are written here.
+    pub record: Option<SharedLog>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            workers: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            quantum: 256,
+            max_tasks: 1_000_000,
+            jitter: None,
+            batch: Some(Policy::default()),
+            engine: None,
+            record: None,
+        }
+    }
+}
+
+/// Compiles a well-typed program for this machine: `ext(p)` for every GPU-eligible
+/// predicate, then the code.
+pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
+    let extensions = tabled::extensions(prog)?;
+    Ok(Arc::new(code::compile(prog, extensions)?))
+}
+
+/// As [`load`], with `ext(p)` of the derived predicates computed by `evaluate` from the
+/// rules of the program (`tabled::rules`): on a device, with `streamlog_delta::datalog`.
+/// An error of `evaluate` is the error of the load; nothing is computed here instead.
+pub fn load_with(
+    prog: &Program,
+    evaluate: &dyn Fn(&streamlog_delta::datalog::Rules) -> Result<ExtRows, String>,
+) -> Result<Arc<Code>, String> {
+    let rules = tabled::rules(prog)?;
+    let extensions = tabled::extensions_from(prog, evaluate(&rules)?)?;
+    Ok(Arc::new(code::compile(prog, extensions)?))
+}
+
+/// The rows of predicates by name.
+pub type ExtRows = std::collections::BTreeMap<streamlog_core::Symbol, Vec<Vec<streamlog_core::Term>>>;
+
+/// The initial task: the initial process in a frame of its own.
+fn initial_task(rt: &Shared) -> Box<Task> {
+    let mut root = Box::new(Task::new(rt.next_task_id(), rt.code.main));
+    root.store.alloc(rt.code.main_slots);
+    root.root = true;
+    root
+}
+
+/// Reports a panic of a worker as a fault of the run, so that the host does not wait for
+/// an outcome that cannot come.
+struct OnPanic<'a>(&'a Shared);
+
+impl Drop for OnPanic<'_> {
+    fn drop(&mut self) {
+        // Under the model checker a panic is the report of the checker itself, and the
+        // locks must not be touched while it unwinds.
+        if cfg!(not(loom)) && std::thread::panicking() {
+            self.0.stop(Stop::Fault("a worker thread panicked".into()));
+        }
+    }
+}
+
+fn worker(rt: &Shared, index: u64) {
+    let _guard = OnPanic(rt);
+    let mut rng = rt.config.jitter.map(|seed| (seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
+    let quantum = rt.config.quantum.max(1);
+    let mut after_turn = false;
+    while let Some(task) = rt.next_task(after_turn) {
+        after_turn = true;
+        let turn = match &mut rng {
+            None => quantum,
+            Some(x) => {
+                *x ^= *x << 13;
+                *x ^= *x >> 7;
+                *x ^= *x << 17;
+                1 + (*x % u64::from(quantum)) as u32
+            }
+        };
+        // A task that is still runnable goes to the back of the queue (F2).
+        if let Ran::Yielded(task) = task::run(task, rt, Mode::Quantum(turn)) {
+            rt.dispatch(task);
+        }
+    }
+}
+
+/// A run of a program under the machine's own scheduler.
+pub struct Machine {
+    rt: Arc<Shared>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Machine {
+    /// Starts a run: the initial state has one task, the initial process.
+    pub fn start(code: Arc<Code>, config: Config) -> Machine {
+        let count = config.workers.max(1);
+        let rt = Shared::new(code, config);
+        let root = initial_task(&rt);
+        if rt.born() {
+            rt.dispatch(root);
+        } else {
+            rt.stop(Stop::Resource("the limit on live tasks is zero".into()));
+        }
+        let workers = (0..count)
+            .map(|i| {
+                let rt = rt.clone();
+                std::thread::Builder::new()
+                    .name(format!("pim-{i}"))
+                    // Unification and the construction of values recurse over terms.
+                    .stack_size(16 << 20)
+                    .spawn(move || worker(&rt, i as u64))
+                    .expect("a worker thread can be started")
+            })
+            .collect();
+        Machine { rt, workers }
+    }
+
+    /// The next thing the host can see: a visible label, quiescence, the outcome, or a
+    /// stop. `None` if nothing came within `timeout`.
+    pub fn next_event(&self, timeout: Duration) -> Option<Event> {
+        self.rt.next_event(timeout)
+    }
+
+    /// The next thing the host can see; waits for it without limit. After the outcome or
+    /// a stop nothing more comes.
+    pub fn wait_event(&self) -> Event {
+        self.rt.wait_event()
+    }
+
+    /// The input `c?v` (R-IN). Refused, with nothing changed, unless a task is at a
+    /// receive on `c` and `v` is a value of the payload type.
+    pub fn offer(&self, channel: &Symbol, value: &Term) -> Result<(), String> {
+        self.rt.offer(channel, value)
+    }
+
+    /// The environment channels on which a task is at a receive, in declaration order.
+    /// Stable while the state is quiescent.
+    pub fn receiving(&self) -> Vec<Symbol> {
+        self.rt.receiving()
+    }
+
+    /// The store entry of a future bound by the `ν` prefix of the initial process.
+    pub fn inspect(&self, future: &Symbol) -> Option<FutState> {
+        self.rt.inspect(future)
+    }
+
+    /// The visible labels so far, inputs included, in order.
+    pub fn trace(&self) -> Vec<Label> {
+        self.rt.trace()
+    }
+
+    pub fn census(&self) -> Census {
+        self.rt.census()
+    }
+
+    /// Test mode: the batch record and the test event sequence so far (§5.1). `None`
+    /// unless the configuration asked for a record and `@gpu all` is batched.
+    pub fn test_log(&self) -> Option<TestLog> {
+        Some(self.rt.bulk.as_ref()?.record.as_ref()?.snapshot())
+    }
+
+    /// The failures of a device that were made up for by evaluating the batch elsewhere.
+    pub fn device_diagnostics(&self) -> Vec<String> {
+        self.rt.bulk.as_ref().map(|bulk| bulk.batcher.diagnostics()).unwrap_or_default()
+    }
+
+    /// The deadlock diagnostic (§5). Meaningful once the run has halted with `δ`.
+    pub fn deadlock_report(&self) -> String {
+        report::deadlock_report(&self.rt)
+    }
+
+    /// Ends the run from outside: the workers finish their turns and stop. Returns the
+    /// diagnostic of §5, X4: whether the state was quiescent and whether an `err` label
+    /// had been emitted.
+    pub fn interrupt(&mut self) -> String {
+        self.join();
+        report::interruption_report(&self.rt)
+    }
+
+    /// Every task that exists and where it stands. Meaningful once the workers have
+    /// stopped: after the outcome, a stop, or [`Machine::interrupt`].
+    pub fn task_list(&self) -> String {
+        report::task_list(&self.rt)
+    }
+
+    fn join(&mut self) {
+        self.rt.stop_workers();
+        for worker in self.workers.drain(..) {
+            // A panic of a worker has been reported as a fault already.
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+/// The machine under the uncontrolled harness of §5.2: scheduling is the machine's own.
+pub struct UncontrolledRun {
+    machine: Machine,
+    /// How long `observe` waits for the next observation before it gives up (§5.1,
+    /// *Pass criterion*: the watchdog).
+    pub watchdog: Duration,
+    halted: bool,
+}
+
+impl UncontrolledRun {
+    pub fn new(code: Arc<Code>, config: Config) -> UncontrolledRun {
+        UncontrolledRun {
+            machine: Machine::start(code, config),
+            watchdog: Duration::from_secs(20),
+            halted: false,
+        }
+    }
+
+    pub fn machine(&self) -> &Machine {
+        &self.machine
+    }
+}
+
+impl Uncontrolled for UncontrolledRun {
+    fn observe(&mut self) -> Result<Observation, String> {
+        if self.halted {
+            return Err("the run has already halted".into());
+        }
+        match self.machine.next_event(self.watchdog) {
+            Some(Event::Label(label)) => Ok(Observation::Event(label)),
+            Some(Event::Quiescent) => Ok(Observation::Quiescent),
+            Some(Event::Halt(outcome)) => {
+                self.halted = true;
+                Ok(Observation::Outcome(outcome))
+            }
+            Some(Event::Stopped(Stop::Resource(why))) => Err(format!("resource stop: {why}")),
+            Some(Event::Stopped(Stop::Fault(why))) => Err(format!("fault: {why}")),
+            None => Err(format!(
+                "the watchdog expired: no observation within {:?} ({:?})",
+                self.watchdog,
+                self.machine.census()
+            )),
+        }
+    }
+
+    fn input(&mut self, channel: &Symbol, value: &Term) -> Result<(), String> {
+        self.machine.offer(channel, value)
+    }
+
+    fn inspect(&self, future: &Symbol) -> Option<FutState> {
+        self.machine.inspect(future)
+    }
+}

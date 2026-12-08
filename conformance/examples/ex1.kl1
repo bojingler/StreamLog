@@ -1,0 +1,9 @@
+% Example 1 (specification §3.8) in the KL1-flavoured syntax: futures and channels.
+% events: out!pair(42,done) ✓
+:- data atom = done.
+:- data pr = pair(int, atom).
+:- ext out : ch(pr).
+
+main :- new Phi : fut(int), new C : ch(atom, 2),
+        ( Phi! := 42, C ! done
+        | wait(Phi, X), C ? Y, out ! pair(X, Y) ).

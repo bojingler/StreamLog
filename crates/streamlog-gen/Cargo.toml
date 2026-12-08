@@ -1,0 +1,12 @@
+[package]
+name = "streamlog-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+streamlog-core.workspace = true

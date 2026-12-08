@@ -1,0 +1,17 @@
+% Contract cases C1–C12, over fixtures/contract.sl (C7 and C8 are in files of their own). They are NOT cases of the specification.
+% Each pins down one clause of the implementation contract (specification §5, F2, F4 and F6)
+% or of a rule of §3 that the normative suites leave to a single waiter, a single message or
+% a single owner. The required events of each case are those the reference machine produces:
+% under every interleaving for C1–C9, and under its round-robin scheduler for C10–C12, which
+% never end and are stopped when the event has been seen (as S6 is).
+% name | what it tests | initial process | script
+C1 | F6: a bind wakes every waiter of the future | (νφ:int) spawn show(φ) . spawn show(φ) . spawn show(φ) . go(x) . (φ! := x) . 0 | quiescent in(go, 5) out!5 out!5 out!5 ✓
+C2 | F6: the poisoning of R-ERROR wakes every waiter | (νφ:int) spawn show(φ) . spawn show(φ) . go(x) . (1 = 2) . (φ! := x) . 0 | quiescent in(go, 5) err(fail) err(poisoned(fail)) err(poisoned(fail)) ✓
+C3 | R-SEND, R-RECV: a mailbox is first-in first-out | (νc:int, 3) c⟨1⟩ . c⟨2⟩ . c⟨3⟩ . c(x) . out⟨x⟩ . c(y) . out⟨y⟩ . c(z) . out⟨z⟩ . 0 | out!1 out!2 out!3 ✓
+C4 | F4: a freed slot wakes the blocked sender; messages keep their order across tasks | (νc:int, 1) spawn send3(c) . go(g) . c(x) . out⟨x⟩ . c(y) . out⟨y⟩ . c(z) . out⟨z⟩ . 0 | quiescent in(go, 0) out!1 out!2 out!3 ✓
+C5 | F4, F6: every freed slot wakes one of several blocked senders | (νc:int, 1) spawn put(c, 7) . spawn put(c, 7) . spawn put(c, 7) . go(g) . c(x) . c(y) . c(z) . out⟨z⟩ . 0 | quiescent in(go, 0) out!7 ✓
+C6 | F4, F6: every message wakes one of several waiting receivers | (νc:int, 1) spawn take(c) . spawn take(c) . spawn take(c) . go(g) . c⟨7⟩ . c⟨7⟩ . c⟨7⟩ . 0 | quiescent in(go, 0) out!7 out!7 out!7 ✓
+C9 | R-SPAWN, R-ERROR: a capability that was moved is not poisoned by the task that moved it | (νφ:int) spawn late(φ!) . spawn show(φ) . (1 = 2) . 0 | err(fail) quiescent in(go, 3) out!3 ✓
+C10 | F2: the oldest runnable task is not bypassed for ever by newer ones | spawn emit(1) . spawn gen(0) . 0 | out!1 stop
+C11 | F6: the receiver that has waited longest is served; one that suspends again goes to the tail | (νc:int, 1) spawn take(c) . spawn sink(c) . spawn feed(c) . 0 | out!0 stop
+C12 | F6: the sender that has been blocked longest is served | (νc:int, 1) c⟨9⟩ . spawn put_then_emit(c) . spawn feed(c) . spawn sink(c) . 0 | out!1 stop

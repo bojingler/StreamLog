@@ -1,0 +1,690 @@
+//! What the workers share: the resources (futures, channels, environment channels), the
+//! run queue, the census from which halting is detected, and the events of the run.
+//!
+//! **Where a task is.** A task is owned by exactly one place at a time: the worker that
+//! runs it, the run queue, the wait queue of the future or channel it is suspended on, the
+//! environment channel it is parked on (§5, F3), or the batcher while its `@gpu all`
+//! request is pending. Nothing else refers to it.
+//!
+//! **The wake protocol** (§5, F4 to F6). Each resource has one lock. An enabling operation
+//! changes the resource and, under the same lock, takes the waiters it wakes out of the
+//! wait queue and gives them status `run`: that is the logical wake, R-WAKE. Putting them
+//! on the run queue, the physical dispatch, happens after the lock is released. A task
+//! that suspends checks the condition and enters the wait queue under the same lock, so it
+//! cannot miss the operation that would have woken it. A resolved future wakes all its
+//! waiters; a message wakes one receiver and a freed slot one sender, each from the head
+//! of a first-in first-out queue, and a task that suspends again enters at the tail.
+//!
+//! **Halting** (§4.4). The census counts the tasks that exist, the *active* ones (status
+//! `run` or `srch`, and not parked on an environment channel) and the parked ones. Only an
+//! active task can make another task active, and the wake above is counted before the
+//! lock is released, so the count of active tasks reaches zero exactly when no task has a
+//! transition of its own. At that moment the state is terminal (`✓` if no task is left,
+//! `δ` otherwise) or quiescent (some task is parked), and it stays so until the
+//! environment supplies an input.
+//!
+//! **Bulk queries** (§5, *GPU phases*). A task at a `@gpu all` query hands its request,
+//! and itself, to the batcher; it is still in status `run` and still counted as active,
+//! because the pending batch contributes nothing to the state (§4.1). A batch is evaluated
+//! when it is full, when its oldest request has waited `t_flush`, or when no task is
+//! runnable: a worker that finds the run queue empty while no other worker is in a turn
+//! evaluates what is pending. The task comes back to the run queue with its answer and
+//! takes its transition, R-GPU-ALL or R-GPU-FAIL, in its next turn.
+//!
+//! Lock order: a resource or an environment channel, then the census, then the events or
+//! the run queue, then the state of the batcher. No lock is taken in the other direction;
+//! the batcher delivers answers while it holds no lock.
+
+use crate::Config;
+use crate::code::{Code, NodeId};
+use crate::sync::{AtomicBool, AtomicU64, Condvar, Mutex, MutexGuard, Ordering, RwLock};
+use crate::task::{Status, Task};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, PoisonError, Weak};
+use std::time::{Duration, Instant};
+use streamlog_core::{ErrorValue, FutState, Label, Outcome, Symbol, Term};
+use streamlog_delta::{Answer, Batcher, Delivery, Engine, Request};
+use streamlog_harness::{Entry, Query, SharedLog};
+
+/// Locks a mutex; a panic of another holder does not make the data unusable here.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Fut {
+    pub id: u32,
+    pub base: Symbol,
+    pub inner: Mutex<FutInner>,
+}
+
+pub struct FutInner {
+    pub state: FutState,
+    /// The tasks in status `waitf` on this future.
+    pub waiters: Vec<Box<Task>>,
+}
+
+pub struct Chan {
+    pub id: u32,
+    pub base: Symbol,
+    pub capacity: usize,
+    pub inner: Mutex<ChanInner>,
+}
+
+pub struct ChanInner {
+    pub queue: VecDeque<Term>,
+    /// The tasks in status `waitc`, first-in first-out.
+    pub receivers: VecDeque<Box<Task>>,
+    /// The tasks in status `blk`, first-in first-out.
+    pub senders: VecDeque<Box<Task>>,
+}
+
+#[derive(Clone)]
+pub enum Resource {
+    Fut(Arc<Fut>),
+    Chan(Arc<Chan>),
+}
+
+/// The tasks parked at a receive on one environment channel (F3), first-in first-out.
+#[derive(Default)]
+pub struct ExtChan {
+    pub parked: VecDeque<Box<Task>>,
+}
+
+/// The counts from which halting is detected, and how the run ended.
+#[derive(Clone, Debug, Default)]
+pub struct Census {
+    /// Tasks that exist.
+    pub live: usize,
+    /// Tasks in status `run` or `srch` that are not parked on an environment channel.
+    pub active: usize,
+    /// Tasks parked at a receive on an environment channel.
+    pub parked: usize,
+    /// An `err` label has been emitted.
+    pub errors: bool,
+    pub halted: Option<Outcome>,
+    /// The run was stopped: a resource limit, or a state for which there is no rule.
+    pub stopped: Option<Stop>,
+}
+
+/// Why the implementation stopped a run that had not halted.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Stop {
+    /// A resource limit was hit (§5, X5).
+    Resource(String),
+    /// A task reached a state for which the specification has no rule. Unreachable from a
+    /// well-typed program (Theorem 2).
+    Fault(String),
+}
+
+/// What the diagnostics say about one task that exists.
+#[derive(Clone, Debug)]
+pub struct Remaining {
+    pub id: u64,
+    pub status: Status,
+    pub node: NodeId,
+    /// The futures whose write capability the task holds.
+    pub owned: Vec<u32>,
+}
+
+impl Remaining {
+    fn of(task: &Task) -> Remaining {
+        Remaining { id: task.id, status: task.status, node: task.node, owned: task.owned.clone() }
+    }
+}
+
+/// What the host of a run observes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Event {
+    /// A visible label of a task: `c!v` or `err(e)`.
+    Label(Label),
+    /// The state has become quiescent (§4.4): the run waits for the environment.
+    Quiescent,
+    /// The run has halted with this outcome.
+    Halt(Outcome),
+    Stopped(Stop),
+}
+
+/// Who waits for the answer to a staged request.
+pub enum Waiter {
+    /// A task under the workers. It comes back to the run queue with its answer.
+    Task(Box<Task>),
+    /// The labelled task with this index under the controlled harness, which holds the
+    /// task itself: the answer is kept back until the commit of the query (§5.1).
+    Label(usize),
+}
+
+/// The batching backend of `@gpu all`.
+pub struct Bulk {
+    pub batcher: Batcher<Waiter>,
+    /// Test mode: the batch record and the test event sequence (§5.1).
+    pub record: Option<SharedLog>,
+    /// The answers for labelled tasks that have not been committed yet.
+    ready: Mutex<BTreeMap<usize, Answer>>,
+    arrived: Condvar,
+}
+
+/// The run queue.
+#[derive(Default)]
+struct RunQueue {
+    tasks: VecDeque<Box<Task>>,
+    /// The workers that are in a turn.
+    busy: usize,
+}
+
+#[derive(Default)]
+struct Events {
+    /// Every visible label so far, inputs included, in order.
+    trace: Vec<Label>,
+    /// What the host has not taken yet.
+    pending: VecDeque<Event>,
+}
+
+pub struct Shared {
+    pub code: Arc<Code>,
+    pub config: Config,
+    resources: RwLock<Vec<Resource>>,
+    pub ext: Vec<Mutex<ExtChan>>,
+    census: Mutex<Census>,
+    events: Mutex<Events>,
+    events_ready: Condvar,
+    queue: Mutex<RunQueue>,
+    work: Condvar,
+    stopping: AtomicBool,
+    /// The futures that the initial task allocated before it split, by name (`inspect`).
+    prefix: Mutex<BTreeMap<Symbol, u32>>,
+    task_ids: AtomicU64,
+    /// `None`: there are no batches, and `@gpu all` is evaluated at its own transition.
+    pub bulk: Option<Bulk>,
+}
+
+impl Shared {
+    pub fn new(code: Arc<Code>, config: Config) -> Arc<Shared> {
+        let ext = code.ext.iter().map(|_| Mutex::new(ExtChan::default())).collect();
+        Arc::new_cyclic(|me: &Weak<Shared>| {
+            let bulk = config.batch.map(|policy| {
+                let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
+                    Some(engine) => (engine.clone(), Some(code.bulk_engine())),
+                    None => (code.bulk_engine(), None),
+                };
+                let me = me.clone();
+                let deliver = move |waiter, delivery| {
+                    if let Some(rt) = me.upgrade() {
+                        rt.delivered(waiter, delivery);
+                    }
+                };
+                Bulk {
+                    batcher: Batcher::new(engine, fallback, policy, config.record.clone(), deliver),
+                    record: config.record.clone(),
+                    ready: Mutex::new(BTreeMap::new()),
+                    arrived: Condvar::new(),
+                }
+            });
+            Shared {
+                code,
+                config,
+                resources: RwLock::new(Vec::new()),
+                ext,
+                census: Mutex::new(Census::default()),
+                events: Mutex::new(Events::default()),
+                events_ready: Condvar::new(),
+                queue: Mutex::new(RunQueue::default()),
+                work: Condvar::new(),
+                stopping: AtomicBool::new(false),
+                prefix: Mutex::new(BTreeMap::new()),
+                task_ids: AtomicU64::new(0),
+                bulk,
+            }
+        })
+    }
+
+    pub fn next_task_id(&self) -> u64 {
+        self.task_ids.fetch_add(1, Ordering::Relaxed)
+    }
+
+    // -- resources ---------------------------------------------------------------------
+
+    fn register(&self, make: impl FnOnce(u32) -> Resource) -> u32 {
+        let mut all = self.resources.write().unwrap_or_else(PoisonError::into_inner);
+        let id = all.len() as u32;
+        all.push(make(id));
+        id
+    }
+
+    /// R-NEWF: a fresh future, unresolved.
+    pub fn new_future(&self, base: &Symbol) -> u32 {
+        self.register(|id| {
+            Resource::Fut(Arc::new(Fut {
+                id,
+                base: base.clone(),
+                inner: Mutex::new(FutInner { state: FutState::None, waiters: Vec::new() }),
+            }))
+        })
+    }
+
+    /// R-NEWC: a fresh channel with an empty mailbox.
+    pub fn new_channel(&self, base: &Symbol, capacity: u32) -> u32 {
+        self.register(|id| {
+            Resource::Chan(Arc::new(Chan {
+                id,
+                base: base.clone(),
+                capacity: capacity as usize,
+                inner: Mutex::new(ChanInner {
+                    queue: VecDeque::new(),
+                    receivers: VecDeque::new(),
+                    senders: VecDeque::new(),
+                }),
+            }))
+        })
+    }
+
+    pub fn resource(&self, id: u32) -> Option<Resource> {
+        self.resources.read().unwrap_or_else(PoisonError::into_inner).get(id as usize).cloned()
+    }
+
+    pub fn future(&self, id: u32) -> Option<Arc<Fut>> {
+        match self.resource(id) {
+            Some(Resource::Fut(f)) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn channel(&self, id: u32) -> Option<Arc<Chan>> {
+        match self.resource(id) {
+            Some(Resource::Chan(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn resources(&self) -> Vec<Resource> {
+        self.resources.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Records a future that the initial task allocated before it split, under its written
+    /// name. Of two with the same name the first is kept.
+    pub fn note_prefix(&self, base: &Symbol, id: u32) {
+        lock(&self.prefix).entry(base.clone()).or_insert(id);
+    }
+
+    /// The environment channels on which a task is parked at a receive, in declaration
+    /// order.
+    pub fn receiving(&self) -> Vec<Symbol> {
+        let mut out = Vec::new();
+        for (ext, (name, _)) in self.ext.iter().zip(&self.code.ext) {
+            if !lock(ext).parked.is_empty() {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
+    /// R-IN: the input `c?v`. The value goes to the task that has been parked longest at a
+    /// receive on `c`; with no such task the input is refused and nothing changes.
+    pub fn offer(&self, channel: &Symbol, value: &Term) -> Result<(), String> {
+        let Some(&ix) = self.code.ext_index.get(channel) else {
+            return Err(format!("`{channel}` is not an environment channel"));
+        };
+        let ty = &self.code.ext[ix as usize].1;
+        if !self.code.has_type(value, ty) {
+            return Err(format!("`{value}` is not a value of the payload type of `{channel}`"));
+        }
+        let mut ext = lock(&self.ext[ix as usize]);
+        let Some(mut task) = ext.parked.pop_front() else {
+            return Err(format!("no task is receiving on `{channel}`"));
+        };
+        task.status = Status::Run;
+        task.input = Some(value.clone());
+        self.unparked();
+        self.emit(Label::In(channel.clone(), value.clone()));
+        drop(ext);
+        self.dispatch(task);
+        Ok(())
+    }
+
+    /// `inspect(φ)`: the store entry of a prefix future.
+    pub fn inspect(&self, phi: &Symbol) -> Option<FutState> {
+        let id = *lock(&self.prefix).get(phi)?;
+        let fut = self.future(id)?;
+        let state = lock(&fut.inner).state.clone();
+        Some(state)
+    }
+
+    /// Resolves a future, by R-BIND or by the poisoning of R-ERROR, and wakes every task
+    /// that waits on it (F4, F6). `false` if the future was resolved already.
+    pub fn resolve(&self, id: u32, to: FutState) -> bool {
+        let Some(fut) = self.future(id) else { return false };
+        let mut inner = lock(&fut.inner);
+        if inner.state != FutState::None {
+            return false;
+        }
+        inner.state = to;
+        let mut woken = std::mem::take(&mut inner.waiters);
+        for task in &mut woken {
+            task.status = Status::Run;
+        }
+        self.woken(woken.len());
+        drop(inner);
+        for task in woken {
+            self.dispatch(task);
+        }
+        true
+    }
+
+    // -- the run queue -----------------------------------------------------------------
+
+    /// The physical dispatch: the task becomes available to the workers, at the back of
+    /// the queue (first-in first-out, so every runnable task is eventually scheduled: F2).
+    pub fn dispatch(&self, task: Box<Task>) {
+        lock(&self.queue).tasks.push_back(task);
+        self.work.notify_one();
+    }
+
+    /// The next task to run; waits while there is none. `None` when the run is over.
+    /// `after_turn`: the calling worker has just finished a turn.
+    pub fn next_task(&self, after_turn: bool) -> Option<Box<Task>> {
+        let mut queue = lock(&self.queue);
+        if after_turn {
+            queue.busy -= 1;
+        }
+        loop {
+            if self.stopping.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(task) = queue.tasks.pop_front() {
+                queue.busy += 1;
+                return Some(task);
+            }
+            // No task is runnable: the requests that are staged are evaluated now, so that
+            // a query is never delayed while the processors have nothing to do (§5). The
+            // worker that ends the last turn makes this check, so no other need be woken.
+            let pending = match &self.bulk {
+                Some(bulk) if queue.busy == 0 => bulk.batcher.pending() > 0,
+                _ => false,
+            };
+            if pending {
+                drop(queue);
+                if let Some(bulk) = &self.bulk {
+                    bulk.batcher.idle();
+                }
+                queue = lock(&self.queue);
+                continue;
+            }
+            queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    // -- bulk queries ------------------------------------------------------------------
+
+    /// The name of a query in the test log: `(task, query number)`.
+    fn tag(&self, task: &Task) -> Query {
+        (format!("t{}", task.id), task.committed as usize + 1)
+    }
+
+    /// Writes an entry of the test event sequence, in test mode.
+    pub fn note(&self, entry: impl FnOnce() -> Entry) {
+        if let Some(log) = self.bulk.as_ref().and_then(|bulk| bulk.record.as_ref()) {
+            log.push(entry());
+        }
+    }
+
+    /// `commit-begin` or `commit-end` for the bulk query at which the task stands or
+    /// stood, in test mode under the workers.
+    pub fn note_commit(&self, tag: &Option<Query>, end: bool) {
+        if let Some(tag) = tag {
+            let query = tag.clone();
+            self.note(
+                || if end { Entry::CommitEnd { query, bulk: true } } else { Entry::CommitBegin(query) },
+            );
+        }
+    }
+
+    /// The name of the task's query for the test log, in test mode.
+    pub fn commit_tag(&self, task: &Task) -> Option<Query> {
+        self.bulk.as_ref()?.record.as_ref().map(|_| self.tag(task))
+    }
+
+    /// Stages the request of a task that stands at a `@gpu all` query and hands the task
+    /// to the batcher. `Err` gives the task back if there is no batcher.
+    pub fn stage(&self, task: Box<Task>, request: Request) -> Result<(), Box<Task>> {
+        let Some(bulk) = &self.bulk else { return Err(task) };
+        let tag = bulk.record.as_ref().map(|_| self.tag(&task));
+        bulk.batcher.submit(request, tag, Waiter::Task(task));
+        Ok(())
+    }
+
+    /// An answer arrives from the batcher. Nothing of it takes effect here: the task takes
+    /// its transition when it runs again (§5.1, *Staging and commitment*, rules 3 and 4).
+    fn delivered(&self, waiter: Waiter, delivery: Delivery) {
+        match (waiter, delivery) {
+            (_, Err(why)) => {
+                self.stop(Stop::Fault(why));
+                if let Some(bulk) = &self.bulk {
+                    bulk.arrived.notify_all();
+                }
+            }
+            (Waiter::Task(mut task), Ok(answer)) => {
+                task.delivered = Some(answer);
+                self.dispatch(task);
+            }
+            (Waiter::Label(i), Ok(answer)) => {
+                if let Some(bulk) = &self.bulk {
+                    lock(&bulk.ready).insert(i, answer);
+                    bulk.arrived.notify_all();
+                }
+            }
+        }
+    }
+
+    /// Whether the answer for the labelled task has arrived and is being held back.
+    pub fn is_ready(&self, label: usize) -> bool {
+        self.bulk.as_ref().is_some_and(|bulk| lock(&bulk.ready).contains_key(&label))
+    }
+
+    /// Takes the answer for the labelled task; waits for it up to `patience`.
+    pub fn take_ready(&self, label: usize, patience: Duration) -> Option<Answer> {
+        let bulk = self.bulk.as_ref()?;
+        let deadline = Instant::now() + patience;
+        let mut ready = lock(&bulk.ready);
+        loop {
+            if let Some(answer) = ready.remove(&label) {
+                return Some(answer);
+            }
+            let left = deadline.checked_duration_since(Instant::now())?;
+            if left.is_zero() || lock(&self.census).stopped.is_some() {
+                return None;
+            }
+            ready = bulk.arrived.wait_timeout(ready, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Every task that is not being run at this moment: the suspended ones, the parked
+    /// ones and the ones on the run queue, by identity. After the run has halted or the
+    /// workers have stopped these are all the tasks there are.
+    pub fn remaining(&self) -> Vec<Remaining> {
+        let mut out = Vec::new();
+        for resource in self.resources() {
+            match resource {
+                Resource::Fut(f) => out.extend(lock(&f.inner).waiters.iter().map(|t| Remaining::of(t))),
+                Resource::Chan(c) => {
+                    let inner = lock(&c.inner);
+                    out.extend(inner.receivers.iter().chain(inner.senders.iter()).map(|t| Remaining::of(t)));
+                }
+            }
+        }
+        for ext in &self.ext {
+            out.extend(lock(ext).parked.iter().map(|t| Remaining::of(t)));
+        }
+        out.extend(lock(&self.queue).tasks.iter().map(|t| Remaining::of(t)));
+        if let Some(bulk) = &self.bulk {
+            bulk.batcher.for_each_pending(|waiter| {
+                if let Waiter::Task(t) = waiter {
+                    out.push(Remaining::of(t));
+                }
+            });
+        }
+        out.sort_by_key(|t| t.id);
+        out
+    }
+
+    /// Takes every task off the run queue (the controlled harness holds them itself).
+    pub fn drain_queue(&self) -> Vec<Box<Task>> {
+        lock(&self.queue).tasks.drain(..).collect()
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// Ends the work of the workers: none takes another task.
+    pub fn stop_workers(&self) {
+        // Under the queue lock, so that no worker checks the flag and then waits.
+        let queue = lock(&self.queue);
+        self.stopping.store(true, Ordering::SeqCst);
+        drop(queue);
+        self.work.notify_all();
+    }
+
+    // -- the census --------------------------------------------------------------------
+
+    fn report(&self, event: Event) {
+        lock(&self.events).pending.push_back(event);
+        self.events_ready.notify_all();
+    }
+
+    /// Called with the census locked after the number of active tasks went down.
+    fn settle(&self, census: &mut Census) {
+        if census.active > 0 || census.halted.is_some() || census.stopped.is_some() {
+            return;
+        }
+        if census.parked > 0 {
+            self.report(Event::Quiescent);
+            return;
+        }
+        // Terminal (§4.4): R-HALT.
+        let outcome = if census.live == 0 { Outcome::Completed } else { Outcome::Deadlocked };
+        census.halted = Some(outcome);
+        self.report(Event::Halt(outcome));
+        self.stop_workers();
+    }
+
+    /// A task came to exist (the initial task, R-SPAWN, the second task of R-PAR). `false`
+    /// if the limit on live tasks is reached; the task must then not be started.
+    pub fn born(&self) -> bool {
+        let mut census = lock(&self.census);
+        if census.live >= self.config.max_tasks {
+            return false;
+        }
+        census.live += 1;
+        census.active += 1;
+        true
+    }
+
+    /// R-WAKE for `n` tasks. Called under the lock of the resource.
+    pub fn woken(&self, n: usize) {
+        lock(&self.census).active += n;
+    }
+
+    /// A task suspended (R-WAIT-SUSP, R-RECV-EMPTY, R-SEND-BLK). Called under the lock of
+    /// the resource, after the task entered its wait queue.
+    pub fn suspended(&self) {
+        let mut census = lock(&self.census);
+        census.active -= 1;
+        self.settle(&mut census);
+    }
+
+    /// A task ended or failed (R-END, R-ERROR).
+    pub fn gone(&self) {
+        let mut census = lock(&self.census);
+        census.live -= 1;
+        census.active -= 1;
+        self.settle(&mut census);
+    }
+
+    /// A task parked at a receive on an environment channel. Called under the lock of
+    /// that channel, after the task entered its queue.
+    pub fn parked(&self) {
+        let mut census = lock(&self.census);
+        census.parked += 1;
+        census.active -= 1;
+        self.settle(&mut census);
+    }
+
+    /// R-IN: a parked task took an input. Called under the lock of the channel.
+    pub fn unparked(&self) {
+        let mut census = lock(&self.census);
+        census.parked -= 1;
+        census.active += 1;
+    }
+
+    /// A copy of the counts.
+    pub fn census(&self) -> Census {
+        lock(&self.census).clone()
+    }
+
+    /// Stops a run that has not halted: a resource limit, or a state without a rule.
+    pub fn stop(&self, why: Stop) {
+        let mut census = lock(&self.census);
+        if census.halted.is_none() && census.stopped.is_none() {
+            census.stopped = Some(why.clone());
+            self.report(Event::Stopped(why));
+        }
+        drop(census);
+        self.stop_workers();
+    }
+
+    // -- events ------------------------------------------------------------------------
+
+    /// A visible label of a task. Inputs are recorded in the trace and not reported back
+    /// to the host that supplied them.
+    pub fn emit(&self, label: Label) {
+        if matches!(label, Label::Err(_)) {
+            lock(&self.census).errors = true;
+        }
+        let mut events = lock(&self.events);
+        if !matches!(label, Label::In(..)) {
+            events.pending.push_back(Event::Label(label.clone()));
+        }
+        events.trace.push(label);
+        drop(events);
+        self.events_ready.notify_all();
+    }
+
+    pub fn emit_error(&self, e: &ErrorValue) {
+        self.emit(Label::Err(e.clone()));
+    }
+
+    /// The visible labels so far, in order, inputs included; the outcome is not a member.
+    pub fn trace(&self) -> Vec<Label> {
+        lock(&self.events).trace.clone()
+    }
+
+    /// The next event for the host; waits for it without limit.
+    pub fn wait_event(&self) -> Event {
+        let mut events = lock(&self.events);
+        loop {
+            if let Some(event) = events.pending.pop_front() {
+                return event;
+            }
+            events = self.events_ready.wait(events).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// The next event for the host; waits for one for at most `timeout`.
+    pub fn next_event(&self, timeout: Duration) -> Option<Event> {
+        let deadline = Instant::now() + timeout;
+        let mut events = lock(&self.events);
+        loop {
+            if let Some(event) = events.pending.pop_front() {
+                return Some(event);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (guard, _) = self
+                .events_ready
+                .wait_timeout(events, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner);
+            events = guard;
+        }
+    }
+}

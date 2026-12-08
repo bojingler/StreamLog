@@ -1,0 +1,241 @@
+//! Differential runs against the reference machine, on generated well-typed programs.
+//!
+//! A concurrent program has many executions and one run of the runtime shows one of them.
+//! What is checked is the per-run criterion: the labels the runtime produced, and the way
+//! the run ended, must be an execution of the model, which the reference machine decides
+//! by search ([`streamlog_psi::admits`]). A single-task program has one visible trace, and
+//! there the two machines must agree outright.
+//!
+//! The number of generated programs per test is `STREAMLOG_PROPERTY_RUNS` (default 150).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+use streamlog_check::check_program;
+use streamlog_core::{Label, Outcome, Program, Symbol, Term};
+use streamlog_gen::{Rng, concurrent_program, eligible};
+use streamlog_harness::run_default;
+use streamlog_pim::code::Code;
+use streamlog_pim::{Config, ControlledRun, Event, Machine as Pim};
+use streamlog_psi::{End, Ending, Fired, Machine as Psi, Schedule, Silent, State, admits, run, show_trace};
+use streamlog_syntax::load_formal;
+
+const WATCHDOG: Duration = Duration::from_secs(30);
+
+fn runs() -> u64 {
+    std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(150)
+}
+
+fn load(src: &str, what: &str) -> (Program, Arc<Code>) {
+    let prog = load_formal(src)
+        .unwrap_or_else(|d| panic!("{what}: the generated program does not parse: {d:?}\n{src}"));
+    check_program(&prog).unwrap_or_else(|e| {
+        let errors: Vec<String> = e.iter().map(ToString::to_string).collect();
+        panic!("{what}: the generated program is rejected: {}\n{src}", errors.join("; "))
+    });
+    let code = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+    (prog, code)
+}
+
+/// One run on the runtime. The environment answers the first `inputs` quiescent states
+/// with an integer on the first channel that has a receiver, then stays silent.
+fn pim_run(code: &Arc<Code>, config: Config, inputs: usize, what: &str) -> (Vec<Label>, Ending) {
+    let machine = Pim::start(code.clone(), config);
+    let (mut left, mut value) = (inputs, 40);
+    loop {
+        match machine.next_event(WATCHDOG) {
+            Some(Event::Label(_)) => {}
+            Some(Event::Halt(outcome)) => return (machine.trace(), Ending::Halted(outcome)),
+            Some(Event::Quiescent) => {
+                if left == 0 {
+                    return (machine.trace(), Ending::Waiting);
+                }
+                left -= 1;
+                value += 1;
+                let receiving = machine.receiving();
+                let c = receiving.first().unwrap_or_else(|| panic!("{what}: quiescent without a receiver"));
+                machine.offer(c, &Term::Int(value)).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+            Some(Event::Stopped(why)) => panic!("{what}: the run was stopped: {why:?}"),
+            None => {
+                panic!("{what}: no event within {WATCHDOG:?}; {:?}; {:?}", machine.census(), machine.trace())
+            }
+        }
+    }
+}
+
+fn show(trace: &[Label], ending: Ending) -> String {
+    let mut out: Vec<String> = trace.iter().map(ToString::to_string).collect();
+    match ending {
+        Ending::Halted(outcome) => out.push(Label::Halt(outcome).to_string()),
+        Ending::Waiting => out.push("(waiting)".to_string()),
+        Ending::Open => {}
+    }
+    out.join(" ")
+}
+
+/// The configurations a generated program is run under.
+fn configs(seed: u64) -> Vec<Config> {
+    vec![
+        Config { workers: 1, ..Config::default() },
+        Config { workers: 2, quantum: 1, ..Config::default() },
+        Config { workers: 4, quantum: 1 + (seed % 7) as u32, jitter: Some(seed), ..Config::default() },
+        Config { workers: 16, quantum: 3 + (seed % 40) as u32, jitter: Some(seed + 1), ..Config::default() },
+    ]
+}
+
+#[test]
+fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
+    let (mut conclusive, mut open, mut completed, mut deadlocked, mut waiting, mut with_errors, mut rejected) =
+        (0, 0, 0, 0, 0, 0, 0);
+    for seed in 0..runs() {
+        let src = concurrent_program(&mut Rng::new(seed), 6 + (seed % 30) as usize);
+        let what = format!("seed {seed}");
+        let (prog, code) = load(&src, &what);
+        let reference = Psi::new(&prog).unwrap();
+        // The search for an execution is done once per distinct observation.
+        let mut verdicts: BTreeMap<String, Option<bool>> = BTreeMap::new();
+        for config in configs(seed) {
+            let (trace, ending) = pim_run(&code, config.clone(), (seed % 3) as usize, &what);
+            let shown = show(&trace, ending);
+            match ending {
+                Ending::Halted(Outcome::Completed) => completed += 1,
+                Ending::Halted(Outcome::Deadlocked) => deadlocked += 1,
+                _ => waiting += 1,
+            }
+            with_errors += trace.iter().any(|l| matches!(l, Label::Err(_))) as usize;
+            let verdict = *verdicts.entry(shown.clone()).or_insert_with(|| {
+                admits(&reference, reference.initial(), &trace, ending, 400_000)
+                    .unwrap_or_else(|why| panic!("{what}: {why}\n{src}"))
+            });
+            match verdict {
+                Some(true) => conclusive += 1,
+                None => open += 1,
+                Some(false) => panic!(
+                    "{what} under {config:?}: the runtime produced `{shown}`, which is not an execution of the model\n{src}"
+                ),
+            }
+            // The search has teeth: with a label in front that no task can emit, the same
+            // observation is not an execution.
+            if seed % 5 == 0 {
+                let mut altered = vec![Label::Out(Symbol::new("no-such-channel"), Term::Int(0))];
+                altered.extend(trace.iter().cloned());
+                let verdict = admits(&reference, reference.initial(), &altered, ending, 400_000)
+                    .unwrap_or_else(|why| panic!("{what}: {why}\n{src}"));
+                assert_ne!(verdict, Some(true), "{what}: an impossible observation is accepted\n{src}");
+                rejected += (verdict == Some(false)) as usize;
+            }
+        }
+    }
+    println!(
+        "{conclusive} runs are executions of the model, {open} without conclusion; {completed} completed, {deadlocked} deadlocked, {waiting} waiting, {with_errors} with errors; {rejected} altered observations rejected"
+    );
+    assert!(
+        completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && rejected > 0,
+        "the runs are not varied enough"
+    );
+    assert!(conclusive > 9 * open, "too many runs without conclusion: {open} of {}", conclusive + open);
+}
+
+/// The visible trace of a single-task program on the reference machine, or `None` if it
+/// has no outcome within the step budget.
+fn reference_trace(prog: &Program, budget: usize) -> Option<String> {
+    let machine = Psi::new(prog).unwrap();
+    let mut state = machine.initial();
+    let mut observe = |_: &State, _: &Fired| Ok(());
+    let (trace, end) =
+        run(&machine, &mut state, &Schedule::RoundRobin, &mut Silent, budget, &mut observe).unwrap();
+    matches!(end, End::Halted(_)).then(|| show_trace(&trace))
+}
+
+/// A generated program as a function of the query operator.
+type Case = Box<dyn Fn(&str) -> String>;
+
+#[test]
+fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
+    let (mut compared, mut dfs_compared, mut failures) = (0, 0, 0);
+    for seed in 0..runs() {
+        let fragment = eligible(&mut Rng::new(seed));
+        let mut cases: Vec<Case> = Vec::new();
+        for q in &fragment.queries {
+            let (fragment, q) = (fragment.clone(), q.clone());
+            cases.push(Box::new(move |op| fragment.program(&q, op)));
+        }
+        for pair in fragment.queries.windows(2) {
+            let (fragment, first, second) = (fragment.clone(), pair[0].clone(), pair[1].clone());
+            if fragment.program_with_bound_destination(&first, &second, "all").is_some() {
+                cases.push(Box::new(move |op| {
+                    fragment.program_with_bound_destination(&first, &second, op).unwrap()
+                }));
+            }
+        }
+        for (i, case) in cases.iter().enumerate() {
+            for op in ["tabled all", "@gpu all", "all"] {
+                let what = format!("seed {seed}, case {i}, `{op}`");
+                let src = case(op);
+                let (prog, code) = load(&src, &what);
+                // `all` may search forever; then there is nothing to compare.
+                let budget = if op == "all" { 600 } else { 10_000 };
+                let Some(expected) = reference_trace(&prog, budget) else {
+                    assert_eq!(op, "all", "{what}: the reference has no outcome\n{src}");
+                    continue;
+                };
+                failures += expected.contains("err(fail)") as usize;
+                dfs_compared += (op == "all") as usize;
+
+                // Under the machine's own scheduler.
+                let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
+                let (trace, ending) = pim_run(&code, config, 0, &what);
+                assert_eq!(
+                    show(&trace, ending),
+                    expected,
+                    "{what}: the runtime differs from the reference\n{src}"
+                );
+
+                // Under the controlled harness, with the default script.
+                let mut test_mode =
+                    ControlledRun::new(code.clone(), &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                let controlled =
+                    run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                assert_eq!(controlled.trace(), expected, "{what}: the harness changes the events\n{src}");
+                compared += 1;
+            }
+        }
+    }
+    println!("{compared} runs compared, {dfs_compared} of them with `all`; {failures} end in err(fail)");
+    assert!(compared > 0 && dfs_compared > 0 && failures > 0, "the generated queries are not varied enough");
+}
+
+#[test]
+fn ext_is_the_relation_the_reference_computes() {
+    let mut nonempty = 0;
+    for seed in 0..runs() {
+        let fragment = eligible(&mut Rng::new(seed));
+        let src = fragment.program(&fragment.queries[0], "tabled all");
+        let (prog, _) = load(&src, &format!("seed {seed}"));
+        let extensions = streamlog_pim::tabled::extensions(&prog).unwrap();
+        for (p, _) in &fragment.preds {
+            let p = Symbol::new(p);
+            let expected = streamlog_psi::ext::ext(&prog, &p).unwrap();
+            let found =
+                extensions.get(&p).unwrap_or_else(|| panic!("seed {seed}: no extension for `{p}`\n{src}"));
+            assert_eq!(found, &expected, "seed {seed}: ext({p}) differs from the reference\n{src}");
+            nonempty += !expected.is_empty() as usize;
+        }
+
+        // The same program as rules over variables and constants, with the equations of
+        // its clauses solved: their least model, by the definition and through the
+        // primitives of the reference device, is the same relation again.
+        let rules = streamlog_pim::tabled::rules(&prog).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
+        let by_definition = streamlog_delta::datalog::naive(&rules).unwrap();
+        let on_device = streamlog_delta::datalog::evaluate(&streamlog_delta::Cpu, &rules).unwrap();
+        assert_eq!(on_device.ext, by_definition, "seed {seed}\n{src}");
+        assert!(!by_definition.is_empty(), "seed {seed}: no derived predicate\n{src}");
+        for (p, rows) in &by_definition {
+            assert_eq!(rows, &extensions[p], "seed {seed}: ext({p}) of the rules differs\n{src}");
+        }
+        let from_rules = streamlog_pim::tabled::extensions_from(&prog, by_definition).unwrap();
+        assert_eq!(from_rules, extensions, "seed {seed}\n{src}");
+    }
+    assert!(nonempty > 0);
+}

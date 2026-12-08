@@ -1,0 +1,22 @@
+//! PSI: the sequential reference machine of StreamLog. It executes the rules of
+//! specification §3 literally, one rule per transition, and checks configuration typing
+//! (§4.1) after every transition. It is the executable semantics of §6 item 8 and the
+//! reference evaluator of §5.1; it is built to be obviously right, not to be fast.
+
+pub mod controlled;
+pub mod explore;
+pub mod ext;
+pub mod machine;
+pub mod report;
+pub mod run;
+pub mod search;
+pub mod uncontrolled;
+pub mod validate;
+
+pub use controlled::ControlledRun;
+pub use explore::{Coverage, Ending, admits, check_script, inspect};
+pub use machine::{Enabled, Fired, Machine, Mailbox, Rule, State, Status, Task};
+pub use report::{deadlock_report, interruption_report};
+pub use run::{End, Environment, Schedule, Silent, run, show_trace};
+pub use uncontrolled::UncontrolledRun;
+pub use validate::{task_typed, validate};

@@ -1,0 +1,369 @@
+//! The device contract (`docs/device-abi.md`): buffers of unsigned 32-bit integers and the
+//! relational primitives over them, and the `cpu` device, which implements each primitive
+//! in the plainest way and is the oracle for every other device.
+//!
+//! A device sees numbers only. Each result is a function of the inputs: a device has no
+//! latitude in what a primitive returns, only in how it computes it.
+//!
+//! **Tables.** A table of `cols` columns and `rows` rows is one buffer of `cols · rows`
+//! elements, column after column: the element of column `j` in row `i` is at `j · rows + i`.
+//!
+//! **Plans.** `matches` and `project` read a *plan*, the encoding of a batch of requests:
+//!
+//! ```text
+//! plan[0]                 R, the number of requests
+//! plan[1 + 7r ..][..7]    the head of request r:
+//!                           pair_start   the number of (request, row) pairs before r
+//!                           row_start    the first row of the relation that r looks at
+//!                           rows         how many rows it looks at
+//!                           pattern      index in the plan of its pattern
+//!                           arity        the number of columns of its relation
+//!                           projection   index in the plan of its projection
+//!                           width        the number of projected columns
+//! pattern                 per column three elements: the offset of the column in the
+//!                         store; a kind; a value. Kind 0: no condition. Kind 1: the row
+//!                         has `value` in this column. Kind 2: the row has the same element
+//!                         in this column as in the column at offset `value` of the store.
+//! projection              per projected column its offset in the store
+//! ```
+//!
+//! The pairs of a plan are numbered request after request, and within a request row after
+//! row. Every request of a plan looks at one row at least.
+
+use std::collections::BTreeMap;
+
+/// The value that is no code.
+pub const NONE: u32 = u32::MAX;
+
+/// The number of elements of the head of a request in a plan.
+pub const HEAD: usize = 7;
+pub const ANY: u32 = 0;
+pub const CONST: u32 = 1;
+pub const SAME: u32 = 2;
+
+pub type Res<T> = Result<T, String>;
+
+/// A device. Every primitive accepts the length zero. A failure is reported as `Err` and is
+/// never absorbed into a result.
+pub trait Device: Send + Sync + 'static {
+    type Buffer: Send + Sync + 'static;
+
+    /// The name that the batch record carries.
+    fn name(&self) -> &str;
+
+    fn upload(&self, data: &[u32]) -> Res<Self::Buffer>;
+
+    /// The first `len` elements of the buffer.
+    fn download(&self, buffer: &Self::Buffer, len: usize) -> Res<Vec<u32>>;
+
+    /// The ranges put one after the other in a new buffer: of each part `(buffer, start,
+    /// len)` the `len` elements from `start`. Because a table is stored column after
+    /// column, this is how columns are taken from tables and put side by side.
+    fn assemble(&self, parts: &[(&Self::Buffer, usize, usize)]) -> Res<Self::Buffer>;
+
+    /// One flag per pair of the plan: 1 if the row satisfies the pattern of the request.
+    fn matches(&self, store: &Self::Buffer, plan: &Self::Buffer, pairs: usize) -> Res<Self::Buffer>;
+
+    /// The exclusive prefix sums `yᵢ = x₀ + … + xᵢ₋₁` of the first `n` elements, and their
+    /// total. The total must be below 2³².
+    fn scan(&self, x: &Self::Buffer, n: usize) -> Res<(Self::Buffer, usize)>;
+
+    /// The indices of the flags that are 1, ascending. `positions` is the scan of the
+    /// flags and `total` its total.
+    fn compact(
+        &self,
+        flags: &Self::Buffer,
+        positions: &Self::Buffer,
+        n: usize,
+        total: usize,
+    ) -> Res<Self::Buffer>;
+
+    /// For the pairs listed in `pairs`: a table of `1 + width` columns and `found` rows.
+    /// The first column is the number of the request of the pair; the others are the
+    /// projected columns of its row, and zero beyond the width of the request.
+    fn project(
+        &self,
+        store: &Self::Buffer,
+        plan: &Self::Buffer,
+        pairs: &Self::Buffer,
+        found: usize,
+        width: usize,
+    ) -> Res<Self::Buffer>;
+
+    /// The rows of a table at the given indices: a table of `cols` columns and `m` rows.
+    fn gather(
+        &self,
+        table: &Self::Buffer,
+        rows: usize,
+        cols: usize,
+        index: &Self::Buffer,
+        m: usize,
+    ) -> Res<Self::Buffer>;
+
+    /// The permutation that sorts the rows of a table lexicographically; equal rows keep
+    /// their order.
+    fn sort(&self, table: &Self::Buffer, rows: usize, cols: usize) -> Res<Self::Buffer>;
+
+    /// Flags: 1 on every row that differs from the row before it, and on the first row.
+    fn unique(&self, table: &Self::Buffer, rows: usize, cols: usize) -> Res<Self::Buffer>;
+
+    /// The pairs `(i, j)` of a row of `a` and a row of `b` that are equal, ascending in
+    /// `(i, j)`: two buffers and their length. `a` has `n` rows, `b` has `m`, both `cols`
+    /// columns: the key columns of the join.
+    fn join(
+        &self,
+        a: &Self::Buffer,
+        n: usize,
+        b: &Self::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<(Self::Buffer, Self::Buffer, usize)>;
+
+    /// Flags on the rows of `a`: 1 if the row is not a row of `b`. The rows of `b` are
+    /// distinct and ascend lexicographically.
+    fn difference(
+        &self,
+        a: &Self::Buffer,
+        n: usize,
+        b: &Self::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<Self::Buffer>;
+}
+
+/// The head of request `r` of a plan.
+pub struct Head {
+    pub pair_start: usize,
+    pub row_start: usize,
+    pub rows: usize,
+    pub pattern: usize,
+    pub arity: usize,
+    pub projection: usize,
+    pub width: usize,
+}
+
+impl Head {
+    pub fn read(plan: &[u32], r: usize) -> Head {
+        let h = &plan[1 + HEAD * r..1 + HEAD * (r + 1)];
+        Head {
+            pair_start: h[0] as usize,
+            row_start: h[1] as usize,
+            rows: h[2] as usize,
+            pattern: h[3] as usize,
+            arity: h[4] as usize,
+            projection: h[5] as usize,
+            width: h[6] as usize,
+        }
+    }
+}
+
+/// The request to which a pair of the plan belongs: the last one that starts at or before
+/// it.
+pub fn request_of(plan: &[u32], pair: usize) -> usize {
+    let requests = plan[0] as usize;
+    let (mut low, mut high) = (0, requests);
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if plan[1 + HEAD * mid] as usize <= pair {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+fn row_of(table: &[u32], rows: usize, cols: usize, i: usize) -> impl Iterator<Item = u32> + '_ {
+    (0..cols).map(move |j| table[j * rows + i])
+}
+
+fn need(what: &str, buffer: &[u32], len: usize) -> Res<()> {
+    if buffer.len() >= len {
+        Ok(())
+    } else {
+        Err(format!("{what}: the buffer holds {} elements, {len} are needed", buffer.len()))
+    }
+}
+
+/// The reference device: every primitive by the shortest sequential program.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cpu;
+
+impl Device for Cpu {
+    type Buffer = Vec<u32>;
+
+    fn name(&self) -> &str {
+        "cpu"
+    }
+
+    fn upload(&self, data: &[u32]) -> Res<Vec<u32>> {
+        Ok(data.to_vec())
+    }
+
+    fn download(&self, buffer: &Vec<u32>, len: usize) -> Res<Vec<u32>> {
+        need("download", buffer, len)?;
+        Ok(buffer[..len].to_vec())
+    }
+
+    fn matches(&self, store: &Vec<u32>, plan: &Vec<u32>, pairs: usize) -> Res<Vec<u32>> {
+        let mut flags = Vec::with_capacity(pairs);
+        let requests = plan.first().copied().unwrap_or(0) as usize;
+        need("matches", plan, 1 + HEAD * requests)?;
+        for r in 0..requests {
+            let head = Head::read(plan, r);
+            if head.pair_start != flags.len() {
+                return Err(format!("matches: request {r} does not start at pair {}", flags.len()));
+            }
+            for i in head.row_start..head.row_start + head.rows {
+                let fits = (0..head.arity).all(|j| {
+                    let entry = &plan[head.pattern + 3 * j..head.pattern + 3 * j + 3];
+                    let here = store[entry[0] as usize + i];
+                    match entry[1] {
+                        ANY => true,
+                        CONST => here == entry[2],
+                        _ => here == store[entry[2] as usize + i],
+                    }
+                });
+                flags.push(u32::from(fits));
+            }
+        }
+        if flags.len() != pairs {
+            return Err(format!("matches: the plan has {} pairs, not {pairs}", flags.len()));
+        }
+        Ok(flags)
+    }
+
+    fn scan(&self, x: &Vec<u32>, n: usize) -> Res<(Vec<u32>, usize)> {
+        need("scan", x, n)?;
+        let mut out = Vec::with_capacity(n);
+        let mut sum = 0u64;
+        for v in &x[..n] {
+            out.push(sum as u32);
+            sum += u64::from(*v);
+        }
+        if sum >= u64::from(NONE) {
+            return Err("scan: the total does not fit in 32 bits".into());
+        }
+        Ok((out, sum as usize))
+    }
+
+    fn compact(&self, flags: &Vec<u32>, positions: &Vec<u32>, n: usize, total: usize) -> Res<Vec<u32>> {
+        need("compact", flags, n)?;
+        need("compact", positions, n)?;
+        let out: Vec<u32> = (0..n).filter(|i| flags[*i] != 0).map(|i| i as u32).collect();
+        if out.len() != total {
+            return Err(format!("compact: {} flags are set, not {total}", out.len()));
+        }
+        Ok(out)
+    }
+
+    fn project(
+        &self,
+        store: &Vec<u32>,
+        plan: &Vec<u32>,
+        pairs: &Vec<u32>,
+        found: usize,
+        width: usize,
+    ) -> Res<Vec<u32>> {
+        need("project", pairs, found)?;
+        let mut out = vec![0; (1 + width) * found];
+        for t in 0..found {
+            let pair = pairs[t] as usize;
+            let r = request_of(plan, pair);
+            let head = Head::read(plan, r);
+            let row = head.row_start + (pair - head.pair_start);
+            out[t] = r as u32;
+            for w in 0..head.width.min(width) {
+                out[(1 + w) * found + t] = store[plan[head.projection + w] as usize + row];
+            }
+        }
+        Ok(out)
+    }
+
+    fn assemble(&self, parts: &[(&Vec<u32>, usize, usize)]) -> Res<Vec<u32>> {
+        let mut out = Vec::with_capacity(parts.iter().map(|p| p.2).sum());
+        for (buffer, start, len) in parts {
+            need("assemble", buffer, start + len)?;
+            out.extend_from_slice(&buffer[*start..start + len]);
+        }
+        Ok(out)
+    }
+
+    fn gather(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        index: &Vec<u32>,
+        m: usize,
+    ) -> Res<Vec<u32>> {
+        need("gather", table, rows * cols)?;
+        need("gather", index, m)?;
+        let mut out = Vec::with_capacity(cols * m);
+        for j in 0..cols {
+            for i in &index[..m] {
+                let i = *i as usize;
+                if i >= rows {
+                    return Err(format!("gather: index {i} in a table of {rows} rows"));
+                }
+                out.push(table[j * rows + i]);
+            }
+        }
+        Ok(out)
+    }
+
+    fn sort(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
+        need("sort", table, rows * cols)?;
+        let mut perm: Vec<u32> = (0..rows as u32).collect();
+        // A stable sort: equal rows keep their order.
+        perm.sort_by(|a, b| {
+            row_of(table, rows, cols, *a as usize).cmp(row_of(table, rows, cols, *b as usize))
+        });
+        Ok(perm)
+    }
+
+    fn unique(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
+        need("unique", table, rows * cols)?;
+        Ok((0..rows)
+            .map(|i| u32::from(i == 0 || !row_of(table, rows, cols, i).eq(row_of(table, rows, cols, i - 1))))
+            .collect())
+    }
+
+    fn join(
+        &self,
+        a: &Vec<u32>,
+        n: usize,
+        b: &Vec<u32>,
+        m: usize,
+        cols: usize,
+    ) -> Res<(Vec<u32>, Vec<u32>, usize)> {
+        need("join", a, n * cols)?;
+        need("join", b, m * cols)?;
+        // The rows of `b` with each key, ascending.
+        let mut by_key: BTreeMap<Vec<u32>, Vec<u32>> = BTreeMap::new();
+        for j in 0..m {
+            by_key.entry(row_of(b, m, cols, j).collect()).or_default().push(j as u32);
+        }
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for i in 0..n {
+            let key: Vec<u32> = row_of(a, n, cols, i).collect();
+            for j in by_key.get(&key).into_iter().flatten() {
+                left.push(i as u32);
+                right.push(*j);
+            }
+        }
+        if left.len() as u64 >= u64::from(NONE) {
+            return Err("join: the result does not fit in 32 bits".into());
+        }
+        let total = left.len();
+        Ok((left, right, total))
+    }
+
+    fn difference(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Res<Vec<u32>> {
+        need("difference", a, n * cols)?;
+        need("difference", b, m * cols)?;
+        let known: std::collections::BTreeSet<Vec<u32>> =
+            (0..m).map(|j| row_of(b, m, cols, j).collect()).collect();
+        Ok((0..n).map(|i| u32::from(!known.contains(&row_of(a, n, cols, i).collect::<Vec<u32>>()))).collect())
+    }
+}

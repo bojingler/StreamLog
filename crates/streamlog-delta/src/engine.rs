@@ -1,0 +1,58 @@
+//! An engine evaluates batches of requests against `ext(p)`. It is the backend of the
+//! obligation of specification §3.6, parts 1 to 3; part 4, the destination, is the task's.
+//!
+//! Evaluation is not a transition: it produces no event and changes nothing a program can
+//! observe (§5.1, *Staging and commitment*, rule 2).
+
+use crate::request::{Answer, Request, answer};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use streamlog_core::{Symbol, Term};
+
+/// `ext(p)` as rows of terms, ascending in the canonical order and without repetition.
+pub type Rows = Arc<Vec<Vec<Term>>>;
+
+pub trait Engine: Send + Sync {
+    /// The device this engine evaluates on, as the batch record names it.
+    fn device(&self) -> &str;
+
+    /// Evaluates the requests together, as one physical batch: one answer per request, in
+    /// the order of the requests. An answer does not depend on the other requests of the
+    /// batch. `Err` reports a failure of the device; it never stands for an empty answer.
+    fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String>;
+}
+
+impl std::fmt::Debug for dyn Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the engine on `{}`", self.device())
+    }
+}
+
+/// The engine that reads `ext(p)` as rows of terms on the CPU, request by request. It
+/// follows the definition directly and is the oracle for the engines that run on a device.
+pub struct RowEngine {
+    ext: BTreeMap<Symbol, Rows>,
+}
+
+impl RowEngine {
+    /// `ext` maps every GPU-eligible predicate to its extension.
+    pub fn new(ext: BTreeMap<Symbol, Rows>) -> RowEngine {
+        RowEngine { ext }
+    }
+}
+
+impl Engine for RowEngine {
+    fn device(&self) -> &str {
+        "rows"
+    }
+
+    fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
+        batch
+            .iter()
+            .map(|request| match self.ext.get(&request.pred) {
+                Some(rows) => Ok(answer(request, rows)),
+                None => Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred)),
+            })
+            .collect()
+    }
+}

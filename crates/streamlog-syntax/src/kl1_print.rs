@@ -1,0 +1,259 @@
+//! Printing a core program in the KL1-flavoured syntax. Every binder is written out
+//! (`exists X : τ`), so the output reads back to the same program whatever the inference
+//! of implicit variables would have chosen.
+
+use crate::kl1::is_variable;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use streamlog_core::{
+    Action, Actual, AllKind, Cap, Goal, Mode, Name, ParamTy, PredKind, Proc, Program, Query, Symbol, Term, Ty,
+};
+
+/// A printer for one clause. Variables and bound names are capitalised; a second binder
+/// with the same spelling gets its identifier appended.
+struct Printer {
+    seen: BTreeMap<String, Vec<u32>>,
+}
+
+fn capitalised(base: &Symbol) -> String {
+    let s = base.as_str();
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c == '_' || c.is_uppercase() => s.to_string(),
+        Some(c) if c.to_uppercase().next() != Some(c) => c.to_uppercase().chain(chars).collect(),
+        // A first letter without an upper-case form.
+        _ => format!("V_{s}"),
+    }
+}
+
+fn ty(t: &Ty) -> String {
+    match t {
+        Ty::Int => "int".into(),
+        Ty::Str => "string".into(),
+        Ty::Data(d) => d.to_string(),
+        Ty::Ch(t) => format!("ch({})", ty(t)),
+        Ty::Fut(t) => format!("fut({})", ty(t)),
+        Ty::Set(t) => format!("set({})", ty(t)),
+    }
+}
+
+impl Printer {
+    fn new() -> Printer {
+        Printer { seen: BTreeMap::new() }
+    }
+
+    fn spelled(&mut self, base: &Symbol, id: u32) -> String {
+        let spelling = capitalised(base);
+        let ids = self.seen.entry(spelling.clone()).or_default();
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+        if ids[0] == id { spelling } else { format!("{spelling}_{id}") }
+    }
+
+    fn name(&mut self, n: &Name) -> String {
+        match n {
+            Name::Ext(b) => b.to_string(),
+            Name::Bound(b, id) => self.spelled(b, *id),
+            Name::Alloc(b, task, id) => format!("{}@{task}#{id}", capitalised(b)),
+        }
+    }
+
+    fn term(&mut self, t: &Term) -> String {
+        match t {
+            Term::Var(x) => self.spelled(&x.base, x.id),
+            Term::Int(n) => n.to_string(),
+            Term::Str(s) => format!("{:?}", s.as_ref()),
+            Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
+            Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
+            Term::Name(n) => self.name(n),
+            Term::Set(elems) => format!("{{{}}}", self.terms(elems)),
+            Term::Tup(args) => format!("tup({})", self.terms(args)),
+        }
+    }
+
+    fn terms(&mut self, ts: &[Term]) -> String {
+        ts.iter().map(|t| self.term(t)).collect::<Vec<_>>().join(", ")
+    }
+
+    fn query(&mut self, q: &Query) -> String {
+        format!("{}({})", q.pred, self.terms(&q.args))
+    }
+
+    fn cap(&mut self, c: &Cap) -> String {
+        match c {
+            Cap::Fut(n) => format!("{}!", self.name(n)),
+            Cap::Var(y) => self.spelled(&y.base, y.id),
+        }
+    }
+
+    fn actuals(&mut self, es: &[Actual]) -> String {
+        es.iter()
+            .map(|e| match e {
+                Actual::Term(t) => self.term(t),
+                Actual::Cap(c) => self.cap(c),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn action(&mut self, a: &Action) -> String {
+        match a {
+            Action::Send(k, t) => format!("{} ! {}", self.term(k), self.term(t)),
+            Action::Recv(k, x) => format!("{} ? {}", self.term(k), self.spelled(&x.base, x.id)),
+            Action::Unify(a, b) => format!("{} = {}", self.term(a), self.term(b)),
+            Action::Bind(w, t) => format!("{} := {}", self.cap(w), self.term(t)),
+            Action::Wait(k, x) => format!("wait({}, {})", self.term(k), self.spelled(&x.base, x.id)),
+            Action::Call(q, es) => format!("{q}({})", self.actuals(es)),
+            Action::Spawn(q, es) => format!("spawn {q}({})", self.actuals(es)),
+            Action::Once(q) => format!("once {}", self.query(q)),
+            Action::All(kind, d, t, q) => {
+                let op = match kind {
+                    AllKind::Dfs => "all",
+                    AllKind::Tabled => "tabled all",
+                    AllKind::Gpu => "@gpu all",
+                };
+                format!("{} = {op}({} : {})", self.term(d), self.term(t), self.query(q))
+            }
+        }
+    }
+
+    /// The goals of a sequence; `if` and `|` end it.
+    fn goals(&mut self, p: &Proc, out: &mut Vec<String>) {
+        match p {
+            Proc::Nil => {}
+            Proc::Act(a, rest) => {
+                out.push(self.action(a));
+                self.goals(rest, out);
+            }
+            Proc::If(q, p1, p2) => {
+                out.push(format!("if {} then {} else {}", self.query(q), self.proc(p1), self.proc(p2)));
+            }
+            Proc::Par(p, q) => out.push(format!("( {} | {} )", self.proc(p), self.proc(q))),
+            Proc::NewChan(c, t, capacity, rest) => {
+                out.push(format!("new {} : ch({}, {capacity})", self.name(c), ty(t)));
+                self.goals(rest, out);
+            }
+            Proc::NewFut(f, t, rest) => {
+                out.push(format!("new {} : fut({})", self.name(f), ty(t)));
+                self.goals(rest, out);
+            }
+            Proc::Exists(x, t, rest) => {
+                out.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
+                self.goals(rest, out);
+            }
+        }
+    }
+
+    fn proc(&mut self, p: &Proc) -> String {
+        let mut out = Vec::new();
+        self.goals(p, &mut out);
+        if out.is_empty() { "true".into() } else { out.join(", ") }
+    }
+
+    fn goal(&mut self, g: &Goal) -> String {
+        let mut out = Vec::new();
+        let mut g = g;
+        loop {
+            match g {
+                Goal::True => break,
+                Goal::Unify(a, b, rest) => {
+                    out.push(format!("{} = {}", self.term(a), self.term(b)));
+                    g = rest;
+                }
+                Goal::Call(q, rest) => {
+                    out.push(self.query(q));
+                    g = rest;
+                }
+                Goal::Exists(x, t, rest) => {
+                    out.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
+                    g = rest;
+                }
+            }
+        }
+        if out.is_empty() { "true".into() } else { out.join(", ") }
+    }
+}
+
+fn symbol(s: &Symbol, what: &str) -> Result<(), String> {
+    if is_variable(s.as_str()) {
+        Err(format!(
+            "{what} `{s}` starts with an upper-case letter or `_`, which the KL1-flavoured syntax reads as a variable"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn clause(out: &mut String, head: &Symbol, params: Vec<String>, body: String) {
+    if body == "true" {
+        let _ = writeln!(out, "{head}({}).", params.join(", "));
+    } else {
+        let _ = writeln!(out, "{head}({}) :- {body}.", params.join(", "));
+    }
+}
+
+/// Prints a whole program in the KL1-flavoured syntax. Fails if a global symbol is spelled
+/// like a variable; such a program has no rendering in this syntax.
+pub fn program_to_kl1(prog: &Program) -> Result<String, String> {
+    let mut out = String::new();
+    for d in &prog.datas {
+        symbol(&d.name, "the data type")?;
+        let mut alts = Vec::new();
+        for (name, tys) in &d.alts {
+            symbol(name, "the constructor")?;
+            alts.push(if tys.is_empty() {
+                name.to_string()
+            } else {
+                format!("{name}({})", tys.iter().map(ty).collect::<Vec<_>>().join(", "))
+            });
+        }
+        let _ = writeln!(out, ":- data {} = {}.", d.name, alts.join(" | "));
+    }
+    for (c, payload) in &prog.ext {
+        symbol(c, "the environment channel")?;
+        let _ = writeln!(out, ":- ext {c} : ch({}).", ty(payload));
+    }
+    let mode = |m: &Mode| if *m == Mode::In { "+" } else { "-" };
+    for sym in &prog.decl_order {
+        if let Some(sig) = prog.preds.get(sym) {
+            symbol(sym, "the predicate")?;
+            let params: Vec<String> =
+                sig.params.iter().map(|(m, t)| format!("{}{}", mode(m), ty(t))).collect();
+            if sig.kind == PredKind::Table {
+                let rows = prog.tables.get(sym).cloned().unwrap_or_default();
+                let mut p = Printer::new();
+                let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
+                let _ = writeln!(out, ":- table {sym}({}) = {{{}}}.", params.join(", "), rows.join(", "));
+            } else {
+                let _ = writeln!(out, ":- pred {sym}({}).", params.join(", "));
+            }
+            for c in prog.clauses.get(sym).into_iter().flatten() {
+                let mut p = Printer::new();
+                let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
+                let body = p.goal(&c.body);
+                clause(&mut out, sym, params, body);
+            }
+        } else if let Some(sig) = prog.procs.get(sym) {
+            symbol(sym, "the procedure")?;
+            let params: Vec<String> = sig
+                .params
+                .iter()
+                .map(|pt| match pt {
+                    ParamTy::Val(m, t) => format!("{}{}", mode(m), ty(t)),
+                    ParamTy::Prom(t) => format!("prom({})", ty(t)),
+                })
+                .collect();
+            let _ = writeln!(out, ":- proc {sym}({}).", params.join(", "));
+            for c in prog.proc_clauses.get(sym).into_iter().flatten() {
+                let mut p = Printer::new();
+                let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
+                let body = p.proc(&c.body);
+                clause(&mut out, sym, params, body);
+            }
+        }
+    }
+    let mut p = Printer::new();
+    let _ = writeln!(out, "main :- {}.", p.proc(&prog.main));
+    Ok(out)
+}

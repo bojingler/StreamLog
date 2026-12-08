@@ -1,0 +1,410 @@
+//! The OpenCL device: the kernels of `streamlog-delta` through the OpenCL C API.
+//!
+//! The library is loaded at run time, so a build needs no OpenCL headers or libraries and
+//! a machine without OpenCL reports that the device cannot be opened. The module uses the
+//! functions of OpenCL 1.2, which every later version still has.
+//!
+//! **Threads.** One lock per device serializes every call that touches a kernel or the
+//! memory of a buffer: setting the arguments of a kernel object is not thread-safe in
+//! OpenCL, and nothing may read a buffer while a kernel writes it.
+
+use crate::dynamic::Library;
+use std::ffi::{CString, c_char, c_void};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use streamlog_delta::kernels::{self, Kernel};
+use streamlog_delta::parallel::Launcher;
+
+/// A platform, device, context, queue, program, kernel, buffer or event.
+type Handle = *mut c_void;
+
+const SUCCESS: i32 = 0;
+const DEVICE_TYPE_GPU: u64 = 1 << 2;
+const DEVICE_TYPE_ALL: u64 = 0xFFFF_FFFF;
+const DEVICE_NAME: u32 = 0x102B;
+const MEM_READ_WRITE: u64 = 1 << 0;
+const MEM_COPY_HOST_PTR: u64 = 1 << 5;
+const PROGRAM_BUILD_LOG: u32 = 0x1183;
+const BLOCKING: u32 = 1;
+
+/// The functions of the OpenCL API that the device uses, with their C types.
+struct Api {
+    get_platform_ids: unsafe extern "C" fn(u32, *mut Handle, *mut u32) -> i32,
+    get_device_ids: unsafe extern "C" fn(Handle, u64, u32, *mut Handle, *mut u32) -> i32,
+    get_device_info: unsafe extern "C" fn(Handle, u32, usize, *mut c_void, *mut usize) -> i32,
+    create_context: unsafe extern "C" fn(
+        *const isize,
+        u32,
+        *const Handle,
+        *const c_void,
+        *mut c_void,
+        *mut i32,
+    ) -> Handle,
+    create_command_queue: unsafe extern "C" fn(Handle, Handle, u64, *mut i32) -> Handle,
+    create_program_with_source:
+        unsafe extern "C" fn(Handle, u32, *const *const c_char, *const usize, *mut i32) -> Handle,
+    build_program:
+        unsafe extern "C" fn(Handle, u32, *const Handle, *const c_char, *const c_void, *mut c_void) -> i32,
+    get_program_build_info: unsafe extern "C" fn(Handle, Handle, u32, usize, *mut c_void, *mut usize) -> i32,
+    create_kernel: unsafe extern "C" fn(Handle, *const c_char, *mut i32) -> Handle,
+    create_buffer: unsafe extern "C" fn(Handle, u64, usize, *mut c_void, *mut i32) -> Handle,
+    enqueue_read_buffer: unsafe extern "C" fn(
+        Handle,
+        Handle,
+        u32,
+        usize,
+        usize,
+        *mut c_void,
+        u32,
+        *const Handle,
+        *mut Handle,
+    ) -> i32,
+    set_kernel_arg: unsafe extern "C" fn(Handle, u32, usize, *const c_void) -> i32,
+    enqueue_nd_range_kernel: unsafe extern "C" fn(
+        Handle,
+        Handle,
+        u32,
+        *const usize,
+        *const usize,
+        *const usize,
+        u32,
+        *const Handle,
+        *mut Handle,
+    ) -> i32,
+    finish: unsafe extern "C" fn(Handle) -> i32,
+    release_mem_object: unsafe extern "C" fn(Handle) -> i32,
+}
+
+impl Api {
+    fn load() -> Result<Api, String> {
+        let library = Library::open(&[
+            "/System/Library/Frameworks/OpenCL.framework/OpenCL",
+            "libOpenCL.so.1",
+            "libOpenCL.so",
+        ])?;
+        // SAFETY: each field has the type that the OpenCL 1.2 headers declare for the
+        // function of that name (`cl_int` is `i32`, `cl_uint` and `cl_bool` are `u32`,
+        // `cl_bitfield` is `u64`, `size_t` is `usize`, `intptr_t` is `isize`, and every
+        // object is a pointer). The two callback parameters are only ever passed null.
+        unsafe {
+            Ok(Api {
+                get_platform_ids: library.function(c"clGetPlatformIDs")?,
+                get_device_ids: library.function(c"clGetDeviceIDs")?,
+                get_device_info: library.function(c"clGetDeviceInfo")?,
+                create_context: library.function(c"clCreateContext")?,
+                create_command_queue: library.function(c"clCreateCommandQueue")?,
+                create_program_with_source: library.function(c"clCreateProgramWithSource")?,
+                build_program: library.function(c"clBuildProgram")?,
+                get_program_build_info: library.function(c"clGetProgramBuildInfo")?,
+                create_kernel: library.function(c"clCreateKernel")?,
+                create_buffer: library.function(c"clCreateBuffer")?,
+                enqueue_read_buffer: library.function(c"clEnqueueReadBuffer")?,
+                set_kernel_arg: library.function(c"clSetKernelArg")?,
+                enqueue_nd_range_kernel: library.function(c"clEnqueueNDRangeKernel")?,
+                finish: library.function(c"clFinish")?,
+                release_mem_object: library.function(c"clReleaseMemObject")?,
+            })
+        }
+    }
+}
+
+fn ok(what: &str, status: i32) -> Result<(), String> {
+    if status == SUCCESS { Ok(()) } else { Err(format!("OpenCL: {what} failed with status {status}")) }
+}
+
+struct Inner {
+    api: Api,
+    context: Handle,
+    queue: Handle,
+    /// The kernel objects, in the order of `Kernel::ALL`.
+    kernels: Vec<Handle>,
+    /// The name of the OpenCL device.
+    name: String,
+    gate: Mutex<()>,
+}
+
+// SAFETY: OpenCL contexts, queues and memory objects may be used from any thread. Kernel
+// objects may not have their arguments set concurrently, and the memory of a buffer must
+// not be read while a kernel writes it: every such use holds `gate`. The context, the
+// queue and the kernels live as long as the process; they are not released.
+unsafe impl Send for Inner {}
+// SAFETY: as above.
+unsafe impl Sync for Inner {}
+
+/// The OpenCL launcher. Clones share one device.
+#[derive(Clone)]
+pub struct OpenCl(Arc<Inner>);
+
+pub struct ClBuffer {
+    raw: Handle,
+    len: usize,
+    owner: Arc<Inner>,
+}
+
+// SAFETY: a memory object may be used from any thread; its contents are only read or
+// written under the gate of its device.
+unsafe impl Send for ClBuffer {}
+// SAFETY: as above.
+unsafe impl Sync for ClBuffer {}
+
+impl Drop for ClBuffer {
+    fn drop(&mut self) {
+        // SAFETY: `raw` is a memory object that this value owns one reference to.
+        unsafe { (self.owner.api.release_mem_object)(self.raw) };
+    }
+}
+
+impl OpenCl {
+    /// Opens the first GPU of the first platform, or its first device of any kind, and
+    /// builds the kernels. `Err` says why there is no device.
+    pub fn open() -> Result<OpenCl, String> {
+        let api = Api::load()?;
+        let (mut platform, mut count): (Handle, u32) = (std::ptr::null_mut(), 0);
+        // SAFETY: room for one platform is passed, and the number found is written to
+        // `count`.
+        ok("clGetPlatformIDs", unsafe { (api.get_platform_ids)(1, &mut platform, &mut count) })?;
+        if count == 0 || platform.is_null() {
+            return Err("OpenCL has no platform on this machine".into());
+        }
+        let mut device: Handle = std::ptr::null_mut();
+        let mut found = 0;
+        for kind in [DEVICE_TYPE_GPU, DEVICE_TYPE_ALL] {
+            // SAFETY: room for one device is passed. A platform without a device of the
+            // kind returns an error status, which only means that the next kind is tried.
+            let status = unsafe { (api.get_device_ids)(platform, kind, 1, &mut device, &mut found) };
+            if status == SUCCESS && found > 0 && !device.is_null() {
+                break;
+            }
+            device = std::ptr::null_mut();
+        }
+        if device.is_null() {
+            return Err("OpenCL has no device on this machine".into());
+        }
+
+        let mut text = [0u8; 256];
+        let mut written = 0usize;
+        // SAFETY: the buffer and its size are passed together; the name is written as a
+        // NUL-terminated string of at most that size.
+        let status = unsafe {
+            (api.get_device_info)(device, DEVICE_NAME, text.len(), text.as_mut_ptr().cast(), &mut written)
+        };
+        let name = if status == SUCCESS {
+            String::from_utf8_lossy(&text[..written.min(text.len())]).trim_end_matches('\0').to_string()
+        } else {
+            "an OpenCL device".to_string()
+        };
+
+        let mut status = SUCCESS;
+        // SAFETY: no properties, one device, no callback; the status is written to
+        // `status`.
+        let context = unsafe {
+            (api.create_context)(
+                std::ptr::null(),
+                1,
+                &device,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                &mut status,
+            )
+        };
+        ok("clCreateContext", status)?;
+        // SAFETY: the context and the device are live; no queue properties.
+        let queue = unsafe { (api.create_command_queue)(context, device, 0, &mut status) };
+        ok("clCreateCommandQueue", status)?;
+
+        let source = CString::new(format!("{}{}", kernels::OPENCL, kernels::SOURCE))
+            .map_err(|_| "the kernel source contains a NUL byte".to_string())?;
+        let lines = [source.as_ptr()];
+        // SAFETY: one NUL-terminated string is passed; a null length array says so.
+        let program = unsafe {
+            (api.create_program_with_source)(context, 1, lines.as_ptr(), std::ptr::null(), &mut status)
+        };
+        ok("clCreateProgramWithSource", status)?;
+        // SAFETY: the program is built for the one device, without options or callback.
+        let built = unsafe {
+            (api.build_program)(program, 1, &device, std::ptr::null(), std::ptr::null(), std::ptr::null_mut())
+        };
+        if built != SUCCESS {
+            let mut log = vec![0u8; 16384];
+            let mut written = 0usize;
+            // SAFETY: the buffer and its size are passed together.
+            unsafe {
+                (api.get_program_build_info)(
+                    program,
+                    device,
+                    PROGRAM_BUILD_LOG,
+                    log.len(),
+                    log.as_mut_ptr().cast(),
+                    &mut written,
+                )
+            };
+            let log =
+                String::from_utf8_lossy(&log[..written.min(log.len())]).trim_end_matches('\0').to_string();
+            return Err(format!("the kernels do not compile for OpenCL (status {built}): {log}"));
+        }
+
+        let mut kernel_objects = Vec::with_capacity(Kernel::ALL.len());
+        for kernel in Kernel::ALL {
+            let name =
+                CString::new(kernel.name()).map_err(|_| "a kernel name with a NUL byte".to_string())?;
+            // SAFETY: the program is built and the name is NUL-terminated.
+            let object = unsafe { (api.create_kernel)(program, name.as_ptr(), &mut status) };
+            ok(&format!("clCreateKernel for `{}`", kernel.name()), status)?;
+            kernel_objects.push(object);
+        }
+        Ok(OpenCl(Arc::new(Inner {
+            api,
+            context,
+            queue,
+            kernels: kernel_objects,
+            name,
+            gate: Mutex::new(()),
+        })))
+    }
+
+    /// The name of the OpenCL device.
+    pub fn device_name(&self) -> &str {
+        &self.0.name
+    }
+
+    fn gate(&self) -> MutexGuard<'_, ()> {
+        self.0.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A buffer of `len` elements; with `data`, a copy of it.
+    fn buffer(&self, len: usize, data: Option<&[u32]>) -> Result<ClBuffer, String> {
+        // OpenCL has no buffer of size zero: an empty buffer gets one element.
+        let bytes = len.max(1).checked_mul(4).ok_or("a buffer that large has no size")?;
+        let mut status = SUCCESS;
+        let raw = match data.filter(|d| !d.is_empty()) {
+            // SAFETY: the host pointer is valid for `bytes` bytes (the slice has `len`
+            // elements and is not empty), and OpenCL copies from it before it returns.
+            Some(d) => unsafe {
+                (self.0.api.create_buffer)(
+                    self.0.context,
+                    MEM_READ_WRITE | MEM_COPY_HOST_PTR,
+                    bytes,
+                    d.as_ptr().cast_mut().cast(),
+                    &mut status,
+                )
+            },
+            // SAFETY: no host pointer is used without the copy flag.
+            None => unsafe {
+                (self.0.api.create_buffer)(
+                    self.0.context,
+                    MEM_READ_WRITE,
+                    bytes,
+                    std::ptr::null_mut(),
+                    &mut status,
+                )
+            },
+        };
+        ok("clCreateBuffer", status)?;
+        Ok(ClBuffer { raw, len, owner: self.0.clone() })
+    }
+
+    fn read(&self, buffer: &ClBuffer, first: usize, out: &mut [u32]) -> Result<(), String> {
+        if out.is_empty() {
+            return Ok(());
+        }
+        let _gate = self.gate();
+        // SAFETY: the read is blocking, so `out` is filled before the call returns; the
+        // callers have checked that the range lies within the buffer.
+        ok("clEnqueueReadBuffer", unsafe {
+            (self.0.api.enqueue_read_buffer)(
+                self.0.queue,
+                buffer.raw,
+                BLOCKING,
+                4 * first,
+                4 * out.len(),
+                out.as_mut_ptr().cast(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        })
+    }
+}
+
+impl Launcher for OpenCl {
+    type Buffer = ClBuffer;
+
+    fn name(&self) -> &str {
+        "opencl"
+    }
+
+    fn alloc(&self, len: usize) -> Result<ClBuffer, String> {
+        self.buffer(len, None)
+    }
+
+    fn upload(&self, data: &[u32]) -> Result<ClBuffer, String> {
+        self.buffer(data.len(), Some(data))
+    }
+
+    fn download(&self, buffer: &ClBuffer, len: usize) -> Result<Vec<u32>, String> {
+        if len > buffer.len {
+            return Err(format!("download: {len} of {} elements", buffer.len));
+        }
+        let mut out = vec![0u32; len];
+        self.read(buffer, 0, &mut out)?;
+        Ok(out)
+    }
+
+    fn peek(&self, buffer: &ClBuffer, index: usize) -> Result<u32, String> {
+        if index >= buffer.len {
+            return Err(format!("peek: element {index} of {}", buffer.len));
+        }
+        let mut out = [0u32];
+        self.read(buffer, index, &mut out)?;
+        Ok(out[0])
+    }
+
+    fn launch(
+        &self,
+        kernel: Kernel,
+        n: usize,
+        parameters: &[u32],
+        inputs: &[&ClBuffer],
+        outputs: &[&ClBuffer],
+    ) -> Result<(), String> {
+        let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
+        if n == 0 || parameters.is_empty() {
+            return Ok(());
+        }
+        let parameters = self.upload(parameters)?;
+        let object = self.0.kernels[position];
+        let _gate = self.gate();
+        for (i, buffer) in std::iter::once(&&parameters).chain(inputs).chain(outputs).enumerate() {
+            // SAFETY: the argument is a memory object, passed as a pointer to the handle
+            // with the size of a handle, as `clSetKernelArg` requires for buffers. The
+            // gate is held, so no other thread sets arguments of this kernel object.
+            ok("clSetKernelArg", unsafe {
+                (self.0.api.set_kernel_arg)(
+                    object,
+                    i as u32,
+                    size_of::<Handle>(),
+                    (&raw const buffer.raw).cast(),
+                )
+            })?;
+        }
+        // SAFETY: a grid of one dimension and `n` indices; the local size is left to
+        // OpenCL. The buffers outlive the call, because `clFinish` returns only when the
+        // kernel has run.
+        unsafe {
+            ok(
+                &format!("the kernel `{}`", kernel.name()),
+                (self.0.api.enqueue_nd_range_kernel)(
+                    self.0.queue,
+                    object,
+                    1,
+                    std::ptr::null(),
+                    &n,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                ),
+            )?;
+            ok("clFinish", (self.0.api.finish)(self.0.queue))
+        }
+    }
+}

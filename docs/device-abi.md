@@ -1,0 +1,255 @@
+# Device contract
+
+**Status: implemented.** This document states what the bulk engine (Delta) asks of a device
+and what a device must guarantee. The contract is the trait `Device` in
+`crates/streamlog-delta/src/device.rs`; the `cpu` device there is the reference
+implementation and the oracle for the others. The GPU devices are in
+`crates/streamlog-devices`. The changelog records every change to the contract.
+
+The specification defines what `tabled all` and `@gpu all` mean (§3.6) and how a backend is
+tested (§5.1). It does not say how a backend is built. This document is this
+implementation's answer for the part that runs on a device. It adds nothing to the language.
+
+## What runs where
+
+The backend obligation of §3.6 has four parts. The device takes part in the first three,
+and never in the fourth.
+
+| Part of the obligation | On the device | On the CPU |
+| --- | --- | --- |
+| 1. The table equals `ext(p)` | Joins, selections and the semi-naive iteration | Lowering clauses to rules; encoding constants |
+| 2. Rows are matched by unification | Constants select; a repeated variable selects equal columns | Classifying the query arguments |
+| 3. The result is a set | Projection and removal of duplicate rows | Applying the template, building the canonical set value |
+| 4. The destination is unified with the set | Nothing | All of it, at the commit of the query |
+
+A device sees numbers only. It never sees a term, a task, a future or a channel, and nothing
+it does is a transition: a result has an effect only when the task's query commits (§5.1,
+*Staging and commitment*). Holding results back until then is the batcher's duty, not the
+device's.
+
+## Data model
+
+**Codes.** The constants of the relations are sorted by the canonical order `≺` (§1.2) and
+numbered from zero. The number of a constant is its **code**. There is one numbering for
+all types. That is enough, because only values of one column, or of two columns of one
+type, are ever compared: for two constants of one type, `c ≺ c'` exactly when
+`code(c) < code(c')`, so numeric order on codes *is* canonical order. Codes are unsigned
+32-bit integers. The value `0xFFFFFFFF` is no code and is written `NONE`.
+
+**Buffers.** A buffer is an array of unsigned 32-bit integers that lives on the device.
+Every input and output of a primitive is a buffer or a small scalar. Lengths are below
+2³². A buffer is released when the engine drops it; there is no operation for it.
+
+**Tables.** A table of `cols` columns and `rows` rows is one buffer of `cols · rows`
+elements, column after column: the element of column `j` in row `i` is at `j · rows + i`.
+A range of a buffer is therefore a run of whole columns, which is how `assemble` takes
+columns from tables and puts them side by side.
+
+**The store.** For batches, the engine uploads every `ext(p)` once, as distinct rows that
+ascend lexicographically by code (the order `≺` on tuples), all in one buffer, the
+*store*. It keeps the first column of every relation on the host.
+
+## Requests
+
+A task at `d = @gpu all(t : p(ū))` yields a **request**. The engine classifies each argument
+`uⱼ` under the task's bindings:
+
+| Argument | Pattern entry | Meaning for a row `ā` |
+| --- | --- | --- |
+| A constant | `Const(c)` | `aⱼ = c` |
+| An unbound variable, first at column `k ≤ j` | `Var(k)` | `aⱼ = aₖ`; nothing if `k = j` |
+| Anything else | `Void` | No row can match |
+
+"Anything else" is a ground value that is not a constant, or a constructed term such as
+`wrap(s)`. Rows are tuples of constants, so no row unifies with such an argument (§5.1,
+cases G15 and G18).
+
+A request also names its **projection**: the columns of the query variables that occur in
+the template. Its **answer** is the set of distinct projected rows of the matching rows,
+ascending. If no query variable occurs in the template, the answer is the empty row if some
+row matched and nothing otherwise.
+
+The CPU then applies the template to each row and builds the set value. Distinct projected
+rows give distinct elements, but not in canonical order in general (the template
+`pair(y, x)` of G14 swaps two columns), so the set is sorted again on the CPU.
+
+A **batch** is a list of requests, on one relation or on several. A device evaluates a batch
+as a whole: the work is laid out over all (request, row) pairs at once, not request by
+request.
+
+Some requests are answered without the device: a void request, a request with a constant
+that has no code, and a request on a relation without rows have the empty answer. A
+constant in the first argument selects a range of rows by binary search on the host, since
+the first column ascends; the request then looks only at that range, and has the empty
+answer if the range is empty.
+
+## Plans
+
+`matches` and `project` read a **plan**, the encoding of a batch:
+
+```text
+plan[0]                 R, the number of requests
+plan[1 + 7r ..][..7]    the head of request r:
+                          pair_start   the number of (request, row) pairs before r
+                          row_start    the first row of the relation that r looks at
+                          rows         how many rows it looks at
+                          pattern      index in the plan of its pattern
+                          arity        the number of columns of its relation
+                          projection   index in the plan of its projection
+                          width        the number of projected columns
+pattern                 per column three elements: the offset of the column in the
+                        store; a kind; a value. Kind 0: no condition. Kind 1: the row
+                        has `value` in this column. Kind 2: the row has the same element
+                        in this column as in the column at offset `value` of the store.
+projection              per projected column its offset in the store
+```
+
+The pairs of a plan are numbered request after request, and within a request row after
+row. Every request of a plan looks at one row at least. A batch with more pairs than the
+engine's limit (2²⁸ by default) is evaluated as several plans.
+
+## Primitives
+
+A device implements the following operations. Each result is a function of the inputs: a
+device has no latitude in what it returns, only in how it computes it. Every primitive
+accepts the length zero.
+
+| Primitive | Inputs | Result |
+| --- | --- | --- |
+| `upload`, `download` | A host array; a buffer and a length | Moves data between host and device |
+| `assemble` | Parts `(buffer, start, len)` | A new buffer: the ranges, one after the other |
+| `matches` | The store, a plan | One flag per pair of the plan: 1 if the row satisfies the pattern of the request |
+| `scan` | A buffer `x` of length `n` | The exclusive prefix sums `yᵢ = x₀ + … + xᵢ₋₁`, and the total, which must be below 2³² |
+| `compact` | Flags, their scan and its total | The indices of the flags that are 1, ascending |
+| `project` | The store, a plan, a list of pairs, a width | A table of `1 + width` columns: the request number of each pair, then the projected columns of its row, and zero beyond the width of the request |
+| `gather` | A table; indices | The rows of the table at the indices |
+| `sort` | A table | The permutation that sorts the rows lexicographically; equal rows keep their order |
+| `unique` | A sorted table | Flags: 1 on the first row of every run of equal rows |
+| `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
+| `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
+
+The engine builds everything else from these.
+
+**A batch** is the fixed sequence `matches`, `scan`, `compact` (the matching pairs),
+`project` (their request number and projected columns), `sort`, `gather`, `unique`, `scan`,
+`compact`, `gather` (the distinct rows of every request, ascending, because the request
+number is the leading key). One download brings the rows of all requests back; the CPU
+splits them by request and decodes them. It refuses rows for a request it did not send,
+numbers that are no codes, and rows that do not ascend: such a result is a device failure.
+
+**`ext(p)` on the device** (`crates/streamlog-delta/src/datalog.rs`). The equations of a
+clause are solved on the CPU, so a rule has atoms of variables and constants only. Every
+table has a first column of zeros before its own columns: it makes a join on no variable a
+join on the zeros (the product), gives a predicate without arguments a table, and is what
+`project` puts there anyway. A rule is evaluated atom after atom. An atom selects its rows
+(`matches`, `scan`, `compact`, `project`: constants and repeated variables) and is joined to
+the rows so far on the variables they share (`join`, `gather`, `assemble`); columns that
+nothing further needs are dropped. The head rows of all rules of a predicate are put
+together, sorted and made distinct (`sort`, `gather`, `unique`), and the rows the relation
+already has are removed (`difference`): what is left is the delta of the round. From the
+second round on, a rule is evaluated once for each of its atoms on a derived predicate,
+with that atom reading the delta and the others the full relations. The iteration ends
+when a round adds nothing. A table that would exceed 2²⁶ rows is an error, never a wrong
+relation.
+
+## Kernels
+
+The devices that run on a GPU share one source for their kernels
+(`crates/streamlog-delta/src/kernels.rs`), written in a restricted C dialect: functions
+over arrays of 32-bit unsigned integers, with loops and conditionals and no pointers other
+than the buffers passed in, no recursion, no floating point and no library calls. A short
+prelude per API supplies the qualifiers and the index of the current element. Metal,
+OpenCL and CUDA all accept this subset, and each compiles the same text at run time. An API
+that does not accept C ports the kernels by hand and passes the same tests.
+
+A kernel is run once for every index of a grid. It reads a short array of parameters and
+some buffers and writes one or two buffers; every element is written by one index only, so
+the result does not depend on the order of the indices. There are thirteen: `sl_match`,
+`sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
+`sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`.
+
+The algorithms built from them are data-parallel and deterministic
+(`crates/streamlog-delta/src/parallel.rs`): `scan` by doubling, `sort` by a bitonic network
+over a permutation that is padded to a power of two, `join` and `difference` by binary
+search in a sorted table, the join followed by `scan` and an expansion step. They are
+written once, over a small interface that a GPU API implements (`Launcher`: allocate,
+upload, download, read one element, launch a kernel over a grid). A device may replace any
+of them, as long as each primitive returns exactly what the table above says.
+
+The same kernels exist in Rust, one for one. The `host` device runs them on the calling
+thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and
+the conformance tests compare both with `cpu`.
+
+## Obligations of a device
+
+1. **Exactness.** For the same inputs, every primitive returns the same buffer contents as
+   the `cpu` device, bit for bit.
+2. **No hidden state.** A primitive depends on its inputs only. In particular the result of
+   a request does not depend on which other requests share its batch (§5.1, cases G12 and
+   G17).
+3. **Failure is reported, never absorbed.** If a device cannot complete an operation (out
+   of memory, device lost, a kernel that fails to build), it returns an error. The engine
+   then evaluates the same batch on the `cpu` device and reports the device failure as a
+   diagnostic. A device failure never changes a result and never fails a task: only R-GPU-FAIL
+   does that (§3.6). In a conformance run the diagnostic fails the case: the answer was
+   right, and the device was not the one tested.
+4. **Identity.** A device has a name, which the batch record of the test mode carries
+   (§5.1, *Batch record*).
+
+## Conformance
+
+A device is called conforming only after it has passed all of the following **on real
+hardware**:
+
+1. every primitive against the `cpu` device on generated inputs, including empty buffers,
+   single elements, lengths that are not powers of two, inputs of tens of thousands of rows
+   and tables with many equal rows;
+2. `ext(p)` computed on the device against the definition of the least model, on generated
+   rules, on the fixture of §5.1 and on generated eligible programs;
+3. the cases G1 to G18 of §5.1 under the controlled harness, in shared and in separate
+   batches, with the batch record and its event sequence checked;
+4. G19 and S7 under the machine's own scheduler;
+5. generated programs of the eligible fragment against the reference machine, one query at
+   a time and many at once.
+
+How each is run:
+
+| Items | Command | What it does |
+| --- | --- | --- |
+| 1, and 2 on generated rules | `streamlog device check <name>` | 300 rounds by default: every primitive against `cpu` bit for bit, whole batches against the definition of an answer, `ext(p)` of generated rules against the definition |
+| 2 on the fixture, 3, 4 | `streamlog conform --device <name>` | Every case of the specification; the device computes `ext(p)` of each program and evaluates its batches; the record must name the device, and a device failure fails the case |
+| 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
+
+The tests themselves were tested: a device with one of sixteen injected faults fails item 1
+for every fault (`crates/streamlog-delta/tests/device.rs`).
+
+| Device | What it is | State |
+| --- | --- | --- |
+| `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
+| `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
+| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
+| `opencl` | The kernels through the OpenCL library of the system, loaded at run time | **Conforming** on the development machine, on the same day and the same GPU. macOS has deprecated OpenCL |
+| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time | **Unverified.** Written without the hardware and never executed past loading the driver. It compiles, and it reports that the driver is missing. It is not conforming until items 1 to 5 pass on an NVIDIA GPU |
+
+`rows` is no device: it is the definition of an answer over rows of terms, and can be
+named wherever a device can, as a reference.
+
+The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
+that contains `unsafe`; it has no dependency outside the workspace, and a build needs no
+SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
+libraries loaded at run time. A machine without a device says so when the device is opened.
+
+## Changes since the draft
+
+The draft of this document was written before Stage 3. What changed when it was built:
+
+- Tables are one buffer, column after column, where the draft passed separate columns.
+- There is one numbering of the constants, where the draft had one per type.
+- `matches` reads a plan; the plan and its layout are part of the contract.
+- `compact` returns indices, where the draft compacted columns.
+- `project` is new: it gathers the projected columns of the matching pairs together with
+  their request number.
+- `assemble` is new: it puts ranges of buffers one after the other. The evaluation of
+  `ext(p)` needs it to take columns from tables and to put tables together.
+- `join` takes two tables of key columns, where the draft named columns to equate.
+- There is no `free`: a buffer is released when it is dropped.

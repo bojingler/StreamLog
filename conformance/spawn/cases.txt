@@ -1,0 +1,11 @@
+% Spawn conformance of specification §5.2, over fixtures/spawn.sl.
+% Each case: name | what it tests | initial process | script.
+% S6a and S6b never end and are never quiescent: they are run under a fair scheduler, not explored.
+% S7 uses the fixture of §5.1 and is in spawn/S7.sl.
+S1 | Delegation, then the parent ends | (νφ:int) spawn late(φ!) . spawn show(φ) . 0 | quiescent inspect(φ) = None in(go, 7) out!7 ✓ inspect(φ) = Some(7)
+S2 | The parent fails after spawning | (νφ:int) (νψ:int) spawn late(φ!) . spawn show(φ) . spawn show(ψ) . (1 = 2) . (ψ! := 0) . 0 | err(fail) err(poisoned(fail)) quiescent inspect(φ) = None inspect(ψ) = Err(fail) in(go, 7) out!7 ✓ inspect(φ) = Some(7)
+S3 | A child fails | (νφ:int) (νψ:int) spawn split(φ!, ψ!) . spawn show(φ) . spawn show(ψ) . 0 | quiescent inspect(φ) = None inspect(ψ) = None in(go2, 1) err(fail) err(poisoned(fail)) quiescent inspect(φ) = Err(fail) inspect(ψ) = None in(go, 7) out!7 ✓ inspect(ψ) = Some(7)
+S4 | Repeated delegation | (νφ:int) spawn d1(φ!) . spawn show(φ) . 0 | quiescent inspect(φ) = None in(go, 7) out!7 ✓ inspect(φ) = Some(7)
+S5 | A procedure returns while its spawned task lives | (νφ:int) start(φ!) . out⟨1⟩ . spawn show(φ) . 0 | out!1 quiescent inspect(φ) = None in(go, 7) out!7 ✓ inspect(φ) = Some(7)
+S6a | Bypass by newly spawned tasks, short-lived children | spawn gen(0) . spawn emit(1) . 0 | out!1 stop
+S6b | Bypass by newly spawned tasks, long-lived children | spawn fork(0) . spawn emit(1) . 0 | out!1 stop

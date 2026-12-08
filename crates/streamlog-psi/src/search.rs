@@ -1,0 +1,230 @@
+//! Pure search (specification §3.4): the relation `Ξ ⇝ Ξ'`, variant equivalence `≐`, and
+//! the reference traversal (the exhaustive iterator, D-STEP and D-YIELD).
+
+use std::collections::BTreeMap;
+use streamlog_core::{Goal, MEMBER, Program, Query, Subst, Supply, Term, Var, mgu, variant_pure_clause};
+
+/// A branch `⟨r, G⟩`: the current instance of the query's argument tuple and the
+/// remaining goal. `⟨r, 0⟩` is an answer.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Branch {
+    pub r: Term,
+    pub goal: Goal,
+}
+
+impl Branch {
+    pub fn is_answer(&self) -> bool {
+        self.goal == Goal::True
+    }
+}
+
+/// A search stack `Ξ`. The top of the stack is the **last** element.
+pub type Stack = Vec<Branch>;
+
+/// The root stack of a query: `[⟨tup(ū), p(ū) . 0⟩]`.
+pub fn root(q: &Query) -> Stack {
+    vec![Branch { r: q.tuple(), goal: Goal::Call(q.clone(), Box::new(Goal::True)) }]
+}
+
+/// The S-rule that fired.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SRule {
+    Unify,
+    Fail,
+    Exists,
+    Call,
+    Member,
+}
+
+/// One step `Ξ ⇝ Ξ'` on the top branch, which must not be an answer. Exactly one rule
+/// applies, chosen by the head of the goal (disjoint dispatch). `Err` reports a
+/// configuration for which the specification has no rule; it is unreachable from a
+/// realized query of a well-typed program.
+pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<SRule, String> {
+    let Some(Branch { r, goal }) = stack.pop() else {
+        return Err("no search step on the empty stack".into());
+    };
+    match goal {
+        Goal::True => {
+            Err("the top of the stack is an answer; it is consumed by its consumer, not by ⇝".into())
+        }
+        Goal::Unify(t1, t2, rest) => match mgu(&t1, &t2) {
+            Some(eta) => {
+                stack.push(Branch { r: eta.apply(&r), goal: eta.apply_goal(&rest) });
+                Ok(SRule::Unify)
+            }
+            None => Ok(SRule::Fail),
+        },
+        // Binder identifiers are unique within the task, so the variable itself is fresh.
+        Goal::Exists(_, _, rest) => {
+            stack.push(Branch { r, goal: *rest });
+            Ok(SRule::Exists)
+        }
+        Goal::Call(q, rest) if q.pred.as_str() == MEMBER => {
+            let [u, set] = q.args.as_slice() else {
+                return Err("`member` takes two arguments".into());
+            };
+            let Term::Set(elems) = set else {
+                return Err(format!(
+                    "S-MEMBER has no instance: the second argument `{set}` is not a set value"
+                ));
+            };
+            // One branch per element in ascending canonical order; the least is on top.
+            for v in elems.iter().rev() {
+                stack.push(Branch { r: r.clone(), goal: Goal::Unify(u.clone(), v.clone(), rest.clone()) });
+            }
+            Ok(SRule::Member)
+        }
+        Goal::Call(q, rest) => {
+            let Some(clauses) = prog.pure_clauses(&q.pred) else {
+                return Err(format!("S-CALL has no instance: `{}` is not declared", q.pred));
+            };
+            // Fresh variants in textual order; the first clause ends up on top.
+            let mut branches = Vec::with_capacity(clauses.len());
+            for clause in &clauses {
+                let variant = variant_pure_clause(clause, supply);
+                if variant.params.len() != q.args.len() {
+                    return Err(format!("S-CALL: `{}` called with the wrong number of arguments", q.pred));
+                }
+                let theta = Subst(variant.params.iter().cloned().zip(q.args.iter().cloned()).collect());
+                branches.push(Branch { r: r.clone(), goal: theta.apply_goal(&variant.body.thread(&rest)) });
+            }
+            stack.extend(branches.into_iter().rev());
+            Ok(SRule::Call)
+        }
+    }
+}
+
+/// The answer substitution `η_r = mgu(tup(ū), r)` restricted to `vars(ū)` of a success leaf.
+pub fn answer_subst(q: &Query, r: &Term) -> Option<Subst> {
+    let mut vars = std::collections::BTreeSet::new();
+    q.collect_vars(&mut vars);
+    mgu(&q.tuple(), r).map(|eta| eta.restrict(&vars))
+}
+
+// ---------------------------------------------------------------------------------------
+// Variant equivalence
+
+fn goal_terms<'a>(g: &'a Goal, out: &mut Vec<&'a Term>) {
+    // Collects the terms of a goal in order; binders are recorded by the caller.
+    match g {
+        Goal::True => {}
+        Goal::Unify(a, b, rest) => {
+            out.push(a);
+            out.push(b);
+            goal_terms(rest, out)
+        }
+        Goal::Call(q, rest) => {
+            out.extend(q.args.iter());
+            goal_terms(rest, out)
+        }
+        Goal::Exists(_, _, rest) => goal_terms(rest, out),
+    }
+}
+
+fn same_shape(a: &Goal, b: &Goal, binders: &mut Vec<(Var, Var)>) -> bool {
+    match (a, b) {
+        (Goal::True, Goal::True) => true,
+        (Goal::Unify(_, _, ra), Goal::Unify(_, _, rb)) => same_shape(ra, rb, binders),
+        (Goal::Call(qa, ra), Goal::Call(qb, rb)) => {
+            qa.pred == qb.pred && qa.args.len() == qb.args.len() && same_shape(ra, rb, binders)
+        }
+        (Goal::Exists(xa, ta, ra), Goal::Exists(xb, tb, rb)) => {
+            binders.push((xa.clone(), xb.clone()));
+            ta == tb && same_shape(ra, rb, binders)
+        }
+        _ => false,
+    }
+}
+
+fn match_terms(a: &Term, b: &Term, fwd: &mut BTreeMap<Var, Var>, bwd: &mut BTreeMap<Var, Var>) -> bool {
+    match (a, b) {
+        (Term::Var(x), Term::Var(y)) => {
+            let f = fwd.entry(x.clone()).or_insert_with(|| y.clone());
+            let g = bwd.entry(y.clone()).or_insert_with(|| x.clone());
+            f == y && g == x
+        }
+        (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
+            c.name == d.name
+                && xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(x, y)| match_terms(x, y, fwd, bwd))
+        }
+        (Term::Tup(xs), Term::Tup(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| match_terms(x, y, fwd, bwd))
+        }
+        (Term::Var(_), _) | (_, Term::Var(_)) => false,
+        _ => a == b,
+    }
+}
+
+/// `⟨r, G⟩ ≐ ⟨r', G'⟩`: the two branches differ by a bijective renaming of variables.
+pub fn branch_variant(a: &Branch, b: &Branch) -> bool {
+    let mut binders = Vec::new();
+    if !same_shape(&a.goal, &b.goal, &mut binders) {
+        return false;
+    }
+    let (mut fwd, mut bwd) = (BTreeMap::new(), BTreeMap::new());
+    for (x, y) in binders {
+        if fwd.insert(x.clone(), y.clone()).is_some() || bwd.insert(y, x).is_some() {
+            return false;
+        }
+    }
+    let (mut ta, mut tb) = (vec![&a.r], vec![&b.r]);
+    goal_terms(&a.goal, &mut ta);
+    goal_terms(&b.goal, &mut tb);
+    ta.len() == tb.len() && ta.iter().zip(&tb).all(|(x, y)| match_terms(x, y, &mut fwd, &mut bwd))
+}
+
+/// `Ξ ≐ Ξ'`: same length and branch-wise variants, each pair by its own renaming.
+pub fn stack_variant(a: &Stack, b: &Stack) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| branch_variant(x, y))
+}
+
+// ---------------------------------------------------------------------------------------
+// The reference traversal
+
+/// An iterator configuration `(Ξ, Y)` of the reference traversal of a query, with the
+/// supply from which its own fresh variants are drawn.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Traversal {
+    pub query: Query,
+    pub stack: Stack,
+    /// `Y`: the answer substitutions yielded so far, in order and with multiplicity.
+    pub yielded: Vec<Vec<(Var, Term)>>,
+    pub supply: Supply,
+}
+
+impl Traversal {
+    /// `D₀ = ([⟨tup(ū), p(ū) . 0⟩], ε)`.
+    pub fn start(q: &Query, supply: Supply) -> Traversal {
+        Traversal { query: q.clone(), stack: root(q), yielded: Vec::new(), supply }
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    /// One step `↦`: D-YIELD if the top is an answer, D-STEP otherwise. Returns `false`
+    /// if the configuration has no step (the iterator is exhausted).
+    pub fn advance(&mut self, prog: &Program) -> Result<bool, String> {
+        match self.stack.last() {
+            None => Ok(false),
+            Some(top) if top.is_answer() => {
+                let top = self.stack.pop().expect("nonempty");
+                let eta = answer_subst(&self.query, &top.r)
+                    .ok_or_else(|| "D-YIELD: the answer is not an instance of the query tuple".to_string())?;
+                self.yielded.push(eta.0.into_iter().collect());
+                Ok(true)
+            }
+            Some(_) => {
+                s_step(prog, &mut self.stack, &mut self.supply)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// The projections `{ tη | η occurs in Y }` of the answers yielded so far.
+    pub fn collected(&self, template: &Term) -> std::collections::BTreeSet<Term> {
+        self.yielded.iter().map(|eta| Subst(eta.iter().cloned().collect()).apply(template)).collect()
+    }
+}

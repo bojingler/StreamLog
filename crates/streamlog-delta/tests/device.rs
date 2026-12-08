@@ -1,0 +1,363 @@
+//! The `cpu` device on inputs worked out by hand, and the engine over it against the
+//! definition of an answer.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use streamlog_core::Symbol;
+use streamlog_delta::conformance::{check, constant};
+use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
+
+#[test]
+fn the_primitives_of_the_reference_device() {
+    let d = Cpu;
+    // scan: exclusive prefix sums and the total.
+    assert_eq!(d.scan(&vec![1, 0, 1, 1, 0], 5), Ok((vec![0, 1, 1, 2, 3], 3)));
+    assert_eq!(d.scan(&vec![], 0), Ok((vec![], 0)));
+    assert_eq!(d.scan(&vec![3, 4], 1), Ok((vec![0], 3)), "only the first n elements count");
+    assert!(d.scan(&vec![u32::MAX, 1], 2).is_err(), "a total that does not fit is an error");
+    // compact: the indices of the set flags.
+    assert_eq!(d.compact(&vec![1, 0, 1, 1, 0], &vec![0, 1, 1, 2, 3], 5, 3), Ok(vec![0, 2, 3]));
+    assert!(d.compact(&vec![1, 0], &vec![0, 1], 2, 2).is_err());
+    // A table of two columns and three rows: (5,1) (5,0) (2,9).
+    let t = vec![5, 5, 2, 1, 0, 9];
+    assert_eq!(d.gather(&t, 3, 2, &vec![2, 0, 0], 3), Ok(vec![2, 5, 5, 9, 1, 1]));
+    assert!(d.gather(&t, 3, 2, &vec![3], 1).is_err());
+    // sort: lexicographic, and equal rows keep their order.
+    assert_eq!(d.sort(&t, 3, 2), Ok(vec![2, 1, 0]));
+    assert_eq!(d.sort(&vec![7, 7, 7, 1], 4, 1), Ok(vec![3, 0, 1, 2]));
+    // unique: the first row of every run.
+    assert_eq!(d.unique(&vec![1, 1, 2, 2, 2, 4, 4, 4, 4, 5], 5, 2), Ok(vec![1, 0, 1, 0, 1]));
+    assert_eq!(d.unique(&vec![], 0, 3), Ok(vec![]));
+    // join on one column: a = 3, 1, 3; b = 3, 2, 3, 1.
+    assert_eq!(
+        d.join(&vec![3, 1, 3], 3, &vec![3, 2, 3, 1], 4, 1),
+        Ok((vec![0, 0, 1, 2, 2], vec![0, 2, 3, 0, 2], 5))
+    );
+    assert_eq!(d.join(&vec![1], 1, &vec![], 0, 1), Ok((vec![], vec![], 0)));
+    // difference: the rows of a that b does not have.
+    assert_eq!(d.difference(&vec![4, 1, 9, 1], 4, &vec![1, 4], 2, 1), Ok(vec![0, 0, 1, 0]));
+    // download reads a prefix and refuses more than there is.
+    assert_eq!(d.download(&vec![1, 2, 3], 2), Ok(vec![1, 2]));
+    assert!(d.download(&vec![1, 2, 3], 4).is_err());
+}
+
+/// `edge` and `rel` of the fixture of §5.1, with `a, b, c, d` as the constants 0 to 3.
+fn fixture() -> BTreeMap<Symbol, Arc<Vec<Vec<streamlog_core::Term>>>> {
+    let rows = |pairs: &[(usize, usize)]| {
+        Arc::new(pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect())
+    };
+    BTreeMap::from([
+        (Symbol::new("edge"), rows(&[(0, 1), (0, 2), (1, 2), (2, 3)])),
+        (Symbol::new("rel"), rows(&[(0, 0), (0, 1), (1, 1), (2, 3)])),
+        (Symbol::new("nos"), Arc::new(vec![])),
+    ])
+}
+
+fn req(pred: &str, args: Vec<Arg>, project: Vec<usize>) -> Request {
+    Request { pred: Symbol::new(pred), args, project }
+}
+
+#[test]
+fn a_batch_on_the_reference_device() {
+    let engine = ColumnEngine::new(Cpu, &fixture()).unwrap();
+    assert_eq!(engine.device(), "cpu");
+    assert_eq!(engine.dictionary().len(), 4);
+    let batch = vec![
+        req("edge", vec![Arg::Const(constant(0)), Arg::Var(1)], vec![1]), // edge(a, y): b, c
+        req("rel", vec![Arg::Var(0), Arg::Var(0)], vec![0]),              // rel(x, x): a, b
+        req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![0]),             // edge(x, y), x: a, b, c
+        req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![]),              // some row: yes
+        req("edge", vec![Arg::Var(0), Arg::Var(0)], vec![]),              // edge(x, x): no
+        req("nos", vec![Arg::Var(0)], vec![0]),                           // no rows
+        req("edge", vec![Arg::Const(constant(9)), Arg::Var(1)], vec![1]), // a constant without a code
+        req("edge", vec![Arg::Void, Arg::Var(1)], vec![1]),               // an argument nothing unifies with
+        req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![0, 1]),          // every row
+        req("edge", vec![Arg::Const(constant(3)), Arg::Var(1)], vec![1]), // d has a code and no edge
+    ];
+    let k = |i: usize| vec![constant(i)];
+    let expected = vec![
+        Answer { rows: vec![k(1), k(2)] },
+        Answer { rows: vec![k(0), k(1)] },
+        Answer { rows: vec![k(0), k(1), k(2)] },
+        Answer { rows: vec![vec![]] },
+        Answer::default(),
+        Answer::default(),
+        Answer::default(),
+        Answer::default(),
+        Answer { rows: fixture()[&Symbol::new("edge")].to_vec() },
+        Answer::default(),
+    ];
+    assert_eq!(engine.evaluate(&batch).unwrap(), expected);
+    assert_eq!(RowEngine::new(fixture()).evaluate(&batch).unwrap(), expected);
+    // Only the requests that can have an answer reach the device, and a constant in the
+    // first argument narrows the rows the device looks at: 2 + 4 + 4 + 4 + 4 + 4 pairs.
+    let plans = engine.plans(&batch).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].sent.iter().map(|s| s.slot).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4, 8]);
+    assert_eq!(plans[0].pairs, 22);
+    // An answer does not depend on the other requests of its batch.
+    for (request, answer) in batch.iter().zip(&expected) {
+        assert_eq!(engine.evaluate(std::slice::from_ref(request)).unwrap(), vec![answer.clone()]);
+    }
+    // What is no request on these relations is an error and never an empty answer.
+    assert!(engine.evaluate(&[req("nowhere", vec![Arg::Var(0)], vec![0])]).is_err());
+    assert!(engine.evaluate(&[req("edge", vec![Arg::Var(0)], vec![0])]).is_err());
+    assert!(engine.evaluate(&[req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![2])]).is_err());
+}
+
+#[test]
+fn a_batch_that_exceeds_one_plan_is_cut_and_answered_alike() {
+    let mut engine = ColumnEngine::new(Cpu, &fixture()).unwrap();
+    let batch: Vec<Request> =
+        (0..10).map(|i| req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![i % 2])).collect();
+    let whole = engine.evaluate(&batch).unwrap();
+    engine.max_pairs = 9;
+    assert_eq!(engine.plans(&batch).unwrap().iter().map(|p| p.sent.len()).collect::<Vec<_>>(), vec![2; 5]);
+    assert_eq!(engine.evaluate(&batch).unwrap(), whole);
+    engine.max_pairs = 3;
+    assert!(engine.evaluate(&batch).is_err(), "one request that fits no plan is an error");
+}
+
+#[test]
+fn the_reference_device_passes_its_own_conformance_tests() {
+    // The comparison of `cpu` with itself checks nothing about the primitives; the batches
+    // are compared with the definition of an answer, which is evaluated over rows of terms.
+    assert_eq!(check(&Cpu, 1, 300, 1000), Ok(300));
+}
+
+/// A device that is the reference device except for one fault.
+#[derive(Clone, Copy)]
+struct Faulty(usize);
+
+const FAULTS: [&str; 16] = [
+    "the scan is inclusive",
+    "the scan total is one too large",
+    "compact drops the last index",
+    "gather reads the first column for every column",
+    "the sort is by the first column only",
+    "equal rows are sorted in reverse order",
+    "unique compares the first column only",
+    "the join pairs come grouped by the right row",
+    "the join misses the last pair",
+    "difference flags the rows that are in b",
+    "matches ignores the equality of two columns",
+    "matches compares a constant with the wrong column",
+    "project leaves the request number zero",
+    "download returns the elements in reverse",
+    "assemble reads every range from the start of its buffer",
+    "assemble writes the second range over the first",
+];
+
+impl Device for Faulty {
+    type Buffer = Vec<u32>;
+    fn name(&self) -> &str {
+        "faulty"
+    }
+    fn upload(&self, data: &[u32]) -> Result<Vec<u32>, String> {
+        Cpu.upload(data)
+    }
+    fn download(&self, buffer: &Vec<u32>, len: usize) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.download(buffer, len)?;
+        if self.0 == 13 {
+            out.reverse();
+        }
+        Ok(out)
+    }
+    fn matches(&self, store: &Vec<u32>, plan: &Vec<u32>, pairs: usize) -> Result<Vec<u32>, String> {
+        let mut plan = plan.clone();
+        let requests = plan[0] as usize;
+        for r in 0..requests {
+            let (pattern, arity) = (plan[1 + 7 * r + 3] as usize, plan[1 + 7 * r + 4] as usize);
+            for j in 0..arity {
+                let kind = plan[pattern + 3 * j + 1];
+                if self.0 == 10 && kind == 2 {
+                    plan[pattern + 3 * j + 1] = 0;
+                }
+                if self.0 == 11 && kind == 1 && arity > 1 {
+                    plan[pattern + 3 * j] = plan[pattern + 3 * ((j + 1) % arity)];
+                }
+            }
+        }
+        Cpu.matches(store, &plan, pairs)
+    }
+    fn scan(&self, x: &Vec<u32>, n: usize) -> Result<(Vec<u32>, usize), String> {
+        let (mut out, total) = Cpu.scan(x, n)?;
+        match self.0 {
+            0 => out.iter_mut().zip(x).for_each(|(o, v)| *o += v),
+            1 => return Ok((out, total + 1)),
+            _ => {}
+        }
+        Ok((out, total))
+    }
+    fn compact(
+        &self,
+        flags: &Vec<u32>,
+        positions: &Vec<u32>,
+        n: usize,
+        total: usize,
+    ) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.compact(flags, positions, n, total)?;
+        if self.0 == 2 {
+            if let Some(last) = out.last_mut() {
+                *last = 0;
+            }
+        }
+        Ok(out)
+    }
+    fn project(
+        &self,
+        store: &Vec<u32>,
+        plan: &Vec<u32>,
+        pairs: &Vec<u32>,
+        found: usize,
+        width: usize,
+    ) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.project(store, plan, pairs, found, width)?;
+        if self.0 == 12 {
+            out[..found].fill(0);
+        }
+        Ok(out)
+    }
+    fn assemble(&self, parts: &[(&Vec<u32>, usize, usize)]) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.assemble(parts)?;
+        // Fault 14: every range is read from the start of its buffer.
+        if self.0 == 14 {
+            out = Cpu.assemble(&parts.iter().map(|(b, _, len)| (*b, 0, *len)).collect::<Vec<_>>())?;
+        }
+        // Fault 15: the second range is written where the first one is.
+        if self.0 == 15 && parts.len() > 1 && parts[1].2 > 0 && parts[0].2 >= parts[1].2 {
+            let (first, second) = (parts[0].2, parts[1].2);
+            out.copy_within(first..first + second, 0);
+        }
+        Ok(out)
+    }
+
+    fn gather(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        index: &Vec<u32>,
+        m: usize,
+    ) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.gather(table, rows, cols, index, m)?;
+        if self.0 == 3 {
+            for j in 1..cols {
+                out.copy_within(0..m, j * m);
+            }
+        }
+        Ok(out)
+    }
+    fn sort(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Result<Vec<u32>, String> {
+        match self.0 {
+            4 => Cpu.sort(table, rows, 1),
+            5 => {
+                let mut perm: Vec<u32> = (0..rows as u32).rev().collect();
+                let row = |i: u32| (0..cols).map(move |j| table[j * rows + i as usize]);
+                perm.sort_by(|a, b| row(*a).cmp(row(*b)));
+                Ok(perm)
+            }
+            _ => Cpu.sort(table, rows, cols),
+        }
+    }
+    fn unique(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Result<Vec<u32>, String> {
+        Cpu.unique(table, rows, if self.0 == 6 { 1 } else { cols })
+    }
+    fn join(
+        &self,
+        a: &Vec<u32>,
+        n: usize,
+        b: &Vec<u32>,
+        m: usize,
+        cols: usize,
+    ) -> Result<(Vec<u32>, Vec<u32>, usize), String> {
+        let (mut left, mut right, mut total) = Cpu.join(a, n, b, m, cols)?;
+        match self.0 {
+            7 => {
+                let mut pairs: Vec<(u32, u32)> = right.iter().copied().zip(left.iter().copied()).collect();
+                pairs.sort();
+                (right, left) = pairs.into_iter().unzip();
+            }
+            8 if total > 0 => {
+                total -= 1;
+                left.pop();
+                right.pop();
+            }
+            _ => {}
+        }
+        Ok((left, right, total))
+    }
+    fn difference(
+        &self,
+        a: &Vec<u32>,
+        n: usize,
+        b: &Vec<u32>,
+        m: usize,
+        cols: usize,
+    ) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.difference(a, n, b, m, cols)?;
+        if self.0 == 9 {
+            out.iter_mut().for_each(|f| *f ^= 1);
+        }
+        Ok(out)
+    }
+}
+
+#[test]
+fn the_conformance_tests_find_every_fault_of_a_faulty_device() {
+    for (fault, what) in FAULTS.iter().enumerate() {
+        let found = check(&Faulty(fault), 7, 200, 300);
+        assert!(found.is_err(), "the tests pass a device on which {what}");
+    }
+    // The same wrapper without a fault passes.
+    assert_eq!(check(&Faulty(usize::MAX), 7, 200, 300), Ok(200));
+}
+
+#[test]
+fn the_kernels_on_the_host_agree_with_the_reference_device() {
+    use streamlog_delta::{Host, Parallel};
+    let device = Parallel(Host);
+    assert_eq!(device.name(), "host");
+    assert_eq!(check(&device, 11, 400, 1000), Ok(400));
+    // The engine over the kernels answers the hand-made batch as the definition does.
+    let engine = ColumnEngine::new(device, &fixture()).unwrap();
+    let batch = vec![
+        req("edge", vec![Arg::Const(constant(0)), Arg::Var(1)], vec![1]),
+        req("rel", vec![Arg::Var(0), Arg::Var(0)], vec![0]),
+        req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![]),
+        req("nos", vec![Arg::Var(0)], vec![0]),
+    ];
+    assert_eq!(engine.evaluate(&batch).unwrap(), RowEngine::new(fixture()).evaluate(&batch).unwrap());
+}
+
+#[test]
+fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
+    use streamlog_delta::kernels::{CUDA, Kernel, METAL, OPENCL, SOURCE};
+    for kernel in Kernel::ALL {
+        let head = format!("KERNEL({}) ", kernel.name());
+        assert_eq!(SOURCE.matches(&head).count(), 1, "{head}");
+        let line = SOURCE.lines().find(|l| l.starts_with(&head)).unwrap();
+        let (inputs, outputs) = kernel.buffers();
+        // The parameters are the first read-only argument.
+        assert_eq!(line.matches("RO_ARG(").count(), 1 + inputs, "{line}");
+        assert_eq!(line.matches("RW_ARG(").count(), outputs, "{line}");
+        // The buffers are numbered in the order of the arguments.
+        let numbers: Vec<usize> =
+            line.split("_ARG(").skip(1).map(|s| s.split(',').next().unwrap().parse().unwrap()).collect();
+        assert_eq!(numbers, (0..1 + inputs + outputs).collect::<Vec<_>>(), "{line}");
+        assert!(line.ends_with("END_ARGS"), "{line}");
+        // The highest parameter the kernel reads is the last one it declares.
+        let body: String = SOURCE.split(&head).nth(1).unwrap().split("\nKERNEL(").next().unwrap().to_string();
+        let highest = (0..8).rev().find(|i| body.contains(&format!("P[{i}]"))).unwrap();
+        assert_eq!(highest + 1, kernel.parameters(), "{}", kernel.name());
+    }
+    assert_eq!(SOURCE.matches("\nKERNEL(").count(), Kernel::ALL.len());
+    // Every prelude defines every word the source uses.
+    for prelude in [METAL, OPENCL, CUDA] {
+        for word in
+            ["u32;", "FN", "RO ", "RO_ARG(i, name)", "RW_ARG(i, name)", "KERNEL(name)", "END_ARGS", "GID"]
+        {
+            assert!(prelude.contains(word), "a prelude lacks `{word}`");
+        }
+    }
+}
