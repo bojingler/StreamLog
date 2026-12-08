@@ -256,7 +256,7 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
 | `opencl` | The kernels through the OpenCL library of the system, loaded at run time | **Conforming** on the development machine, on the same day and the same GPU. macOS has deprecated OpenCL |
 | `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time | **Unverified.** Written without the hardware and never executed past loading the driver. It compiles, and it reports that the driver is missing. It is not conforming until items 1 to 5 pass on an NVIDIA GPU |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. Not timed |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.

@@ -304,7 +304,8 @@ inference rates: the pure engine with one task per worker, one `all` searched by
 worker (`--depth <n>`: a tree of `2ⁿ` leaves), `ext(p)` on each device (`--closures <n>`:
 the closures of `n` independent graphs, which `xpu` spreads over its members), and batches
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
-`--in-flight <n>`, default 4).
+`--in-flight <n>`, default 4). With `--device xpu` it first measures the speeds of `xpu`'s
+members and prints them, so that the measurement is not counted in the first timed run.
 
 Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
 fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of

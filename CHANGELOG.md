@@ -82,7 +82,8 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   the first member while the owners were recorded elsewhere, were each caught by several
   tests; every component on the first member, consistently, was caught only by the test
   that puts a device reversing its downloads in second place (it shows in 16 of 300 rule
-  sets; with a speed of 0.01 that site gets no component). Not timed, and not the default.
+  sets; with a speed of 0.01 that site gets no component). Timed (see *Measured*, 15:23):
+  exactly as fast as `cores` on both workloads, so not the default.
 - `streamlog bench`, two more parts and three options. *Or-parallel* (`--depth <n>`), between
   the top-down and bottom-up parts, measures one `all` over a search tree of `2ⁿ` leaves
   (default 1024), each thirty reversals, with one task and every number of workers, and
@@ -277,13 +278,13 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   waking another worker. The queue is still the one first-in first-out queue. The model
   check, the suites with 50 random configurations per worker count and the differential
   runs pass; four faults injected into the new code (a stop ignored, last-in first-out,
-  going on although tasks wait, a dispatch not counted) were each caught. **It did not
-  pay**: in the timed run (see *Measured*) sixteen workers ran exactly as fast as before,
-  and the profile that suggested it was taken while other work was running on the
-  machine, which lengthens the waits for a lock. The change is kept, since it is correct
-  and takes the lock less often, but the shared queue is not shown to be what holds the
-  engine back. The same profile has the occurs check of unification as the largest cost
-  of a single worker, about three fifths of its samples.
+  going on although tasks wait, a dispatch not counted) were each caught. **Timed** on a
+  silent machine (see *Measured*, 15:23): sixteen workers 37.32 M LIPS and twelve 35.31 M,
+  against 28.14 M and 26.75 M at 12:55 before the change, and a profile of sixteen workers
+  shows no waits for the lock of the queue any more. The change is the only one to the
+  top-down path between the two runs; the two builds have not yet been timed side by side
+  in one slot. (A first timed run, at 13:35, had found no gain; it was spoiled, see
+  *Measured*.)
 - `streamlog-pim`: loading a program (`streamlog run` without `--device`) computes `ext(p)`
   with that evaluation on the device `cores`, on every core, where it was computed by the
   evaluation over terms on one core. If the program is refused there (a relation too large
@@ -453,16 +454,27 @@ nothing for `ext(path)`, a single component). Each time is the median of five ru
   Metal: on this machine and this program the CPU's sixteen cores beat its GPU at both
   sizes.
 
+**Spoiled: the runs of 13:35 and 14:10.** From 13:15 to 15:22, four `streamlog conform`
+processes of this project's own kept four cores busy. They belonged to a deliberately
+faulty build (a fault injected to show that the tests catch a run that ignores a stop);
+the test hung as intended and was ended by a time limit that killed only `cargo`, so its
+processes went on. They were found at 15:22, when the machine was read before a timed
+run, and ended. The two runs below were taken beside them, and their numbers and the
+conclusions drawn from them (that the change to the run queue did not pay, that
+or-parallel `all` flattens beyond eight workers) are withdrawn. Both were redone at 15:23.
+The 12:55 run was before 13:15. Time limits now go through a guard that ends the whole
+process group.
+
 The top-down part once more after the change to the run queue, on 2026-12-08 from 13:35:00
-to 13:35:48, the machine otherwise quiet, the median of five runs: 1 worker 2.96 M LIPS
+to 13:35:48 (spoiled, see above), the median of five runs: 1 worker 2.96 M LIPS
 (1.509 s); 4 workers 10.78 M (1.660 s); 8 workers 19.96 M (1.793 s); 12 workers 25.77 M
 (2.083 s); 16 workers 28.14 M (2.543 s). Sixteen workers are where they were at 12:55, to
 the millisecond; the smaller numbers are lower, one worker by 6 %, which the change
 cannot cause (one worker never waits for the lock) and which is within the differences
 between today's runs. The change to the run queue has no measurable effect here.
 
-Or-parallel `all`, on 2026-12-08 from 14:10:00 to 14:10:47, the machine otherwise quiet,
-the median of five runs: one query, `all` over a tree of 1,024 leaves, each thirty naive
+Or-parallel `all`, on 2026-12-08 from 14:10:00 to 14:10:47 (spoiled, see above), the
+median of five runs: one query, `all` over a tree of 1,024 leaves, each thirty naive
 reversals, 15,271,934 calls (counted, and equal to the number known in advance, in every
 run). 1 worker 5.328 s, 2.87 M LIPS, no part handed over; 4 workers 1.461 s, 10.45 M (3.6
 times one worker), 635 parts; 8 workers 0.943 s, 16.20 M (5.7 times), 3,003 parts; 12
@@ -470,6 +482,38 @@ workers 0.899 s, 16.98 M (5.9 times), 4,494 parts; 16 workers 0.870 s, 17.55 M (
 times), 5,285 parts. It scales up to eight workers and then hardly at all, while the
 parts grow in number. Independent tasks reached 8.9 times on sixteen workers the same
 day.
+
+**On a silent machine**, 2026-12-08 from 15:23:58 to 15:26:07: the ManyTalk sessions had
+stopped their agents for it, and total CPU was 5.1 % before the start, none of it this
+project's. The sources of commit 3e18334, release build, each time the median of five
+runs.
+
+- Top-down: 1 worker 3.29 M LIPS (1.360 s); 4 workers 12.58 M (1.423 s), 3.8 times one
+  worker; 8 workers 24.62 M (1.454 s), 7.5 times; 12 workers 35.31 M (1.520 s), 10.7
+  times; 16 workers 37.32 M (1.918 s), 11.3 times. A task slows down by a tenth up to
+  twelve workers, as many as there are performance cores, and by two fifths on sixteen.
+- Or-parallel `all` (1,024 leaves, 15,271,934 calls, counted in every run): 1 worker 4.778 s
+  (3.20 M LIPS); 4 workers 1.269 s (3.8 times), 931 parts; 8 workers 0.787 s (6.1 times),
+  2,539 parts; 12 workers 0.642 s (7.4 times), 4,005 parts; 16 workers 0.667 s (7.2 times),
+  6,181 parts. It gains with the performance cores and not beyond them, and trails
+  independent tasks from eight workers on.
+- `xpu` against the single devices. It measured its members first (0.694 s): Metal 0.007
+  and OpenCL 0.006 of the speed of `cores`. Three independent closures of 1,000 nodes and
+  2,500 edges (2,429,414 rows, 6,078,475 inferences): `cpu` 0.664 s, `cores` 0.211 s,
+  `metal` 3.124 s, `xpu` 0.211 s. (`cpu` evaluates the three components on three threads
+  too: the evaluation by components runs independent components at the same time on any
+  device.) 64 batches of 256 requests `path(k, y)` on ext(path) of 826,330 rows, four in
+  flight, 13,570,791 answer rows: `cpu` 0.150 s, `cores` 0.141 s, `metal` 1.579 s, `xpu`
+  0.139 s. So `xpu` is `cores` here, as its placement predicts; it would differ only on a
+  machine whose GPU comes near the CPU's cores.
+- Profiles of sixteen workers in the same slot (macOS `sample`, 3 s each, informal). Top-down:
+  the occurs check of unification (`Store::occurs`) is the largest entry, about a quarter of
+  all samples; then reading the store, the search loop, unification; no waits for the lock
+  of the run queue; workers idle at the end of the run, waiting for work. Or-parallel: the
+  occurs check again first; then waits for the lock of the query's record (in
+  `orpar::help`, which takes it at every turn of every part), for the run queue's list of
+  parts (`offer_job`), copies of the bindings for new parts (`Search::split`) and their
+  release.
 
 ### Results of the proof track (Lean 4)
 

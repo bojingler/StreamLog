@@ -118,40 +118,42 @@ into a device and three engines that misroute a batch, all caught.
 ## Stage 4 — The whole machine: every core, every device
 
 Planned and begun on 2026-12-08. The runtime already spreads *tasks* over all cores:
-sixteen independent tasks on sixteen workers run 9.3 times as many inferences per second
-as one. Three kinds of work still run on one core: the search of a single query (`all`,
+sixteen independent tasks on sixteen workers ran 9.3 times as many inferences per second
+as one when the stage was planned (11.3 times now, after a change to the run queue). Three kinds of work still run on one core: the search of a single query (`all`,
 `once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
 oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
 to work on all three, then lets several devices work at once. The last two are done (the
 device `cores`, and `ext(p)` at load by components, on `cores`), and so is the search of a
 single `all` (`once` and `if` are not: their first answer must be the depth-first one).
-Several devices at once, `xpu`, is built and conforming: batches and the components of
-`ext(p)` are spread over the devices. Whether it pays is not yet measured.
+Several devices at once, `xpu`, is built, conforming and timed: batches and the components
+of `ext(p)` are spread over the devices by their measured speed, and on the development
+machine, whose GPU is many times slower than its cores, that makes it exactly `cores`.
 
 Nothing in it changes the language. Every item is an evaluation strategy that the
 specification already permits: the per-query obligation after Theorem 4 (§4.3) for
 searches, the backend obligation (§3.6) and the batch record (§5.1) for bulk queries. Every
 item is tested against PSI and against `cpu`, as everything before it was.
 
-- [ ] **Measure first.** Profile `streamlog bench` at 1, 4, 8, 12 and 16 workers, with
+- [x] **Measure first.** Done for the top-down engine and or-parallel search on
+      2026-12-08 (the item above, and the or-parallel item below); the bulk engine's own
+      profile is still to come. Profile `streamlog bench` at 1, 4, 8, 12 and 16 workers, with
       performance and efficiency cores told apart, in timed runs. Find what holds the
       top-down engine at 9.3 times on 16 workers (candidates: the shared run queue and
       registry of resources, frames that are not reclaimed within a search, deep copies of
       constructed terms) and where the bulk engine spends its time (known: a primitive is
       several kernel launches, each waited for; the sort is a bitonic network; every round
       of `ext(p)` sorts the whole relation again, where merging two sorted tables would do).
-      *The curve is measured* (timed run of 2026-12-08, README "Speed"): 3.9, 6.9, 8.5 and
-      8.9 times one worker at 4, 8, 12 and 16 workers. A task that takes 1.42 s alone takes
-      1.66 s among eight, before any efficiency core is needed, so the efficiency cores do
-      not explain it all. *A first profile* (informal, macOS `sample`, sixteen workers) had
-      about a fifth of the workers' samples waiting for the lock of the run queue, but it
-      was taken while other work ran on the machine, which lengthens such waits. The run
-      queue is now taken less often (see the work-stealing item below), and the timed run
-      after that change found sixteen workers exactly as fast as before: the queue is not
-      shown to be the limit. On one worker the occurs check of unification takes about
-      three fifths of the samples: the next cost to look at for the engine itself. Still
-      to come: a profile on a quiet machine, in a timed slot, that tells performance and
-      efficiency cores apart (lower clocks with more cores busy are a candidate).
+      *The curve is measured* (timed run of 2026-12-08 12:55): 3.9, 6.9, 8.5 and 8.9 times
+      one worker at 4, 8, 12 and 16 workers. *A first profile* (informal, sixteen workers,
+      on a busy machine) had about a fifth of the workers' samples waiting for the lock of
+      the run queue, so the queue is now taken less often (see the work-stealing item
+      below). *On a silent machine* (15:23, README "Speed"): 3.8, 7.5, 10.7 and 11.3 times
+      one worker; a task slows down by a tenth up to twelve workers, as many as there are
+      performance cores, and by two fifths on sixteen, so the efficiency cores explain the
+      rest. The profile of sixteen workers in that slot shows no waits for the queue's
+      lock; the occurs check of unification is the largest single cost, a quarter of all
+      samples (three fifths on one worker, in the first profile): the next cost for the
+      engine itself (the last item of the order below).
 - [x] **A multicore CPU device, `cores`.** Done on 2026-12-08, and conforming on the
       development machine. It does not launch the GPU kernels: every primitive is cut into
       parts on scoped threads (standard library only), with CPU algorithms where they beat
@@ -177,14 +179,23 @@ item is tested against PSI and against `cpu`, as everything before it was.
       branching and therefore finite exactly when its traversal is. Fairness: a worker
       takes a part only when no task is waiting for it, and the issuing task stays an
       ordinary task that searches its leftover parts in its own turns, so F1–F6 hold as
-      before. *Timed* (README "Speed"): one query over 1,024 leaves ran 3.6, 5.7, 5.9 and
-      6.1 times as fast as on one worker with 4, 8, 12 and 16 workers, against 8.9 for
-      independent tasks: it flattens beyond eight. A suspect: towards the end of a search
-      the parts handed over get small (5,285 parts of 1,024 leaves on sixteen workers),
-      since the oldest choice point of a nearly finished part is often an alternative that
-      fails at once, and each part costs a copy of the bindings and two locks. To come: a
-      profile in a quiet slot, then larger parts (for instance, hand over a choice point
-      only if its alternatives do more than fail at their first equation).
+      before. *Timed* on a silent machine (README "Speed", 2026-12-08 15:23): one query
+      over 1,024 leaves ran 3.8, 6.1, 7.4 and 7.2 times as fast as on one worker with 4, 8,
+      12 and 16 workers, against 3.8, 7.5, 10.7 and 11.3 for independent tasks. (A first
+      timed run, which seemed to flatten beyond eight workers, was spoiled by stray
+      processes: CHANGELOG, *Measured*.) *Profiled* in the same slot, sixteen workers: the
+      hand-over costs waits for the lock of the query's record, which every part takes
+      at every turn (`help`: the check for a fault at its start, the answers and the count
+      at its end), waits for the run queue's list of parts, and a copy of the bindings for
+      each of 6,181 parts. Next, **cheaper parts**:
+      - A part that has used its quantum goes on without the list, as a task does, while
+        no task and no worker waits: far fewer turns, so far fewer locks.
+      - The fault is read from an atomic flag, not under the lock.
+      - A part keeps its answers until it ends or is put back.
+      - Perhaps: hand over a choice point only if its alternatives do more than fail at
+        their first equation, which makes parts larger.
+      The model check, the suites and the differential runs as for the hand-over itself;
+      then timed against these numbers.
 - [ ] **`once` and `if` in parallel**, speculatively. The obligation demands the
       depth-first first answer, and divergence when the depth-first search diverges before
       reaching any answer, so an answer found in parallel may be taken only once
@@ -218,9 +229,13 @@ item is tested against PSI and against `cpu`, as everything before it was.
       the bottleneck. A profile on a busy machine suggested it was, and a smaller step came
       first: a worker whose task has used up its quantum goes on with it, without the lock,
       when no task is waiting, and otherwise puts it back and takes the head under one
-      lock. The timed run found no gain from it, so the measurements do not call for
-      stealing; it waits for a profile on a quiet machine.
-- [ ] **A composite device, `xpu`: every device at once** (below). Begun on 2026-12-08:
+      lock. On a silent machine (2026-12-08 15:23) sixteen workers then ran 37.32 M LIPS
+      against 28.14 M before it, and the profile of sixteen workers shows no waits for the
+      lock of the queue. A task slows down by a tenth up to twelve workers and the four
+      efficiency cores add little: the shared queue is no longer the limit, so stealing is
+      not called for. Still to do: the two builds side by side in one silent slot, to
+      confirm that the gain is the change's.
+- [x] **A composite device, `xpu`: every device at once** (below). Done on 2026-12-08:
       `xpu` exists and is conforming on the development machine, members `cores`, `metal`
       and `opencl`. It routes whole batches, and the batch record names the member; at
       load, the components of `ext(p)` that can run at the same time go to the members in
@@ -233,17 +248,20 @@ item is tested against PSI and against `cpu`, as everything before it was.
       OpenCL 0.005 of `cores` on the small closure it times), and work goes where it would
       be finished first. Informally, `xpu` then ran as fast as `cores` (0.068 s against
       0.070 s, and 0.029 s against 0.034 s): on this machine it gives the GPUs nothing.
-      Next: the timed comparison.
+      *Timed* on a silent machine (2026-12-08 15:23, README "Speed"): three independent
+      closures 0.211 s on `xpu` and on `cores`, 64 batches in flight 0.139 s against
+      0.141 s. It is `cores` here, so it is not the default; it can only differ on a
+      machine whose GPU comes near the CPU's cores. Left for such a machine: a cost model
+      per member fitted at two sizes (a fixed cost per launch and a cost per row), since
+      the calibration at one small size understates a GPU on large relations.
 
-**The order from here** (2026-12-08): placement by speed in `xpu` (done), then a timed
-comparison of `xpu` with `cores`, on independent components (`bench --closures`) and on
-batches in flight (`bench`, part *batches*), which decides whether `xpu` is ever worth
-choosing; in the same quiet slot a
-profile of sixteen workers, to find why one `all` stops gaining beyond eight workers and
-independent tasks slow down as workers are added; then larger parts for or-parallel
-search, by what the profile shows; then `once` and `if` in parallel, on the improved
-hand-over; then the cost of the occurs check, which shifts every top-down number and so
-comes after the scaling work.
+**The order from here** (2026-12-08, revised after the silent run of 15:23): placement by
+speed in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not
+the default), and a profile of sixteen workers (done, README "Speed"). Next, cheaper parts
+for or-parallel search, by what the profile showed; then `once` and `if` in parallel, on
+the improved hand-over; then the cost of the occurs check, which the profile puts at a
+quarter of all samples and which shifts every top-down number, so it comes after the
+scaling work.
 
 **Gate 4.** `cores` and `xpu` are conforming on the development machine. Or-parallel `all`
 passes every suite and agrees with PSI on generated programs with 1 to 16 workers. Any new
