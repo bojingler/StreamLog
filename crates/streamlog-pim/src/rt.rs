@@ -207,6 +207,9 @@ pub struct Shared {
     /// The jobs that searches have handed over (`orpar`): a counter for tests and
     /// measurements, no part of the protocol, so a standard atomic also under loom.
     pub splits: std::sync::atomic::AtomicU64,
+    /// Of those, the ones that a job handed to its waiting owner (`orpar::answer`), and the
+    /// jobs that handed over themselves: counters for tests, like `splits`.
+    pub answered: [std::sync::atomic::AtomicU64; 2],
     work: Condvar,
     stopping: AtomicBool,
     /// The futures that the initial task allocated before it split, by name (`inspect`).
@@ -251,6 +254,7 @@ impl Shared {
                 idle: AtomicU64::new(0),
                 spare: AtomicU64::new(0),
                 splits: std::sync::atomic::AtomicU64::new(0),
+                answered: Default::default(),
                 work: Condvar::new(),
                 stopping: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
@@ -480,11 +484,38 @@ impl Shared {
 
     /// Whether a job under a worker may go on for another turn rather than go back to the
     /// list of jobs: no task waits, every job on the list has a waiting worker to take it,
-    /// and the run is not stopping. (Its owner may still want it back: `orpar::help`.)
+    /// and the run is not stopping. (Its owner may still want a part of it: `orpar::help`.)
     pub fn job_may_go_on(&self) -> bool {
         self.queued.load(Ordering::SeqCst) == 0
             && self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst)
             && !self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// The work to run after `job`, which has used its turn and may not go on: `job` goes
+    /// to the back of the jobs, and the worker takes the task at the head of the queue, or
+    /// if there is none, the oldest job (`job` itself if no other waits), under one lock.
+    /// When it takes a job, the number of jobs on the list is unchanged, so no waiting
+    /// worker is woken and no other job sees more jobs than idle workers. `None` when the
+    /// run is over. The flag: whether `job` stays on the list.
+    pub fn requeue_job(&self, job: Box<Job>) -> (Option<Work>, bool) {
+        let mut queue = lock(&self.queue);
+        queue.jobs.push_back(job);
+        if self.stopping.load(Ordering::SeqCst) {
+            queue.busy -= 1;
+            self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+            return (None, true);
+        }
+        if let Some(task) = queue.tasks.pop_front() {
+            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+            self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+            drop(queue);
+            // One more job waits: a waiting worker may take it.
+            self.work.notify_one();
+            return (Some(Work::Task(task)), true);
+        }
+        let left = queue.jobs.len() > 1;
+        let next = queue.jobs.pop_front().map(Work::Job);
+        (next, left)
     }
 
     /// A job for the workers, at the back of the jobs; a waiting worker is woken for it.

@@ -311,6 +311,41 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   *Measured*): one query 8.3 times as fast on twelve workers as on one, where it was 7.4;
   side by side in the same slot, 0.643 s against 0.716 s on twelve workers and 0.631 s
   against 0.708 s on sixteen, about a tenth less.
+- `streamlog-pim`: or-parallel parts make fewer trips through the run queue's list, by
+  what the profile of 15:56 showed: the waits left were for the run queue's lock, when
+  parts went back on its list. One part that went back made the list longer than the
+  number of idle workers, so the parts that ended a turn next went back too, until a
+  worker took the first one again; and when the owner of the query waited, every part
+  went back at once. Now a part that may not go on takes the next work under the same
+  lock (`Shared::requeue_job`, as `requeue` does for a task): a task if one waits, or else
+  the oldest part, so the list keeps its length and no other part sees more parts than
+  idle workers. And when the owner waits for a part, the first part to end a turn answers
+  it directly, not through the list: it splits off a piece of its own tree for the owner
+  and goes on, or, with no choice point left, hands over itself. The owner keeps that
+  part across its turns. Tested: `verify.sh full`, the suites with 50 random
+  configurations per worker count, the differential runs (2000 programs: 14,707 runs
+  with `all`, 839 parts taken over), and loom with a second or-parallel program of three
+  alternatives, in which a part is split off for the waiting owner (25,616 executions,
+  180 of them with such a part; the program of two alternatives: 8,344 executions, 360
+  with a part handing over itself). Of ten faults injected, four were caught: a part
+  given to the owner and not counted open, two parts answering the same wait (a part
+  lost: the run hangs), the owner dropping its paused part, and a part that always hands
+  over itself rather than a piece (by the new loom program). Not caught, because other
+  protections cover them or they cost only time: no change counted when answering (the
+  owner holds the record's lock from raising its flag until it waits, so the
+  notification alone wakes it), a part left on the list without a change (it answers
+  the owner when it next runs), a change claimed when the part did not stay, the
+  requeue without its check for a stop (the owner is on the run queue then), the requeue
+  taking a part before a waiting task (the owner keeps a worker that serves the queue),
+  and the owner never running its own part. That last fault failed one test once; the
+  failure did not come back in 64 runs of that build, nor in 260 runs of the correct one,
+  200 of them four at a time. **Timed** on a silent machine (16:28, *Measured*), the
+  two builds in alternating runs: on sixteen workers 0.538 s and 0.554 s against
+  0.632 s and 0.623 s, 13 % less; on eight and twelve workers the pairs disagree (twelve:
+  0.552 s and 0.591 s against 0.658 s and 0.570 s), within the drift of the slot. One
+  query now runs 9.0 times as fast on sixteen workers as on one, and for the first time
+  faster on sixteen than on twelve. A profile of sixteen workers has 5 % of its samples
+  waiting for locks, against 12 % at 15:56.
 - `streamlog-pim`: loading a program (`streamlog run` without `--device`) computes `ext(p)`
   with that evaluation on the device `cores`, on every core, where it was computed by the
   evaluation over terms on one core. If the program is refused there (a relation too large
@@ -571,6 +606,31 @@ build once more. Each time the median of five runs.
   about a tenth of all samples); the occurs check first, as before; the waits left are
   for the lock of the run queue, when parts go back on its list (`offer_job` from
   `put_back`, then `next_work`), about a tenth of the samples.
+
+**On a silent machine a third time**, 2026-12-08 from 16:28:44 to 16:32:02, granted by
+the ManyTalk sessions (total CPU 7.7 % before the start, none of it this project's): the
+build with fewer trips of the parts through the list (the working tree on commit
+93911b0) and the build of that commit, alternating: new, before, new, before. Each time
+the median of five runs.
+
+- The new build: top-down 1 worker 3.23 M LIPS (1.385 s); 4 workers 12.51 M (1.431 s);
+  8 workers 24.63 M (1.453 s); 12 workers 34.84 M (1.541 s); 16 workers 35.23 M
+  (2.032 s). Or-parallel `all` (1,024 leaves, 15,271,934 calls, counted in every run):
+  1 worker 4.847 s (3.15 M LIPS); 4 workers 1.261 s (3.8 times), 886 parts; 8 workers
+  0.700 s (6.9 times), 2,200 parts; 12 workers 0.552 s (8.8 times), 4,370 parts;
+  16 workers 0.538 s (9.0 times), 5,771 parts.
+- Or-parallel on 8, 12 and 16 workers, in the order of the runs: before 0.813 s, 0.658 s,
+  0.632 s; new 0.755 s, 0.591 s, 0.554 s; before 0.727 s, 0.570 s, 0.623 s.
+- The top-down part in the same runs, the same code in both builds, as a measure of the
+  drift: on twelve workers 1.541 s, 1.787 s, 1.801 s and 1.733 s; on sixteen 2.032 s,
+  2.314 s, 2.211 s and 2.091 s. So the machine varied by up to 15 % during the slot.
+- So on sixteen workers the new build was faster in both pairs, by 13 % on the mean; on
+  eight and twelve workers the second `before` run beat the second `new` one, and the
+  difference is within the drift.
+- A profile of the new build, sixteen workers, one query of 2,048 leaves (macOS
+  `sample`, 2 s, informal): 5.3 % of the samples wait for a lock (11.6 % at 15:56): 3.2 %
+  for the run queue's in `requeue_job`, 1.6 % for a record's, when a part left on the
+  list is counted as a change. The occurs check of unification has 40.6 %.
 
 ### Results of the proof track (Lean 4)
 

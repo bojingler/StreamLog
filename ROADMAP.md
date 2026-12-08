@@ -194,15 +194,15 @@ item is tested against PSI and against `cpu`, as everything before it was.
         silent machine (15:56): 8.3 times one worker on twelve workers, where it was 7.4;
         side by side with the build before, a tenth less time. The profile now shows no
         waits for the record's lock.
-      - [ ] **Fewer trips through the list**, next, by what the new profile shows: the
-        waits left are for the run queue's lock, when parts go back on its list. One part
-        that goes back makes the list longer than the number of idle workers, so the
-        parts that end a turn next go back too, until a worker takes the first one again;
-        and when the owner waits, every part goes back at once, though one would do. So:
-        a part that goes back takes the next work under the same lock, as a task does
-        (`requeue`), and the owner that waits is answered by one part, which hands it a
-        part of its own tree (or itself, if it has no choice point left) directly, not
-        through the list; the owner keeps that part across its turns.
+      - [x] **Fewer trips through the list**, done on 2026-12-08: a part that has to
+        yield takes the next work under the same lock, as a task does (`requeue_job`), and
+        an owner that waits is answered by one part, which hands it a part of its own tree
+        (or itself, if it has no choice point left) directly; the owner keeps that part
+        across its turns. *Timed* on a silent machine (16:28): sixteen workers 13 % less
+        time than the build before, in alternating runs; on eight and twelve workers
+        within the drift of the slot. One query runs 9.0 times as fast on sixteen workers
+        as on one. Lock waits are down to 5 % of a profile's samples; the occurs check
+        has 40 %.
       - Perhaps: hand over a choice point only if its alternatives do more than fail at
         their first equation, which makes parts larger.
       The model check, the suites and the differential runs as for the hand-over itself;
@@ -266,12 +266,12 @@ item is tested against PSI and against `cpu`, as everything before it was.
       per member fitted at two sizes (a fixed cost per launch and a cost per row), since
       the calibration at one small size understates a GPU on large relations.
 
-**The order from here** (2026-12-08, revised after the silent run of 15:56): placement by
+**The order from here** (2026-12-08, revised after the silent run of 16:28): placement by
 speed in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not
 the default), a profile of sixteen workers (done, README "Speed"), and cheaper parts for
-or-parallel search (done, timed: a tenth less time). Next, fewer trips of the parts
-through the run queue's list, by what the new profile shows; then `once` and `if` in
-parallel, on the improved hand-over; then the cost of the occurs check, which the profile puts at a
+or-parallel search with fewer trips through the run queue's list (done, timed: 9.0 times
+one worker on sixteen workers, where it was 7.2). Next, `once` and `if` in parallel, on
+the improved hand-over; then the cost of the occurs check, which the profile puts at a
 quarter of all samples and which shifts every top-down number, so it comes after the
 scaling work.
 

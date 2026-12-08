@@ -162,10 +162,7 @@ fn worker(rt: &Shared, index: u64) {
             },
             // A part of the search of some task's `all` (`orpar`), for as many turns as
             // nothing else wants the worker.
-            Work::Job(job) => {
-                orpar::help(rt, job, turn);
-                rt.next_work(true)
-            }
+            Work::Job(job) => orpar::help(rt, job, turn),
         };
     }
 }

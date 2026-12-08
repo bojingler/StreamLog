@@ -21,28 +21,31 @@
 //! A job under a worker runs in turns of one quantum. At the end of a turn it splits again
 //! if a worker waits, and then goes on under the same worker, taking no lock, as long as
 //! nothing else wants that worker (`Shared::job_may_go_on`): no task waits, every job on the
-//! list has a waiting worker to take it, the run is not stopping, and the owner does not
-//! wait for a job to end its turn. Otherwise it goes back to the list. So a job never
-//! delays a task by more than one turn, and jobs share the workers when there are more of
-//! them than workers. A job keeps its answers until it is exhausted, and then hands them
-//! in with the count of open jobs, under one lock.
+//! list has a waiting worker to take it, and the run is not stopping. Otherwise it goes to
+//! the back of the list and the worker takes what comes next, a task first, under the same
+//! lock (`Shared::requeue_job`), as a task does at the end of its turn. So a job never
+//! delays a task by more than one turn, and jobs take turns when there are more of them
+//! than workers. A job keeps its answers until it is exhausted, and then hands them in with
+//! the count of open jobs, under one lock.
 //!
 //! The task stays an ordinary task, in status `srch` and on the run queue: halting,
-//! reports and fairness see nothing new. When its own part is exhausted, it runs the jobs
-//! of its record that no worker runs at the moment, in its own turns, so its search makes
-//! progress whenever it is scheduled (F2), however busy the workers are. When every open
-//! job is running elsewhere, it waits until one of them ends a turn (unless a task is
-//! waiting for the worker; then it does not wait), and ends its own turn. While it waits,
-//! no job goes on past its turn: each goes back to the list, which counts as a change and
-//! wakes the owner. A job under a worker is always in [`help`], which never waits, so the
-//! wait ends within a quantum of that job. When no job is open, the answers of the task
-//! and of all jobs are the answers of the query.
+//! reports and fairness see nothing new. When its own part is exhausted, it runs jobs of
+//! its record in its own turns, so its search makes progress whenever it is scheduled (F2),
+//! however busy the workers are: the job it kept from its last turn, or else one that no
+//! worker runs. When every open job is running elsewhere, it waits until one of them ends a
+//! turn (unless a task is waiting for the worker; then it does not wait), and ends its own
+//! turn. The first job to end a turn while the owner waits answers it ([`answer`]): it
+//! splits off a part of its tree for the owner, or, with no choice point left, hands over
+//! itself, and wakes the owner. The owner keeps that job across its turns. A job under a
+//! worker is always in [`help`], which never waits, so the wait ends within a quantum of
+//! that job. When no job is open, the answers of the task and of all jobs are the answers
+//! of the query.
 //!
 //! Lock order: the run queue, then a record; `help` takes the record's lock with no other.
 
 use crate::code::TermId;
 use crate::engine::{Found, Search};
-use crate::rt::{Shared, lock};
+use crate::rt::{Shared, Work, lock};
 use crate::store::{Store, Tm};
 use crate::sync::{AtomicBool, Condvar, Mutex, Ordering};
 use std::sync::{Arc, PoisonError};
@@ -57,8 +60,9 @@ pub struct Record {
     /// Whether the query has faulted (`State::fault` is set): written under the lock of
     /// `state`, read without it at the start of every turn of a job.
     faulted: AtomicBool,
-    /// Whether the owner waits in [`finish`] for a job to end a turn: then no job goes on
-    /// past its turn. Written under the lock of `state`, read without it.
+    /// Whether the owner waits in [`finish`] for a job to end a turn, with no job of its
+    /// own: the next job to end a turn answers it. Written under the lock of `state`, read
+    /// without it.
     waiting: AtomicBool,
 }
 
@@ -75,9 +79,12 @@ struct State {
     answers: Vec<Term>,
     /// The jobs that are not exhausted: on the list of jobs or under a worker.
     open: usize,
-    /// How often a job has ended a turn and told the owner: exhausted, or back on the list
-    /// of jobs.
+    /// How often a job has ended a turn and told the owner: exhausted, left on the list of
+    /// jobs, or handed to the owner.
     changes: u64,
+    /// The job the owner runs in its turns: kept from its last turn, or handed to it by
+    /// [`answer`]. It counts as open.
+    mine: Option<Box<Job>>,
     /// An answer that left a variable in the template (impossible in a well-moded program).
     fault: Option<String>,
 }
@@ -114,19 +121,77 @@ pub fn offer_parts(
 }
 
 /// Turns of a job under a worker, of at most `quantum` steps each. Between turns the job
-/// goes on, taking no lock, while nothing else wants the worker (see the module); then, if
-/// it is not exhausted, it goes back to the list of jobs.
-pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) {
+/// goes on, taking no lock, while nothing else wants the worker (see the module). Returns
+/// what the worker runs next; `None` when the run is over.
+pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
     loop {
         let mut budget = quantum;
-        match turn(rt, job, &mut budget) {
-            None => return,
-            Some(paused) if rt.job_may_go_on() && !paused.record.waiting.load(Ordering::SeqCst) => {
-                job = paused
+        let Some(mut paused) = turn(rt, job, &mut budget) else { return rt.next_work(true) };
+        if paused.record.waiting.load(Ordering::SeqCst) {
+            match answer(rt, paused) {
+                Some(rest) => paused = rest,
+                None => return rt.next_work(true),
             }
-            Some(paused) => return put_back(rt, paused),
         }
+        if rt.job_may_go_on() {
+            job = paused;
+            continue;
+        }
+        // Back on the list, and counted as a change if it stays there: an owner that saw
+        // no change can then wait without missing the job (`finish`).
+        let record = paused.record.clone();
+        let (next, left) = rt.requeue_job(paused);
+        if left {
+            lock(&record.state).changes += 1;
+            record.changed.notify_all();
+        }
+        return next;
     }
+}
+
+/// The owner waits for a job to run (`finish`): the first job to see it splits off a part
+/// of its tree at its oldest choice point for the owner and goes on, or, with no choice
+/// point left, hands over itself. `Some` with the job if it stays under this worker.
+fn answer(rt: &Shared, mut job: Box<Job>) -> Option<Box<Job>> {
+    let record = job.record.clone();
+    let rest = {
+        let mut state = lock(&record.state);
+        // Another job answered first, or the owner stopped waiting.
+        if !record.waiting.swap(false, Ordering::SeqCst) {
+            return Some(job);
+        }
+        debug_assert!(state.mine.is_none(), "an owner that waits has no job of its own");
+        let Job { search, store, template, base, .. } = &mut *job;
+        let rest = match search.split(store) {
+            Some((part, copy)) => {
+                state.open += 1;
+                rt.splits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                rt.answered[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let (template, base) = (*template, *base);
+                state.mine = Some(Box::new(Job {
+                    record: record.clone(),
+                    search: part,
+                    store: copy,
+                    template,
+                    base,
+                    found: Vec::new(),
+                }));
+                Some(job)
+            }
+            None => {
+                rt.answered[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                state.mine = Some(job);
+                None
+            }
+        };
+        // The owner holds this lock from raising its flag until it waits, so it is waiting
+        // now and the notification alone wakes it; the count keeps `changes` true to its
+        // meaning.
+        state.changes += 1;
+        rest
+    };
+    record.changed.notify_all();
+    rest
 }
 
 /// A turn of a job: its search runs until `budget` steps are taken or its part of the tree
@@ -185,15 +250,6 @@ fn hand_in(job: Job, fault: Option<&str>) {
     record.changed.notify_all();
 }
 
-/// A paused job goes back to the list of jobs, and only then counts as a change: an owner
-/// that saw no change can then wait without missing the job (`finish`).
-fn put_back(rt: &Shared, job: Box<Job>) {
-    let record = job.record.clone();
-    rt.offer_job(job);
-    lock(&record.state).changes += 1;
-    record.changed.notify_all();
-}
-
 /// The owner's search faulted: the jobs it handed over end at their next turn (`help`).
 pub fn abandon(record: &Record, why: &str) {
     let mut state = lock(&record.state);
@@ -203,14 +259,14 @@ pub fn abandon(record: &Record, why: &str) {
     }
 }
 
-/// The owner's side, once its own part of the tree is exhausted: runs the jobs of `record`
-/// that no worker runs, within `budget`, and at least one move in every turn, however short
-/// (as `Task::seek` takes at least one step). `Some` with the answers of all jobs when none
-/// is open any more; `None` when the turn is over first.
+/// The owner's side, once its own part of the tree is exhausted: runs jobs of `record`
+/// within `budget`, its own job or else one that no worker runs, and at least one move in
+/// every turn, however short (as `Task::seek` takes at least one step). `Some` with the
+/// answers of all jobs when none is open any more; `None` when the turn is over first.
 pub fn finish(rt: &Shared, record: &Arc<Record>, budget: &mut u32) -> Option<Result<Vec<Term>, String>> {
     let mut moved = false;
     loop {
-        let seen = {
+        let (seen, mine) = {
             let mut state = lock(&record.state);
             if state.open == 0 {
                 if let Some(why) = state.fault.take() {
@@ -218,24 +274,25 @@ pub fn finish(rt: &Shared, record: &Arc<Record>, budget: &mut u32) -> Option<Res
                 }
                 return Some(Ok(std::mem::take(&mut state.answers)));
             }
-            state.changes
+            if *budget == 0 && moved {
+                return None;
+            }
+            (state.changes, state.mine.take())
         };
-        if *budget == 0 && moved {
-            return None;
-        }
         moved = true;
-        match rt.take_job(record) {
+        match mine.or_else(|| rt.take_job(record)) {
+            // A job that is not exhausted stays the owner's, for its next turn.
             Some(job) => {
                 if let Some(paused) = turn(rt, job, budget) {
-                    put_back(rt, paused);
+                    lock(&record.state).mine = Some(paused);
                 }
             }
             None => {
-                // No open job is on the list, so each is under another worker. Unless a
-                // task waits for this worker, wait until one of them ends a turn: but only
-                // if none has done so since the count was read, or its notification is
-                // already past. While the owner waits, no job goes on past its turn, so
-                // the wait ends within a quantum. Then the turn ends.
+                // No open job is the owner's or on the list, so each is under another
+                // worker. Unless a task waits for this worker, wait until one of them ends
+                // a turn: but only if none has done so since the count was read, or its
+                // notification is already past. The first to end a turn answers the owner,
+                // so the wait ends within a quantum. Then the turn ends.
                 if !rt.tasks_waiting() {
                     let state = lock(&record.state);
                     if state.changes == seen {
