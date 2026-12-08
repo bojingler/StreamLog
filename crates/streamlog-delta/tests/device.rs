@@ -408,7 +408,11 @@ fn spread_components_are_computed_on_every_site() {
         assert_eq!(two.as_ref(), Ok(&alone), "seed {seed}: two sites differ from one");
         same += 1;
         let faulty = Faulty(13);
-        caught += usize::from(evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty)], &rules) != Ok(alone));
+        caught +=
+            usize::from(evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty)], &rules) != Ok(alone.clone()));
+        // A hundred times slower, the second site gets no component of these small waves.
+        let slow = evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty).speed(0.01)], &rules);
+        assert_eq!(slow, Ok(alone), "seed {seed}: a component went to the slow site");
     }
     eprintln!("{same} spread evaluations equal to `cpu`; a faulty second site showed in {caught}");
     assert!(caught > 0, "no component was computed on the second site");

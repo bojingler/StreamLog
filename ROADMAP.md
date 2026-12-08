@@ -228,12 +228,14 @@ item is tested against PSI and against `cpu`, as everything before it was.
       An informal run on 2026-12-08 (not a measurement) showed the placement in turn to
       lose: three independent closures took 1.45 s on `xpu` and 0.10 s on `cores`, and
       batches 0.09 s against 0.04 s, because every second or third piece of work went to a
-      GPU that is many times slower than `cores` here. Next: place by speed. Each member's
-      speed is estimated when `xpu` opens, and a piece of work goes to the member where it
-      would finish first, counting the work already in flight there; a slow member then
-      gets work only while the fast ones are busy enough. Then the timed comparison.
+      GPU many times slower than `cores` here. *Placement by speed* replaced it the same
+      day: each member's speed is measured once per process (about 1 s; Metal 0.006 and
+      OpenCL 0.005 of `cores` on the small closure it times), and work goes where it would
+      be finished first. Informally, `xpu` then ran as fast as `cores` (0.068 s against
+      0.070 s, and 0.029 s against 0.034 s): on this machine it gives the GPUs nothing.
+      Next: the timed comparison.
 
-**The order from here** (2026-12-08): first placement by speed in `xpu`, then a timed
+**The order from here** (2026-12-08): placement by speed in `xpu` (done), then a timed
 comparison of `xpu` with `cores`, on independent components (`bench --closures`) and on
 batches in flight (`bench`, part *batches*), which decides whether `xpu` is ever worth
 choosing; in the same quiet slot a
@@ -268,9 +270,12 @@ The design of `xpu`:
   evaluation, and a shared batch must be one evaluation, so a batch is never split across
   devices. *Planned* was a crossover by size, small batches to `cores` and large ones to a
   GPU. *Built*, after the timed run of 2026-12-08 found `cores` faster than Metal at both
-  sizes measured (3.8 and 8.1 times): a batch goes to the first member, in the order
-  `cores`, `metal`, `opencl`, that has no batch in flight, and else to the one with the
-  fewest. A crossover can come back if a machine shows one.
+  sizes measured (3.8 and 8.1 times): each member's speed is measured once per process on a
+  small closure, and a batch goes to the member where it would be finished first, counting
+  the requests in flight. A placement in turn was tried first and lost to `cores` alone
+  (informal run). The calibration at one small size understates the GPUs on large
+  relations; a model with a fixed cost per launch and a cost per row, fitted at two sizes,
+  would not, and comes if a machine shows a GPU worth it.
 - It keeps several batches in flight at once, on different devices.
 - At load, it computes independent components of `ext(p)` on different devices. Splitting
   a single large join between devices comes later, and only if it pays.

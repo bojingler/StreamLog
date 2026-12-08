@@ -493,8 +493,10 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
 }
 
 /// `ext(p)` of the derived predicates, the components spread over several devices (the
-/// composite device `xpu`): the components that can run at the same time go to the
-/// sites in turn, the first to the first site. A component reads the tables it needs on
+/// composite device `xpu`): of the components that can run at the same time, each goes to
+/// the site where it would be finished first, by the speeds of the sites
+/// ([`Site::speed`]), counting the components already placed there; with equal speeds,
+/// to the sites in turn. A component reads the tables it needs on
 /// its own site; a relation computed on another site is downloaded once and uploaded
 /// there. Every site must be a conforming device: the result is then the same as on any
 /// one of them, rounds and inferences included.
@@ -562,7 +564,17 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
     let mut ready: Vec<usize> = (0..components.len()).filter(|c| waiting[*c] == 0).collect();
     while !ready.is_empty() {
         // Each component's site, and on it the tables it reads.
-        let site = |k: usize| &sites[k % sites.len()].0;
+        let speeds: Vec<f64> = sites.iter().map(|s| s.1).collect();
+        let mut loads = vec![0; sites.len()];
+        let placed: Vec<usize> = ready
+            .iter()
+            .map(|_| {
+                let s = crate::engine::earliest(&loads, &speeds, 1);
+                loads[s] += 1;
+                s
+            })
+            .collect();
+        let site = |k: usize| &sites[placed[k]].0;
         for (k, c) in ready.iter().enumerate() {
             let preds = &components[*c].preds;
             let reads: BTreeSet<&Symbol> = compiled
@@ -596,7 +608,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         for (k, (c, result)) in ready.iter().zip(results).enumerate() {
             let (r, i) = result?;
             for p in &components[*c].preds {
-                owner.insert(p.clone(), k % sites.len());
+                owner.insert(p.clone(), placed[k]);
             }
             rounds += r;
             inferences += i;
@@ -664,12 +676,20 @@ trait Place: Sync {
     ) -> Res<(usize, u64)>;
 }
 
-/// A device for [`evaluate_spread`], with the tables that are put on it.
-pub struct Site<'d>(Box<dyn Place + 'd>);
+/// A device for [`evaluate_spread`], with the tables that are put on it, and its speed.
+pub struct Site<'d>(Box<dyn Place + 'd>, f64);
 
 impl<'d> Site<'d> {
+    /// The device, of speed 1.
     pub fn on<D: Device>(device: &'d D) -> Site<'d> {
-        Site(Box::new(Held { device, tables: Mutex::new(BTreeMap::new()) }))
+        Site(Box::new(Held { device, tables: Mutex::new(BTreeMap::new()) }), 1.0)
+    }
+
+    /// The same site, doing `speed` units of work in the time a site of speed 1 does one.
+    /// A speed that is not a positive number counts as the smallest positive one.
+    pub fn speed(self, speed: f64) -> Site<'d> {
+        let speed = if speed.is_finite() && speed > 0.0 { speed } else { f64::MIN_POSITIVE };
+        Site(self.0, speed)
     }
 }
 

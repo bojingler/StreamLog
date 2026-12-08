@@ -250,7 +250,7 @@ same.
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU. **Unverified**: never executed |
-| `xpu` | Every conforming device at once: each batch, whole, on `cores` or a GPU, whichever is free. Not yet timed, so not the default |
+| `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`. Not yet timed, so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
 

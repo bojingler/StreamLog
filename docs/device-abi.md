@@ -262,9 +262,15 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 named wherever a device can, as a reference.
 
 **`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. It holds
-an engine on each member and gives every batch, whole, to one of them: the first in the
-order `cores`, `metal`, `opencl` (those this machine has) that has no batch in flight, or
-else the one with the fewest. A batch is never split, since the batch record names one
+an engine on each member and gives every batch, whole, to one of them: the member, of
+`cores`, `metal`, `opencl` (those this machine has), on which it would be finished first,
+by the member's speed and the requests already in flight there
+(`streamlog_delta::engine::earliest`). The speeds are measured once per process, when
+`xpu` is first used: `ext(p)` of a closure of 100 nodes and 250 edges, timed on each member
+against `cores` (`xpu_calibration`; about 1 s on the development machine, where it gave
+Metal 0.006 and OpenCL 0.005 of the speed of `cores`). That size understates a GPU on large
+relations, where Metal reached a quarter of `cores`; on this machine `xpu` therefore sends
+its work to `cores` unless `cores` is far behind. A batch is never split, since the batch record names one
 device per physical evaluation (§5.1), and the record names the member, never `xpu`
 (`Engine::evaluate_on`). Every member must be conforming, so `cuda` is left out while it is
 unverified, and no answer depends on the route. A member that fails is made up for like any
@@ -273,14 +279,16 @@ check xpu` runs item 1 on every member; `conform --device xpu` accepts any membe
 record; and the generated programs run with the members in turn (each member evaluated
 batches: 181, 165 and 154 of them in the first run) and with a member that fails on every
 batch. At load, `xpu` computes `ext(p)` with the components spread over its members
-(`datalog::evaluate_spread`): the components that can run at the same time go to the
-members in turn, the first to `cores`. Tables are per device, so each member keeps the
+(`datalog::evaluate_spread`): each of the components that can run at the same time goes
+to the member where it would be finished first, by the same speeds, counting each
+component as one unit of work (with equal speeds: the members in turn). Tables are per device, so each member keeps the
 tables its components read: a base table is uploaded from the host, and a relation
 computed on another member is downloaded from there once and uploaded. With one member
 this is exactly the evaluation on that device. Tested against `cpu` on generated rules,
 spread over `cpu`, `cores` and `host` and over the members of `xpu`; with a second site that
 reverses every download, the result differs in 16 of 300 generated rule sets (those with
-components that run at the same time), so the second site does compute.
+components that run at the same time), so the second site does compute; given a speed of
+0.01, the same faulty site gets no component and every result is right.
 
 The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
 that contains `unsafe`; it has no dependency outside the workspace, and a build needs no

@@ -97,7 +97,7 @@ and the test suites check that.
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
 | `cuda` | NVIDIA GPUs; implemented but not yet verified on real hardware |
-| `xpu` | every conforming device at once: each batch goes, whole, to `cores` or a GPU, whichever is free; the batch record names the one that evaluated it. Not yet timed, so `cores` stays the better first choice |
+| `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`. Not yet timed, so `cores` stays the better first choice |
 
 A device that this machine does not have ends the command with status 69 before the run
 starts. A device that fails during the run is made up for on the CPU, with a diagnostic

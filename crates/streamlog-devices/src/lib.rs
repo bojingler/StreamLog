@@ -27,9 +27,10 @@ pub mod xpu;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 use streamlog_core::Symbol;
-use streamlog_delta::conformance;
-use streamlog_delta::datalog::{self, Evaluation, Rules};
+use streamlog_delta::conformance::{self, Rng, constant};
+use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::engine::Rows;
 use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Parallel, RowEngine};
 
@@ -45,9 +46,73 @@ pub fn xpu_members() -> Vec<&'static str> {
     members
 }
 
-/// `xpu` with the given route over its members on this machine.
+/// The members of `xpu` with their speeds relative to `cores`, measured once per process
+/// (see [`xpu_calibration`]).
+pub fn xpu_speeds() -> &'static [(&'static str, f64)] {
+    &xpu_calibration().0
+}
+
+/// The speeds of the members of `xpu` relative to `cores`, and the seconds it took to
+/// measure them, once per process: the time `ext(path)` of a small fixed random graph takes
+/// on `cores` (the better of two runs), divided by the time it takes on the member (one
+/// run). An estimate: it measures the evaluation of `ext(p)` on a small relation, and
+/// batches are a different kind of work. A member on which the measurement fails gets the
+/// smallest speed, so that it is given work only when no other member could finish it
+/// sooner.
+pub fn xpu_calibration() -> &'static (Vec<(&'static str, f64)>, f64) {
+    static SPEEDS: OnceLock<(Vec<(&'static str, f64)>, f64)> = OnceLock::new();
+    SPEEDS.get_or_init(|| {
+        let started = Instant::now();
+        let rules = calibration();
+        let time = |name: &str, runs: usize| -> Option<f64> {
+            let mut best = f64::INFINITY;
+            for _ in 0..runs {
+                let started = Instant::now();
+                extensions(name, &rules).ok()?;
+                best = best.min(started.elapsed().as_secs_f64());
+            }
+            Some(best.max(1e-6))
+        };
+        let members = xpu_members();
+        let times: Vec<Option<f64>> =
+            members.iter().enumerate().map(|(i, m)| time(m, if i == 0 { 2 } else { 1 })).collect();
+        let base = times[0].unwrap_or(1.0);
+        let speeds = members
+            .into_iter()
+            .zip(times)
+            .map(|(m, t)| (m, t.map_or(f64::MIN_POSITIVE, |t| base / t)))
+            .collect();
+        (speeds, started.elapsed().as_secs_f64())
+    })
+}
+
+/// The work that [`xpu_calibration`] times: the transitive closure of a random graph of 100
+/// nodes and 250 edges.
+fn calibration() -> Rules {
+    let rng = &mut Rng::new(0xca1b);
+    let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
+    let mut rules = Rules::default();
+    rules.tables.insert(
+        edge.clone(),
+        (0..250).map(|_| vec![constant(rng.below(100)), constant(rng.below(100))]).collect(),
+    );
+    rules.arity.insert(edge.clone(), 2);
+    rules.arity.insert(path.clone(), 2);
+    let atom = |pred: &Symbol, a: usize, b: usize| Atom {
+        pred: pred.clone(),
+        args: vec![Slot::Var(a), Slot::Var(b)],
+    };
+    rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
+    rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] });
+    rules
+}
+
+/// `xpu` with the given route over its members on this machine, with their speeds.
 pub fn xpu_engine(ext: &BTreeMap<Symbol, Rows>, route: xpu::Route) -> Result<xpu::Xpu, String> {
-    let members = xpu_members().into_iter().map(|name| engine(name, ext)).collect::<Result<Vec<_>, _>>()?;
+    let members = xpu_speeds()
+        .iter()
+        .map(|(name, speed)| engine(name, ext).map(|e| (e, *speed)))
+        .collect::<Result<Vec<_>, _>>()?;
     xpu::Xpu::new(members, route)
 }
 
@@ -89,7 +154,7 @@ pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine
         "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?),
         "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?),
         "cuda" => Arc::new(ColumnEngine::new(cuda()?, ext)?),
-        "xpu" => Arc::new(xpu_engine(ext, xpu::Route::Free)?),
+        "xpu" => Arc::new(xpu_engine(ext, xpu::Route::Finish)?),
         other => return Err(format!("there is no device `{other}`; the devices are {}", NAMES.join(", "))),
     })
 }
@@ -105,15 +170,17 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
         "metal" => datalog::evaluate(&metal()?, rules),
         "opencl" => datalog::evaluate(&opencl()?, rules),
         "cuda" => datalog::evaluate(&cuda()?, rules),
-        // The components that can run at the same time on the members in turn.
+        // The components that can run at the same time, each on the member where it would
+        // be finished first.
         "xpu" => {
+            let speed = |name: &str| xpu_speeds().iter().find(|(m, _)| *m == name).map_or(1.0, |(_, s)| *s);
             let (cores, metal, opencl) = (Cores::new(), metal(), opencl());
-            let mut sites = vec![datalog::Site::on(&cores)];
+            let mut sites = vec![datalog::Site::on(&cores).speed(speed("cores"))];
             if let Ok(metal) = &metal {
-                sites.push(datalog::Site::on(metal));
+                sites.push(datalog::Site::on(metal).speed(speed("metal")));
             }
             if let Ok(opencl) = &opencl {
-                sites.push(datalog::Site::on(opencl));
+                sites.push(datalog::Site::on(opencl).speed(speed("opencl")));
             }
             datalog::evaluate_spread(&sites, rules)
         }

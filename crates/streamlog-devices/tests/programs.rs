@@ -291,7 +291,8 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
 
         // A failing member first, then `cores`.
         let cores = engine("cores", &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
-        let broken = Xpu::new(vec![Arc::new(Failing), cores], Route::Each).expect("two members");
+        let broken =
+            Xpu::new(vec![(Arc::new(Failing), 1.0), (cores, 1.0)], Route::Each).expect("two members");
         let machine = Pim::start(code.clone(), config(Arc::new(broken)));
         loop {
             match machine.next_event(WATCHDOG) {

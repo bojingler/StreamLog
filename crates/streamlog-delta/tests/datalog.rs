@@ -289,3 +289,19 @@ fn generated_rules_give_the_least_model() {
     );
     assert!(nonempty > 100 && recursive_rounds > 20, "the generated rules are not varied enough");
 }
+
+#[test]
+fn work_goes_where_it_would_be_finished_first() {
+    use streamlog_delta::engine::earliest;
+    // Equal speeds and loads: the devices in turn.
+    assert_eq!(earliest(&[0, 0, 0], &[1.0, 1.0, 1.0], 1), 0);
+    assert_eq!(earliest(&[1, 0, 0], &[1.0, 1.0, 1.0], 1), 1);
+    assert_eq!(earliest(&[1, 1, 0], &[1.0, 1.0, 1.0], 1), 2);
+    // A device ten times slower gets work only once the fast one has ten units more.
+    assert_eq!(earliest(&[8, 0], &[1.0, 0.1], 1), 0, "9 against 10");
+    assert_eq!(earliest(&[9, 0], &[1.0, 0.1], 1), 0, "10 against 10: the first of equals");
+    assert_eq!(earliest(&[10, 0], &[1.0, 0.1], 1), 1, "11 against 10");
+    assert_eq!(earliest(&[0, 0], &[1.0, 0.1], 256), 0);
+    // A faster second device takes the work at once.
+    assert_eq!(earliest(&[0, 0], &[1.0, 2.0], 1), 1);
+}

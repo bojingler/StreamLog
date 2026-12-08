@@ -29,6 +29,15 @@ pub trait Engine: Send + Sync {
     }
 }
 
+/// Of several devices, the one on which `work` more units would be finished first:
+/// `loads[i]` units are in flight on device `i`, which does `speeds[i]` units in the time
+/// the first does one. The first of equals; with equal speeds and loads, the devices in
+/// turn. Used by `xpu` for batches and by `datalog::evaluate_spread` for components.
+pub fn earliest(loads: &[usize], speeds: &[f64], work: usize) -> usize {
+    let finish = |i: usize| (loads[i] + work) as f64 / speeds[i];
+    (1..loads.len().min(speeds.len())).fold(0, |best, i| if finish(i) < finish(best) { i } else { best })
+}
+
 impl std::fmt::Debug for dyn Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "the engine on `{}`", self.device())

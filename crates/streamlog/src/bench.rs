@@ -474,6 +474,19 @@ fn in_flight(engine: &dyn Engine, batches: &[Vec<Request>], n: usize) -> Result<
     Ok(all.into_iter().flat_map(|(_, counts)| counts).collect())
 }
 
+/// The speeds of the members of `xpu`, measured now if `xpu` is to be measured, so that
+/// their measurement is not in the time of its first run.
+fn xpu_speeds(options: &Options) {
+    if devices(options).iter().any(|d| d == "xpu") {
+        let (speeds, seconds) = streamlog_devices::xpu_calibration();
+        let shown: Vec<String> = speeds.iter().map(|(m, s)| format!("{m} {s:.3}")).collect();
+        println!(
+            "xpu: the speeds of its members, relative to cores: {}; measured in {seconds:.3} s",
+            shown.join(", ")
+        );
+    }
+}
+
 /// Runs the four parts. Status 0; 69 if a device that was named is not on this machine, before
 /// anything is measured; 70 if a run did not do what it must.
 pub fn bench(options: &Options) -> ExitCode {
@@ -484,6 +497,7 @@ pub fn bench(options: &Options) -> ExitCode {
         }
     }
     println!("StreamLog inference rates; every time is the median of {} runs", options.runs);
+    xpu_speeds(options);
     for part in [top_down, or_parallel, bottom_up, batches] {
         if let Err(why) = part(options) {
             eprintln!("streamlog: bench: {why}");

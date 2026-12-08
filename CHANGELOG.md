@@ -56,7 +56,12 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
 - The device `xpu`, begun (Stage 4): every conforming device of the machine at once.
   It holds an engine on each member, `cores` and the GPUs that open (`metal`, `opencl`;
   `cuda` is left out while it is unverified), and evaluates every batch, whole, on the
-  first member that has no batch in flight, or else on the least busy. The batch record
+  member where it would be finished first: each member's speed relative to `cores` is
+  measured once per process on a small closure (`xpu_calibration`, about 1 s here), and
+  the requests already in flight on each member are counted
+  (`streamlog_delta::engine::earliest`). A first placement, to the first free member, lost
+  to `cores` alone in an informal run, as the GPUs here are many times slower than `cores`;
+  with placement by speed `xpu` ran as fast as `cores`, giving the GPUs nothing. The batch record
   names the member, never `xpu`: `Engine` has a new provided method `evaluate_on`, which
   returns the device with the answers, and the batcher records that device, also when it
   falls back to `cpu`. `streamlog device check xpu` checks each member; `conform --device
@@ -67,8 +72,8 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   on `metal`, 154 on `opencl`, every task with the events of its own query) and one with a
   member that fails on every batch (each of its 250 batches evaluated again on `cpu`, with
   a diagnostic, and the same events). At load, `xpu` spreads the components of `ext(p)`
-  that can run at the same time over its members, in turn
-  (`datalog::evaluate_spread`; `evaluate` is now the case of one device). Each member
+  that can run at the same time over its members by the same rule, each component one unit
+  of work (`datalog::evaluate_spread`, with `Site::speed`; `evaluate` is now the case of one device). Each member
   keeps the tables its components read; a relation computed on another member is
   downloaded once and uploaded where it is read. Tested against `cpu` on 600 generated
   rule sets spread over `cpu`, `cores` and `host`, on 300 over the members of `xpu`, and on
@@ -77,7 +82,7 @@ The Lean proofs of the static layer are complete; of the dynamic layer, preserva
   the first member while the owners were recorded elsewhere, were each caught by several
   tests; every component on the first member, consistently, was caught only by the test
   that puts a device reversing its downloads in second place (it shows in 16 of 300 rule
-  sets). Not timed, and not the default.
+  sets; with a speed of 0.01 that site gets no component). Not timed, and not the default.
 - `streamlog bench`, two more parts and three options. *Or-parallel* (`--depth <n>`), between
   the top-down and bottom-up parts, measures one `all` over a search tree of `2ⁿ` leaves
   (default 1024), each thirty reversals, with one task and every number of workers, and
