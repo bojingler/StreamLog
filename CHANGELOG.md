@@ -10,6 +10,53 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
+Version `0.1.1` (2026-12-09), the first push after the release. Implements specification v0.8.
+
+### Changed
+
+- The device `cuda` opens in every Unix build: the feature `cuda` and the opt-in are gone.
+  It passed every conformance test on an NVIDIA GPU (below), and wherever it opens it is a
+  member of `xpu`.
+- The CUDA device also loads NVRTC by the name of its version 13 (`libnvrtc.so.13`), for
+  systems that have no unversioned `libnvrtc.so`.
+- README and ROADMAP: the repository is public, and the plugin is added from GitHub
+  (`claude plugin marketplace add bojingler/StreamLog`). The platforms verified are macOS,
+  Linux and Windows. ROADMAP: continuous integration on GitHub's runners for Linux, macOS
+  and Windows comes with 0.2; the GPU devices on Windows are planned with 0.3.
+
+### Fixed
+
+- Windows: `cargo clippy` refused `streamlog-devices` (`built_in`, whose arms are `cfg!`
+  values, all of them false there).
+- Windows: the skills test wrote its programs to file names containing `\`, and needed `sh`
+  on the path. It now uses the `sh` of Git for Windows when there is no other, and without
+  any it still checks every program and says that the traces went unchecked. The skill
+  streamlog-run-and-test says how to run `sl-expect` on Windows.
+
+### Results on Linux and Windows (2026-12-09)
+
+- **Linux** (Ubuntu 26.04 on x86-64; an AMD Threadripper PRO 9985WX, 128 threads; an NVIDIA
+  GeForce RTX 4090, driver 620.73.04), on the tag `v0.1.0`: the whole verification passes,
+  the first run on Linux: formatting, lints, 161 tests, 124 conformance cases on PIM and on
+  every device, the reference machine, every device check, the generated programs, the
+  loom model check, and the Lean proofs (50 jobs, nothing outside `Open.lean`). The heavy
+  property runs (`STREAMLOG_PROPERTY_RUNS=2000`, `STREAMLOG_PIM_REPEATS=50`,
+  `STREAMLOG_DEVICE_RUNS=300`, CUDA included) pass: 161 tests.
+- **CUDA ran for the first time** and passed items 1 to 5 of the conformance of
+  `docs/device-abi.md` unchanged: `device check cuda` (300 rounds), `conform --device cuda`
+  (124 cases), 2,766 generated programs against the reference and 300 in batches. **OpenCL**
+  passed the same on the NVIDIA GPU. With this push `xpu` there has the members `cores`,
+  `opencl` and `cuda`, and passes its check of 900 rounds and the conformance cases.
+- **Windows 11** (x86-64, the same processor; Rust sees one processor group, 64 threads), on
+  `v0.1.0`: all but the skills test and clippy (fixed above) passed: 159 tests, 124
+  conformance cases on PIM and on each CPU device, the reference machine, the device checks,
+  the generated programs, the loom model check, and the Lean proofs. The GPU devices are not
+  built on Windows yet.
+- **0.1.1 itself** passed the whole verification on all three systems before it was pushed:
+  161 tests and 124 conformance cases on PIM and on every device each system has (Metal and
+  OpenCL on macOS, OpenCL and CUDA on Linux, the CPU devices on Windows, where the skills
+  test ran `sl-expect` with the `sh` of Git for Windows), and the Lean proofs on each.
+
 ## [0.1.0] - 2026-12-09
 
 The first alpha release: what the tools accept is sound as far as we know, and the build can

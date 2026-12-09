@@ -96,7 +96,7 @@ and the test suites check that.
 | `host` | the GPU kernels compiled as Rust, on the CPU |
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
-| `cuda` | NVIDIA GPUs; implemented but not yet verified on real hardware, so it opens only in a build of StreamLog made with `cargo build --release --features cuda` |
+| `cuda` | NVIDIA GPUs, through the driver and its run-time compiler NVRTC; conforming on an RTX 4090 under Linux. On Windows `opencl` and `cuda` are not built yet: bulk queries run on the CPU devices there |
 | `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`: on the development machine (Apple M4 Max) it was timed exactly as fast as `cores`, so choose `cores` there; `xpu` can help only on a machine whose GPU is near the CPU's cores in speed |
 
 A device that this machine does not have ends the command with status 69 before the run

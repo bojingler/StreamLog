@@ -28,6 +28,30 @@ fn sl_expect() -> PathBuf {
     skills().join("streamlog-run-and-test/scripts/sl-expect")
 }
 
+/// A POSIX shell to run `sl-expect` with: `sh` from the path or, on Windows, the one that Git
+/// for Windows installs. `None` only on Windows without either, where the script cannot run
+/// (the skill says so); anywhere else a missing shell is a failure.
+fn sh() -> Option<Command> {
+    let works = |program: &Path| {
+        Command::new(program).args(["-c", "true"]).output().is_ok_and(|out| out.status.success())
+    };
+    if works(Path::new("sh")) {
+        return Some(Command::new("sh"));
+    }
+    if !cfg!(windows) {
+        panic!("sl-expect needs `sh`, and there is none on the path");
+    }
+    let git =
+        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("Git").join("bin").join("sh.exe"));
+    match git.filter(|git| works(git)) {
+        Some(git) => Some(Command::new(git)),
+        None => {
+            eprintln!("sl-expect needs a POSIX shell (Git for Windows brings one); its runs were skipped");
+            None
+        }
+    }
+}
+
 /// A scratch directory of its own for each test.
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -117,7 +141,7 @@ fn every_program_in_the_skills_passes_the_checker_and_shows_its_events() {
         for block in blocks(file) {
             programs += 1;
             // The file name says where the program comes from, for the messages of sl-expect.
-            let name = block.origin.replace(['/', ':'], "_");
+            let name = block.origin.replace(['/', '\\', ':'], "_");
             let path = dir.join(format!("{name}.{}", block.syntax));
             fs::write(&path, &block.src).unwrap();
             match directive(&block.src, "expect-error") {
@@ -138,20 +162,37 @@ fn every_program_in_the_skills_passes_the_checker_and_shows_its_events() {
     }
     // The skills hold more programs than this; fewer means the blocks were not found.
     assert!(programs >= 15, "only {programs} programs found in {}", skills().display());
-    let out = Command::new("sh")
-        .arg(sl_expect())
-        .args(["--runs", "2"])
-        .args(&accepted)
-        .env("STREAMLOG", BIN)
-        .output()
-        .unwrap();
-    if !out.status.success() {
-        problems.push(format!(
-            "sl-expect failed (status {:?}):\n{}{}",
-            out.status.code(),
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        ));
+    match sh() {
+        Some(mut sh) => {
+            let out = sh
+                .arg(sl_expect())
+                .args(["--runs", "2"])
+                .args(&accepted)
+                .env("STREAMLOG", BIN)
+                .output()
+                .unwrap();
+            if !out.status.success() {
+                problems.push(format!(
+                    "sl-expect failed (status {:?}):\n{}{}",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+        }
+        // Without a shell the traces go unchecked, but every program must still be accepted.
+        None => {
+            for path in &accepted {
+                let out = Command::new(BIN).arg("check").arg(path).output().unwrap();
+                if !out.status.success() {
+                    problems.push(format!(
+                        "{}: not accepted: {}",
+                        path.display(),
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
+            }
+        }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -171,13 +212,12 @@ main :- out ! 1, out ! 2.
     fs::write(&wrong, format!("% events: out!2 out!1 ✓\n{program}")).unwrap();
     fs::write(&either, format!("% events: out!2 out!1 ✓\n% events: out!1 out!2 ✓\n{program}")).unwrap();
     fs::write(&rejected, ":- ext out : ch(int).\nmain :- out ! X.\n").unwrap();
+    if sh().is_none() {
+        return;
+    }
     let run = |files: &[&PathBuf]| {
-        let out = Command::new("sh")
-            .arg(sl_expect())
-            .args(["--runs", "1"])
-            .args(files)
-            .env("STREAMLOG", BIN)
-            .output();
+        let out =
+            sh().unwrap().arg(sl_expect()).args(["--runs", "1"]).args(files).env("STREAMLOG", BIN).output();
         let out = out.unwrap();
         (out.status.code(), String::from_utf8_lossy(&out.stdout).to_string())
     };

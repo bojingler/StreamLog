@@ -252,18 +252,18 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | --- | --- | --- |
 | `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
-| `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
+| `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
 | `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
-| `opencl` | The kernels through the OpenCL library of the system, loaded at run time | **Conforming** on the development machine, on the same day and the same GPU. macOS has deprecated OpenCL |
-| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time | **Unverified.** Written without the hardware and never executed past loading the driver. It compiles on every Unix build, but it opens only in a build with the feature `cuda` (`cargo build --features cuda`); without it, the device reports that it is unverified. It is not conforming until items 1 to 5 pass on an NVIDIA GPU |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
+| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (Unix only so far) | **Conforming** on the development machine, on the same day and the same GPU, and on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09. macOS has deprecated OpenCL |
+| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time (Unix only so far) | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09. It was written without the hardware, and that was the first time it ran; nothing in it had to change |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09, on Windows (member `cores`) the same day. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.
 
 **`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. It holds
 an engine on each member and gives every batch, whole, to one of them: the member, of
-`cores`, `metal`, `opencl` (those this machine has), on which it would be finished first,
+`cores`, `metal`, `opencl`, `cuda` (those this machine has), on which it would be finished first,
 by the member's speed and the requests already in flight there
 (`streamlog_delta::engine::earliest`). The speeds are measured once per process, when
 `xpu` is first used: `ext(p)` of a closure of 100 nodes and 250 edges, timed on each member
@@ -272,8 +272,8 @@ Metal 0.006 and OpenCL 0.005 of the speed of `cores`). That size understates a G
 relations, where Metal reached a quarter of `cores`; on this machine `xpu` therefore sends
 its work to `cores` unless `cores` is far behind. A batch is never split, since the batch record names one
 device per physical evaluation (§5.1), and the record names the member, never `xpu`
-(`Engine::evaluate_on`). Every member must be conforming, so `cuda` is left out while it is
-unverified, and no answer depends on the route. A member that fails is made up for like any
+(`Engine::evaluate_on`). Every member is a conforming device, so no answer depends on the
+route. A member that fails is made up for like any
 device: the batch is evaluated again on `cpu`, with a diagnostic. How it is tested: `device
 check xpu` runs item 1 on every member; `conform --device xpu` accepts any member in the
 record; and the generated programs run with the members in turn (each member evaluated
@@ -301,7 +301,9 @@ programs.
 The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
 that contains `unsafe`; it has no dependency outside the workspace, and a build needs no
 SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
-libraries loaded at run time. A machine without a device says so when the device is opened.
+libraries loaded at run time by the dynamic loader of a Unix system. On Windows, which loads
+libraries differently, those two are not built yet. A machine without a device says so when
+the device is opened.
 
 ## Changes since the draft
 

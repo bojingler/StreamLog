@@ -450,8 +450,7 @@ fn run_gives_the_same_events_on_every_device_and_under_every_batching() {
     // Two tasks with a query each.
     let routing =
         program("device-g12.sl", &format!("{fixture}\n{}", read("bulk/G12.sl").replace("OP", "@gpu all")));
-    let mut devices = available();
-    devices.retain(|d| d != "cuda");
+    let devices = available();
     assert!(devices.len() >= 3, "{devices:?}");
     for device in &devices {
         for batching in

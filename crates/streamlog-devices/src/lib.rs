@@ -8,7 +8,7 @@
 //! | `cores` | The primitives of `cpu` on every core of the machine |
 //! | `metal` | The GPU kernels on an Apple GPU |
 //! | `opencl` | The GPU kernels through OpenCL, if the system has it |
-//! | `cuda` | The GPU kernels through CUDA. **Unverified**: written without the hardware, never run; opens only in a build with the feature `cuda` |
+//! | `cuda` | The GPU kernels through CUDA, if the system has an NVIDIA driver |
 //! | `xpu` | Every conforming device of the machine at once: each batch, whole, on one of them ([`xpu`]) |
 //!
 //! A device that the machine does not have fails to open with a reason. That is not an
@@ -38,26 +38,28 @@ use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Parallel, RowEngin
 pub const NAMES: [&str; 8] = ["cpu", "rows", "host", "cores", "metal", "opencl", "cuda", "xpu"];
 
 /// The devices compiled into this build, in the order of [`NAMES`]: `metal` on macOS,
-/// `opencl` on Unix, `cuda` on Unix with the feature `cuda`, the others everywhere. A device
-/// built in may still be missing on the machine (see [`probe`]).
+/// `opencl` and `cuda` on Unix, the others everywhere. A device built in may still be
+/// missing on the machine (see [`probe`]).
+// The arms are `cfg!` values, which differ by platform; on Windows all of them are false,
+// and the lint would ask for a `matches!` that is wrong everywhere else.
+#[allow(clippy::match_like_matches_macro)]
 pub fn built_in() -> Vec<&'static str> {
     NAMES
         .into_iter()
         .filter(|name| match *name {
             "metal" => cfg!(target_os = "macos"),
-            "opencl" => cfg!(unix),
-            "cuda" => cfg!(all(unix, feature = "cuda")),
+            "opencl" | "cuda" => cfg!(unix),
             _ => true,
         })
         .collect()
 }
 
 /// The members of `xpu` on this machine, in the order of preference: `cores`, then each GPU
-/// that opens here. `cuda` is left out while it is unverified: every member of `xpu` must
-/// be a conforming device, so that no answer depends on the route.
+/// device that opens here. Every member must be a conforming device, so that no answer
+/// depends on the route.
 pub fn xpu_members() -> Vec<&'static str> {
     let mut members = vec!["cores"];
-    members.extend(["metal", "opencl"].into_iter().filter(|name| probe(name).is_ok()));
+    members.extend(["metal", "opencl", "cuda"].into_iter().filter(|name| probe(name).is_ok()));
     members
 }
 
@@ -156,16 +158,7 @@ opened_once!(
     opencl::OpenCl::open(),
     "the OpenCL device is not built for this system"
 );
-// The CUDA device is unverified: written without NVIDIA hardware, it has never run. Its
-// code is compiled and linted on every Unix build, but it opens only in a build that asks
-// for it with the feature `cuda`.
-opened_once!(
-    cuda,
-    all(unix, feature = "cuda"),
-    cuda::Cuda,
-    cuda::Cuda::open(),
-    "the CUDA device is unverified (written without NVIDIA hardware, it has never run) and opens only in a build with the feature `cuda`, on Unix"
-);
+opened_once!(cuda, unix, cuda::Cuda, cuda::Cuda::open(), "the CUDA device is not built for this system");
 
 /// The engine that evaluates the batches of a program on the named device. `ext` is
 /// `ext(p)` for every GPU-eligible predicate of the program.

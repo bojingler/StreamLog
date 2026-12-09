@@ -58,7 +58,7 @@ container).
 
 The GPU devices load system libraries when they start: the Metal frameworks are linked
 when StreamLog is built on macOS; OpenCL is loaded from its system path on macOS and by
-name (`libOpenCL.so.1`) elsewhere; CUDA is loaded by name (`libcuda.so.1`,
-`libnvrtc.so`). A changed library search path (`LD_LIBRARY_PATH`) can make a device load
+name (`libOpenCL.so.1`) elsewhere; CUDA is loaded by name (`libcuda.so.1`, and
+`libnvrtc.so` or one of its versioned names). Both are loaded on Unix only. A changed library search path (`LD_LIBRARY_PATH`) can make a device load
 another library: run `streamlog` with an environment you trust. The default device,
 `cpu`, loads nothing.

@@ -62,8 +62,8 @@ What the language has:
 
 ## Status
 
-Version `0.1.0`, the first alpha release, implementing specification v0.8
-(`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
+Version `0.1.1`, the first push after the first alpha release `0.1.0`, implementing
+specification v0.8 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
 similar, will mean that the language is closed and sound: a program that is accepted keeps
@@ -78,9 +78,10 @@ queries evaluated on the CPU, on its cores, on the GPU through Metal and on the 
 through OpenCL. No case disagrees with a verdict or a trace the specification derives by
 hand.
 
-**One device is unverified.** The CUDA device is written and has never run: the machine has
-no NVIDIA GPU. It is not called conforming until it passes the device tests on one, and
-until then it opens only in a build that asks for it (`--features cuda`).
+**Three systems.** The whole verification also passes on Linux on x86-64 (Ubuntu 26.04, an
+AMD Threadripper PRO 9985WX with an NVIDIA GeForce RTX 4090), where OpenCL and CUDA run on
+the NVIDIA GPU, and on Windows 11 on x86-64, where the GPU devices are not built yet and bulk
+queries run on the CPU devices. The Lean proofs build on all three.
 
 | Part | State |
 | --- | --- |
@@ -96,7 +97,7 @@ until then it opens only in a build that asks for it (`--features cuda`).
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
 | Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and thirteen kernels in one C source for every GPU API | works |
 | Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
-| Devices (`streamlog-devices`) | `cpu`, `cores`, `metal` and `opencl` are **conforming** on the development machine: each passed the device tests there, the GPU devices on the real GPU. `cuda` is **unverified**. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: exactly as fast as `cores` on this machine, where the GPUs are much slower |
+| Devices (`streamlog-devices`) | `cpu`, `cores`, `metal`, `opencl` and `cuda` are **conforming**: each passed the device tests on real hardware, `metal` on the M4 Max, `opencl` on the M4 Max and on an RTX 4090 under Linux, `cuda` on the RTX 4090. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: exactly as fast as `cores` on this machine, where the GPUs are much slower |
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 16 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
 | Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R22 are checked examples. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
@@ -204,12 +205,15 @@ What this says and does not say:
 Requires Rust 1.85 or later. Nothing else: the GPU APIs are reached without an SDK, and a
 machine without a device says so.
 
-**Platform.** StreamLog is verified on macOS on Apple silicon only (an M4 Max). The code is
-portable Rust and the OpenCL and CUDA devices are written for Linux too, but nothing has
-been run on another system: treat any other platform as untested.
+**Platforms.** StreamLog is verified on macOS on Apple silicon (an M4 Max), on Linux on
+x86-64 (Ubuntu 26.04) and on Windows 11 on x86-64: on each, the whole verification passes,
+the Lean proofs included, with every GPU device the machine has. On Windows the GPU devices
+are not built yet (OpenCL and CUDA are loaded the Unix way), and the script `sl-expect` of
+the skills needs a POSIX shell, such as the one Git for Windows brings. Other systems,
+Linux on arm64 among them, are untested.
 
 ```
-cargo build --release             # target/release/streamlog; add --features cuda for the unverified CUDA device
+cargo build --release             # target/release/streamlog
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N12 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
@@ -299,7 +303,7 @@ same.
 | `cores` | The same primitives on every core of the machine, with algorithms suited to a CPU |
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
-| `cuda` | The kernels on an NVIDIA GPU. **Unverified**: never executed. It opens only in a build with `--features cuda` |
+| `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC) |
 | `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`, and timed exactly as fast as `cores` (see *Speed*), so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
@@ -323,11 +327,10 @@ StreamLog programs, in `.claude/skills/`:
 | `streamlog-embedding` | Running programs from a Rust host, or from any program over pipes |
 
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
-your own, add the repository as a plugin marketplace and install the plugin `streamlog`
-(while the repository is private, this needs access to it):
+your own, add the repository as a plugin marketplace and install the plugin `streamlog`:
 
 ```
-claude plugin marketplace add ./StreamLog      # a local clone; or OWNER/StreamLog from GitHub
+claude plugin marketplace add bojingler/StreamLog   # from GitHub; or ./StreamLog, a local clone
 claude plugin install streamlog@streamlog
 ```
 

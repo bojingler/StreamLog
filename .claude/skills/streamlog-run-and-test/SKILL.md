@@ -151,7 +151,9 @@ sl-expect --runs 10 tests/server.kl1       # more random schedules
 STREAMLOG=/path/to/streamlog sl-expect …   # a binary that is not on the PATH
 ```
 
-The script is at `scripts/sl-expect` next to this file; run it with `sh`. For each file
+The script is at `scripts/sl-expect` next to this file; run it with `sh`. On Windows, use
+the `sh` that Git for Windows brings (`& "$env:ProgramFiles\Git\bin\sh.exe" sl-expect …`
+in PowerShell), or WSL. For each file
 it runs `ref run` round-robin and with N random schedules, and `run` with 1 and 4 workers,
 quantum 1 and the default, N times each (N = 3 unless `--runs` says otherwise). Every
 trace must be one of the allowed ones, and every run must end with status 0–4. Exit

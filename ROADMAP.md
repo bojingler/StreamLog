@@ -133,12 +133,13 @@ suites.
   vulnerable package reaches; attack graphs; a knowledge base for an assistant.
 - **Works today.** Tables written in the source; rules with recursion over them
   (`tabled all`, `@gpu all`), which always terminate; requests collected into batches; the
-  devices `cpu`, `cores`, Metal and OpenCL, each conforming on the development machine; a
-  closure of 5.1 M rows in 0.68 s on sixteen cores.
+  devices `cpu`, `cores`, Metal, OpenCL and CUDA, each conforming on real hardware (CUDA
+  and OpenCL on an NVIDIA GPU under Linux); a closure of 5.1 M rows in 0.68 s on sixteen
+  cores.
 - **Missing.** Facts from files and results to files; comparison, negation and aggregates
-  in rules; facts that change while the program runs; an explanation of an answer; Linux
-  and NVIDIA, both unverified; a GPU that pays: on the development machine the cores beat
-  it at every size measured.
+  in rules; facts that change while the program runs; an explanation of an answer; the GPU
+  devices on Windows; a GPU that pays: on the development machine the cores beat it at
+  every size measured, and an NVIDIA GPU is not timed yet.
 
 ### All three at once
 
@@ -335,7 +336,7 @@ through the control room and the laboratory.
 | Numbers, order, "not equal", strings, sets written in the source | Nearly every first program | 0.2 |
 | Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
-| Linux and NVIDIA verified | Most people who have a GPU | 0.3; continuous integration on Linux with 0.2 |
+| The GPU devices on Windows; timed runs on an NVIDIA GPU | People with an NVIDIA GPU under Windows; the question where a GPU pays | 0.3; continuous integration on Linux, macOS and Windows with 0.2 |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
@@ -354,16 +355,11 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The version is `0.1.0`, the first alpha release; the pushes after it are `0.1.1`, `0.1.2`
-and so on, until `0.2.0`. The specification has versions of its own and is at v0.8. The
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.1`, and each
+push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.8. The
 path below would take it through three more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
-
-## Alpha 0.1.0: publication
-
-The release is named by the tag `v0.1.0`. Pushing the tag, making the repository public and
-publishing the plugin `streamlog` wait for the owner of the repository.
 
 ## How a feature lands
 
@@ -465,10 +461,11 @@ once.
 - Diagnostics that show the source line; a grammar for editors; guides for people who come
   from KL1, from Prolog, from actors and from Datalog, each idiom with its StreamLog form
   or the reason why it has none.
-- Once the repository is public: continuous integration on macOS and Linux, a binary per
-  release, and a build of the checker and the reference machine for the browser, so that
-  the first hour needs no installation. The reference machine is sequential and uses no
-  device.
+- Continuous integration on GitHub's runners for Linux, macOS and Windows, then required
+  before a push to `main` lands. The runners have no GPU, so the device checks stay on
+  machines that have one. A binary per release, and a build of the checker and the
+  reference machine for the browser, so that the first hour needs no installation. The
+  reference machine is sequential and uses no device.
 
 **Engines.** The costs the classics will show: reading the store (21 % of the latest
 profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
@@ -535,13 +532,13 @@ and knowledge that changes while the program runs.
   `ext(p)` is kept up to date from one set to its successor (*After 1.0*), every changed
   set costs a full evaluation; a table of the program stays the fastest place for facts
   that do not change.
-- **Linux** on x86-64 and arm64, with the whole verification. **CUDA on an NVIDIA GPU**:
-  `streamlog device check cuda`, `streamlog conform --device cuda` and the device tests;
-  until they pass, CUDA stays opt-in and unverified. OpenCL on a GPU that is not a Mac's. A
-  device that is not C (Vulkan or WebGPU, say), if wanted: the contract allows one that
-  ports the kernels by hand and passes the same tests. Whoever has the hardware can verify
-  a device: those two commands are the whole procedure, and the device table of
-  `docs/device-abi.md` records the machine, the system and the date.
+- **The GPU devices on Windows**: OpenCL and CUDA loaded through the Windows loader
+  (`LoadLibraryW` and `GetProcAddress`, still without a dependency), then verified on an
+  NVIDIA GPU there as they were under Linux. Linux on arm64. A device that is not C (Vulkan
+  or WebGPU, say), if wanted: the contract allows one that ports the kernels by hand and
+  passes the same tests. Whoever has the hardware can verify a device: `streamlog device
+  check`, `streamlog conform --device` and the device tests are the whole procedure, and
+  the device table of `docs/device-abi.md` records the machine, the system and the date.
 - `xpu` with a cost model per member, fitted at two sizes, and buffers shared without
   copies where CPU and GPU share memory.
 - **Where a GPU pays.** On the development machine the sixteen cores beat its GPU at every
@@ -678,8 +675,8 @@ Beta is declared when all of this holds:
    and run it only to traces that its record admits. With it, a written policy: after Beta
    only conservative extensions; a fix that refuses a program accepted before is made only
    for soundness, and is announced as such.
-5. **Platforms.** macOS on Apple silicon and Linux verified. Each GPU device is either
-   conforming on named hardware or called unverified.
+5. **Platforms.** macOS on Apple silicon, Linux and Windows verified. Each GPU device is
+   either conforming on named hardware or called unverified.
 
 **1.0.0** follows when a beta has gone through its stated period without an erratum and
 without a change of meaning. The interface for hosts in Rust is frozen then, and not

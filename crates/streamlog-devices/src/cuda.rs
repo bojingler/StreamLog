@@ -1,10 +1,10 @@
 //! The CUDA device: the kernels of `streamlog-delta` through the CUDA driver API, compiled
 //! at run time by NVRTC.
 //!
-//! **This module has never been executed.** It was written on a machine without an NVIDIA
-//! GPU. There it is compiled, and it reports that the driver cannot be loaded; that path
-//! is tested. Everything after the driver is loaded is unverified until the conformance
-//! tests (`streamlog device check cuda`) have passed on suitable hardware.
+//! It was written on a machine without an NVIDIA GPU and first ran on 2026-12-09, on an
+//! NVIDIA GeForce RTX 4090 under Linux, where it passed every conformance test of
+//! `docs/device-abi.md` unchanged. On a machine without the driver it reports that the
+//! driver cannot be loaded; that path is tested too.
 //!
 //! Both libraries are loaded at run time, so a build needs no CUDA toolkit.
 //!
@@ -73,8 +73,14 @@ impl Api {
     fn load() -> Result<Api, String> {
         let driver = Library::open(&["libcuda.so.1", "libcuda.so"])
             .map_err(|why| format!("the CUDA driver is not installed ({why})"))?;
-        let rtc = Library::open(&["libnvrtc.so", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so.11"])
-            .map_err(|why| format!("the CUDA run-time compiler is not installed ({why})"))?;
+        let rtc = Library::open(&[
+            "libnvrtc.so",
+            "libnvrtc.so.13",
+            "libnvrtc.so.12",
+            "libnvrtc.so.11.2",
+            "libnvrtc.so.11",
+        ])
+        .map_err(|why| format!("the CUDA run-time compiler is not installed ({why})"))?;
         // SAFETY: each field has the type that `cuda.h` and `nvrtc.h` declare for the
         // function of that name: `CUresult` and `nvrtcResult` are C enumerations, a
         // `CUdevice` is an `int`, a `CUdeviceptr` is a 64-bit integer, and contexts,
