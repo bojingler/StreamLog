@@ -1,356 +1,150 @@
 # Roadmap
 
-This is where StreamLog is going. For what exists today see the status table in
-[`README.md`](README.md); for what has changed see [`CHANGELOG.md`](CHANGELOG.md).
+This page says where StreamLog is going: what remains before the first alpha release, the
+releases that lead to the first beta, and what comes after it. What exists today is in the
+status table of [`README.md`](README.md); what has been done, with its results and
+measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
+done.
 
-The order of work follows §6 of the specification: an executable semantics and checked
-proofs of the static layer come before any new language feature. The project ran in three
-stages, as ICOT's did; a fourth puts the whole machine to work. A stage ends at a
-gate; a gate is a list of tests that pass, not a date.
+The versions and the remaining steps of Alpha 0.1.0 are agreed. The rest is a proposal
+(2026-12-09), to be agreed part by part. The language is defined by the specification, and
+the implementation does not edit it: each release below names what a next version of the
+specification would have to take up, and that is for its author to decide. Where the
+implementation disagrees with a verdict of the specification, the finding goes to
+`spec/ERRATA.md`.
 
-## Stage 1 — PSI: the language as a checked, executable object
+## Where StreamLog comes from
 
-The reference machine executes the rules of §3 one at a time and checks configuration typing
-after every transition. Its job is to test the specification, whose verdicts and traces are
-derived by hand.
+StreamLog continues the KL1 line of the Fifth Generation project (README, *Lineage*). That
+project built three lines of machines, and each stands for something an application does:
 
-- [x] Core, formal front-end, checker (N1–N12)
-- [x] Reference machine, validator, exhaustive exploration
-- [x] Behavioural controls B1–B9 and spawn cases S1–S7 on the reference machine
-- [x] Controlled harness and backend cases G1–G19 for each query operator (§5.1)
-- [x] Mutation tests of the validator (it must reject the ill-typed states of §4.1 and §4.5)
-- [x] The theorems of §4 as properties over generated well-typed programs: preservation,
-      progress, single assignment and unique ownership, `all` against `tabled all`,
-      determinism of the traversal, `ext` against the least model
-- [x] Command line: `streamlog check`, `streamlog ref run`, the exit statuses of §5
-- [x] KL1-flavoured front-end that desugars to the same core
-- [x] `docs/syntax.md`: both grammars and the host interface of environment channels
+| The project's machine | What an application does | In StreamLog |
+| --- | --- | --- |
+| PSI, the sequential inference machine | **Reasoning**: search and inference over terms | `pred` and the query forms `once`, `if` and `all`; the reference machine |
+| PIM, the parallel inference machine, whose operating system PIMOS was written in KL1 | **Coordinating**: many processes that talk over streams | `proc`, tasks, channels and futures; the parallel runtime |
+| Delta, the relational database machine, and after it the knowledge base systems Kappa and Quixote | **Knowing**: facts and rules in bulk | `table`, `tabled all` and `@gpu all`; the bulk engine and its devices |
 
-**Gate 1.** Every N, B, G and S case passes on PSI, and the property runs report no validator
-violation. A disagreement with a verdict of the specification is a finding: it is reported
-and recorded in `spec/ERRATA.md`, not patched in code.
+At its end the project showed what the line could do: a theorem prover that settled open
+questions about quasigroups (MGTP), the alignment of protein sequences, the routing and the
+simulation of circuits, legal reasoning (HELIC-II), a Go player, and parallel parsing of
+natural language. The project that followed it brought KL1 to ordinary machines with KLIC,
+which compiles it to C.
 
-Passed on 2026-12-08. No disagreement was found, so there is no `spec/ERRATA.md`.
+It left four things open. They are what a modern take has to answer, and later work in the
+line pointed the way: modes and linearity for Flat GHC, encapsulated search in AKL and Oz.
 
-Carried into Stage 2 from this gate:
+1. **Search was given up for concurrency.** KL1 commits to one clause and never backtracks,
+   so a knowledge base could not simply be asked: a search had to be rewritten by hand into
+   processes. StreamLog keeps both and keeps them apart: `pred` searches, `proc` acts, and
+   the query forms are the only doors between them (§0, item 1).
+2. **Little was checked before a program ran.** A process could wait for ever on a variable
+   that nobody would bind, and two could bind the same one. StreamLog checks types, modes
+   and the single use of every promise, reports a deadlock with every task and what it
+   waits for, and has its metatheory checked by machine.
+3. **The knowledge base lived beside the language**, in systems of its own. Here tables and
+   rules are part of the language, and a bulk query is a query form whose placement on a
+   device changes no result (Theorem 4).
+4. **The machines were built for the language.** Here the parallel inference machine is the
+   cores and the GPU of an ordinary computer, behind a device contract.
 
-- The single-run harness on PSI picks tasks at random, which is not a scheduler with
-  bounded bypass, so it does not run S6a and S6b; they pass under round-robin. PIM's
-  scheduler must pass them as written.
-- PSI evaluates a query when its task is committed and forms no batches. The batch shapes
-  and the batch record of §5.1 are first tested in Stage 3.
+One lesson is about the project and not about the language: it was judged by its
+applications, and for most of its life they ran only on its own machines. So this roadmap
+is ordered by applications. Every release is defined by programs that must run, and they
+are kept in the repository and tested like every other claim.
 
-## The proof room — Lean 4, alongside Stages 1 and 2
+## What people will want to do with it
 
-The specification asks for the static substitution layer first (§6, item 8), because nearly
-every correction to it was found there.
+Three kinds of people come to a language: those who try it for an hour, those who challenge
+it, against the systems they know and against its own claims, and those who build something
+with it. For each of the three roles above: what they will want, what works in 0.1, and
+what is missing. Everything under *Works today* was run for this page or is tested by the
+suites.
 
-- [x] Definitions: syntax, contexts, admissible substitutions, realizations
-- [x] The static regression cases of §4.5 as checked examples, before any proof
-- [x] Facts F1–F7 and U1–U3; Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv), 9
-- [x] The dynamic regression cases of §4.5 as checked examples
-- [x] Lemma 4(iii), Lemma 5(a) to (e1), and Theorem 1 (preservation) for every rule, under
-      one hypothesis: well-typed clause variants (`Program.Ok`)
-- [x] Type preservation and existence of most general unifiers ((A3); `Unify.lean`):
-      existence by the Martelli–Montanari steps written as an induction, type preservation
-      as an invariant of the mgu it builds, carried over to every mgu without uniqueness up
-      to renaming. `Open.lean` states nothing any more
-- [ ] Invariance of typing under renaming of a task, so that Theorem 1 speaks about the
-      identified tasks of the specification and not about tasks as written; with it,
-      "a variant of a well-typed clause is well-typed" becomes a lemma
-- [ ] Lemma 6(a) and (c), the step-for-step part of 6(b), Lemma 8 (I2) and (I3), Lemma
-      5(e3). They need variant equivalence on raw goals and the ordered search tree
-- [ ] Not yet in scope: Lemma 7, Corollary 1.1, Theorems 2 to 5
+### Reasoning
 
-The map from §4 to the proofs, with every hypothesis the mechanization made explicit, is
-[`proofs/README.md`](proofs/README.md).
+- **Try.** Factorial and Fibonacci; append and reverse; a family tree; map colouring; the
+  eight queens; the Towers of Hanoi; the zebra puzzle; sudoku.
+- **Challenge.** Naive reverse against a Prolog, in LIPS; all solutions of the queens on
+  every core; SEND+MORE=MONEY; a model-generation prover on quasigroup problems, as MGTP
+  was; a left-recursive grammar; a predicate run backwards.
+- **Build.** Rules that must be exact and must explain themselves: law, tax, eligibility,
+  compliance (the line of HELIC-II); type checkers and static analysers; planners,
+  schedulers and configurators; symbolic algebra; parsers.
+- **Works today.** Search over declared data and tables, for the first answer or for all of
+  them, spread over idle workers; unification with the occurs check; symbolic work on
+  terms. Map colouring finds its first colouring and all six; naive reverse runs at
+  7.95 M LIPS on one worker; the derivative of a polynomial is four clauses.
+- **Missing.** Numbers; "not equal"; lists of any element type; patterns in clause heads;
+  an interactive query; negation; constraints; a complete search strategy.
 
-## Stage 2 — PIM: the parallel runtime
+### Coordinating
 
-- [x] Tasks as resumable interpreter states with task-local bindings
-- [x] Pure engine: depth-first, occurs check, choice points in canonical order
-- [x] A scheduler that is fair by construction (F1–F3 of §5), with one shared first-in
-      first-out run queue
-- [x] Wake protocol for futures and channels (F4–F6), model-checked with loom
-- [x] Halting: completed, deadlocked, quiescent; exit statuses; the deadlock diagnostic
-- [x] Host interface for environment channels: `streamlog run` and the embedding interface
-- [x] Test mode for both harnesses; `tabled all` on the CPU
-- [x] `streamlog conform`: every case of the specification on either machine
-- [ ] Fair work stealing behind the same interface. Not needed for the gate; moved to Stage 4
+- **Try.** Ping-pong; producer and consumer; the sieve of Eratosthenes as a chain of filter
+  tasks, the classic of the line; the dining philosophers; a counter or a bank account as a
+  server.
+- **Challenge.** A million tasks; a ring of tasks that pass a token; a bounded buffer under
+  a slow consumer; "make it deadlock and see what it says"; the idioms of KL1 that need a
+  variable to travel, incomplete messages and difference lists; a worker that dies: who
+  notices?
+- **Build.** Services with a task per request; pipelines and stream processing; workflows
+  with timeouts and compensation; discrete-event simulation, as the project's logic
+  simulator was; the orchestration of tools and assistants, where every request must be
+  answered or fail visibly; small protocols, verified by exploring every interleaving.
+- **Works today.** Tasks created while the program runs, a million alive at a time by
+  default; bounded mailboxes that hold a sender back; futures whose promise is used exactly
+  once; a fair scheduler; the deadlock report; the exit statuses; a line protocol and a
+  Rust host. Two dining philosophers deadlock under some schedules, and the report names
+  both tasks and the channel each waits on.
+- **Missing.** A failure that reaches the receivers of a dead task; a promise sent in a
+  message; time, files, sockets, random numbers; structured data at the boundary; every
+  interleaving from the command line; groups of tasks with a budget; memory over long runs,
+  which is unmeasured.
 
-**Gate 2.** B, S and G (for `all` and `tabled all`) pass on PIM with 1 to 16 workers, and
-generated programs agree with PSI.
+### Knowing
 
-Passed on 2026-12-08, with `@gpu all` evaluated on the CPU. Again no result disagrees with
-the specification. The record is in the changelog.
+- **Try.** Ancestors; paths in a graph; who reports to whom; same generation.
+- **Challenge.** The closure of a graph with millions of edges, against Soufflé and the GPU
+  Datalog engines; the points-to analysis of a real program; the closure of an ontology;
+  "is `@gpu all` ever different from `tabled all`?", asked on the user's own GPU; an NVIDIA
+  card.
+- **Build.** Program analysis; authorization (who may do what, over a graph of groups and
+  resources, a task per request, evaluated in batches); knowledge graphs; which products a
+  vulnerable package reaches; attack graphs; a knowledge base for an assistant.
+- **Works today.** Tables written in the source; rules with recursion over them
+  (`tabled all`, `@gpu all`), which always terminate; requests collected into batches; the
+  devices `cpu`, `cores`, Metal and OpenCL, each conforming on the development machine; a
+  closure of 5.1 M rows in 0.68 s on sixteen cores.
+- **Missing.** Facts from files and results to files; comparison, negation and aggregates
+  in rules; facts that change while the program runs; an explanation of an answer; Linux
+  and NVIDIA, both unverified; a GPU that pays: on the development machine the cores beat
+  it at every size measured.
 
-Carried into Stage 3 from this gate:
+### All three at once
 
-- PIM evaluates `@gpu all` on the CPU when its task is committed, as it does `tabled all`,
-  and forms no batches. The batch shapes and the batch record of §5.1 are still untested.
-- The suites of the specification do not pin down everything the contract of §5 asks for:
-  five of twenty faults injected into the runtime passed them. `conformance/contract/`
-  (C1–C12) closes those; a device backend gets the same treatment.
+What no ancestor could do in one language, and where StreamLog should be judged in the end:
 
-## Stage 3 — Delta: bulk queries on devices
+- an authorization service: a task per request, rules over a relationship graph evaluated
+  in batches on a device, exceptions decided by search;
+- the exact half of an assistant: a model proposes, rules and facts decide, tasks run the
+  tools, and the trace can be replayed. The project called its goal knowledge information
+  processing; this is the same goal with the roles divided differently;
+- a program analysis that serves an editor: facts change, queries arrive, answers are sets;
+- a simulation whose agents consult a rule base.
 
-- [x] Batcher: staging, flush by size, timeout or idleness, commit, batch record (§5)
-- [x] Device layer (`docs/device-abi.md`): relational primitives over dictionary-encoded columns
-- [x] Devices `cpu` (the oracle), `metal`, `opencl`; kernels in one C source for all
-- [ ] Device `cuda`: written, **never executed**. To verify it on a machine with an NVIDIA
-      GPU: `streamlog device check cuda`, `streamlog conform --device cuda`, and
-      `cargo test -p streamlog-devices`
-- [x] Device conformance: primitives against `cpu`, G1–G19 in shared and separate batches,
-      S7, generated eligible programs; the tests tested by injected faults
-- [x] Evaluation of `ext(p)` on the device; benchmarks in LIPS (`streamlog bench`)
+The first two run at Beta with facts that are fixed when the program is loaded. Facts that
+change come after 1.0.
 
-**Gate 3.** A device is called conforming only after it has passed on real hardware. CUDA
-cannot be verified on the development machine and stays "unverified" until it has been run
-on an NVIDIA GPU.
+### What is missing, by what it blocks
 
-Passed on 2026-12-08 for `cpu`, `metal` and `opencl`, on an Apple M4 Max. OpenCL was still
-shipped by the system and passed; it has not been run on any other system. `cuda` is
-unverified. No result disagrees with the specification. The record is in the changelog.
-
-Both items carried from Gate 2 are closed. The batch shapes and the batch record are
-tested, and the device backend got the treatment the runtime got: sixteen faults injected
-into a device and three engines that misroute a batch, all caught.
-
-## Stage 4 — The whole machine: every core, every device
-
-Planned on 2026-12-08, and passed its gate the same day (below). The runtime already spread *tasks* over all cores:
-sixteen independent tasks on sixteen workers ran 9.3 times as many inferences per second
-as one when the stage was planned (10.5 to 11.3 times in the timed runs since a change to
-the run queue). Three kinds of work still ran on one core: the search of a single query (`all`,
-`once`, `if`), the bulk engine on the `cpu` device (sequential by design, because it is the
-oracle), and the evaluation of `ext(p)` when a program is loaded. This stage puts the cores
-to work on all three, then lets several devices work at once. All three are done: the
-device `cores`, `ext(p)` at load by components, on `cores`, and the search of a single
-query, `all` and then `once` and `if`, whose first answer must be the depth-first one.
-Several devices at once, `xpu`, is built, conforming and timed: batches and the components
-of `ext(p)` are spread over the devices by their measured speed, and on the development
-machine, whose GPU is many times slower than its cores, that makes it exactly `cores`.
-
-Nothing in it changes the language. Every item is an evaluation strategy that the
-specification already permits: the per-query obligation after Theorem 4 (§4.3) for
-searches, the backend obligation (§3.6) and the batch record (§5.1) for bulk queries. Every
-item is tested against PSI and against `cpu`, as everything before it was.
-
-- [x] **Measure first.** Done for the top-down engine and or-parallel search on
-      2026-12-08 (the item above, and the or-parallel item below); the bulk engine's own
-      profile is still to come. Profile `streamlog bench` at 1, 4, 8, 12 and 16 workers, with
-      performance and efficiency cores told apart, in timed runs. Find what holds the
-      top-down engine at 9.3 times on 16 workers (candidates: the shared run queue and
-      registry of resources, frames that are not reclaimed within a search, deep copies of
-      constructed terms) and where the bulk engine spends its time (known: a primitive is
-      several kernel launches, each waited for; the sort is a bitonic network; every round
-      of `ext(p)` sorts the whole relation again, where merging two sorted tables would do).
-      *The curve is measured* (timed run of 2026-12-08 12:55): 3.9, 6.9, 8.5 and 8.9 times
-      one worker at 4, 8, 12 and 16 workers. *A first profile* (informal, sixteen workers,
-      on a busy machine) had about a fifth of the workers' samples waiting for the lock of
-      the run queue, so the queue is now taken less often (see the work-stealing item
-      below). *On a silent machine* (15:23, README "Speed"): 3.8, 7.5, 10.7 and 11.3 times
-      one worker; a task slows down by a tenth up to twelve workers, as many as there are
-      performance cores, and by two fifths on sixteen, so the efficiency cores explain the
-      rest. The profile of sixteen workers in that slot shows no waits for the queue's
-      lock; the occurs check of unification is the largest single cost, a quarter of all
-      samples (three fifths on one worker, in the first profile): the next cost for the
-      engine itself (the occurs-check item below, done).
-- [x] **A multicore CPU device, `cores`.** Done on 2026-12-08, and conforming on the
-      development machine. It does not launch the GPU kernels: every primitive is cut into
-      parts on scoped threads (standard library only), with CPU algorithms where they beat
-      the GPU-style ones: a merge sort of packed keys instead of the bitonic network, binary
-      search in a table sorted once. The contract fixes results, not algorithms. It passed
-      `device check cores`, `conform --device cores` and the generated programs, and its
-      own test caught six faults injected at the boundaries between parts. In the timed
-      run it computed `ext(path)` 5.4 times as fast as `cpu` on 5.1 million rows and 3.8
-      times as fast as Metal, the fastest device on this machine at both sizes measured.
-- [x] **`ext(p)` in parallel at load.** Done on 2026-12-08. Derived predicates that do not
-      depend on each other (independent strongly connected components of the dependency
-      graph) are computed at the same time, each component after those it reads; within a
-      component, each round is spread over the device. `streamlog run` now computes
-      `ext(p)` at load on `cores` unless `--device` names another device, where it used
-      the evaluation over terms on one core. Rounds and inferences are now counted per
-      component. Not yet timed: the benchmark has one component, and loading is not in it.
-- [x] **Or-parallel `all`.** Done on 2026-12-08. Idle workers take
-      unexplored branches of a running `all` search (the oldest choice points, each with a
-      copy of the bindings as they were there), and the answers are merged into the set.
-      The per-query obligation allows any strategy for `all` that stays in the query
-      exactly when the reference traversal is infinite and otherwise yields the same set.
-      Exploring the whole tree in parallel does both, because the search tree is finitely
-      branching and therefore finite exactly when its traversal is. Fairness: a worker
-      takes a part only when no task is waiting for it, and the issuing task stays an
-      ordinary task that searches its leftover parts in its own turns, so F1–F6 hold as
-      before. *Timed* on a silent machine (README "Speed", 2026-12-08 15:23): one query
-      over 1,024 leaves ran 3.8, 6.1, 7.4 and 7.2 times as fast as on one worker with 4, 8,
-      12 and 16 workers, against 3.8, 7.5, 10.7 and 11.3 for independent tasks. (A first
-      timed run, which seemed to flatten beyond eight workers, was spoiled by stray
-      processes: CHANGELOG, *Measured*.) *Profiled* in the same slot, sixteen workers: the
-      hand-over costs waits for the lock of the query's record, which every part takes
-      at every turn (`help`: the check for a fault at its start, the answers and the count
-      at its end), waits for the run queue's list of parts, and a copy of the bindings for
-      each of 6,181 parts.
-      - [x] **Cheaper parts**, done on 2026-12-08: a part that has used its quantum goes on
-        under its worker without a lock while nothing else wants the worker; the fault is
-        read from a flag; a part keeps its answers until it is exhausted. *Timed* on a
-        silent machine (15:56): 8.3 times one worker on twelve workers, where it was 7.4;
-        side by side with the build before, a tenth less time. The profile now shows no
-        waits for the record's lock.
-      - [x] **Fewer trips through the list**, done on 2026-12-08: a part that has to
-        yield takes the next work under the same lock, as a task does (`requeue_job`), and
-        an owner that waits is answered by one part, which hands it a part of its own tree
-        (or itself, if it has no choice point left) directly; the owner keeps that part
-        across its turns. *Timed* on a silent machine (16:28): sixteen workers 13 % less
-        time than the build before, in alternating runs; on eight and twelve workers
-        within the drift of the slot. One query then ran 9.0 times as fast on sixteen
-        workers as on one. Lock waits are down to 5 % of a profile's samples; the occurs check
-        has 40 %.
-      - [x] **No parts that only fail**, done on 2026-12-08 with `once` and `if` (below):
-        the engine does not try a clause whose first equation the argument contradicts,
-        so a choice point whose alternatives can only fail that way no longer exists, and
-        is never handed over. *Timed* on a silent machine (18:08): one query over 256
-        leaves on sixteen workers 0.103 s with 91 parts, against 0.182 s and 0.184 s with
-        5,695 and 5,389 parts for the build before, in alternating runs; over 1,024 leaves
-        11.2 times as fast on sixteen workers as on one, as much as independent tasks gain.
-      The model check, the suites and the differential runs as for the hand-over itself;
-      then timed against these numbers.
-- [x] **`once` and `if` in parallel**, speculatively. Done on 2026-12-08, as planned.
-      The obligation demands the depth-first first answer, and divergence when the
-      depth-first search diverges before reaching any answer, so an answer found in
-      parallel is taken only once everything to its left in depth-first order is
-      exhausted.
-      - *Hand-over* as for `all`: when workers wait, the search hands its oldest untried
-        alternatives to a part with a copy of the bindings.
-      - *Order.* The parts of one query are kept in depth-first order. A part split off
-        from part P holds what lies right of P's remaining tree and left of whatever
-        followed P, so it goes right after P; the task's own part is always the leftmost.
-      - *Answers are held.* A part that finds an answer stops there and keeps its store.
-        The leftmost part that is not exhausted decides: when it holds an answer, that is
-        the depth-first first answer; the parts to its right are cancelled (each dropped
-        at its next turn), and the task takes the bindings of the query's variables from
-        that part's store. When every part is exhausted without an answer, `once` fails
-        and `if` takes its `else` branch, as before.
-      - *Divergence is kept.* While the leftmost open part neither ends nor answers, the
-        query is not decided, whatever the parts to its right have found.
-      - *Fairness and cost* as for `all`: only workers that would otherwise wait take
-        parts, so the work wasted to the right of the answer costs no task a turn.
-      *Tested* as planned (CHANGELOG): generated `once` and `if` queries against PSI with
-      four workers and turns of one step, the infinite left branch on sixteen workers,
-      answers on both sides, a left branch that fails late, and a loom model; three of
-      the planned faults, and the bindings not taken, were caught. It showed a cost the
-      plan did not foresee: the top-down benchmark runs its loop by `if`, and its
-      deterministic searches were split into useless parts whenever a worker was idle,
-      until the engine stopped leaving choice points behind that can only fail (the
-      item above). *Timed* on a silent machine (README "Speed", 2026-12-08 18:08): `once`
-      over 1,024 leaves with its answer at the last leaf ran 3.9, 7.4, 10.4 and 10.9 times
-      as fast as on one worker with 4, 8, 12 and 16 workers, against 3.9, 7.6, 10.2 and
-      11.2 for `all` over the same tree; the top-down part hands over no part and runs
-      as fast as before on sixteen workers, and 4 % faster on one.
-- [x] **The cost of the occurs check.** Done on 2026-12-08. The check stays exact (§1.7
-      requires it), but it no longer looks inside a term known to be ground: a cell bound
-      to a ground term is marked, and later checks stop there. Before, binding a variable
-      to a list walked the list to its end, so the naive reverse cost a cube of the length;
-      the check had 48 % of a profile of sixteen workers. A mark set with a binding is
-      undone with it; a mark set later is set only on a cell that backtracking removes.
-      *Tested* by programs that must fail at once by the check, one of them after
-      backtracking under a choice point, and by three injected faults, which only these
-      tests caught (in a well-moded program a missed check changes termination, not an
-      answer). *Timed* on a silent machine (README "Speed", 2026-12-08 19:33): one worker
-      7.95 M LIPS, 2.35 times the build before; sixteen workers 83.34 M; the check is down
-      to 4 % of the profile, and reading the store, at 21 %, is now the largest cost. A
-      single query gains less from the workers than before (8.7 times one worker on
-      sixteen, against 11.2), since every step is cheaper and the hand-over is not, but it
-      takes about half the time.
-- [ ] **Fair work stealing** for the run queue (moved here from Stage 2), in a form that
-      keeps first-in first-out fairness, if the measurements show the shared queue to be
-      the bottleneck. A profile on a busy machine suggested it was, and a smaller step came
-      first: a worker whose task has used up its quantum goes on with it, without the lock,
-      when no task is waiting, and otherwise puts it back and takes the head under one
-      lock. On a silent machine (2026-12-08 15:23) sixteen workers then ran 37.32 M LIPS
-      against 28.14 M before it, and the profile of sixteen workers shows no waits for the
-      lock of the queue. A task slows down by a tenth up to twelve workers and the four
-      efficiency cores add little: the shared queue is no longer the limit, so stealing is
-      not called for. The two builds side by side in one silent slot (15:56) confirmed
-      that the gain is the change's: 13 to 14 % of the time of sixteen tasks. Not needed for
-      Gate 4, and left open; a later profile (19:33) still shows no waits for the queue's
-      lock.
-- [x] **A composite device, `xpu`: every device at once** (below). Done on 2026-12-08:
-      `xpu` exists and is conforming on the development machine, members `cores`, `metal`
-      and `opencl`. It routes whole batches, and the batch record names the member; at
-      load, the components of `ext(p)` that can run at the same time go to the members in
-      turn. The benchmark has both workloads now (`--closures`, and the part *batches*).
-      An informal run on 2026-12-08 (not a measurement) showed the placement in turn to
-      lose: three independent closures took 1.45 s on `xpu` and 0.10 s on `cores`, and
-      batches 0.09 s against 0.04 s, because every second or third piece of work went to a
-      GPU many times slower than `cores` here. *Placement by speed* replaced it the same
-      day: each member's speed is measured once per process (about 1 s; Metal 0.006 and
-      OpenCL 0.005 of `cores` on the small closure it times), and work goes where it would
-      be finished first. Informally, `xpu` then ran as fast as `cores` (0.068 s against
-      0.070 s, and 0.029 s against 0.034 s): on this machine it gives the GPUs nothing.
-      *Timed* on a silent machine (2026-12-08 15:23, README "Speed"): three independent
-      closures 0.211 s on `xpu` and on `cores`, 64 batches in flight 0.139 s against
-      0.141 s. It is `cores` here, so it is not the default; it can only differ on a
-      machine whose GPU comes near the CPU's cores. Left for such a machine: a cost model
-      per member fitted at two sizes (a fixed cost per launch and a cost per row), since
-      the calibration at one small size understates a GPU on large relations.
-
-**The order from here** (2026-12-08, revised after `once` and `if`): placement by speed
-in `xpu` and its timed comparison with `cores` (done: equal here, so `xpu` is not the
-default), a profile of sixteen workers (done, README "Speed"), cheaper parts for
-or-parallel search with fewer trips through the run queue's list (done, timed: 9.0 times
-one worker on sixteen workers, where it was 7.2), and `once` and `if` in parallel (done,
-with the clause guards: 11.2 times one worker for `all` and 10.9 for `once`), and the
-cost of the occurs check (done: one worker 2.35 times as fast). That completes the order.
-What the profile shows next: reading the store (21 % of the samples), and the hand-over
-of parts, which now limits a single query to about the performance cores. Neither is
-scheduled; Gate 4 comes first.
-
-**Gate 4, passed on 2026-12-08** (CHANGELOG, *Results of the whole machine*). `cores` and
-`xpu` are conforming on the development machine. Or-parallel `all` passes every suite and
-agrees with PSI on generated programs with 1 to 16 workers, and so do `once` and `if`. Any
-new lock protocol is model-checked with loom: the hand-over of parts and the decision of
-`once`, in three of the ten programs. The timed runs are reported as they came out,
-including the steps that did not pay.
-
-### `xpu`: a device, not an annotation
-
-Combining every resource of the machine for bulk queries is feasible and worth doing, but
-as a device chosen when the program is run, `streamlog run prog.sl --device xpu`, and not
-as a new keyword `@xpu all`:
-
-- `@gpu` changes no result (§4.3, Theorem 4(a)). It marks a query as a bulk query, and
-  where that query runs is already decided when the program is run (`--device`). An `@xpu`
-  keyword would mean exactly what `@gpu` means, and naming hardware in the source makes
-  programs no more portable.
-- A keyword is a change to the language, which this project makes only after the
-  specification has changed (§6). If anything is proposed for v0.9, it is a neutral
-  spelling of the one bulk annotation, not a second one.
-
-The design of `xpu`:
-
-- It routes **whole batches**. The batch record of §5.1 names one device per physical
-  evaluation, and a shared batch must be one evaluation, so a batch is never split across
-  devices. *Planned* was a crossover by size, small batches to `cores` and large ones to a
-  GPU. *Built*, after the timed run of 2026-12-08 found `cores` faster than Metal at both
-  sizes measured (3.8 and 8.1 times): each member's speed is measured once per process on a
-  small closure, and a batch goes to the member where it would be finished first, counting
-  the requests in flight. A placement in turn was tried first and lost to `cores` alone
-  (informal run). The calibration at one small size understates the GPUs on large
-  relations; a model with a fixed cost per launch and a cost per row, fitted at two sizes,
-  would not, and comes if a machine shows a GPU worth it.
-- It keeps several batches in flight at once, on different devices.
-- At load, it computes independent components of `ext(p)` on different devices. Splitting
-  a single large join between devices comes later, and only if it pays.
-- It is exact by construction: every member is a conforming device, so no result depends
-  on the route. It is tested as a device, and also with forced routes (every batch to each
-  member in turn) and with a fault injected into one member.
-- On Apple silicon the CPU and the GPU share memory. Buffers shared without copies (Metal's
-  shared storage mode) would make moving work between them cheap; today every batch is
-  copied to the device and back.
-
-What to expect: `xpu` gains on workloads with many batches or several independent
-predicates. A single small query gains nothing. It does not become the default until timed
-runs show it beating the best single device on real programs.
+| Missing | Blocks | Comes with |
+| --- | --- | --- |
+| Numbers, order, "not equal", strings, sets written in the source | Nearly every first program | 0.2 |
+| Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
+| Facts from files; comparison, negation and aggregates in rules; explanations | Every knowledge base beyond reachability | 0.3 |
+| Linux and NVIDIA verified | Most people who have a GPU | 0.3; continuous integration on Linux with 0.2 |
+| A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
+| A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
+| Facts that change, answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
 
@@ -360,88 +154,335 @@ runs show it beating the best single device on real programs.
   far as we know, and that a build can be named. It does not promise that the language
   stays as it is.
 - **Beta, `1.0.0-beta.1` or similar.** The language is closed and sound: a program that is
-  accepted keeps its meaning from then on.
+  accepted keeps its meaning from then on. Its meaning is the set of its visible traces,
+  outcomes included (§3.7, §4): a later version may produce fewer of them, with a stricter
+  scheduler say, but never another one.
+- **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
+  without an erratum and without a change of meaning.
 
-Until `0.1.0` is out, the version is `0.1.0-dev`.
+Until `0.1.0` is out, the version is `0.1.0-dev`. The specification has versions of its own
+and is at v0.8. The path below would take it through three more versions to a closed one;
+how they are cut is its author's decision.
 
-## Alpha 0.1.0
+## Alpha 0.1.0: what remains
 
-What the tools accept is sound as far as we know, and a build can be named.
-
-Sound as far as we know:
-
-- [x] **No crash on any input.** Every walk over a term built at run time works without
-  recursion, so a term is as deep as memory allows; the parsers refuse a program that nests
-  more than a fixed number of levels, with a diagnostic, and the passes over a program run
-  on a stack that holds that many; running out of a resource is a resource stop with a
-  message, memory included (`--max-memory`, a counting allocator).
-- [x] **Random edits of the conformance programs** in the test suite: every edit is refused
-  with a diagnostic or accepted, and an accepted one runs on both machines, with the
-  validator on the reference machine and the per-run criterion on the runtime.
-- [x] **(A3) proved in Lean**: the unification theory, so that `Open.mguTyped` and
-  `Open.mguExists` become theorems and Theorem 1 holds without hypotheses about unifiers.
-- [x] **CUDA off by default**: it opens only in a build with the feature `cuda`, until it has
-  passed on NVIDIA hardware.
-- [x] **Two test gaps of Stage 4 closed**: a test in which tasks fill every worker while the
-  owner of an `if` holds the part that never ends (it fails when the owner runs only the
-  part it kept), and a written argument in `store.rs` that marking a term holding a write
-  capability as ground would change nothing, so that no test can tell the two apart.
-- [x] **The platform stated**: verified on macOS on Apple silicon only.
-
-A build that can be named:
-
-- [x] **`streamlog --version`**: the version, alpha or beta, the commit, the specification,
-  the devices built in.
 - [ ] **The version set** to `0.1.0` in the workspace and the two plugin manifests, the
-  changelog's `Unreleased` closed as `0.1.0` with the date, README and ROADMAP in step.
+  changelog's `Unreleased` closed as `0.1.0` with the date, README in step.
 - [ ] **A clean build** of the release commit from a fresh clone, with every step of the
   verification, the heavy property runs included.
-- [ ] **A local tag `v0.1.0`.** Pushing it waits for the owner of the repository.
+- [ ] **A local tag `v0.1.0`.** Pushing it, making the repository public and publishing the
+  plugin `streamlog` wait for the owner of the repository.
 
-Before the repository becomes public with 0.1.0:
+## How a feature lands
 
-- [x] `THIRD-PARTY-NOTICES.txt` and `SECURITY.md`.
-- [ ] The privacy scan over the whole history, not only the files of the last commit.
+The specification puts two things before any further language feature: an executable
+semantics, and checked proofs of the static substitution layer (§6, *Priority*). Both
+exist: the reference machine checks configuration typing after every transition, and the
+static layer is proved in Lean (README, *Status*). So by the specification's own rule the
+language may now grow. It grows under the rules that made the foundation trustworthy:
 
-## What comes next
+1. **The specification first.** A feature has its syntax, its typing and its rules there,
+   and conformance cases with verdicts and traces derived by hand, as §2.6 and §5 have for
+   the language of today.
+2. **The reference machine first**, then the parallel runtime, then the devices. Every new
+   rule is validated after every transition, and every new test is shown to catch an
+   injected fault.
+3. **A layer is proved before it is extended**, as §6, item 8, asks of the static layer.
+   The proofs of a release are about the layer that the release changes, first as it is and
+   then as changed. From 0.2 on, Theorem 1 holds for the whole language of every release,
+   and what is proved never shrinks.
+4. **Notation is not semantics.** What can be written as a translation into the core
+   (operators, list notation, patterns, clause sets) is defined in `docs/syntax.md`, as the
+   KL1-flavoured syntax is today, and needs no rule.
+5. **Programs that must run.** Each release names its programs. They are kept in a
+   directory `examples/` with their traces and run in the tests on both machines, and on
+   every device where they have bulk queries.
+6. **Documents and skills in the same change** (*Standing work*).
 
-After Alpha 0.1.0, in the order I would take them:
+In each release below, only the part headed *For the specification* waits for a new version
+of it. The notation, the tools, the engines and the proofs of a layer as it is can start at
+once.
 
-1. **The open proofs** of the proof room above that remain.
-2. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
-   two are code that compiles.
-3. **A device that is not C**: the contract allows one that ports the kernels by hand
-   (Vulkan or WebGPU, say) and passes the same tests.
-4. **The engine's next costs**, if speed is wanted before the above: reading the store
-   (21 % of the latest profile of sixteen workers), and the hand-over of parts, which now
-   keeps a single query at about the gain of the performance cores.
+## 0.2 — First programs
 
-Standing work, at every change: the Claude Code skills for application developers
-(`.claude/skills/`) follow the language, the command line, the devices and the host API,
-and their test keeps every program in them honest. The plugin that carries them is
-published with Alpha 0.1.0, when the repository becomes public, and not before.
+*Opens:* the first hour of all three roles, and the classics of the line.
 
-Known limit for developers: the reference machine (`ref run`) slows down sharply as a
-search grows. With validation, a left-recursive `all` took 5 s for 1,000 steps and 142 s
-for 3,000. It is meant for small programs; the skills say so.
+**For the specification.**
 
-## The horizon — after v0.8
+- **Built-in predicates as tables given by a rule.** `member` is the model (§1.6): a pure
+  predicate without clauses, whose answers the specification states, called with its `+`
+  arguments ground, so that its matches are finitely many and come in canonical order. The
+  proposal is one schema for such predicates, with `member` as its first instance. A
+  built-in is then a line in a table of the specification and no new rule, and the proofs
+  gain one case, not one per built-in. The first ones:
+  - on `int`: sum, difference, product, quotient and remainder. To decide: integers of any
+    size, which are exact and cannot overflow (proposed), or 64 bits with a defined failure;
+  - on every name-free type: less, less or equal, and not equal, by the canonical order `≺`,
+    which is numeric on `int` and by code point on `string` (§1.2);
+  - on `string`: length, concatenation, a slice, to and from `int` and code points;
+  - on sets: union, intersection, difference, cardinality, the least and the greatest
+    element, the sum of a set of integers; and set values written in the source. These are
+    functions of ground sets, so the elementary theory of finite sets is complete without
+    negation and without a new query form;
+  - a type `list(τ)` beside `set(τ)`, which built-ins and libraries share, and the elements
+    of a set as a list in canonical order.
+- **A namespace for built-ins**, so that one added later breaks no program that already
+  uses its name.
+- **Comparisons in GPU-eligible predicates.** They make no new value, and the codes of a
+  device are already in canonical order (`docs/device-abi.md`). Arithmetic there needs an
+  argument that `ext(p)` stays finite, and waits for 0.3.
+- Then **exact rationals** as a base type with the same built-ins, for money and for
+  geometry on rational points.
 
-The specification lists eleven open issues for v0.9 in §6. Item 8, mechanization, is the
-subject of Stage 1 and the proof room. The others wait for it by the specification's own
-priority rule, and none is scheduled:
+**In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
-1. Channels: deadlock-freedom by typing (1a) and starvation-freedom by scheduling (1b)
-2. Channel failure semantics
-3. Richer modes: partial data structures, alias tracking, non-ground messages
-4. A mutable fact store with snapshot semantics for `@gpu all`
-5. Negation and aggregation in the pure fragment
-6. A fair, complete search strategy
-7. Capability transfer over channels
-9. Names across the environment boundary
-10. Cost model, GPU unification for constructed terms, distributed extension
-11. A streaming query form
+- Operators for the built-ins, and list notation, in both syntaxes.
+- Patterns in the heads of pure clauses.
+- Clause sets with patterns and guards for procedures, read as a decision tree. This gives
+  KL1 its notation back without its suspension: an input is ground when a procedure is
+  called, so a match never waits, and waiting stays where it is written, at a receive or a
+  `wait`.
+- Data types and predicates with type parameters, by expansion into the core, unless the
+  specification takes type parameters itself.
+- Included files, and a standard library written in StreamLog: lists, options, pairs,
+  finite maps as sets of pairs, numeric functions.
 
-Arithmetic and comparison are in neither the language nor that list: `member` is the only
-built-in, so integers appear only as literals. Language extensions are proposed against the
-specification first and implemented after it has changed.
+**Tools.**
+
+- `streamlog query`: a pure query asked of a program, from the command line or at a prompt,
+  with its answers one at a time. The tool drives the search; the language gets no new
+  form.
+- `streamlog test`: the `% events:` lines of the skills' programs, as a command.
+- `streamlog ref explore`: every interleaving of a small program, with the set of its
+  traces and outcomes and a schedule for each deadlock. The explorer exists: the reference
+  machine checks the conformance cases on every interleaving with it.
+- Diagnostics that show the source line; a grammar for editors; guides for people who come
+  from KL1, from Prolog, from actors and from Datalog, each idiom with its StreamLog form
+  or the reason why it has none.
+- Once the repository is public: continuous integration on macOS and Linux, a binary per
+  release, and a build of the checker and the reference machine for the browser, so that
+  the first hour needs no installation. The reference machine is sequential and uses no
+  device.
+
+**Engines.** The costs the classics will show: reading the store (21 % of the latest
+profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
+a single query to 8.7 times one worker on sixteen. The classics are then timed and their
+speeds published: naive reverse, the queens on one to sixteen workers, the ring and the
+tree of tasks.
+
+**Proofs.** Theorem 1 without its hypothesis: typing is invariant under the renaming of a
+task, so that the theorem speaks about the identified tasks of the specification, and "a
+variant of a well-typed clause is well-typed" becomes a lemma. Then the search layer in
+full, first as it is and then with the schema for built-ins: Lemma 5(e2) and (e3), Lemma 6,
+and Lemma 8 (I2) and (I3).
+
+**Programs that must run.** The sieve of Eratosthenes as a chain of filter tasks; Hamming's
+problem (the numbers 2ⁱ3ʲ5ᵏ in order, from three streams); quicksort; the queens, all
+solutions (92 for eight); the Towers of Hanoi; naive reverse; SEND+MORE=MONEY; the zebra
+puzzle; sudoku; a derivative with simplification; the convex hull of integer points; a bank
+account as a server; a ring of tasks, and a tree of a million tasks that sums its leaves.
+
+With them, elementary mathematics stands like this: algebra is symbolic, as it is today;
+arithmetic is exact on integers; the theory of finite sets is complete; geometry is exact
+on integer points, and on rational points once there are rationals.
+
+## 0.3 — Knowledge at scale
+
+*Opens:* program analysis, authorization, knowledge graphs, graph analytics, chart parsing.
+
+**For the specification: negation and aggregation** (§6, item 5). Negation of a goal in
+pure predicates: the modes make the goal ground, which is the condition under which
+negation as failure is sound. Stratified negation in GPU-eligible predicates. Aggregates
+(count, sum, least, greatest) over a lower stratum. Arithmetic in GPU-eligible rules as far
+as `ext(p)` provably stays finite.
+
+**Tools.**
+
+- Tables read from files and sets written to files, tab-separated. The specification
+  allows it as it is: `Tab` is a set of rows of constants, and the order in which they
+  "were written or loaded" carries no meaning (§1.6).
+- `streamlog explain`: why a row is in `ext(p)`, as one derivation.
+- The plan and the row counts of a bulk query.
+
+**Engines and devices.**
+
+- `ext(p)` on a device sorts the whole relation again after every round, where merging the
+  new rows into the sorted table would do (`datalog.rs`). The limit of 2²⁶ rows per
+  relation. Building the codes of millions of constants at load.
+- **Linux** on x86-64 and arm64, with the whole verification. **CUDA on an NVIDIA GPU**:
+  `streamlog device check cuda`, `streamlog conform --device cuda` and the device tests;
+  until they pass, CUDA stays opt-in and unverified. OpenCL on a GPU that is not a Mac's. A
+  device that is not C (Vulkan or WebGPU, say), if wanted: the contract allows one that
+  ports the kernels by hand and passes the same tests. Whoever has the hardware can verify
+  a device: those two commands are the whole procedure, and the device table of
+  `docs/device-abi.md` records the machine, the system and the date.
+- `xpu` with a cost model per member, fitted at two sizes, and buffers shared without
+  copies where CPU and GPU share memory.
+- **Where a GPU pays.** On the development machine the sixteen cores beat its GPU at every
+  size measured (README, *Speed*). For an NVIDIA GPU, and for relations larger than the
+  five million rows measured, the question is open. It is answered by timed runs on public
+  graphs and fact sets, published beside the numbers of the engines people know.
+
+**Proofs.** The bulk layer: Lemma 7 (`ext(p)` is the least model), Theorem 4 (`@gpu`
+changes no result) and Theorem 5 (the pure fragment is sound and complete), first for
+positive rules, then restated for stratified ones.
+
+**Programs that must run.** A points-to analysis on a published set of facts; an
+authorization check over groups and resources, with rules that deny, answering requests in
+batches; the RDFS closure of a public ontology; which products a vulnerable package
+reaches; the triangles of a graph, counted; a chart parser for a left-recursive grammar by
+`tabled all`.
+
+## 0.4 — Systems that stay up
+
+*Opens:* services, pipelines, workflows, simulations, the orchestration of tools and
+assistants.
+
+**For the specification: failure and capabilities.**
+
+- **Channel failure semantics** (§6, item 2): closing, or links and monitors, so that the
+  receivers of a dead sender fail instead of waiting; and with it an end of stream. This is
+  the one planned change to the meaning of programs that are accepted today.
+- **Promises in messages** (§6, item 7), with the mailbox as the owner of a capability in
+  transit; together with item 2, as §6 asks.
+- **Groups of tasks with a budget and a report channel**: what the *shoen* was in KL1, the
+  unit that PIMOS limited, stopped and heard from, here with types.
+- **Deadlock-freedom** (§6, item 1a) as a check one can ask for. It never changes what is
+  accepted.
+
+**The host.**
+
+- A host library in Rust that uses the standard library only: files, TCP, a clock and
+  timers, random numbers, arguments. Each is a documented protocol on `Ext` channels, as
+  the devices of PIMOS were streams.
+- Values as JSON at the boundary, beside the line protocol. Inputs offered whenever a task
+  is receiving, and not only when the run is quiescent, as a mode of the line protocol.
+- A C interface, so that a host need not be written in Rust. If wanted, a bridge to the
+  Model Context Protocol: the `Ext` channels of a program as the tools of an assistant, and
+  the tools of an assistant as channels of a program.
+
+**Tools.** Record and replay: a run of the parallel runtime recorded with its schedule and
+checked to be an execution of the reference machine, as the tests check every generated
+program today. An inspector of tasks and mailboxes. Counters.
+
+**Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
+runs, measured first. A run of several days. Fair work stealing, only if a profile shows
+the shared run queue as a limit again.
+
+**Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
+assignment, no orphaned promise), first for the calculus of v0.8, so that the proof shows
+what failure and capabilities in transit change, then with them. That completes §6, item 8.
+
+**Programs that must run.** A key-value server on TCP under a supervisor, with workers
+killed by fault injection; a publish and subscribe hub; a pipeline whose slow consumer
+holds its producer back; a workflow with a timeout and a compensation; a discrete-event
+simulation of a logic circuit; a loop in which a stand-in for a model proposes tool calls,
+rules decide on them, tasks run the tools, and the recorded trace replays.
+
+## 0.5 — Closing the language
+
+No new form. What cannot be changed after Beta is decided and written down.
+
+- **Every open issue of §6 is in the language, or is declared a later *conservative*
+  extension**: one under which every program accepted before is still accepted and keeps
+  its meaning.
+
+  | Issue (§6) | Would it change programs accepted before? | Proposal |
+  | --- | --- | --- |
+  | 2. Channel failure semantics | Yes: a task that receives from a sender that failed is never served, and the run ends deadlocked; with failure semantics it fails | 0.4 |
+  | 7. Capability transfer over channels | It weakens Theorem 3(c) unless item 2 comes with it | 0.4, with item 2 |
+  | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
+  | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Depth-first is fixed as the meaning of the three forms for good; a complete strategy comes after 1.0 as a new form |
+  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | 0.4, as a check one asks for; a certified fragment after 1.0 |
+  | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
+  | 3. Richer modes | No, if the extension is conservative | After 1.0 |
+  | 4. Mutable fact store; 9. names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, with their words reserved in 0.5 |
+  | 10. Cost model, GPU unification for constructed terms, distribution | Not questions of the meaning of a program | After 1.0 |
+
+- **The concrete syntax and the host contract frozen.** The specification has no concrete
+  syntax, so `docs/syntax.md` becomes normative: both grammars, the operators and their
+  precedence, patterns and clause sets, type parameters, included files, the implicit
+  variables of KL1 and their inferred types, the namespace of built-ins, the reserved
+  words, those of later forms included; the line protocol, the exit statuses, the limits;
+  and the interface of the standard library.
+- **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
+  three releases above, the programs of the skills, and a fixed sample of accepted fuzz
+  edits, each with its verdict and its traces.
+- **A guide** that leads from the first program to the programs of each release.
+
+## Beta 1.0.0-beta.1
+
+Beta is declared when all of this holds:
+
+1. **The specification is closed** (0.5), and no erratum is open: every disagreement
+   between the implementation and the specification is resolved in the specification.
+2. **The programs of 0.2, 0.3 and 0.4 run.** Beta promises that a program keeps its
+   meaning. That is worth most when the programs people want to keep can be written.
+3. **Sound, by proof.** Theorems 1 to 3 are proved for the closed language on the standing
+   assumptions of §4 alone; Theorems 4 and 5 are proved, or listed as tested with the
+   reason why not. The proofs are about the rules of the specification. That the checker
+   and the machines implement those rules stays a matter of tests: the conformance suite,
+   validation after every transition, runs compared with the reference machine, fuzzing.
+4. **Meaning kept, by test.** Every later version must accept each program of the corpus
+   and run it only to traces that its record admits. With it, a written policy: after Beta
+   only conservative extensions; a fix that refuses a program accepted before is made only
+   for soundness, and is announced as such.
+5. **Platforms.** macOS on Apple silicon and Linux verified. Each GPU device is either
+   conforming on named hardware or called unverified.
+
+**1.0.0** follows when a beta has gone through its stated period without an erratum and
+without a change of meaning. The interface for hosts in Rust is frozen then, and not
+before.
+
+## After 1.0
+
+Conservative extensions, each for the applications it opens. Their order is decided by what
+the users of 1.0 build.
+
+| Theme | Opens | Needs |
+| --- | --- | --- |
+| **Knowledge that changes** | Authorization with updates; a knowledge base for an assistant; analysis that serves an editor; monitoring | A store in the state with snapshots (§6, item 4), or relations passed to a bulk query as set values, which needs no new state because a value is its own snapshot. Then keeping `ext(p)` up to date instead of computing it again, and keeping it on disk. Until then a task holds changing knowledge as a set value and searches it on the CPU with `member` |
+| **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
+| **Many machines** | Clusters; several GPUs; a service that survives a machine | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what `@node` was in KL1 |
+| **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
+| **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
+| **A wider bulk engine** | Shortest paths; dataflow analyses; the alignment of sequences, which the project did for proteins; rewriting modulo equations | Aggregates inside recursion, over a lattice; GPU unification for constructed terms (§6, item 10) |
+| **A compiler** | Speed; a language that builds itself | An abstract machine and native code, as KLIC compiled KL1 to C; the checker written in StreamLog, as PIMOS was written in KL1 |
+| **Predicates as values** | Libraries with map and fold | Pure predicates as arguments, typed and moded |
+
+## What is not planned
+
+- **Running programs written in KL1, GHC or Prolog.** StreamLog continues the line and does
+  not run its programs: there is no committed choice that suspends on unbound variables, no
+  cut, no assert, no untyped term. The guides show how each idiom is written here.
+- **Floating point in the language.** Every device must agree bit for bit, and the
+  canonical order must be total; NaN and −0 break both. A host computes with floating point
+  behind an `Ext` channel.
+- **Numeric arrays on the GPU.** The devices are relational engines.
+- **What §0 excludes**: effects inside a search, variables shared between tasks, an
+  implementation that chooses between depth-first and bottom-up evaluation.
+- **Dependencies of the tools outside the workspace.** TLS, HTTP and databases belong to a
+  host that brings its own libraries.
+
+## Decisions this path depends on
+
+1. Whether §6's priority is read as in *How a feature lands*: the foundation it asks for
+   exists, so features start with 0.2.
+2. Integers of any size, or 64 bits with a defined failure.
+3. Type parameters in the specification, or by expansion in the concrete syntax.
+4. Closing, or links and monitors, for §6, item 2.
+5. Whether 0.3 and 0.4 change places. Knowledge first shows the devices early and brings
+   Linux and NVIDIA early. Systems first settles the one change of meaning early.
+6. Whether Beta waits for the programs of all three releases (proposed), or comes after 0.2
+   and the failure semantics, with negation and aggregation as its first extensions.
+7. For knowledge that changes: a store in the state, or relations as set values; and
+   whether it should come before Beta after all.
+
+## Standing work
+
+At every change: README, CHANGELOG and the documents in `docs/` move with the code. The
+Claude Code skills for application developers (`.claude/skills/`) follow the language, the
+command line, the devices and the host interface, and their test keeps every program in
+them honest. From 0.2 on, each release adds an evaluation of the skills: an assistant that
+has only the skills must write the programs of that release. Speeds are published only from
+timed runs, with the machine and the date.

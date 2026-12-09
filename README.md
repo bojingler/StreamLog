@@ -56,8 +56,9 @@ What the language has:
 - **Bulk queries.** `tabled all` and `@gpu all` compute the least fixpoint of a Datalog
   fragment. `@gpu` is a placement annotation and never changes a result.
 - **No arithmetic yet.** `member` is the only built-in. The specification puts an executable
-  semantics and checked proofs before any further language feature (§6), and so does this
-  repository.
+  semantics and checked proofs of its static layer before any further language feature
+  (§6), and so did this repository. Both exist now, and numbers are the first thing the
+  [roadmap](ROADMAP.md) proposes after Alpha.
 
 ## Status
 
@@ -103,8 +104,8 @@ until then it opens only in a build that asks for it (`--features cuda`).
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
 under every schedule and on every device; their speed has been measured (see *Speed*) and
 not tuned. Nothing here is ready for production use.
-See [`ROADMAP.md`](ROADMAP.md) for what comes next and [`CHANGELOG.md`](CHANGELOG.md) for
-what has changed.
+See [`ROADMAP.md`](ROADMAP.md) for what comes next, release by release, with the
+applications each release opens, and [`CHANGELOG.md`](CHANGELOG.md) for what has changed.
 
 ## Speed
 

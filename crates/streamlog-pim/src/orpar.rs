@@ -1,4 +1,4 @@
-//! Or-parallel search (ROADMAP, Stage 4): idle workers search parts of the tree of a
+//! Or-parallel search (Stage 4; CHANGELOG, Gate 4): idle workers search parts of the tree of a
 //! task's `all`, `once` or `if` query at the same time as the task.
 //!
 //! **What the specification allows.** The per-query obligation after Theorem 4 (§4.3)

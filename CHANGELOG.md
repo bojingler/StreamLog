@@ -333,6 +333,19 @@ The CUDA device is written and unverified: it has never been executed. The Lean 
   matching in the reference machine's search. A term built at run time may be as deep as
   memory allows: a list of a million elements used to overflow the stack.
 - Dropping a program no longer recurses over its processes.
+- `ROADMAP.md` is forward-looking only, and ordered by applications. It says what the KL1
+  line left open and what people will want to try, to challenge and to build with
+  StreamLog, by the three roles of reasoning, coordinating and knowing, with what works
+  today and what is missing. Then what remains for Alpha 0.1.0, and a proposal: the rules
+  by which a feature lands; the releases 0.2 (first programs: numbers, order, strings,
+  sets, lists, notation, an interactive query), 0.3 (knowledge at scale: negation,
+  aggregates, facts from files, Linux and NVIDIA), 0.4 (systems that stay up: failure
+  semantics, promises in messages, a host library) and 0.5 (closing the language), each
+  with its part of the proofs and the programs that must run; what Beta takes, with each
+  open issue of §6 sorted by whether it would change programs accepted before; what comes
+  after 1.0; what is not planned; and the decisions the path depends on. The record of the
+  stages and gates is in this changelog; the reasons why `xpu` is a device and not a
+  keyword moved to `docs/device-abi.md`.
 - `streamlog_psi::admits`, the search for an execution of the reference machine with the
   labels of a run, counts the states waiting to be visited against its budget, and gives
   no conclusion when the memory limit is passed. A program that spawns without end has

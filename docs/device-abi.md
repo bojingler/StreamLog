@@ -290,6 +290,14 @@ reverses every download, the result differs in 16 of 300 generated rule sets (th
 components that run at the same time), so the second site does compute; given a speed of
 0.01, the same faulty site gets no component and every result is right.
 
+`xpu` is a device chosen when a program is run (`--device xpu`), and not a keyword such as
+`@xpu all`. `@gpu` changes no result (Theorem 4(a)): it marks a query as a bulk query, and
+where that query runs is decided when the program is run. A keyword `@xpu` would mean what
+`@gpu` means, naming hardware in the source makes no program more portable, and a keyword
+is a change to the language, which comes from the specification (§6). It becomes the
+default device only if timed runs show it beating the best single device on real
+programs.
+
 The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
 that contains `unsafe`; it has no dependency outside the workspace, and a build needs no
 SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through

@@ -1,4 +1,4 @@
-//! `xpu`: every device of the machine at once (ROADMAP, Stage 4).
+//! `xpu`: every device of the machine at once (Stage 4; CHANGELOG, Gate 4).
 //!
 //! A composite engine. It holds an engine on each of its members and evaluates every batch,
 //! whole, on one of them. A batch is never split between devices: the batch record names
