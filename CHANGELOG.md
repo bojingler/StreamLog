@@ -10,9 +10,83 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.1` (2026-12-09), the first push after the release. Implements specification v0.8.
+Version `0.1.2` (2026-12-10), the second push after the release; `0.1.1` was the first
+(2026-12-09). Implements specification v0.8.
 
-### Changed
+### Changed (0.1.2): faster, most of all on Linux
+
+No result changes; the whole verification passes on the final sources (below).
+
+- The parallel runtime allocates almost nothing per inference. Unification and the occurs
+  check (`Store::unify`, `Store::scan`) allocated their work stack at every call, grew it
+  and freed it; the stacks now stay in the store, empty between calls. A variable bound to
+  part of a ground term written in the program, such as the tail of a list, was bound to
+  a copy of that part, freed again on backtracking; ground constructor terms of the code
+  are now compiled node by node (`CTerm::Closed`), so the variable is bound to the node,
+  and the occurs check still does not look inside. Found with `perf` on Linux, where
+  glibc's allocator took half of a worker's time: one worker there went from 2.11 M to
+  4.47 M LIPS.
+- Terms compare in the canonical order without allocating unless the comparison reaches
+  a subterm of a subterm (`streamlog-core`). Building the dictionary of a bulk query and
+  checking the order of its result compare millions of times, and each comparison
+  allocated a stack.
+- `cores`: in the merge rounds of its sort, every thread writes its own piece of the
+  result, finding where the piece starts in both runs by binary search. The last rounds,
+  which merge the longest runs, no longer run on one or two threads. The result is the
+  same, element for element.
+
+### Measured on Linux (2026-12-09 and 2026-12-10)
+
+On x1 (an AMD Threadripper PRO 9985WX, 64 cores and 128 threads; an NVIDIA GeForce RTX
+4090; Ubuntu 26.04), otherwise idle, `streamlog bench`, release builds, each the median of
+five runs, 0.1.1 and 0.1.2 in turn, twice (23:46 to 00:15). The tables are in README,
+*Speed*.
+
+- Top-down: one worker 2.11 M LIPS before, 4.47 M after; 16 workers 39.03 M and 37.91 M
+  before, 78.59 M and 79.13 M after; 128 workers 156.79 M and 156.88 M before, 348.18 M
+  and 346.46 M after.
+- One `all`: one worker 5.836 s and 6.151 s before, 2.722 s and 3.084 s after; 16
+  workers 0.635 s and 0.644 s before, 0.259 s and 0.275 s after; 128 workers 0.234 s and
+  0.236 s before, 0.191 s and 0.193 s after. It no longer gains past 32 workers (0.187 s).
+- Bottom-up, 5.1 M rows, before and after: `cpu` 5.659 s and 5.835 s, 5.545 s and
+  5.463 s; `cores` 2.305 s and 2.389 s, 2.083 s and 2.232 s; `opencl` 1.682 s and 1.713 s,
+  1.488 s and 1.496 s; `cuda` 1.437 s and 1.471 s, 1.248 s and 1.254 s. At 826,330 rows
+  `cuda` took 0.232 s before and 0.195 s after; at 20.4 M rows 6.815 s and 6.052 s.
+  `cuda` is the fastest device here at every size.
+- What was found and is not fixed yet (ROADMAP, 0.3): `cores` is little faster on 128
+  threads than on 16, because every parallel step starts its threads anew (82,668 thread
+  starts in one benchmark run, as much kernel time as user time) and the rows of the result
+  are turned into terms on one thread (0.67 s of 2.3 s at 5.1 M rows). `xpu` times its
+  members on one small batch, puts CUDA at 0.13 of the speed of `cores`, and so loses to
+  CUDA alone (0.365 s against 0.195 s at 826,330 rows).
+- What remains between one worker here and one core of the M4 Max with 0.1.2 (below),
+  about 2, is the processor's: about 3,300 instructions per inference at 3.3 per cycle,
+  with 0.4 % of loads missing the first-level cache.
+
+### Measured on the M4 Max (2026-12-10)
+
+A timed run of 0.1.2 at 00:24, on a machine that the other sessions had made silent
+(total CPU 4.7 to 5.9 % before the start), against the timed runs of 2026-12-08; README,
+*Speed*, has the tables.
+
+- Top-down: one worker 9.06 M LIPS (7.95 M on 2026-12-08), sixteen 94.16 M (83.34 M).
+- One `all`: one worker 1.690 s (1.921 s), sixteen 0.183 s (0.221 s); one `once` on
+  sixteen 0.207 s (0.225 s).
+- Bottom-up, 5.1 M rows: `cpu` 3.843 s (3.706 s), `cores` 0.570 s (0.682 s), `metal`
+  2.555 s (2.562 s), `opencl` 4.122 s (4.148 s); 826,330 rows: `cores` 0.118 s
+  (0.133 s). `xpu` took what `cores` took, as before.
+
+### Verified (0.1.2)
+
+On the final sources: the whole verification on the M4 Max (161 tests, 124 conformance
+cases on PIM and on every device, Metal and OpenCL included, every device check, the
+generated programs, the Lean proofs with nothing outside `Open.lean`, loom) and on Linux
+(the same with OpenCL and CUDA on the RTX 4090, without Lean), and on Linux the heavy
+property runs (`STREAMLOG_PROPERTY_RUNS=2000`, `STREAMLOG_PIM_REPEATS=50`,
+`STREAMLOG_DEVICE_RUNS=300`). Windows was not run for this push: the change is plain Rust
+with nothing particular to a system.
+
+### Changed (0.1.1)
 
 - The device `cuda` opens in every Unix build: the feature `cuda` and the opt-in are gone.
   It passed every conformance test on an NVIDIA GPU (below), and wherever it opens it is a
@@ -24,7 +98,7 @@ Version `0.1.1` (2026-12-09), the first push after the release. Implements speci
   Linux and Windows. ROADMAP: continuous integration on GitHub's runners for Linux, macOS
   and Windows comes with 0.2; the GPU devices on Windows are planned with 0.3.
 
-### Fixed
+### Fixed (0.1.1)
 
 - Windows: `cargo clippy` refused `streamlog-devices` (`built_in`, whose arms are `cfg!`
   values, all of them false there).
@@ -33,7 +107,7 @@ Version `0.1.1` (2026-12-09), the first push after the release. Implements speci
   any it still checks every program and says that the traces went unchecked. The skill
   streamlog-run-and-test says how to run `sl-expect` on Windows.
 
-### Results on Linux and Windows (2026-12-09)
+### Results on Linux and Windows (0.1.1, 2026-12-09)
 
 - **Linux** (Ubuntu 26.04 on x86-64; an AMD Threadripper PRO 9985WX, 128 threads; an NVIDIA
   GeForce RTX 4090, driver 620.73.04), on the tag `v0.1.0`: the whole verification passes,

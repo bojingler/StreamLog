@@ -96,7 +96,7 @@ fn may_match(code: &Code, store: &Store, clause: &ClauseCode, args: &[TermId], b
     let same = |c: &streamlog_core::Ctor| c.idx == ctor.idx && c.name == ctor.name;
     match store.view(code, &Tm::Code(args[*at as usize], base)) {
         View::Code(id, _) => match code.term(id) {
-            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) => same(c),
+            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) | CTerm::Closed(c, _) => same(c),
             _ => true,
         },
         View::Val(v) => match v.as_ref() {
@@ -362,7 +362,7 @@ impl Search {
                 *c = Cell::Unbound;
             }
         }
-        let copy = Store { cells, trail: Vec::new(), trail_limit: choice.cells };
+        let copy = Store::with_cells(cells, choice.cells);
         let search = Search {
             goal: choice.call,
             base: choice.base,

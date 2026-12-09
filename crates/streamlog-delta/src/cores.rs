@@ -13,7 +13,8 @@
 //!
 //! - `sort` sorts *packed keys* (the columns of a row and its index in one integer, for
 //!   tables of up to three columns) by a merge sort: the parts are sorted side by side, then
-//!   merged in pairs. A table of four columns or more is sorted by comparing rows.
+//!   merged in pairs, each round cut among all threads (see `split`). A table of four
+//!   columns or more is sorted by comparing rows.
 //! - `join` sorts `b` once and finds the rows of `b` equal to each row of `a` by binary
 //!   search; `difference` searches `b`, which arrives sorted, the same way.
 //! - `scan` and `compact` count per part first, then write per part.
@@ -181,7 +182,8 @@ impl Cores {
     }
 
     /// The elements in the order of `cmp`, which must be a total order without ties: the
-    /// parts are sorted side by side, then merged in pairs, round after round.
+    /// parts are sorted side by side, then merged in pairs, round after round, every thread
+    /// writing its own piece of each round.
     fn sort_by<T, C>(&self, mut v: Vec<T>, cmp: C) -> Vec<T>
     where
         T: Copy + Send + Sync,
@@ -196,13 +198,30 @@ impl Cores {
         let mut other = v.clone();
         while runs.len() > 1 {
             let merged: Vec<Range<usize>> = runs.chunks(2).map(|p| p[0].start..p[p.len() - 1].end).collect();
-            let lengths: Vec<usize> = merged.iter().map(|r| r.len()).collect();
-            let (from, pairs, cmp) = (&v, &runs, &cmp);
-            self.fill_lengths(&mut other, &lengths, |k, out| {
-                match &pairs[2 * k..pairs.len().min(2 * k + 2)] {
-                    [one] => out.copy_from_slice(&from[one.clone()]),
-                    [a, b] => merge(&from[a.clone()], &from[b.clone()], out, cmp),
-                    _ => unreachable!("a round merges runs in pairs"),
+            let (from, pairs, merged_ref, cmp) = (&v, &runs, &merged, &cmp);
+            // Every thread writes its own piece of the result, whichever merges it falls
+            // into: a merge of two long runs is shared by many threads, so the last rounds
+            // are not left to one or two of them.
+            self.fill(&mut other, |start, piece| {
+                let end = start + piece.len();
+                let first = merged_ref.partition_point(|m| m.end <= start);
+                for (k, m) in merged_ref.iter().enumerate().skip(first) {
+                    if m.start >= end {
+                        break;
+                    }
+                    let (lo, hi) = (start.max(m.start), end.min(m.end));
+                    let out = &mut piece[lo - start..hi - start];
+                    match &pairs[2 * k..pairs.len().min(2 * k + 2)] {
+                        [one] => {
+                            out.copy_from_slice(&from[lo - m.start + one.start..hi - m.start + one.start])
+                        }
+                        [a, b] => {
+                            let (a, b) = (&from[a.clone()], &from[b.clone()]);
+                            let (i, j) = (split(a, b, lo - m.start, cmp), split(a, b, hi - m.start, cmp));
+                            merge(&a[i..j], &b[lo - m.start - i..hi - m.start - j], out, cmp);
+                        }
+                        _ => unreachable!("a round merges runs in pairs"),
+                    }
                 }
             });
             std::mem::swap(&mut v, &mut other);
@@ -256,6 +275,24 @@ fn merge<T: Copy, C: Fn(&T, &T) -> Ordering>(a: &[T], b: &[T], out: &mut [T], cm
             j += 1;
         }
     }
+}
+
+/// How many elements of `a` are among the first `k` elements that [`merge`] writes from the
+/// sorted runs `a` and `b`: the point where the merge path crosses the `k`-th diagonal.
+/// `merge` takes `a[i - 1]` before `b[k - i]` exactly when it is not greater, so the
+/// answer is the largest `i` for which that holds; with the same rule on ties, the merges
+/// of the pieces between two such points are, together, the merge of the whole.
+fn split<T, C: Fn(&T, &T) -> Ordering>(a: &[T], b: &[T], k: usize, cmp: &C) -> usize {
+    let (mut low, mut high) = (k.saturating_sub(b.len()), k.min(a.len()));
+    while low < high {
+        let i = low + (high - low).div_ceil(2);
+        if cmp(&a[i - 1], &b[k - i]) != Ordering::Greater {
+            low = i;
+        } else {
+            high = i - 1;
+        }
+    }
+    low
 }
 
 /// Row `i` of the table `x` of `xr` rows against row `j` of the table `y` of `yr` rows,

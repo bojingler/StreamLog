@@ -192,9 +192,10 @@ parts, at most one per thread and none smaller than a grain (32,768 elements by 
 each part runs on a scoped thread, and every element of a result is written by the part
 that owns it. `sort` packs the columns of a row of up to three columns and its index into
 one integer and sorts those by a merge sort (parts sorted side by side, then merged in
-pairs); wider tables are sorted by comparing rows. `join` sorts `b` once and finds the
-equal rows of `b` for each row of `a` by binary search; `difference` searches `b` the
-same way.
+pairs, each round cut among all threads by binary search in both runs, so that every
+thread writes its own piece of the merged result); wider tables are sorted by comparing
+rows. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
+search; `difference` searches `b` the same way.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
 thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and

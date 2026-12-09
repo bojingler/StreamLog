@@ -31,10 +31,17 @@ pub const NIL: NodeId = 0;
 pub enum CTerm {
     /// The variable or bound name in this slot of the frame.
     Slot(u32),
-    /// A term in which no variable and no bound name occurs. It is the same in every frame.
+    /// A term in which no variable and no bound name occurs, and which is not a constructor
+    /// with arguments (a constant, number, string, set, free name or tuple). It is the same
+    /// in every frame.
     Ground(Term),
     /// A constructor with at least one argument that is not ground.
     Ctor(Ctor, Vec<TermId>),
+    /// A constructor with arguments in which no variable and no bound name occurs. Its
+    /// arguments are `Ground` or `Closed` terms of their own, so that a variable can be bound
+    /// to any part of it as a cell of the code, without copying the part. It is the same in
+    /// every frame.
+    Closed(Ctor, Vec<TermId>),
 }
 
 /// A pure goal. `∃` binders have no node: their variables are slots, unbound at first.
@@ -306,7 +313,7 @@ impl Compiler<'_> {
     fn guard(&self, body: GoalId, params: u32) -> Option<(u32, Ctor)> {
         let CGoal::Unify(a, b, _) = self.code.goal(body) else { return None };
         let ctor = |t: TermId| match self.code.term(t) {
-            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) => Some(c.clone()),
+            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) | CTerm::Closed(c, _) => Some(c.clone()),
             _ => None,
         };
         let param = |t: TermId| match self.code.term(t) {
@@ -364,19 +371,44 @@ impl Compiler<'_> {
         (self.code.nodes.len() - 1) as NodeId
     }
 
-    fn term(&mut self, t: &Term) -> Result<TermId, String> {
-        let node = if closed(t) {
-            CTerm::Ground(t.clone())
-        } else {
-            match t {
-                Term::Var(x) => CTerm::Slot(self.var(x)?),
-                Term::Name(n) => CTerm::Slot(self.name(n)?),
-                Term::Ctor(c, args) => {
-                    let args = args.iter().map(|a| self.term(a)).collect::<Result<Vec<_>, _>>()?;
-                    CTerm::Ctor(c.clone(), args)
+    /// A closed term as terms of the code: each constructor with arguments a `Closed` term
+    /// over its arguments, everything else a `Ground` one. It does not recurse: a list
+    /// written out in a program may be deeper than the stack.
+    fn closed_term(&mut self, t: &Term) -> TermId {
+        enum Step<'a> {
+            Visit(&'a Term),
+            Build(&'a Ctor, usize),
+        }
+        let mut steps = vec![Step::Visit(t)];
+        let mut built: Vec<TermId> = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Visit(Term::Ctor(c, args)) if !args.is_empty() => {
+                    steps.push(Step::Build(c, args.len()));
+                    steps.extend(args.iter().rev().map(Step::Visit));
                 }
-                other => return Err(format!("the term `{other:?}` cannot occur in a program")),
+                Step::Visit(t) => built.push(self.push_term(CTerm::Ground(t.clone()))),
+                Step::Build(c, n) => {
+                    let args = built.split_off(built.len() - n);
+                    built.push(self.push_term(CTerm::Closed(c.clone(), args)));
+                }
             }
+        }
+        built.pop().expect("a term")
+    }
+
+    fn term(&mut self, t: &Term) -> Result<TermId, String> {
+        if closed(t) {
+            return Ok(self.closed_term(t));
+        }
+        let node = match t {
+            Term::Var(x) => CTerm::Slot(self.var(x)?),
+            Term::Name(n) => CTerm::Slot(self.name(n)?),
+            Term::Ctor(c, args) => {
+                let args = args.iter().map(|a| self.term(a)).collect::<Result<Vec<_>, _>>()?;
+                CTerm::Ctor(c.clone(), args)
+            }
+            other => return Err(format!("the term `{other:?}` cannot occur in a program")),
         };
         Ok(self.push_term(node))
     }

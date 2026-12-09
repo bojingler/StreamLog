@@ -336,16 +336,28 @@ enum Step<'a> {
 
 /// A lexicographic order on terms, without recursion: `look` compares two terms as far as
 /// it can without their subterms.
+///
+/// The sequences being compared are kept in `top`, and the ones it interrupted on a stack
+/// that allocates only when a subterm of a subterm is reached: most comparisons (numbers,
+/// constants, rows of them) never allocate. Building the dictionary of a bulk query and
+/// checking the order of its result compare millions of times.
 fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> Step<'a>) -> Ordering {
-    let mut stack = vec![(std::slice::from_ref(a), std::slice::from_ref(b), 0)];
-    while let Some(top) = stack.last_mut() {
-        let (xs, ys, i) = *top;
+    let mut top = match look(a, b) {
+        Step::Decided(order) => return order,
+        Step::Sequences(xs, ys) => (xs, ys, 0),
+    };
+    let mut stack: Vec<(&[Term], &[Term], usize)> = Vec::new();
+    loop {
+        let (xs, ys, i) = top;
         if i == xs.len() || i == ys.len() {
             match xs.len().cmp(&ys.len()) {
-                Ordering::Equal => {
-                    stack.pop();
-                    continue;
-                }
+                Ordering::Equal => match stack.pop() {
+                    Some(below) => {
+                        top = below;
+                        continue;
+                    }
+                    None => return Ordering::Equal,
+                },
                 other => return other,
             }
         }
@@ -353,10 +365,11 @@ fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> St
         match look(&xs[i], &ys[i]) {
             Step::Decided(Ordering::Equal) => {}
             Step::Decided(other) => return other,
-            Step::Sequences(us, vs) => stack.push((us, vs, 0)),
+            // Two equal constants: nothing below them to compare.
+            Step::Sequences([], []) => {}
+            Step::Sequences(us, vs) => stack.push(std::mem::replace(&mut top, (us, vs, 0))),
         }
     }
-    Ordering::Equal
 }
 
 impl Ord for Term {

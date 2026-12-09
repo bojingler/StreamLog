@@ -75,9 +75,33 @@ pub struct Store {
     pub trail: Vec<u32>,
     /// A binding of a cell below this index is recorded on the trail. Zero outside search.
     pub trail_limit: u32,
+    /// The work stacks of `unify` and of the occurs check, empty between calls. They are
+    /// kept so that a unification allocates nothing once they have grown: allocating and
+    /// freeing them at every call took about 40 % of a worker's time under glibc.
+    pairs: Vec<(Tm, Tm)>,
+    steps: Vec<ScanStep>,
+}
+
+/// A step of the occurs check (`Store::scan`).
+#[derive(Clone, Debug)]
+enum ScanStep {
+    Term(TermId, u32),
+    /// The term under the bound cell has been looked at; it is ground if no unbound
+    /// variable or write capability was found since `open` was this count.
+    Close {
+        cell: u32,
+        id: TermId,
+        base: u32,
+        open: usize,
+    },
 }
 
 impl Store {
+    /// A store of these cells, with an empty trail.
+    pub fn with_cells(cells: Vec<Cell>, trail_limit: u32) -> Store {
+        Store { cells, trail_limit, ..Store::default() }
+    }
+
     /// A new frame of `n` unbound cells; returns its base.
     pub fn alloc(&mut self, n: u32) -> u32 {
         let base = self.cells.len() as u32;
@@ -149,23 +173,20 @@ impl Store {
     /// that is safe (see `mark`). The arguments are looked at from left to right, and the
     /// check stops at the first occurrence.
     fn scan(&mut self, code: &Code, var: u32, id: TermId, base: u32) -> Scan {
-        enum Step {
-            Term(TermId, u32),
-            /// The term under the bound cell has been looked at; it is ground if no unbound
-            /// variable or write capability was found since `open` was this count.
-            Close {
-                cell: u32,
-                id: TermId,
-                base: u32,
-                open: usize,
-            },
-        }
+        let mut steps = std::mem::take(&mut self.steps);
+        let found = self.scan_with(code, var, id, base, &mut steps);
+        steps.clear();
+        self.steps = steps;
+        found
+    }
+
+    fn scan_with(&mut self, code: &Code, var: u32, id: TermId, base: u32, steps: &mut Vec<ScanStep>) -> Scan {
         let mut open = 0;
-        let mut steps = vec![Step::Term(id, base)];
+        steps.push(ScanStep::Term(id, base));
         while let Some(step) = steps.pop() {
             let (id, base) = match step {
-                Step::Term(id, base) => (id, base),
-                Step::Close { cell, id, base, open: before } => {
+                ScanStep::Term(id, base) => (id, base),
+                ScanStep::Close { cell, id, base, open: before } => {
                     if open == before {
                         self.mark(cell, id, base);
                     }
@@ -173,8 +194,8 @@ impl Store {
                 }
             };
             match code.term(id) {
-                CTerm::Ground(_) => {}
-                CTerm::Ctor(_, args) => steps.extend(args.iter().rev().map(|a| Step::Term(*a, base))),
+                CTerm::Ground(_) | CTerm::Closed(..) => {}
+                CTerm::Ctor(_, args) => steps.extend(args.iter().rev().map(|a| ScanStep::Term(*a, base))),
                 CTerm::Slot(slot) => {
                     let mut cell = base + slot;
                     loop {
@@ -187,8 +208,8 @@ impl Store {
                             Cell::Ref(next) => cell = *next,
                             Cell::Ground(..) | Cell::Val(_) => break,
                             Cell::Code(id, base) => {
-                                steps.push(Step::Close { cell, id: *id, base: *base, open });
-                                steps.push(Step::Term(*id, *base));
+                                steps.push(ScanStep::Close { cell, id: *id, base: *base, open });
+                                steps.push(ScanStep::Term(*id, *base));
                                 break;
                             }
                         }
@@ -220,8 +241,11 @@ impl Store {
 
     /// Unifies a term of the code with a ground value. `v` must not borrow from this store.
     pub fn unify_value(&mut self, code: &Code, id: TermId, base: u32, v: &Term) -> bool {
-        let mut stack = vec![(id, base, v)];
-        while let Some((id, base, v)) = stack.pop() {
+        // The stack holds parts of `v`, so it cannot be kept in the store; it allocates only
+        // when a constructor is taken apart.
+        let mut stack = Vec::new();
+        let mut next = Some((id, base, v));
+        while let Some((id, base, v)) = next.take().or_else(|| stack.pop()) {
             match code.term(id) {
                 CTerm::Ground(t) => {
                     if t != v {
@@ -238,7 +262,7 @@ impl Store {
                     }
                     View::Cap(_) => return false,
                 },
-                CTerm::Ctor(c, args) => match v {
+                CTerm::Ctor(c, args) | CTerm::Closed(c, args) => match v {
                     Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
                         stack.extend(args.iter().zip(vs).rev().map(|(a, w)| (*a, base, w)));
                     }
@@ -254,9 +278,19 @@ impl Store {
     /// so far stay; the caller undoes them through the trail or discards the task. Set
     /// values and names unify as atoms.
     pub fn unify(&mut self, code: &Code, a: &Tm, b: &Tm) -> bool {
-        let mut stack = vec![(a.clone(), b.clone())];
+        let mut stack = std::mem::take(&mut self.pairs);
+        let unified = self.unify_with(code, a, b, &mut stack);
+        stack.clear();
+        self.pairs = stack;
+        unified
+    }
+
+    fn unify_with(&mut self, code: &Code, a: &Tm, b: &Tm, stack: &mut Vec<(Tm, Tm)>) -> bool {
+        if !self.unify_step(code, a, b, stack) {
+            return false;
+        }
         while let Some((a, b)) = stack.pop() {
-            if !self.unify_step(code, &a, &b, &mut stack) {
+            if !self.unify_step(code, &a, &b, stack) {
                 return false;
             }
         }
@@ -299,7 +333,9 @@ impl Store {
                 (CTerm::Ground(t), CTerm::Ground(u)) => t == u,
                 (CTerm::Ground(t), _) => self.unify_value(code, i2, b2, t),
                 (_, CTerm::Ground(u)) => self.unify_value(code, i1, b1, u),
-                (CTerm::Ctor(c, xs), CTerm::Ctor(d, ys)) => {
+                // The same closed term of the code, in whatever frame.
+                (CTerm::Closed(..), CTerm::Closed(..)) if i1 == i2 => true,
+                (CTerm::Ctor(c, xs) | CTerm::Closed(c, xs), CTerm::Ctor(d, ys) | CTerm::Closed(d, ys)) => {
                     if c != d || xs.len() != ys.len() {
                         return false;
                     }
@@ -329,7 +365,7 @@ impl Store {
                     View::Val(v) => built.push((*v).clone()),
                     View::Code(id, base) => match code.term(id) {
                         CTerm::Ground(t) => built.push(t.clone()),
-                        CTerm::Ctor(c, args) => {
+                        CTerm::Ctor(c, args) | CTerm::Closed(c, args) => {
                             steps.push(Step::Build(c, args.len()));
                             steps.extend(args.iter().rev().map(|a| Step::Visit(Tm::Code(*a, base))));
                         }
@@ -373,7 +409,7 @@ impl Store {
             View::Cap(f) => Some(Cell::Cap(f)),
             View::Val(v) => Some(Cell::Val(v)),
             View::Code(id, base) => match code.term(id) {
-                CTerm::Ground(_) => Some(Cell::Code(id, 0)),
+                CTerm::Ground(_) | CTerm::Closed(..) => Some(Cell::Code(id, 0)),
                 _ => self.resolve(code, &Tm::Code(id, base)).map(|v| Cell::Val(Arc::new(v))),
             },
         }

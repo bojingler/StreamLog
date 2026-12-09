@@ -134,12 +134,12 @@ suites.
 - **Works today.** Tables written in the source; rules with recursion over them
   (`tabled all`, `@gpu all`), which always terminate; requests collected into batches; the
   devices `cpu`, `cores`, Metal, OpenCL and CUDA, each conforming on real hardware (CUDA
-  and OpenCL on an NVIDIA GPU under Linux); a closure of 5.1 M rows in 0.68 s on sixteen
-  cores.
+  and OpenCL on an NVIDIA GPU under Linux); a closure of 5.1 M rows in 0.57 s on sixteen
+  cores, and in 1.25 s on an RTX 4090, the fastest device of its machine at every size.
 - **Missing.** Facts from files and results to files; comparison, negation and aggregates
   in rules; facts that change while the program runs; an explanation of an answer; the GPU
-  devices on Windows; a GPU that pays: on the development machine the cores beat it at
-  every size measured, and an NVIDIA GPU is not timed yet.
+  devices on Windows; the cores of a large machine put to full use: on 128 threads
+  `cores` is little faster than on 16 (0.3, below).
 
 ### All three at once
 
@@ -336,7 +336,7 @@ through the control room and the laboratory.
 | Numbers, order, "not equal", strings, sets written in the source | Nearly every first program | 0.2 |
 | Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
-| The GPU devices on Windows; timed runs on an NVIDIA GPU | People with an NVIDIA GPU under Windows; the question where a GPU pays | 0.3; continuous integration on Linux, macOS and Windows with 0.2 |
+| The GPU devices on Windows; `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | People with an NVIDIA GPU under Windows; anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; continuous integration on Linux, macOS and Windows with 0.2 |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.1`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.2`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.8. The
 path below would take it through three more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
@@ -540,14 +540,27 @@ and knowledge that changes while the program runs.
   check`, `streamlog conform --device` and the device tests are the whole procedure, and
   the device table of `docs/device-abi.md` records the machine, the system and the date.
 - `xpu` with a cost model per member, fitted at two sizes, and buffers shared without
-  copies where CPU and GPU share memory.
+  copies where CPU and GPU share memory. Today it times its members on one small batch,
+  where a GPU's fixed costs decide: on the Linux machine that put CUDA at 0.13 of the speed
+  of `cores`, while CUDA computed the closures 1.5 to 1.7 times as fast as `cores`, and
+  so `xpu` lost to CUDA alone (README, *Speed*).
+- **`cores` on a large machine.** On 128 threads `cores` is little faster than on 16. Every
+  parallel step starts its threads anew (82,668 in one benchmark run), takes its results
+  fresh from the system and faults their pages in, and the rows of the result are turned
+  into terms on one thread (0.67 s of 2.3 s at five million rows). Threads that stay (a
+  pool that runs borrowed work needs `unsafe`, so it belongs in `streamlog-devices`),
+  buffers that are reused, and results decoded in parallel, or kept as codes where the next
+  step reads codes. Every primitive still returns what `cpu` returns.
 - **Where a GPU pays.** On the development machine the sixteen cores beat its GPU at every
-  size measured (README, *Speed*). For an NVIDIA GPU, and for relations larger than the
-  five million rows measured, the question is open. It is answered by timed runs on public
-  graphs and fact sets, published beside the numbers of the engines people know.
+  size measured. On the Linux machine (128 threads, an RTX 4090) CUDA is the fastest
+  device at 0.8, 5.1 and 20 million rows, about 4 times as fast as `cpu`, though partly
+  because `cores` there is held back as just said (README, *Speed*). Larger relations,
+  and the answer once `cores` scales, come from timed runs on public graphs and fact sets,
+  published beside the numbers of the engines people know.
 - **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
   and its evaluators credit a parallel inference machine with about 100 M. Here sixteen
-  cores measure 83 M top-down and 19 M bottom-up (README, *Speed*). Whether one machine
+  cores measure 94 M top-down and 23 M bottom-up, and a machine of 128 threads 347 M
+  top-down, each task alone on a worker (README, *Speed*). Whether one machine
   reaches 1 G bottom-up is a named measurement of this release: `ext(p)` of recursive
   predicates over public graphs, on the largest NVIDIA GPU at hand and on the cores beside
   it, with an inference counted as the README counts it, a head row that a rule derives
