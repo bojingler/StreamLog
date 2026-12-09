@@ -768,6 +768,15 @@ impl Shared {
         lock(&self.census).clone()
     }
 
+    /// The memory in use has passed seven eighths of the limit of the process
+    /// (`streamlog_memory`): a resource stop. Called at safe points.
+    pub fn memory_stop(&self) {
+        let limit = streamlog_memory::limit().unwrap_or(0) >> 20;
+        self.stop(Stop::Resource(format!(
+            "the memory in use passed seven eighths of the limit of {limit} MiB"
+        )));
+    }
+
     /// Stops a run that has not halted: a resource limit, or a state without a rule.
     pub fn stop(&self, why: Stop) {
         let mut census = lock(&self.census);

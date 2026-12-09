@@ -32,13 +32,20 @@ impl Env {
     }
 
     fn unify(&mut self, a: &Term, b: &Term) -> bool {
-        match (self.walk(a), self.walk(b)) {
+        let (a, b) = (self.walk(a), self.walk(b));
+        match (&a, &b) {
             (Term::Var(x), Term::Var(y)) if x == y => true,
-            (Term::Var(x), t) | (t, Term::Var(x)) => {
-                self.0.push((x, t));
+            (Term::Var(x), _) => {
+                let x = x.clone();
+                self.0.push((x, b));
                 true
             }
-            (t, u) => t == u,
+            (_, Term::Var(y)) => {
+                let y = y.clone();
+                self.0.push((y, a));
+                true
+            }
+            _ => a == b,
         }
     }
 }

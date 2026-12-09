@@ -12,7 +12,13 @@
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
 //! streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
 //!                 [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
+//! streamlog --version
 //! ```
+//!
+//! Every command takes `--max-memory <MiB> | none` (default 8192): the memory the process
+//! may use (`streamlog_memory`). A run that passes seven eighths of it stops with status 5
+//! at its next safe point, and any command that reaches the limit itself exits with status
+//! 5 at once.
 //!
 //! `run` executes a program on PIM, the parallel runtime; `ref run` executes it on PSI,
 //! the reference machine. On PIM the queries of `@gpu all` are collected into batches of
@@ -34,7 +40,7 @@
 //! | 2 | deadlocked: `δ`, no `err` |
 //! | 3 | deadlocked with errors: `δ`, some `err` |
 //! | 4 | terminated from outside (here: end of input while the run was waiting) |
-//! | 5 | resource stop (`run`: the limit on live tasks; `ref run`: the step limit) |
+//! | 5 | resource stop (`run`: the limit on live tasks; `ref run`: the step limit, or a task nested more deeply than `ref run` allows; both: the memory limit) |
 //!
 //! Statuses of the tool itself, never of a run: 64 usage, 65 the program was rejected,
 //! 66 the file could not be read, 69 the device cannot be used on this machine, 70 an
@@ -74,6 +80,11 @@ const USAGE: &str = "usage:
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
   streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
                   [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
+  streamlog --version
+
+Every command takes --max-memory <MiB> | none (default 8192): the memory the process may
+use. A run that passes seven eighths of it stops with status 5, and so does any command
+that reaches the limit itself.
 
 A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the formal syntax.
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
@@ -283,6 +294,22 @@ fn ref_run(path: &str, options: &RunOptions) -> ExitCode {
             eprint!(
                 "streamlog: resource stop: the limit of {} steps was reached; {}",
                 options.max_steps,
+                interruption_report(&machine, &state, errors)
+            );
+            ExitCode::from(5)
+        }
+        Ok((_, End::Deep)) => {
+            eprint!(
+                "streamlog: resource stop: the process of a task, or a goal of its search, nests more than {} levels; {}",
+                streamlog_psi::MAX_TASK_NESTING,
+                interruption_report(&machine, &state, errors)
+            );
+            ExitCode::from(5)
+        }
+        Ok((_, End::Memory)) => {
+            eprint!(
+                "streamlog: resource stop: the memory in use passed seven eighths of the limit of {} MiB (--max-memory); {}",
+                streamlog_memory::limit().unwrap_or(0) >> 20,
                 interruption_report(&machine, &state, errors)
             );
             ExitCode::from(5)
@@ -592,8 +619,72 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
     Ok(options)
 }
 
+/// The version line: the version of this build, its stage (alpha while the major version is
+/// 0), the commit it was built from, the specification it implements, and the devices
+/// built in.
+fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let stage = if version.starts_with("0.") {
+        "alpha"
+    } else if version.contains("-beta") {
+        "beta"
+    } else {
+        "release"
+    };
+    format!(
+        "streamlog {version} ({stage}), commit {}, specification v0.8\ndevices built in: {}",
+        env!("STREAMLOG_COMMIT"),
+        streamlog_devices::built_in().join(", ")
+    )
+}
+
+/// The allocator counts the bytes in use, so that the process keeps to `--max-memory`.
+#[global_allocator]
+static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;
+
+/// The memory limit without `--max-memory`, in MiB.
+const DEFAULT_MAX_MEMORY: usize = 8192;
+
+/// Takes `--max-memory <MiB> | none` out of the arguments, wherever it is, and sets the
+/// limit of the process: the default, the number given, or none.
+fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
+    let mut mib = Some(DEFAULT_MAX_MEMORY);
+    if let Some(at) = args.iter().position(|a| a == "--max-memory") {
+        let value = args.get(at + 1).ok_or("--max-memory needs a value")?.clone();
+        mib = match value.as_str() {
+            "none" => None,
+            _ => match value.parse::<usize>() {
+                Ok(n) if n > 0 => Some(n),
+                _ => return Err(format!("`{value}` is not a positive number of MiB")),
+            },
+        };
+        args.drain(at..at + 2);
+    }
+    match mib {
+        Some(mib) => {
+            let bytes = mib.checked_mul(1 << 20).ok_or("the memory limit is too large")?;
+            streamlog_memory::set_limit(Some(bytes));
+            streamlog_memory::exit_at_limit(
+                5,
+                format!("streamlog: resource stop: the memory limit of {mib} MiB is reached (--max-memory)"),
+            );
+        }
+        None => streamlog_memory::set_limit(None),
+    }
+    Ok(())
+}
+
+/// Every command runs on a stack that holds the deepest program the parsers accept
+/// (`streamlog_core::deep`).
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    streamlog_core::deep(command)
+}
+
+fn command() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(why) = memory_limit(&mut args) {
+        return usage(&why);
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["check", path] => match load_program(path) {
@@ -644,6 +735,10 @@ fn main() -> ExitCode {
         },
         ["devices"] => devices(),
         ["device", "check", name, rest @ ..] => device_check(name, rest),
+        ["--version"] | ["-V"] | ["version"] => {
+            println!("{}", version());
+            ExitCode::SUCCESS
+        }
         ["help"] | ["--help"] | ["-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS

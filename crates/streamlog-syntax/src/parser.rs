@@ -9,13 +9,34 @@ use streamlog_core::AllKind;
 pub(crate) struct Parser {
     toks: Vec<Token>,
     i: usize,
+    /// How many terms, types and processes are open around the current token.
+    depth: u32,
 }
+
+/// How deeply a program may nest. Every argument of a term, every type inside a type, every
+/// action of a sequence, every binder, branch and parallel component opens one level. A
+/// deeper program is refused with a diagnostic. The bound keeps the passes over a program,
+/// which recurse, within the stack of the thread that runs them (see `streamlog_core::deep`).
+pub const MAX_NESTING: u32 = 10_000;
 
 type PResult<T> = Result<T, Diag>;
 
 impl Parser {
     pub(crate) fn new(toks: Vec<Token>) -> Parser {
-        Parser { toks, i: 0 }
+        Parser { toks, i: 0, depth: 0 }
+    }
+
+    /// Parses one level deeper, or refuses if that would exceed [`MAX_NESTING`].
+    pub(crate) fn nested<T>(&mut self, f: impl FnOnce(&mut Parser) -> PResult<T>) -> PResult<T> {
+        if self.depth >= MAX_NESTING {
+            return Err(self.error(format!(
+                "the program nests more than {MAX_NESTING} levels deep here (terms in terms, or actions in one sequence); split it into smaller parts"
+            )));
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
     }
 
     pub(crate) fn peek(&self) -> &Tok {
@@ -79,6 +100,10 @@ impl Parser {
     // -- types and signatures ----------------------------------------------------------
 
     pub(crate) fn ty(&mut self) -> PResult<STy> {
+        self.nested(Parser::ty_here)
+    }
+
+    fn ty_here(&mut self) -> PResult<STy> {
         let (name, pos) = self.ident()?;
         let wrap = |p: &mut Parser, f: fn(Box<STy>) -> STy| -> PResult<STy> {
             p.expect(&Tok::LParen)?;
@@ -122,6 +147,10 @@ impl Parser {
     // -- terms -------------------------------------------------------------------------
 
     pub(crate) fn term(&mut self) -> PResult<STerm> {
+        self.nested(Parser::term_here)
+    }
+
+    fn term_here(&mut self) -> PResult<STerm> {
         let pos = self.pos();
         match self.peek().clone() {
             Tok::Int(n) => {
@@ -302,6 +331,10 @@ impl Parser {
     }
 
     fn seq(&mut self) -> PResult<SProc> {
+        self.nested(Parser::seq_here)
+    }
+
+    fn seq_here(&mut self) -> PResult<SProc> {
         let pos = self.pos();
         if matches!(self.peek(), Tok::Int(0)) && self.peek_at(1) != &Tok::Eq {
             self.bump();
@@ -380,6 +413,10 @@ impl Parser {
     }
 
     pub(crate) fn proc(&mut self) -> PResult<SProc> {
+        self.nested(Parser::proc_here)
+    }
+
+    fn proc_here(&mut self) -> PResult<SProc> {
         let first = self.seq()?;
         if self.eat(&Tok::Bar) {
             let rest = self.proc()?;

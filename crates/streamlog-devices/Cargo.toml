@@ -15,6 +15,10 @@ missing_unsafe_on_extern = "deny"
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
 
+[features]
+# The CUDA device, unverified: it has never run on NVIDIA hardware. Off by default.
+cuda = []
+
 [dependencies]
 streamlog-core.workspace = true
 streamlog-delta.workspace = true

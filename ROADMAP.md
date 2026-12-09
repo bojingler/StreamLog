@@ -50,10 +50,11 @@ every correction to it was found there.
 - [x] Facts F1–F7 and U1–U3; Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv), 9
 - [x] The dynamic regression cases of §4.5 as checked examples
 - [x] Lemma 4(iii), Lemma 5(a) to (e1), and Theorem 1 (preservation) for every rule, under
-      two hypotheses: well-typed clause variants, and type preservation of mgus
-- [ ] Type preservation and existence of most general unifiers ((A3); `Open.lean`). They
-      need a theory of unification that the development does not have: the algorithm, its
-      termination, and uniqueness of idempotent mgus up to renaming
+      one hypothesis: well-typed clause variants (`Program.Ok`)
+- [x] Type preservation and existence of most general unifiers ((A3); `Unify.lean`):
+      existence by the Martelli–Montanari steps written as an induction, type preservation
+      as an invariant of the mgu it builds, carried over to every mgu without uniqueness up
+      to renaming. `Open.lean` states nothing any more
 - [ ] Invariance of typing under renaming of a task, so that Theorem 1 speaks about the
       identified tasks of the specification and not about tasks as written; with it,
       "a variant of a well-typed clause is well-typed" becomes a lemma
@@ -351,12 +352,62 @@ What to expect: `xpu` gains on workloads with many batches or several independen
 predicates. A single small query gains nothing. It does not become the default until timed
 runs show it beating the best single device on real programs.
 
+## Versions
+
+- **Alpha, `0.x.y`.** An alpha release is `0.x.0`; the first is `0.1.0`. Between two
+  releases, `y` counts the pushes to the main branch: it names a state of the repository,
+  and it is not released. An alpha release promises that what the tools accept is sound as
+  far as we know, and that a build can be named. It does not promise that the language
+  stays as it is.
+- **Beta, `1.0.0-beta.1` or similar.** The language is closed and sound: a program that is
+  accepted keeps its meaning from then on.
+
+Until `0.1.0` is out, the version is `0.1.0-dev`.
+
+## Alpha 0.1.0
+
+What the tools accept is sound as far as we know, and a build can be named.
+
+Sound as far as we know:
+
+- [x] **No crash on any input.** Every walk over a term built at run time works without
+  recursion, so a term is as deep as memory allows; the parsers refuse a program that nests
+  more than a fixed number of levels, with a diagnostic, and the passes over a program run
+  on a stack that holds that many; running out of a resource is a resource stop with a
+  message, memory included (`--max-memory`, a counting allocator).
+- [x] **Random edits of the conformance programs** in the test suite: every edit is refused
+  with a diagnostic or accepted, and an accepted one runs on both machines, with the
+  validator on the reference machine and the per-run criterion on the runtime.
+- [x] **(A3) proved in Lean**: the unification theory, so that `Open.mguTyped` and
+  `Open.mguExists` become theorems and Theorem 1 holds without hypotheses about unifiers.
+- [x] **CUDA off by default**: it opens only in a build with the feature `cuda`, until it has
+  passed on NVIDIA hardware.
+- [x] **Two test gaps of Stage 4 closed**: a test in which tasks fill every worker while the
+  owner of an `if` holds the part that never ends (it fails when the owner runs only the
+  part it kept), and a written argument in `store.rs` that marking a term holding a write
+  capability as ground would change nothing, so that no test can tell the two apart.
+- [x] **The platform stated**: verified on macOS on Apple silicon only.
+
+A build that can be named:
+
+- [x] **`streamlog --version`**: the version, alpha or beta, the commit, the specification,
+  the devices built in.
+- [ ] **The version set** to `0.1.0` in the workspace and the two plugin manifests, the
+  changelog's `Unreleased` closed as `0.1.0` with the date, README and ROADMAP in step.
+- [ ] **A clean build** of the release commit from a fresh clone, with every step of the
+  verification, the heavy property runs included.
+- [ ] **A local tag `v0.1.0`.** Pushing it waits for the owner of the repository.
+
+Before the repository becomes public with 0.1.0:
+
+- [x] `THIRD-PARTY-NOTICES.txt` and `SECURITY.md`.
+- [ ] The privacy scan over the whole history, not only the files of the last commit.
+
 ## What comes next
 
-In the order I would take them:
+After Alpha 0.1.0, in the order I would take them:
 
-1. **The open proofs** of the proof room above, the unification theory first: it removes
-   the one unproved hypothesis of Theorem 1.
+1. **The open proofs** of the proof room above that remain.
 2. **CUDA on real hardware**, and OpenCL on a machine that is not a Mac. Until then the
    two are code that compiles.
 3. **A device that is not C**: the contract allows one that ports the kernels by hand

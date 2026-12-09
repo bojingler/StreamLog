@@ -137,24 +137,34 @@ fn same_shape(a: &Goal, b: &Goal, binders: &mut Vec<(Var, Var)>) -> bool {
     }
 }
 
+/// Whether the terms differ by the bijective renaming of variables recorded in `fwd` and
+/// `bwd`, extended as needed. A term may be deeper than the thread's stack, so the pairs of
+/// subterms wait on a stack in the heap, the first on top.
 fn match_terms(a: &Term, b: &Term, fwd: &mut BTreeMap<Var, Var>, bwd: &mut BTreeMap<Var, Var>) -> bool {
-    match (a, b) {
-        (Term::Var(x), Term::Var(y)) => {
-            let f = fwd.entry(x.clone()).or_insert_with(|| y.clone());
-            let g = bwd.entry(y.clone()).or_insert_with(|| x.clone());
-            f == y && g == x
+    let mut stack = vec![(a, b)];
+    while let Some((a, b)) = stack.pop() {
+        match (a, b) {
+            (Term::Var(x), Term::Var(y)) => {
+                let f = fwd.entry(x.clone()).or_insert_with(|| y.clone());
+                let g = bwd.entry(y.clone()).or_insert_with(|| x.clone());
+                if f != y || g != x {
+                    return false;
+                }
+            }
+            (Term::Ctor(c, xs), Term::Ctor(d, ys)) if c.name == d.name && xs.len() == ys.len() => {
+                stack.extend(xs.iter().zip(ys).rev());
+            }
+            (Term::Tup(xs), Term::Tup(ys)) if xs.len() == ys.len() => stack.extend(xs.iter().zip(ys).rev()),
+            (Term::Ctor(..), Term::Ctor(..)) | (Term::Tup(_), Term::Tup(_)) => return false,
+            (Term::Var(_), _) | (_, Term::Var(_)) => return false,
+            _ => {
+                if a != b {
+                    return false;
+                }
+            }
         }
-        (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
-            c.name == d.name
-                && xs.len() == ys.len()
-                && xs.iter().zip(ys).all(|(x, y)| match_terms(x, y, fwd, bwd))
-        }
-        (Term::Tup(xs), Term::Tup(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| match_terms(x, y, fwd, bwd))
-        }
-        (Term::Var(_), _) | (_, Term::Var(_)) => false,
-        _ => a == b,
     }
+    true
 }
 
 /// `⟨r, G⟩ ≐ ⟨r', G'⟩`: the two branches differ by a bijective renaming of variables.

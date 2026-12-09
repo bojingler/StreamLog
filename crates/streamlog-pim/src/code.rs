@@ -249,22 +249,30 @@ impl Code {
 
     /// `·;· ⊢ v : τ` for a value the environment supplies (§3.2): a name-free value of the
     /// type. Channel and future types have no such values.
+    /// A value may be deeper than the thread's stack, so this does not recurse.
     pub fn has_type(&self, v: &Term, ty: &Ty) -> bool {
-        match (v, ty) {
-            (Term::Int(_), Ty::Int) | (Term::Str(_), Ty::Str) => true,
-            (Term::Set(elems), Ty::Set(elem)) => elems.iter().all(|e| self.has_type(e, elem)),
-            (Term::Ctor(c, args), Ty::Data(d)) => self
-                .datas
-                .iter()
-                .find(|decl| &decl.name == d)
-                .and_then(|decl| decl.alts.get(c.idx as usize))
-                .is_some_and(|(name, tys)| {
-                    name == &c.name
-                        && tys.len() == args.len()
-                        && args.iter().zip(tys).all(|(a, t)| self.has_type(a, t))
-                }),
-            _ => false,
+        let mut stack = vec![(v, ty)];
+        while let Some((v, ty)) = stack.pop() {
+            match (v, ty) {
+                (Term::Int(_), Ty::Int) | (Term::Str(_), Ty::Str) => {}
+                (Term::Set(elems), Ty::Set(elem)) => stack.extend(elems.iter().map(|e| (e, &**elem))),
+                (Term::Ctor(c, args), Ty::Data(d)) => {
+                    let alt = self
+                        .datas
+                        .iter()
+                        .find(|decl| &decl.name == d)
+                        .and_then(|decl| decl.alts.get(c.idx as usize));
+                    match alt {
+                        Some((name, tys)) if name == &c.name && tys.len() == args.len() => {
+                            stack.extend(args.iter().zip(tys));
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
         }
+        true
     }
 }
 

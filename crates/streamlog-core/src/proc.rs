@@ -424,3 +424,75 @@ impl Proc {
         self.map(&mut R(from, to))
     }
 }
+
+impl Goal {
+    /// How many goals are nested in this one, itself included, counted without recursion.
+    pub fn depth(&self) -> usize {
+        let mut depth = 0;
+        let mut g = self;
+        loop {
+            depth += 1;
+            match g {
+                Goal::True => return depth,
+                Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => g = &**rest,
+            }
+        }
+    }
+
+    /// Takes the goal apart without recursion: the goals inside are moved to a stack in the
+    /// heap and dropped one by one. A dropped goal otherwise recurses once per step, and a
+    /// program may nest more steps than a small stack holds.
+    pub fn dismantle(&mut self) {
+        let mut stack = vec![std::mem::replace(self, Goal::True)];
+        while let Some(mut g) = stack.pop() {
+            match &mut g {
+                Goal::True => {}
+                Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => {
+                    stack.push(std::mem::replace(&mut **rest, Goal::True));
+                }
+            }
+        }
+    }
+}
+
+impl Proc {
+    /// How deeply processes are nested in this one, itself included, counted without
+    /// recursion.
+    pub fn depth(&self) -> usize {
+        let mut deepest = 0;
+        let mut stack = vec![(self, 1)];
+        while let Some((p, d)) = stack.pop() {
+            deepest = deepest.max(d);
+            match p {
+                Proc::Nil => {}
+                Proc::Act(_, rest)
+                | Proc::NewChan(_, _, _, rest)
+                | Proc::NewFut(_, _, rest)
+                | Proc::Exists(_, _, rest) => stack.push((&**rest, d + 1)),
+                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                    stack.push((&**a, d + 1));
+                    stack.push((&**b, d + 1));
+                }
+            }
+        }
+        deepest
+    }
+
+    /// Takes the process apart without recursion, as [`Goal::dismantle`] does a goal.
+    pub fn dismantle(&mut self) {
+        let mut stack = vec![std::mem::replace(self, Proc::Nil)];
+        while let Some(mut p) = stack.pop() {
+            match &mut p {
+                Proc::Nil => {}
+                Proc::Act(_, rest)
+                | Proc::NewChan(_, _, _, rest)
+                | Proc::NewFut(_, _, rest)
+                | Proc::Exists(_, _, rest) => stack.push(std::mem::replace(&mut **rest, Proc::Nil)),
+                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                    stack.push(std::mem::replace(&mut **a, Proc::Nil));
+                    stack.push(std::mem::replace(&mut **b, Proc::Nil));
+                }
+            }
+        }
+    }
+}

@@ -22,6 +22,28 @@ pub enum End {
     Waiting,
     /// The step budget was used up; the run is a prefix of a longer execution.
     Budget,
+    /// The process of a task, or a goal of its search, nests more than
+    /// [`MAX_TASK_NESTING`] levels: a resource stop. The run is a prefix of an execution.
+    Deep,
+    /// The memory in use passed seven eighths of the limit of the process
+    /// (`streamlog_memory`): a resource stop. The run is a prefix of an execution.
+    Memory,
+}
+
+/// How deeply the process of a task, or a goal of its search, may nest during a run. The
+/// reference machine recurses over both, and they grow with every call that is not the
+/// last of its body. The command line runs the machine on a stack that holds this many
+/// levels (`streamlog_core::deep`); reaching the bound takes hours of steps, each of which
+/// costs time in proportion to the depth.
+pub const MAX_TASK_NESTING: usize = 50_000;
+
+/// How deeply the process of the task, or a goal of its search, nests.
+fn nesting(task: &crate::machine::Task) -> usize {
+    let goals = match &task.status {
+        crate::machine::Status::Srch(stack, _) => stack.iter().map(|b| b.goal.depth()).max().unwrap_or(0),
+        _ => 0,
+    };
+    task.proc.depth().max(goals)
 }
 
 /// The environment of a run: asked for an input only when the state is quiescent.
@@ -113,6 +135,12 @@ pub fn run(
         };
         let fired = machine.step(state, &actor, input.as_ref())?;
         steps += 1;
+        if state.tasks.get(&actor).is_some_and(|task| nesting(task) > MAX_TASK_NESTING) {
+            return Ok((trace, End::Deep));
+        }
+        if streamlog_memory::exceeded() {
+            return Ok((trace, End::Memory));
+        }
         if fired.label.is_visible() {
             trace.push(fired.label.clone());
         }

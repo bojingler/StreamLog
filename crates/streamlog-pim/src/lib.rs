@@ -90,20 +90,27 @@ impl Default for Config {
 /// `cores`, independent components at the same time. If that evaluation refuses the
 /// program (a relation too large for its 32-bit indices, say), the evaluation by terms
 /// (`tabled::extensions`, on one core) computes it instead; both give the least model.
+///
+/// Runs on a stack that holds the deepest program the parsers accept
+/// (`streamlog_core::deep`).
 pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
-    let on_cores = tabled::rules(prog)
-        .and_then(|rules| streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules))
-        .and_then(|evaluation| tabled::extensions_from(prog, evaluation.ext));
-    let extensions = match on_cores {
-        Ok(extensions) => extensions,
-        Err(_) => tabled::extensions(prog)?,
-    };
-    Ok(Arc::new(code::compile(prog, extensions)?))
+    streamlog_core::deep(|| {
+        let on_cores = tabled::rules(prog)
+            .and_then(|rules| streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules))
+            .and_then(|evaluation| tabled::extensions_from(prog, evaluation.ext));
+        let extensions = match on_cores {
+            Ok(extensions) => extensions,
+            Err(_) => tabled::extensions(prog)?,
+        };
+        Ok(Arc::new(code::compile(prog, extensions)?))
+    })
 }
 
 /// As [`load`], with `ext(p)` of the derived predicates computed by `evaluate` from the
 /// rules of the program (`tabled::rules`): on a device, with `streamlog_delta::datalog`.
 /// An error of `evaluate` is the error of the load; nothing is computed here instead.
+/// Unlike [`load`], it runs on the caller's stack: for a deeply nested program, call it
+/// inside `streamlog_core::deep`.
 pub fn load_with(
     prog: &Program,
     evaluate: &dyn Fn(&streamlog_delta::datalog::Rules) -> Result<ExtRows, String>,

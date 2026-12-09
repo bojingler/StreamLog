@@ -249,6 +249,10 @@ fn offer_more(rt: &Shared, job: &mut Job) {
 /// what the worker runs next; `None` when the run is over.
 pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
     loop {
+        if streamlog_memory::exceeded() {
+            // The run stops; the job goes back on the list and is dropped with it.
+            rt.memory_stop();
+        }
         let mut budget = quantum;
         let Some(mut paused) = turn(rt, job, &mut budget) else { return rt.next_work(true) };
         if paused.record.waiting.load(Ordering::SeqCst) {

@@ -9,7 +9,7 @@
 
 use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, lex};
-use crate::parser::Parser;
+use crate::parser::{MAX_NESTING, Parser};
 use std::collections::BTreeMap;
 
 type PResult<T> = Result<T, Diag>;
@@ -161,6 +161,10 @@ fn rest(p: &mut Parser) -> PResult<SProc> {
 
 /// A sequence of goals. `if`, a parenthesized body and `true` end the sequence they are in.
 fn seq(p: &mut Parser) -> PResult<SProc> {
+    p.nested(seq_here)
+}
+
+fn seq_here(p: &mut Parser) -> PResult<SProc> {
     let pos = p.pos();
     if p.is_kw("true") && p.peek_at(1) != &Tok::Eq {
         p.bump();
@@ -209,6 +213,10 @@ fn seq(p: &mut Parser) -> PResult<SProc> {
 }
 
 fn body(p: &mut Parser) -> PResult<SProc> {
+    p.nested(body_here)
+}
+
+fn body_here(p: &mut Parser) -> PResult<SProc> {
     let first = seq(p)?;
     if p.eat(&Tok::Bar) {
         return Ok(SProc::Par(Box::new(first), Box::new(body(p)?)));
@@ -607,6 +615,15 @@ fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
     while infer.changed {
         infer.changed = false;
         infer.proc(scope, &body);
+    }
+    // Each implicit variable adds a binder around the body: they count like nesting.
+    if let Some((name, _, pos)) = infer.implicit.get(MAX_NESTING as usize) {
+        return Err(Diag::at(
+            *pos,
+            format!(
+                "the clause has more than {MAX_NESTING} implicit variables (`{name}` is one too many); split it"
+            ),
+        ));
     }
     let mut closed = body;
     for (name, ty, pos) in infer.implicit.into_iter().rev() {

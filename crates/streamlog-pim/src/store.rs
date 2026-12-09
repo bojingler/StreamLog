@@ -140,79 +140,132 @@ impl Store {
         }
     }
 
+    // None of the walks over terms below recurses: a term may be deeper than the thread's
+    // stack (a list of a million elements is a term a million deep), so each keeps its work
+    // on a stack in the heap.
+
     /// The occurs check: whether the unbound variable `var` occurs in the term of the code,
     /// and if not, whether the term is ground. Marks the bound cells it finds ground where
-    /// that is safe (`scan_cell`).
+    /// that is safe (see `mark`). The arguments are looked at from left to right, and the
+    /// check stops at the first occurrence.
     fn scan(&mut self, code: &Code, var: u32, id: TermId, base: u32) -> Scan {
-        match code.term(id) {
-            CTerm::Ground(_) => Scan::Ground,
-            CTerm::Ctor(_, args) => {
-                let mut found = Scan::Ground;
-                for a in args {
-                    match self.scan(code, var, *a, base) {
-                        Scan::Occurs => return Scan::Occurs,
-                        Scan::Open => found = Scan::Open,
-                        Scan::Ground => {}
+        enum Step {
+            Term(TermId, u32),
+            /// The term under the bound cell has been looked at; it is ground if no unbound
+            /// variable or write capability was found since `open` was this count.
+            Close {
+                cell: u32,
+                id: TermId,
+                base: u32,
+                open: usize,
+            },
+        }
+        let mut open = 0;
+        let mut steps = vec![Step::Term(id, base)];
+        while let Some(step) = steps.pop() {
+            let (id, base) = match step {
+                Step::Term(id, base) => (id, base),
+                Step::Close { cell, id, base, open: before } => {
+                    if open == before {
+                        self.mark(cell, id, base);
+                    }
+                    continue;
+                }
+            };
+            match code.term(id) {
+                CTerm::Ground(_) => {}
+                CTerm::Ctor(_, args) => steps.extend(args.iter().rev().map(|a| Step::Term(*a, base))),
+                CTerm::Slot(slot) => {
+                    let mut cell = base + slot;
+                    loop {
+                        match &self.cells[cell as usize] {
+                            Cell::Unbound if cell == var => return Scan::Occurs,
+                            Cell::Unbound | Cell::Cap(_) => {
+                                open += 1;
+                                break;
+                            }
+                            Cell::Ref(next) => cell = *next,
+                            Cell::Ground(..) | Cell::Val(_) => break,
+                            Cell::Code(id, base) => {
+                                steps.push(Step::Close { cell, id: *id, base: *base, open });
+                                steps.push(Step::Term(*id, *base));
+                                break;
+                            }
+                        }
                     }
                 }
-                found
             }
-            CTerm::Slot(slot) => self.scan_cell(code, var, base + slot),
         }
+        if open == 0 { Scan::Ground } else { Scan::Open }
     }
 
-    /// The occurs check at a cell. A cell bound to a term found ground is marked only if it
-    /// was created after the newest choice point (it is at or above `trail_limit`): the
-    /// term may be ground only through bindings made since an older choice point, but
-    /// backtracking to any choice point that exists now removes the cell itself, and a
-    /// choice point made later undoes only later bindings. A cell below the limit is left as
-    /// it is. A write capability is not a term (§1.3): the variable never occurs in it, and
-    /// a term holding one is not marked.
-    fn scan_cell(&mut self, code: &Code, var: u32, mut cell: u32) -> Scan {
-        let (id, base) = loop {
-            match &self.cells[cell as usize] {
-                Cell::Unbound if cell == var => return Scan::Occurs,
-                Cell::Unbound | Cell::Cap(_) => return Scan::Open,
-                Cell::Ref(next) => cell = *next,
-                Cell::Ground(..) | Cell::Val(_) => return Scan::Ground,
-                Cell::Code(id, base) => break (*id, *base),
-            }
-        };
-        let found = self.scan(code, var, id, base);
-        if found == Scan::Ground && cell >= self.trail_limit {
+    /// Marks a bound cell whose term the occurs check found ground, if it was created after
+    /// the newest choice point (it is at or above `trail_limit`): the term may be ground
+    /// only through bindings made since an older choice point, but backtracking to any
+    /// choice point that exists now removes the cell itself, and a choice point made later
+    /// undoes only later bindings. A cell below the limit is left as it is. A write
+    /// capability is not a term (§1.3): the variable never occurs in it, and a term holding
+    /// one is not marked.
+    ///
+    /// Marking such a term would change nothing, so no test can tell the two readings
+    /// apart: a cell holding a capability becomes unbound again only when its binding is
+    /// undone (`undo_to`, or the copy of the store in `Search::split`), the same undoing
+    /// removes every mark made after that binding, and nothing but the occurs check reads a
+    /// mark (`chase` reads a marked cell as a bound one). The plainer reading is kept.
+    fn mark(&mut self, cell: u32, id: TermId, base: u32) {
+        if cell >= self.trail_limit {
             self.cells[cell as usize] = Cell::Ground(id, base);
         }
-        found
     }
 
     /// Unifies a term of the code with a ground value. `v` must not borrow from this store.
     pub fn unify_value(&mut self, code: &Code, id: TermId, base: u32, v: &Term) -> bool {
-        match code.term(id) {
-            CTerm::Ground(t) => t == v,
-            CTerm::Slot(slot) => match self.chase(base + slot) {
-                View::Var(cell) => {
-                    self.bind(cell, Cell::Val(Arc::new(v.clone())));
-                    true
+        let mut stack = vec![(id, base, v)];
+        while let Some((id, base, v)) = stack.pop() {
+            match code.term(id) {
+                CTerm::Ground(t) => {
+                    if t != v {
+                        return false;
+                    }
                 }
-                View::Code(id, base) => self.unify_value(code, id, base, v),
-                View::Val(w) => *w == *v,
-                View::Cap(_) => false,
-            },
-            CTerm::Ctor(c, args) => match v {
-                Term::Ctor(d, vs) => {
-                    c == d
-                        && args.len() == vs.len()
-                        && args.iter().zip(vs).all(|(a, w)| self.unify_value(code, *a, base, w))
-                }
-                _ => false,
-            },
+                CTerm::Slot(slot) => match self.chase(base + slot) {
+                    View::Var(cell) => self.bind(cell, Cell::Val(Arc::new(v.clone()))),
+                    View::Code(id, base) => stack.push((id, base, v)),
+                    View::Val(w) => {
+                        if *w != *v {
+                            return false;
+                        }
+                    }
+                    View::Cap(_) => return false,
+                },
+                CTerm::Ctor(c, args) => match v {
+                    Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
+                        stack.extend(args.iter().zip(vs).rev().map(|(a, w)| (*a, base, w)));
+                    }
+                    _ => return false,
+                },
+            }
         }
+        true
     }
 
-    /// Most general unifier with occurs check (§1.7), recorded in the cells. On failure the
-    /// bindings made so far stay; the caller undoes them through the trail or discards the
-    /// task. Set values and names unify as atoms.
+    /// Most general unifier with occurs check (§1.7), recorded in the cells. The pairs of
+    /// arguments are unified from left to right, depth first. On failure the bindings made
+    /// so far stay; the caller undoes them through the trail or discards the task. Set
+    /// values and names unify as atoms.
     pub fn unify(&mut self, code: &Code, a: &Tm, b: &Tm) -> bool {
+        let mut stack = vec![(a.clone(), b.clone())];
+        while let Some((a, b)) = stack.pop() {
+            if !self.unify_step(code, &a, &b, &mut stack) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Unifies two terms as far as it can without their arguments, and pushes the pairs of
+    /// arguments still to be unified, the first on top.
+    fn unify_step(&mut self, code: &Code, a: &Tm, b: &Tm, stack: &mut Vec<(Tm, Tm)>) -> bool {
         match (self.view(code, a), self.view(code, b)) {
             (View::Var(x), View::Var(y)) => {
                 // The younger variable points to the older one, so that discarding the
@@ -247,12 +300,11 @@ impl Store {
                 (CTerm::Ground(t), _) => self.unify_value(code, i2, b2, t),
                 (_, CTerm::Ground(u)) => self.unify_value(code, i1, b1, u),
                 (CTerm::Ctor(c, xs), CTerm::Ctor(d, ys)) => {
-                    c == d
-                        && xs.len() == ys.len()
-                        && xs
-                            .iter()
-                            .zip(ys)
-                            .all(|(x, y)| self.unify(code, &Tm::Code(*x, b1), &Tm::Code(*y, b2)))
+                    if c != d || xs.len() != ys.len() {
+                        return false;
+                    }
+                    stack.extend(xs.iter().zip(ys).rev().map(|(x, y)| (Tm::Code(*x, b1), Tm::Code(*y, b2))));
+                    true
                 }
                 // `view` never returns a slot.
                 (CTerm::Slot(_), _) | (_, CTerm::Slot(_)) => false,
@@ -264,36 +316,49 @@ impl Store {
 
     /// The term as a ground value, or `None` if a variable in it is unbound.
     pub fn resolve(&self, code: &Code, t: &Tm) -> Option<Term> {
-        match self.view(code, t) {
-            View::Var(_) | View::Cap(_) => None,
-            View::Val(v) => Some((*v).clone()),
-            View::Code(id, base) => match code.term(id) {
-                CTerm::Ground(t) => Some(t.clone()),
-                CTerm::Ctor(c, args) => {
-                    let mut out = Vec::with_capacity(args.len());
-                    for a in args {
-                        out.push(self.resolve(code, &Tm::Code(*a, base))?);
-                    }
-                    Some(Term::Ctor(c.clone(), out))
-                }
-                CTerm::Slot(_) => None,
-            },
+        enum Step<'a> {
+            Visit(Tm),
+            Build(&'a streamlog_core::Ctor, usize),
         }
+        let mut steps = vec![Step::Visit(t.clone())];
+        let mut built: Vec<Term> = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Visit(t) => match self.view(code, &t) {
+                    View::Var(_) | View::Cap(_) => return None,
+                    View::Val(v) => built.push((*v).clone()),
+                    View::Code(id, base) => match code.term(id) {
+                        CTerm::Ground(t) => built.push(t.clone()),
+                        CTerm::Ctor(c, args) => {
+                            steps.push(Step::Build(c, args.len()));
+                            steps.extend(args.iter().rev().map(|a| Step::Visit(Tm::Code(*a, base))));
+                        }
+                        CTerm::Slot(_) => return None,
+                    },
+                },
+                Step::Build(c, n) => {
+                    let args = built.split_off(built.len() - n);
+                    built.push(Term::Ctor(c.clone(), args));
+                }
+            }
+        }
+        built.pop()
     }
 
     /// The unbound variables of the term, in the order of their first occurrence.
     pub fn variables(&self, code: &Code, t: &Tm, out: &mut Vec<u32>) {
-        match self.view(code, t) {
-            View::Var(cell) => {
-                if !out.contains(&cell) {
-                    out.push(cell);
+        let mut stack = vec![t.clone()];
+        while let Some(t) = stack.pop() {
+            match self.view(code, &t) {
+                View::Var(cell) => {
+                    if !out.contains(&cell) {
+                        out.push(cell);
+                    }
                 }
-            }
-            View::Val(_) | View::Cap(_) => {}
-            View::Code(id, base) => {
-                if let CTerm::Ctor(_, args) = code.term(id) {
-                    for a in args {
-                        self.variables(code, &Tm::Code(*a, base), out);
+                View::Val(_) | View::Cap(_) => {}
+                View::Code(id, base) => {
+                    if let CTerm::Ctor(_, args) = code.term(id) {
+                        stack.extend(args.iter().rev().map(|a| Tm::Code(*a, base)));
                     }
                 }
             }

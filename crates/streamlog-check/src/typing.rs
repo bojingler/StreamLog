@@ -32,6 +32,15 @@ pub struct Checker<'a> {
     pub prog: &'a Program,
 }
 
+/// An obligation of term typing (§2.2) still to be met.
+enum Pending<'t> {
+    /// `Γ;Δ ⊢ t : τ`; inside a set value (`true`) with the empty `Γ`.
+    Check(&'t Term, Ty, bool),
+    /// The term was found to have the type (`None`: the empty set value); it must have the
+    /// second.
+    Compare(&'t Term, Option<Ty>, Ty),
+}
+
 fn show(t: &Term) -> String {
     t.to_string()
 }
@@ -88,7 +97,34 @@ impl<'a> Checker<'a> {
 
     /// Infers the type of a term. `None` means the empty set value, whose element type is
     /// not determined by the term.
+    ///
+    /// The validator of the reference machine types the values of a run, which may be deeper
+    /// than the thread's stack: term typing keeps its obligations on a stack in the heap and
+    /// meets them in the order a recursive reading of §2.2 would, so the first error found
+    /// is the same.
     pub fn infer(&self, g: &Gamma, d: &Delta, t: &Term) -> TResult<Option<Ty>> {
+        let mut pending = Vec::new();
+        let ty = self.infer_head(g, d, t, false, &mut pending)?;
+        self.meet(g, d, pending)?;
+        Ok(ty)
+    }
+
+    /// `Γ;Δ ⊢ t : τ`.
+    pub fn check(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
+        self.meet(g, d, vec![Pending::Check(t, ty.clone(), false)])
+    }
+
+    /// The type of a term as far as it follows without its arguments; the typing of the
+    /// arguments, and of the elements of a set value, is pushed to `pending`, the first on
+    /// top. Inside a set value (`in_set`) the context is empty.
+    fn infer_head<'t>(
+        &self,
+        g: &Gamma,
+        d: &Delta,
+        t: &'t Term,
+        in_set: bool,
+        pending: &mut Vec<Pending<'t>>,
+    ) -> TResult<Option<Ty>> {
         Ok(Some(match t {
             Term::Var(x) => match g.get(x) {
                 Some((ty, _)) => ty.clone(),
@@ -111,9 +147,8 @@ impl<'a> Checker<'a> {
                         args.len()
                     ));
                 }
-                for (a, ty) in args.iter().zip(tys) {
-                    self.check(g, d, a, ty)?;
-                }
+                pending
+                    .extend(args.iter().zip(tys).rev().map(|(a, ty)| Pending::Check(a, ty.clone(), in_set)));
                 Ty::Data(data.name.clone())
             }
             Term::Name(n) => match d.get(n) {
@@ -125,13 +160,13 @@ impl<'a> Checker<'a> {
                     return Err(format!("the set value {} contains a name or a variable (set)", show(t)));
                 }
                 let Some(first) = elems.first() else { return Ok(None) };
+                // This recursion is as deep as set types are nested in the program, not as
+                // deep as the value.
                 let Some(ty) = self.infer(&Gamma::new(), d, first)? else {
                     // A set of empty sets: the element type is a set type we cannot name.
                     return Ok(None);
                 };
-                for e in elems.iter() {
-                    self.check(&Gamma::new(), d, e, &ty)?;
-                }
+                pending.extend(elems.iter().rev().map(|e| Pending::Check(e, ty.clone(), true)));
                 Ty::set(ty)
             }
             Term::Tup(_) => {
@@ -140,19 +175,39 @@ impl<'a> Checker<'a> {
         }))
     }
 
-    /// `Γ;Δ ⊢ t : τ`.
-    pub fn check(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
-        if let (Term::Set(elems), Ty::Set(elem_ty)) = (t, ty) {
-            if !t.is_name_free_value() {
-                return Err(format!("the set value {} contains a name or a variable (set)", show(t)));
+    /// Meets the obligations of term typing, the top one first.
+    fn meet<'t>(&self, g: &Gamma, d: &Delta, mut pending: Vec<Pending<'t>>) -> TResult<()> {
+        let empty = Gamma::new();
+        while let Some(next) = pending.pop() {
+            match next {
+                Pending::Compare(t, found, expected) => match found {
+                    Some(found) if found == expected => {}
+                    Some(found) => {
+                        return Err(format!("`{}` has type {found}, expected {expected}", show(t)));
+                    }
+                    None => return Err(format!("`{}` is a set value, expected {expected}", show(t))),
+                },
+                Pending::Check(t, ty, in_set) => {
+                    let g = if in_set { &empty } else { g };
+                    if let (Term::Set(elems), Ty::Set(elem_ty)) = (t, &ty) {
+                        if !t.is_name_free_value() {
+                            return Err(format!(
+                                "the set value {} contains a name or a variable (set)",
+                                show(t)
+                            ));
+                        }
+                        pending
+                            .extend(elems.iter().rev().map(|e| Pending::Check(e, (**elem_ty).clone(), true)));
+                        continue;
+                    }
+                    // The arguments are typed before the type found is compared.
+                    let mark = pending.len();
+                    let found = self.infer_head(g, d, t, in_set, &mut pending)?;
+                    pending.insert(mark, Pending::Compare(t, found, ty));
+                }
             }
-            return elems.iter().try_for_each(|e| self.check(&Gamma::new(), d, e, elem_ty));
         }
-        match self.infer(g, d, t)? {
-            Some(found) if &found == ty => Ok(()),
-            Some(found) => Err(format!("`{}` has type {found}, expected {ty}", show(t))),
-            None => Err(format!("`{}` is a set value, expected {ty}", show(t))),
-        }
+        Ok(())
     }
 
     /// The type of a channel or future position.

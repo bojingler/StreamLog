@@ -1,0 +1,312 @@
+//! Terms deeper than a thread's stack, and programs as deep as the parsers allow.
+//!
+//! A term built at run time is as deep as memory allows: nothing that walks one recurses
+//! (`streamlog_core::Term`, `streamlog_pim::store`, term typing in `streamlog_check`). A
+//! program is bounded instead: the parsers refuse one that nests more than `MAX_NESTING`
+//! levels, and the passes over a program run on a stack that holds that many
+//! (`streamlog_core::deep`). Before that, every test here overflowed a stack and aborted.
+
+use std::sync::Arc;
+use std::time::Duration;
+use streamlog_check::check_program;
+use streamlog_core::{Ctor, Label, Outcome, Program, Style, Symbol, Term, program_to_string};
+use streamlog_pim::code::Code;
+use streamlog_pim::{Config, Event, Machine};
+use streamlog_psi::{
+    End, Environment, Fired, MAX_TASK_NESTING, Machine as Psi, Schedule, Silent, State, run, validate,
+};
+use streamlog_syntax::{MAX_NESTING, load_formal, load_kl1, program_to_kl1};
+
+const BITS: &str = "data bit = a | b\ndata bits = nil | cons(bit, bits)\n";
+
+/// `cons(a, cons(a, … nil))` with `n` elements, the last one `last`.
+fn list(n: usize, last: &str) -> Term {
+    let cons = Ctor { name: Symbol::new("cons"), idx: 1 };
+    let mut t = Term::constant("nil", 0);
+    for i in 0..n {
+        let bit = if i == 0 { last } else { "a" };
+        t = Term::Ctor(cons.clone(), vec![Term::constant(bit, if bit == "a" { 0 } else { 1 }), t]);
+    }
+    t
+}
+
+/// The number of elements of a list, counted without recursion.
+fn length(mut t: &Term) -> usize {
+    let mut n = 0;
+    while let Term::Ctor(_, args) = t {
+        if args.len() != 2 {
+            break;
+        }
+        n += 1;
+        t = &args[1];
+    }
+    n
+}
+
+fn load(src: &str) -> (Program, Arc<Code>) {
+    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let code = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{e}"));
+    (prog, code)
+}
+
+/// Runs to completion, answering each quiescent state with the next input on `inp`, and
+/// returns what was sent.
+fn run_pim(code: &Arc<Code>, workers: usize, inputs: Vec<Term>) -> Vec<Term> {
+    let machine = Machine::start(code.clone(), Config { workers, ..Config::default() });
+    let mut inputs = inputs.into_iter();
+    let mut sent = Vec::new();
+    loop {
+        match machine.next_event(Duration::from_secs(120)) {
+            Some(Event::Label(Label::Out(_, v))) => sent.push(v),
+            Some(Event::Label(other)) => panic!("unexpected label {other}"),
+            Some(Event::Quiescent) => {
+                let v = inputs.next().expect("the run waits for more inputs than the test has");
+                machine.offer(&Symbol::new("inp"), &v).unwrap_or_else(|e| panic!("{e}"));
+            }
+            Some(Event::Halt(outcome)) => {
+                assert_eq!(outcome, Outcome::Completed);
+                return sent;
+            }
+            Some(Event::Stopped(why)) => panic!("stopped: {why:?}"),
+            None => panic!("no event within two minutes"),
+        }
+    }
+}
+
+/// `big(r)` doubles a list of one element twenty times: a list of 2²⁰ elements, built
+/// in the store one cell at a time, with the occurs check and the marks of ground terms on
+/// every binding.
+#[test]
+fn a_list_of_a_million_elements_is_built_sent_and_printed() {
+    let doublings = 20;
+    let exists: String = (1..doublings).map(|i| format!("(∃x{i}:bits) ")).collect();
+    let mut chain = vec!["dbl(cons(a, nil), x1)".to_string()];
+    chain.extend((1..doublings - 1).map(|i| format!("dbl(x{i}, x{})", i + 1)));
+    chain.push(format!("dbl(x{}, r)", doublings - 1));
+    let src = format!(
+        "{BITS}Ext: out : ch(bits)
+pred dbl : +bits × −bits
+dbl(x, y) :- x = nil . y = nil . 0
+dbl(x, y) :- (∃d:bit) (∃t:bits) (∃u:bits) x = cons(d, t) . dbl(t, u) . y = cons(d, cons(d, u)) . 0
+pred big : −bits
+big(r) :- {exists}{} . 0
+P₀ = (∃r:bits) if big(r) then out⟨r⟩ . 0 else out⟨nil⟩ . 0
+",
+        chain.join(" . ")
+    );
+    let (_, code) = load(&src);
+    for workers in [1, 4] {
+        let sent = run_pim(&code, workers, Vec::new());
+        assert_eq!(sent.len(), 1);
+        let n = 1 << doublings;
+        assert_eq!(length(&sent[0]), n, "{workers} workers");
+        assert_eq!(sent[0], list(n, "a"));
+        // `cons(a,` and `)` for each element, then `nil`.
+        assert_eq!(sent[0].to_string().len(), 8 * n + 3);
+    }
+}
+
+/// A value from the environment is typed, stored and compared with another without
+/// recursion, and sent back.
+#[test]
+fn deep_values_from_the_environment_are_typed_compared_and_echoed() {
+    let src = format!(
+        "{BITS}Ext: inp : ch(bits)
+Ext: out : ch(bits)
+pred same : +bits × +bits
+same(x, y) :- x = y . 0
+P₀ = inp(x) . inp(y) . if same(x, y) then out⟨x⟩ . 0 else out⟨nil⟩ . 0
+"
+    );
+    let (_, code) = load(&src);
+    let n = 1_000_000;
+    let sent = run_pim(&code, 2, vec![list(n, "a"), list(n, "a")]);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(length(&sent[0]), n);
+    // They differ only in the innermost element.
+    let sent = run_pim(&code, 2, vec![list(n, "a"), list(n, "b")]);
+    assert_eq!(sent, vec![Term::constant("nil", 0)]);
+}
+
+struct Inputs(Vec<Term>);
+
+impl Environment for Inputs {
+    fn input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        let c = receiving.first()?.clone();
+        self.0.pop().map(|v| (c, v))
+    }
+}
+
+/// The reference machine, with the validator after every transition, receives a deep value
+/// and sends it on.
+#[test]
+fn the_reference_machine_validates_a_run_with_a_deep_value() {
+    let src = format!(
+        "{BITS}Ext: inp : ch(bits)
+Ext: out : ch(bits)
+P₀ = inp(x) . out⟨x⟩ . 0
+"
+    );
+    let (prog, _) = load(&src);
+    let n = 1_000_000;
+    let machine = Psi::new(&prog).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = machine.initial();
+    let mut env = Inputs(vec![list(n, "b")]);
+    let mut observe = |s: &State, _: &Fired| validate(&machine, s);
+    let (trace, end) = run(&machine, &mut state, &Schedule::RoundRobin, &mut env, 100, &mut observe)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(end, End::Halted(Outcome::Completed));
+    let sent: Vec<&Term> = trace
+        .iter()
+        .filter_map(|l| match l {
+            Label::Out(c, v) if c.as_str() == "out" => Some(v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(*sent[0], list(n, "b"));
+}
+
+/// A program with `P₀ = out⟨s(s(… z))⟩ . 0`, `depth` constructors deep.
+fn deep_term_program(depth: usize) -> String {
+    format!(
+        "data nat = z | s(nat)\nExt: out : ch(nat)\nP₀ = out⟨{}z{}⟩ . 0\n",
+        "s(".repeat(depth),
+        ")".repeat(depth)
+    )
+}
+
+/// A program whose initial process sends `z` `n` times in one sequence.
+fn long_sequence_program(n: usize) -> String {
+    format!("data nat = z | s(nat)\nExt: out : ch(nat)\nP₀ = {}0\n", "out⟨z⟩ . ".repeat(n))
+}
+
+/// The largest size near the nesting limit that `program` makes acceptable to the
+/// parser; the next size is refused with the diagnostic.
+fn largest_accepted(program: fn(usize) -> String) -> usize {
+    let top = MAX_NESTING as usize;
+    let n = (top - 20..=top).rev().find(|n| load_formal(&program(*n)).is_ok()).expect("none accepted");
+    let refused = load_formal(&program(n + 1)).expect_err("one more level is accepted");
+    assert!(format!("{refused:?}").contains("nests more than"), "{refused:?}");
+    n
+}
+
+/// Runs `f` on a thread with Rust's default stack for spawned threads, 2 MiB, which the passes
+/// over a deep program would overflow: they run on a stack of their own.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().stack_size(2 << 20).spawn(f).unwrap().join().unwrap();
+}
+
+#[test]
+fn a_term_as_deep_as_the_parser_allows_goes_through_every_pass() {
+    on_small_stack(|| {
+        let n = largest_accepted(deep_term_program);
+        let (prog, code) = load(&deep_term_program(n));
+        let sent = run_pim(&code, 1, Vec::new());
+        assert_eq!(sent.len(), 1);
+        // Printing and reading back, in both syntaxes, a little below the limit (the
+        // printed program may nest a level or two deeper than the source).
+        let (prog_low, _) = load(&deep_term_program(n - 10));
+        let formal = program_to_string(&prog_low, Style::Ascii);
+        load_formal(&formal).unwrap_or_else(|e| panic!("{e:?}"));
+        let kl1 = program_to_kl1(&prog_low).unwrap_or_else(|e| panic!("{e}"));
+        load_kl1(&kl1).unwrap_or_else(|e| panic!("{e:?}"));
+        drop(prog);
+    });
+}
+
+#[test]
+fn a_sequence_as_long_as_the_parser_allows_goes_through_every_pass() {
+    on_small_stack(|| {
+        let n = largest_accepted(long_sequence_program);
+        let (prog, code) = load(&long_sequence_program(n));
+        let sent = run_pim(&code, 1, Vec::new());
+        assert_eq!(sent.len(), n);
+        // The reference machine recurses over the process of a task, which is as deep as
+        // the program here: it runs on a deep stack, as the command line runs it.
+        let (trace, end) = streamlog_core::deep(|| {
+            let machine = Psi::new(&prog).unwrap_or_else(|e| panic!("{e}"));
+            let mut state = machine.initial();
+            let mut observe = |s: &State, _: &Fired| validate(&machine, s);
+            run(&machine, &mut state, &Schedule::RoundRobin, &mut streamlog_psi::Silent, 2 * n, &mut observe)
+                .unwrap_or_else(|e| panic!("{e}"))
+        });
+        assert_eq!(end, End::Halted(Outcome::Completed));
+        assert_eq!(trace.len(), n + 1);
+        let (prog_low, _) = load(&long_sequence_program(n - 10));
+        load_formal(&program_to_string(&prog_low, Style::Unicode)).unwrap_or_else(|e| panic!("{e:?}"));
+        load_kl1(&program_to_kl1(&prog_low).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    });
+}
+
+#[test]
+fn a_deeper_program_is_refused_with_a_diagnostic() {
+    on_small_stack(|| {
+        for src in [deep_term_program(1_000_000), long_sequence_program(1_000_000)] {
+            let refused = load_formal(&src).expect_err("accepted");
+            assert!(format!("{refused:?}").contains("nests more than"), "{refused:?}");
+        }
+        let kl1 = format!(
+            ":- data nat = z | s(nat).\n:- ext out : ch(nat).\nmain :- out ! {}z{}.\n",
+            "s(".repeat(1_000_000),
+            ")".repeat(1_000_000)
+        );
+        let refused = load_kl1(&kl1).expect_err("accepted");
+        assert!(format!("{refused:?}").contains("nests more than"), "{refused:?}");
+        let kl1 = format!(
+            ":- data nat = z | s(nat).\n:- ext out : ch(nat).\nmain :- {}true.\n",
+            "out ! z, ".repeat(1_000_000)
+        );
+        let refused = load_kl1(&kl1).expect_err("accepted");
+        assert!(format!("{refused:?}").contains("nests more than"), "{refused:?}");
+    });
+}
+
+/// The reference machine recurses over the process of a task and stops a run in which a
+/// task nests more than `MAX_TASK_NESTING` levels (`End::Deep`, status 5). The command line
+/// runs it on the deep stack: a task a tenth as deep, with the validator after every
+/// transition, fits on a tenth of that stack, so the limit fits on the whole of it.
+#[test]
+fn the_reference_machine_validates_a_task_a_tenth_as_deep_as_it_allows_on_a_tenth_of_the_stack() {
+    let src = "Ext: out : ch(int)\nproc down : +int\ndown(n) :- down(n) . out⟨n⟩ . 0\nmain = down(1) . 0\n";
+    let steps = MAX_TASK_NESTING / 10;
+    let end = std::thread::Builder::new()
+        .stack_size(streamlog_core::DEEP_STACK / 10)
+        .spawn(move || {
+            let prog = load_formal(src).unwrap();
+            check_program(&prog).unwrap();
+            let machine = Psi::new(&prog).unwrap();
+            let mut state = machine.initial();
+            let mut observe = |s: &State, _: &Fired| validate(&machine, s);
+            let (_, end) =
+                run(&machine, &mut state, &Schedule::RoundRobin, &mut Silent, steps, &mut observe).unwrap();
+            let depth = state.tasks.values().map(|task| task.proc.depth()).max().unwrap_or(0);
+            (end, depth)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(end.0, End::Budget);
+    assert!(end.1 >= steps - 10, "the task nests {} levels after {steps} steps", end.1);
+
+    // The same for a goal of a search, which nests with every call that is not the last.
+    let src = "data nat = z | s(nat)\nExt: out : ch(nat)\npred deep : +nat × −nat\n\
+               deep(n, m) :- (∃k:nat) deep(s(n), k) . m = k . 0\n\
+               main = (∃m:nat) once deep(z, m) . out⟨m⟩ . 0\n";
+    let end = std::thread::Builder::new()
+        .stack_size(streamlog_core::DEEP_STACK / 10)
+        .spawn(move || {
+            let prog = load_formal(src).unwrap();
+            check_program(&prog).unwrap();
+            let machine = Psi::new(&prog).unwrap();
+            let mut state = machine.initial();
+            let mut observe = |s: &State, _: &Fired| validate(&machine, s);
+            run(&machine, &mut state, &Schedule::RoundRobin, &mut Silent, 2 * steps, &mut observe).unwrap().1
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(end, End::Budget);
+}

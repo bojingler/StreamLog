@@ -53,7 +53,13 @@ fn opencl_conforms_where_the_system_has_opencl() {
 #[test]
 fn cuda_conforms_where_there_is_a_cuda_device_and_says_so_where_there_is_none() {
     let ran = conforms("cuda", 150, 1000);
-    if cfg!(target_os = "macos") {
+    if !cfg!(feature = "cuda") {
+        // Unverified, so it opens only in a build that asks for it, and says so.
+        assert!(!ran);
+        let why = probe("cuda").unwrap_err();
+        assert!(why.contains("only in a build with the feature `cuda`"), "{why}");
+        assert!(check("cuda", 0, 1, 1).is_err());
+    } else if cfg!(target_os = "macos") {
         // No Mac has a CUDA driver: the device must say that it cannot be opened, and why.
         assert!(!ran);
         let why = probe("cuda").unwrap_err();

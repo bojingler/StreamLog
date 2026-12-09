@@ -61,7 +61,14 @@ What the language has:
 
 ## Status
 
-Version `0.1.0-dev`, implementing specification v0.8. The three stages have passed their
+Version `0.1.0-dev`, alpha, implementing specification v0.8 (`streamlog --version` says
+which build you have). Alpha versions are `0.x.y`: `0.x.0` is a release, which promises
+that what the tools accept is sound as far as we know and that the build can be named;
+`y` counts the pushes between releases. Beta, `1.0.0-beta.1` or similar, will mean that
+the language is closed and sound: a program that is accepted keeps its meaning from then
+on. What Alpha 0.1.0 still needs is in [`ROADMAP.md`](ROADMAP.md).
+
+The three stages have passed their
 gates on the development machine, an Apple M4 Max, and so has a fourth, which puts every
 core and device to work: the multicore device `cores`, the composite device `xpu`, and the
 search of a single query spread over idle workers. Every normative case of the
@@ -71,7 +78,8 @@ through OpenCL. No case disagrees with a verdict or a trace the specification de
 hand.
 
 **One device is unverified.** The CUDA device is written and has never run: the machine has
-no NVIDIA GPU. It is not called conforming until it passes the device tests on one.
+no NVIDIA GPU. It is not called conforming until it passes the device tests on one, and
+until then it opens only in a build that asks for it (`--features cuda`).
 
 | Part | State |
 | --- | --- |
@@ -90,7 +98,7 @@ no NVIDIA GPU. It is not called conforming until it passes the device tests on o
 | Devices (`streamlog-devices`) | `cpu`, `cores`, `metal` and `opencl` are **conforming** on the development machine: each passed the device tests there, the GPU devices on the real GPU. `cuda` is **unverified**. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: exactly as fast as `cores` on this machine, where the GPUs are much slower |
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 16 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
-| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under two hypotheses: the program is well-typed, its clause variants included; and most general unifiers preserve types ((A3) of §4.2), which the specification cites as standard and which is **not proved here**. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R22 are checked examples. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
+| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R22 are checked examples. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
 
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
 under every schedule and on every device; their speed has been measured (see *Speed*) and
@@ -195,7 +203,12 @@ What this says and does not say:
 Requires Rust 1.85 or later. Nothing else: the GPU APIs are reached without an SDK, and a
 machine without a device says so.
 
+**Platform.** StreamLog is verified on macOS on Apple silicon only (an M4 Max). The code is
+portable Rust and the OpenCL and CUDA devices are written for Linux too, but nothing has
+been run on another system: treat any other platform as untested.
+
 ```
+cargo build --release             # target/release/streamlog; add --features cuda for the unverified CUDA device
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N12 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
@@ -212,6 +225,11 @@ length; `STREAMLOG_PIM_REPEATS` sets the number of random configurations per wor
 (default 4). `STREAMLOG_DEVICE_RUNS` sets the number of generated programs per device
 (default 40).
 
+`cargo test -p streamlog-pim --test fuzz` edits the conformance programs at random, four
+edits per property run (600 by default): each edit must be refused with a diagnostic or
+accepted, and an accepted one runs on both machines. `--test deep` builds, sends and prints terms of a million levels, and
+runs programs as deep as the parsers allow.
+
 The device tests run on every device the machine has and name the ones it has not. On
 Apple silicon a missing Metal device is a failure, not a skip.
 
@@ -222,8 +240,10 @@ the only external crate, and one that is fetched and built only for this check:
 RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
 ```
 
-`streamlog-devices` is the one crate that contains `unsafe` code: the calls into Metal,
-OpenCL and CUDA. Every other crate forbids it.
+Two crates contain `unsafe` code: `streamlog-devices`, for the calls into Metal, OpenCL
+and CUDA, and `streamlog-memory`, whose allocator counts the bytes in use for
+`--max-memory` and passes every call on to the system allocator (the allocator interface
+of Rust is an unsafe trait). Every other crate forbids it.
 
 ## Running a program
 
@@ -278,7 +298,7 @@ same.
 | `cores` | The same primitives on every core of the machine, with algorithms suited to a CPU |
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
-| `cuda` | The kernels on an NVIDIA GPU. **Unverified**: never executed |
+| `cuda` | The kernels on an NVIDIA GPU. **Unverified**: never executed. It opens only in a build with `--features cuda` |
 | `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`, and timed exactly as fast as `cores` (see *Speed*), so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
@@ -321,6 +341,7 @@ the same commit as what they describe.
 | --- | --- |
 | `spec/` | The specification. Normative; not edited by implementation work |
 | `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution |
+| `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use |
 | `crates/streamlog-syntax` | Parsers and printers of both syntaxes |
 | `crates/streamlog-check` | Well-formedness and the static semantics of §2 |
 | `crates/streamlog-psi` | The reference machine, its validator, exhaustive exploration, test mode |
@@ -335,6 +356,8 @@ the same commit as what they describe.
 | `docs/` | What the specification leaves open: concrete syntax and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
 | `.claude-plugin/` | The plugin marketplace of this repository |
+| `SECURITY.md` | How to report a security problem, and what counts as one |
+| `THIRD-PARTY-NOTICES.txt` | The software of others that StreamLog uses, and what of it is in a build |
 
 ## Lineage
 

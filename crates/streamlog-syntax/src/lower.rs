@@ -148,8 +148,9 @@ impl Lower {
                         format!("pure goals contain no names as literals (§1.4): `{name}`"),
                     )),
                     Some(Global::Ctor) => {
-                        let (_, ctor, tys) =
-                            self.prog.ctor(&Symbol::new(name)).expect("declared constructor");
+                        let Some((_, ctor, tys)) = self.prog.ctor(&Symbol::new(name)) else {
+                            return Err(refused_ctor(name, *pos));
+                        };
                         if !tys.is_empty() {
                             return Err(Diag::at(
                                 *pos,
@@ -166,7 +167,9 @@ impl Lower {
                 if self.globals.get(name.as_str()) != Some(&Global::Ctor) {
                     return Err(Diag::at(*pos, format!("`{name}` is not a constructor")));
                 }
-                let (_, ctor, tys) = self.prog.ctor(&Symbol::new(name)).expect("declared constructor");
+                let Some((_, ctor, tys)) = self.prog.ctor(&Symbol::new(name)) else {
+                    return Err(refused_ctor(name, *pos));
+                };
                 if tys.len() != args.len() {
                     return Err(Diag::at(
                         *pos,
@@ -211,7 +214,9 @@ impl Lower {
     }
 
     fn actuals(&self, q: &str, es: &[SActual], pos: Pos) -> LResult<Vec<Actual>> {
-        let sig = self.prog.procs.get(&Symbol::new(q)).expect("declared procedure").clone();
+        let Some(sig) = self.prog.procs.get(&Symbol::new(q)).cloned() else {
+            return Err(Diag::at(pos, format!("procedure `{q}` has a declaration with an error")));
+        };
         if sig.params.len() != es.len() {
             return Err(Diag::at(
                 pos,
@@ -645,4 +650,10 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
             }
         },
     })
+}
+
+/// A constructor whose data declaration was refused: its name is declared, but its type is
+/// not. The declaration's own diagnostic says why.
+fn refused_ctor(name: &str, pos: Pos) -> Diag {
+    Diag::at(pos, format!("constructor `{name}` belongs to a data declaration that has an error"))
 }

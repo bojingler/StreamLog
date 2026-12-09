@@ -195,7 +195,13 @@ fn clause(out: &mut String, head: &Symbol, params: Vec<String>, body: String) {
 
 /// Prints a whole program in the KL1-flavoured syntax. Fails if a global symbol is spelled
 /// like a variable; such a program has no rendering in this syntax.
+/// Runs on a stack that holds the deepest program the parsers accept
+/// (`streamlog_core::deep`).
 pub fn program_to_kl1(prog: &Program) -> Result<String, String> {
+    streamlog_core::deep(|| print_kl1(prog))
+}
+
+fn print_kl1(prog: &Program) -> Result<String, String> {
     let mut out = String::new();
     for d in &prog.datas {
         symbol(&d.name, "the data type")?;

@@ -230,3 +230,85 @@ P₀ = (∃x:nat) {main}
         }
     }
 }
+
+/// Tasks that never end fill every worker while an `if` is searched in parts. A worker
+/// takes a part only when no task waits, so under such load only the task that owns the
+/// query moves its parts on, in its own turns. It must run the first part in depth-first
+/// order that no worker runs, and not only the part it kept from an earlier turn: that one
+/// may be the infinite part to the right, and running it turn after turn would never decide
+/// the query, although the part that decides it waits on the list (F2, §5).
+///
+/// The program makes this happen with three workers. The task `delay` takes one, the owner
+/// another, and the idle worker takes a part with the second and the third clause of
+/// `target` at the end of the owner's first turn. The first clause fails after some turns
+/// (not in the first one, or the owner would go on with the second itself). Then the owner
+/// waits, and the part answers it with its oldest untried alternative, the infinite third
+/// clause, which the owner keeps. Then `delay` spawns the tasks that spin, and the part
+/// with the answer goes back on the list.
+#[test]
+fn the_part_that_decides_moves_on_while_tasks_fill_every_worker() {
+    let main = |delay: usize, spinners: usize| {
+        let nat = |k: usize| format!("{}z{}", "s(".repeat(k), ")".repeat(k));
+        format!(
+            "data bit = a | b
+data bits = nil | cons(bit, bits)
+data nat = z | s(nat)
+Ext: out : ch(bits)
+
+pred digit : −bit
+digit(x) :- x = a . 0
+digit(x) :- x = b . 0
+pred word : +nat × −bits
+word(n, w) :- n = z . w = nil . 0
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+pred allb : +bits
+allb(w) :- w = nil . 0
+allb(w) :- (∃v:bits) w = cons(b, v) . allb(v) . 0
+pred forever : +nat × −bits
+forever(n, w) :- forever(n, w) . 0
+pred target : −bits
+target(w) :- word({}, w) . w = nil . 0
+target(w) :- word({}, w) . allb(w) . 0
+target(w) :- forever(z, w) . 0
+pred zero : +nat
+zero(n) :- n = z . 0
+pred less : +nat × −nat
+less(n, m) :- n = s(m) . 0
+
+proc spin : +nat
+spin(n) :- spin(n) . 0
+proc spinners : +nat
+spinners(n) :- if zero(n) then 0 else (∃m:nat) once less(n, m) . spawn spin(z) . spinners(m) . 0
+proc delay : +nat
+delay(n) :- if zero(n) then spinners({}) . 0 else (∃m:nat) once less(n, m) . delay(m) . 0
+
+P₀ = (∃w:bits) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0
+",
+            nat(9),
+            nat(LENGTH),
+            nat(spinners),
+            nat(delay)
+        )
+    };
+    const LENGTH: usize = 14;
+    let expected = (0..LENGTH).fold(Term::constant("nil", 0), |t, _| {
+        Term::Ctor(
+            streamlog_core::Ctor { name: streamlog_core::Symbol::new("cons"), idx: 1 },
+            vec![Term::constant("b", 1), t],
+        )
+    });
+    for delay in [400, 1_500, 4_000] {
+        for (workers, quantum) in [(3, 1), (3, 16), (3, 64), (3, 256), (4, 16), (8, 64)] {
+            let code = load(&main(delay, 2 * workers + 2));
+            let mut machine = Machine::start(code, Config { workers, quantum, ..Config::default() });
+            match machine.next_event(Duration::from_secs(10)) {
+                Some(Event::Label(Label::Out(_, v))) => assert_eq!(v, expected),
+                other => panic!(
+                    "delay {delay}, {workers} workers, quantum {quantum}: the query is not decided ({other:?}, {} parts)",
+                    machine.splits()
+                ),
+            }
+            let _ = machine.interrupt();
+        }
+    }
+}

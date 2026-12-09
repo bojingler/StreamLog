@@ -17,7 +17,7 @@ pub use kl1::parse_kl1;
 pub use kl1_print::program_to_kl1;
 pub use lexer::{Diag, Pos};
 pub use lower::{lower, lower_value};
-pub use parser::{parse_formal, parse_term};
+pub use parser::{MAX_NESTING, parse_formal, parse_term};
 
 use streamlog_core::{Program, Term};
 
@@ -38,16 +38,22 @@ impl Syntax {
     }
 }
 
-/// Parses and lowers a program written in the formal syntax.
+/// Parses and lowers a program written in the formal syntax. Runs on a stack that holds
+/// the deepest program the parser accepts ([`MAX_NESTING`], `streamlog_core::deep`), as do
+/// [`load_kl1`] and [`parse_value`].
 pub fn load_formal(src: &str) -> Result<Program, Vec<Diag>> {
-    let surface = parse_formal(src).map_err(|d| vec![d])?;
-    lower(&surface)
+    streamlog_core::deep(|| {
+        let surface = parse_formal(src).map_err(|d| vec![d])?;
+        lower(&surface)
+    })
 }
 
 /// Parses and lowers a program written in the KL1-flavoured syntax.
 pub fn load_kl1(src: &str) -> Result<Program, Vec<Diag>> {
-    let surface = parse_kl1(src).map_err(|d| vec![d])?;
-    lower(&surface)
+    streamlog_core::deep(|| {
+        let surface = parse_kl1(src).map_err(|d| vec![d])?;
+        lower(&surface)
+    })
 }
 
 /// Parses and lowers a program in the given syntax.
@@ -60,7 +66,7 @@ pub fn load(src: &str, syntax: Syntax) -> Result<Program, Vec<Diag>> {
 
 /// Parses a name-free value of `prog`, such as `{b,c,d}` or `pair(42,done)`.
 pub fn parse_value(prog: &Program, src: &str) -> Result<Term, Diag> {
-    lower_value(prog, &parse_term(src)?)
+    streamlog_core::deep(|| lower_value(prog, &parse_term(src)?))
 }
 
 #[cfg(test)]

@@ -198,6 +198,51 @@ fn x5_the_task_limit_is_a_resource_stop() {
 }
 
 #[test]
+fn x5_the_memory_limit_is_a_resource_stop() {
+    // On the runtime, `fork` doubles the number of tasks for ever, and the task limit is
+    // set too high to stop it first.
+    let src = format!("{}\nmain = spawn fork(0) . 0\n", read("fixtures/spawn.sl"));
+    let path = program("fork-memory.sl", &src);
+    for workers in ["1", "4"] {
+        let ran = streamlog(
+            &["run", &path, "--max-tasks", "100000000", "--max-memory", "64", "--workers", workers],
+            "",
+        );
+        assert_eq!(ran.status, 5, "{}", ran.stderr);
+        assert!(ran.stderr.contains("resource stop") && ran.stderr.contains("64 MiB"), "{}", ran.stderr);
+    }
+    // On the reference machine, substitution copies the argument, so the term doubles with
+    // every call.
+    let src = "data tree = leaf | node(tree, tree)
+proc grow : +tree
+grow(t) :- grow(node(t, t)) . 0
+main = spawn grow(leaf) . 0
+";
+    let path = program("grow.sl", src);
+    let ran = streamlog(&["ref", "run", &path, "--max-memory", "128"], "");
+    assert_eq!(ran.status, 5, "{}", ran.stderr);
+    assert!(ran.stderr.contains("resource stop") && ran.stderr.contains("128 MiB"), "{}", ran.stderr);
+    // The option is checked like any other.
+    for bad in [&["check", &path, "--max-memory", "0"][..], &["check", &path, "--max-memory"][..]] {
+        assert_eq!(streamlog(bad, "").status, 64, "{bad:?}");
+    }
+    assert_eq!(streamlog(&["check", &path, "--max-memory", "none"], "").status, 0);
+}
+
+#[test]
+fn the_version_names_the_build() {
+    let ran = streamlog(&["--version"], "");
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    let first = ran.stdout.lines().next().unwrap_or("");
+    let version = env!("CARGO_PKG_VERSION");
+    let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
+    assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.8"), "{first}");
+    assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
+    assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
+}
+
+#[test]
 fn a_run_that_never_ends_and_is_never_waiting_reads_no_input() {
     // S6a: `gen` runs for ever, yet `emit` must get its turn (F1, F2). The run reaches no
     // outcome, so the test ends it from outside after the first line of output.

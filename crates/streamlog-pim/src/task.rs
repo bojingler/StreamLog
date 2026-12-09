@@ -418,6 +418,12 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
         Mode::Prefix => u32::MAX,
     };
     loop {
+        // The memory limit of the process, at every transition: a single one allocates
+        // little, except for the terms it builds.
+        if streamlog_memory::exceeded() {
+            rt.memory_stop();
+            return Ran::Stopped;
+        }
         if budget == 0 {
             return match mode {
                 // A safe point: every transition counts against the quantum (F1).

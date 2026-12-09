@@ -18,8 +18,13 @@ path = "src/main.rs"
 name = "embedding"
 path = "../../.claude/skills/streamlog-embedding/references/host.rs"
 
+[features]
+# The CUDA device, unverified: it has never run on NVIDIA hardware. Off by default.
+cuda = ["streamlog-devices/cuda"]
+
 [dependencies]
 streamlog-core.workspace = true
+streamlog-memory.workspace = true
 streamlog-syntax.workspace = true
 streamlog-check.workspace = true
 streamlog-harness.workspace = true

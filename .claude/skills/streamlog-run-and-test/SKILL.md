@@ -17,12 +17,14 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
+| `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
 Options of `run`: `--trace`, `--workers <n>` (default: number of cores), `--quantum <n>`
 (transitions per turn, default 256), `--max-tasks <n>` (default 1,000,000), and for bulk
 queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
-`--max-steps <n>`, `--no-validate`.
+`--max-steps <n>`, `--no-validate`. Every command also takes `--max-memory <MiB> | none`
+(default 8192).
 
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
@@ -49,12 +51,19 @@ leaves it at `target/release/streamlog`. Rust 1.85 or later is the only requirem
 | 2 | deadlocked: `δ`, no `err`; a deadlock report precedes the exit |
 | 3 | deadlocked with errors |
 | 4 | terminated from outside: standard input ended while the run was waiting (no outcome) |
-| 5 | resource stop: `run` hit `--max-tasks`; `ref run` hit `--max-steps` |
+| 5 | resource stop: `run` hit `--max-tasks`; `ref run` hit `--max-steps`, or a task's process or search goal nested more than 50,000 levels (deep non-tail recursion); either hit `--max-memory` |
 | 64 | usage error (for example options before the file) |
 | 65 | the program was rejected by the checker |
 | 66 | the file could not be read |
 | 69 | the requested device is not available on this machine |
 | 70 | an internal check failed: a bug in StreamLog, worth reporting with the program |
+
+A program, or an input line, that nests more than 10,000 levels (a list of 10,000
+elements written out as `cons(…)`, say) is rejected with status 65 and a message saying so;
+terms that a run builds have no such bound, except memory. Every command takes
+`--max-memory <MiB>` (default 8192, or `none`): a run that uses too much stops with status
+5 and says so. For programs you do not trust, set it, and `--max-tasks`, to what you can
+spare.
 
 A run that never halts and never waits has no status; it goes on until it is killed.
 `run` has no step or time limit. To bound a suspect program, use

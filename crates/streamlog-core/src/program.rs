@@ -70,6 +70,20 @@ pub struct Program {
     pub next_id: u32,
 }
 
+impl Drop for Program {
+    /// Takes the processes and goals apart without recursion (see [`Proc::dismantle`]), so
+    /// that a program as deep as the parsers allow can be dropped on any thread.
+    fn drop(&mut self) {
+        self.main.dismantle();
+        for clause in self.proc_clauses.values_mut().flatten() {
+            clause.body.dismantle();
+        }
+        for clause in self.clauses.values_mut().flatten() {
+            clause.body.dismantle();
+        }
+    }
+}
+
 impl Program {
     pub fn empty() -> Program {
         Program {

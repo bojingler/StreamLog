@@ -48,7 +48,10 @@ pub enum Ending {
 ///
 /// An input of the trace may be taken wherever a task is receiving on its channel, which
 /// is what R-IN allows. `Ok(None)` means that more than `limit` (state, position) pairs
-/// would have to be visited: no conclusion.
+/// would have to be visited, or kept waiting to be visited, or that the memory in use passed
+/// seven eighths of the limit of the process (`streamlog_memory`): no conclusion. (A
+/// program that spawns without end has more ready tasks at every step, and so larger
+/// states, which fill the memory long before their number reaches the limit.)
 pub fn admits(
     machine: &Machine<'_>,
     start: State,
@@ -62,7 +65,7 @@ pub fn admits(
         if seen.contains(&(state.clone(), pos)) {
             continue;
         }
-        if seen.len() >= limit {
+        if seen.len() + todo.len() >= limit || streamlog_memory::exceeded() {
             return Ok(None);
         }
         let all = machine.enabled_all(&state);

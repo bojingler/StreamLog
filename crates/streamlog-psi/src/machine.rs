@@ -425,8 +425,8 @@ impl<'p> Machine<'p> {
                 let theta = mgu(&t1, &t2).expect("enabled");
                 theta.apply_proc(&rest)
             }
-            (Rule::Send, Proc::Act(Action::Send(Term::Name(c), t), rest)) => {
-                mailboxes.get_mut(&c).expect("enabled").queue.push_back(t);
+            (Rule::Send, Proc::Act(Action::Send(Term::Name(ref c), t), rest)) => {
+                mailboxes.get_mut(c).expect("enabled").queue.push_back(t);
                 *rest
             }
             (Rule::SendBlk, p @ Proc::Act(Action::Send(..), _)) => {
@@ -434,12 +434,12 @@ impl<'p> Machine<'p> {
                 task.status = Status::Blk(c.clone());
                 p
             }
-            (Rule::Out, Proc::Act(Action::Send(Term::Name(Name::Ext(c)), t), rest)) => {
-                label = Label::Out(c, t);
+            (Rule::Out, Proc::Act(Action::Send(Term::Name(Name::Ext(ref c)), t), rest)) => {
+                label = Label::Out(c.clone(), t);
                 *rest
             }
-            (Rule::Recv, Proc::Act(Action::Recv(Term::Name(c), x), rest)) => {
-                let v = mailboxes.get_mut(&c).expect("enabled").queue.pop_front().expect("nonempty");
+            (Rule::Recv, Proc::Act(Action::Recv(Term::Name(ref c), x), rest)) => {
+                let v = mailboxes.get_mut(c).expect("enabled").queue.pop_front().expect("nonempty");
                 Subst::single(x, v).apply_proc(&rest)
             }
             (Rule::RecvEmpty, p @ Proc::Act(Action::Recv(..), _)) => {
@@ -447,7 +447,8 @@ impl<'p> Machine<'p> {
                 task.status = Status::WaitC(c.clone());
                 p
             }
-            (Rule::In, Proc::Act(Action::Recv(Term::Name(Name::Ext(c)), x), rest)) => {
+            (Rule::In, Proc::Act(Action::Recv(Term::Name(Name::Ext(ref c)), x), rest)) => {
+                let c = c.clone();
                 let v = input.expect("an input value").clone();
                 // ·;· ⊢ v : τ — the typing world of an input is the empty world (§3.2).
                 let payload = self.prog.ext_payload(&c).ok_or("R-IN: not an environment channel")?;
@@ -464,8 +465,8 @@ impl<'p> Machine<'p> {
                 futures.insert(f, FutState::Some(t));
                 *rest
             }
-            (Rule::WaitReady, Proc::Act(Action::Wait(Term::Name(f), x), rest)) => {
-                let Some(FutState::Some(v)) = futures.get(&f).cloned() else { unreachable!() };
+            (Rule::WaitReady, Proc::Act(Action::Wait(Term::Name(ref f), x), rest)) => {
+                let Some(FutState::Some(v)) = futures.get(f).cloned() else { unreachable!() };
                 Subst::single(x, v).apply_proc(&rest)
             }
             (Rule::WaitSusp, p @ Proc::Act(Action::Wait(..), _)) => {

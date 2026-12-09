@@ -3,6 +3,7 @@
 use crate::ids::{Name, Symbol, Var};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Value types `τ` (§1.2).
@@ -51,7 +52,12 @@ pub struct Ctor {
 }
 
 /// Terms (§1.3). A constant of a data type is a `Ctor` with no arguments.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+///
+/// A term may be as deep as memory allows: a list of a million elements is a term a million
+/// deep. So nothing that looks at subterms recurses: `Clone`, `PartialEq`, `Ord`, `Hash`,
+/// `Debug`, `Drop`, the canonical order and the methods below keep their work on a stack
+/// in the heap (a recursive version overflows the thread's stack). `Ord` is the order a
+/// derived implementation would give, which is not `≺` (see [`canon_cmp`]).
 pub enum Term {
     Var(Var),
     Int(i64),
@@ -79,21 +85,16 @@ impl Term {
 
     /// Ground: contains no variables (§1.3). Values are ground terms.
     pub fn is_ground(&self) -> bool {
-        match self {
-            Term::Var(_) => false,
-            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => true,
-            Term::Ctor(_, args) | Term::Tup(args) => args.iter().all(Term::is_ground),
-        }
+        !self.any_subterm(false, |t| matches!(t, Term::Var(_)))
     }
 
     pub fn collect_vars(&self, out: &mut BTreeSet<Var>) {
-        match self {
-            Term::Var(x) => {
+        self.any_subterm(false, |t| {
+            if let Term::Var(x) = t {
                 out.insert(x.clone());
             }
-            Term::Ctor(_, args) | Term::Tup(args) => args.iter().for_each(|a| a.collect_vars(out)),
-            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => {}
-        }
+            false
+        });
     }
 
     pub fn vars(&self) -> BTreeSet<Var> {
@@ -103,52 +104,360 @@ impl Term {
     }
 
     pub fn collect_names(&self, out: &mut BTreeSet<Name>) {
-        match self {
-            Term::Name(n) => {
+        self.any_subterm(true, |t| {
+            if let Term::Name(n) = t {
                 out.insert(n.clone());
             }
-            Term::Ctor(_, args) | Term::Tup(args) => args.iter().for_each(|a| a.collect_names(out)),
-            Term::Set(elems) => elems.iter().for_each(|a| a.collect_names(out)),
-            Term::Var(_) | Term::Int(_) | Term::Str(_) => {}
-        }
+            false
+        });
     }
 
     /// A name-free value: a ground term in which no channel or future name occurs (§1.2).
     pub fn is_name_free_value(&self) -> bool {
-        match self {
-            Term::Var(_) | Term::Name(_) => false,
-            Term::Int(_) | Term::Str(_) => true,
-            Term::Ctor(_, args) | Term::Tup(args) => args.iter().all(Term::is_name_free_value),
-            Term::Set(elems) => elems.iter().all(Term::is_name_free_value),
-        }
+        !self.any_subterm(true, |t| matches!(t, Term::Var(_) | Term::Name(_)))
     }
 
     pub fn occurs(&self, x: &Var) -> bool {
-        match self {
-            Term::Var(y) => x == y,
-            Term::Ctor(_, args) | Term::Tup(args) => args.iter().any(|a| a.occurs(x)),
-            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => false,
-        }
+        self.any_subterm(false, |t| matches!(t, Term::Var(y) if y == x))
     }
 
-    /// Replaces variables by `f`. Set values contain no variables and are shared.
+    /// Replaces variables by `f`, called on them from left to right. Set values contain no
+    /// variables and are shared.
     pub fn map_vars(&self, f: &mut dyn FnMut(&Var) -> Term) -> Term {
+        self.rebuild(&mut |t| match t {
+            Term::Var(x) => Some(f(x)),
+            Term::Ctor(..) | Term::Tup(_) => None,
+            atom => Some(atom.clone_atom()),
+        })
+    }
+
+    /// Replaces names by `f`, called on them from left to right. Set values are name-free
+    /// and are shared.
+    pub fn map_names(&self, f: &mut dyn FnMut(&Name) -> Name) -> Term {
+        self.rebuild(&mut |t| match t {
+            Term::Name(n) => Some(Term::Name(f(n))),
+            Term::Ctor(..) | Term::Tup(_) => None,
+            atom => Some(atom.clone_atom()),
+        })
+    }
+
+    /// The arguments of a constructor application or a tuple, the elements of a set value,
+    /// and nothing for any other term.
+    pub fn subterms(&self) -> &[Term] {
         match self {
-            Term::Var(x) => f(x),
-            Term::Ctor(c, args) => Term::Ctor(c.clone(), args.iter().map(|a| a.map_vars(f)).collect()),
-            Term::Tup(args) => Term::Tup(args.iter().map(|a| a.map_vars(f)).collect()),
-            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => self.clone(),
+            Term::Ctor(_, args) | Term::Tup(args) => args.as_slice(),
+            Term::Set(elems) => &elems[..],
+            Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => &[],
         }
     }
 
-    /// Replaces names by `f`. Set values are name-free and are shared.
-    pub fn map_names(&self, f: &mut dyn FnMut(&Name) -> Name) -> Term {
-        match self {
-            Term::Name(n) => Term::Name(f(n)),
-            Term::Ctor(c, args) => Term::Ctor(c.clone(), args.iter().map(|a| a.map_names(f)).collect()),
-            Term::Tup(args) => Term::Tup(args.iter().map(|a| a.map_names(f)).collect()),
-            Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Set(_) => self.clone(),
+    /// Whether `f` holds of the term or of a subterm, visited in pre-order from left to right
+    /// until `f` holds. The elements of set values are visited only if `into_sets`.
+    fn any_subterm(&self, into_sets: bool, mut f: impl FnMut(&Term) -> bool) -> bool {
+        let mut stack = vec![self];
+        while let Some(t) = stack.pop() {
+            if f(t) {
+                return true;
+            }
+            match t {
+                Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
+                Term::Set(elems) if into_sets => stack.extend(elems.iter().rev()),
+                _ => {}
+            }
         }
+        false
+    }
+
+    /// A copy of a term that is neither a constructor application nor a tuple: nothing in it
+    /// is copied but reference counts.
+    fn clone_atom(&self) -> Term {
+        match self {
+            Term::Var(x) => Term::Var(x.clone()),
+            Term::Int(n) => Term::Int(*n),
+            Term::Str(s) => Term::Str(s.clone()),
+            Term::Name(n) => Term::Name(n.clone()),
+            Term::Set(elems) => Term::Set(elems.clone()),
+            Term::Ctor(..) | Term::Tup(_) => self.clone(),
+        }
+    }
+
+    /// Rebuilds the term bottom-up. `leaf` is called on the term and its subterms in pre-order
+    /// from left to right and gives the replacement of a subterm, or `None` for a
+    /// constructor application or a tuple, which is rebuilt from its rebuilt arguments.
+    fn rebuild(&self, leaf: &mut dyn FnMut(&Term) -> Option<Term>) -> Term {
+        enum Step<'a> {
+            Visit(&'a Term),
+            Ctor(&'a Ctor, usize),
+            Tup(usize),
+        }
+        let mut steps = vec![Step::Visit(self)];
+        let mut built: Vec<Term> = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Visit(t) => {
+                    if let Some(r) = leaf(t) {
+                        built.push(r);
+                        continue;
+                    }
+                    let args = match t {
+                        Term::Ctor(c, args) => {
+                            steps.push(Step::Ctor(c, args.len()));
+                            args
+                        }
+                        Term::Tup(args) => {
+                            steps.push(Step::Tup(args.len()));
+                            args
+                        }
+                        atom => {
+                            built.push(atom.clone_atom());
+                            continue;
+                        }
+                    };
+                    steps.extend(args.iter().rev().map(Step::Visit));
+                }
+                Step::Ctor(c, n) => {
+                    let args = built.split_off(built.len() - n);
+                    built.push(Term::Ctor(c.clone(), args));
+                }
+                Step::Tup(n) => {
+                    let args = built.split_off(built.len() - n);
+                    built.push(Term::Tup(args));
+                }
+            }
+        }
+        built.pop().unwrap_or(Term::Int(0))
+    }
+
+    fn is_compound(&self) -> bool {
+        match self {
+            Term::Ctor(_, args) | Term::Tup(args) => !args.is_empty(),
+            Term::Set(elems) => !elems.is_empty(),
+            Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => false,
+        }
+    }
+
+    /// The position of the variant in the declaration, which a derived `Ord` compares first.
+    fn variant(&self) -> u8 {
+        match self {
+            Term::Var(_) => 0,
+            Term::Int(_) => 1,
+            Term::Str(_) => 2,
+            Term::Ctor(..) => 3,
+            Term::Name(_) => 4,
+            Term::Set(_) => 5,
+            Term::Tup(_) => 6,
+        }
+    }
+}
+
+impl Clone for Term {
+    fn clone(&self) -> Term {
+        match self {
+            Term::Ctor(c, args) if !args.iter().any(Term::is_compound) => {
+                Term::Ctor(c.clone(), args.iter().map(Term::clone_atom).collect())
+            }
+            Term::Tup(args) if !args.iter().any(Term::is_compound) => {
+                Term::Tup(args.iter().map(Term::clone_atom).collect())
+            }
+            Term::Ctor(..) | Term::Tup(_) => self.rebuild(&mut |t| match t {
+                Term::Ctor(..) | Term::Tup(_) => None,
+                atom => Some(atom.clone_atom()),
+            }),
+            atom => atom.clone_atom(),
+        }
+    }
+}
+
+impl Drop for Term {
+    /// Moves the subterms of a deep term to a stack in the heap before they are dropped, so
+    /// that dropping a long list does not recurse once per element.
+    fn drop(&mut self) {
+        fn take_subterms(t: &mut Term, into: &mut Vec<Term>) {
+            match t {
+                Term::Ctor(_, args) | Term::Tup(args) => into.append(args),
+                // A set value shared with another term is not dropped here.
+                Term::Set(elems) => {
+                    if let Some(elems) = Arc::get_mut(elems) {
+                        into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(0))));
+                    }
+                }
+                Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => {}
+            }
+        }
+        if !self.subterms().iter().any(Term::is_compound) {
+            return;
+        }
+        let mut stack = Vec::new();
+        take_subterms(self, &mut stack);
+        while let Some(mut t) = stack.pop() {
+            take_subterms(&mut t, &mut stack);
+            // `t` has no subterms left, so dropping it does not recurse.
+        }
+    }
+}
+
+impl PartialEq for Term {
+    fn eq(&self, other: &Term) -> bool {
+        let mut stack = vec![(self, other)];
+        while let Some((a, b)) = stack.pop() {
+            let same = match (a, b) {
+                (Term::Var(x), Term::Var(y)) => x == y,
+                (Term::Int(x), Term::Int(y)) => x == y,
+                (Term::Str(x), Term::Str(y)) => x == y,
+                (Term::Name(x), Term::Name(y)) => x == y,
+                (Term::Ctor(c, xs), Term::Ctor(d, ys)) => c == d && xs.len() == ys.len(),
+                (Term::Tup(xs), Term::Tup(ys)) => xs.len() == ys.len(),
+                (Term::Set(xs), Term::Set(ys)) => {
+                    if Arc::ptr_eq(xs, ys) {
+                        continue;
+                    }
+                    xs.len() == ys.len()
+                }
+                _ => false,
+            };
+            if !same {
+                return false;
+            }
+            stack.extend(a.subterms().iter().zip(b.subterms()));
+        }
+        true
+    }
+}
+
+impl Eq for Term {}
+
+/// How [`compare`] goes on after looking at two terms.
+enum Step<'a> {
+    Decided(Ordering),
+    /// The terms are equal if these sequences are, compared lexicographically with a proper
+    /// prefix being smaller.
+    Sequences(&'a [Term], &'a [Term]),
+}
+
+/// A lexicographic order on terms, without recursion: `look` compares two terms as far as
+/// it can without their subterms.
+fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> Step<'a>) -> Ordering {
+    let mut stack = vec![(std::slice::from_ref(a), std::slice::from_ref(b), 0)];
+    while let Some(top) = stack.last_mut() {
+        let (xs, ys, i) = *top;
+        if i == xs.len() || i == ys.len() {
+            match xs.len().cmp(&ys.len()) {
+                Ordering::Equal => {
+                    stack.pop();
+                    continue;
+                }
+                other => return other,
+            }
+        }
+        top.2 += 1;
+        match look(&xs[i], &ys[i]) {
+            Step::Decided(Ordering::Equal) => {}
+            Step::Decided(other) => return other,
+            Step::Sequences(us, vs) => stack.push((us, vs, 0)),
+        }
+    }
+    Ordering::Equal
+}
+
+impl Ord for Term {
+    fn cmp(&self, other: &Term) -> Ordering {
+        compare(self, other, |a, b| match (a, b) {
+            (Term::Var(x), Term::Var(y)) => Step::Decided(x.cmp(y)),
+            (Term::Int(x), Term::Int(y)) => Step::Decided(x.cmp(y)),
+            (Term::Str(x), Term::Str(y)) => Step::Decided(x.cmp(y)),
+            (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
+            (Term::Ctor(c, xs), Term::Ctor(d, ys)) => match c.cmp(d) {
+                Ordering::Equal => Step::Sequences(xs, ys),
+                other => Step::Decided(other),
+            },
+            (Term::Set(xs), Term::Set(ys)) => Step::Sequences(xs, ys),
+            (Term::Tup(xs), Term::Tup(ys)) => Step::Sequences(xs, ys),
+            _ => Step::Decided(a.variant().cmp(&b.variant())),
+        })
+    }
+}
+
+impl PartialOrd for Term {
+    fn partial_cmp(&self, other: &Term) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for Term {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let mut stack = vec![self];
+        while let Some(t) = stack.pop() {
+            state.write_u8(t.variant());
+            match t {
+                Term::Var(x) => x.hash(state),
+                Term::Int(n) => n.hash(state),
+                Term::Str(s) => s.hash(state),
+                Term::Name(n) => n.hash(state),
+                Term::Ctor(c, _) => c.hash(state),
+                Term::Set(_) | Term::Tup(_) => {}
+            }
+            let subterms = t.subterms();
+            state.write_usize(subterms.len());
+            stack.extend(subterms.iter().rev());
+        }
+    }
+}
+
+impl std::fmt::Debug for Term {
+    /// The text a derived implementation writes, on one line.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        enum Piece<'a> {
+            Term(&'a Term),
+            Text(&'static str),
+        }
+        let mut stack = vec![Piece::Term(self)];
+        while let Some(piece) = stack.pop() {
+            let t = match piece {
+                Piece::Text(s) => {
+                    f.write_str(s)?;
+                    continue;
+                }
+                Piece::Term(t) => t,
+            };
+            let elems = match t {
+                Term::Var(x) => {
+                    write!(f, "Var({x:?})")?;
+                    continue;
+                }
+                Term::Int(n) => {
+                    write!(f, "Int({n:?})")?;
+                    continue;
+                }
+                Term::Str(s) => {
+                    write!(f, "Str({s:?})")?;
+                    continue;
+                }
+                Term::Name(n) => {
+                    write!(f, "Name({n:?})")?;
+                    continue;
+                }
+                Term::Ctor(c, args) => {
+                    write!(f, "Ctor({c:?}, [")?;
+                    args.as_slice()
+                }
+                Term::Set(elems) => {
+                    f.write_str("Set([")?;
+                    &elems[..]
+                }
+                Term::Tup(args) => {
+                    f.write_str("Tup([")?;
+                    args.as_slice()
+                }
+            };
+            stack.push(Piece::Text("])"));
+            for (i, e) in elems.iter().enumerate().rev() {
+                stack.push(Piece::Term(e));
+                if i > 0 {
+                    stack.push(Piece::Text(", "));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -164,17 +473,6 @@ fn rank(t: &Term) -> u8 {
     }
 }
 
-fn lex(a: &[Term], b: &[Term]) -> Ordering {
-    for (x, y) in a.iter().zip(b.iter()) {
-        match canon_cmp(x, y) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-    }
-    // A proper prefix is smaller (sets); tuples and constructor arguments have equal length.
-    a.len().cmp(&b.len())
-}
-
 /// The canonical order `≺` on name-free values (§1.2): the standard order on base types,
 /// declaration order then lexicographic arguments on data types, lexicographic ascending
 /// element sequences on sets (a proper prefix being smaller), lexicographic on tuples.
@@ -183,19 +481,21 @@ fn lex(a: &[Term], b: &[Term]) -> Ordering {
 /// types, and names, are never compared by a well-typed program; they are given an
 /// arbitrary but total order here so that the function is total.
 pub fn canon_cmp(a: &Term, b: &Term) -> Ordering {
-    match (a, b) {
-        (Term::Int(x), Term::Int(y)) => x.cmp(y),
+    compare(a, b, |a, b| match (a, b) {
+        (Term::Int(x), Term::Int(y)) => Step::Decided(x.cmp(y)),
         // Rust compares `str` bytewise, which for UTF-8 is the order of code points.
-        (Term::Str(x), Term::Str(y)) => x.as_ref().cmp(y.as_ref()),
-        (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
-            c.idx.cmp(&d.idx).then_with(|| c.name.cmp(&d.name)).then_with(|| lex(xs, ys))
-        }
-        (Term::Set(xs), Term::Set(ys)) => lex(xs, ys),
-        (Term::Tup(xs), Term::Tup(ys)) => lex(xs, ys),
-        (Term::Name(x), Term::Name(y)) => x.cmp(y),
-        (Term::Var(x), Term::Var(y)) => x.cmp(y),
-        _ => rank(a).cmp(&rank(b)),
-    }
+        (Term::Str(x), Term::Str(y)) => Step::Decided(x.as_ref().cmp(y.as_ref())),
+        // Constructor arguments and tuples of one type have equal length.
+        (Term::Ctor(c, xs), Term::Ctor(d, ys)) => match c.idx.cmp(&d.idx).then_with(|| c.name.cmp(&d.name)) {
+            Ordering::Equal => Step::Sequences(xs, ys),
+            other => Step::Decided(other),
+        },
+        (Term::Set(xs), Term::Set(ys)) => Step::Sequences(xs, ys),
+        (Term::Tup(xs), Term::Tup(ys)) => Step::Sequences(xs, ys),
+        (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
+        (Term::Var(x), Term::Var(y)) => Step::Decided(x.cmp(y)),
+        _ => Step::Decided(rank(a).cmp(&rank(b))),
+    })
 }
 
 #[cfg(test)]

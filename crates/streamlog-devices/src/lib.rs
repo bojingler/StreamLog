@@ -8,7 +8,7 @@
 //! | `cores` | The primitives of `cpu` on every core of the machine |
 //! | `metal` | The GPU kernels on an Apple GPU |
 //! | `opencl` | The GPU kernels through OpenCL, if the system has it |
-//! | `cuda` | The GPU kernels through CUDA. **Unverified**: written without the hardware, never run |
+//! | `cuda` | The GPU kernels through CUDA. **Unverified**: written without the hardware, never run; opens only in a build with the feature `cuda` |
 //! | `xpu` | Every conforming device of the machine at once: each batch, whole, on one of them ([`xpu`]) |
 //!
 //! A device that the machine does not have fails to open with a reason. That is not an
@@ -36,6 +36,21 @@ use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Parallel, RowEngin
 
 /// The names of the devices, in the order in which they are listed.
 pub const NAMES: [&str; 8] = ["cpu", "rows", "host", "cores", "metal", "opencl", "cuda", "xpu"];
+
+/// The devices compiled into this build, in the order of [`NAMES`]: `metal` on macOS,
+/// `opencl` on Unix, `cuda` on Unix with the feature `cuda`, the others everywhere. A device
+/// built in may still be missing on the machine (see [`probe`]).
+pub fn built_in() -> Vec<&'static str> {
+    NAMES
+        .into_iter()
+        .filter(|name| match *name {
+            "metal" => cfg!(target_os = "macos"),
+            "opencl" => cfg!(unix),
+            "cuda" => cfg!(all(unix, feature = "cuda")),
+            _ => true,
+        })
+        .collect()
+}
 
 /// The members of `xpu` on this machine, in the order of preference: `cores`, then each GPU
 /// that opens here. `cuda` is left out while it is unverified: every member of `xpu` must
@@ -141,7 +156,16 @@ opened_once!(
     opencl::OpenCl::open(),
     "the OpenCL device is not built for this system"
 );
-opened_once!(cuda, unix, cuda::Cuda, cuda::Cuda::open(), "the CUDA device is not built for this system");
+// The CUDA device is unverified: written without NVIDIA hardware, it has never run. Its
+// code is compiled and linted on every Unix build, but it opens only in a build that asks
+// for it with the feature `cuda`.
+opened_once!(
+    cuda,
+    all(unix, feature = "cuda"),
+    cuda::Cuda,
+    cuda::Cuda::open(),
+    "the CUDA device is unverified (written without NVIDIA hardware, it has never run) and opens only in a build with the feature `cuda`, on Unix"
+);
 
 /// The engine that evaluates the batches of a program on the named device. `ext` is
 /// `ext(p)` for every GPU-eligible predicate of the program.

@@ -1,0 +1,15 @@
+[package]
+name = "streamlog-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# The memory limit of a process. The allocator interface of Rust is an unsafe trait, so this
+# crate does not take the workspace lints, which forbid `unsafe`. Its only unsafe code is
+# the implementation of that trait, which passes every call on to the system allocator.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

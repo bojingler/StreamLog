@@ -107,6 +107,8 @@ fn theorems_1_2_3_preservation_progress_and_ownership() {
                 End::Halted(Outcome::Deadlocked) => deadlocked += 1,
                 End::Waiting => waiting += 1,
                 End::Budget => panic!("{what} under {schedule:?}: no outcome within the step budget\n{src}"),
+                End::Deep => panic!("{what} under {schedule:?}: a task nests too deep\n{src}"),
+                End::Memory => panic!("{what} under {schedule:?}: the memory limit is reached\n{src}"),
             }
             with_errors += failed as usize;
         }

@@ -136,8 +136,13 @@ fn types_in_goal(g: &streamlog_core::Goal, out: &mut Vec<Ty>) {
 }
 
 /// Checks that a program is well-formed and well-typed (§1.6, §2): the standing hypotheses
-/// of §4. Every error found is reported.
+/// of §4. Every error found is reported. Runs on a stack that holds the deepest program
+/// the parsers accept (`streamlog_core::deep`).
 pub fn check_program(prog: &Program) -> Result<(), Vec<CheckError>> {
+    streamlog_core::deep(|| check(prog))
+}
+
+fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
     let mut errors = Vec::new();
     let mut fail = |place: String, msg: String| errors.push(CheckError { place, msg });
     let checker = Checker::new(prog);

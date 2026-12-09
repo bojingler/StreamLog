@@ -17,6 +17,6 @@ pub use controlled::ControlledRun;
 pub use explore::{Coverage, Ending, admits, check_script, inspect};
 pub use machine::{Enabled, Fired, Machine, Mailbox, Rule, State, Status, Task};
 pub use report::{deadlock_report, interruption_report};
-pub use run::{End, Environment, Schedule, Silent, run, show_trace};
+pub use run::{End, Environment, MAX_TASK_NESTING, Schedule, Silent, run, show_trace};
 pub use uncontrolled::UncontrolledRun;
 pub use validate::{task_typed, validate};

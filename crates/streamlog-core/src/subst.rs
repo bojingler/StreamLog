@@ -93,55 +93,133 @@ fn walk<'a>(t: &'a Term, bindings: &'a BTreeMap<Var, Term>) -> &'a Term {
     t
 }
 
+// None of the three functions below recurses: a term may be deeper than the thread's
+// stack (see `Term`).
+
 fn occurs(x: &Var, t: &Term, bindings: &BTreeMap<Var, Term>) -> bool {
-    match walk(t, bindings) {
-        Term::Var(y) => x == y,
-        Term::Ctor(_, args) | Term::Tup(args) => args.iter().any(|a| occurs(x, a, bindings)),
-        Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => false,
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        match walk(t, bindings) {
+            Term::Var(y) => {
+                if x == y {
+                    return true;
+                }
+            }
+            Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
+            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => {}
+        }
     }
+    false
 }
 
+/// The term, or the term a bound variable stands for, as an owned term.
+fn walked(t: Term, bindings: &BTreeMap<Var, Term>) -> Term {
+    if matches!(t, Term::Var(_)) { walk(&t, bindings).clone() } else { t }
+}
+
+/// Unifies the pairs of terms from left to right, depth first, binding a variable to the
+/// other term as soon as it meets one.
 fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
-    let a = walk(a, bindings).clone();
-    let b = walk(b, bindings).clone();
-    match (&a, &b) {
-        (Term::Var(x), Term::Var(y)) if x == y => true,
-        (Term::Var(x), _) => {
-            if occurs(x, &b, bindings) {
+    let mut stack = vec![(a.clone(), b.clone())];
+    while let Some((a, b)) = stack.pop() {
+        let mut a = walked(a, bindings);
+        let mut b = walked(b, bindings);
+        if let (Term::Var(x), Term::Var(y)) = (&a, &b) {
+            if x == y {
+                continue;
+            }
+        }
+        if let Term::Var(x) = &a {
+            let x = x.clone();
+            if occurs(&x, &b, bindings) {
                 return false;
             }
-            bindings.insert(x.clone(), b);
-            true
+            bindings.insert(x, b);
+            continue;
         }
-        (_, Term::Var(y)) => {
-            if occurs(y, &a, bindings) {
+        if let Term::Var(y) = &b {
+            let y = y.clone();
+            if occurs(&y, &a, bindings) {
                 return false;
             }
-            bindings.insert(y.clone(), a);
-            true
+            bindings.insert(y, a);
+            continue;
         }
-        (Term::Int(x), Term::Int(y)) => x == y,
-        (Term::Str(x), Term::Str(y)) => x == y,
-        (Term::Name(x), Term::Name(y)) => x == y,
-        // A set value is an atomic constant for unification (§1.3): equal iff same elements,
-        // which for canonical sets is structural equality.
-        (Term::Set(x), Term::Set(y)) => x == y,
-        (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
-            c.name == d.name && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, bindings))
+        match (&mut a, &mut b) {
+            (Term::Int(x), Term::Int(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Term::Str(x), Term::Str(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Term::Name(x), Term::Name(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            // A set value is an atomic constant for unification (§1.3): equal iff same elements,
+            // which for canonical sets is structural equality.
+            (Term::Set(x), Term::Set(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
+                if c.name != d.name || xs.len() != ys.len() {
+                    return false;
+                }
+                let pairs = std::mem::take(xs).into_iter().zip(std::mem::take(ys));
+                stack.extend(pairs.rev());
+            }
+            (Term::Tup(xs), Term::Tup(ys)) => {
+                if xs.len() != ys.len() {
+                    return false;
+                }
+                let pairs = std::mem::take(xs).into_iter().zip(std::mem::take(ys));
+                stack.extend(pairs.rev());
+            }
+            _ => return false,
         }
-        (Term::Tup(xs), Term::Tup(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, bindings))
-        }
-        _ => false,
     }
+    true
 }
 
 fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
-    match walk(t, bindings) {
-        Term::Ctor(c, args) => Term::Ctor(c.clone(), args.iter().map(|a| resolve(a, bindings)).collect()),
-        Term::Tup(args) => Term::Tup(args.iter().map(|a| resolve(a, bindings)).collect()),
-        other => other.clone(),
+    enum Step<'a> {
+        Visit(&'a Term),
+        Ctor(&'a crate::term::Ctor, usize),
+        Tup(usize),
     }
+    let mut steps = vec![Step::Visit(t)];
+    let mut built: Vec<Term> = Vec::new();
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Visit(t) => match walk(t, bindings) {
+                Term::Ctor(c, args) => {
+                    steps.push(Step::Ctor(c, args.len()));
+                    steps.extend(args.iter().rev().map(Step::Visit));
+                }
+                Term::Tup(args) => {
+                    steps.push(Step::Tup(args.len()));
+                    steps.extend(args.iter().rev().map(Step::Visit));
+                }
+                other => built.push(other.clone()),
+            },
+            Step::Ctor(c, n) => {
+                let args = built.split_off(built.len() - n);
+                built.push(Term::Ctor(c.clone(), args));
+            }
+            Step::Tup(n) => {
+                let args = built.split_off(built.len() - n);
+                built.push(Term::Tup(args));
+            }
+        }
+    }
+    built.pop().unwrap_or(Term::Int(0))
 }
 
 /// `mgu(t₁, t₂)`: an idempotent most general unifier whose variables are among those of

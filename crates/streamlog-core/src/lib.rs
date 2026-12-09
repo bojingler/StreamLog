@@ -5,6 +5,7 @@
 //! Both concrete syntaxes lower into this crate's types; the checker, the reference machine
 //! and the runtime consume them.
 
+mod deep;
 mod ids;
 mod print;
 mod proc;
@@ -13,6 +14,7 @@ mod semantics;
 mod subst;
 mod term;
 
+pub use deep::{DEEP_STACK, deep};
 pub use ids::{Name, Supply, Symbol, TaskId, Var};
 pub use print::{Printer, Style, program_to_string, value_to_string};
 pub use proc::{Action, Actual, AllKind, Cap, Goal, Mapper, Proc, Query};

@@ -93,6 +93,18 @@ Things to know:
   Decide in the host when the environment is done, and call `interrupt()`.
 - Inputs can be offered only while a task is receiving. To queue inputs ahead, keep them
   in the host and offer the next one at each `Quiescent`.
+- A value you `offer` may be as deep as memory allows (a list of a million elements is
+  fine), and so may the values a run sends back: nothing walks them recursively. Over the
+  line protocol, an input value nests at most 10,000 levels, because it goes through the
+  parser.
+- A run has no memory limit unless the host installs one: put
+  `#[global_allocator] static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;`
+  in the host and call `streamlog_memory::set_limit(Some(bytes))`. A run then stops with
+  `Event::Stopped(Stop::Resource(_))` when it passes seven eighths of the limit, as
+  `streamlog run --max-memory` does. The limit is for the whole process.
+- `load_formal`, `load_kl1`, `check_program` and `load` run on a large stack of their own,
+  so any thread may call them. `load_with` does not: for a program near the nesting limit
+  (10,000 levels), call it inside `streamlog_core::deep(|| …)`.
 
 ## From any other language: `streamlog run` over pipes
 

@@ -73,24 +73,77 @@ impl Printer {
     }
 
     pub fn term(&mut self, t: &Term) -> String {
-        match t {
-            Term::Var(x) => self.var(x),
-            Term::Int(n) => n.to_string(),
-            Term::Str(s) => format!("{:?}", s.as_ref()),
-            Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
-            Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
-            Term::Name(n) => self.name(n),
-            Term::Set(elems) => format!("{{{}}}", self.terms(elems)),
-            Term::Tup(args) => format!("tup({})", self.terms(args)),
-        }
+        self.joined(std::slice::from_ref(t), "")
     }
 
     pub fn terms(&mut self, ts: &[Term]) -> String {
-        ts.iter().map(|t| self.term(t)).collect::<Vec<_>>().join(",")
+        self.joined(ts, ",")
     }
 
     fn args(&mut self, ts: &[Term]) -> String {
-        ts.iter().map(|t| self.term(t)).collect::<Vec<_>>().join(", ")
+        self.joined(ts, ", ")
+    }
+
+    /// The terms separated by `sep`, the arguments inside them by `,`. Written with a stack
+    /// in the heap, because a term may be deeper than the thread's stack (see [`Term`]).
+    fn joined(&mut self, ts: &[Term], sep: &'static str) -> String {
+        enum Piece<'a> {
+            Term(&'a Term),
+            Text(&'static str),
+        }
+        fn push_all<'a>(stack: &mut Vec<Piece<'a>>, ts: &'a [Term], sep: &'static str) {
+            for (i, t) in ts.iter().enumerate().rev() {
+                stack.push(Piece::Term(t));
+                if i > 0 {
+                    stack.push(Piece::Text(sep));
+                }
+            }
+        }
+        let mut out = String::new();
+        let mut stack = Vec::new();
+        push_all(&mut stack, ts, sep);
+        while let Some(piece) = stack.pop() {
+            let t = match piece {
+                Piece::Text(s) => {
+                    out.push_str(s);
+                    continue;
+                }
+                Piece::Term(t) => t,
+            };
+            let (open, close, inner) = match t {
+                Term::Var(x) => {
+                    let v = self.var(x);
+                    out.push_str(&v);
+                    continue;
+                }
+                Term::Int(n) => {
+                    let _ = write!(out, "{n}");
+                    continue;
+                }
+                Term::Str(s) => {
+                    let _ = write!(out, "{:?}", s.as_ref());
+                    continue;
+                }
+                Term::Name(n) => {
+                    let v = self.name(n);
+                    out.push_str(&v);
+                    continue;
+                }
+                Term::Ctor(c, args) => {
+                    out.push_str(c.name.as_str());
+                    if args.is_empty() {
+                        continue;
+                    }
+                    ("(", ")", args.as_slice())
+                }
+                Term::Set(elems) => ("{", "}", &elems[..]),
+                Term::Tup(args) => ("tup(", ")", args.as_slice()),
+            };
+            out.push_str(open);
+            stack.push(Piece::Text(close));
+            push_all(&mut stack, inner, ",");
+        }
+        out
     }
 
     pub fn query(&mut self, q: &Query) -> String {
@@ -172,7 +225,13 @@ impl Printer {
 }
 
 /// Prints a whole program in the formal syntax.
+///
+/// Runs on a stack that holds the deepest program the parsers accept (`crate::deep`).
 pub fn program_to_string(prog: &Program, style: Style) -> String {
+    crate::deep(|| print_program(prog, style))
+}
+
+fn print_program(prog: &Program, style: Style) -> String {
     let mut out = String::new();
     let pr = Printer::new(style);
     for d in &prog.datas {

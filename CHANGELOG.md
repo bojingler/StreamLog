@@ -24,6 +24,56 @@ The CUDA device is written and unverified: it has never been executed. The Lean 
 
 ### Added
 
+- The Lean proof of (A3) (`proofs/StreamLog/Unify.lean`): most general unifiers exist
+  (`exists_mgu`, by the Martelli–Montanari steps written as an induction on the variables
+  and the size of the problem) and preserve types (`mguTyped`): the mgu it builds keeps an
+  invariant that each equation has some common type, which needs no uniqueness of the type
+  of `{}`, and every other mgu inherits it, without uniqueness of mgus up to renaming.
+  Theorem 1, Lemma 4(iii), Lemma 5 and the progress of a search hold without hypotheses
+  about unifiers (`theorem1'` and the other primed corollaries).
+- `streamlog --version` (also `-V` and `version`): the version, its stage (alpha while the
+  major version is 0), the commit the binary was built from, the specification it
+  implements (v0.8) and the devices built in.
+- A nesting limit for programs: a term, a type or one sequence of actions may nest at most
+  10,000 levels (`streamlog_syntax::MAX_NESTING`), and a KL1 clause may have at most that
+  many implicit variables. A deeper program is refused with a diagnostic (status 65), where
+  the parser used to overflow its stack. Input lines of the line protocol go through the
+  same parser and have the same bound.
+- `streamlog_core::deep`: runs a closure on a thread with a stack of 256 MiB of address
+  space. Loading, checking, compiling and printing a program run on it, so the deepest
+  program the parsers accept goes through every pass on any thread.
+- A memory limit: every command takes `--max-memory <MiB>` (default 8192) or
+  `--max-memory none`. A run that passes seven eighths of it stops at its next safe point
+  with status 5 and a report; an allocation that would pass the limit itself ends the
+  process with status 5 and a message. Counted by the new crate `streamlog-memory`, an
+  allocator that counts the bytes in use per thread, adds them to a total every 64 KiB, and
+  passes every call on to the system allocator; an embedding host may install it too. It
+  is the second crate with `unsafe` code, because the allocator interface of Rust is an
+  unsafe trait. Before, a program that spawned or built without end grew until the system
+  ran out of memory.
+- A resource stop on the reference machine: `ref run` stops with status 5 when the process
+  of a task, or a goal of its search, nests more than 50,000 levels
+  (`streamlog_psi::MAX_TASK_NESTING`), where it used to overflow its stack.
+- `crates/streamlog-pim/tests/fuzz.rs`: random edits of the programs of the conformance
+  suite (assembled with their fixtures, once per query operator) and of the skills, in
+  both syntaxes, four per property run: token edits, and edits of whole actions, clauses
+  and literals, which keep about a fifth of the programs well typed. Each edit must be
+  refused with a diagnostic or accepted, and an accepted program runs on the reference
+  machine with the validator on and on the parallel runtime, whose run must be an
+  execution of the reference machine. With `STREAMLOG_PROPERTY_RUNS=2000`: 8,000 edits,
+  1,553 accepted, 1,497 of their runs shown to be executions of the model and 56 without
+  conclusion, no failure (2026-12-09, 62 s, under a memory limit of 1 GiB in use).
+- `crates/streamlog-pim/tests/deep.rs`: a list of a million elements built, sent, compared,
+  typed and printed on both machines, values that deep offered by the host, programs as
+  deep as the parsers allow, and a task and a search goal of the reference machine a tenth
+  as deep as its limit, validated after every transition on a tenth of its stack.
+- A test that the owner of an `if` searched in parts runs the first part in depth-first
+  order while tasks fill every worker (`orpar.rs`), which no test caught before: with the
+  owner running only the part it kept, the query was never decided.
+- `SECURITY.md` (how to report a security problem, what counts as one, the trust model)
+  and `THIRD-PARTY-NOTICES.txt` (the software of others the repository uses, and what of it
+  is in a build: nothing outside the Rust standard library).
+
 - Or-parallel `all` on the parallel runtime (`streamlog-pim`, module `orpar`), Stage 4.
   When a task's search for `all` ends a turn while workers wait with nothing to do, it
   hands them its oldest untried alternatives: each part gets a copy of the bindings as
@@ -276,6 +326,24 @@ The CUDA device is written and unverified: it has never been executed. The Lean 
   their required events.
 
 ### Changed
+
+- Every walk over a term is iterative: comparing, ordering, hashing, cloning, dropping,
+  printing, unifying, substituting and the occurs check in `streamlog-core`; the store,
+  its occurs check and its type check in `streamlog-pim`; the checker's typing of terms;
+  matching in the reference machine's search. A term built at run time may be as deep as
+  memory allows: a list of a million elements used to overflow the stack.
+- Dropping a program no longer recurses over its processes.
+- `streamlog_psi::admits`, the search for an execution of the reference machine with the
+  labels of a run, counts the states waiting to be visited against its budget, and gives
+  no conclusion when the memory limit is passed. A program that spawns without end has
+  larger states at every step, and the search held 74 GB before its count of visited
+  states reached the budget.
+- The device `cuda` opens only in a build with the feature `cuda`
+  (`cargo build --features cuda`): it is unverified, and a default build should not offer
+  it. Without the feature it reports that it is unverified.
+- `streamlog-syntax`: a constructor or procedure whose declaration was refused is reported
+  as such, where the lowering stopped on an internal check (status 70). Found by the new
+  fuzz test.
 
 - `streamlog-core`: symbols are interned. A symbol was a reference-counted string, so
   every copy of a term changed the counts of the same few strings, from every worker at
@@ -829,14 +897,14 @@ of five runs.
   R13, R15, R16, R19, R20 and R21 as checked examples; Lemma 4(iii); Lemma 5(a) to (e1)
   and the first part of (e2); the first invariant of Lemma 8; the uniqueness of answers of
   Lemma 6(b); and **Theorem 1**, preservation, for every rule of §3.3–§3.6 and R-HALT.
-- What Theorem 1 rests on. Two hypotheses: `Program.Ok`, the standing assumptions of §4
-  with "every clause variant is well-typed" assumed and not derived; and `MguTyped`, that
-  a most general unifier of terms of equal types preserves types ((A3)), which the
-  specification cites as the standard argument and which is **not proved**: its statement
-  and that of the existence of mgus are in `Open.lean`, with `sorry`, outside what the
-  root imports. One reading: the theorem is about tasks as written. That each step of the
-  specification, which identifies tasks up to renaming, has such a representative is not
-  mechanized.
+- What Theorem 1 rests on: `Program.Ok`, the standing assumptions of §4 with "every
+  clause variant is well-typed" assumed and not derived. (A3), that a most general unifier
+  of terms of equal types exists and preserves types, which the specification cites as
+  the standard argument, is proved (`Unify.lean`, 2026-12-09): `theorem1'` and the primed
+  corollaries of Lemma 4(iii), Lemma 5 and `lemma5_b_progress` need no hypothesis about
+  unifiers. `Open.lean` states nothing any more. One reading: the theorem is about tasks as
+  written. That each step of the specification, which identifies tasks up to renaming, has
+  such a representative is not mechanized.
 - Not formulated: the final instances of Lemma 5(e2), Lemma 5(e3), Lemma 6(a), the
   step-for-step part of 6(b), 6(c), the second and third invariant of Lemma 8. Lemma 7,
   Corollary 1.1 and Theorems 2–5 were not in scope.

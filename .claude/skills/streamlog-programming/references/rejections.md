@@ -65,6 +65,9 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `the type of Y cannot be inferred from the declarations; bind it with exists Y : τ` | a KL1 implicit variable with no typed position | write `exists Y : τ` |
 | `expected ., found main` | a KL1 directive without its final full stop | end every KL1 item with `.` |
 | `a program has one initial process` | two `main`/`P₀` | merge them, with `\|` or `spawn` |
+| `the program nests more than 10000 levels deep here (terms in terms, or actions in one sequence)` | a term literal, a type or one sequence of actions nested that deep, such as a list of 10,000 elements written as `cons(…)` | build long data at run time (a recursive predicate, or input), and split long sequences into procedures |
+| `the clause has more than 10000 implicit variables` | a KL1 clause with that many variables | split the clause |
+| `constructor c belongs to a data declaration that has an error` | the declaration of `c`'s data type was itself rejected, for instance for an unknown argument type | fix the error reported for the `data` declaration |
 
 ## Examples the test suite keeps honest
 

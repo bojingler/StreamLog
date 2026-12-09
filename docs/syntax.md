@@ -229,6 +229,13 @@ core program as the formal version above, up to the spelling of variables.
   `tabled all` or `@gpu all`. Set literals `{…}` appear only as values, in inputs and in
   test scripts.
 - **Exactly one initial process.**
+- **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type
+  inside a type, each action of a sequence, each binder, each branch of an `if` and each
+  parallel component opens one level, and so does each implicit variable of a KL1 clause.
+  A deeper program is refused with a diagnostic (status 65). Input values on the line
+  protocol are read by the same parser and have the same bound. Terms built at run time,
+  and values a host offers through the embedding API, have none: they are as deep as
+  memory allows.
 
 ## Values
 
@@ -266,7 +273,18 @@ Exit status (§5, X1 to X5):
 | 2 | Deadlocked: `δ`, no `err`. The deadlock report precedes the exit |
 | 3 | Deadlocked with errors |
 | 4 | Terminated from outside: standard input ended while the run was waiting. No outcome is reported, since the run has none |
-| 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached. A diagnostic precedes the exit |
+| 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached, or the process of a task, or a goal of its search, nested more than 50,000 levels (it grows with every call that is not the last of its body). Both: the memory limit was reached (`--max-memory`). A diagnostic precedes the exit |
+
+**Memory.** Every command takes `--max-memory <MiB>` (default 8192) or `--max-memory none`:
+the memory the process may ask of the system allocator. A run that passes seven eighths of
+it stops at its next safe point, a transition of a task or a turn of a part of a search,
+with status 5 and the report of an interrupted run. A single transition may allocate much
+(a term that the reference machine copies, say), so if the limit itself is reached first,
+the process writes `streamlog: resource stop: the memory limit of N MiB is reached` and
+exits with status 5 at once, without a report. What is counted is what the program asks
+for; the system allocator keeps some memory of its own, so the size of the process seen
+by the system is somewhat larger. With `--max-memory none`, running out of memory ends the
+process with an abort: a Rust program cannot report a failed allocation.
 
 A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
@@ -313,6 +331,15 @@ Options of `ref run`: `--schedule round-robin` (the default; every execution it 
 fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of
 configuration typing (§4.1) after every transition.
 
+`streamlog --version` prints the version of the build, its stage (alpha while the major
+version is 0), the commit it was built from, the specification it implements, and the
+devices built in, for example:
+
+```text
+streamlog 0.1.0-dev (alpha), commit 4b55824, specification v0.8
+devices built in: cpu, rows, host, cores, metal, opencl, xpu
+```
+
 ### Embedding
 
 A Rust host uses the runtime without the line protocol, through `streamlog_pim::Machine`:
@@ -331,6 +358,24 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `interrupt()` | Ends the run from outside and says whether it was waiting |
 | `device_diagnostics()` | What a device failed on, if a batch had to be evaluated on `cpu` instead |
 | `test_log()` | Test mode: the batch record and the test event sequence of §5.1, if the configuration asked for them |
+
+A host that wants the memory limit of the command line installs the allocator of
+`streamlog_memory` (`#[global_allocator] static MEMORY: streamlog_memory::Counting =
+streamlog_memory::Counting;`) and calls `streamlog_memory::set_limit(Some(bytes))`: a run
+then ends with `Event::Stopped(Stop::Resource(_))` when the memory in use passes seven
+eighths of the limit (or the point set with `set_soft_limit`), and an allocation that
+would pass the limit fails, which aborts the process unless `exit_at_limit` asked for an
+exit instead. The limit belongs to the process, not to one machine. Without the allocator,
+nothing is counted.
+
+The passes over a program recurse once per level of its nesting. `load_formal`,
+`load_kl1`, `parse_value`, `check_program`, `streamlog_pim::load`, `program_to_string` and
+`program_to_kl1` run on a stack of their own that holds the deepest program the parsers
+accept (`streamlog_core::deep`, 256 MiB of address space), so they work on any thread. A
+`Program` can be dropped on any thread. `load_with` and the reference machine
+(`streamlog_psi`) run on the caller's stack: for a program near the nesting limit, call them
+inside `streamlog_core::deep`. Terms built at run time, and values offered with `offer`, are
+walked without recursion everywhere.
 
 `Config` says how a run is executed: `workers`, `quantum`, `max_tasks`; `jitter`, a seed
 that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
