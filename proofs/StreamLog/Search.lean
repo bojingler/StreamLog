@@ -8,8 +8,11 @@ with history of (e) use the same argument.
 
 Standing hypotheses that appear as premises: `P.Ok` (the clauses are
 well-typed and well-moded) and `MguTyped` ((A3) for most general unifiers).
+`MguTyped` is proved (`mguTyped`, in `Unify`); the primed statements
+(`lemma5_b'`, …, `lemma5_e1'`) are the ones with it discharged.
 -/
 import StreamLog.PureAux
+import StreamLog.Unify
 
 namespace StreamLog
 
@@ -388,6 +391,45 @@ theorem lemma5_trav (hP : P.Ok) (hmgu : MguTyped P.D) {p : PredSym}
   obtain ⟨sig, hs, hroot⟩ := lemma5_a hr
   exact ⟨sig, hs, Trav.inv hP hmgu hroot h⟩
 
+/-! #### Lemma 5 (b) to (d) without the hypothesis `MguTyped`
+
+`MguTyped` is proved (`mguTyped`, in `Unify`). The statements above keep it as
+a premise; these are the same statements with it discharged. -/
+
+theorem lemma5_b' (hP : P.Ok) {b : Branch} {Ξ Ξ' : Stack}
+    (hb : WellModed P.D Δ ū τs b) (hstep : SStep P (b :: Ξ) Ξ') :
+    ∃ bs : List Branch, Ξ' = bs ++ Ξ ∧ ∀ b', b' ∈ bs → WellModed P.D Δ ū τs b' :=
+  lemma5_b hP (mguTyped P.D) hb hstep
+
+theorem lemma5_b_stack' (hP : P.Ok) {Ξ Ξ' : Stack}
+    (hΞ : ∀ b, b ∈ Ξ → WellModed P.D Δ ū τs b) (hstep : SStep P Ξ Ξ') :
+    ∀ b, b ∈ Ξ' → WellModed P.D Δ ū τs b :=
+  lemma5_b_stack hP (mguTyped P.D) hΞ hstep
+
+theorem lemma5_c' (hP : P.Ok) {b₀ b : Branch} {π : List Nat}
+    (hroot : WellModed P.D Δ ū τs b₀) (hn : Node P b₀ π b) : WellModed P.D Δ ū τs b :=
+  lemma5_c hP (mguTyped P.D) hroot hn
+
+theorem lemma5_d' (hP : P.Ok) {Ξ₀ Ξ : Stack}
+    (h₀ : ∀ b, b ∈ Ξ₀ → WellModed P.D Δ ū τs b) (hm : Star (Move P) Ξ₀ Ξ) :
+    ∀ b, b ∈ Ξ → WellModed P.D Δ ū τs b :=
+  lemma5_d hP (mguTyped P.D) h₀ hm
+
+theorem Trav.inv' (hP : P.Ok) {p : PredSym}
+    (hroot : WellModed P.D Δ ū τs (rootBranch p ū)) {c : IterCfg} (h : Trav P p ū c) :
+    (∀ b, b ∈ c.1 → WellModed P.D Δ ū τs b) ∧
+      ∀ η, η ∈ c.2 → ∃ r, IsMgu η ū r ∧ (∀ x, x ∉ Term.varsL r) ∧
+        TyL P.D Δ Ctx.empty r τs :=
+  Trav.inv hP (mguTyped P.D) hroot h
+
+theorem lemma5_trav' (hP : P.Ok) {p : PredSym}
+    (hr : Realized P.D Δ p ū) {c : IterCfg} (h : Trav P p ū c) :
+    ∃ sig, HasPredSig P.D p sig ∧
+      (∀ b, b ∈ c.1 → WellModed P.D Δ ū (sig.map Prod.snd) b) ∧
+      ∀ η, η ∈ c.2 → ∃ r, IsMgu η ū r ∧ (∀ x, x ∉ Term.varsL r) ∧
+        TyL P.D Δ Ctx.empty r (sig.map Prod.snd) :=
+  lemma5_trav hP (mguTyped P.D) hr h
+
 end Lemma5
 
 /-! ### Lemma 5(e): path witnesses -/
@@ -480,6 +522,17 @@ theorem lemma5_e1 (hP : P.Ok) (hmgu : MguTyped P.D) {b₀ b : HBranch}
   induction hpath with
   | refl => exact hroot
   | tail _ hc ih => exact lemma5_e1_step hP hmgu ih hc
+
+/-- `lemma5_e1_step` without the hypothesis `MguTyped` (proved: `mguTyped`). -/
+theorem lemma5_e1_step' (hP : P.Ok) {b b' : HBranch}
+    (hb : WellModedH P.D Δ τs b) (hc : HChild P b b') : WellModedH P.D Δ τs b' :=
+  lemma5_e1_step hP (mguTyped P.D) hb hc
+
+/-- `lemma5_e1` without the hypothesis `MguTyped` (proved: `mguTyped`). -/
+theorem lemma5_e1' (hP : P.Ok) {b₀ b : HBranch}
+    (hroot : WellModedH P.D Δ τs b₀) (hpath : Star (HChild P) b₀ b) :
+    WellModedH P.D Δ τs b :=
+  lemma5_e1 hP (mguTyped P.D) hroot hpath
 
 /-- Lemma 5(e1) at the root: `h = vars(ū)`, each variable at its type. -/
 theorem lemma5_e1_root {D : Decls} {p : PredSym} {ū : List Term} {Γ Γ₁ : Ctx} (hU : Γ.AllU)

@@ -29,8 +29,9 @@ inductive TyL (D : Decls) (Δ : NCtx) (Γ : Ctx) : List Term → List Ty → Pro
 /-- (A3) for most general unifiers: "the standard argument for many-sorted
 unification with occurs-check" (§4.2). An mgu of two well-typed tuples of the
 same types is type-preserving. (A1) and (A2) hold by the definition of
-`IsMgu`. This is a hypothesis of the statements that apply a unifier; it is
-not derived in this development (`Open.lean`). -/
+`IsMgu`. This is a premise of the statements that apply a unifier; it is
+proved as `mguTyped` (`Unify.lean`), and each of those statements has a
+primed form with the premise discharged. -/
 def MguTyped (D : Decls) : Prop :=
   ∀ (Δ : NCtx) (Γ : Ctx) (ts us : List Term) (τs : List Ty) (θ : Subst),
     TyL D Δ Γ ts τs → TyL D Δ Γ us τs → IsMgu θ ts us →

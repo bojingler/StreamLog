@@ -15,6 +15,7 @@ import StreamLog.DynBasic
 import StreamLog.RegressionDyn
 import StreamLog.Strengthen
 import StreamLog.PureAux
+import StreamLog.Unify
 import StreamLog.Search
 import StreamLog.SearchProgress
 import StreamLog.PresAux

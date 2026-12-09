@@ -537,8 +537,9 @@ end QParams
 /-! ### Most general unifiers are admissible -/
 
 /-- An mgu of two tuples that are typed under `Γ` at the same types is
-admissible for `Γ`: (A1) and (A2) by the convention on mgus, (A3) by the
-standing hypothesis `MguTyped`. -/
+admissible for `Γ`: (A1) and (A2) by the convention on mgus, (A3) by
+`MguTyped` (proved as `mguTyped`; `IsMgu.admissible'` in `Unify` is this
+statement without the premise). -/
 theorem IsMgu.admissible {D : Decls} {Δ : NCtx} {Γ : Ctx} (hmgu : MguTyped D) {θ : Subst}
     {ts us : List Term} {τs : List Ty} (hθ : IsMgu θ ts us) (hts : TyL D Δ Γ ts τs)
     (hus : TyL D Δ Γ us τs) : Admissible D Δ Γ θ where

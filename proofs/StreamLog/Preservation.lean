@@ -7,6 +7,9 @@ rewrite one task (`lstep_preserves`), then R-END, R-PAR, R-SPAWN and R-ERROR
 (`tstep_preserves`), then the two halting rules.
 
 Standing hypotheses that appear as premises: `P.Ok` and `MguTyped`.
+`MguTyped` is proved (`mguTyped`, in `Unify`); `theorem1'`,
+`theorem1_identified'`, `theorem1_star'` (and `lstep_preserves'`,
+`tstep_preserves'`) are the statements with it discharged.
 -/
 import StreamLog.PresAux
 
@@ -376,6 +379,43 @@ theorem theorem1_star {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NCtx
     · cases e
     · rw [Option.some.inj e]
       exact ⟨Δ₂, fun n σ hn => hle₂ n σ (hle₁ n σ hn), hwt₂⟩
+
+/-! ### Theorem 1 without the hypothesis `MguTyped`
+
+`MguTyped` is proved (`mguTyped`, in `Unify`). The statements above keep it as
+a premise; these are the same statements with it discharged, so Theorem 1
+rests on the standing hypothesis `P.Ok` alone. -/
+
+theorem lstep_preserves' {P : Program} (hP : P.Ok) {Δ : NCtx}
+    {Φ : FStore} {M : MBoxes} {T : Tasks} {Pis : Ident → PCtx} (h : WTW P Δ ⟨Φ, M, T⟩ Pis)
+    {i : Ident} {t : Task} (hi : T i = some t) {ℓ : Label} {Φ' : FStore} {M' : MBoxes}
+    {t' : Task}
+    (hl : LStep P (fun c => ∃ j tj, j ≠ i ∧ T j = some tj ∧ c ∈ tj.proc.bn) Φ M t ℓ Φ' M' t') :
+    ∃ Δ', Δ.Le Δ' ∧ WT P Δ' ⟨Φ', M', setAt T i (some t')⟩ :=
+  lstep_preserves hP (mguTyped P.D) h hi hl
+
+theorem tstep_preserves' {P : Program} (hP : P.Ok) {Δ : NCtx}
+    {S : State} {Pis : Ident → PCtx} (h : WTW P Δ S Pis) {ℓ : Label} {i : Ident} {S' : State}
+    (hstep : TStep P S ℓ i S') : ∃ Δ', Δ.Le Δ' ∧ WT P Δ' S' :=
+  tstep_preserves hP (mguTyped P.D) h hstep
+
+/-- **Theorem 1 (Subject reduction)**, under the standing hypothesis `P.Ok`
+only. -/
+theorem theorem1' {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State}
+    {ℓ : Label} {o : Option State} (hwt : WT P Δ S) (hstep : Step P S ℓ o) :
+    (o = none ∧ (ℓ = .ok ∨ ℓ = .dead)) ∨
+      ∃ S' Δ', o = some S' ∧ Δ.Le Δ' ∧ WT P Δ' S' :=
+  theorem1 hP (mguTyped P.D) hwt hstep
+
+theorem theorem1_identified' {P : Program} (hP : P.Ok) {Δ : NCtx}
+    {C C' : IConfig} {ℓ : Label} {i : Ident} (hwt : WT P Δ C.S) (hstep : IStep P C ℓ i C') :
+    ∃ Δ', Δ.Le Δ' ∧ WT P Δ' C'.S ∧ (C.Ok → C'.Ok) :=
+  theorem1_identified hP (mguTyped P.D) hwt hstep
+
+theorem theorem1_star' {P : Program} (hP : P.Ok) {Δ : NCtx} {S S' : State}
+    (hwt : WT P Δ S) (hexec : Star (fun S₁ S₂ => ∃ ℓ, Step P S₁ ℓ (some S₂)) S S') :
+    ∃ Δ', Δ.Le Δ' ∧ WT P Δ' S' :=
+  theorem1_star hP (mguTyped P.D) hwt hexec
 
 /-- `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` holds for a well-typed main process, with
 `Π = ∅` (§4.1). -/

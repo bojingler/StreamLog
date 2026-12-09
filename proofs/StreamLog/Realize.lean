@@ -13,7 +13,10 @@ The lemma has two parts.
   (`Realizes.seq`, `lemma4_iiib_unifier`, with the instances
   `lemma4_iiib_unify`, `lemma4_iiib_dest`, `lemma4_iiib_answer`,
   `lemma4_iiib_once`), and a new variable (`lemma4_iiib_newvar`,
-  `lemma4_iii_exists`).
+  `lemma4_iii_exists`). The unifier instances take `MguTyped` as a premise;
+  it is proved (`mguTyped`, in `Unify`), and `lemma4_iiib_unify'`,
+  `lemma4_iiib_dest'`, `lemma4_iiib_answer'`, `lemma4_iiib_once'` are the
+  instances with it discharged.
 
 Each (iii-b) statement has two halves: the new substitution realizes the
 continuation context over the new residual context, and the successor of the
@@ -832,6 +835,39 @@ theorem lemma4_iiib_once {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D)
   have hans := lemma5_d_answer (hinv.1 (r, .nil) (List.mem_cons.mpr (Or.inl rfl)))
   rw [e]
   exact lemma4_iiib_answer hmgu hρ ha hans.1 hans.2 hθ
+
+/-! #### The unifier instances without the hypothesis `MguTyped`
+
+`MguTyped` is proved (`mguTyped`, in `Unify`); these are the four instances
+above with it discharged. -/
+
+theorem lemma4_iiib_unify' (hρ : Realizes D Δ Pi ρ Γ Γ') {t₁ t₂ : Term}
+    {τ : Ty} (h₁ : HasTy D Δ Γ t₁ τ) (h₂ : HasTy D Δ Γ t₂ τ) {θ : Subst}
+    (hθ : IsMgu θ [t₁.subst ρ] [t₂.subst ρ]) :
+    Admissible D Δ Γ' θ ∧ Realizes D Δ Pi (ρ ;ₛ θ) (Γ.markEq t₁ t₂) (Γ'.act θ) :=
+  lemma4_iiib_unify (mguTyped D) hρ h₁ h₂ hθ
+
+theorem lemma4_iiib_dest' (hρ : Realizes D Δ Pi ρ Γ Γ') {d s : Term}
+    {τ : Ty} (hd : HasTy D Δ Γ d (.set τ)) (hs : HasTy D Δ Ctx.empty s (.set τ)) {θ : Subst}
+    (hθ : IsMgu θ [d.subst ρ] [s]) :
+    Admissible D Δ Γ' θ ∧ Realizes D Δ Pi (ρ ;ₛ θ) (Γ.mark d.vars) (Γ'.act θ) :=
+  lemma4_iiib_dest (mguTyped D) hρ hd hs hθ
+
+theorem lemma4_iiib_answer' (hρ : Realizes D Δ Pi ρ Γ Γ')
+    {sig : List (IO × Ty)} {ū r : List Term} (ha : QArgs D Δ Γ sig ū)
+    (hrc : ∀ x, x ∉ Term.varsL r) (hrt : TyL D Δ Ctx.empty r (sig.map Prod.snd))
+    {θ : Subst} (hθ : IsMgu θ (Term.substL ρ ū) r) :
+    Admissible D Δ Γ' θ ∧
+      Realizes D Δ Pi (ρ ;ₛ θ) (Γ.mark (Term.varsL (qOuts sig ū))) (Γ'.act θ) :=
+  lemma4_iiib_answer (mguTyped D) hρ ha hrc hrt hθ
+
+theorem lemma4_iiib_once' {P : Program} (hP : P.Ok)
+    (hρ : Realizes P.D Δ Pi ρ Γ Γ') {p : PredSym} {ū : List Term} {Γ₁ : Ctx}
+    (hq : Query P.D Δ Γ p ū Γ₁) {r : List Term} {Ξ : Stack} {Y : List Subst}
+    (htrav : Trav P p (Term.substL ρ ū) ((r, .nil) :: Ξ, Y)) {θ : Subst}
+    (hθ : IsMgu θ (Term.substL ρ ū) r) :
+    Admissible P.D Δ Γ' θ ∧ Realizes P.D Δ Pi (ρ ;ₛ θ) Γ₁ (Γ'.act θ) :=
+  lemma4_iiib_once hP (mguTyped P.D) hρ hq htrav hθ
 
 /-! #### A new variable (R-EXISTS) -/
 

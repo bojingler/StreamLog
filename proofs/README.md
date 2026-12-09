@@ -14,13 +14,13 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build: `lake build` succeeds (48 jobs) with no warning. No
+State of the build: `lake build` succeeds (50 jobs) with no warning. No
 `sorry` and no `axiom` occurs in any module that the root imports. A scan
-of every declaration of those modules with `Lean.collectAxioms` (944
-theorems, auxiliary ones included, and 1027 definitions) finds only
+of every declaration of those modules with `Lean.collectAxioms` (2026-12-09:
+1074 theorems, auxiliary ones included, and 1074 definitions) finds only
 `propext`, `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared
-axiom. `StreamLog/Open.lean` is not imported by the root; it holds two
-statements with `sorry` (see "Open").
+axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
+statement at present (see "Open").
 
 ## Conventions of the development
 
@@ -50,10 +50,11 @@ statements with `sorry` (see "Open").
 | `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; the standing hypotheses `Program.Ok` and `MguTyped` |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21 |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
+| `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |
 | `PresAux`, `Preservation` | Theorem 1 |
 | `Realize` | Lemma 4(iii) |
-| `Open` | formulated, not proved (not imported by the root) |
+| `Open` | formulated, not proved (not imported by the root); no statement at present |
 
 ## Map of §4
 
@@ -74,6 +75,8 @@ section; **part** partly; **—** not formulated.
 | (U1) | `U1`, `U1_of_closed`, `U1_allU` | `Facts` | P |
 | (U2) | `U2` | `Facts` | P |
 | (U3) | `U3`, `U3_vars` | `Facts` | P |
+| Existence of `mgu(t₁, t₂)` (convention before Lemma 1, §1.7): unifiable terms have an mgu in the sense of `IsMgu` | `exists_mgu`; `mguExists` (`SearchProgress`) | `Unify` | P |
+| (A3) for `mgu(t₁, t₂)` (§4.2, after (A3)): every mgu of two lists typed at the same types is type-preserving | `mguTyped`; `TyPres.of_mgu`, `IsMgu.admissible'` | `Unify` | P |
 
 ### §4.2, lemmas
 
@@ -91,16 +94,16 @@ section; **part** partly; **—** not formulated.
 | Lemma 4(ii) | `lemma4_ii`, `lemma4_ii_names`, `Realizes.weaken_names` | `Weaken` | P |
 | Lemma 4(iii-a) | `lemma4_iiia`, `Proc.ex_rename` | `Realize` | P |
 | Lemma 4(iii-b), value for a binder | `lemma4_iiib_value`, `Realizes.upd_value` | `Realize` | P |
-| Lemma 4(iii-b), unifier | `Realizes.seq`, `Realizes.seq_mark`, `Realizes.subst_seq`, `lemma4_iiib_unifier`; instances `lemma4_iiib_unify` (R-UNIFY), `lemma4_iiib_dest` (R-ALL-DONE, R-TAB-ALL, R-GPU-ALL), `lemma4_iiib_answer`, `lemma4_iiib_once` (R-ONCE-YES, R-IF-YES) | `Realize` | P\* (`MguTyped`; `Program.Ok` for `lemma4_iiib_once`) |
+| Lemma 4(iii-b), unifier | `Realizes.seq`, `Realizes.seq_mark`, `Realizes.subst_seq`, `lemma4_iiib_unifier`; instances `lemma4_iiib_unify'` (R-UNIFY), `lemma4_iiib_dest'` (R-ALL-DONE, R-TAB-ALL, R-GPU-ALL), `lemma4_iiib_answer'`, `lemma4_iiib_once'` (R-ONCE-YES, R-IF-YES); the unprimed instances take `MguTyped` (proved) as a premise | `Realize` | P; P\* (`Program.Ok`) for `lemma4_iiib_once'` |
 | Lemma 4(iii-b), new variable | `lemma4_iiib_newvar`, `Realizes.upd_var` | `Realize` | P |
 | Lemma 4(iii), (iii-a) then (iii-b) for R-EXISTS | `lemma4_iii_exists` | `Realize` | P |
 | Lemma 4(iv) | `lemma4_iv` | `Expand` | P |
 | Lemma 5(a) | `lemma5_a`, `lemma5_a_sig` (`PresAux`) | `Search` | P |
-| Lemma 5(b), the step keeps branches well-moded | `lemma5_b`, `lemma5_b_stack` | `Search` | P\* (`Program.Ok`, `MguTyped`) |
-| Lemma 5(b), an S-rule applies; S-MEMBER is never stuck; a call is a realized query | `lemma5_b_progress`, `IsMgu.unifiable`, `WM.member_shape`, `WM.call_realized` | `SearchProgress`, `Search` | P\* (`MguExists`, `VariantsExist`) |
-| Lemma 5(c) | `lemma5_c` | `Search` | P\* |
-| Lemma 5(d) | `lemma5_d`, `lemma5_d_answer`, `lemma5_d_subst` | `Search` | P\* |
-| Lemma 5(e1) | `lemma5_e1`, `lemma5_e1_root` | `Search` | P\* |
+| Lemma 5(b), the step keeps branches well-moded | `lemma5_b'`, `lemma5_b_stack'` (unprimed: with the premise `MguTyped`) | `Search` | P\* (`Program.Ok`) |
+| Lemma 5(b), an S-rule applies; S-MEMBER is never stuck; a call is a realized query | `lemma5_b_progress'` (unprimed: with the premise `MguExists`), `IsMgu.unifiable`, `WM.member_shape`, `WM.call_realized` | `SearchProgress`, `Search` | P\* (`VariantsExist`) |
+| Lemma 5(c) | `lemma5_c'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
+| Lemma 5(d) | `lemma5_d'` (unprimed: with `MguTyped`), `lemma5_d_answer`, `lemma5_d_subst` | `Search` | P\* (`Program.Ok`) |
+| Lemma 5(e1) | `lemma5_e1'`, `lemma5_e1_step'` (unprimed: with `MguTyped`), `lemma5_e1_root` | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(e2), `O = ∅` and the history is variable-free and typed | `lemma5_e2` | `Search` | P |
 | Lemma 5(e2), final instances `↓` | | | — |
 | Lemma 5(e3) | | | — |
@@ -108,7 +111,7 @@ section; **part** partly; **—** not formulated.
 | Lemma 6(b) | `lemma6_b_answer` (the answer substitution at a ground `r` is unique as a substitution), `lemma6_b_ground` (`≐` is the identity on ground first components) | `Search` | part: the step-for-step agreement of two traversals rests on 6(a) |
 | Lemma 6(c) | | | — |
 | Lemma 7 | | | — (not in Stage 1-L) |
-| Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv`, `lemma5_trav` | `Search` | P\* |
+| Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv'`, `lemma5_trav'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
 | Lemma 8, (I2), (I3), second part | | | — |
 | Lemma 9 | `lemma9_ch`, `lemma9_fut`, `lemma9_set` | `Weaken` | P |
 
@@ -117,7 +120,7 @@ section; **part** partly; **—** not formulated.
 | Spec | Lean | File | Status |
 | --- | --- | --- | --- |
 | `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` | `initial_wt` | `Preservation` | P |
-| Theorem 1 | `theorem1`; per rule `lstep_preserves`, `tstep_preserves`; `theorem1_identified`, `theorem1_star` | `Preservation` | P\* (`Program.Ok`, `MguTyped`) |
+| Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`) | `Preservation` | P\* (`Program.Ok`) |
 | Corollary 1.1, Theorems 2–5 | | | — (not in Stage 1-L) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
@@ -166,7 +169,8 @@ well-formed judgments, identification of tasks up to renaming).
 
 | Reading or hypothesis | Where | Specification |
 | --- | --- | --- |
-| `MguTyped D`: the mgu of terms typed at the same types is type-preserving, (A3). A hypothesis of Lemma 5, of the unifier instances of Lemma 4(iii) and of Theorem 1; not proved (`Open.mguTyped`). Together with the mgu convention (`IsMgu.dom`, `IsMgu.rng`) it gives admissibility, `IsMgu.admissible` | `ConfigTyping`, `PureAux` | States, by reference to "the standard argument for many-sorted unification" (§4.2, after (A3)). The term language is not literally many-sorted (the empty set value has every set type); the claim is still expected to hold, because a term with two types is variable-free |
+| `MguTyped D`: the mgu of terms typed at the same types is type-preserving, (A3). A premise of the unprimed statements of Lemma 5, of the unifier instances of Lemma 4(iii) and of Theorem 1, and **proved**: `mguTyped` (`Unify`); each of those statements has a primed form without it. Together with the mgu convention (`IsMgu.dom`, `IsMgu.rng`) it gives admissibility, `IsMgu.admissible'`. Proof: a Martelli–Montanari induction constructs one mgu whose bindings are made between terms of one type, and `TyPres.of_mgu` transfers type preservation to every `IsMgu` of the problem (the two mgus are instances of each other, and `θ` sends each residual variable of the constructed mgu to a variable of the same type) | `ConfigTyping`, `Unify` | States, by reference to "the standard argument for many-sorted unification" (§4.2, after (A3)). The term language is not literally many-sorted (the empty set value has every set type). The proof never needs the type of a term to be unique: its invariant (`TyEq`) gives each equation *some* common type, and the only uniqueness used is that of a variable's type in `Γ`, so the empty set value needs no special case |
+| `MguExists`: unifiable terms have an mgu. **Proved**: `mguExists` (`SearchProgress`), from `exists_mgu` (`Unify`) for lists of terms. Set values are decomposed like constructor terms of their length; the occurs check is a size argument (`Term.occurs_no_unifier`) | `SearchProgress`, `Unify` | Convention (the mgu convention before Lemma 1; §1.7, occurs-check unification) |
 | `IsMgu θ t̄ ū`: unifier; `θσ = σ` for every unifier `σ`; domain and range variables among those of the problem; range apart from the domain | `Dynamic` | States (convention before Lemma 1) |
 | `Program.Ok`: environment names are channels and finitely many; every clause *variant* is well-typed; `ext(p)` consists of typed tuples of constants. Clause variants are parameters of `Program` (`predVariants`, `procVariant`), so "a variant of a well-typed clause is well-typed" is assumed and not derived | `ConfigTyping` | Standing hypotheses of §4; invariance of typing under renaming is a convention (§2.1, used in the proof of Lemma 4(i)) |
 | Tasks are raw representatives. R-NEWC and R-NEWF allocate the binder's own name and require it unallocated and not `ν`-bound in another task; R-EXISTS and S-EXISTS rename the binder to a variable that does not occur in the task or branch; R-PROC and S-CALL take a variant apart from the task or branch, with bound names unallocated. Theorem 1 is about this step relation; that every step of the specification has such a representative (α-renaming of a task preserves its typing) is not mechanized | `LStep`, `SStep` | Convention (§3.1: tasks are identified up to renaming; "the binder can be α-renamed") |
@@ -174,7 +178,7 @@ well-formed judgments, identification of tasks up to renaming).
 | Theorem 1 does not use Lemma 4(iii). A task is typed under some all-`ᵘ` context (§4.1), so the proof uses Lemma 1 with (U2)/(U3) directly. The case R1 (a variable fresh for the task but not for the context) is handled by restricting the context to the variables of the task (`Typed.restrictL`) instead of choosing another representative | `PresAux` | The sketch cites Lemma 4(iii); a different proof of the same statement |
 | The signature of a query is taken from the typing derivation, because `member` has a signature for every `τ` (`lemma5_a_sig`) | `PresAux` | Silent; no effect on any statement |
 | R-SPAWN: the new task is typed under the spawner's context, not the empty one | `tstep_preserves` | States "the empty value context"; task typing only asks for some all-`ᵘ` context |
-| Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, unproved: `Open.mguExists`) and that fresh variants exist (`VariantsExist P`) | `lemma5_b_progress` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
+| Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, proved: `mguExists`) and that fresh variants exist (`VariantsExist P`, a hypothesis because clause variants are a parameter of `Program`); `lemma5_b_progress'` has only the second | `lemma5_b_progress`, `lemma5_b_progress'` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
 | Lemma 5(c) and (e1): a node is given by its path in `Node`, a path with history by `Star (HChild P)`; (d) by `Star (Move P)` | `Search` | States |
 | Lemma 4(iii-a): finiteness of `Γ'` and `Π` is a list that covers `dom Γ'` and `pv(Π)`; the premise `x' ≠ x` of R-EXISTS is not needed for the lifting | `lemma4_iiia`, `lemma4_iii_exists` | States (finite contexts, §2.1) |
 | Lemma 4(iii-b), new variable: `x''` is not a promise variable, `Π(x'') = none` | `lemma4_iiib_newvar` | Convention: (iii) is about a runtime task, where `pv(Π) = ∅` (§4.2, "Mixed contexts"); the Lean statement is for an arbitrary `Π` |
@@ -188,13 +192,11 @@ follows from a convention the specification declares. There is therefore no
 
 ## Open
 
-`StreamLog/Open.lean`, not imported by the root:
-
-- `Open.mguTyped : MguTyped D`. Blocked by a missing theory of unification:
-  type preservation is an invariant of the unification algorithm, and
-  transferring it to the abstract `IsMgu` needs the algorithm, its
-  termination and uniqueness of idempotent mgus up to renaming.
-- `Open.mguExists : MguExists`. Blocked by the same missing development.
+`StreamLog/Open.lean`, not imported by the root, holds no statement at
+present. The two that stood there are proved: `mguTyped : MguTyped D`
+(`Unify`) and `mguExists : MguExists` (`SearchProgress`, from `exists_mgu`
+in `Unify`). The transfer of type preservation to an arbitrary `IsMgu` does
+not need uniqueness of mgus up to renaming (see the `MguTyped` row above).
 
 Not formulated: Lemma 5(e2) final instances and (e3), Lemma 6(a), the
 step-for-step part of 6(b), 6(c), Lemma 8 (I2), (I3) and its second part.

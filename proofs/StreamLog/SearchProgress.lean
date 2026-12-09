@@ -7,14 +7,16 @@ well-moded branch that is not an answer has a step, whatever the rest of the
 stack is. In particular S-MEMBER is never stuck: the set argument of a
 selected `member` call is a set value (`WM.member_shape`).
 
-Two existence facts enter as hypotheses, because the rules of §3.4 presuppose
-them and this development does not construct them:
+Two existence facts enter as hypotheses of `lemma5_b_progress`, because the
+rules of §3.4 presuppose them:
 
 * `MguExists`: two unifiable terms have a most general unifier in the sense
-  of the convention before Lemma 1 (stated, unproved, as `Open.mguExists`);
+  of the convention before Lemma 1. It is proved (`mguExists`, from
+  `exists_mgu` in `Unify`), and `lemma5_b_progress'` is the statement with it
+  discharged;
 * `VariantsExist P`: a declared predicate has variants of its clauses apart
   from any finite set of variables (§1.7; `predVariants` is a parameter of
-  `Program`).
+  `Program`, so this stays a hypothesis).
 
 "Exactly one rule": which rule can apply is determined by the head of the
 goal, by the shape of the rules of `SStep`; the only head with two rules is an
@@ -27,6 +29,10 @@ namespace StreamLog
 /-- Unifiable terms have an mgu (in the sense of `IsMgu`). -/
 def MguExists : Prop :=
   ∀ t₁ t₂ : Term, Unifiable [t₁] [t₂] → ∃ η : Subst, IsMgu η [t₁] [t₂]
+
+/-- **Unifiable terms have an mgu**: the case of one equation of
+`exists_mgu` (`Unify`). This discharges the hypothesis `MguExists`. -/
+theorem mguExists : MguExists := fun _ _ hu => exists_mgu hu
 
 /-- Every declared predicate has clause variants apart from a given finite
 set of variables. -/
@@ -72,5 +78,12 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
         obtain ⟨sig, hs, _, _⟩ := hq
         obtain ⟨cs, hcs, hfr⟩ := hvar p sig hs (Term.varsL r ++ Term.varsL ū' ++ G.vars)
         exact ⟨_, SStep.call hcs hfr⟩
+
+/-- **Lemma 5(b), an S-rule applies**, without the hypothesis `MguExists`
+(proved: `mguExists`). The hypothesis `VariantsExist P` remains. -/
+theorem lemma5_b_progress' {P : Program} {Δ : NCtx} {ū : List Term} {τs : List Ty}
+    (hvar : VariantsExist P) {b : Branch} (Ξ : Stack)
+    (hb : WellModed P.D Δ ū τs b) (hna : b.2 ≠ .nil) : ∃ Ξ', SStep P (b :: Ξ) Ξ' :=
+  lemma5_b_progress mguExists hvar Ξ hb hna
 
 end StreamLog
