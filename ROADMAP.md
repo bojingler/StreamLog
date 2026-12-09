@@ -157,9 +157,9 @@ All four are among the programs of 0.4: they need knowledge that changes (0.3) a
 ### Outlook: an agent with an exact half
 
 The second program of the list above, at its full size, is the application this roadmap
-steers by. A model proposes what to do, and it cannot be relied on to check its own proposal. So
-the work is divided: the model proposes, and a program decides, acts and keeps the record.
-That program needs all three roles.
+steers by. A model proposes what to do, and it cannot be relied on to check its own
+proposal. So the work is divided: the model proposes, and a program decides, acts and
+keeps the record. That program needs all three roles.
 
 Take an agent that makes changes to the running systems of a company: it upgrades a
 library, rotates a key, grants an access. Many such agents run at a time, each on a request
@@ -204,6 +204,128 @@ of its own.
 
 After 1.0 the same application grows in two directions: replicas of its knowledge that
 agree without coordination, and facts that carry who said them (*After 1.0*).
+
+### Outlook: five fields
+
+The same question asked of five fields: what the project did there, what the field wants
+today, and what of that StreamLog could reach, with the release whose features each item
+needs. This is an outlook. None of these is a program that must run, and no release waits
+for one.
+
+Four shapes come back in every field: an exact search or count (0.2), a closure of rules
+over many facts (0.3), a system to keep running (0.4), and the agent of the outlook above
+with another tool. One limit comes back too: numbers that are not exact, statistics and
+learning stay outside the language, behind a channel (*What is not planned*). What is said
+here about the project and about the work of others is from the *Sources* at the end of
+this page. Of the project's software catalogue twenty entries were read, of a hundred or
+more.
+
+#### Economists
+
+- **Then.** No entry of the catalogue that was read is on economics. The nearest are legal
+  reasoning (HELIC-II) and a system of agents that allocate tasks.
+- **Today.** Law as code: Catala (2021) writes tax law as rules with exceptions, close to
+  the text of the statute, and found an error in an existing implementation of French
+  family benefits. Who controls a company through the shares of others is the standard
+  example of recursive rules with a sum, and the Bank of Italy computes it on real
+  ownership data.
+- **With 0.2.** A matching market as tasks that propose and accept, with money as exact
+  numbers. The outcome of deferred acceptance does not depend on the order of the
+  proposals, and `streamlog ref explore` shows that on every interleaving of a small
+  market.
+- **With 0.3.** Tax and benefit rules over a whole population as one bulk query, each case
+  explained by its derivation: the line of HELIC-II at scale.
+- **With 0.4.** A market of trader tasks whose run replays exactly.
+- **After 1.0.** Company control as a bulk query, which needs a sum inside recursion (*A
+  wider bulk engine*).
+- **Not here.** Econometrics, estimation, equilibrium models.
+
+#### Biologists
+
+- **Then.** The project's own showcase: the alignment of protein sequences on the parallel
+  inference machines, by dynamic programming in three dimensions and by a genetic
+  algorithm with one alignment on each processor, and the extraction of motifs. The family
+  of languages has modelled cells as well: BioSPI simulates biochemical pathways as
+  processes that communicate, on Flat Concurrent Prolog, a close relative of the Flat GHC
+  under KL1.
+- **Today.** Knowledge that reasons. The large ontologies of the field, the Gene Ontology
+  and SNOMED CT among them, are written for the most part in a profile of OWL in which
+  reasoning takes polynomial time, and another profile is defined so that rule engines can
+  implement it. What an organism can make from given nutrients is a closure over its
+  reactions, and draft networks are repaired with answer set programming (Meneco).
+- **With 0.3.** The closure of an ontology with its annotations; the metabolic closure
+  with reactions read from files. Its shape runs today (*Chemists*).
+- **With 0.4.** A pathway with molecules as tasks, as BioSPI had it, with random numbers
+  from the host.
+- **After 1.0.** The alignment of sequences as a bulk query, which needs a minimum inside
+  recursion (*A wider bulk engine*). The project's own showcase is the item reached last.
+- **Not here.** The prediction of structures, statistics on sequencing data, images.
+
+#### Chemists
+
+- **Then.** Chemistry had the first expert system for forming scientific hypotheses:
+  DENDRAL, begun in 1965, inferred the structures of molecules from their mass spectra. No
+  entry of the catalogue that was read is on chemistry.
+- **Today.** The planning of syntheses: since 2018 neural networks guide a tree search
+  over symbolic reaction rules. The laboratory that runs itself: in Coscientist (2023) a
+  language model plans experiments and carries them out on liquid-handling robots.
+- **Works today.** What can be made from what is in stock, as a closure over a table of
+  reactions: `avail(P) :- rxn(A, B, P), avail(A), avail(B)`. Run for this page with nine
+  compounds and five reactions, it gives the same set on `cpu`, `cores`, Metal and the
+  reference machine.
+- **With 0.2.** Balancing an equation in exact integers; counting the isomers of a formula
+  by search.
+- **With 0.4.** The laboratory agent: the agent of the outlook above with a robot as its
+  tool. Rules on stock, compatibility and the limits of an instrument decide, and the
+  record is the laboratory notebook.
+- **After 1.0.** Planning syntheses at scale: applying a reaction rule builds a new
+  molecule, which is a constructed term on the device (§6, item 10).
+- **Not here.** Quantum chemistry, molecular dynamics, the prediction of properties.
+
+#### Physicists
+
+- **Then.** Engineering rather than physics, in the entries read: the layout and the
+  synthesis of circuits, and a design assistant that reasons qualitatively about the
+  ranges of the parameters of a circuit (Desq).
+- **Today.** Part of the wish is practice. The control software of all four large
+  experiments at the LHC is a hierarchy of finite state machines with rules; that of CMS
+  has more than 30,000 of them, and was translated into a process algebra to be verified.
+  Feynman diagrams are generated by enumeration, each with its exact symmetry factor.
+- **With 0.2.** Conservation laws as rules over a table of particles: is this decay
+  allowed, and if not, which law forbids it? The diagrams of a small theory, enumerated
+  with their factors as exact rationals, as a challenge.
+- **With 0.3.** Provenance: the data, the cuts and the calibrations that a result rests
+  on.
+- **With 0.4.** A detector as a tree of tasks, with commands going down and states coming
+  up, and every interleaving of a small subtree explored for deadlocks before it runs. Of
+  the items of physics this one fits best.
+- **Not here.** Everything numerical. To a physicist StreamLog is the control room and the
+  bookkeeper, and never the solver.
+
+#### Mathematicians
+
+- **Then.** The project's best-known result is theirs: MGTP settled questions about the
+  existence of quasigroups that had been open, on the parallel inference machines (1993).
+  Its constraint languages CAL and GDCC solved polynomial equations with Gröbner bases,
+  which B. Buchberger had proposed on a visit in 1987. Size was out of reach: the eighth
+  Dedekind number was computed in 1991, and the ninth, of 42 digits, in 2023.
+- **Today.** Proofs that a model finds and a machine checks. AlphaGeometry (2024) divides
+  the work as the outlook above does: a language model proposes auxiliary points, and a
+  symbolic engine, a deductive database with algebraic rules, derives all that follows.
+- **With 0.2.** Exact integers and rationals: Bernoulli numbers, the numbers of
+  partitions, the small Dedekind numbers. Problems about quasigroups on every core, as
+  MGTP searched them.
+- **With 0.3.** The deductive database of such a geometry prover: rules without function
+  symbols over points, which is what `@gpu all` evaluates, with a proof as the derivation
+  of its last fact. How far the plain encoding goes before its relations outgrow the
+  limits is to be measured.
+- **With 0.4.** The model that proposes the auxiliary point; provers and solvers as tasks
+  with a budget.
+- **Not here.** A proof assistant; SAT at the size of the large computer proofs.
+
+Mathematicians are nearest: the first release after Alpha serves them, and the heritage is
+theirs. Biologists and economists follow with 0.3. Physicists and chemists come with 0.4,
+through the control room and the laboratory.
 
 ### What is missing, by what it blocks
 
@@ -619,3 +741,88 @@ command line, the devices and the host interface, and their test keeps every pro
 them honest. From 0.2 on, each release adds an evaluation of the skills: an assistant that
 has only the skills must write the programs of that release. Speeds are published only from
 timed runs, with the machine and the date.
+
+## Sources
+
+For what this page says about the Fifth Generation project and about the work of others.
+The evaluations, the catalogue entries, the manual of KLIC and the design paper of KL1 were
+read in their text, the others in their abstracts or in excerpts. A claim that has no
+source here is the page's own.
+
+**The project.**
+
+- The plan: T. Moto-oka,
+  [Overview to the Fifth Generation Computer System Project](https://dl.acm.org/doi/pdf/10.1145/1067651.801682)
+  (1983).
+- Its evaluation in 1992, in the ICOT archive of AIST:
+  [D. H. D. Warren](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/FinalEval/finaleval147.html),
+  [S.-Å. Tärnlund](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/FinalEval/finaleval128.html).
+- KL1 and the *shoen*: K. Ueda and T. Chikayama,
+  [Design of the Kernel Language for the Parallel Inference Machine](https://www.uedalab.jp/AITEC_ICOT_ARCHIVES/ICOT/Museum/TRTM/TR/tr0589.html)
+  (ICOT TR-589, 1990). KLIC: its
+  [manual](https://raw.githubusercontent.com/GunterMueller/KLIC/master/klic/documents/klic.tex)
+  and the
+  [KL1 tutorial](https://www.airc.aist.go.jp/aitec-icot/ICOT/ifs/symbolic-proc/unix/klic/tutorial/KL1TUT.info).
+- Its software, from the catalogue of ICOT Free Software: the alignment of sequences
+  ([by dynamic programming](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/055.html),
+  [by a genetic algorithm](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/094.html)),
+  [motifs](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/068.html),
+  [Desq](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/064.html),
+  [layout](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/065.html) and
+  [synthesis](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/070.html) of
+  circuits,
+  [task allocation](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/060.html),
+  [GDCC](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/088.html),
+  [MGTP](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/090.html),
+  [HELIC-II](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/IFS/abst/100.html).
+- MGTP and the quasigroups: M. Fujita, J. Slaney and F. Bennett,
+  [Automatic Generation of Some Results in Finite Algebra](https://ijcai.org/proceedings/1993/8)
+  (IJCAI 1993). Gröbner bases:
+  [Buchberger's visit](https://www.airc.aist.go.jp/aitec-icot/ICOT/Museum/FUNDING/97/plan04.html),
+  [CAL and GDCC](https://math.unm.edu/~aca/ACA/1996/v3/Aiba.html).
+- What followed:
+  [Toward Flexible Intelligence: MITI's New Program of Real World Computing](https://ijcai.org/proceedings/1993/110)
+  (IJCAI 1993). [BioSPI](https://www.wisdom.weizmann.ac.il/~biospi/psi.htm), on Flat
+  Concurrent Prolog.
+
+**The work of others today.**
+
+- Models and what checks them: S. Kambhampati and others,
+  [LLMs Can't Plan, But Can Help Planning in LLM-Modulo Frameworks](https://arxiv.org/abs/2402.01817)
+  (2024). Replicas: J. Hellerstein and P. Alvaro,
+  [Keeping CALM: When Distributed Consistency Is Easy](https://arxiv.org/abs/1901.01930)
+  (2019). Facts with tags: Z. Li, J. Huang and M. Naik,
+  [Scallop: A Language for Neurosymbolic Programming](https://arxiv.org/abs/2304.04812)
+  (2023).
+- Economics: D. Merigoux, N. Chataing and J. Protzenko,
+  [Catala: A Programming Language for the Law](https://arxiv.org/abs/2103.03198) (2021);
+  L. Bellomarini, E. Sallinger and G. Gottlob,
+  [The Vadalog System: Datalog-based Reasoning for Knowledge Graphs](https://arxiv.org/abs/1807.08709)
+  (2018), and company control at the Bank of Italy
+  ([ICDE 2023](https://re.public.polimi.it/bitstream/11311/1258550/2/ICDE2023-BellomariniCeriMagnanimiMartinenghi.pdf));
+  D. G. McVitie and L. B. Wilson, The stable marriage problem, Communications of the ACM
+  14 (1971), for proposals made one at a time in any order, as
+  [later work](https://media.economics.uconn.edu/working/2007-15.pdf) reports it.
+- Biology: the [profiles of OWL 2](https://www.w3.org/2007/OWL/wiki/Profiles) (W3C);
+  J. Balhoff and C. Mungall,
+  [Whelk: An OWL EL+RL Reasoner Enabling New Use Cases](https://drops.dagstuhl.de/entities/document/10.4230/TGDK.2.2.7)
+  (2024), for the ontologies written in them; S. Prigent and others,
+  [Meneco, a Topology-Based Gap-Filling Tool Applicable to Degraded Genome-Wide Metabolic Networks](https://pmc.ncbi.nlm.nih.gov/articles/PMC5302834)
+  (2017).
+- Chemistry: [Dendral](https://en.wikipedia.org/wiki/Dendral) (Wikipedia); M. Segler,
+  M. Preuss and M. Waller,
+  [Planning chemical syntheses with deep neural networks and symbolic AI](https://www.nature.com/articles/nature25978)
+  (2018); D. Boiko, R. MacKnight, B. Kline and G. Gomes,
+  [Autonomous chemical research with large language models](https://pmc.ncbi.nlm.nih.gov/articles/PMC10733136)
+  (2023).
+- Physics: Y.-L. Hwong, V. Kusters and T. Willemse,
+  [Analysing the Control Software of the Compact Muon Solenoid Experiment at the Large Hadron Collider](https://arxiv.org/abs/1101.5324)
+  (2011); the generation of Feynman graphs by P. Nogueira (1993), as described in
+  [Automatic Computation of Feynman Diagrams](https://arxiv.org/abs/hep-ph/9812357).
+- Mathematics: AlphaGeometry,
+  [Solving olympiad geometry without human demonstrations](https://pmc.ncbi.nlm.nih.gov/articles/PMC10794143)
+  (2024); C. Jäkel,
+  [A computation of the ninth Dedekind Number](https://arxiv.org/abs/2304.00895) (2023),
+  and the
+  [second computation](https://arxiv.org/abs/2405.20904), which names the year of the
+  eighth.

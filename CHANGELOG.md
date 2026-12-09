@@ -338,8 +338,12 @@ The CUDA device is written and unverified: it has never been executed. The Lean 
   StreamLog, by the three roles of reasoning, coordinating and knowing, with what works
   today and what is missing. It says what the project itself could not reach, and gives
   the application it steers by, an agent with an exact half: a model proposes, facts and
-  rules decide, tasks act, and the record replays (*Outlook*). Then what remains for Alpha
-  0.1.0, and a proposal: the rules
+  rules decide, tasks act, and the record replays (*Outlook*). A second outlook asks the
+  same of five fields, economists, biologists, chemists, physicists and mathematicians:
+  what the project did there, what the field wants today, and what StreamLog could reach
+  with each release; none of its items is a program that must run. What the page says
+  about the project and about the work of others has its sources at the end. Then what
+  remains for Alpha 0.1.0, and a proposal: the rules
   by which a feature lands; the releases 0.2 (first programs: numbers, order, strings,
   sets, type parameters, notation, an interactive query), 0.3 (knowledge at scale:
   negation, aggregates, relations as values, facts from files, Linux and NVIDIA, and a
