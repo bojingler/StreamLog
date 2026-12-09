@@ -338,14 +338,19 @@ The CUDA device is written and unverified: it has never been executed. The Lean 
   StreamLog, by the three roles of reasoning, coordinating and knowing, with what works
   today and what is missing. Then what remains for Alpha 0.1.0, and a proposal: the rules
   by which a feature lands; the releases 0.2 (first programs: numbers, order, strings,
-  sets, lists, notation, an interactive query), 0.3 (knowledge at scale: negation,
-  aggregates, facts from files, Linux and NVIDIA), 0.4 (systems that stay up: failure
-  semantics, promises in messages, a host library) and 0.5 (closing the language), each
+  sets, type parameters, notation, an interactive query), 0.3 (knowledge at scale:
+  negation, aggregates, relations as values, facts from files, Linux and NVIDIA), 0.4
+  (systems that stay up: closing channels, promises in messages, groups of tasks, a host
+  library) and 0.5 (closing the language), each
   with its part of the proofs and the programs that must run; what Beta takes, with each
   open issue of §6 sorted by whether it would change programs accepted before; what comes
-  after 1.0; what is not planned; and the decisions the path depends on. The record of the
-  stages and gates is in this changelog; the reasons why `xpu` is a device and not a
-  keyword moved to `docs/device-abi.md`.
+  after 1.0; and what is not planned. Decided on 2026-12-09 and recorded there: the
+  language may grow from 0.2 on; integers have any size; type parameters belong to the
+  specification; failure semantics starts with closing channels; knowledge (0.3) comes
+  before systems (0.4); Beta waits for the programs of all three releases; knowledge that
+  changes is passed to bulk queries as set values (0.3), and there is no store shared by
+  all tasks. The record of the stages and gates is in this changelog; the reasons why `xpu`
+  is a device and not a keyword moved to `docs/device-abi.md`.
 - `streamlog_psi::admits`, the search for an execution of the reference machine with the
   labels of a run, counts the states waiting to be visited against its budget, and gives
   no conclusion when the memory limit is passed. A program that spawns without end has

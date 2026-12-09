@@ -6,12 +6,12 @@ status table of [`README.md`](README.md); what has been done, with its results a
 measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
 done.
 
-The versions and the remaining steps of Alpha 0.1.0 are agreed. The rest is a proposal
-(2026-12-09), to be agreed part by part. The language is defined by the specification, and
-the implementation does not edit it: each release below names what a next version of the
-specification would have to take up, and that is for its author to decide. Where the
-implementation disagrees with a verdict of the specification, the finding goes to
-`spec/ERRATA.md`.
+The versions, the remaining steps of Alpha 0.1.0, the order of the releases and the
+decisions listed under *Decided* are agreed (2026-12-09). What each release contains is the
+plan as proposed. The language is defined by the specification, and the implementation does
+not edit it: each release names what a next version of the specification would have to take
+up, and its text is for its author to write. Where the implementation disagrees with a
+verdict of the specification, the finding goes to `spec/ERRATA.md`.
 
 ## Where StreamLog comes from
 
@@ -38,12 +38,14 @@ line pointed the way: modes and linearity for Flat GHC, encapsulated search in A
    processes. StreamLog keeps both and keeps them apart: `pred` searches, `proc` acts, and
    the query forms are the only doors between them (§0, item 1).
 2. **Little was checked before a program ran.** A process could wait for ever on a variable
-   that nobody would bind, and two could bind the same one. StreamLog checks types, modes
-   and the single use of every promise, reports a deadlock with every task and what it
-   waits for, and has its metatheory checked by machine.
+   that nobody would bind, which the garbage collector of KLIC found and reported while the
+   program ran, and two could bind the same one. StreamLog checks types, modes and the
+   single use of every promise, reports a deadlock with every task and what it waits for,
+   and has its metatheory checked by machine.
 3. **The knowledge base lived beside the language**, in systems of its own. Here tables and
    rules are part of the language, and a bulk query is a query form whose placement on a
-   device changes no result (Theorem 4).
+   device changes no result (Theorem 4), as a pragma of KL1 never changed the correctness
+   of a program.
 4. **The machines were built for the language.** Here the parallel inference machine is the
    cores and the GPU of an ordinary computer, behind a device contract.
 
@@ -131,8 +133,8 @@ What no ancestor could do in one language, and where StreamLog should be judged 
 - a program analysis that serves an editor: facts change, queries arrive, answers are sets;
 - a simulation whose agents consult a rule base.
 
-The first two run at Beta with facts that are fixed when the program is loaded. Facts that
-change come after 1.0.
+All four are among the programs of 0.4: they need knowledge that changes (0.3) and a host
+(0.4).
 
 ### What is missing, by what it blocks
 
@@ -140,11 +142,11 @@ change come after 1.0.
 | --- | --- | --- |
 | Numbers, order, "not equal", strings, sets written in the source | Nearly every first program | 0.2 |
 | Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
-| Facts from files; comparison, negation and aggregates in rules; explanations | Every knowledge base beyond reachability | 0.3 |
+| Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
 | Linux and NVIDIA verified | Most people who have a GPU | 0.3; continuous integration on Linux with 0.2 |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
-| Facts that change, answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
+| Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
 
@@ -162,7 +164,8 @@ change come after 1.0.
 
 Until `0.1.0` is out, the version is `0.1.0-dev`. The specification has versions of its own
 and is at v0.8. The path below would take it through three more versions to a closed one;
-how they are cut is its author's decision.
+how they are cut is its author's decision. No release has a date, and Beta takes the time
+that its claim takes.
 
 ## Alpha 0.1.0: what remains
 
@@ -215,8 +218,8 @@ once.
   proposal is one schema for such predicates, with `member` as its first instance. A
   built-in is then a line in a table of the specification and no new rule, and the proofs
   gain one case, not one per built-in. The first ones:
-  - on `int`: sum, difference, product, quotient and remainder. To decide: integers of any
-    size, which are exact and cannot overflow (proposed), or 64 bits with a defined failure;
+  - on `int`: sum, difference, product, quotient and remainder. Integers have any size, so
+    arithmetic is exact and nothing overflows; the limit of 64 bits on literals goes;
   - on every name-free type: less, less or equal, and not equal, by the canonical order `≺`,
     which is numeric on `int` and by code point on `string` (§1.2);
   - on `string`: length, concatenation, a slice, to and from `int` and code points;
@@ -224,8 +227,17 @@ once.
     element, the sum of a set of integers; and set values written in the source. These are
     functions of ground sets, so the elementary theory of finite sets is complete without
     negation and without a new query form;
-  - a type `list(τ)` beside `set(τ)`, which built-ins and libraries share, and the elements
-    of a set as a list in canonical order.
+  - the elements of a set as a list in canonical order, with the list type of the prelude
+    (next item).
+- **Type parameters** for data types, predicates and procedures, defined by their
+  instances. A declaration with parameters is checked once, with its parameters as unknown
+  types, and stands for its instances at types without parameters; a program means the
+  instances that its initial process reaches. They are finitely many, because a declaration
+  may not use itself at another instance. So the rules of §2 and §3 and the proofs stay
+  about programs without parameters. This belongs to the specification and not to a front
+  end: constructor names appear in traces, and the traces are the meaning of a program.
+  With it comes a prelude that the specification fixes: `list(α)`, `option(α)`,
+  `pair(α, β)`.
 - **A namespace for built-ins**, so that one added later breaks no program that already
   uses its name.
 - **Comparisons in GPU-eligible predicates.** They make no new value, and the codes of a
@@ -242,9 +254,7 @@ once.
   KL1 its notation back without its suspension: an input is ground when a procedure is
   called, so a match never waits, and waiting stays where it is written, at a receive or a
   `wait`.
-- Data types and predicates with type parameters, by expansion into the core, unless the
-  specification takes type parameters itself.
-- Included files, and a standard library written in StreamLog: lists, options, pairs,
+- Included files, and a standard library written in StreamLog over the prelude: lists,
   finite maps as sets of pairs, numeric functions.
 
 **Tools.**
@@ -266,9 +276,12 @@ once.
 
 **Engines.** The costs the classics will show: reading the store (21 % of the latest
 profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
-a single query to 8.7 times one worker on sixteen. The classics are then timed and their
-speeds published: naive reverse, the queens on one to sixteen workers, the ring and the
-tree of tasks.
+a single query to 8.7 times one worker on sixteen. Integers are kept as the platform
+suits: in a machine word while the value fits, in as many words as it needs beyond. What
+arithmetic costs in each range is measured and documented (README, *Speed*); on a device
+an integer is a code like every other constant, so its size costs nothing there. The
+classics are then timed and their speeds published: naive reverse, the queens on one to
+sixteen workers, the ring and the tree of tasks.
 
 **Proofs.** Theorem 1 without its hypothesis: typing is invariant under the renaming of a
 task, so that the theorem speaks about the identified tasks of the specification, and "a
@@ -288,13 +301,24 @@ on integer points, and on rational points once there are rationals.
 
 ## 0.3 — Knowledge at scale
 
-*Opens:* program analysis, authorization, knowledge graphs, graph analytics, chart parsing.
+*Opens:* program analysis, authorization, knowledge graphs, graph analytics, chart parsing,
+and knowledge that changes while the program runs.
 
-**For the specification: negation and aggregation** (§6, item 5). Negation of a goal in
-pure predicates: the modes make the goal ground, which is the condition under which
-negation as failure is sound. Stratified negation in GPU-eligible predicates. Aggregates
-(count, sum, least, greatest) over a lower stratum. Arithmetic in GPU-eligible rules as far
-as `ext(p)` provably stays finite.
+**For the specification.**
+
+- **Negation and aggregation** (§6, item 5). Negation of a goal in pure predicates: the
+  modes make the goal ground, which is the condition under which negation as failure is
+  sound. Stratified negation in GPU-eligible predicates. Aggregates (count, sum, least,
+  greatest) over a lower stratum. Arithmetic in GPU-eligible rules as far as `ext(p)`
+  provably stays finite.
+- **Relations as values**, in place of the mutable fact store of §6, item 4. A GPU-eligible
+  predicate may take sets as inputs and read them with `member`, and `ext(p)` is then
+  defined for the sets it is given. Knowledge that changes is a set value: a task holds it,
+  changes it with the set operations of 0.2, and hands it to the tasks it spawns, and a
+  bulk query runs on the set it was given. A value is its own snapshot. So the state gets
+  no store, a query stays a function of its arguments, and tasks still share nothing that
+  changes (§0, item 2). Facts arrive at run time this way already: a set is a legal input
+  on an `Ext` channel today, and a pure predicate searches it on the CPU with `member`.
 
 **Tools.**
 
@@ -309,6 +333,12 @@ as `ext(p)` provably stays finite.
 - `ext(p)` on a device sorts the whole relation again after every round, where merging the
   new rows into the sorted table would do (`datalog.rs`). The limit of 2²⁶ rows per
   relation. Building the codes of millions of constants at load.
+- `ext(p)` for sets that arrive while the program runs: computed when the first query asks
+  for it and kept while the sets are alive, with the codes built for each evaluation (a set
+  is already in canonical order, so that is a merge) and each set uploaded once. Until
+  `ext(p)` is kept up to date from one set to its successor (*After 1.0*), every changed
+  set costs a full evaluation; a table of the program stays the fastest place for facts
+  that do not change.
 - **Linux** on x86-64 and arm64, with the whole verification. **CUDA on an NVIDIA GPU**:
   `streamlog device check cuda`, `streamlog conform --device cuda` and the device tests;
   until they pass, CUDA stays opt-in and unverified. OpenCL on a GPU that is not a Mac's. A
@@ -325,13 +355,15 @@ as `ext(p)` provably stays finite.
 
 **Proofs.** The bulk layer: Lemma 7 (`ext(p)` is the least model), Theorem 4 (`@gpu`
 changes no result) and Theorem 5 (the pure fragment is sound and complete), first for
-positive rules, then restated for stratified ones.
+positive rules over tables, then restated for stratified rules and for sets given as
+arguments.
 
 **Programs that must run.** A points-to analysis on a published set of facts; an
 authorization check over groups and resources, with rules that deny, answering requests in
 batches; the RDFS closure of a public ontology; which products a vulnerable package
 reaches; the triangles of a graph, counted; a chart parser for a left-recursive grammar by
-`tabled all`.
+`tabled all`; a reachability service whose facts arrive and change as inputs while its
+queries are answered.
 
 ## 0.4 — Systems that stay up
 
@@ -340,13 +372,20 @@ assistants.
 
 **For the specification: failure and capabilities.**
 
-- **Channel failure semantics** (§6, item 2): closing, or links and monitors, so that the
-  receivers of a dead sender fail instead of waiting; and with it an end of stream. This is
-  the one planned change to the meaning of programs that are accepted today.
+- **Closing channels** (§6, item 2). A channel closes when it can have no sender any more.
+  Its receivers then see the end of the stream, or fail, if a sender failed, instead of
+  waiting. This is the rule of the line: a stream of KL1 ended with `[]`, and its merger
+  closed the output when all the inputs were closed. Links and monitors between single
+  tasks can follow as an extension. Closing is the one planned change to the meaning of
+  programs that are accepted today.
 - **Promises in messages** (§6, item 7), with the mailbox as the owner of a capability in
   transit; together with item 2, as §6 asks.
-- **Groups of tasks with a budget and a report channel**: what the *shoen* was in KL1, the
-  unit that PIMOS limited, stopped and heard from, here with types.
+- **Groups of tasks with a budget and a report channel.** In KL1 a failure did not travel
+  along a stream. It was an exception of the *shoen*, the group of goals that was the unit
+  of execution control, of exception handling and of resource control. A supervisor needs
+  just that, a way to learn of a failure without failing itself: today a task that waits
+  for a poisoned future fails with it (R-WAIT-ERR), and closing alone makes receivers fail
+  too.
 - **Deadlock-freedom** (§6, item 1a) as a check one can ask for. It never changes what is
   accepted.
 
@@ -375,9 +414,12 @@ what failure and capabilities in transit change, then with them. That completes 
 
 **Programs that must run.** A key-value server on TCP under a supervisor, with workers
 killed by fault injection; a publish and subscribe hub; a pipeline whose slow consumer
-holds its producer back; a workflow with a timeout and a compensation; a discrete-event
-simulation of a logic circuit; a loop in which a stand-in for a model proposes tool calls,
-rules decide on them, tasks run the tools, and the recorded trace replays.
+holds its producer back; a workflow with a timeout and a compensation. And the four of
+*All three at once*: the authorization service, with relationships that change while
+requests are answered; a loop in which a stand-in for a model proposes tool calls, rules
+and facts decide on them, tasks run the tools, and the recorded trace replays; a program
+analysis that serves an editor over a socket; a discrete-event simulation of a logic
+circuit whose gates consult tables and rules.
 
 ## 0.5 — Closing the language
 
@@ -389,14 +431,15 @@ No new form. What cannot be changed after Beta is decided and written down.
 
   | Issue (§6) | Would it change programs accepted before? | Proposal |
   | --- | --- | --- |
-  | 2. Channel failure semantics | Yes: a task that receives from a sender that failed is never served, and the run ends deadlocked; with failure semantics it fails | 0.4 |
+  | 2. Channel failure semantics | Yes: a task that receives from a sender that failed is never served, and the run ends deadlocked; with failure semantics it fails | 0.4, by closing channels; links and monitors later, as an extension |
   | 7. Capability transfer over channels | It weakens Theorem 3(c) unless item 2 comes with it | 0.4, with item 2 |
   | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
   | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Depth-first is fixed as the meaning of the three forms for good; a complete strategy comes after 1.0 as a new form |
   | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | 0.4, as a check one asks for; a certified fragment after 1.0 |
   | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
   | 3. Richer modes | No, if the extension is conservative | After 1.0 |
-  | 4. Mutable fact store; 9. names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, with their words reserved in 0.5 |
+  | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
+  | 9. Names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, with their words reserved in 0.5 |
   | 10. Cost model, GPU unification for constructed terms, distribution | Not questions of the meaning of a program | After 1.0 |
 
 - **The concrete syntax and the host contract frozen.** The specification has no concrete
@@ -441,9 +484,10 @@ the users of 1.0 build.
 
 | Theme | Opens | Needs |
 | --- | --- | --- |
-| **Knowledge that changes** | Authorization with updates; a knowledge base for an assistant; analysis that serves an editor; monitoring | A store in the state with snapshots (§6, item 4), or relations passed to a bulk query as set values, which needs no new state because a value is its own snapshot. Then keeping `ext(p)` up to date instead of computing it again, and keeping it on disk. Until then a task holds changing knowledge as a set value and searches it on the CPU with `member` |
+| **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
+| **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
 | **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
-| **Many machines** | Clusters; several GPUs; a service that survives a machine | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what `@node` was in KL1 |
+| **Many machines** | Clusters; several GPUs; a service that survives a machine | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1 |
 | **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
 | **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
 | **A wider bulk engine** | Shortest paths; dataflow analyses; the alignment of sequences, which the project did for proteins; rewriting modulo equations | Aggregates inside recursion, over a lattice; GPU unification for constructed terms (§6, item 10) |
@@ -459,24 +503,32 @@ the users of 1.0 build.
   canonical order must be total; NaN and −0 break both. A host computes with floating point
   behind an `Ext` channel.
 - **Numeric arrays on the GPU.** The devices are relational engines.
+- **A fact store shared by all tasks**, as §6, item 4, first put it. It would be the first
+  state that tasks share and change. Knowledge that changes is a set value that tasks hold
+  and pass on (0.3).
 - **What §0 excludes**: effects inside a search, variables shared between tasks, an
   implementation that chooses between depth-first and bottom-up evaluation.
 - **Dependencies of the tools outside the workspace.** TLS, HTTP and databases belong to a
   host that brings its own libraries.
 
-## Decisions this path depends on
+## Decided
 
-1. Whether §6's priority is read as in *How a feature lands*: the foundation it asks for
-   exists, so features start with 0.2.
-2. Integers of any size, or 64 bits with a defined failure.
-3. Type parameters in the specification, or by expansion in the concrete syntax.
-4. Closing, or links and monitors, for §6, item 2.
-5. Whether 0.3 and 0.4 change places. Knowledge first shows the devices early and brings
-   Linux and NVIDIA early. Systems first settles the one change of meaning early.
-6. Whether Beta waits for the programs of all three releases (proposed), or comes after 0.2
-   and the failure semantics, with negation and aggregation as its first extensions.
-7. For knowledge that changes: a store in the state, or relations as set values; and
-   whether it should come before Beta after all.
+On 2026-12-09, by the owner of the repository and author of the specification:
+
+1. The foundation that §6 puts first exists, so the language may grow from 0.2 on (*How a
+   feature lands*).
+2. Integers have any size. An implementation may represent them as its platform suits, and
+   documents what that costs.
+3. Type parameters belong to the specification, defined by their instances (0.2). Its
+   author tended to this and the implementation recommends it; the text of the next version
+   confirms it.
+4. Failure semantics starts with closing channels. Links and monitors may follow as an
+   extension.
+5. Knowledge comes before systems: 0.3, then 0.4.
+6. Beta waits for the programs of all three releases, and takes the time that its claim
+   takes.
+7. Knowledge that changes is passed to bulk queries as set values, with 0.3, and there is
+   no store shared by all tasks. The author left this one to the implementation to decide.
 
 ## Standing work
 
