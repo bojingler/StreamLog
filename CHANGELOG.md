@@ -10,6 +10,11 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
+The first alpha release: what the tools accept is sound as far as we know, and the build can
+be named.
+
 Implements StreamLog Formal Specification v0.8. Stage 1 (the reference machine), Stage 2
 (the parallel runtime) and Stage 3 (the bulk engine and its devices) have passed their
 gates on the development machine: every N, B, G and S case of the specification passes on

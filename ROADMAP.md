@@ -1,17 +1,17 @@
 # Roadmap
 
-This page says where StreamLog is going: what remains before the first alpha release, the
-releases that lead to the first beta, and what comes after it. What exists today is in the
+This page says where StreamLog is going: the releases that lead from the first alpha
+release to the first beta, and what comes after it. What exists today is in the
 status table of [`README.md`](README.md); what has been done, with its results and
 measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
 done.
 
-The versions, the remaining steps of Alpha 0.1.0, the order of the releases and the
-decisions listed under *Decided* are agreed (2026-12-09). What each release contains is the
-plan as proposed. The language is defined by the specification, and the implementation does
-not edit it: each release names what a next version of the specification would have to take
-up, and its text is for its author to write. Where the implementation disagrees with a
-verdict of the specification, the finding goes to `spec/ERRATA.md`.
+The versions, the order of the releases and the decisions listed under *Decided* are
+agreed (2026-12-09). What each release contains is the plan as proposed. The language is
+defined by the specification, and the implementation does not edit it: each release names
+what a next version of the specification would have to take up, and its text is for its
+author to write. Where the implementation disagrees with a verdict of the specification,
+the finding goes to `spec/ERRATA.md`.
 
 ## Where StreamLog comes from
 
@@ -31,7 +31,8 @@ natural language. The project that followed it brought KL1 to ordinary machines 
 which compiles it to C.
 
 It left four things open. They are what a modern take has to answer, and later work in the
-line pointed the way: modes and linearity for Flat GHC, encapsulated search in AKL and Oz.
+line pointed the way: modes and linearity for Flat Guarded Horn Clauses, encapsulated
+search in AKL and Oz.
 
 1. **Search was given up for concurrency.** KL1 commits to one clause and never backtracks,
    so a knowledge base could not simply be asked: a search had to be rewritten by hand into
@@ -156,12 +157,12 @@ All four are among the programs of 0.4: they need knowledge that changes (0.3) a
 
 ### Outlook: an agent with an exact half
 
-The second program of the list above, at its full size, is the application this roadmap
-steers by. A model proposes what to do, and it cannot be relied on to check its own
-proposal. So the work is divided: the model proposes, and a program decides, acts and
+The second program of the list above — at its full size — is the application this roadmap
+steers by. A model proposes what to do, and since it cannot be relied on to check its own
+proposal, the work is divided: the model proposes and a program decides, acts and
 keeps the record. That program needs all three roles.
 
-Take an agent that makes changes to the running systems of a company: it upgrades a
+Think of an agent that makes changes to the running systems of a company: it upgrades a
 library, rotates a key, grants an access. Many such agents run at a time, each on a request
 of its own.
 
@@ -246,8 +247,8 @@ more.
   inference machines, by dynamic programming in three dimensions and by a genetic
   algorithm with one alignment on each processor, and the extraction of motifs. The family
   of languages has modelled cells as well: BioSPI simulates biochemical pathways as
-  processes that communicate, on Flat Concurrent Prolog, a close relative of the Flat GHC
-  under KL1.
+  processes that communicate, on Flat Concurrent Prolog, a close relative of Flat Guarded
+  Horn Clauses, the language KL1 was built on.
 - **Today.** Knowledge that reasons. The large ontologies of the field, the Gene Ontology
   and SNOMED CT among them, are written for the most part in a profile of OWL in which
   reasoning takes polynomial time, and another profile is defined so that rule engines can
@@ -353,19 +354,16 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-Until `0.1.0` is out, the version is `0.1.0-dev`. The specification has versions of its own
-and is at v0.8. The path below would take it through three more versions to a closed one;
-how they are cut is its author's decision. No release has a date, and Beta takes the time
-that its claim takes.
+The version is `0.1.0`, the first alpha release; the pushes after it are `0.1.1`, `0.1.2`
+and so on, until `0.2.0`. The specification has versions of its own and is at v0.8. The
+path below would take it through three more versions to a closed one; how they are cut is
+its author's decision. No release has a date, and Beta takes the time that its claim
+takes.
 
-## Alpha 0.1.0: what remains
+## Alpha 0.1.0: publication
 
-- [ ] **The version set** to `0.1.0` in the workspace and the two plugin manifests, the
-  changelog's `Unreleased` closed as `0.1.0` with the date, README in step.
-- [ ] **A clean build** of the release commit from a fresh clone, with every step of the
-  verification, the heavy property runs included.
-- [ ] **A local tag `v0.1.0`.** Pushing it, making the repository public and publishing the
-  plugin `streamlog` wait for the owner of the repository.
+The release is named by the tag `v0.1.0`. Pushing the tag, making the repository public and
+publishing the plugin `streamlog` wait for the owner of the repository.
 
 ## How a feature lands
 
@@ -457,6 +455,13 @@ once.
 - `streamlog ref explore`: every interleaving of a small program, with the set of its
   traces and outcomes and a schedule for each deadlock. The explorer exists: the reference
   machine checks the conformance cases on every interleaving with it.
+- `streamlog mcp`: StreamLog as a live environment for an assistant, after Smalltalk's
+  Workspace and Transcript, served over the Model Context Protocol on standard input and
+  output. The files stay the source: a definition is written into its file only when the
+  whole program checks with it. Every evaluation (check, run, a query with its answers one
+  at a time, explore, a step-by-step run on the reference machine) works on a snapshot of
+  the files, and its events go to a transcript that a person can watch while the assistant
+  works. The plugin `streamlog` declares the server.
 - Diagnostics that show the source line; a grammar for editors; guides for people who come
   from KL1, from Prolog, from actors and from Datalog, each idiom with its StreamLog form
   or the reason why it has none.
@@ -699,9 +704,12 @@ the users of 1.0 build.
 
 ## What is not planned
 
-- **Running programs written in KL1, GHC or Prolog.** StreamLog continues the line and does
-  not run its programs: there is no committed choice that suspends on unbound variables, no
-  cut, no assert, no untyped term. The guides show how each idiom is written here.
+- **Running existing KL1, Guarded Horn Clauses or Prolog source code.** StreamLog continues
+  the ideas of these languages, not their programs: source code written in them does not
+  run on StreamLog and has to be rewritten. The KL1-flavoured syntax (`.kl1`) borrows only
+  the look of KL1, and what it reads are StreamLog programs. StreamLog has no committed
+  choice that suspends on unbound variables, no cut, no assert and no untyped term. The
+  guides show how each idiom is written here.
 - **Floating point in the language.** Every device must agree bit for bit, and the
   canonical order must be total; NaN and −0 break both. A host computes with floating point
   behind an `Ext` channel.

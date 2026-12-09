@@ -5,10 +5,12 @@ description: Write, extend, review or fix StreamLog programs, in the formal synt
 
 # Writing StreamLog programs
 
-StreamLog descends from the Fifth Generation languages (KL1, GHC, Parlog). Treat it
-as a small, strict language: every program goes through a type, mode and linearity
-checker before it runs, and the checker is right more often than intuition from
-Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix before you go on.
+StreamLog descends from the Fifth Generation languages (KL1, Guarded Horn Clauses,
+Parlog), but it does not run their source code: a program in one of them has to be
+rewritten. Treat StreamLog as a small, strict language: every program goes through a
+type, mode and linearity checker before it runs, and the checker is right more often than
+intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
+before you go on.
 
 ## The model in twelve rules
 
