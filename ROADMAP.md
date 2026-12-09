@@ -54,6 +54,24 @@ applications, and for most of its life they ran only on its own machines. So thi
 is ordered by applications. Every release is defined by programs that must run, and they
 are kept in the repository and tested like every other claim.
 
+The goal itself stayed out of reach. The plan of 1981 named the applications the machines
+were for: machine translation, consultation systems, an intelligent programming system and
+intelligent VLSI design. The speed it asked for, 100 M to 1 G logical inferences per
+second, was reached at its lower end: the evaluators of 1992 credit a parallel inference
+machine with about 100 M. The applications were not. One of the evaluators wrote that the
+announcement had raised expectations which the project could never have satisfied, and
+that perhaps too great a part of the effort had gone into hardware and operating systems
+and not into the knowledge processing software and the applications at the centre of the
+plan. Read from today, two things were missing that no inference machine supplies: the
+knowledge, which had to be written down by hand, rule by rule, and a way into language,
+speech and images. The programme that followed in 1992, Real World Computing, counted on
+neural networks for the second.
+
+Both exist now. A language model reads and writes ordinary language, and it brings
+knowledge that nobody wrote down as rules. What it cannot be relied on for is what this
+line was always about: an inference that is exact, a decision that can be explained, a run
+that can be repeated. The *Outlook* below is the application that follows from this.
+
 ## What people will want to do with it
 
 Three kinds of people come to a language: those who try it for an hour, those who challenge
@@ -129,12 +147,63 @@ What no ancestor could do in one language, and where StreamLog should be judged 
   in batches on a device, exceptions decided by search;
 - the exact half of an assistant: a model proposes, rules and facts decide, tasks run the
   tools, and the trace can be replayed. The project called its goal knowledge information
-  processing; this is the same goal with the roles divided differently;
+  processing; this is the same goal with the roles divided differently (*Outlook*, below);
 - a program analysis that serves an editor: facts change, queries arrive, answers are sets;
 - a simulation whose agents consult a rule base.
 
 All four are among the programs of 0.4: they need knowledge that changes (0.3) and a host
 (0.4).
+
+### Outlook: an agent with an exact half
+
+The second program of the list above, at its full size, is the application this roadmap
+steers by. A model proposes what to do, and it cannot be relied on to check its own proposal. So
+the work is divided: the model proposes, and a program decides, acts and keeps the record.
+That program needs all three roles.
+
+Take an agent that makes changes to the running systems of a company: it upgrades a
+library, rotates a key, grants an access. Many such agents run at a time, each on a request
+of its own.
+
+1. **The model proposes.** It sits behind an `Ext` channel, like every tool. What arrives
+   from it is a proposal: a tool call with its arguments, a value of a declared type.
+   Nothing is done because the model said so.
+2. **Facts and rules decide.** The systems are knowledge: who owns what, what runs where,
+   what depends on what, who may do what, what must hold before a step. Every proposed call
+   is a request to a bulk query: is it allowed, and what does it reach? The requests of all
+   agents that wait at that moment are evaluated as one batch, and an exception is decided
+   by search. A refusal names its rule, so that the model can propose something else, and
+   `streamlog explain` gives the derivation for the record.
+3. **Tasks act.** An allowed call is a task that holds the promise of its result. The
+   promise cannot be lost (Theorem 3): the task cannot end without resolving it or handing
+   it on, and if the task fails, the request fails with it. That is not an answer in time:
+   a task may wait for ever. A deadline comes from a timer, and the budget of a whole
+   request from the group its tasks run in, whose supervisor hears of a failure and runs
+   the compensation.
+4. **Knowledge changes.** What the tools report comes back as facts: a new set value, on
+   which the next requests are decided.
+5. **The record replays.** The run is recorded with its schedule and with every answer of
+   the model and of the tools, and is checked to be an execution of the reference machine.
+   A review replays it decision by decision, without the model and without the tools.
+
+- **Works today.** A program behind channels, with a host in Rust; rules over tables that
+  are fixed in the source, with requests collected into batches on every device; a future
+  for each call, whose promise is used exactly once and whose owner the reference machine
+  checks after every transition.
+- **Missing.** Numbers and order in the rules (0.2); negation, aggregates, facts that
+  arrive and change, explanations (0.3); the host with timers and sockets, groups of tasks,
+  record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
+  model. With a host that reaches a real one it is the same program, and through a bridge
+  to the Model Context Protocol the tools that assistants already have become its channels.
+- **What it asks of speed.** Every call of every agent asks what it reaches, over all the
+  systems: a recursive query over millions of facts for each step. How far one machine
+  carries this is what *The gigalips* measures (0.3).
+- **What it does not claim.** That the model is right, or the rules: they are typed, moded
+  and explained, and as right as their authors. That a call is answered in time without a
+  timer.
+
+After 1.0 the same application grows in two directions: replicas of its knowledge that
+agree without coordination, and facts that carry who said them (*After 1.0*).
 
 ### What is missing, by what it blocks
 
@@ -352,6 +421,15 @@ and knowledge that changes while the program runs.
   size measured (README, *Speed*). For an NVIDIA GPU, and for relations larger than the
   five million rows measured, the question is open. It is answered by timed runs on public
   graphs and fact sets, published beside the numbers of the engines people know.
+- **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
+  and its evaluators credit a parallel inference machine with about 100 M. Here sixteen
+  cores measure 83 M top-down and 19 M bottom-up (README, *Speed*). Whether one machine
+  reaches 1 G bottom-up is a named measurement of this release: `ext(p)` of recursive
+  predicates over public graphs, on the largest NVIDIA GPU at hand and on the cores beside
+  it, with an inference counted as the README counts it, a head row that a rule derives
+  before the rows already known are removed. The number is published whatever it is, and
+  with what it is not: a row derived bottom-up is not a call in a top-down search, which is
+  what the 1980s counted.
 
 **Proofs.** The bulk layer: Lemma 7 (`ext(p)` is the least model), Theorem 4 (`@gpu`
 changes no result) and Theorem 5 (the pure fragment is sound and complete), first for
@@ -411,13 +489,16 @@ the shared run queue as a limit again.
 **Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
 assignment, no orphaned promise), first for the calculus of v0.8, so that the proof shows
 what failure and capabilities in transit change, then with them. That completes §6, item 8.
+Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
+lost. It promises an owner and not an answer, so a deadline still needs a timer.
 
 **Programs that must run.** A key-value server on TCP under a supervisor, with workers
 killed by fault injection; a publish and subscribe hub; a pipeline whose slow consumer
 holds its producer back; a workflow with a timeout and a compensation. And the four of
 *All three at once*: the authorization service, with relationships that change while
-requests are answered; a loop in which a stand-in for a model proposes tool calls, rules
-and facts decide on them, tasks run the tools, and the recorded trace replays; a program
+requests are answered; the agent of the *Outlook* with a stand-in for the model, which
+proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline
+and a budget, a tool that fails is compensated, and the recorded trace replays; a program
 analysis that serves an editor over a socket; a discrete-event simulation of a logic
 circuit whose gates consult tables and rules.
 
@@ -487,10 +568,10 @@ the users of 1.0 build.
 | **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
 | **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
 | **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
-| **Many machines** | Clusters; several GPUs; a service that survives a machine | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1 |
+| **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
 | **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
 | **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
-| **A wider bulk engine** | Shortest paths; dataflow analyses; the alignment of sequences, which the project did for proteins; rewriting modulo equations | Aggregates inside recursion, over a lattice; GPU unification for constructed terms (§6, item 10) |
+| **A wider bulk engine** | Shortest paths; dataflow analyses; who controls a company through the shares of others; the alignment of sequences, which the project did for proteins; answers with their reasons, their counts and their costs; rewriting modulo equations | Aggregates inside recursion, over a lattice. Facts with a tag that the rules combine (provenance semirings): the facts an answer rests on, the number of its derivations, its least cost, with weights as exact rationals. GPU unification for constructed terms (§6, item 10) |
 | **A compiler** | Speed; a language that builds itself | An abstract machine and native code, as KLIC compiled KL1 to C; the checker written in StreamLog, as PIMOS was written in KL1 |
 | **Predicates as values** | Libraries with map and fold | Pure predicates as arguments, typed and moded |
 
