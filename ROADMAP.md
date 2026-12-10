@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.3`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.4`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.8. The
 path below would take it through three more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim

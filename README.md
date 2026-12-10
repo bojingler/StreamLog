@@ -62,7 +62,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.3`, the third push after the first alpha release `0.1.0`, implementing
+Version `0.1.4`, the fourth push after the first alpha release `0.1.0`, implementing
 specification v0.8 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or

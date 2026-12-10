@@ -51,6 +51,18 @@ fn run(code: &Arc<Code>, config: Config) -> (Term, Outcome, u64) {
     }
 }
 
+/// How many runs of one configuration may pass before one of them hands a part over.
+const TRIES: usize = 20;
+
+/// Calls `once` up to `tries` times, until a call returns that a part was handed over, and
+/// says whether one did. Whether an idle worker takes a part before the search ends depends
+/// on how the system schedules the workers: on a machine with few cores, among the other
+/// tests, a search sometimes ends before any worker is free. `once` checks the result of
+/// every run.
+fn some_run_hands_over(tries: usize, mut once: impl FnMut() -> u64) -> bool {
+    (0..tries).any(|_| once() > 0)
+}
+
 #[test]
 fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
     let code = load(&words(12));
@@ -59,13 +71,16 @@ fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
     let Term::Set(answers) = &alone else { panic!("not a set: {alone}") };
     assert_eq!(answers.len(), 1 << 12);
     for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
-        let (set, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
-        assert_eq!(
-            (set == alone, outcome),
-            (true, Outcome::Completed),
-            "{workers} workers, quantum {quantum}"
-        );
-        assert!(splits > 0, "{workers} workers, quantum {quantum}: no part was handed over");
+        let handed = some_run_hands_over(TRIES, || {
+            let (set, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+            assert_eq!(
+                (set == alone, outcome),
+                (true, Outcome::Completed),
+                "{workers} workers, quantum {quantum}"
+            );
+            splits
+        });
+        assert!(handed, "{workers} workers, quantum {quantum}: no part was handed over in {TRIES} runs");
     }
 }
 
@@ -189,15 +204,23 @@ fn once_and_if_take_the_first_answer_of_the_traversal_with_every_number_of_worke
         let code = load(&first_answers(12, main));
         let (alone, outcome, splits) = run(&code, Config { workers: 1, ..Config::default() });
         assert_eq!((outcome, splits), (Outcome::Completed, 0), "{what}: one worker hands nothing over");
+        // The first leaf answers before there is a part to hand over, so one run suffices.
+        let tries = if what == "once word" { 1 } else { TRIES };
         for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
-            let (first, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
-            assert_eq!(
-                (&first, outcome),
-                (&alone, Outcome::Completed),
-                "{what}: {workers} workers, quantum {quantum}"
-            );
+            let handed = some_run_hands_over(tries, || {
+                let (first, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+                assert_eq!(
+                    (&first, outcome),
+                    (&alone, Outcome::Completed),
+                    "{what}: {workers} workers, quantum {quantum}"
+                );
+                splits
+            });
             if what != "once word" {
-                assert!(splits > 0, "{what}: {workers} workers, quantum {quantum}: no part was handed over");
+                assert!(
+                    handed,
+                    "{what}: {workers} workers, quantum {quantum}: no part was handed over in {TRIES} runs"
+                );
             }
         }
     }

@@ -244,6 +244,8 @@ fn every_skill_has_its_name_and_a_description() {
         let dir_name = dir.file_name().unwrap().to_string_lossy().to_string();
         let text =
             fs::read_to_string(dir.join("SKILL.md")).unwrap_or_else(|_| panic!("{dir_name}: no SKILL.md"));
+        // A checkout on Windows may end its lines with CR LF.
+        let text = text.replace("\r\n", "\n");
         let front = text
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))

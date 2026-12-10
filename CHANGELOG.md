@@ -10,8 +10,25 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.3` (2026-12-10), the third push after the release; `0.1.2` (2026-12-10) and
-`0.1.1` (2026-12-09) came before. Implements specification v0.8.
+Version `0.1.4` (2026-12-10), the fourth push after the release; `0.1.3`, `0.1.2` (both
+2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.8.
+
+### Fixed (0.1.4)
+
+The first run of continuous integration, on `0.1.3`, failed on Linux and on Windows; the
+tests were at fault, not the programs.
+
+- Two tests of the parallel `all`, `once` and `if` required that the first run of every
+  configuration hand a part of the search to another worker. On a runner with four
+  processors, among the other tests, a search sometimes ends before a worker is free. Now
+  some run of up to 20 per configuration must hand a part over, and every run is checked.
+  On a machine of 128 threads limited to four by `taskset`, the tests passed five times in
+  five.
+- On Windows the skills test found no frontmatter in `SKILL.md`, because Git there checks
+  files out with CR LF line ends; it accepts them now. `.gitattributes` keeps the script
+  `sl-expect` at LF in every checkout, since a POSIX shell refuses CR LF. A checkout with
+  CR LF line ends (`core.autocrlf=true`) passes every test and the conformance cases on
+  `cpu`, `rows`, `host` and `cores` (on Linux, on four processors).
 
 ### Added (0.1.3)
 
