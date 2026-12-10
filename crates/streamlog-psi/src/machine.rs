@@ -2,11 +2,12 @@
 //! rule, one task step per transition.
 
 use crate::ext::ext;
+use crate::instance::{SearchTypes, instance};
 use crate::search::{Branch, Stack, Traversal, answer_subst, root, s_step};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use streamlog_check::{Checker, Delta, Gamma, gpu_eligible};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, ErrorValue, FutState, Infer, Instantiate, Label, Name, Outcome, ParamSubst,
+    Action, Actual, AllKind, Cap, ErrorValue, FutState, Instantiate, Label, Name, Outcome, ParamSubst,
     PredKind, Proc, Program, Query, Subst, Supply, Symbol, TaskId, Term, Ty, Var, mgu, variant_proc_clause,
 };
 
@@ -35,6 +36,9 @@ pub struct Task {
     pub var_types: BTreeMap<Var, Ty>,
     /// The traversal witness of a search status (§4.1, *Witnessed search statuses*).
     pub witness: Option<Traversal>,
+    /// During a search, the types of the variables and names of its goals (§1.7); empty
+    /// otherwise.
+    pub search_types: SearchTypes,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -158,8 +162,9 @@ impl<'p> Machine<'p> {
     }
 
     /// The instance of a procedure call, found from the types of its actuals in the task and
-    /// the world (§1.9), or `None` if the procedure has no type parameters. An instance the
-    /// actuals leave open is closed with `int`: any instance types the step (Lemma 10(b)).
+    /// the world (§1.7, §1.9), or `None` if the procedure has no type parameters. An instance
+    /// the actuals leave open is closed with `int`: any closed instance types the step
+    /// (Lemma 10(b)).
     fn instance_of_call(
         &self,
         q: &Symbol,
@@ -179,72 +184,20 @@ impl<'p> Machine<'p> {
         if params.is_empty() {
             return None;
         }
-        let mut inf = Infer::new(&self.prog.datas);
-        let sigma = inf.fresh_instance(&params);
-        // Pairs of a term and the type it must have, on a stack: a value may be deeper than
-        // the thread's stack. A clash cannot happen in a well-typed state, and the validator
-        // would report the state if it did.
-        let mut work: Vec<(&Term, Ty)> = Vec::new();
+        let mut terms = Vec::new();
+        let mut futs = Vec::new();
         for (e, ty) in es.iter().zip(&tys) {
-            let expected = ty.instantiate(&sigma);
             match e {
-                Actual::Term(t) => work.push((t, expected)),
+                Actual::Term(t) => terms.push((t, *ty)),
                 Actual::Cap(Cap::Fut(f)) => {
                     if let Some(Ty::Fut(payload)) = world.get(f) {
-                        let _ = inf.unify(payload, &expected);
+                        futs.push(((**payload).clone(), *ty));
                     }
                 }
                 Actual::Cap(Cap::Var(_)) => {}
             }
         }
-        while let Some((t, expected)) = work.pop() {
-            match t {
-                Term::Var(x) => {
-                    if let Some(ty) = var_types.get(x) {
-                        let _ = inf.unify(ty, &expected);
-                    }
-                }
-                Term::Int(_) => {
-                    let _ = inf.require_numeric(&expected);
-                }
-                Term::Rat(_) => {
-                    let _ = inf.unify(&expected, &Ty::Rat);
-                }
-                Term::Str(_) => {
-                    let _ = inf.unify(&expected, &Ty::Str);
-                }
-                Term::Name(n) => {
-                    let ty = match n {
-                        Name::Ext(c) => self.prog.ext_payload(c).map(|p| Ty::ch(p.clone())),
-                        _ => world.get(n).cloned(),
-                    };
-                    if let Some(ty) = ty {
-                        let _ = inf.unify(&ty, &expected);
-                    }
-                }
-                Term::Ctor(c, args) => {
-                    if let Some((decl, _, arg_tys)) = self.prog.ctor(&c.name) {
-                        let inner = inf.fresh_instance(&decl.params);
-                        let own = Ty::Data(decl.name.clone(), inner.iter().map(|(_, t)| t.clone()).collect());
-                        let _ = inf.unify(&own, &expected);
-                        work.extend(args.iter().zip(arg_tys.iter().map(|t| t.instantiate(&inner))));
-                    }
-                }
-                Term::Set(elems) => {
-                    let elem = inf.fresh(true, false);
-                    let _ = inf.unify(&Ty::set(elem.clone()), &expected);
-                    work.extend(elems.iter().map(|e| (e, elem.clone())));
-                }
-                Term::Asc(b) => {
-                    let _ = inf.unify(&b.1, &expected);
-                    work.push((&b.0, b.1.clone()));
-                }
-                Term::Tup(_) => {}
-            }
-        }
-        inf.read_literals();
-        inf.close_with_int();
-        Some(sigma.into_iter().map(|(p, t)| (p, inf.resolve(&t))).collect())
+        Some(instance(self.prog, &params, &terms, &futs, var_types, &|n| world.get(n).cloned()))
     }
 
     pub fn ext_of(&self, p: &Symbol) -> Option<&Vec<Vec<Term>>> {
@@ -260,6 +213,7 @@ impl<'p> Machine<'p> {
             spawned: 0,
             var_types: BTreeMap::new(),
             witness: None,
+            search_types: SearchTypes::default(),
         };
         State {
             futures: BTreeMap::new(),
@@ -465,6 +419,7 @@ impl<'p> Machine<'p> {
                     spawned: 0,
                     var_types: task.var_types.clone(),
                     witness: None,
+                    search_types: SearchTypes::default(),
                 };
                 s.tasks.insert(id.left(), child(*p));
                 s.tasks.insert(id.right(), child(*q));
@@ -600,6 +555,7 @@ impl<'p> Machine<'p> {
                     spawned: 0,
                     var_types: BTreeMap::new(),
                     witness: None,
+                    search_types: SearchTypes::default(),
                 };
                 spawned_task = Some((id.spawned(task.spawned), child));
                 task.spawned += 1;
@@ -610,13 +566,31 @@ impl<'p> Machine<'p> {
                     Some(Head::Once(q) | Head::If(q) | Head::All(_, _, q)) => q.clone(),
                     None => unreachable!(),
                 };
+                // The types of the query's variables and names, from the task and the world:
+                // the search takes its variants at the closed instances they give (§1.7).
+                let mut types = SearchTypes::default();
+                for x in q.args.iter().flat_map(|u| u.vars()) {
+                    if let Some(ty) = task.var_types.get(&x) {
+                        types.vars.insert(x, ty.clone());
+                    }
+                }
+                let mut names = BTreeSet::new();
+                for u in &q.args {
+                    u.collect_names(&mut names);
+                }
+                for n in names {
+                    if let Some(ty) = world.get(&n) {
+                        types.names.insert(n, ty.clone());
+                    }
+                }
                 task.status = Status::Srch(root(&q), BTreeSet::new());
-                task.witness = Some(Traversal::start(&q, task.supply.clone()));
+                task.witness = Some(Traversal::start_typed(&q, task.supply.clone(), types.clone()));
+                task.search_types = types;
                 p
             }
             (Rule::Search, p) => {
                 let Status::Srch(stack, _) = &mut task.status else { unreachable!() };
-                s_step(self.prog, stack, &mut task.supply)?;
+                s_step(self.prog, stack, &mut task.supply, &mut task.search_types)?;
                 if let Some(w) = &mut task.witness {
                     w.advance(self.prog)?;
                 }
@@ -625,16 +599,19 @@ impl<'p> Machine<'p> {
             (Rule::OnceYes, Proc::Act(Action::Once(q), rest)) => {
                 let theta = Self::first_answer(&mut task.status, &q)?;
                 task.witness = None;
+                task.search_types = SearchTypes::default();
                 theta.apply_proc(&rest)
             }
             (Rule::IfYes, Proc::If(q, p1, _)) => {
                 let theta = Self::first_answer(&mut task.status, &q)?;
                 task.witness = None;
+                task.search_types = SearchTypes::default();
                 theta.apply_proc(&p1)
             }
             (Rule::IfNo, Proc::If(_, _, p2)) => {
                 task.status = Status::Run;
                 task.witness = None;
+                task.search_types = SearchTypes::default();
                 *p2
             }
             (Rule::AllAns, p) => {
@@ -654,6 +631,7 @@ impl<'p> Machine<'p> {
                 let theta = mgu(&d, &set_of(answers)).expect("enabled");
                 task.status = Status::Run;
                 task.witness = None;
+                task.search_types = SearchTypes::default();
                 theta.apply_proc(&rest)
             }
             (Rule::GpuAll | Rule::TabAll, Proc::Act(Action::All(_, d, t, q), rest)) => {

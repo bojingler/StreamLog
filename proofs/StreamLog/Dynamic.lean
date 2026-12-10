@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §3: operational semantics. Definitions only.
+StreamLog v0.10.1, §3: operational semantics. Definitions only.
 
 Representation, and what it fixes (see `README.md` for the full list):
 

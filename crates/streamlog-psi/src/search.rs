@@ -1,9 +1,10 @@
 //! Pure search (specification §3.4): the relation `Ξ ⇝ Ξ'`, variant equivalence `≐`, and
 //! the reference traversal (the exhaustive iterator, D-STEP and D-YIELD).
 
+use crate::instance::{SearchTypes, instance};
 use std::collections::BTreeMap;
 use streamlog_core::{
-    Goal, Mode, Program, Query, Subst, Supply, Term, Var, builtin, is_builtin_symbol, mgu,
+    Goal, Instantiate, Mode, Program, Query, Subst, Supply, Term, Var, builtin, is_builtin_symbol, mgu,
     variant_pure_clause,
 };
 
@@ -43,7 +44,16 @@ pub enum SRule {
 /// applies, chosen by the head of the goal (disjoint dispatch). `Err` reports a
 /// configuration for which the specification has no rule; it is unreachable from a
 /// realized query of a well-typed program.
-pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<SRule, String> {
+///
+/// `types` holds the types of the variables and names the goals mention. S-EXISTS adds the
+/// type of the variable it opens, and S-CALL takes its variants at the closed instance of
+/// the call that these types give (§1.7, v0.10.1); no rule reads them otherwise.
+pub fn s_step(
+    prog: &Program,
+    stack: &mut Stack,
+    supply: &mut Supply,
+    types: &mut SearchTypes,
+) -> Result<SRule, String> {
     let Some(Branch { r, goal }) = stack.pop() else {
         return Err("no search step on the empty stack".into());
     };
@@ -62,7 +72,8 @@ pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<
             None => Ok(SRule::Fail),
         },
         // Binder identifiers are unique within the task, so the variable itself is fresh.
-        Goal::Exists(_, _, rest) => {
+        Goal::Exists(x, ty, rest) => {
+            types.vars.insert(x, ty);
             stack.push(Branch { r, goal: *rest });
             Ok(SRule::Exists)
         }
@@ -102,10 +113,23 @@ pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<
             let Some(clauses) = prog.pure_clauses(&q.pred) else {
                 return Err(format!("S-CALL has no instance: `{}` is not declared", q.pred));
             };
+            // The closed instance of the call, if the predicate has type parameters (§1.7).
+            let sigma = prog.preds.get(&q.pred).and_then(|sig| {
+                let params = streamlog_check::sig_params(sig.params.iter().map(|(_, t)| t));
+                if params.is_empty() || sig.params.len() != q.args.len() {
+                    return None;
+                }
+                let terms: Vec<(&Term, &streamlog_core::Ty)> =
+                    q.args.iter().zip(sig.params.iter().map(|(_, t)| t)).collect();
+                Some(instance(prog, &params, &terms, &[], &types.vars, &|n| types.names.get(n).cloned()))
+            });
             // Fresh variants in textual order; the first clause ends up on top.
             let mut branches = Vec::with_capacity(clauses.len());
             for clause in &clauses {
-                let variant = variant_pure_clause(clause, supply);
+                let mut variant = variant_pure_clause(clause, supply);
+                if let Some(sigma) = &sigma {
+                    variant.body = variant.body.map(&mut Instantiate(sigma));
+                }
                 if variant.params.len() != q.args.len() {
                     return Err(format!("S-CALL: `{}` called with the wrong number of arguments", q.pred));
                 }
@@ -230,12 +254,21 @@ pub struct Traversal {
     /// `Y`: the answer substitutions yielded so far, in order and with multiplicity.
     pub yielded: Vec<Vec<(Var, Term)>>,
     pub supply: Supply,
+    /// The types of the variables and names of its goals (§1.7).
+    pub types: SearchTypes,
 }
 
 impl Traversal {
     /// `D₀ = ([⟨tup(ū), p(ū) . 0⟩], ε)`.
     pub fn start(q: &Query, supply: Supply) -> Traversal {
-        Traversal { query: q.clone(), stack: root(q), yielded: Vec::new(), supply }
+        Traversal::start_typed(q, supply, SearchTypes::default())
+    }
+
+    /// The traversal of a query whose variables and names have the given types: a variant
+    /// is then taken at the closed instance of each call (§1.7). Without types, an instance
+    /// is closed with `int`, which changes no answer (Lemma 10(d)).
+    pub fn start_typed(q: &Query, supply: Supply, types: SearchTypes) -> Traversal {
+        Traversal { query: q.clone(), stack: root(q), yielded: Vec::new(), supply, types }
     }
 
     pub fn exhausted(&self) -> bool {
@@ -255,7 +288,7 @@ impl Traversal {
                 Ok(true)
             }
             Some(_) => {
-                s_step(prog, &mut self.stack, &mut self.supply)?;
+                s_step(prog, &mut self.stack, &mut self.supply, &mut self.types)?;
                 Ok(true)
             }
         }

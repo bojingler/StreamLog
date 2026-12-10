@@ -10,9 +10,33 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.7` (2026-12-10), the seventh push after the release; `0.1.6`, `0.1.5`, `0.1.4`,
-`0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
-specification v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+Version `0.1.8` (2026-12-10), the eighth push after the release; `0.1.7`, `0.1.6`, `0.1.5`,
+`0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
+specification v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Changed (0.1.8)
+
+- **Specification v0.10.1** in `spec/`, unchanged from its author's text: v0.10 with
+  erratum E1 corrected. A well-typed state has closed types in the contexts and the binders
+  of its tasks, not only in its world (§4.1); a variant taken in a state is at a closed
+  instance (§1.7); R30 is the counterexample (§4.5). No program, verdict or trace changes.
+  `spec/ERRATA.md` records E1 as corrected.
+- **The reference machine** takes the variants of S-CALL, like those of R-PROC, at the
+  closed instance of the call, found from the types of its arguments; a search keeps the
+  types of the variables its branches bind for that (`streamlog_psi::instance`). Its
+  validator rejects a state whose world, task contexts or the types written in the
+  processes of its tasks are not closed (§4.1), and checks what §4.1 derives: the goals of
+  a search have closed types. Two mutation tests: R30, and a search whose variant keeps its
+  parameter; without the instance at S-CALL the second fails.
+- **Proofs**: Theorem 1 is proved for the corrected definition (`theorem1_closed`,
+  `theorem1_closed_star`, with `initial_wtc` for the initial state; `WTC` in
+  `ConfigTyping.lean` is the well-typed state of v0.10.1), from `theorem1'` and Lemma 10(a).
+  R30 is a checked example: the state is well-typed by the definition of v0.10 and not by
+  that of v0.10.1, and no closed world types its successor. That the goals of a search
+  have closed types, which §4.1 derives, is proved too (`WTC.search_closed`). `lake build`
+  passes (60 jobs), no `sorry` or axiom of its own; the audit of 3351 constants (1449
+  theorems) finds only the three standard axioms.
+- `streamlog --version` names specification v0.10.1.
 
 ### Added (0.1.7)
 

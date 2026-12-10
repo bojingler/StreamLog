@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.5: the static regression cases, as tests of the
+StreamLog v0.10.1, §4.5: the static regression cases, as tests of the
 definitions. They come before every proof in the import order (§4.5: a
 mechanization "should contain each as a test of its definitions before any
 proof is attempted").

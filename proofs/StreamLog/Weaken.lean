@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.2: structural lemmas about the typing judgments.
+StreamLog v0.10.1, §4.2: structural lemmas about the typing judgments.
 
 * the binders of a typed process are fresh for its contexts (§2.1);
 * Lemma 4(ii), monotonicity and weakening, for `Γ` and for `Δ`;

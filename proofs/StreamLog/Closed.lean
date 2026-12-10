@@ -1,75 +1,47 @@
 /-
-StreamLog v0.10, §4.2: **Lemma 10(b), closed states.**
+StreamLog v0.10.1, §4.2: **Lemma 10(b), closed states**, and Theorem 1 for
+`Δ ⊢ S` of §4.1 with erratum E1.
 
-"If a call is typed under a context of closed types, it is typed at a closed
+"If a call is typed under contexts of closed types, it is typed at a closed
 instance, and the clause variant taken by R-PROC or S-CALL at that instance
-contains closed types only. Hence every state reachable from the initial
-state can be typed with closed types throughout."
+contains closed types only. Hence closedness in the sense of §4.1 (the world,
+the contexts of the tasks, and the types written in their processes and
+search goals) holds in the initial state and is preserved by every step. It
+is a condition of `Δ ⊢ S` and not a consequence of the other conditions:
+without it on the processes, Theorem 1 fails (§4.5, R30)."
 
 In the mechanization the instance of a call is recorded at the call (`Ref`).
-A process has *closed written types* (`Proc.TClosed`) if every type written in
-a binder and every instance recorded at a call is closed. The statements:
+A process has *closed written types* (`Proc.TClosed`, `ConfigTyping.lean`) if
+every type written in a binder and every instance recorded at a call is
+closed. `Δ ⊢ S` of v0.10.1 is `WTC` (`ConfigTyping.lean`). The statements:
 
-* `Typed.close`: a process typed under contexts of closed types is typed,
-  under the same contexts, with every call at a closed instance: `Pκ`, where
-  `κ` puts `int` for every parameter (`κint`); `Pκ` has closed written types.
-  This is the first sentence of (b) for all calls of a process at once, and
-  for the main process `P₀` (typed under `Γ = ∅`, `Δ₀`, `Π = ∅`).
-* `Proc.tsubst_TClosed`: a variant at a closed instance, `Bσ` with `σ`
-  closed, has closed written types (the second part of the first sentence).
+* `Typed.close`, `Query.close`: a process (a call) typed under contexts of
+  closed types is typed, under the same contexts, with every call at a closed
+  instance: `Pκ`, where `κ` puts `int` for every parameter (`κint`).
+* `Proc.tsubst_TClosed`, `Goal.tsubst_TClosed`: a variant at a closed
+  instance, `Bσ` or `Gσ` with `σ` closed, has closed written types.
 * `step_TClosed`: closed written types are kept by every transition, given
   that the procedure variants at closed instances have them
-  (`VariantsClosed`, which holds for variants of the form `Bσ` by the
-  previous item).
-* `WT.close`: a well-typed state whose tasks have closed written types is
-  well-typed under a world of closed types (`Δκ`).
-* `lemma10b`: hence every state reachable from a state typed under a world
-  of closed types, whose tasks have closed written types, is typed under a
-  world of closed types that extends the first one. With `initial_wt` and
-  `Typed.close` this covers the initial state of §4.1.
+  (`VariantsClosed`, which holds for variants `Bσ` by the previous item).
+* `WT.close`, `WTW.closeC`, `WT.toC`: a well-typed state whose tasks have
+  closed written types is well-typed under a world of closed types (`Δκ`),
+  with closed task contexts (`WTC`).
+* `initial_wtc`, `theorem1_closed`, `theorem1_closed_star`: the initial state
+  is well-typed in the sense of v0.10.1, and every step preserves it
+  (Theorem 1 of v0.10.1; Lemma 10(b) in its v0.10.1 form).
+* `lemma10b`: the same from `WT` with a closed world and `State.TClosed`.
+* `WTC.search_closed`: the goals of a search status have closed written
+  types, given that the predicate variants at closed instances have them
+  (`PredVariantsClosed`), so no separate condition on search statuses is
+  needed (§4.1 of v0.10.1, after (I3)).
 
-The search stacks of a task are not covered by `Proc.TClosed`: the typing of
-states (`TaskTyped`, `SearchInv`) does not type the branches under `Δ`, so the
-closedness of `Δ` does not depend on them.
+Not covered: the contexts under which search branches are typed
+(`WellModed` takes some all-`ᵘ` context and does not ask it to be closed).
 -/
 import StreamLog.Instantiate
 import StreamLog.Preservation
 
 namespace StreamLog
-
-/-! ### Closed written types -/
-
-def Ref.TClosed (r : Ref) : Prop := r.inst.Closed
-
-def PredSym.TClosed : PredSym → Prop
-  | .builtin _ => True
-  | .user p => p.TClosed
-
-def Action.TClosed : Action → Prop
-  | .call q _ => q.TClosed
-  | .spawn q _ => q.TClosed
-  | .once p _ => p.TClosed
-  | .all _ _ _ p _ => p.TClosed
-  | _ => True
-
-/-- Every type written in a binder and every instance recorded at a call is
-closed. -/
-def Proc.TClosed : Proc → Prop
-  | .nil => True
-  | .act a P => a.TClosed ∧ P.TClosed
-  | .ite p _ P Q => p.TClosed ∧ P.TClosed ∧ Q.TClosed
-  | .par P Q => P.TClosed ∧ Q.TClosed
-  | .newc _ τ _ P => τ.Closed ∧ P.TClosed
-  | .newf _ τ P => τ.Closed ∧ P.TClosed
-  | .ex _ τ P => τ.Closed ∧ P.TClosed
-
-/-- The processes of all tasks have closed written types. -/
-def State.TClosed (S : State) : Prop := ∀ i t, S.T i = some t → t.proc.TClosed
-
-/-- A context of closed types. -/
-def Ctx.Closed (Γ : Ctx) : Prop := ∀ x τ m, Γ x = some (τ, m) → τ.Closed
-def NCtx.Closed (Δ : NCtx) : Prop := ∀ n τ, Δ n = some τ → τ.Closed
-def PCtx.Closed (Pi : PCtx) : Prop := ∀ w τ, Pi w = some τ → τ.Closed
 
 /-- The procedure variants at closed instances have closed written types. -/
 def VariantsClosed (P : Program) : Prop :=
@@ -437,5 +409,210 @@ theorem initial_TClosed {P₀ : Proc} (h : P₀.TClosed) (i₀ : Ident) :
   setAt_TClosed (fun _ _ e => by cases e) (fun t e => by cases e; exact h)
 
 theorem ExtClosed.closed {D : Decls} (hE : D.ExtClosed) : D.ext.Closed := hE
+
+/-! ### `Δ ⊢ S` of v0.10.1 and Theorem 1 (erratum E1)
+
+v0.10.1 makes closedness a condition of `Δ ⊢ S` (`WTC`, `ConfigTyping.lean`):
+the world, the contexts `Γ` and `Π` of every task and the types written in its
+process. Lemma 10(b) in the v0.10.1 form: the condition holds in the initial
+state (`initial_wtc`) and is preserved by every step (`theorem1_closed`). R30
+(`RegressionTP.lean`) shows that it is needed on the processes. -/
+
+theorem Ctx.tsubst_closed {σ : Inst} (hσ : σ.Closed) (Γ : Ctx) : (Γ.tsubst σ).Closed := by
+  intro x τ m h
+  unfold Ctx.tsubst at h
+  cases hx : Γ x with
+  | none => rw [hx] at h; cases h
+  | some p =>
+    rw [hx] at h
+    cases h
+    exact Ty.isubst_closed hσ p.1
+
+theorem PCtx.tsubst_closed {σ : Inst} (hσ : σ.Closed) (Pi : PCtx) : (Pi.tsubst σ).Closed := by
+  intro w τ h
+  unfold PCtx.tsubst at h
+  cases hw : Pi w with
+  | none => rw [hw] at h; cases h
+  | some τ₀ =>
+    rw [hw] at h
+    cases h
+    exact Ty.isubst_closed hσ τ₀
+
+/-- A well-typed state whose tasks have closed written types is well-typed in
+the sense of v0.10.1 under `Δκ`. -/
+theorem WTW.closeC {P : Program} (hD : P.D.DataWF) (hE : P.D.ExtClosed) {Δ : NCtx} {S : State}
+    {Pis : Ident → PCtx} (h : WTW P Δ S Pis) (hS : S.TClosed) : WTC P (Δ.tsubst κint) S := by
+  refine ⟨_, h.close hD hE hS, NCtx.tsubst_closed κint_closed Δ, fun i t hi => ?_⟩
+  refine ⟨hS i t hi, PCtx.tsubst_closed κint_closed (Pis i), ?_⟩
+  obtain ⟨Γ, hU, hP⟩ := (h.tasks i t hi).proc
+  refine ⟨Γ.tsubst κint, hU.tsubst, Ctx.tsubst_closed κint_closed Γ, ?_⟩
+  have := hP.inst hD (κint_ok P.D)
+  rwa [Proc.TClosed.tsubst_eq κint (hS i t hi)] at this
+
+/-- `Δ ⊢ S` of v0.10 (`WT` with closed `Δ`) and closed written types in the
+tasks give `Δ ⊢ S` of v0.10.1. -/
+theorem WT.toC {P : Program} (hD : P.D.DataWF) (hE : P.D.ExtClosed) {Δ : NCtx} {S : State}
+    (h : WT P Δ S) (hΔ : Δ.Closed) (hS : S.TClosed) : WTC P Δ S := by
+  obtain ⟨Pis, h⟩ := h
+  have := h.closeC hD hE hS
+  rwa [hΔ.tsubst_eq] at this
+
+/-- **Theorem 1, v0.10.1** (preservation for `Δ ⊢ S` of §4.1 with erratum E1).
+If `Δ ⊢ S` with closed types in the world, in the contexts of the tasks and in
+the types written in their processes, and `S —ℓ→ o`, then `o` is `⊥` by
+R-HALT, or a state `S'` with `Δ' ⊢ S'` in the same sense for some `Δ' ⊇ Δ`.
+Hypotheses: `P.Ok` (as for `theorem1'`), the conditions `DataWF` and
+`ExtClosed` of §1.9, and `VariantsClosed` (procedure variants at closed
+instances have closed written types; true for variants `Bσ`,
+`Proc.tsubst_TClosed`). -/
+theorem theorem1_closed {P : Program} (hP : P.Ok) (hD : P.D.DataWF) (hE : P.D.ExtClosed)
+    (hV : VariantsClosed P) {Δ : NCtx} {S : State} {ℓ : Label} {o : Option State}
+    (hwt : WTC P Δ S) (hstep : Step P S ℓ o) :
+    (o = none ∧ (ℓ = .ok ∨ ℓ = .dead)) ∨
+      ∃ S' Δ', o = some S' ∧ Δ.Le Δ' ∧ WTC P Δ' S' := by
+  rcases theorem1' hP hwt.wt hstep with h | ⟨S', Δ₁, rfl, hle, hwt₁⟩
+  · exact Or.inl h
+  · have hS' : S'.TClosed := step_TClosed hV hstep hwt.tclosed
+    obtain ⟨Pis₁, hw₁⟩ := hwt₁
+    refine Or.inr ⟨S', Δ₁.tsubst κint, rfl, fun n σ hn => ?_, hw₁.closeC hD hE hS'⟩
+    rw [NCtx.tsubst_some (hle n σ hn), (hwt.closed n σ hn).isubst_eq]
+
+/-- Theorem 1, v0.10.1, for executions. -/
+theorem theorem1_closed_star {P : Program} (hP : P.Ok) (hD : P.D.DataWF) (hE : P.D.ExtClosed)
+    (hV : VariantsClosed P) {Δ : NCtx} {S S' : State} (hwt : WTC P Δ S)
+    (hexec : Star (fun S₁ S₂ => ∃ ℓ, Step P S₁ ℓ (some S₂)) S S') :
+    ∃ Δ', Δ.Le Δ' ∧ WTC P Δ' S' := by
+  obtain ⟨Δ', hle, hcl, hwt', hS'⟩ := lemma10b hP hD hE hV hwt.closed hwt.wt hwt.tclosed hexec
+  exact ⟨Δ', hle, hwt'.toC hD hE hcl hS'⟩
+
+/-- `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` in the sense of v0.10.1, for a main process
+typed under `Δ₀` whose written types are closed (§1.9: the types written in
+`P₀` are closed; a use in `P₀` has a closed instance). -/
+theorem initial_wtc {P : Program} (hD : P.D.DataWF) (hE : P.D.ExtClosed) {P₀ : Proc}
+    (hmain : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (h₀ : P₀.TClosed)
+    (i₀ : Ident) :
+    WTC P P.D.ext ⟨fun _ => none, fun _ => none, setAt (fun _ => none) i₀ (some ⟨P₀, .run⟩)⟩ :=
+  (initial_wt hmain i₀).toC hD hE (ExtClosed.closed hE) (initial_TClosed h₀ i₀)
+
+/-! ### Search statuses (§4.1 of v0.10.1, after (I3))
+
+"The query of a task typed as in 1 is realized under a closed context, and
+the traversal takes its clause variants at closed instances (§1.7), so every
+type written in a goal of `Ξₖ` is closed; no separate condition on `Ξ` is
+needed." Mechanized for the written types of the goals (`WTC.search_closed`),
+given that the predicate variants at closed instances have closed written
+types (`PredVariantsClosed`, true for variants `Gσ`, `Goal.tsubst_TClosed`). -/
+
+/-- Every type written in a binder of the goal and every instance recorded at
+a call in it is closed. -/
+def Goal.TClosed : Goal → Prop
+  | .nil => True
+  | .unify _ _ G => G.TClosed
+  | .call p _ G => p.TClosed ∧ G.TClosed
+  | .ex _ τ G => τ.Closed ∧ G.TClosed
+
+/-- The goals of a stack have closed written types. -/
+def Stack.GClosed (Ξ : Stack) : Prop := ∀ b, b ∈ Ξ → b.2.TClosed
+
+/-- The variants of a predicate at a closed instance have closed written
+types. -/
+def PredVariantsClosed (P : Program) : Prop :=
+  ∀ p cs, P.predVariants p cs → p.TClosed → ∀ c, c ∈ cs → c.2.TClosed
+
+theorem Goal.tsubst_TClosed {σ : Inst} (h : σ.Closed) : ∀ G : Goal, (G.tsubst σ).TClosed
+  | .nil => trivial
+  | .unify _ _ G => Goal.tsubst_TClosed h G
+  | .call p _ G => ⟨PredSym.tsubst_TClosed h p, Goal.tsubst_TClosed h G⟩
+  | .ex _ τ G => ⟨Ty.isubst_closed h τ, Goal.tsubst_TClosed h G⟩
+
+theorem Goal.TClosed.subst : ∀ {G : Goal}, G.TClosed → ∀ θ : Subst, (G.subst θ).TClosed
+  | .nil, _, _ => trivial
+  | .unify _ _ G, h, θ => Goal.TClosed.subst (G := G) h θ
+  | .call _ _ G, ⟨hp, h⟩, θ => ⟨hp, Goal.TClosed.subst (G := G) h θ⟩
+  | .ex x _ G, ⟨hτ, h⟩, θ => ⟨hτ, Goal.TClosed.subst (G := G) h (θ.erase x)⟩
+
+theorem Goal.TClosed.thread {H : Goal} (hH : H.TClosed) :
+    ∀ {G : Goal}, G.TClosed → (G ▹ₚ H).TClosed
+  | .nil, _ => hH
+  | .unify _ _ G, h => Goal.TClosed.thread hH (G := G) h
+  | .call _ _ G, ⟨hp, h⟩ => ⟨hp, Goal.TClosed.thread hH (G := G) h⟩
+  | .ex _ _ G, ⟨hτ, h⟩ => ⟨hτ, Goal.TClosed.thread hH (G := G) h⟩
+
+theorem Goal.TClosed.eqs {G : Goal} (h : G.TClosed) :
+    ∀ ts ws : List Term, (Goal.eqs ts ws G).TClosed
+  | [], _ => h
+  | _ :: _, [] => h
+  | _ :: ts, _ :: ws => Goal.TClosed.eqs h ts ws
+
+/-- A search step keeps closed written types. -/
+theorem sstep_GClosed {P : Program} (hV : PredVariantsClosed P) {Ξ Ξ' : Stack}
+    (h : SStep P Ξ Ξ') (hΞ : Stack.GClosed Ξ) : Stack.GClosed Ξ' := by
+  cases h with
+  | @unify r t₁ t₂ G Ξ η _ =>
+    have h0 : G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact Goal.TClosed.subst h0 η
+    · exact hΞ b (List.mem_cons_of_mem _ hb)
+  | fail _ => exact fun b hb => hΞ b (List.mem_cons_of_mem _ hb)
+  | @ex r x τ G Ξ x' _ _ _ =>
+    have h0 : τ.Closed ∧ G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact Goal.TClosed.subst h0.2 _
+    · exact hΞ b (List.mem_cons_of_mem _ hb)
+  | @call r p ū G Ξ cs hv _ =>
+    have h0 : p.TClosed ∧ G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b hb
+    rcases List.mem_append.mp hb with hb | hb
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hb
+      exact Goal.TClosed.subst (Goal.TClosed.thread h0.2 (hV p cs hv h0.1 c hc)) _
+    · exact hΞ b (List.mem_cons_of_mem _ hb)
+  | @builtin r b ū G Ξ sch _ _ =>
+    have h0 : True ∧ G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b' hb
+    rcases List.mem_append.mp hb with hb | hb
+    · obtain ⟨w, _, rfl⟩ := List.mem_map.mp hb
+      exact Goal.TClosed.eqs h0.2 _ _
+    · exact hΞ b' (List.mem_cons_of_mem _ hb)
+
+/-- Every stack of the reference traversal of a query at a closed instance has
+goals with closed written types. -/
+theorem trav_GClosed {P : Program} (hV : PredVariantsClosed P) {p : PredSym} {ū : List Term}
+    (hp : p.TClosed) {c : IterCfg} (h : Trav P p ū c) : Stack.GClosed c.1 := by
+  unfold Trav at h
+  induction h with
+  | refl =>
+    intro b hb
+    obtain rfl := List.mem_singleton.mp hb
+    exact ⟨hp, trivial⟩
+  | tail _ hs ih =>
+    cases hs with
+    | step hs' => exact sstep_GClosed hV hs' ih
+    | yield _ => exact fun b hb => ih b (List.mem_cons_of_mem _ hb)
+
+theorem QForm.TClosed {H : Proc} {p : PredSym} {ū : List Term} {ot : Option Term}
+    (hq : QForm H p ū ot) (h : H.TClosed) : p.TClosed := by
+  cases hq with
+  | once => exact h.1
+  | ite => exact h.1
+  | all => exact h.1
+
+/-- §4.1 of v0.10.1: in a well-typed state, every goal of a search status has
+closed written types; no separate condition on `Ξ` is needed. -/
+theorem WTC.search_closed {P : Program} (hV : PredVariantsClosed P) {Δ : NCtx} {S : State}
+    (h : WTC P Δ S) {i : Ident} {t : Task} {Ξ : Stack} {A : List Term}
+    (hi : S.T i = some t) (hst : t.st = .srch Ξ A) : Stack.GClosed Ξ := by
+  have hP : t.proc.TClosed := h.tclosed i t hi
+  obtain ⟨Pis, hw, _, _⟩ := h
+  obtain ⟨p, ū, ot, Y, hq, htr, _⟩ := (hw.tasks i t hi).inv Ξ A hst
+  exact trav_GClosed hV (hq.TClosed hP) htr
+
+/-- The fixture of `RegressionTP.lean` takes the variants of `len` at the
+instance of the call, `Gσ`, so they are closed at a closed instance. -/
+theorem FxT.pt_variantsClosed : PredVariantsClosed FxT.Pt := by
+  rintro p cs ⟨_, rfl⟩ hp c hc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl <;> exact Goal.tsubst_TClosed hp _
 
 end StreamLog

@@ -1,6 +1,7 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.10).
+Machine-checked proofs for §4 of `spec/foundation_specification.md`
+(v0.10.1).
 This file is the map from the specification to the development: where each
 fact, lemma and theorem of §4 lives, whether it is proved, and which
 hypotheses and readings the mechanization had to make explicit.
@@ -14,10 +15,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.10, 2026-12-10): `lake build` succeeds (60 jobs) with
-no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in any
-module that the root imports. A scan of every constant of those modules with
-`Lean.collectAxioms` (3294 constants, among them 1420 theorems and 1428
+State of the build (v0.10.1, 2026-12-10): `lake build` succeeds (60 jobs)
+with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
+any module that the root imports. A scan of every constant of those modules
+with `Lean.collectAxioms` (3351 constants, among them 1449 theorems and 1456
 definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -47,17 +48,17 @@ statement at present (see "Open").
 | `SubstLemma` | Lemma 1, Lemma 3, Lemma 4(i) |
 | `Compose`, `Promise`, `Expand` | Lemma 2ₚ(p), Lemma 2(i)–(iii), Lemma 4(iv) |
 | `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
-| `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
+| `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; closed types in a state and `Δ ⊢ S` of v0.10.1 (`Proc.TClosed`, `State.TClosed`, `TaskClosed`, `WTC`); the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
-| `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
+| `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |
 | `PresAux`, `Preservation` | Theorem 1 |
 | `Realize` | Lemma 4(iii) |
 | `Instantiate` | Lemma 10(a); R26 derived from it |
-| `Closed` | Lemma 10(b) |
+| `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
@@ -124,7 +125,8 @@ section; **part** partly; **—** not formulated.
 | Lemma 10(a), a clause well-typed with its parameters is well-typed at every instance | `PureClauseOk.inst`; `ProcClauseOk.inst` (also `ExtClosed`) | `Instantiate` | P\* (`DataWF`, `ExtClosed`) |
 | Lemma 10(b), a call typed under a context of closed types is typed at a closed instance | `Query.close`; for all calls of a process at once `Typed.close` (`Pκ`, `κ` = `int` for every parameter) | `Closed` | P\* (`DataWF`) |
 | Lemma 10(b), the variant at a closed instance has closed types | `Proc.tsubst_TClosed` (variants `Bσ`); for the program's variants the hypothesis `VariantsClosed` | `Closed` | P |
-| Lemma 10(b), every reachable state can be typed with closed types | `lemma10b`, from `WT.close`, `step_TClosed`, `theorem1_star'`; initial state `initial_TClosed`, `Typed.close`, `ExtClosed.closed` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`); search branches not covered |
+| Lemma 10(b) (v0.10.1), closedness in the sense of §4.1 holds in the initial state and is preserved by every step; it is a condition of `Δ ⊢ S` (`WTC`), not a consequence (R30) | `initial_wtc`, `theorem1_closed`, `theorem1_closed_star`; from `WT.close`, `WTW.closeC`, `WT.toC`, `step_TClosed`; also `lemma10b` (from `WT` with closed `Δ` and `State.TClosed`) | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
+| Lemma 10(b) (v0.10.1), the goals of a search status are closed (§4.1, "no separate condition on `Ξ` is needed") | `WTC.search_closed`, `trav_GClosed`, `sstep_GClosed`; `Goal.tsubst_TClosed`; the fixture satisfies the hypothesis, `FxT.pt_variantsClosed` | `Closed` | P\* (`PredVariantsClosed`); the contexts of search branches not covered |
 | Lemma 10(c) | | | — |
 | Lemma 10(d), two variants at different instances differ only in written types | `Goal.erase_tsubst` | `Observe` | P |
 | Lemma 10(d), search steps and the reference traversal do not observe types | `sstep_erase`, `dstep_erase`, `trav_erase` (same answer substitutions at every instance of the query); the fixture satisfies the hypothesis, `FxT.pt_uniform` | `Observe` | P\* (`VariantsUniform`); part: not for the rules of §3.3–§3.6 |
@@ -135,7 +137,8 @@ section; **part** partly; **—** not formulated.
 | Spec | Lean | File | Status |
 | --- | --- | --- | --- |
 | `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` | `initial_wt` | `Preservation` | P |
-| Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`). `WT` does not ask for closed types; the form with closed `Δ'` is `lemma10b` (see finding 1) | `Preservation` | P\* (`Program.Ok`) |
+| Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`). `WT` does not ask for closed types | `Preservation` | P\* (`Program.Ok`) |
+| Theorem 1 for `Δ ⊢ S` of v0.10.1 (§4.1 with E1: closed types in the world, in the contexts of the tasks and in the types written in their processes) | `theorem1_closed`, `theorem1_closed_star`; initial state `initial_wtc` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
 | Corollary 1.1, Theorems 2–5 | | | — (not in Stage 1-L) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
@@ -153,7 +156,7 @@ are in `PresAux`.
 
 ### §4.5, regression cases
 
-R1–R27 and R29 are checked examples, in `Regression` (static layer),
+R1–R27, R29 and R30 are checked examples, in `Regression` (static layer),
 `RegressionDyn` (dynamic layer) and `RegressionTP` (type parameters and
 integer literals), each before the proofs that depend on it. R28 is about
 Lemma 10(c) and is not formulated (see "Open").
@@ -186,7 +189,15 @@ of the reduct needs `int 2 : rat`. R29 is checked as: `ord::lt(1, 2)` and
 `()` and `(cons(1, cons(2, nil)))` are computed by `Program.completions`,
 which has no type argument; the completion is typed at `list(int)` and at
 `list(rat)`; the S-BUILTIN step of `set::to_list` is one step whatever the
-instance; and the rational `1` is not a term of any type.
+instance; and the rational `1` is not a term of any type. R30 (v0.10.1) is
+checked as: the state with the task `⟨(νc:⋄α, 1) c(y) . (∃x:⋄α) (x = y) . 0,
+run⟩` is well-typed under `Δ = ∅` with only "every type in `Δ` is closed"
+(`R30.wt`); it is not well-typed in the sense of v0.10.1 under any world
+(`R30.not_wtc`); R-NEWC takes it to a state (`R30.step`) that no world of
+closed types types (`R30.not_wt_closed`, from `R30.not_typed_closed`, under
+any context); and without the closedness of `Δ` the successor's task is
+typed in the world `c : ch(⋄α)`. That dropping every closedness condition
+restores preservation is, in general, Theorem 1 for `WT` (`theorem1'`).
 
 ## Hypotheses and readings made explicit
 
@@ -245,7 +256,7 @@ well-formed judgments, identification of tasks up to renaming).
 | `in(ū)` and `out(ū)` are `pick .inp` and `pick .out` of the modes of the schema, the same for every instance (`Schema.inst_modes`); `(out(ū) = w̄) . G` is `Goal.eqs`, one equation per `−` position in order, and `G` itself for a test | `Typing`, `Dynamic` | States (§2.1 Notation, §3.4 after S-BUILTIN) |
 | The fixture's `ord::lt` compares integer literals only, with the fixture's `≺` (numeric order); its `set::card` takes the length of the listed elements, which is the cardinality for a set value of §1.3 | `RegressionDyn` | A fixture, not the table of §1.8; it only has to satisfy (B1)–(B4), which `fixture_builtins_ok` checks |
 
-### Type parameters (§1.9, §4 "Type parameters", v0.10)
+### Type parameters (§1.9, §4 "Type parameters", v0.10 and v0.10.1)
 
 | Reading or hypothesis | Where | Specification |
 | --- | --- | --- |
@@ -256,10 +267,10 @@ well-formed judgments, identification of tasks up to renaming).
 | Integer literals: an integer constant has the types `int` and `rat` (`ConstTy.int`, `ConstTy.intRat`), a rational constant with denominator other than 1 the type `rat` only (`ConstTy.rat`). A literal such as `4/2` is the term `int 2`: normalizing literals is a matter of the front end | `Typing`, R27, R29 | States (§1.2, (lit): the values of `rat` include the integers) |
 | Well-formedness of written types (§1.9: set element types name-free, parameters in scope, data types at their arity) is not modelled, with one exception: (all) has the premise that the element type of its destination is name-free (`Typed.all`). R-ALL-DONE, R-TAB-ALL and R-GPU-ALL type the collected set by (set), which asks for it (`typed_set_dest`). In the specification it follows from `Γ;Δ ⊢ d : set(τ)` and the well-formedness of the types in contexts | `Typing`, `PresAux` | Convention (§1.9; every type in a context is well-formed) |
 | §2.7 (determined instances, ascriptions, the convention for literals) is not modelled; typing asks for *some* instance, as §2.2–§2.5 do, and ascriptions are removed before §3 (§1.3) | — | States (§2.7 is a requirement on the checker, not part of §3 and §4) |
-| `WT P Δ S` does not ask that the types of `Δ` be closed; Theorem 1 is proved for it, with open types. Closed types are Lemma 10(b): `lemma10b` gives a closed world `Δ'` under the further hypothesis that the processes of the tasks have closed written types (`State.TClosed`), which every step keeps (`step_TClosed`). See finding 1 | `ConfigTyping`, `Closed` | §4.1 asks for closed types in `Δ` and for nothing about the types written in tasks |
-| The contexts of search branches are not shown to be closed: `TaskTyped` and `SearchInv` do not type branches under closed contexts, and `State.TClosed` does not look at search stacks. For R26 the branch of the variant at the closed instance is checked directly | `Closed`, `RegressionTP` | States (§4 "Type parameters": the contexts of search branches contain closed types only) |
+| `Δ ⊢ S` of v0.10.1 is `WTC`: `WTW` (the definition of v0.10 without closedness), every type in `Δ` closed, and every task typed with closed types (`TaskClosed`: closed `Π`, closed written types `Proc.TClosed`, and some all-`ᵘ` context of closed types that types the process). The instances recorded at calls count as written types (§1.9: "a use in `P₀` or in a state has a closed instance"). `WT` without any closedness is kept: Theorem 1 holds for it (`theorem1'`), and `theorem1_closed` is derived from it with Lemma 10(a) | `ConfigTyping`, `Closed` | States (§4.1, item 1, with E1) |
+| Search statuses have no closedness condition in `WTC`; their goals are closed by `WTC.search_closed`, given `PredVariantsClosed`. The contexts under which search branches are typed are not shown to be closed (`WellModed` takes some all-`ᵘ` context), and `Realized` does not ask for a closed context: a realized query of v0.10.1 (§3.4, closed `Γ'`) is realized in the sense of `Realized`, so the statements about `Realized` cover it. For R26 the branch of the variant at the closed instance is checked directly | `Closed`, `ConfigTyping`, `RegressionTP` | States (§3.4 and §4.1 of v0.10.1; §4 "Type parameters") |
 | `Program.Ok` asks that the variants for a `Ref` be well-typed at the instance of the signature at that `Ref` (`pureOk`, `procOk`). Lemma 10(a) derives this for variants `Bσ` of a clause that is well-typed with its parameters (`PureClauseOk.inst`, `ProcClauseOk.inst`); it is not derived for `Program` in general, because variants are a parameter of `Program` | `ConfigTyping`, `Instantiate` | States (§4 "Type parameters", by Lemma 10(a)) |
-| `VariantsClosed P` (procedure variants at closed instances have closed written types) and `VariantsUniform P` (the variants of a predicate at two instances differ only in written types and instances) are hypotheses for the same reason. Both hold for variants of the form `Bσ` (`Proc.tsubst_TClosed`, `Goal.erase_tsubst`); the fixture satisfies the second (`FxT.pt_uniform`) | `Closed`, `Observe` | States (Lemma 10(b), (d)) |
+| `VariantsClosed P` (procedure variants at closed instances have closed written types), `PredVariantsClosed P` (the same for predicate variants) and `VariantsUniform P` (the variants of a predicate at two instances differ only in written types and instances) are hypotheses for the same reason. They hold for variants of the form `Bσ`, `Gσ` (`Proc.tsubst_TClosed`, `Goal.tsubst_TClosed`, `Goal.erase_tsubst`); the fixture satisfies the last two (`FxT.pt_variantsClosed`, `FxT.pt_uniform`) | `Closed`, `Observe` | States (§1.7 of v0.10.1, Lemma 10(b), (d)) |
 | `bulkTyped`: tables and GPU-eligible predicates have closed signatures, so the instance at a call is the signature; the hypothesis is stated for the instance at the call | `ConfigTyping` | States (§1.9, §3.6) |
 
 ## Findings and remarks against the specification
@@ -268,9 +279,10 @@ All other readings above are, in my judgment, not gaps in a statement of the
 specification: the specification states the condition, or it follows from a
 convention that it declares.
 
-**Finding 1 (§4.1, `Δ ⊢ S`, with Theorem 1).** v0.10 adds "every type in `Δ`
-is closed" to `Δ ⊢ S`, and nothing about the types written in the processes
-of tasks. With that definition Theorem 1 fails for a well-typed state.
+**Erratum E1 (found here as finding 1; corrected in v0.10.1).** §4.1, `Δ ⊢ S`,
+with Theorem 1. v0.10 added "every type in `Δ` is closed" to `Δ ⊢ S`, and
+nothing about the types written in the processes of tasks. With that
+definition Theorem 1 fails for a well-typed state.
 Counterexample: `Φ = M = ∅`, `Δ = ∅` (no `Ext`), one task
 `⟨(νc:⋄α,1) c(y) . (∃x:⋄α) (x = y) . 0, run⟩`, typed under `Γ = ∅`, `Π = ∅`
 by (newc) at `⋄α`, (recv) with `y : ⋄α`, (exists) and (unify) at `⋄α`. So
@@ -282,9 +294,11 @@ closed instance has closed types), but Theorem 1 ranges over all well-typed
 states. The "Type parameters" paragraph of §4 says "a state … contain[s]
 closed types only (§4.1)", and §1.9 says it for `P₀` and for the instances
 of uses in a state; §4.1 should also ask that the types written in the
-processes of tasks be closed. With that condition the statement holds; the
-mechanization proves it in the form `lemma10b` (closed `Δ`, `State.TClosed`),
-and Theorem 1 in the form without any closedness (`theorem1'`).
+processes of tasks be closed. v0.10.1 does so (§4.1, item 1; §1.7; §3.4;
+Lemma 10(b); R30; Appendix A, item 9). The mechanization proves Theorem 1
+for the corrected definition (`theorem1_closed`, with `WTC`) and for the
+definition without any closedness (`theorem1'`), and checks the
+counterexample as R30.
 
 **Remark 1 (§4 "Type parameters", Lemma 10(d), first sentence).** Theorem 1
 holds only for the variant at the instance at which the call is typed, and

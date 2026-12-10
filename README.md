@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.10). That document is normative. Everything else in this
+(StreamLog Formal Specification v0.10.1). That document is normative. Everything else in this
 repository implements it, tests it, or proves things about it.
 
 ## A taste
@@ -75,8 +75,8 @@ What the language has:
 
 ## Status
 
-Version `0.1.7`, the seventh push after the first alpha release `0.1.0`, implementing
-specification v0.10 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
+Version `0.1.8`, the eighth push after the first alpha release `0.1.0`, implementing
+specification v0.10.1 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
 similar, will mean that the language is closed and sound: a program that is accepted keeps
@@ -113,7 +113,7 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Devices (`streamlog-devices`) | `cpu`, `cores`, `metal`, `opencl` and `cuda` are **conforming**: each passed the device tests on real hardware, `metal` on the M4 Max, `opencl` on the M4 Max and on an RTX 4090 under Linux, `cuda` on the RTX 4090. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: as fast as `cores` on the M4 Max, where the GPUs are much slower; on the Linux machine slower than CUDA alone, which it misjudges (see *Speed*) |
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 18 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
-| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal; R26, R27 and R29 are checked examples. The proof found one gap in §4.1, recorded as erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)). No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3), Lemma 10(c) and R28. See [`proofs/README.md`](proofs/README.md) |
+| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal; R26, R27 and R29 are checked examples. The proof found one gap in §4.1, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), which v0.10.1 corrects; Theorem 1 is proved for the corrected definition, and R30 is a checked example. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3), Lemma 10(c) and R28. See [`proofs/README.md`](proofs/README.md) |
 
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
 under every schedule and on every device; their speed has been measured (see *Speed*) and

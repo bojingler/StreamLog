@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4: the standing hypotheses, well-moded branches (Lemma 5)
+StreamLog v0.10.1, §4: the standing hypotheses, well-moded branches (Lemma 5)
 and configuration typing `Δ ⊢ S` (§4.1). Definitions only.
 
 The search invariant of §4.1 says that a search status is a finite prefix of
@@ -205,5 +205,73 @@ structure WTW (P : Program) (Δ : NCtx) (S : State) (Pis : Ident → PCtx) : Pro
 
 /-- `Δ ⊢ S`. -/
 def WT (P : Program) (Δ : NCtx) (S : State) : Prop := ∃ Pis : Ident → PCtx, WTW P Δ S Pis
+
+/-! ### Closed types in a state (§4.1 of v0.10.1, erratum E1)
+
+v0.10.1 asks that a well-typed state have closed types not only in its world
+`Δ` but also in the contexts `Γ` and `Π` of its tasks and in every type
+written in their processes (§4.1, item 1). A process with closed written
+types is `Proc.TClosed`; since the mechanization records the instance of a
+call at the call (`Ref`), that includes the recorded instances (§1.9: "a use
+in `P₀` or in a state has a closed instance"). -/
+
+def Ref.TClosed (r : Ref) : Prop := r.inst.Closed
+
+def PredSym.TClosed : PredSym → Prop
+  | .builtin _ => True
+  | .user p => p.TClosed
+
+def Action.TClosed : Action → Prop
+  | .call q _ => q.TClosed
+  | .spawn q _ => q.TClosed
+  | .once p _ => p.TClosed
+  | .all _ _ _ p _ => p.TClosed
+  | _ => True
+
+/-- Every type written in a binder and every instance recorded at a call is
+closed. -/
+def Proc.TClosed : Proc → Prop
+  | .nil => True
+  | .act a P => a.TClosed ∧ P.TClosed
+  | .ite p _ P Q => p.TClosed ∧ P.TClosed ∧ Q.TClosed
+  | .par P Q => P.TClosed ∧ Q.TClosed
+  | .newc _ τ _ P => τ.Closed ∧ P.TClosed
+  | .newf _ τ P => τ.Closed ∧ P.TClosed
+  | .ex _ τ P => τ.Closed ∧ P.TClosed
+
+/-- The processes of all tasks have closed written types. -/
+def State.TClosed (S : State) : Prop := ∀ i t, S.T i = some t → t.proc.TClosed
+
+/-- A context of closed types. -/
+def Ctx.Closed (Γ : Ctx) : Prop := ∀ x τ m, Γ x = some (τ, m) → τ.Closed
+def NCtx.Closed (Δ : NCtx) : Prop := ∀ n τ, Δ n = some τ → τ.Closed
+def PCtx.Closed (Pi : PCtx) : Prop := ∀ w τ, Pi w = some τ → τ.Closed
+
+/-- §4.1, item 1, with E1: the process of the task is typed under an
+all-`ᵘ` context of closed types and a promise context of closed types, and
+every type written in it is closed. -/
+def TaskClosed (P : Program) (Δ : NCtx) (Pi : PCtx) (t : Task) : Prop :=
+  t.proc.TClosed ∧ Pi.Closed ∧
+    ∃ Γ : Ctx, Γ.AllU ∧ Γ.Closed ∧ Typed P.D VSet.empty Γ Δ Pi t.proc
+
+/-- `Δ ⊢ S` of v0.10.1 (§4.1 with erratum E1): `Δ ⊢ S` as in `WT`, every type
+in `Δ` closed, and every task typed with closed types (`TaskClosed`).
+Search statuses need no condition of their own (§4.1, after (I3)): see
+`trav_GClosed` in `Closed.lean`. -/
+def WTC (P : Program) (Δ : NCtx) (S : State) : Prop :=
+  ∃ Pis : Ident → PCtx, WTW P Δ S Pis ∧ Δ.Closed ∧
+    ∀ i t, S.T i = some t → TaskClosed P Δ (Pis i) t
+
+theorem WTC.wt {P : Program} {Δ : NCtx} {S : State} (h : WTC P Δ S) : WT P Δ S :=
+  let ⟨Pis, hw, _, _⟩ := h
+  ⟨Pis, hw⟩
+
+theorem WTC.closed {P : Program} {Δ : NCtx} {S : State} (h : WTC P Δ S) : Δ.Closed :=
+  let ⟨_, _, hΔ, _⟩ := h
+  hΔ
+
+theorem WTC.tclosed {P : Program} {Δ : NCtx} {S : State} (h : WTC P Δ S) : S.TClosed :=
+  let ⟨_, _, _, ht⟩ := h
+  fun i t hi => (ht i t hi).1
 
 end StreamLog

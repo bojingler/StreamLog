@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.2: Lemma 5(b), the half "an S-rule applies".
+StreamLog v0.10.1, §4.2: Lemma 5(b), the half "an S-rule applies".
 
 `lemma5_b` (in `Search.lean`) is the preservation half: whatever a step puts
 in place of a well-moded branch is well-moded. This file adds that a

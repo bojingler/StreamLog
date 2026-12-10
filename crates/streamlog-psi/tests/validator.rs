@@ -227,3 +227,72 @@ fn mailboxes() {
     bad.mailboxes.remove(&c);
     assert!(validate(&machine, &bad).is_err());
 }
+
+#[test]
+fn r30_a_task_with_a_type_parameter_in_a_binder() {
+    // §4.5, R30 (v0.10.1, erratum E1): ⟨(νc:⋄α,1) c(y) . (∃x:⋄α) (x = y) . 0, run⟩ with
+    // Φ = M = Δ = ∅ is not typed in a state, because the types written in its binders are
+    // not closed. Taken from the body of a clause, where the same process is well-typed.
+    let prog = load(
+        "proc r : +⋄α\n\
+         r(z) :- (νc:⋄α, 1) c(y) . (∃x:⋄α) (x = y) . 0\n\
+         main = 0",
+    );
+    let body = prog.proc_clauses.values().next().unwrap()[0].body.clone();
+    let machine = Machine::new(&prog).unwrap();
+    let mut bad = machine.initial();
+    validate(&machine, &bad).unwrap();
+    bad.tasks.values_mut().next().unwrap().proc = body;
+    rejected(&machine, &bad, "is not closed");
+}
+
+#[test]
+fn a_search_takes_its_variants_at_closed_instances() {
+    // §1.7 (v0.10.1): S-CALL takes the variant of a clause of a predicate with a type
+    // parameter at the closed instance of the call, so the binders of the search's goals
+    // have closed types; the validator checks it in every state of the search.
+    let prog = load(
+        "Ext: out : ch(int)\n\
+         pred len : +list(α) × −int\n\
+         len(l, n) :- (l = nil) . (n = 0) . 0\n\
+         len(l, n) :- (∃h:α) (∃t:list(α)) (l = cons(h, t)) . (∃m:int) len(t, m) . int::add(m, 1, n) . 0\n\
+         main = (∃n:int) once len(cons(\"a\", cons(\"b\", nil)), n) . out⟨n⟩ . 0",
+    );
+    let machine = Machine::new(&prog).unwrap();
+    let mut state = machine.initial();
+    run_until(&machine, &mut state, searching);
+    let mut saw_string_binder = false;
+    for _ in 0..200 {
+        let Some(task) = state.tasks.values().find(|t| matches!(t.status, Status::Srch(..))) else { break };
+        let Status::Srch(stack, _) = &task.status else { unreachable!() };
+        let mut written = Vec::new();
+        for b in stack {
+            streamlog_check::types_in_goal(&b.goal, &mut written);
+        }
+        saw_string_binder |= written.contains(&Ty::Str);
+        let id = state.tasks.keys().next().unwrap().clone();
+        machine.step(&mut state, &id, None).unwrap();
+        validate(&machine, &state).unwrap();
+    }
+    assert!(saw_string_binder, "the variant of `len` at α ↦ string binds `h : string`");
+    // The same search with variants that keep `α` is rejected.
+    let mut state = machine.initial();
+    run_until(&machine, &mut state, |s| {
+        s.tasks.values().any(|t| matches!(&t.status, Status::Srch(stack, _) if stack.len() == 2))
+    });
+    let mut bad = state.clone();
+    let task = bad.tasks.values_mut().next().unwrap();
+    let generic = |g: &Goal| {
+        Goal::Exists(
+            streamlog_core::Var::new("h", 999_999),
+            Ty::Param(streamlog_core::Symbol::new("α"), false),
+            Box::new(g.clone()),
+        )
+    };
+    // In the status and in its witness alike, so that only the types are wrong.
+    let Status::Srch(stack, _) = &mut task.status else { panic!() };
+    stack[0].goal = generic(&stack[0].goal);
+    let witness = task.witness.as_mut().unwrap();
+    witness.stack[0].goal = generic(&witness.stack[0].goal);
+    rejected(&machine, &bad, "not closed");
+}

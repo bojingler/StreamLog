@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §1.8: built-ins as instances of the schema.
+StreamLog v0.10.1, §1.8: built-ins as instances of the schema.
 
 The results of §4 are proved for every table of built-ins that satisfies
 (B1)–(B4) (`BuiltinsOk`, `ConfigTyping.lean`); no proof has a case for a

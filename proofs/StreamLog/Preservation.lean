@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.3: Theorem 1 (subject reduction).
+StreamLog v0.10.1, §4.3: Theorem 1 (subject reduction).
 
 If `Δ ⊢ S` and `S —ℓ→ S'`, then either `S' = ⊥` (and `ℓ` is `✓` or `δ`), or
 `Δ' ⊢ S'` for some `Δ' ⊇ Δ`. Case analysis on the rule: the rules that

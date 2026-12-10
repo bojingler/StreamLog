@@ -32,11 +32,22 @@ fn value(checker: &Checker<'_>, delta: &Delta, v: &Term, ty: &Ty) -> Result<(), 
 pub fn task_typed(machine: &Machine<'_>, s: &State, task: &Task) -> Result<Caps, String> {
     let checker = Checker::new(machine.prog);
 
-    // 1. Process: ∅;Γ;Δ;Π ⊢ P for a Γ that maps every variable of P to a ᵘ type.
+    // 1. Process: ∅;Γ;Δ;Π ⊢ P for a Γ that maps every variable of P to a ᵘ type, where every
+    //    type is closed: those of Γ and Π, and every type written in P (v0.10.1, E1; R30).
     let mut gamma = Gamma::new();
     for x in task.proc.free_vars() {
         let ty = task.var_types.get(&x).ok_or_else(|| format!("the variable `{x}` has no recorded type"))?;
+        if !ty.is_closed() {
+            return Err(format!("the variable `{x}` has the type {ty}, which is not closed (§4.1)"));
+        }
         gamma.insert(x, (ty.clone(), false));
+    }
+    let mut written = Vec::new();
+    streamlog_check::types_in_proc(&task.proc, &mut written);
+    if let Some(ty) = written.iter().find(|t| !t.is_closed()) {
+        return Err(format!(
+            "the type {ty} written in the process of the task is not closed: a process with a type parameter in a binder is the body of a clause, not the process of a task (§4.1, R30)"
+        ));
     }
     let caps = checker.proc(&Obligations::new(), &gamma, &s.world, &BTreeMap::new(), &task.proc)?;
     if let Some(c) = caps.keys().find(|c| matches!(c, Cap::Var(_))) {
@@ -73,6 +84,17 @@ pub fn task_typed(machine: &Machine<'_>, s: &State, task: &Task) -> Result<Caps,
             if !stack_variant(stack, &witness.stack) {
                 return Err("the search stack is not the stack of its traversal witness (up to ≐)".into());
             }
+            // What §4.1 derives instead of requiring it: the traversal takes its variants at
+            // closed instances (§1.7), so every type written in a goal of Ξ is closed.
+            let mut written = Vec::new();
+            for branch in stack {
+                streamlog_check::types_in_goal(&branch.goal, &mut written);
+            }
+            if let Some(ty) = written.iter().find(|t| !t.is_closed()) {
+                return Err(format!(
+                    "the type {ty} written in a goal of the search is not closed: S-CALL takes its variants at closed instances (§1.7, §4.1)"
+                ));
+            }
             match template {
                 Some(t) => {
                     if answers != &witness.collected(t) {
@@ -103,6 +125,11 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
     let prog = machine.prog;
     let checker = Checker::new(prog);
     let delta = &s.world;
+
+    // Every type in Δ is closed (§4.1).
+    if let Some((name, ty)) = delta.iter().find(|(_, t)| !t.is_closed()) {
+        return Err(format!("`{name}` has the type {ty} in Δ, which is not closed (§4.1)"));
+    }
 
     // dom Δ = dom Φ ∪ dom M ∪ Ext, dom M ∩ Ext = ∅, and Δ agrees with Δ₀ on Ext.
     let delta0 = prog.delta0();

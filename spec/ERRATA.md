@@ -31,7 +31,9 @@ task, and in a search status, is closed. With that condition the statement holds
 development proves it in that form (`lemma10b`, `proofs/StreamLog/Closed.lean`), and
 Theorem 1 without any closedness condition (`theorem1'`).
 
-**Status.** Reported to the author on 2026-12-10. The reference machine already keeps the
-processes of its tasks closed: it gives the binders of a procedure body closed types at
-R-PROC, and its validator types every state it reaches. The branches of a search keep the
-types written in the clause variants they take at S-CALL, which no rule of §3 reads.
+**Status.** Reported to the author on 2026-12-10, and **corrected in v0.10.1** the same day:
+§4.1 now requires closed types in the contexts and in the binders of every task, §1.7 says
+that a variant taken in a state is at a closed instance, and R30 of §4.5 is this
+counterexample (Appendix A, item 9). Implemented in `0.1.8`: the reference machine takes the
+variants of R-PROC and S-CALL at closed instances, and its validator rejects a state whose
+world, task contexts or written types are not closed, R30 included.

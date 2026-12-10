@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §2: static semantics.
+StreamLog v0.10.1, §2: static semantics.
 
 Contexts are finite maps in the spec. Here they are partial functions, which
 makes context equalities extensional; finiteness is a separate predicate

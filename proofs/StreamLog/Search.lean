@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.2: Lemma 5 (branch invariant for pure search), parts
+StreamLog v0.10.1, §4.2: Lemma 5 (branch invariant for pure search), parts
 (a) to (e2), and the part of Lemma 6(b) that does not depend on Lemma 6(a).
 
 The four cases of the proof of (b) are stated once for the typing part `WM`

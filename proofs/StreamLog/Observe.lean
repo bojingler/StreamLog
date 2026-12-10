@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.2: **Lemma 10(d), types are not observed**, for the
+StreamLog v0.10.1, §4.2: **Lemma 10(d), types are not observed**, for the
 pure search (§3.4).
 
 "The transitions of a state are determined by the state alone: no rule of §3

@@ -147,7 +147,8 @@ fn type_ok(prog: &Program, inf: &Infer<'_>, ty: &Ty, scope: Scope<'_>) -> Result
     }
 }
 
-fn types_in_proc(p: &Proc, out: &mut Vec<Ty>) {
+/// The types written in a process: in its binders, and in ascriptions as written.
+pub fn types_in_proc(p: &Proc, out: &mut Vec<Ty>) {
     match p {
         Proc::Nil => {}
         Proc::Act(act, rest) => {
@@ -201,7 +202,8 @@ fn types_in_term(t: &Term, out: &mut Vec<Ty>) {
     });
 }
 
-fn types_in_goal(g: &Goal, out: &mut Vec<Ty>) {
+/// The types written in a pure goal: in its binders, and in ascriptions as written.
+pub fn types_in_goal(g: &Goal, out: &mut Vec<Ty>) {
     match g {
         Goal::True => {}
         Goal::Unify(a, b, rest) => {

@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §1: abstract syntax.
+StreamLog v0.10.1, §1: abstract syntax.
 
 Representation. Variables and names are *named* (natural numbers), not de
 Bruijn indices: the regression cases of §4.5 are about freshness, shadowing

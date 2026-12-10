@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.5: the regression cases that concern the dynamic layer, as
+StreamLog v0.10.1, §4.5: the regression cases that concern the dynamic layer, as
 tests of the definitions of `Dynamic.lean` and `ConfigTyping.lean`. They come
 before every proof about search and steps in the import order.
 

@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.2: **Lemma 10(a), instantiation**, and the facts about
+StreamLog v0.10.1, §4.2: **Lemma 10(a), instantiation**, and the facts about
 types and declarations it rests on (§1.2, §1.9).
 
 Let `σ` be an instance substitution: it maps every name-free parameter to a

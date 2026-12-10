@@ -1,9 +1,10 @@
 /-
-StreamLog v0.10, §4.5: the regression cases of type parameters and of the
+StreamLog v0.10.1, §4.5: the regression cases of type parameters and of the
 integer literals, as tests of the definitions. They come before the proofs of
 Lemma 10 (`Instantiate.lean`) in the import order.
 
-Encoded here: R26, R27, R29. R28 is about Lemma 10(c) (finitely many
+Encoded here: R26, R27, R29 and R30 (v0.10.1, erratum E1: closed types in
+the processes of a state). R28 is about Lemma 10(c) (finitely many
 instances), which the development does not formulate: it has no dependency
 graph of declarations and no admissible typing of §2.7 (see `README.md`).
 
@@ -652,5 +653,146 @@ example (Δ : NCtx) (Γ : Ctx) (τ : Ty) : ¬ HasTy Dt Δ Γ (.const (.rat 1)) �
   | rat hq => exact hq rfl
 
 end R29
+
+/-! ### R30. Closed types in the processes of a state (§4.1, erratum E1)
+
+`Φ = M = ∅`, no `Ext` (the program `Pd` of `RegressionDyn.lean`), `Δ = ∅`, and
+the one task `⟨(νc:⋄α, 1) c(y) . (∃x:⋄α) (x = y) . 0, run⟩`. The task is not
+typed in a state of v0.10.1 (`WTC`): the types written in its binders are not
+closed. With only "every type in `Δ` is closed" (v0.10) it would be, by (newc),
+(recv), (exists) and (unify) at `⋄α`; after R-NEWC every world of closed types
+gives `c` a type `ch(τ)` with `τ` closed, (recv) gives `y : τ`, and (unify)
+needs `⋄α = τ`. Without any closedness condition the successor is typed, in
+the world `c : ch(⋄α)` (below; in general this is Theorem 1 for `WT`,
+`theorem1'`). -/
+namespace R30
+
+/-- the name-free parameter `⋄α` -/
+def nα : TParam := ⟨0, true⟩
+def y : Var := 50
+def x : Var := 51
+def i₀ : Ident := 0
+
+/-- `c(y) . (∃x:⋄α) (x = y) . 0` -/
+def Q : Proc := .act (.recv (.name c) y) (.ex x (.param nα) (.act (.unify (.var x) (.var y)) .nil))
+/-- `(νc:⋄α, 1) c(y) . (∃x:⋄α) (x = y) . 0` -/
+def P₃₀ : Proc := .newc c (.param nα) 1 Q
+
+/-- `⟨∅, ∅, {⟨P₃₀, run⟩}⟩` -/
+def S : State := ⟨fun _ => none, fun _ => none, setAt (fun _ => none) i₀ (some ⟨P₃₀, .run⟩)⟩
+/-- the state after R-NEWC -/
+def S' : State :=
+  ⟨fun _ => none, setAt (fun _ => none) c (some ([], 1)), setAt S.T i₀ (some ⟨Q, .run⟩)⟩
+
+theorem typed : Typed Dd VSet.empty Ctx.empty NCtx.empty PCtx.empty P₃₀ :=
+  .newc rfl (.recv (.chan rfl) (gr_name _ _) rfl rfl
+    (.ex rfl rfl (.unify (.var (m := .u) rfl) (.var (m := .g) rfl) typed_nil)))
+
+/-- With only "every type in `Δ` is closed" (v0.10), the state is well-typed
+under `Δ = ∅`. -/
+theorem wt : WT Pd NCtx.empty S ∧ NCtx.empty.Closed := by
+  refine ⟨⟨fun _ => PCtx.empty, ?_⟩, fun n τ h => by cases h⟩
+  constructor
+  · exact ⟨[], fun n hn => absurd rfl hn⟩
+  · exact ⟨[], fun n hn => absurd rfl hn⟩
+  · refine ⟨[i₀], fun n hn => ?_⟩
+    by_cases hni : n = i₀
+    · exact List.mem_singleton.mpr hni
+    · have hn' : setAt (fun _ => (none : Option Task)) i₀ (some ⟨P₃₀, .run⟩) n ≠ none := hn
+      rw [setAt_other _ _ hni] at hn'
+      exact absurd rfl hn'
+  · intro n
+    constructor
+    · intro hn
+      exact absurd rfl hn
+    · intro hn
+      rcases hn with hn | hn | hn
+      · exact absurd rfl hn
+      · exact absurd rfl hn
+      · exact absurd rfl hn
+  · exact fun n hn => absurd rfl hn
+  · intro n σ hn
+    cases hn
+  · intro φ f hφ
+    cases hφ
+  · intro c q κ hc
+    cases hc
+  · intro n t hn
+    have hn' : setAt (fun _ => (none : Option Task)) i₀ (some ⟨P₃₀, .run⟩) n = some t := hn
+    by_cases hni : n = i₀
+    · rw [hni, setAt_same] at hn'
+      rw [← Option.some.inj hn']
+      refine ⟨⟨Ctx.empty, fun x τ m hx => (by cases hx), typed⟩, trivial, fun Ξ A e => ?_⟩
+      have e' : Status.run = Status.srch Ξ A := e
+      cases e'
+    · rw [setAt_other _ _ hni] at hn'
+      cases hn'
+  · exact fun n hn w => rfl
+  · exact fun n₁ n₂ w _ _ => rfl
+  · intro w τ
+    constructor
+    · rintro ⟨n, hn⟩
+      cases hn
+    · rintro ⟨φ, _, hΦ, _⟩
+      cases hΦ
+
+/-- In v0.10.1 the state is not well-typed under any world: the types written
+in the binders of its task are not closed. -/
+theorem not_wtc (Δ : NCtx) : ¬ WTC Pd Δ S := by
+  intro h
+  have hc : P₃₀.TClosed := h.tclosed i₀ ⟨P₃₀, .run⟩ rfl
+  have h1 : (Ty.param nα).params = [] := hc.1
+  cases h1
+
+/-- R-NEWC. -/
+theorem step : Step Pd S .tau (some S') := by
+  refine .task (.local (i := i₀) (t := ⟨P₃₀, .run⟩) rfl (.newc ⟨rfl, rfl, rfl⟩ ?_))
+  rintro ⟨j, tj, hj, hT, -⟩
+  have hT' : setAt (fun _ => (none : Option Task)) i₀ (some ⟨P₃₀, .run⟩) j = some tj := hT
+  rw [setAt_other _ _ hj] at hT'
+  cases hT'
+
+/-- After R-NEWC no world of closed types types the task, under any context:
+(recv) gives `y` the payload type `τ` of `c`, which is closed, and (unify)
+needs `⋄α = τ`. -/
+theorem not_typed_closed {O : VSet} {Γ : Ctx} {Δ' : NCtx} {Pi : PCtx} (hΔ : Δ'.Closed) :
+    ¬ Typed Dd O Γ Δ' Pi Q := by
+  intro h
+  have h' : Typed Dd O Γ Δ' Pi (.act (.recv (.name c) y)
+      (.ex x (.param nα) (.act (.unify (.var x) (.var y)) .nil))) := h
+  cases h' with
+  | @recv _ _ _ _ _ τ _ hk _ _ _ hR =>
+    cases hk with
+    | chan hc =>
+      cases hR with
+      | ex _ _ hU =>
+        cases hU with
+        | unify h₁ h₂ _ =>
+          obtain ⟨m₁, e₁⟩ := var_ty h₁
+          obtain ⟨m₂, e₂⟩ := var_ty h₂
+          have e₁' : ((Γ.ext y τ .g).ext x (.param nα) .u) x = some (.param nα, .u) := by
+            simp [Ctx.ext]
+          have e₂' : ((Γ.ext y τ .g).ext x (.param nα) .u) y = some (τ, .g) := by
+            simp [Ctx.ext, x, y]
+          rw [e₁'] at e₁
+          rw [e₂'] at e₂
+          cases e₁
+          cases e₂
+          have h1 : (Ty.ch (.param nα)).params = [] := hΔ c _ hc
+          cases h1
+
+/-- Hence no world of closed types types the successor state. -/
+theorem not_wt_closed (Δ' : NCtx) (hΔ : Δ'.Closed) : ¬ WT Pd Δ' S' := by
+  rintro ⟨Pis, h⟩
+  obtain ⟨Γ, _, hQ⟩ := (h.tasks i₀ ⟨Q, .run⟩ rfl).proc
+  exact not_typed_closed hΔ hQ
+
+/-- Without the closedness of `Δ` the successor's task is typed, in the world
+`c : ch(⋄α)`. -/
+example : Typed Dd VSet.empty Ctx.empty (NCtx.empty.ext c (.ch (.param nα))) PCtx.empty Q :=
+  .recv (.chan rfl) (gr_name _ _) rfl rfl
+    (.ex rfl rfl (.unify (.var (m := .u) rfl) (.var (m := .g) rfl) typed_nil))
+
+end R30
 
 end StreamLog

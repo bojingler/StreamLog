@@ -237,7 +237,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.10"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.10.1"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }

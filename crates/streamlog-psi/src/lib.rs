@@ -6,6 +6,7 @@
 pub mod controlled;
 pub mod explore;
 pub mod ext;
+pub mod instance;
 pub mod machine;
 pub mod report;
 pub mod run;

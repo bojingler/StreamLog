@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §4.3: the parts of the proof of Theorem 1.
+StreamLog v0.10.1, §4.3: the parts of the proof of Theorem 1.
 
 * Frame lemmas: how `Δ ⊢ S` is re-established when one task, the mailboxes,
   the future store or the promise contexts change.

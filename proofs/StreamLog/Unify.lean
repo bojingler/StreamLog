@@ -1,5 +1,5 @@
 /-
-StreamLog v0.10, §1.7 and §4.2: first-order unification with occurs check.
+StreamLog v0.10.1, §1.7 and §4.2: first-order unification with occurs check.
 
 The rules of §3 use `mgu(t̄, ū)`, "an idempotent most general unifier whose
 variables are among those of the two sides" (convention before Lemma 1),
