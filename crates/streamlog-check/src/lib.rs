@@ -2,19 +2,21 @@
 //! §2, §3.6): a program that passes [`check_program`] is accepted in the sense of §2.5, so it
 //! satisfies the standing hypotheses of §4.
 
+mod elaborate;
 mod eligible;
 mod typing;
 
 pub use eligible::{gpu_eligible, reach};
 pub use typing::{
-    CallInstance, Caps, Checker, Delta, Gamma, Obligations, Sigma, cap_name, ground, mark_ground, mark_unify,
-    sig_params,
+    CallInstance, Caps, Checker, Delta, Gamma, Notes, Obligations, Sigma, cap_name, ground, mark_ground,
+    mark_unify, sig_params,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use streamlog_core::{
-    Action, Cap, DataDecl, Goal, Infer, Mode, ParamTy, Proc, Program, Symbol, Term, Ty, is_builtin_symbol,
+    Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty,
+    is_builtin_symbol, notation,
 };
 
 /// A rejection of a program: where it was found and why.
@@ -236,7 +238,7 @@ fn uses_in_goal(g: &Goal, out: &mut BTreeSet<Symbol>) {
         Goal::True => {}
         Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => uses_in_goal(rest, out),
         Goal::Call(q, rest) => {
-            if !is_builtin_symbol(q.pred.as_str()) {
+            if !is_builtin_symbol(q.pred.as_str()) && !q.pred.as_str().starts_with('#') {
                 out.insert(q.pred.clone());
             }
             uses_in_goal(rest, out)
@@ -246,7 +248,7 @@ fn uses_in_goal(g: &Goal, out: &mut BTreeSet<Symbol>) {
 
 fn uses_in_proc(p: &Proc, out: &mut BTreeSet<Symbol>) {
     let query = |pred: &Symbol, out: &mut BTreeSet<Symbol>| {
-        if !is_builtin_symbol(pred.as_str()) {
+        if !is_builtin_symbol(pred.as_str()) && !pred.as_str().starts_with('#') {
             out.insert(pred.clone());
         }
     };
@@ -383,14 +385,86 @@ fn data_groups(prog: &Program) -> Vec<(Symbol, String)> {
 /// recursive groups (§1.9), well-typed, and determined (§2.7). This makes it satisfy the
 /// standing hypotheses of §4. Every error found is reported. Runs on a stack that holds the
 /// deepest program the parsers accept (`streamlog_core::deep`).
+///
+/// A program that still holds operator notation is checked by elaborating a copy of it
+/// ([`elaborate`]); to run it, elaborate it.
 pub fn check_program(prog: &Program) -> Result<(), Vec<CheckError>> {
-    streamlog_core::deep(|| check(prog.as_written()))
+    streamlog_core::deep(|| {
+        if prog.has_notation() {
+            return elaborate_here(&mut prog.clone());
+        }
+        check(prog.as_written(), false).map(drop)
+    })
 }
 
-fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
+/// Elaborates the operator notation of a program (docs/syntax.md, *Operators and lists*) and
+/// checks it, as [`check_program`] does. On success `prog` is the program of §1 that runs:
+/// expressions are calls of the built-ins of §1.8, comparisons are the tests `ord::…`, and
+/// a query of several atoms is a call of a generated predicate. The program as written is
+/// kept in [`Program::written`], for the printers. A program without notation is only
+/// checked. The diagnostics are in the terms of the source.
+pub fn elaborate(prog: &mut Program) -> Result<(), Vec<CheckError>> {
+    streamlog_core::deep(|| elaborate_here(prog))
+}
+
+fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
+    if !prog.has_notation() {
+        return check(prog.as_written(), false).map(drop);
+    }
+    let notes = check(prog.as_written(), true)?;
+    let (expansion, generated) = elaborate::expand(prog.as_written(), &notes)?;
+    // Ascriptions are removed before the program runs, as the lowering does (§1.3).
+    let mut runnable = match expansion.stripped() {
+        Some(mut stripped) => {
+            stripped.annotated = Some(Box::new(expansion));
+            stripped
+        }
+        None => expansion,
+    };
+    // The invariant: the core checker accepts the expansion. What it still rejects (a
+    // generated predicate that is not GPU-eligible) is said with the source it stands for.
+    check(runnable.as_written(), false).map_err(|errors| elaborate::explain(errors, &generated))?;
+    let mut original = std::mem::replace(prog, Program::empty());
+    let annotated = original.annotated.take();
+    let written = match annotated {
+        Some(a) => *a,
+        None => original,
+    };
+    runnable.written = Some(Box::new(written));
+    *prog = runnable;
+    Ok(())
+}
+
+/// The types written in the conditions a process refers to (`streamlog_core::notation`).
+fn types_in_conds(prog: &Program, p: &Proc, out: &mut Vec<Ty>) {
+    struct Refs(Vec<usize>);
+    impl Mapper for Refs {
+        fn term(&mut self, t: &Term) -> Term {
+            t.clone()
+        }
+        fn query(&mut self, q: &Query) -> Query {
+            if let Some(k) = notation::cond_index(q) {
+                self.0.push(k);
+            }
+            q.clone()
+        }
+    }
+    let mut refs = Refs(Vec::new());
+    p.map(&mut refs);
+    for k in refs.0 {
+        if let Some(g) = prog.conds.get(k) {
+            types_in_goal(g, out);
+        }
+    }
+}
+
+/// Checks a program; with `notation`, a program as written with operator notation, and
+/// returns what its elaboration needs.
+fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
     let mut errors = Vec::new();
     let mut fail = |place: String, msg: String| errors.push(CheckError { place, msg });
-    let checker = Checker::new(prog);
+    let mut checker = Checker::new(prog);
+    checker.notation = notation;
     let inf = Infer::new(&prog.datas);
     let delta0 = prog.delta0();
 
@@ -591,6 +665,9 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
         }));
         let mut body_types = Vec::new();
         types_in_proc(&clause.body, &mut body_types);
+        if notation {
+            types_in_conds(prog, &clause.body, &mut body_types);
+        }
         if let Some(msg) = body_types.iter().find_map(|t| type_ok(prog, &inf, t, Scope::Only(&params)).err())
         {
             fail(place, msg);
@@ -636,6 +713,9 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
     // The initial process: ∅;·;Δ₀;∅ ⊢ P₀, with closed types (§1.6, §1.9), determined.
     let mut main_types = Vec::new();
     types_in_proc(&prog.main, &mut main_types);
+    if notation {
+        types_in_conds(prog, &prog.main, &mut main_types);
+    }
     if let Some(msg) = main_types.iter().find_map(|t| type_ok(prog, &inf, t, Scope::Closed).err()) {
         fail("main".into(), msg);
     } else {
@@ -655,5 +735,5 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
         }
     }
 
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() { Ok(checker.notes.into_inner()) } else { Err(errors) }
 }

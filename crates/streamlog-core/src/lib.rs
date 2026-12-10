@@ -10,6 +10,7 @@ mod deep;
 mod ids;
 mod infer;
 mod int;
+pub mod notation;
 mod print;
 mod proc;
 mod program;
@@ -23,7 +24,10 @@ pub use deep::{DEEP_STACK, deep};
 pub use ids::{Name, Supply, Symbol, TaskId, Var};
 pub use infer::{Clash, Infer, name_free_decls};
 pub use int::Integer;
-pub use print::{Printer, Style, param_to_string, program_to_string, value_to_string};
+pub use print::{
+    Printer, Style, atoms_to_string, canonical_to_string, expansion_to_string, param_to_string,
+    program_to_string, value_to_string,
+};
 pub use proc::{Action, Actual, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip};
 pub use program::{
     DataDecl, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program, PureClause,

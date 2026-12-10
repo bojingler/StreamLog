@@ -14,7 +14,7 @@ correct as the implementation changes.
 5. Transitive closure: `tabled all` and `@gpu all`
 6. Serving inputs from the environment
 7. Consuming a set with `member`
-8. Counting with integers
+8. Counting with integers: operators and conditions
 9. Generic predicates, folds over a set, and rationals
 
 ## 1. A result through a future
@@ -179,41 +179,46 @@ does not matter.
 main :- S = all(X : t(X)), all_out ! S, once member(Y, S), out ! Y.
 ```
 
-## 8. Counting with integers
+## 8. Counting with integers: operators and conditions
 
-Arithmetic is done by built-in predicates with an output, so a range of numbers is a
-recursive predicate that stops by a test, and `all` collects it. A sum over a set is a
-recursion that takes the least element away until the set is empty. A test in an `if`
-chooses a branch. Built-ins compute from their `+` arguments, so bind those first.
+Arithmetic and comparisons are written with operators, which the checker turns into
+calls of the built-ins (`int::add`, `ord::le`, …). A range of numbers is a recursive
+predicate that stops by a test, and `all` collects it. The query of an `all`, like the
+condition of an `if`, may be a sequence of atoms: `between(1, 5, Y), Y mod 2 == 0` keeps
+the even ones. Operands must be ground where their calls stand, so bind them first.
 
 ```kl1
-% events: range!{1,2,3,4,5} sum!15 large!yes ✓
+% events: range!{1,2,3,4,5} evens!{2,4} large!yes ✓
 :- data answer = yes | no.
 :- ext range : ch(set(int)).
-:- ext sum : ch(int).
+:- ext evens : ch(set(int)).
 :- ext large : ch(answer).
 :- pred between(+int, +int, -int).
-between(L, H, X) :- ord::le(L, H), X = L.
-between(L, H, X) :- ord::lt(L, H), int::add(L, 1, M), between(M, H, X).
-:- pred total(+set(int), -int).
-total(S, T) :- S = {}, T = 0.
-total(S, T) :- set::min(S, X), set::insert(X, {}, One), set::diff(S, One, R),
-               total(R, U), int::add(X, U, T).
-main :- S = all(X : between(1, 5, X)), range ! S, once total(S, T), sum ! T,
-        if ord::lt(10, T) then large ! yes else large ! no.
+between(L, H, X) :- L =< H, X = L.
+between(L, H, X) :- L < H, between(L + 1, H, X).
+main :- S = all(X : between(1, 5, X)), range ! S,
+        E = all(Y : between(1, 5, Y), Y mod 2 == 0), evens ! E,
+        once set::card(S, N),
+        if N * N > 10 then large ! yes else large ! no.
 ```
 
-`{X}` would not be accepted: a set written in a program holds values only, so a set with
-a variable is built with `set::insert`. `set::min` has no answer for the empty set, so
-the second clause of `total` simply does not apply there.
+`streamlog fmt <file> --expand` shows what runs: `between(L + 1, H, X)` becomes
+`int::add(L, 1, M), between(M, H, X)`, the filtered query becomes a call of a generated
+predicate `main_all1`, and `N * N` is computed by a `once` before the `if`. A partial
+operation in a condition fails the condition rather than the task: with `D = 0`,
+`if X div D > 0 then … else …` takes the `else`. A set written in a program holds values
+only, so `{X}` is rejected; `set::insert(X, {}, S)` builds it.
 
 ## 9. Generic predicates, folds over a set, and rationals
 
 A predicate whose signature mentions a type parameter is checked once and used at every
 type: `len` below counts a list of integers and a list of strings. The prelude gives
 `list`, `option` and `pair`. `set::to_list` lists a set in canonical order, and every fold
-(a sum, a product, a mean) is a recursion over that list. Rationals are exact and their
-built-ins say which type a literal has: `rat::div(1, 2, H)` reads `1` and `2` at `rat`.
+(a sum, a product, a mean) is a recursion over that list, written with list notation:
+`[]` is `nil` and `[H | T]` is `cons(H, T)`. Rationals are exact; `/` divides rationals,
+so `1 / 2` reads its literals at `rat`. To divide two integers into a rational, use
+`rat::make(S, N, Q)`: `S / N` with `S, N : int` is rejected, since `int` and `rat` never
+mix without a built-in.
 
 ```kl1
 % events: count!3 count!2 total!6 mean!2 half!1/2 ✓
@@ -222,20 +227,20 @@ built-ins say which type a literal has: `rat::div(1, 2, H)` reads `1` and `2` at
 :- ext mean : ch(rat).
 :- ext half : ch(rat).
 :- pred len(+list('a), -int).
-len(L, N) :- L = nil, N = 0.
-len(L, N) :- L = cons(_H, T), len(T, M), int::add(M, 1, N).
+len(L, N) :- L = [], N = 0.
+len(L, N) :- L = [_H | T], len(T, M), N = M + 1.
 :- pred sum(+list(int), -int).
-sum(L, S) :- L = nil, S = 0.
-sum(L, S) :- L = cons(H, T), sum(T, U), int::add(H, U, S).
+sum(L, S) :- L = [], S = 0.
+sum(L, S) :- L = [H | T], sum(T, U), S = H + U.
 main :- once set::to_list({3, 1, 2}, L), once len(L, N), count ! N,
-        once len(cons("a", cons("b", nil)), M), count ! M,
+        once len(["a", "b"], M), count ! M,
         once sum(L, S), total ! S,
         once rat::make(S, N, Q), mean ! Q,
-        once rat::div(1, 2, H), half ! H.
+        H = 1 / 2, half ! H.
 ```
 
-Where nothing says which type a term has, write it: `len(nil, N)` alone is rejected as an
-*open instance*, and `len((nil : list(int)), N)` is accepted. Inside the clauses of `len`,
+Where nothing says which type a term has, write it: `len([], N)` alone is rejected as an
+*open instance*, and `len(([] : list(int)), N)` is accepted. Inside the clauses of `len`,
 `'a` is a type of its own: `len` cannot compare its elements. A predicate that does
 compare or collect them marks its parameter name-free, `''a` (or `⋄α`), as the built-ins
 do: `pred same(+''a, +''a)` may call `ord::eq`.

@@ -14,7 +14,7 @@ mod parser;
 
 pub use ast::{SProgram, STerm};
 pub use kl1::parse_kl1;
-pub use kl1_print::program_to_kl1;
+pub use kl1_print::{expansion_to_kl1, program_to_kl1};
 pub use lexer::{Diag, Pos};
 pub use lower::{lower, lower_value};
 pub use parser::{MAX_NESTING, parse_formal, parse_term};

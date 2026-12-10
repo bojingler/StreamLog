@@ -13,6 +13,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Tasks and procedures
 - Queries and predicates
 - Type parameters, the prelude and rationals
+- Operators, comparisons and conditions
 - Declarations and syntax
 - Examples the test suite keeps honest
 
@@ -76,6 +77,29 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `nil is a name of the prelude and is reserved` | declaring `list`, `option`, `pair`, `nil`, `cons`, `none`, `some` | use the prelude's declaration, or another name |
 | `1/0 is not a literal` | a rational literal with denominator zero | `rat::make(n, d, q)` divides at run time and has no answer for `d = 0` |
 | `1/2 has type rat, expected int` | a rational literal, `4/2` included, where an `int` is needed | the types stay apart: `rat::floor`, `rat::num`, or an `int` literal |
+
+## Operators, comparisons and conditions
+
+Messages about notation quote it as written, never the built-in calls it expands to. A
+condition or query that became a generated predicate is named as such (`main_all1 is the
+predicate generated for the query … of the all form`); `streamlog fmt <file> --expand`
+shows it.
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `` `n + q` mixes int and rat: … convert an int `n` to a rat `r` with `rat::of_int(n, r)` first (operators) `` | an operator between an `int` and a `rat` | convert first: `once rat::of_int(n, r)`, then `r + q` |
+| `` in `a / b`, `/` divides rationals, and `a` has type int: divide integers with `div` … `` | `/` on integers | `a div b` for the floored quotient, `rat::make(a, b, q)` for the exact one |
+| `` in `p div q`, `div` works on int, and `p` has type rat: divide rationals with `/` `` | `div` or `mod` on rationals | `p / q`; `rat::floor` to round |
+| `` the expression `y + 1` needs its operands ground where its calls stand, … and `y` is not known to be ground there (query) `` | an operand bound later than the expression is computed: `p(y + 1, z) . (y = x)` | bind the operand first; the calls stand right before the atom or action |
+| `` the operand `x` of `x == y` is not known to be ground: a comparison tests two values and binds nothing; … write the equation `x = y` (query) `` | a comparison on an unbound variable | bind it first, or use `=` if you meant to bind |
+| `` in the comparison `c == d`: … which is not name-free `` | comparing channels or futures | compare values; channels have no order |
+| `comparisons do not chain: a < b < c is not a test; write two atoms` | `a < b < c` | `a < b . b < c` (KL1: `A < B, B < C`) in a condition |
+| `` `x / 3/4` would read as `x / (3/4)`, … `` | a division by a rational literal | `x / (3/4)` or `x / 3 / 4` |
+| `an expression has no place for its calls in a set value / a table row / the template / the destination of an all form` | `{x + 1}`, `rows (1 + 1)`, `all(x + 1 : p(x))`, `x + 1 = all(…)` | compute the value first into a variable; in a template, compute it in the query (`all(y : p(x) . y = x + 1)`) |
+| `a clause head has variables only, so an expression has no place for its calls there` | `p(x + 1) :- …` | write `p(y)` and compute in the body |
+| `` the condition `x = y` binds neither `x` nor `y` to a value; … `` | `if x = y` with both unbound: a condition leaves ground what it binds | link them with `x = y` as an action before the `if` |
+| `` the condition `…` mentions the type parameter `α` only in an ascription … `` | `if p(([] : list(α)))` inside a generic clause, in a condition that becomes a generated predicate | bind a variable of that type before the `if` and use it there |
+| `` p_all1 is not GPU-eligible … p_all1 is the predicate generated for the query … `` | a `tabled all` or `@gpu all` query with `/`, `div` or `mod` in it, or with an input the predicate needs | keep only `+ - *` on values bound before the form and comparisons in such a query; compute the rest after |
 
 ## Declarations and syntax
 
@@ -158,6 +182,27 @@ P₀ = (∃n:int) once len(nil, n) . out⟨n⟩ . 0
 data bag(⋄α) = bag(set(⋄α))
 data wrap(α) = w(bag(α))
 P₀ = 0
+```
+
+```sl
+% expect-error: mixes int and rat
+Ext: outq : ch(rat)
+P₀ = (∃n:int) (∃q:rat) (n = 1) . (q = 1/2) . outq⟨n + q⟩ . 0
+```
+
+```kl1
+% expect-error: needs its operands ground
+:- pred p(+int, -int).
+p(X, Z) :- Z = X.
+:- pred r(+int, -int).
+r(X, Z) :- exists Y : int, p(Y + 1, Z), Y = X.
+main :- true.
+```
+
+```kl1
+% expect-error: binds neither
+:- ext out : ch(int).
+main :- exists X : int, exists Y : int, if X = Y then out ! 1 else out ! 0.
 ```
 
 ```sl

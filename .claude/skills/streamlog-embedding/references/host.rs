@@ -1,6 +1,7 @@
 //! A host that runs a StreamLog program in-process: it feeds inputs to the program's
 //! environment channel `inp` whenever the run waits for them, and prints what the
-//! program sends on its environment channels.
+//! program sends on its environment channels: each input plus the number of inputs
+//! before it (`5`, `7`, `9` for the inputs 5, 6, 7).
 
 use std::process::ExitCode;
 use streamlog_core::{Label, Outcome, Symbol};
@@ -11,13 +12,14 @@ const PROGRAM: &str = "
 :- ext inp : ch(int).
 :- ext out : ch(int).
 :- proc loop(+int).
-loop(N) :- inp ? X, out ! X, loop(N).
+loop(N) :- inp ? X, out ! X + N, loop(N + 1).
 main :- loop(0).
 ";
 
 fn main() -> ExitCode {
-    // Parse (KL1-flavoured syntax here; Syntax::Formal for .sl) and type-check.
-    let prog = match load(PROGRAM, Syntax::Kl1) {
+    // Parse (KL1-flavoured syntax here; Syntax::Formal for .sl), type-check, and expand
+    // the operators (`X + N`) into calls of the built-ins.
+    let mut prog = match load(PROGRAM, Syntax::Kl1) {
         Ok(prog) => prog,
         Err(diags) => {
             for d in diags {
@@ -26,7 +28,7 @@ fn main() -> ExitCode {
             return ExitCode::from(65);
         }
     };
-    if let Err(errors) = streamlog_check::check_program(&prog) {
+    if let Err(errors) = streamlog_check::elaborate(&mut prog) {
         for e in errors {
             eprintln!("{e}");
         }

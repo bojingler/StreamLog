@@ -11,6 +11,26 @@ pub(crate) struct Parser {
     i: usize,
     /// How many terms, types and processes are open around the current token.
     depth: u32,
+    /// The predicates the program declares by `pred`, found before parsing: the body of
+    /// their clauses is a pure goal, where `<` is a comparison and not a send.
+    preds: std::collections::BTreeSet<String>,
+    /// Whether the body being parsed is a pure goal.
+    pub(crate) pure: bool,
+}
+
+/// Whether a token can begin an operand of an operator.
+pub(crate) fn starts_operand(t: &Tok) -> bool {
+    matches!(
+        t,
+        Tok::Int(_)
+            | Tok::Rat(..)
+            | Tok::Str(_)
+            | Tok::Ident(_)
+            | Tok::LParen
+            | Tok::LBrace
+            | Tok::LBracket
+            | Tok::Minus
+    )
 }
 
 /// How deeply a program may nest. Every argument of a term, every type inside a type, every
@@ -29,7 +49,20 @@ pub(crate) fn is_greek(name: &str) -> bool {
 
 impl Parser {
     pub(crate) fn new(toks: Vec<Token>) -> Parser {
-        Parser { toks, i: 0, depth: 0 }
+        let mut preds = std::collections::BTreeSet::new();
+        for w in toks.windows(2) {
+            if let (Tok::Ident(kw), Tok::Ident(name)) = (&w[0].tok, &w[1].tok) {
+                if kw == "pred" {
+                    preds.insert(name.clone());
+                }
+            }
+        }
+        Parser { toks, i: 0, depth: 0, preds, pure: false }
+    }
+
+    /// Whether clauses with this head are pure goals.
+    pub(crate) fn is_pred(&self, head: &str) -> bool {
+        self.preds.contains(head)
     }
 
     /// Parses one level deeper, or refuses if that would exceed [`MAX_NESTING`].
@@ -197,11 +230,98 @@ impl Parser {
 
     // -- terms -------------------------------------------------------------------------
 
+    /// A term, or an expression of terms and arithmetic operators (docs/syntax.md,
+    /// *Operators and lists*).
     pub(crate) fn term(&mut self) -> PResult<STerm> {
-        self.nested(Parser::term_here)
+        self.nested(Parser::sum)
     }
 
-    fn term_here(&mut self) -> PResult<STerm> {
+    /// Runs `f` once per operand of a chain `a op b op c …`, counting each link as one
+    /// level of nesting: a chain builds a tree as deep as it is long.
+    fn chain(
+        &mut self,
+        operand: fn(&mut Parser) -> PResult<STerm>,
+        op: fn(&Parser) -> Option<ArithOp>,
+    ) -> PResult<STerm> {
+        let mut lhs = operand(self)?;
+        let depth = self.depth;
+        let result = loop {
+            let pos = self.pos();
+            let Some(o) = op(self) else { break Ok(lhs) };
+            if self.depth >= MAX_NESTING {
+                break Err(self.error(format!(
+                    "the program nests more than {MAX_NESTING} levels deep here (terms in terms, or actions in one sequence); split it into smaller parts"
+                )));
+            }
+            self.depth += 1;
+            self.bump();
+            if o == ArithOp::Div && self.rational_follows() {
+                break Err(self.error(
+                    "`x / 3/4` would read as `x / (3/4)`, against the left associativity of `/`: `3/4` is one token, a literal; write `x / (3/4)` or `x / 3 / 4`",
+                ));
+            }
+            match operand(self) {
+                Ok(rhs) => lhs = STerm::Arith(o, Box::new(lhs), Box::new(rhs), pos),
+                Err(e) => break Err(e),
+            }
+        };
+        self.depth = depth;
+        result
+    }
+
+    fn rational_follows(&self) -> bool {
+        matches!(self.peek(), Tok::Rat(..))
+            || (self.peek() == &Tok::Minus && matches!(self.peek_at(1), Tok::Rat(..)))
+    }
+
+    /// `a + b`, `a - b`: left-associative.
+    fn sum(&mut self) -> PResult<STerm> {
+        self.chain(Parser::product, |p| match p.peek() {
+            Tok::Plus => Some(ArithOp::Add),
+            Tok::Minus => Some(ArithOp::Sub),
+            _ => None,
+        })
+    }
+
+    /// `a * b`, `a / b`, `a div b`, `a mod b`: left-associative. `div` and `mod` are
+    /// operators only between two operands, so neither is a reserved word.
+    fn product(&mut self) -> PResult<STerm> {
+        self.chain(Parser::unary, |p| match p.peek() {
+            Tok::Times => Some(ArithOp::Mul),
+            Tok::Slash => Some(ArithOp::Div),
+            Tok::Ident(w) if w == "div" && starts_operand(p.peek_at(1)) => Some(ArithOp::IntDiv),
+            Tok::Ident(w) if w == "mod" && starts_operand(p.peek_at(1)) => Some(ArithOp::Mod),
+            _ => None,
+        })
+    }
+
+    /// A sign before a numeral or a rational literal is part of the literal, with or
+    /// without a space (§1.2); before anything else it is a negation.
+    fn unary(&mut self) -> PResult<STerm> {
+        let pos = self.pos();
+        if self.peek() != &Tok::Minus {
+            return self.primary();
+        }
+        match self.peek_at(1).clone() {
+            Tok::Int(n) => {
+                self.bump();
+                self.bump();
+                Ok(STerm::Int(n.neg(), pos))
+            }
+            Tok::Rat(n, d) => {
+                self.bump();
+                self.bump();
+                Ok(STerm::Rat(n.neg(), d, pos))
+            }
+            _ => {
+                self.bump();
+                let a = self.nested(Parser::unary)?;
+                Ok(STerm::Neg(Box::new(a), pos))
+            }
+        }
+    }
+
+    fn primary(&mut self) -> PResult<STerm> {
         let pos = self.pos();
         match self.peek().clone() {
             Tok::Int(n) => {
@@ -212,22 +332,31 @@ impl Parser {
                 self.bump();
                 Ok(STerm::Rat(n, d, pos))
             }
-            Tok::Minus => {
-                self.bump();
-                match self.bump() {
-                    Tok::Int(n) => Ok(STerm::Int(n.neg(), pos)),
-                    Tok::Rat(n, d) => Ok(STerm::Rat(n.neg(), d, pos)),
-                    other => Err(Diag::at(pos, format!("expected a number after `-`, found {other}"))),
-                }
-            }
-            // A type ascription `(t : τ)` (§1.3).
+            // A type ascription `(t : τ)` (§1.3), or an expression in parentheses.
             Tok::LParen => {
                 self.bump();
                 let t = self.term()?;
+                if self.eat(&Tok::RParen) {
+                    return Ok(t);
+                }
                 self.expect(&Tok::Colon)?;
                 let ty = self.ty()?;
                 self.expect(&Tok::RParen)?;
                 Ok(STerm::Asc(Box::new(t), ty, pos))
+            }
+            // List notation: `[]`, `[a, b]`, `[h | t]`, `[a, b | t]`.
+            Tok::LBracket => {
+                self.bump();
+                let mut elems = Vec::new();
+                let mut tail = None;
+                if !self.eat(&Tok::RBracket) {
+                    elems = self.term_list()?;
+                    if self.eat(&Tok::Bar) {
+                        tail = Some(Box::new(self.term()?));
+                    }
+                    self.expect(&Tok::RBracket)?;
+                }
+                Ok(STerm::List(elems, tail, pos))
             }
             Tok::Str(s) => {
                 self.bump();
@@ -269,12 +398,74 @@ impl Parser {
         Ok(ts)
     }
 
-    pub(crate) fn query(&mut self) -> PResult<SQuery> {
-        let (pred, pos) = self.ident()?;
-        self.expect(&Tok::LParen)?;
-        let args = self.term_list()?;
-        self.expect(&Tok::RParen)?;
-        Ok(SQuery { pred, args, pos })
+    /// The comparison operator at the current token, if there is one.
+    pub(crate) fn cmp_op(&self) -> Option<CmpOp> {
+        match self.peek() {
+            Tok::Lt => Some(CmpOp::Lt),
+            Tok::Le => Some(CmpOp::Le),
+            Tok::Gt => Some(CmpOp::Gt),
+            Tok::Ge => Some(CmpOp::Ge),
+            Tok::EqEq => Some(CmpOp::Eq),
+            Tok::NotEq => Some(CmpOp::Ne),
+            _ => None,
+        }
+    }
+
+    /// The right operand of a comparison whose operator has just been read. Comparisons do
+    /// not chain.
+    pub(crate) fn cmp_rhs(&mut self, sep: &str) -> PResult<STerm> {
+        let rhs = self.term()?;
+        if self.cmp_op().is_some() {
+            return Err(self.error(format!(
+                "comparisons do not chain: `a < b < c` is not a test; write two atoms, `a < b{sep} b < c`, in a condition"
+            )));
+        }
+        Ok(rhs)
+    }
+
+    /// One atom of a condition or query: a call, a comparison or an equation. `sep` is the
+    /// separator of atoms in this syntax, for messages.
+    pub(crate) fn atom(&mut self, sep: &str) -> PResult<SAtom> {
+        let pos = self.pos();
+        let lhs = self.term()?;
+        if let Some(op) = self.cmp_op() {
+            self.bump();
+            let rhs = self.cmp_rhs(sep)?;
+            return Ok(SAtom::Cmp(op, lhs, rhs, pos));
+        }
+        if self.eat(&Tok::Eq) {
+            let rhs = self.term()?;
+            return Ok(SAtom::Eq(lhs, rhs, pos));
+        }
+        match lhs {
+            STerm::App(pred, args, pos) => Ok(SAtom::Call(SQuery { pred, args, pos })),
+            _ => Err(Diag::at(pos, "expected a call, a comparison or an equation")),
+        }
+    }
+
+    /// A condition or query: atoms separated by `sep` (`.` in the formal syntax, `,` in
+    /// the KL1-flavoured one).
+    pub(crate) fn cond(&mut self, sep: &Tok) -> PResult<SCond> {
+        let pos = self.pos();
+        let sep_text = if sep == &Tok::Dot { " ." } else { "," };
+        let mut atoms = vec![self.atom(sep_text)?];
+        while self.eat(sep) {
+            atoms.push(self.atom(sep_text)?);
+        }
+        Ok(SCond { atoms, pos })
+    }
+
+    /// The query of `once`: one atom, or a sequence in parentheses (without them, the
+    /// separator would continue the process).
+    pub(crate) fn once_query(&mut self, sep: &Tok) -> PResult<SCond> {
+        if self.eat(&Tok::LParen) {
+            let c = self.cond(sep)?;
+            self.expect(&Tok::RParen)?;
+            return Ok(c);
+        }
+        let pos = self.pos();
+        let sep_text = if sep == &Tok::Dot { " ." } else { "," };
+        Ok(SCond { atoms: vec![self.atom(sep_text)?], pos })
     }
 
     pub(crate) fn actuals(&mut self) -> PResult<Vec<SActual>> {
@@ -295,8 +486,9 @@ impl Parser {
         Ok(es)
     }
 
-    /// `all(t : p(ū))`, `tabled all(…)`, `@gpu all(…)` if one starts here.
-    pub(crate) fn all_form(&mut self) -> PResult<Option<(AllKind, STerm, SQuery)>> {
+    /// `all(t : q)`, `tabled all(…)`, `@gpu all(…)` if one starts here; the atoms of `q`
+    /// are separated by `sep`.
+    pub(crate) fn all_form(&mut self, sep: &Tok) -> PResult<Option<(AllKind, STerm, SCond)>> {
         let kind = if self.eat(&Tok::AtGpu) {
             AllKind::Gpu
         } else if self.is_kw("tabled") {
@@ -313,7 +505,7 @@ impl Parser {
         self.expect(&Tok::LParen)?;
         let template = self.term()?;
         self.expect(&Tok::Colon)?;
-        let query = self.query()?;
+        let query = self.cond(sep)?;
         self.expect(&Tok::RParen)?;
         Ok(Some((kind, template, query)))
     }
@@ -337,8 +529,17 @@ impl Parser {
             }
         }
         let lhs = self.term()?;
+        if let Some(op) = self.cmp_op() {
+            // Where an action of a process stands, `c<t>` is a send; the caller reads it.
+            if !self.pure && op == CmpOp::Lt && matches!(lhs, STerm::Ident(..)) {
+                return Err(self.error("a send"));
+            }
+            self.bump();
+            let rhs = self.cmp_rhs(" .")?;
+            return Ok(SAct::Cmp(op, lhs, rhs, pos));
+        }
         self.expect(&Tok::Eq)?;
-        if let Some((kind, template, query)) = self.all_form()? {
+        if let Some((kind, template, query)) = self.all_form(&Tok::Dot)? {
             return Ok(SAct::All(kind, lhs, template, query, pos));
         }
         let rhs = self.term()?;
@@ -373,7 +574,7 @@ impl Parser {
             return Ok(SAct::Spawn(q, es, pos));
         }
         if self.eat_kw("once") {
-            return Ok(SAct::Once(self.query()?));
+            return Ok(SAct::Once(self.once_query(&Tok::Dot)?));
         }
         // An unparenthesized equation or bind.
         let save = self.save();
@@ -382,9 +583,14 @@ impl Parser {
         }
         self.restore(save);
         let (name, _) = self.ident()?;
-        if self.eat(&Tok::LAngle) {
+        if self.eat(&Tok::LAngle) || self.eat(&Tok::Lt) {
             let t = self.term()?;
-            self.expect(&Tok::RAngle)?;
+            if !self.eat(&Tok::RAngle) && !self.eat(&Tok::Gt) {
+                return Err(self.error(format!(
+                    "expected `>` to close the send `{name}<…>`, found {}; a comparison is a test and stands where a query stands: `once {name} < …` or `if {name} < … then … else …`",
+                    self.peek()
+                )));
+            }
             return Ok(SAct::Send(name, t, pos));
         }
         if self.eat(&Tok::LParen) {
@@ -401,12 +607,26 @@ impl Parser {
 
     fn seq_here(&mut self) -> PResult<SProc> {
         let pos = self.pos();
-        if matches!(self.peek(), Tok::Int(n) if n.small() == Some(0)) && self.peek_at(1) != &Tok::Eq {
+        let operator_follows = matches!(
+            self.peek_at(1),
+            Tok::Eq
+                | Tok::Lt
+                | Tok::Gt
+                | Tok::Le
+                | Tok::Ge
+                | Tok::EqEq
+                | Tok::NotEq
+                | Tok::Plus
+                | Tok::Minus
+                | Tok::Times
+                | Tok::Slash
+        );
+        if matches!(self.peek(), Tok::Int(n) if n.small() == Some(0)) && !operator_follows {
             self.bump();
             return Ok(SProc::Nil);
         }
         if self.eat_kw("if") {
-            let q = self.query()?;
+            let q = self.cond(&Tok::Dot)?;
             if !self.eat_kw("then") {
                 return Err(self.error("expected `then`"));
             }
@@ -578,14 +798,35 @@ impl Parser {
         // A clause: head(params) :- body
         let (head, _) = self.ident()?;
         self.expect(&Tok::LParen)?;
-        let mut params = vec![self.ident()?];
+        let mut params = vec![self.head_param()?];
         while self.eat(&Tok::Comma) {
-            params.push(self.ident()?);
+            params.push(self.head_param()?);
         }
         self.expect(&Tok::RParen)?;
         self.expect(&Tok::ColonDash)?;
-        let body = self.proc()?;
-        Ok(vec![SItem::Clause { head, params, body, pos }])
+        self.pure = self.is_pred(&head);
+        let body = self.proc();
+        self.pure = false;
+        Ok(vec![SItem::Clause { head, params, body: body?, pos }])
+    }
+
+    /// A parameter of a clause head: a variable, never an expression.
+    pub(crate) fn head_param(&mut self) -> PResult<(String, Pos)> {
+        let param = self.ident()?;
+        self.no_head_expression(&param.0)?;
+        Ok(param)
+    }
+
+    /// Refuses an operator after the parameter `name` of a clause head.
+    pub(crate) fn no_head_expression(&self, name: &str) -> PResult<()> {
+        let op = matches!(self.peek(), Tok::Plus | Tok::Minus | Tok::Times | Tok::Slash)
+            || matches!(self.peek(), Tok::Ident(w) if w == "div" || w == "mod");
+        if op {
+            return Err(self.error(format!(
+                "a clause head has variables only, so an expression has no place for its calls there; write `{name}` and compute the value in the body"
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn program(&mut self) -> PResult<SProgram> {

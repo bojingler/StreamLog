@@ -315,6 +315,45 @@ fn fmt_prints_each_syntax_and_the_output_is_the_same_program() {
     }
 }
 
+/// `fmt` keeps the operator notation of the source; `fmt --expand` prints the program of §1
+/// that runs, in each syntax, and that program runs as the source does.
+#[test]
+fn fmt_expand_prints_the_program_that_runs() {
+    let source = conformance("notation/O4.sl");
+    // O4 takes *else*, then fails its task on purpose: status 1, "completed with errors".
+    let original = streamlog(&["ref", "run", &source, "--trace"], "");
+    assert!(
+        original.stdout.contains("which!2") && original.stdout.contains("err(fail)"),
+        "{}",
+        original.stdout
+    );
+    let kept = streamlog(&["fmt", &source], "");
+    assert!(kept.stdout.contains("if x div y > 0 then"), "{}", kept.stdout);
+    for (options, file) in [
+        (vec!["--expand"], "O4-expanded.sl"),
+        (vec!["--ascii", "--expand"], "O4-expanded-ascii.sl"),
+        (vec!["--expand", "--kl1"], "O4-expanded.kl1"),
+    ] {
+        let mut args = vec!["fmt", source.as_str()];
+        args.extend(&options);
+        let printed = streamlog(&args, "");
+        assert_eq!(printed.status, 0, "{options:?}: {}", printed.stderr);
+        assert!(
+            printed.stdout.contains("main_if1") && printed.stdout.contains("int::div"),
+            "{}",
+            printed.stdout
+        );
+        assert!(!printed.stdout.contains(" div "), "{options:?}: the notation is left:\n{}", printed.stdout);
+        let again = streamlog(&["ref", "run", &program(file, &printed.stdout), "--trace"], "");
+        assert_eq!(
+            (again.status, &again.stdout),
+            (original.status, &original.stdout),
+            "{options:?}:\n{}",
+            printed.stdout
+        );
+    }
+}
+
 /// Copies a directory and everything in it.
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     fs::create_dir_all(to).unwrap();
@@ -333,8 +372,8 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // N: 53 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
-    // with two per operator, G19.
-    let cases = 53 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1);
+    // with two per operator, G19. O: 40 files, besides the expected expansions.
+    let cases = 53 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 40;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {

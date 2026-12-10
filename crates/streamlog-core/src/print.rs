@@ -1,6 +1,7 @@
 //! Printing in the formal concrete syntax (docs/syntax.md), in Unicode or ASCII spelling.
 
 use crate::ids::{Name, Symbol, Var};
+use crate::notation::{self, Cmp};
 use crate::proc::{Action, Actual, AllKind, Cap, Goal, Proc, Query};
 use crate::program::{PredKind, Program};
 use crate::term::{Mode, ParamTy, Term, Ty};
@@ -22,14 +23,43 @@ pub enum Style {
 pub struct Printer {
     pub style: Style,
     seen: BTreeMap<Symbol, Vec<u32>>,
+    /// Whether lists are printed in list notation, `[a, b | t]`, as in a program. Values in
+    /// labels and traces keep the form `cons(a, …)` (docs/syntax.md).
+    pub lists: bool,
+    /// The conditions written with notation in the program being printed
+    /// ([`Program::conds`]).
+    pub conds: Vec<Goal>,
+    /// Whether every variable and bound name is printed as `v1`, `v2`, … in the order in
+    /// which the printer meets it: two programs that differ only in the names of their
+    /// variables print the same.
+    pub canonical: bool,
 }
 
 impl Printer {
     pub fn new(style: Style) -> Printer {
-        Printer { style, seen: BTreeMap::new() }
+        Printer { style, seen: BTreeMap::new(), lists: false, conds: Vec::new(), canonical: false }
+    }
+
+    /// A printer for the clauses of a program: the program's conditions, and lists in list
+    /// notation if `lists`.
+    pub fn for_program(style: Style, prog: &Program, lists: bool) -> Printer {
+        Printer { lists, conds: prog.conds.clone(), ..Printer::new(style) }
+    }
+
+    fn for_clauses(style: Style, prog: &Program, lists: bool, canonical: bool) -> Printer {
+        Printer { canonical, ..Printer::for_program(style, prog, lists) }
     }
 
     fn spelled(&mut self, base: &Symbol, id: u32) -> String {
+        if self.canonical {
+            // Every variable under one key, numbered in the order first met.
+            let ids = self.seen.entry(Symbol::new("")).or_default();
+            let n = ids.iter().position(|i| *i == id).unwrap_or_else(|| {
+                ids.push(id);
+                ids.len() - 1
+            });
+            return format!("v{}", n + 1);
+        }
         let ids = self.seen.entry(base.clone()).or_default();
         if !ids.contains(&id) {
             ids.push(id);
@@ -106,6 +136,8 @@ impl Printer {
     fn joined(&mut self, ts: &[Term], sep: &'static str) -> String {
         enum Piece<'a> {
             Term(&'a Term),
+            /// A term in parentheses.
+            Group(&'a Term),
             Text(&'static str),
             Owned(String),
         }
@@ -131,7 +163,49 @@ impl Printer {
                     continue;
                 }
                 Piece::Term(t) => t,
+                Piece::Group(t) => {
+                    out.push('(');
+                    stack.push(Piece::Text(")"));
+                    stack.push(Piece::Term(t));
+                    continue;
+                }
             };
+            // Operator notation in a program as written (`crate::notation`).
+            if let Some((op, _, args)) = notation::expr(t) {
+                let piece = |t, right| {
+                    if notation::needs_parens(op, t, right) { Piece::Group(t) } else { Piece::Term(t) }
+                };
+                match args {
+                    [a] => {
+                        out.push_str(op.infix());
+                        stack.push(piece(a, false));
+                    }
+                    [a, b] => {
+                        stack.push(piece(b, true));
+                        stack.push(Piece::Text(op.infix()));
+                        stack.push(piece(a, false));
+                    }
+                    _ => unreachable!("an operator has one or two operands"),
+                }
+                continue;
+            }
+            if self.lists {
+                if let Some((elems, tail)) = notation::list_view(t) {
+                    out.push('[');
+                    stack.push(Piece::Text("]"));
+                    if let Some(tail) = tail {
+                        stack.push(Piece::Term(tail));
+                        stack.push(Piece::Text(" | "));
+                    }
+                    for (i, e) in elems.iter().enumerate().rev() {
+                        stack.push(Piece::Term(e));
+                        if i > 0 {
+                            stack.push(Piece::Text(", "));
+                        }
+                    }
+                    continue;
+                }
+            }
             let (open, close, inner) = match t {
                 Term::Var(x) => {
                     let v = self.var(x);
@@ -180,7 +254,55 @@ impl Printer {
     }
 
     pub fn query(&mut self, q: &Query) -> String {
+        if let (Some(c), [a, b]) = (Cmp::of(q.pred.as_str()), q.args.as_slice()) {
+            return format!("{} {} {}", self.term(a), c.spelling(), self.term(b));
+        }
+        if let Some(k) = notation::cond_index(q) {
+            return self.cond(k).0;
+        }
         format!("{}({})", q.pred, self.args(&q.args))
+    }
+
+    /// The atoms of condition `k`, separated by ` . `, and how many there are.
+    fn cond(&mut self, k: usize) -> (String, usize) {
+        match self.conds.get(k).cloned() {
+            Some(g) => self.atoms(&g),
+            None => (format!("{}({k})", notation::COND), 1),
+        }
+    }
+
+    /// The atoms of a goal, separated by ` . ` and without its final `0`, and how many there
+    /// are: a condition as written.
+    pub fn atoms(&mut self, g: &Goal) -> (String, usize) {
+        let mut atoms = Vec::new();
+        let mut g = g;
+        loop {
+            match g {
+                Goal::True => break,
+                Goal::Call(q, rest) => {
+                    atoms.push(self.query(q));
+                    g = rest;
+                }
+                Goal::Unify(a, b, rest) => {
+                    atoms.push(format!("{} = {}", self.term(a), self.term(b)));
+                    g = rest;
+                }
+                Goal::Exists(_, _, rest) => g = rest,
+            }
+        }
+        let n = atoms.len();
+        (atoms.join(" . "), n)
+    }
+
+    /// The query of `once`: a sequence of several atoms is in parentheses.
+    fn once_query(&mut self, q: &Query) -> String {
+        match notation::cond_index(q) {
+            Some(k) => match self.cond(k) {
+                (text, 1) => text,
+                (text, _) => format!("({text})"),
+            },
+            None => self.query(q),
+        }
     }
 
     pub fn cap(&mut self, c: &Cap) -> String {
@@ -224,7 +346,7 @@ impl Printer {
             Action::Wait(k, x) => format!("wait {}({})", self.term(k), self.var(x)),
             Action::Call(q, es) => format!("{q}({})", self.actuals(es)),
             Action::Spawn(q, es) => format!("spawn {q}({})", self.actuals(es)),
-            Action::Once(q) => format!("once {}", self.query(q)),
+            Action::Once(q) => format!("once {}", self.once_query(q)),
             Action::All(kind, d, t, q) => {
                 let op = match kind {
                     AllKind::Dfs => "all",
@@ -269,16 +391,28 @@ pub fn param_to_string(a: &Symbol, nf: bool) -> String {
     }
 }
 
-/// Prints a whole program in the formal syntax.
+/// Prints a whole program in the formal syntax, as its source wrote it: with its
+/// ascriptions (§1.3), its operator notation, and lists in list notation.
 ///
 /// Runs on a stack that holds the deepest program the parsers accept (`crate::deep`).
 pub fn program_to_string(prog: &Program, style: Style) -> String {
-    crate::deep(|| print_program(prog, style))
+    crate::deep(|| print_program(prog.as_source(), style, true, false))
 }
 
-fn print_program(prog: &Program, style: Style) -> String {
-    // The program as written, with its ascriptions (§1.3).
-    let prog = prog.as_written();
+/// Prints the program of §1 that runs, with its ascriptions: the expansion of its operator
+/// notation, and lists as `cons` and `nil` (`streamlog fmt --expand`).
+pub fn expansion_to_string(prog: &Program, style: Style) -> String {
+    crate::deep(|| print_program(prog.as_written(), style, false, false))
+}
+
+/// The program of §1 that runs, as [`expansion_to_string`] prints it, with every variable
+/// renamed `v1`, `v2`, … in each clause: two programs that are equal up to the names of their
+/// variables give the same text.
+pub fn canonical_to_string(prog: &Program) -> String {
+    crate::deep(|| print_program(prog.as_written(), Style::Unicode, false, true))
+}
+
+fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> String {
     let mut out = String::new();
     let pr = Printer::new(style);
     // The prelude is part of every program and is not written (§1.9).
@@ -314,14 +448,14 @@ fn print_program(prog: &Program, style: Style) -> String {
             if sig.kind == PredKind::Table {
                 let rows = prog.tables.get(sym).cloned().unwrap_or_default();
                 if !rows.is_empty() {
-                    let mut p = Printer::new(style);
+                    let mut p = Printer::for_clauses(style, prog, lists, canonical);
                     let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
                     let _ = write!(out, " rows {}", rows.join(", "));
                 }
             }
             out.push('\n');
             for clause in prog.clauses.get(sym).into_iter().flatten() {
-                let mut p = Printer::new(style);
+                let mut p = Printer::for_clauses(style, prog, lists, canonical);
                 let params: Vec<String> = clause.params.iter().map(|y| p.var(y)).collect();
                 let _ = writeln!(out, "{sym}({}) :- {}", params.join(", "), p.goal(&clause.body));
             }
@@ -336,15 +470,22 @@ fn print_program(prog: &Program, style: Style) -> String {
                 .collect();
             let _ = writeln!(out, "proc {sym} : {}", params.join(pr.times()));
             for clause in prog.proc_clauses.get(sym).into_iter().flatten() {
-                let mut p = Printer::new(style);
+                let mut p = Printer::for_clauses(style, prog, lists, canonical);
                 let params: Vec<String> = clause.params.iter().map(|y| p.var(y)).collect();
                 let _ = writeln!(out, "{sym}({}) :- {}", params.join(", "), p.proc(&clause.body));
             }
         }
     }
-    let mut p = Printer::new(style);
+    let mut p = Printer::for_clauses(style, prog, lists, canonical);
     let _ = writeln!(out, "main = {}", p.proc(&prog.main));
     out
+}
+
+/// The atoms of a condition as written, separated by ` . `: for diagnostics.
+pub fn atoms_to_string(g: &Goal) -> String {
+    let mut p = Printer::new(Style::Unicode);
+    p.lists = true;
+    p.atoms(g).0
 }
 
 /// A value as it appears in a visible label: `{b,c,d}`, `pair(42,done)`.

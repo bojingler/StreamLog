@@ -93,8 +93,17 @@ impl Default for Config {
 ///
 /// Runs on a stack that holds the deepest program the parsers accept
 /// (`streamlog_core::deep`).
+///
+/// A program that still holds operator notation is elaborated first
+/// (`streamlog_check::elaborate`).
 pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
     streamlog_core::deep(|| {
+        if prog.has_notation() {
+            let mut expanded = prog.clone();
+            streamlog_check::elaborate(&mut expanded)
+                .map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))?;
+            return load(&expanded);
+        }
         let on_cores = tabled::rules(prog)
             .and_then(|rules| streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules))
             .and_then(|evaluation| tabled::extensions_from(prog, evaluation.ext));

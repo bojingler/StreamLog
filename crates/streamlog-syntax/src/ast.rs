@@ -26,6 +26,59 @@ pub enum STerm {
     SetLit(Vec<STerm>, Pos),
     /// A type ascription `(t : τ)` (§1.3).
     Asc(Box<STerm>, STy, Pos),
+    /// An arithmetic expression `a op b` (operator notation, docs/syntax.md).
+    Arith(ArithOp, Box<STerm>, Box<STerm>, Pos),
+    /// A negation `-a` of something that is not a numeral.
+    Neg(Box<STerm>, Pos),
+    /// List notation `[a, b | t]`: the elements and the tail, `nil` if there is none.
+    List(Vec<STerm>, Option<Box<STerm>>, Pos),
+}
+
+/// The arithmetic operators. `+`, `-` and `*` mean `int::` or `rat::` by the types; `/` is
+/// `rat::div`, and `div` and `mod` are `int::div` and `int::mod`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    IntDiv,
+    Mod,
+}
+
+/// The comparisons, tests in the canonical order (`ord::`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CmpOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+}
+
+/// An atom of a condition, of the query of `once` or of an all form, or of a pure goal: a
+/// call, a comparison or an equation.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SAtom {
+    Call(SQuery),
+    Cmp(CmpOp, STerm, STerm, Pos),
+    Eq(STerm, STerm, Pos),
+}
+
+/// The condition of an `if`, or the query of `once` or of an all form: one atom, or a
+/// sequence of them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SCond {
+    pub atoms: Vec<SAtom>,
+    pub pos: Pos,
+}
+
+impl SCond {
+    pub fn single(q: SQuery) -> SCond {
+        let pos = q.pos;
+        SCond { atoms: vec![SAtom::Call(q)], pos }
+    }
 }
 
 impl STerm {
@@ -35,6 +88,9 @@ impl STerm {
             | STerm::Int(_, p)
             | STerm::Rat(_, _, p)
             | STerm::Asc(_, _, p)
+            | STerm::Arith(_, _, _, p)
+            | STerm::Neg(_, p)
+            | STerm::List(_, _, p)
             | STerm::Str(_, p)
             | STerm::App(_, _, p)
             | STerm::SetLit(_, p) => *p,
@@ -69,15 +125,17 @@ pub enum SAct {
     Bind(String, bool, STerm, Pos),
     Wait(String, String, Pos),
     Spawn(String, Vec<SActual>, Pos),
-    Once(SQuery),
-    All(AllKind, STerm, STerm, SQuery, Pos),
+    Once(SCond),
+    All(AllKind, STerm, STerm, SCond, Pos),
+    /// A comparison standing where an action stands: an atom of a pure goal.
+    Cmp(CmpOp, STerm, STerm, Pos),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SProc {
     Nil,
     Seq(SAct, Box<SProc>),
-    If(SQuery, Box<SProc>, Box<SProc>),
+    If(SCond, Box<SProc>, Box<SProc>),
     Par(Box<SProc>, Box<SProc>),
     NewChan(String, STy, u32, Box<SProc>, Pos),
     NewFut(String, STy, Box<SProc>, Pos),

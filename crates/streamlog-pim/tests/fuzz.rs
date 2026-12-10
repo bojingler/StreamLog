@@ -15,7 +15,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Label, Program};
 use streamlog_pim::{Config, Event, Machine as Pim, Stop};
 use streamlog_psi::{Ending, Fired, Machine as Psi, Schedule, Silent, State, admits, run, validate};
@@ -454,11 +454,11 @@ fn edited_programs_are_refused_or_keep_the_promises_of_section_4() {
             eprintln!("{what} ({kind})");
         }
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let prog = match streamlog_syntax::load(&src, syntax) {
+            let mut prog = match streamlog_syntax::load(&src, syntax) {
                 Ok(prog) => prog,
                 Err(_) => return Ok(None),
             };
-            if check_program(&prog).is_err() {
+            if elaborate(&mut prog).is_err() {
                 return Ok(None);
             }
             run_accepted(&prog, seed).map(Some)
@@ -493,23 +493,25 @@ fn edited_programs_are_refused_or_keep_the_promises_of_section_4() {
     );
 }
 
-/// The programs that are edited are the right ones: most of them are accepted as they are
-/// (the others are the cases that must be rejected).
+/// The programs that are edited are the right ones: every one that is not marked as a
+/// rejection (`% expect: reject`, `% expect-error:`) is accepted as it is.
 #[test]
 fn the_programs_edited_are_assembled_as_the_suites_assemble_them() {
     let programs = programs();
+    let marked = |src: &str| src.contains("% expect: reject") || src.contains("% expect-error:");
+    let meant = programs.iter().filter(|(_, src)| !marked(src)).count();
     let accepted = programs
         .iter()
         .filter(|(name, src)| {
             let syntax =
                 if name.contains(".kl1") { Syntax::of_path("x.kl1") } else { Syntax::of_path("x.sl") };
-            streamlog_syntax::load(src, syntax).is_ok_and(|prog| check_program(&prog).is_ok())
+            !marked(src)
+                && streamlog_syntax::load(src, syntax).is_ok_and(|mut prog| elaborate(&mut prog).is_ok())
         })
         .count();
-    println!("{accepted} of {} programs accepted as written", programs.len());
-    assert!(
-        accepted * 4 >= programs.len() * 3,
-        "only {accepted} of {} programs are accepted as written",
+    println!(
+        "{accepted} of the {meant} programs not marked as rejections, of {}, accepted as written",
         programs.len()
     );
+    assert_eq!(accepted, meant, "every program not marked as a rejection is accepted as written");
 }

@@ -23,6 +23,7 @@
 use crate::eligible::gpu_eligible;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
     Action, Actual, AllKind, Cap, Clash, DataDecl, Goal, Infer, Mode, Name, ParamTy, Proc, Program, Query,
     Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
@@ -65,11 +66,30 @@ struct Unit<'a> {
     record: bool,
     occurrences: Vec<Occurrence>,
     calls: Vec<CallInstance>,
+    /// The expressions of operator notation met, by occurrence, with their type `ν`.
+    exprs: Vec<(u32, Ty)>,
+    /// The conditions written with notation met, with the context before each.
+    conds: Vec<(usize, Gamma)>,
+}
+
+/// What checking a program as written with operator notation finds for its elaboration
+/// (`crate::elaborate`): the type of every expression, `int` or `rat`, by occurrence, and
+/// the context before every condition, by its index in [`Program::conds`].
+#[derive(Clone, Default, Debug)]
+pub struct Notes {
+    pub exprs: BTreeMap<u32, Ty>,
+    pub conds: BTreeMap<usize, Gamma>,
 }
 
 pub struct Checker<'a> {
     pub prog: &'a Program,
     unit: RefCell<Unit<'a>>,
+    /// What the units checked so far found for the elaboration of operator notation.
+    pub notes: RefCell<Notes>,
+    /// Whether the program is checked as written with operator notation, before its
+    /// elaboration: GPU eligibility is then judged on the expansion, where the generated
+    /// predicates exist.
+    pub notation: bool,
 }
 
 fn show(t: &Term) -> String {
@@ -157,7 +177,12 @@ fn param_tys(sig: &[ParamTy]) -> impl Iterator<Item = &Ty> {
 
 impl<'a> Checker<'a> {
     pub fn new(prog: &'a Program) -> Checker<'a> {
-        Checker { prog, unit: RefCell::new(Unit::new(&prog.datas, false)) }
+        Checker {
+            prog,
+            unit: RefCell::new(Unit::new(&prog.datas, false)),
+            notes: RefCell::new(Notes::default()),
+            notation: false,
+        }
     }
 
     /// Starts a unit: new unknowns, nothing recorded.
@@ -255,6 +280,7 @@ impl<'a> Checker<'a> {
                     Some(nt) => self.expect(nt, &ty, t)?,
                     None => return Err(format!("the name `{n}` is not typed by `Δ` (chan/fut)")),
                 },
+                Term::Ctor(..) if notation::expr(t).is_some() => self.expression(g, d, t, &ty)?,
                 Term::Ctor(c, args) => {
                     let Some((decl, _, tys)) = self.prog.ctor(&c.name) else {
                         return Err(format!(
@@ -307,6 +333,65 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// An expression of operator notation (`streamlog_core::notation`), typed like the
+    /// built-in it stands for at an instance, `+ν × +ν × −ν`, with `ν` `int` or `rat`: `/` at
+    /// `rat` only, `div` and `mod` at `int` only. Integer literals are read at `int` where
+    /// they can be (§2.7), and only then is `ν` known. The operands must be ground where the
+    /// calls of the expression stand, which is before the atom or the action that contains
+    /// it. Expressions are nested no deeper than the parsers allow, so this recursion is
+    /// bounded.
+    fn expression(&self, g: &Gamma, d: &Delta, e: &Term, ty: &Ty) -> TResult<()> {
+        let Some((op, id, args)) = notation::expr(e) else {
+            return Err(format!("`{}` is not an expression", show(e)));
+        };
+        let nu = match op {
+            Arith::Div => Ty::Rat,
+            Arith::IntDiv | Arith::Mod => Ty::Int,
+            _ => self.fresh(false, true),
+        };
+        for a in args {
+            let at = self.infer(g, d, a)?;
+            if self.with(|u| u.inf.unify(&at, &nu)).is_err() {
+                return Err(self.operand_clash(op, e, a, &at, &nu));
+            }
+        }
+        self.expect(&nu, ty, e)?;
+        if let Some(x) = e.vars().into_iter().find(|x| !g.get(x).is_some_and(|(_, gr)| *gr)) {
+            return Err(format!(
+                "the expression `{}` needs its operands ground where its calls stand, before the atom or action that contains it, and `{x}` is not known to be ground there (query)",
+                show(e)
+            ));
+        }
+        self.with(|u| {
+            if u.record {
+                u.exprs.push((id, nu.clone()));
+            }
+        });
+        Ok(())
+    }
+
+    /// Why an operand does not fit its operator, in the terms of the source.
+    fn operand_clash(&self, op: Arith, e: &Term, a: &Term, at: &Ty, nu: &Ty) -> String {
+        let (at, nu) = (self.resolve(at), self.resolve(nu));
+        let (e, a) = (show(e), show(a));
+        match (op, &at, &nu) {
+            (Arith::Div, Ty::Int, _) => format!(
+                "in `{e}`, `/` divides rationals, and `{a}` has type int: divide integers with `div`, or convert with `rat::of_int(n, r)` first (operators)"
+            ),
+            (Arith::IntDiv | Arith::Mod, Ty::Rat, _) => format!(
+                "in `{e}`, `{}` works on int, and `{a}` has type rat: divide rationals with `/` (operators)",
+                op.spelling()
+            ),
+            (_, Ty::Int, Ty::Rat) | (_, Ty::Rat, Ty::Int) => format!(
+                "`{e}` mixes int and rat: `{a}` has type {at} where {nu} is needed; convert an int `n` to a rat `r` with `rat::of_int(n, r)` first (operators)"
+            ),
+            _ => format!(
+                "`{e}` is arithmetic on int or rat, and `{a}` has type {at} (operators){}",
+                param_note(&at)
+            ),
+        }
     }
 
     /// The instance substitution at which a constant or constructor of `decl` is typed when
@@ -434,6 +519,13 @@ impl<'a> Checker<'a> {
     /// `Γ;Δ ⊢q p(ū) ⇒ Γ₁`: checks the arguments and the input modes, and returns the
     /// context that holds if the query succeeds.
     pub fn query(&self, g: &Gamma, d: &Delta, q: &Query) -> TResult<Gamma> {
+        if let Some(k) = notation::cond_index(q) {
+            return self.condition(g, d, k, "once");
+        }
+        if let (Some(c), [a, b]) = (Cmp::of(q.pred.as_str()), q.args.as_slice()) {
+            self.comparison(g, d, c, a, b)?;
+            return Ok(g.clone());
+        }
         let (sig, generic) = self.pred_instance(q)?;
         let mut outs = Vec::new();
         for (u, (mode, ty)) in q.args.iter().zip(&sig) {
@@ -457,6 +549,107 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(mark_ground(g, outs))
+    }
+
+    /// The query of an `if`, a `once` or an all form (`form`): a condition written with
+    /// notation is checked as the sequence of its atoms.
+    fn form_query(&self, g: &Gamma, d: &Delta, q: &Query, form: &str) -> TResult<Gamma> {
+        match notation::cond_index(q) {
+            Some(k) => self.condition(g, d, k, form),
+            None => self.query(g, d, q),
+        }
+    }
+
+    /// A comparison of the notation, `a < b` and the others: the test `ord::…` of §1.8 at an
+    /// instance, both operands of one name-free type and ground.
+    fn comparison(&self, g: &Gamma, d: &Delta, c: Cmp, a: &Term, b: &Term) -> TResult<()> {
+        let text = format!("{} {} {}", show(a), c.spelling(), show(b));
+        let Some(test) = builtin(c.builtin().0) else {
+            return Err(format!("`{}` is not a built-in (query)", c.builtin().0));
+        };
+        let alpha = self.fresh(true, false);
+        self.note(text.clone(), alpha.clone(), false);
+        for (x, (_, ty)) in [a, b].into_iter().zip(test.instance(&alpha)) {
+            self.term(g, d, x, &ty).map_err(|why| format!("in the comparison `{text}`: {why}"))?;
+        }
+        for (x, other) in [(a, b), (b, a)] {
+            if !ground(g, x) {
+                let hint = if c == Cmp::Eq {
+                    format!("; to bind it, write the equation `{} = {}`", show(x), show(other))
+                } else {
+                    String::new()
+                };
+                return Err(format!(
+                    "the operand `{}` of `{text}` is not known to be ground: a comparison tests two values and binds nothing{hint} (query)",
+                    show(x)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A condition, or the query of `once` or of an all form, written as a sequence of
+    /// atoms: calls, comparisons and equations, checked in order. Like every query it must
+    /// leave ground every variable it binds, because the elaboration makes it a call of a
+    /// generated predicate whose `−` parameters are those variables (§2.4).
+    fn condition(&self, g: &Gamma, d: &Delta, k: usize, form: &str) -> TResult<Gamma> {
+        let Some(goal) = self.prog.conds.get(k) else {
+            return Err(format!("the condition {k} is missing from the program"));
+        };
+        self.with(|u| {
+            if u.record {
+                u.conds.push((k, g.clone()));
+            }
+        });
+        let mut cur = g.clone();
+        let mut equations = Vec::new();
+        let mut at = goal;
+        loop {
+            match at {
+                Goal::True => break,
+                Goal::Call(q, rest) => {
+                    cur = self.query(&cur, d, q)?;
+                    at = rest;
+                }
+                Goal::Unify(a, b, rest) => {
+                    self.equation(&cur, d, a, b)?;
+                    cur = mark_unify(&cur, a, b);
+                    equations.push((a, b));
+                    at = rest;
+                }
+                Goal::Exists(_, _, rest) => at = rest,
+            }
+        }
+        let mut unbound: Vec<Var> = Vec::new();
+        for (a, b) in &equations {
+            for x in a.vars().into_iter().chain(b.vars()) {
+                if !cur.get(&x).is_some_and(|(_, gr)| *gr) && !unbound.contains(&x) {
+                    unbound.push(x);
+                }
+            }
+        }
+        if let Some(x) = unbound.first() {
+            let (a, b) =
+                equations.iter().find(|(a, b)| a.vars().contains(x) || b.vars().contains(x)).unwrap();
+            let names: Vec<String> = unbound.iter().map(|x| format!("`{x}`")).collect();
+            let bound = match names.as_slice() {
+                [one] => format!("binds {one} to no value"),
+                [one, two] => format!("binds neither {one} nor {two} to a value"),
+                _ => format!("binds none of {} to a value", names.join(", ")),
+            };
+            let (what, of, before) = match form {
+                "if" => ("the condition", "", "the `if`"),
+                "all" => ("the query", " of the all form", "the all form"),
+                _ => ("the query", " of `once`", "the `once`"),
+            };
+            return Err(format!(
+                "{what} `{}`{of} {bound}; a condition, like every query, leaves the variables it binds ground; to link two unbound variables, write `{} = {}` as an action before {before} (query)",
+                streamlog_core::atoms_to_string(goal),
+                show(a),
+                show(b)
+            ));
+        }
+        Ok(cur)
     }
 
     // -- §2.4 pure goal typing ----------------------------------------------------------
@@ -639,7 +832,7 @@ impl<'a> Checker<'a> {
             }
             Proc::Act(act, rest) => self.action(o, g, d, pv, act, rest),
             Proc::If(q, p1, p2) => {
-                let g1 = self.query(g, d, q)?;
+                let g1 = self.form_query(g, d, q, "if")?;
                 let c1 = self.process(o, &g1, d, pv, p1)?;
                 let c2 = self.process(o, g, d, pv, p2)?;
                 if c1.keys().ne(c2.keys()) {
@@ -765,12 +958,12 @@ impl<'a> Checker<'a> {
                 disjoint_union(args, caps, "after it was moved to a spawned task (spawn)")
             }
             Action::Once(q) => {
-                let g1 = self.query(g, d, q)?;
+                let g1 = self.form_query(g, d, q, "once")?;
                 self.process(o, &g1, d, pv, rest)
             }
             Action::All(kind, dest, template, q) => {
                 let rule = if *kind == AllKind::Dfs { "all" } else { "gpu" };
-                let g1 = self.query(g, d, q)?;
+                let g1 = self.form_query(g, d, q, "all")?;
                 if !ground(&g1, template) {
                     return Err(format!(
                         "the template `{}` is not ground within each answer ({rule})",
@@ -792,7 +985,9 @@ impl<'a> Checker<'a> {
                         self.resolve(&elem)
                     )
                 })?;
-                if *kind != AllKind::Dfs {
+                // A query written with notation is judged eligible in the elaboration, where
+                // its predicate exists.
+                if *kind != AllKind::Dfs && !self.notation {
                     gpu_eligible(self.prog, &q.pred).map_err(|why| {
                         format!("`{}` is not GPU-eligible, as `tabled all` and `@gpu all` require: {why} (gpu, §3.6)", q.pred)
                     })?;
@@ -838,6 +1033,15 @@ impl<'a> Checker<'a> {
     /// occurrence must have a determined type (§2.7).
     fn finish(&self) -> TResult<Vec<CallInstance>> {
         self.with(|u| u.inf.read_literals());
+        let (exprs, conds) = self.with(|u| {
+            let exprs: Vec<(u32, Ty)> = u.exprs.iter().map(|(id, t)| (*id, u.inf.resolve(t))).collect();
+            (exprs, std::mem::take(&mut u.conds))
+        });
+        {
+            let mut notes = self.notes.borrow_mut();
+            notes.exprs.extend(exprs);
+            notes.conds.extend(conds);
+        }
         let open = self.with(|u| {
             let first = |term: bool| {
                 u.occurrences
@@ -873,6 +1077,13 @@ impl<'a> Checker<'a> {
 
 impl<'a> Unit<'a> {
     fn new(datas: &'a [DataDecl], record: bool) -> Unit<'a> {
-        Unit { inf: Infer::new(datas), record, occurrences: Vec::new(), calls: Vec::new() }
+        Unit {
+            inf: Infer::new(datas),
+            record,
+            occurrences: Vec::new(),
+            calls: Vec::new(),
+            exprs: Vec::new(),
+            conds: Vec::new(),
+        }
     }
 }

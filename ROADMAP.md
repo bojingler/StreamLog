@@ -333,8 +333,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Rationals, operators for the built-ins, folds over a set | Money and geometry on rational points; formulas written as formulas; the sum of a set | 0.2 |
-| Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
+| Patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
 | The GPU devices on Windows; `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | People with an NVIDIA GPU under Windows; anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; continuous integration on Linux, macOS and Windows runs since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
@@ -355,7 +354,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.9`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.10`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10.1 (v0.10 with erratum E1 corrected, and revised once more by its author on
 2026-12-10 without a new number: §1.9 completed, N38 and N39 added, Appendix C tightened). The
 path below would take it through more versions to a closed one; how they are cut is
@@ -415,17 +414,11 @@ specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in 
 
 **In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
-- Operators for the built-ins, and list notation, in both syntaxes. Since v0.10 operator
-  notation is outside the specification (§6, item 15): it is ours to define, under its
-  Appendix C, which v0.10.1 tightened. The translation was decided on 2026-12-10
-  (*Decided*, item 22). It is a typed elaboration, and the core checker accepts what it
-  writes. In a pure goal the calls stand before the atom, and before an action without a
-  query they go into `once`s. In a query position (`if`, `once`, an all form) they stay in
-  the query, in a generated predicate, unless the expression is total and its operands are
-  ground before the form, so that a partial operation never turns *else* or `{}` into an
-  error. Conditions and queries may be sequences of atoms, which gives KL1's guards back as
-  notation. The cases O1–O24 in `conformance/notation/` go from source text to the program
-  of §1.
+- Operator and list notation is implemented since `0.1.10` (*Decided*, item 22;
+  `docs/syntax.md`, *Operators and lists*). Left of it: the program generators of the
+  property tests write no expressions yet, so the differential tests and the theorems as
+  properties run programs without notation; the conformance cases O1–O24 and the random
+  edits of the fuzz test are what exercise the elaboration so far.
 - Patterns in the heads of pure clauses.
 - Clause sets with patterns and guards for procedures, read as a decision tree. This gives
   KL1 its notation back without its suspension: an input is ground when a procedure is
@@ -798,7 +791,7 @@ its author went beyond or against the proposal:
     `if`, the query of a `once` and the query of an all form may be sequences of atoms.
     Input lines accept list notation, and traces keep `cons(…)`. `streamlog fmt --expand`
     prints the expansion. Not now: operators on strings and sets, powers, and operators
-    that a program declares.
+    that a program declares. Implemented in `0.1.10`.
 
 ## Standing work
 

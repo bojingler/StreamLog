@@ -3,15 +3,15 @@
 //! the cases R8, R16, R19 and R21 of §4.5). A validator that accepts everything would pass
 //! every other test in this crate.
 
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Goal, Name, Proc, Program, TaskId, Term, Ty};
 use streamlog_psi::search::{Branch, stack_variant};
 use streamlog_psi::{Enabled, Machine, State, Status, validate};
 use streamlog_syntax::load_formal;
 
 fn load(src: &str) -> Program {
-    let prog = load_formal(src).unwrap_or_else(|d| panic!("{d:?}"));
-    check_program(&prog).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut prog = load_formal(src).unwrap_or_else(|d| panic!("{d:?}"));
+    elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}"));
     prog
 }
 

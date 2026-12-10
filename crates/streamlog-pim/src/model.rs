@@ -22,7 +22,7 @@
 use crate::rt::{Event, Shared};
 use crate::{Config, initial_task, worker};
 use std::time::Duration;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Label, Symbol, Term};
 use streamlog_syntax::load_formal;
 
@@ -34,8 +34,8 @@ const WORKERS: u64 = 2;
 /// in which a job handed a part of its own to its waiting owner, and in which a job
 /// handed over itself to its waiting owner.
 fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) -> [usize; 3] {
-    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
-    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
     let input = input.map(|(c, v)| (Symbol::new(c), Term::int(v)));
 

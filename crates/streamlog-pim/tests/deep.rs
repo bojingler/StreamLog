@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Ctor, Label, Outcome, Program, Style, Symbol, Term, program_to_string};
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, Event, Machine};
@@ -44,8 +44,8 @@ fn length(mut t: &Term) -> usize {
 }
 
 fn load(src: &str) -> (Program, Arc<Code>) {
-    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
-    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{e}"));
     (prog, code)
 }
@@ -275,8 +275,8 @@ fn the_reference_machine_validates_a_task_a_tenth_as_deep_as_it_allows_on_a_tent
     let end = std::thread::Builder::new()
         .stack_size(streamlog_core::DEEP_STACK / 10)
         .spawn(move || {
-            let prog = load_formal(src).unwrap();
-            check_program(&prog).unwrap();
+            let mut prog = load_formal(src).unwrap();
+            elaborate(&mut prog).unwrap();
             let machine = Psi::new(&prog).unwrap();
             let mut state = machine.initial();
             let mut observe = |s: &State, _: &Fired| validate(&machine, s);
@@ -298,8 +298,8 @@ fn the_reference_machine_validates_a_task_a_tenth_as_deep_as_it_allows_on_a_tent
     let end = std::thread::Builder::new()
         .stack_size(streamlog_core::DEEP_STACK / 10)
         .spawn(move || {
-            let prog = load_formal(src).unwrap();
-            check_program(&prog).unwrap();
+            let mut prog = load_formal(src).unwrap();
+            elaborate(&mut prog).unwrap();
             let machine = Psi::new(&prog).unwrap();
             let mut state = machine.initial();
             let mut observe = |s: &State, _: &Fired| validate(&machine, s);

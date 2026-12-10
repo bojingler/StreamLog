@@ -15,6 +15,9 @@ checking is done on the core.
 | KL1-flavoured | `.kl1` | Sugar over the formal syntax, in the style of the Fifth Generation languages |
 
 `streamlog fmt <file> --formal`, `--ascii` or `--kl1` prints a program in either syntax.
+Both syntaxes also have a notation for arithmetic, comparisons and lists, which the checker
+expands into calls of the built-ins (*Operators and lists* below); `fmt` keeps it, and
+`fmt --expand` prints the expansion.
 
 ## Lexical rules (both syntaxes)
 
@@ -24,13 +27,18 @@ checking is done on the core.
 - A **qualified name** `ns::name` is two identifiers joined by `::`, without spaces, and is
   one token. It names a built-in (§1.1, §1.8): `int::add`, `ord::lt`, `set::card`. The class
   is reserved: a qualified name that is not built in cannot be declared, bound or called.
-- An **integer** literal is a sequence of digits, optionally preceded by `-` where a term is
-  expected. Integers have no size limit (§1.2): `18446744073709551616` is a literal like
-  any other, and `007` is `7`.
+- An **integer** literal is a sequence of digits. Where a term may begin, a sign `-` before
+  it is part of the literal, even with a space: `-3` and `- 3` are the same literal
+  (*Operators and lists*). Integers have no size limit (§1.2): `18446744073709551616` is a
+  literal like any other, and `007` is `7`.
 - A **rational** literal `n/d` is one token: digits, a slash and digits that are not zero,
-  with no space in between, optionally preceded by `-` (§1.2). It denotes the quotient:
+  with no space in between, and a sign as for integers (§1.2). It denotes the quotient:
   `2/4` is the value `1/2`, and `4/2` is the value `2`, of type `rat`. `1/0` is not a
-  literal and is refused where it is written. A `/` anywhere else is an error.
+  literal and is refused where it is written. Any other `/` is the division of
+  rationals: `3 / 4`, `x/2`.
+- **Operators**: `+ - * /`, the comparisons `< =< > >= == \==` with the Unicode spellings
+  `≤ ≥ ≠`, and `[ ]` for lists. `div` and `mod` are operators only between two operands and
+  are not reserved.
 - A **type parameter** is written `α`, `β`, … (an identifier that starts with a lower-case
   Greek letter, in a type) or `'a`, and a **name-free** one `⋄α` or `''a` (§1.9). The mark
   is part of the spelling: `α` and `⋄α` are different parameters, as are `'a` and `''a`.
@@ -47,7 +55,7 @@ Every non-ASCII symbol has an ASCII spelling:
 | `ν` | `new` | | `−` (mode) | `-` |
 | `∃` | `exists` | | `×` | `*` |
 | `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
-| `⋄α` | `''α` | | | |
+| `⋄α` | `''α` | | `≤ ≥ ≠` | `=< >= \==` |
 
 ## Formal syntax
 
@@ -74,7 +82,7 @@ row     ::= '(' term (',' term)* ')'
 
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
-          | 'if' query 'then' seq 'else' seq
+          | 'if' cond 'then' seq 'else' seq
           | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
           | '(' 'ν' ident ':' type ')' seq                     new future
           | '(' '∃' ident ':' type ')' seq
@@ -86,17 +94,24 @@ action  ::= ident '⟨' term '⟩'                                 send
           | equation | '(' equation ')'
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
-          | 'once' query
+          | 'once' atom | 'once' '(' cond ')'
 equation ::= term '=' term
-          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
           | ident '!' ':=' term | ident ':=' term              bind
 
 actual  ::= term | ident '!'
+cond    ::= atom ('.' atom)*                                  one atom, or a sequence
+atom    ::= query | term cmp term | term '=' term
+cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
 query   ::= (name | qname) '(' term (',' term)* ')'
 qname   ::= ident '::' ident                                  a built-in
-term    ::= ident | integer | rational | string | name '(' term (',' term)* ')'
+term    ::= term ('+' | '-') product | product
+product ::= product ('*' | '/' | 'div' | 'mod') unary | unary
+unary   ::= '-' unary | primary
+primary ::= ident | integer | rational | string | name '(' term (',' term)* ')'
           | '{' [ term (',' term)* ] '}'                       a set value
-          | '(' term ':' type ')'                              a type ascription
+          | '[' [ term (',' term)* [ '|' term ] ] ']'          a list
+          | '(' term ')' | '(' term ':' type ')'               a group, a type ascription
 ```
 
 Notes.
@@ -113,7 +128,9 @@ Notes.
   a promise parameter `u` is written without the mark: `u := t`. In a call, `φ!` passes the
   capability of a future and `u` passes a promise parameter on.
 - **Pure clause bodies** are written like processes and may contain only `∃`, equations
-  between terms and pure calls, ending in `0`.
+  between terms, comparisons and pure calls, ending in `0`.
+- **Operators** stand only where their calls have a place (*Operators and lists*): not in
+  a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
   their order in the file has no meaning (§1.6).
 - **`∃` and `ν` binders** are always parenthesized, as in the specification, and scope over
@@ -178,7 +195,7 @@ decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
 
 body    ::= seq [ '|' body ]
 seq     ::= 'true'
-          | 'if' query 'then' seq 'else' seq
+          | 'if' cond 'then' seq 'else' seq
           | '(' body ')'
           | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
           | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
@@ -190,14 +207,16 @@ goal    ::= chan '!' term                                      send
           | Var '!' ':=' term | Var ':=' term                  bind
           | 'wait' '(' Var ',' Var ')'
           | 'spawn' name '(' actual (',' actual)* ')'
-          | 'once' query
+          | 'once' atom | 'once' '(' cond ')'
           | name '(' actual (',' actual)* ')'                  call
           | term '=' term
-          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | term cmp term                                      a comparison, in a pure clause
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+cond    ::= atom (',' atom)*
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `query` and `term` are as in the formal syntax,
-with `-` for the output mode.
+`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query` and `term` are as in the
+formal syntax, with `-` for the output mode.
 
 ### Desugaring
 
@@ -335,6 +354,155 @@ Arithmetic never wraps around. A result that does not fit in the memory the run 
 a huge integer or string, ends the run with a resource stop (status 5, `--max-memory`),
 never with a wrong value.
 
+## Operators and lists
+
+Arithmetic, comparisons and lists have a notation in both syntaxes. It is syntax and
+nothing more: the checker **elaborates** it into calls of the built-ins above before
+anything runs, both machines run the program that results, and `streamlog fmt --expand`
+prints that program. The specification does not mention the notation (§6, item 15;
+Appendix C); the conformance cases O1–O24 (`conformance/notation/`) pin it down.
+
+### Arithmetic
+
+| Written | Means |
+| --- | --- |
+| `a + b`, `a - b`, `a * b` | `int::add`, `int::sub`, `int::mul` at `int`; `rat::add`, `rat::sub`, `rat::mul` at `rat` |
+| `-a` | `int::sub(0, a, …)` at `int`, `rat::sub(0, a, …)` at `rat` |
+| `a / b` | `rat::div`, at `rat` only |
+| `a div b`, `a mod b` | `int::div`, `int::mod`, at `int` only: floored |
+
+The operands and the result of an operator have one type, `int` or `rat`, and the checker
+finds it as it finds the type of a literal: `x + 1` is `int::add` if `x : int` and
+`rat::add` if `x : rat`; `1 + 2` is `int::add`, because literals are read at `int` where
+they can be (§2.7); `1 / 2` is `rat::div` and gives `1/2`. The types do not mix: `n + q`
+with `n : int` and `q : rat` is refused, and the message names the conversion
+`rat::of_int(n, r)`; `/` on integers is refused with a pointer to `div`, and `div` on
+rationals with one to `/`.
+
+Negation binds tightest, then `*`, `/`, `div` and `mod`, then `+` and `-`. The binary
+operators associate to the left, so `1 - 2 - 3` is `-4`; parentheses group, `(2 + 3) * 4`.
+
+**Signs.** Where a term may begin, `-` is a sign; after a complete operand it is the binary
+minus. A sign before a numeral or a rational literal is part of the literal, even with a
+space: `f(-3)` and `f(- 3)` are the same, `{-1, 2}` and `out⟨-1⟩` hold literals, and `x -3`,
+`x-3` are `x - 3`. A sign before anything else is a negation: `-x`, `x - -y`.
+
+`3/4` is one token, a literal (§1.2), and `3 / 4` a division with the same value; so
+`x * 3/4` multiplies by three quarters. `x / 3/4` would read as `x / (3/4)`, against the left
+associativity of `/`, and is refused: write `x / (3/4)` or `x / 3 / 4`.
+
+### Comparisons
+
+| Written | Means |
+| --- | --- |
+| `a < b`, `a =< b` or `a ≤ b` | `ord::lt(a, b)`, `ord::le(a, b)` |
+| `a > b`, `a >= b` or `a ≥ b` | `ord::lt(b, a)`, `ord::le(b, a)` |
+| `a == b`, `a \== b` or `a ≠ b` | `ord::eq(a, b)`, `ord::ne(a, b)` |
+
+A comparison is a test in the canonical order `≺` (§1.2) at any name-free type: numbers,
+strings, constants in the order of their declaration, constructor terms, sets. Its operands
+must be ground, and comparisons do not chain: `a < b < c` is refused, `a < b . b < c` is
+two tests. `==` is not `=`:
+
+| | `a = b` | `a == b` |
+| --- | --- | --- |
+| Binds | yes: it unifies | never: it is a test |
+| Operands | any terms, channels included | ground values of a name-free type |
+| As an action of a process | yes | no: after `if` or `once` |
+
+A comparison stands where a query stands: in the body of a `pred` clause, after `if` and
+`once`, and in the query of an all form. In the formal syntax `<` is also the ASCII spelling
+of a send, `c<t>`, and position alone tells the two apart: at the place of an action in a
+process, `<` opens a send.
+
+### Conditions of several atoms
+
+The condition of an `if`, the query of a `once` and the query of an all form may be a
+sequence of atoms: calls, comparisons and equations, separated by `.` in the formal syntax
+and by `,` in the KL1-flavoured one. After `once` a sequence is in parentheses, since `.`
+or `,` would otherwise continue the process.
+
+```text
+formal:  if x > 0 . x < 10 then … else …
+         (s = all(y : edge(x, y) . y > 3)) . …
+         once (x > 0 . p(x, y)) . out⟨y⟩ . 0
+KL1:     if X > 0, X < 10 then … else …
+         S = all(Y : edge(X, Y), Y > 3)
+         once (X > 0, p(X, Y)), out ! Y
+```
+
+A variable that the sequence binds is seen by the *then* branch, by what follows `once`, or
+by the template, as with a single query: the first answer for `if` and `once`, every answer
+for an all form. A condition must leave ground every variable it binds, like every query:
+`if x = y then …` with both unbound is refused with a message of its own, although the
+same equation is an action that links the two.
+
+### Where the calls go
+
+Each expression becomes calls of built-ins, innermost first and left to right, each with a
+fresh local bound by `∃`. Where they go depends on where the expression stands:
+
+- **In a pure goal** (the body of a `pred` clause): directly before the atom.
+  `q(x, y + 1)` becomes `(∃t:int) int::add(y, 1, t) . q(x, t)`.
+- **Before an action without a query** (a send, a bind, a call, a spawn, an equation): in
+  `once`s before the action. `out⟨x div y⟩` becomes `(∃t:int) once int::div(x, y, t) .
+  out⟨t⟩`, so with `y = 0` the task fails, as the action itself would.
+- **In a query position** (the condition of `if`, the query of `once` or of an all form):
+  in the query. A query with calls in it, or with several atoms, becomes a call of a
+  **generated predicate** whose body holds them. With `y = 0`, `if x div y > 0 then P else Q`
+  runs `Q`, and `all(z : p(x div y, z))` is `{}`.
+
+The exception: an expression in a query position that is **total** (its operators are `+`,
+`-`, `*` and negation only) and whose operands are **ground before the form** moves into a
+`once` before the form, since it has exactly one answer. So `if x + 1 < y then …` needs no
+generated predicate, and `tabled all(y : path(n + 1, y))` keeps `path`. `(x div y) + 1` is
+not total and stays in the query; so does `w + 1` in `all(z : edge(x, w) . p(w + 1, z))`,
+where the query binds `w`. A single call or comparison with plain terms is the query itself:
+`if x < y then …` is `if ord::lt(x, y) then …`.
+
+A generated predicate is an ordinary `pred`, named `<clause>_if<n>`, `<clause>_once<n>` or
+`<clause>_all<n>` after the procedure it comes from (`main` for the initial process),
+numbered in textual order, with a suffix `_1`, `_2`, … where the program already uses the
+name. Its parameters are the free variables of the sequence, in the order they first
+appear: `+` for a variable that is ground before the form, `−` for any other. For `tabled
+all` and `@gpu all` every parameter is first tried as `−`, and the `+` modes are used only
+if the clause is ill-moded that way: with `path : −int × −int`,
+`tabled all(y : path(x, y) . y > 3)` generates `−int × −int`, which is eligible, and the
+ground `x` selects the rows. A generated predicate that still has an input, or calls a
+built-in with an output (`/`, `div` or `mod` kept in the query), is not eligible (§3.6),
+and the message names the query it stands for. A condition that mentions a type parameter
+only in an ascription is refused with a message of its own: bind a variable of that type
+before the form and use it there.
+
+An operand must be ground where the calls of its expression stand; otherwise the program is
+refused and the message names the expression, not the generated call. An expression has no
+place in a clause head, a set value, a table row, the template or the destination of an
+all form, or a type; each is a parse error that says so.
+
+### Lists
+
+The prelude type `list(α)` (§1.9) has a notation of its own, which needs no types:
+
+| Written | Means |
+| --- | --- |
+| `[]` | `nil` |
+| `[a, b, c]` | `cons(a, cons(b, cons(c, nil)))` |
+| `[h \| t]` | `cons(h, t)` |
+| `[a, b \| t]` | `cons(a, cons(b, t))` |
+
+`|` inside brackets is unambiguous; outside them it is still parallel composition. An
+element may be an expression, `[x + 1 | t]`, whose calls go where those of any argument go.
+`([] : list(int))` determines an instance, as `(nil : list(int))` does. Input lines may use
+the notation (`inl?[1,2,3]`); outputs and traces keep the constructor form,
+`outl!cons(1,cons(2,cons(3,nil)))`.
+
+### Printing
+
+`streamlog fmt` prints the program as written, with its operators, conditions and lists;
+what it prints reads back to the same program. `streamlog fmt --expand`, with `--formal`,
+`--ascii` or `--kl1`, prints the program that runs: the built-in calls, the generated
+predicates, and lists as `cons` and `nil`.
+
 ## Values
 
 Values appear in the output of a run, in inputs, and in test scripts. A value is an integer,
@@ -345,8 +513,9 @@ with the sign in front, `-1/2`, and an integer value is written as an integer on
 either type, `2` and not `2/1` or `4/2`. On input, a set may be written in any order and
 with duplicates, and a value is read at the payload type of its channel: at `rat` an
 integer or rational literal (`4/2` is `2`), at `int` an integer literal only, so `4/2` is not
-an input for an `int` channel. Values that cross the environment boundary contain no
-channels or futures (§3.2).
+an input for an `int` channel. A list may be written in list notation, `[1,2,3]`; output
+writes it with its constructors, `cons(1,cons(2,cons(3,nil)))`. Values that cross the
+environment boundary contain no channels or futures (§3.2).
 
 ## Host interface of `streamlog run` and `streamlog ref run`
 
@@ -438,7 +607,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.9 (alpha), commit 95d84b0, specification v0.10.1
+streamlog 0.1.10 (alpha), commit 95d84b0, specification v0.10.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
@@ -448,7 +617,8 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 
 | Call | Meaning |
 | --- | --- |
-| `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU |
+| `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
+| `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
 | `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |
 | `Machine::start(code, config)` | Starts a run under the machine's own scheduler |
 | `wait_event()` | The next visible label `c!v` or `err(e)`, a notice that the state has become quiescent, the outcome, or a stop. Waits for it without limit; after the outcome or a stop nothing more comes |
@@ -471,11 +641,11 @@ exit instead. The limit belongs to the process, not to one machine. Without the 
 nothing is counted.
 
 The passes over a program recurse once per level of its nesting. `load_formal`,
-`load_kl1`, `parse_value`, `check_program`, `streamlog_pim::load`, `program_to_string` and
-`program_to_kl1` run on a stack of their own that holds the deepest program the parsers
+`load_kl1`, `parse_value`, `check_program`, `elaborate`, `streamlog_pim::load`,
+`program_to_string` and `program_to_kl1` run on a stack of their own that holds the deepest program the parsers
 accept (`streamlog_core::deep`, 256 MiB of address space), so they work on any thread. A
 `Program` can be dropped on any thread. `load_with` and the reference machine
-(`streamlog_psi`) run on the caller's stack: for a program near the nesting limit, call them
+(`streamlog_psi`, which takes an elaborated program) run on the caller's stack: for a program near the nesting limit, call them
 inside `streamlog_core::deep`. Terms built at run time, and values offered with `offer`, are
 walked without recursion everywhere.
 

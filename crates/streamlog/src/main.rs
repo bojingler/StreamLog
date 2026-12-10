@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! streamlog check <file>
-//! streamlog fmt <file> [--formal | --ascii | --kl1]
+//! streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
 //! streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
 //!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
@@ -61,17 +61,17 @@ mod conform;
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::time::Duration;
-use streamlog_check::{Checker, Delta, Gamma, check_program};
-use streamlog_core::{Label, Outcome, Program, Style, Symbol, Term, program_to_string};
+use streamlog_check::{Checker, Delta, Gamma, elaborate};
+use streamlog_core::{Label, Outcome, Program, Style, Symbol, Term, expansion_to_string, program_to_string};
 use streamlog_pim::{Config, Event, Policy, Stop};
 use streamlog_psi::{
     End, Environment, Fired, Machine, Schedule, State, deadlock_report, interruption_report, run, validate,
 };
-use streamlog_syntax::{Syntax, load, parse_written_value, program_to_kl1};
+use streamlog_syntax::{Syntax, expansion_to_kl1, load, parse_written_value, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
-  streamlog fmt <file> [--formal | --ascii | --kl1]
+  streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
                        [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
@@ -106,19 +106,20 @@ fn usage(why: &str) -> ExitCode {
     ExitCode::from(EX_USAGE)
 }
 
-/// Reads, parses and checks a program. On failure the diagnostics have been printed.
+/// Reads, parses, elaborates and checks a program: what runs is the program of §1, with the
+/// operator notation of the source expanded. On failure the diagnostics have been printed.
 fn load_program(path: &str) -> Result<Program, ExitCode> {
     let src = std::fs::read_to_string(path).map_err(|e| {
         eprintln!("streamlog: {path}: {e}");
         ExitCode::from(EX_NOINPUT)
     })?;
-    let prog = load(&src, Syntax::of_path(path)).map_err(|diags| {
+    let mut prog = load(&src, Syntax::of_path(path)).map_err(|diags| {
         for d in diags {
             eprintln!("{path}:{d}");
         }
         ExitCode::from(EX_REJECTED)
     })?;
-    check_program(&prog).map_err(|errors| {
+    elaborate(&mut prog).map_err(|errors| {
         for e in errors {
             eprintln!("{path}: {e}");
         }
@@ -704,10 +705,17 @@ fn command() -> ExitCode {
                 Ok(prog) => prog,
                 Err(code) => return code,
             };
-            let text = match rest {
-                [] | ["--formal"] => program_to_string(&prog, Style::Unicode),
-                ["--ascii"] => program_to_string(&prog, Style::Ascii),
-                ["--kl1"] => match program_to_kl1(&prog) {
+            // `--expand` prints the program of §1 that runs, without the operator notation.
+            let expand = rest.contains(&"--expand");
+            let rest: Vec<&str> = rest.iter().copied().filter(|o| *o != "--expand").collect();
+            let formal = |style| {
+                if expand { expansion_to_string(&prog, style) } else { program_to_string(&prog, style) }
+            };
+            let kl1 = if expand { expansion_to_kl1(&prog) } else { program_to_kl1(&prog) };
+            let text = match rest.as_slice() {
+                [] | ["--formal"] => formal(Style::Unicode),
+                ["--ascii"] => formal(Style::Ascii),
+                ["--kl1"] => match kl1 {
                     Ok(text) => text,
                     Err(why) => {
                         eprintln!("streamlog: {why}");

@@ -5,12 +5,43 @@
 
 use crate::ast::*;
 use crate::lexer::{Diag, Pos};
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
     Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
     PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
-    builtin, is_builtin_symbol,
+    builtin, cons, is_builtin_symbol, nil,
 };
+
+fn arith(op: ArithOp) -> Arith {
+    match op {
+        ArithOp::Add => Arith::Add,
+        ArithOp::Sub => Arith::Sub,
+        ArithOp::Mul => Arith::Mul,
+        ArithOp::Div => Arith::Div,
+        ArithOp::IntDiv => Arith::IntDiv,
+        ArithOp::Mod => Arith::Mod,
+    }
+}
+
+fn cmp(op: CmpOp) -> Cmp {
+    match op {
+        CmpOp::Lt => Cmp::Lt,
+        CmpOp::Le => Cmp::Le,
+        CmpOp::Gt => Cmp::Gt,
+        CmpOp::Ge => Cmp::Ge,
+        CmpOp::Eq => Cmp::Eq,
+        CmpOp::Ne => Cmp::Ne,
+    }
+}
+
+/// Why an expression cannot stand in a place (docs/syntax.md, *Operators and lists*).
+fn no_place(pos: Pos, place: &str, advice: &str) -> Diag {
+    Diag::at(pos, format!("an expression has no place for its calls in {place}; {advice}"))
+}
+
+const FIRST: &str = "compute the value first and use a variable";
 
 /// Words that are not constructors, predicates, procedures or variables (§1.1), and the
 /// keywords of the concrete syntax.
@@ -59,6 +90,8 @@ struct Lower {
     globals: BTreeMap<String, Global>,
     supply: Supply,
     scope: Vec<(String, Binding)>,
+    /// The next number for an expression node of operator notation.
+    exprs: Cell<u32>,
 }
 
 type LResult<T> = Result<T, Diag>;
@@ -166,10 +199,30 @@ impl Lower {
             STerm::Rat(n, d, _) => Ok(rational(n, d)),
             STerm::Str(s, _) => Ok(Term::Str(s.as_str().into())),
             STerm::Asc(t, ty, _) => Ok(Term::asc(self.term(t, ctx)?, self.ty(ty)?)),
+            STerm::Arith(op, a, b, _) => {
+                let (a, b) = (self.term(a, ctx)?, self.term(b, ctx)?);
+                Ok(arith(*op).node(self.next_expr(), vec![a, b]))
+            }
+            STerm::Neg(a, _) => {
+                let a = self.term(a, ctx)?;
+                Ok(Arith::Neg.node(self.next_expr(), vec![a]))
+            }
+            // List notation is the prelude's `cons` and `nil` (§1.9).
+            STerm::List(elems, tail, _) => {
+                let tail = match tail {
+                    Some(t) => self.term(t, ctx)?,
+                    None => nil(),
+                };
+                let elems = elems.iter().map(|e| self.term(e, ctx)).collect::<LResult<Vec<_>>>()?;
+                Ok(elems.into_iter().rev().fold(tail, |t, h| cons(h, t)))
+            }
             // A set written in a program is a value, normalized: `{2, 1, 2}` is `{1, 2}`
             // (§1.3). A set with a variable or a name in it is not a term.
             STerm::SetLit(elems, pos) => {
                 let elems = elems.iter().map(|e| self.term(e, ctx)).collect::<LResult<Vec<_>>>()?;
+                if elems.iter().any(notation::has_expr) {
+                    return Err(no_place(*pos, "a set value, which holds values only", FIRST));
+                }
                 if let Some(bad) = elems.iter().find(|e| !e.strip().is_name_free_value()) {
                     return Err(Diag::at(
                         *pos,
@@ -225,6 +278,43 @@ impl Lower {
                 Ok(Term::Ctor(ctor, args))
             }
         }
+    }
+
+    fn next_expr(&self) -> u32 {
+        let n = self.exprs.get();
+        self.exprs.set(n + 1);
+        n
+    }
+
+    /// A condition, or the query of `once` or of an all form. One call without operators is
+    /// the query itself; anything else written with notation is a condition `#cond(k)`,
+    /// which the checker elaborates (`streamlog_core::notation`).
+    fn cond(&mut self, c: &SCond, ctx: Ctx) -> LResult<Query> {
+        if let [SAtom::Call(q)] = c.atoms.as_slice() {
+            let q = self.query(q, ctx)?;
+            if !notation::query_has_notation(&q) {
+                return Ok(q);
+            }
+        }
+        let mut atoms = Vec::new();
+        for a in &c.atoms {
+            atoms.push(match a {
+                SAtom::Call(q) => Goal::Call(self.query(q, ctx)?, Box::new(Goal::True)),
+                SAtom::Cmp(op, a, b, _) => {
+                    Goal::Call(cmp(*op).query(self.term(a, ctx)?, self.term(b, ctx)?), Box::new(Goal::True))
+                }
+                SAtom::Eq(a, b, _) => {
+                    Goal::Unify(self.term(a, ctx)?, self.term(b, ctx)?, Box::new(Goal::True))
+                }
+            });
+        }
+        let goal = atoms.into_iter().rev().fold(Goal::True, |rest, a| match a {
+            Goal::Call(q, _) => Goal::Call(q, Box::new(rest)),
+            Goal::Unify(a, b, _) => Goal::Unify(a, b, Box::new(rest)),
+            other => other,
+        });
+        self.prog.conds.push(goal);
+        Ok(notation::cond_query(self.prog.conds.len() - 1))
     }
 
     fn query(&self, q: &SQuery, ctx: Ctx) -> LResult<Query> {
@@ -326,15 +416,19 @@ impl Lower {
                     let q = self.query(&SQuery { pred: pred.clone(), args, pos: *pos }, Ctx::Pure)?;
                     Ok(Goal::Call(q, Box::new(self.goal(rest)?)))
                 }
+                SAct::Cmp(op, a, b, _) => {
+                    let q = cmp(*op).query(self.term(a, Ctx::Pure)?, self.term(b, Ctx::Pure)?);
+                    Ok(Goal::Call(q, Box::new(self.goal(rest)?)))
+                }
                 SAct::Send(_, _, pos) => effect(*pos, "a send"),
                 SAct::Recv(_, _, pos) => effect(*pos, "a receive"),
                 SAct::Bind(_, _, _, pos) => effect(*pos, "a bind"),
                 SAct::Wait(_, _, pos) => effect(*pos, "`wait`"),
                 SAct::Spawn(_, _, pos) => effect(*pos, "`spawn`"),
-                SAct::Once(q) => effect(q.pos, "`once`"),
+                SAct::Once(c) => effect(c.pos, "`once`"),
                 SAct::All(_, _, _, _, pos) => effect(*pos, "an `all` form"),
             },
-            SProc::If(q, _, _) => effect(q.pos, "`if`"),
+            SProc::If(c, _, _) => effect(c.pos, "`if`"),
             SProc::Par(..) => Err(Diag::new("parallel composition does not occur in pure goals (§1.4)")),
             SProc::NewChan(_, _, _, _, pos) | SProc::NewFut(_, _, _, pos) => effect(*pos, "a `ν` binder"),
         }
@@ -361,13 +455,34 @@ impl Lower {
                 }
                 Action::Spawn(Symbol::new(q), self.actuals(q, es, *pos)?)
             }
-            SAct::Once(q) => Action::Once(self.query(q, Ctx::Process)?),
-            SAct::All(kind, d, t, q, _) => Action::All(
-                *kind,
-                self.term(d, Ctx::Process)?,
-                self.term(t, Ctx::Process)?,
-                self.query(q, Ctx::Process)?,
-            ),
+            SAct::Once(c) => Action::Once(self.cond(c, Ctx::Process)?),
+            SAct::All(kind, d, t, c, pos) => {
+                let (d, t) = (self.term(d, Ctx::Process)?, self.term(t, Ctx::Process)?);
+                if notation::has_expr(&d) {
+                    return Err(no_place(
+                        *pos,
+                        "the destination of an all form",
+                        "it is a variable or a set value",
+                    ));
+                }
+                if notation::has_expr(&t) {
+                    return Err(no_place(
+                        *pos,
+                        "the template of an all form, which collects what the query binds",
+                        "compute the value in the query, or in a predicate it calls",
+                    ));
+                }
+                Action::All(*kind, d, t, self.cond(c, Ctx::Process)?)
+            }
+            SAct::Cmp(op, _, _, pos) => {
+                let o = cmp(*op).spelling();
+                return Err(Diag::at(
+                    *pos,
+                    format!(
+                        "a comparison is a test and stands where a query stands, not as an action: `once a {o} b`, or `if a {o} b then … else …`"
+                    ),
+                ));
+            }
             SAct::App(f, es, pos) => {
                 let is_position =
                     self.lookup(f).is_some() || self.globals.get(f.as_str()) == Some(&Global::Ext);
@@ -425,8 +540,8 @@ impl Lower {
                 let act = self.action(act)?;
                 Proc::Act(act, Box::new(self.process_inner(rest)?))
             }
-            SProc::If(q, p1, p2) => {
-                let q = self.query(q, Ctx::Process)?;
+            SProc::If(c, p1, p2) => {
+                let q = self.cond(c, Ctx::Process)?;
                 Proc::If(q, Box::new(self.process(p1)?), Box::new(self.process(p2)?))
             }
             SProc::Par(p1, p2) => Proc::Par(Box::new(self.process(p1)?), Box::new(self.process(p2)?)),
@@ -531,6 +646,7 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
         globals: BTreeMap::new(),
         supply: Supply::default(),
         scope: Vec::new(),
+        exprs: Cell::new(0),
     };
     // The prelude (§1.9): its types and constructors are in every program.
     for decl in &lo.prog.datas {
@@ -647,6 +763,13 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
                     }
                     let mut cells = Vec::new();
                     for cell in row {
+                        if matches!(cell, STerm::Arith(..) | STerm::Neg(..)) {
+                            return Err(no_place(
+                                cell.pos(),
+                                "a table row, which holds constants",
+                                "write the value",
+                            ));
+                        }
                         let ok = matches!(cell, STerm::Int(..) | STerm::Rat(..) | STerm::Str(..))
                             || matches!(cell, STerm::Ident(c, _) if lo.globals.get(c.as_str()) == Some(&Global::Ctor));
                         if !ok {
@@ -722,6 +845,17 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
         STerm::Rat(n, d, _) => rational(n, d),
         STerm::Asc(_, _, pos) => {
             return Err(Diag::at(*pos, "a value is written without a type ascription"));
+        }
+        STerm::Arith(_, _, _, pos) | STerm::Neg(_, pos) => {
+            return Err(Diag::at(*pos, "a value is written without operators: an expression is not a value"));
+        }
+        STerm::List(elems, tail, _) => {
+            let tail = match tail {
+                Some(t) => lower_value(prog, t)?,
+                None => nil(),
+            };
+            let elems = elems.iter().map(|e| lower_value(prog, e)).collect::<Result<Vec<_>, _>>()?;
+            elems.into_iter().rev().fold(tail, |t, h| cons(h, t))
         }
         STerm::Str(s, _) => Term::Str(s.as_str().into()),
         STerm::SetLit(elems, _) => {

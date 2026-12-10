@@ -10,6 +10,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - KL1-flavoured syntax (`.kl1`)
 - Desugaring table
 - Implicit variables (KL1)
+- Operators, comparisons, conditions, lists
 - Built-ins
 - Restrictions
 - Values in output, input and tests
@@ -20,9 +21,13 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
   (`φ`, `r'`), except `ν`, which is the binder keyword.
 - Qualified names `ns::name` (no spaces) name built-ins: `int::add`, `ord::lt`. That form is
   reserved: you cannot declare, bind or call one that is not built in.
-- Integers: any size, `18446744073709551616` included. `-5` where a term is expected.
+- Integers: any size, `18446744073709551616` included. A `-` where a term may begin is a
+  sign, and before a numeral it is part of the literal, even with a space: `- 5` is `-5`.
 - Rationals: `n/d` as one token, no spaces, `d` not zero: `1/2`, `-7/2`, `4/2` (which is
-  the integer `2`, of type `rat`). `1/0` is rejected where it is written.
+  the integer `2`, of type `rat`). `1/0` is rejected where it is written. Any other `/`
+  is a division: `3 / 4`, `x/2`.
+- Operators: `+ - * /`, `div`, `mod` (not reserved: only operators between two operands),
+  comparisons `< =< > >= == \==` and `≤ ≥ ≠`, and `[ ]` for lists.
 - Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free
   ones `⋄α` or `''a`. `α` and `⋄α` are different parameters: write the mark the same way
   at every occurrence. `''` is the ASCII spelling of `⋄` (`''α` is `⋄α`).
@@ -34,7 +39,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 | `ν` | `new` | | `−` (mode) | `-` |
 | `∃` | `exists` | | `×` | `*` |
 | `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
-| `⋄α` | `''α` | | | |
+| `⋄α` | `''α` | | `≤ ≥ ≠` | `=< >= \==` |
 
 ## Formal syntax (`.sl`)
 
@@ -60,7 +65,7 @@ row     ::= '(' term (',' term)* ')'
 
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
-          | 'if' query 'then' seq 'else' seq
+          | 'if' cond 'then' seq 'else' seq
           | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
           | '(' 'ν' ident ':' type ')' seq                     new future
           | '(' '∃' ident ':' type ')' seq
@@ -72,17 +77,24 @@ action  ::= ident '⟨' term '⟩'                                 send
           | equation | '(' equation ')'
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
-          | 'once' query
+          | 'once' atom | 'once' '(' cond ')'
 equation ::= term '=' term
-          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
           | ident '!' ':=' term | ident ':=' term              bind
 
 actual  ::= term | ident '!'
+cond    ::= atom ('.' atom)*                                  one atom, or a sequence
+atom    ::= query | term cmp term | term '=' term
+cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
 query   ::= (name | qname) '(' term (',' term)* ')'
 qname   ::= ident '::' ident                                  a built-in
-term    ::= ident | integer | rational | string | name '(' term (',' term)* ')'
+term    ::= term ('+' | '-') product | product
+product ::= product ('*' | '/' | 'div' | 'mod') unary | unary
+unary   ::= '-' unary | primary
+primary ::= ident | integer | rational | string | name '(' term (',' term)* ')'
           | '{' [ term (',' term)* ] '}'                       a set value
-          | '(' term ':' type ')'                              a type ascription
+          | '[' [ term (',' term)* [ '|' term ] ] ']'          a list
+          | '(' term ')' | '(' term ':' type ')'               a group, a type ascription
 ```
 
 Notes:
@@ -94,8 +106,8 @@ Notes:
   `proc`, and a pure call inside a pure clause.
 - `φ! := t` binds a future of the scope. Inside a procedure, a promise parameter `u` is
   bound as `u := t`. In a call, `φ!` passes the capability; `u` passes a promise parameter on.
-- Pure clause bodies are written like processes, contain only `∃`, equations and pure
-  calls, and end in `0`.
+- Pure clause bodies are written like processes, contain only `∃`, equations,
+  comparisons and pure calls, and end in `0`.
 - `∃` and `ν` binders are parenthesized and scope over the rest of the sequence.
 - A table without `rows` is empty.
 - **Type parameters.** `data tree(α) = leaf | node(tree(α), α, tree(α))` lists its
@@ -139,7 +151,7 @@ decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
 
 body    ::= seq [ '|' body ]
 seq     ::= 'true'
-          | 'if' query 'then' seq 'else' seq
+          | 'if' cond 'then' seq 'else' seq
           | '(' body ')'
           | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
           | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
@@ -151,14 +163,16 @@ goal    ::= chan '!' term                                      send
           | Var '!' ':=' term | Var ':=' term                  bind
           | 'wait' '(' Var ',' Var ')'
           | 'spawn' name '(' actual (',' actual)* ')'
-          | 'once' query
+          | 'once' atom | 'once' '(' cond ')'
           | name '(' actual (',' actual)* ')'                  call
           | term '=' term
-          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' query ')'
+          | term cmp term                                      comparison, in a pure clause
+          | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+cond    ::= atom (',' atom)*
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `query`, `term` are as in the formal syntax, with
-`-` for the output mode. `if` and a parenthesized body end the sequence they are in: the
+`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term` are as in the
+formal syntax, with `-` for the output mode. `if` and a parenthesized body end the sequence they are in: the
 branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
 
 ## Desugaring
@@ -191,6 +205,51 @@ element type of `S`) and ascriptions. An integer literal nothing else fixes is `
 the type is still open (`X = nil` alone), the program is rejected with a request to write
 `exists X : τ`. To bind a variable somewhere other than the front of the clause, write
 `exists` yourself.
+
+## Operators, comparisons, conditions, lists
+
+The notation is syntax over the built-ins: the checker expands it before the program
+runs, and `streamlog fmt <file> --expand` prints the expansion.
+
+| Written | Means |
+| --- | --- |
+| `a + b`, `a - b`, `a * b`, `-a` | `int::add`/`sub`/`mul` at `int`, `rat::…` at `rat`; `-a` is `0 - a` |
+| `a / b` | `rat::div`; `rat` only |
+| `a div b`, `a mod b` | `int::div`, `int::mod`; `int` only, floored |
+| `a < b`, `a =< b`, `a > b`, `a >= b` | `ord::lt(a, b)`, `ord::le(a, b)`, `ord::lt(b, a)`, `ord::le(b, a)` |
+| `a == b`, `a \== b` | `ord::eq(a, b)`, `ord::ne(a, b)` |
+| `[]`, `[a, b]`, `[h \| t]`, `[a, b \| t]` | `nil`, `cons(a, cons(b, nil))`, `cons(h, t)`, `cons(a, cons(b, t))` |
+
+- **Types.** Operands and result of an operator have one type, `int` or `rat`, found from
+  the operands; literals are `int` where they can be, so `1 + 2` is `int::add` and `1 / 2`
+  is `rat::div`. `int` and `rat` never mix: convert with `rat::of_int(n, r)` first.
+- **Precedence.** Negation, then `* / div mod`, then `+ -`, all left-associative;
+  parentheses group. `x * 3/4` multiplies by the literal `3/4`; `x / 3/4` is rejected
+  (write `x / (3/4)` or `x / 3 / 4`).
+- **Signs.** `-` after a complete operand is binary (`x -3` is `x - 3`); elsewhere it is a
+  sign: `f(-3)`, `out⟨-1⟩`, `{-1, 2}`, `x - -y`.
+- **Comparisons** are tests in the canonical order at any name-free type (numbers, strings,
+  constructors, sets). Both operands must be ground. They don't chain: `a < b < c` is
+  rejected, write two atoms. `==` tests and binds nothing; `=` unifies and binds.
+  A comparison stands where a query stands: a pure clause body, after `if` or `once`, in an
+  all query. As an action of a process, `<` opens a send (formal ASCII `c<t>`).
+- **Conditions.** After `if`, after `once` (in parentheses) and in an all query, write a
+  sequence of atoms: calls, comparisons, equations, separated by `.` (formal) or `,`
+  (KL1): `if x > 0 . x < 10 then …`, `S = all(Y : edge(X, Y), Y > 3)`,
+  `once (X > 0, p(X, Y)), out ! Y`. Variables the condition binds are seen after it, as
+  for a single query. Every variable a condition binds must end up ground: `if x = y`
+  with both unbound is rejected.
+- **Where the calls go.** In a pure clause body, right before the atom. Before a send,
+  bind, call, spawn or equation in a process: in `once`s before it, so `out⟨x div 0⟩`
+  fails the task. In a query position (`if`, `once`, all): inside the query, so
+  `if x div y > 0 then … else …` takes *else* when `y = 0`, and `all(z : p(x div y, z))`
+  is `{}`. Inside the query, a sequence or a query with calls becomes a generated
+  predicate (`main_if1`, `loop_all2`, …), which `fmt --expand` shows and messages name.
+  Exception: `+ - *` on operands ground before the form are computed before it.
+- **Not allowed** in a clause head, a set value `{…}`, a table row, the template or
+  destination of an all form: compute the value first, into a variable.
+- **Lists.** Input lines may use list notation (`inl?[1,2]`); outputs write constructors,
+  `cons(1,cons(2,nil))`. `([] : list(int))` is an ascription like `(nil : list(int))`.
 
 ## Built-ins
 
@@ -250,4 +309,5 @@ duplicates (`pair(42,done)`, `{b,c,d}`), rationals in lowest terms with the sign
 canonical order is numeric for `int` and `rat` together, code-point lexicographic for
 `string`, declaration order of constructors for data types (`nil` before `cons`), then
 arguments left to right. On input a set may be written in any order and with duplicates;
-a `rat` channel takes `4/2` or `2`, an `int` channel only `2`.
+a `rat` channel takes `4/2` or `2`, an `int` channel only `2`. A list may be written
+`[1,2,3]` on input; output writes `cons(1,cons(2,cons(3,nil)))`.

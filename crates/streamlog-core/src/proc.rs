@@ -98,6 +98,10 @@ pub enum Proc {
 /// announced before their scope is visited.
 pub trait Mapper {
     fn term(&mut self, t: &Term) -> Term;
+    /// A query: its arguments, mapped by [`Mapper::term`], unless overridden.
+    fn query(&mut self, q: &Query) -> Query {
+        Query { pred: q.pred.clone(), args: q.args.iter().map(|t| self.term(t)).collect() }
+    }
     fn cap(&mut self, c: &Cap) -> Cap {
         c.clone()
     }
@@ -137,7 +141,7 @@ impl Mapper for Instantiate<'_> {
 
 impl Query {
     pub fn map(&self, m: &mut dyn Mapper) -> Query {
-        Query { pred: self.pred.clone(), args: self.args.iter().map(|t| m.term(t)).collect() }
+        m.query(self)
     }
     pub fn collect_vars(&self, out: &mut BTreeSet<Var>) {
         self.args.iter().for_each(|t| t.collect_vars(out));

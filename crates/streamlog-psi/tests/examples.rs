@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_harness::parse_script;
 use streamlog_psi::{End, Machine, Schedule, Silent, check_script, run, show_trace, validate};
 use streamlog_syntax::{Syntax, load};
@@ -21,8 +21,8 @@ fn example(name: &str) -> (String, String) {
 fn examples_produce_the_traces_of_the_specification() {
     for name in EXAMPLES {
         let (src, events) = example(name);
-        let prog = load(&src, Syntax::of_path(name)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
-        check_program(&prog).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut prog = load(&src, Syntax::of_path(name)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+        elaborate(&mut prog).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let machine = Machine::new(&prog).unwrap();
         for schedule in [Schedule::RoundRobin, Schedule::Random(1), Schedule::Random(7), Schedule::Random(42)]
         {

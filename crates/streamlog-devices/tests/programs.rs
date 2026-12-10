@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Label, Program};
 use streamlog_delta::{Answer, Engine, Request};
 use streamlog_devices::xpu::{Route, Xpu};
@@ -51,9 +51,9 @@ fn devices() -> Vec<&'static str> {
 /// Parses, checks and compiles a program, with `ext(p)` computed on the device. It must be
 /// the relation that the runtime computes on the CPU.
 fn load(src: &str, device: &str, what: &str) -> (Program, Arc<Code>) {
-    let prog =
+    let mut prog =
         load_formal(src).unwrap_or_else(|d| panic!("{what}: the program does not parse: {d:?}\n{src}"));
-    check_program(&prog).unwrap_or_else(|e| {
+    elaborate(&mut prog).unwrap_or_else(|e| {
         let errors: Vec<String> = e.iter().map(ToString::to_string).collect();
         panic!("{what}: the program is rejected: {}\n{src}", errors.join("; "))
     });

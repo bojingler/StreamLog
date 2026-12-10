@@ -145,8 +145,15 @@ fn set_of(a: &BTreeSet<Term>) -> Term {
 }
 
 impl<'p> Machine<'p> {
-    /// Loads a well-typed program: computes `ext(p)` for its GPU-eligible predicates.
+    /// Loads a well-typed program, elaborated if it was written with operator notation
+    /// (`streamlog_check::elaborate`): computes `ext(p)` for its GPU-eligible predicates.
     pub fn new(prog: &'p Program) -> Result<Machine<'p>, String> {
+        if prog.has_notation() {
+            return Err(
+                "the program holds operator notation: elaborate it first (`streamlog_check::elaborate`)"
+                    .into(),
+            );
+        }
         let mut table = BTreeMap::new();
         for (p, sig) in &prog.preds {
             if gpu_eligible(prog, p).is_ok() {

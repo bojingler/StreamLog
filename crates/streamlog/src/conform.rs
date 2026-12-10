@@ -9,6 +9,7 @@
 //! | S | §5.2 | Uncontrolled |
 //! | C | none: this implementation's cases on the contract of §5 | Uncontrolled |
 //! | G | §5.1 | Controlled, with the default script or the scripts of the case, and uncontrolled |
+//! | O | none: the front end's operator and list notation (§6, item 15) | The expansion, the verdict, uncontrolled runs, and `fmt`, in both syntaxes |
 //!
 //! On the parallel runtime the requests of `@gpu all` are batched and evaluated on a
 //! device (`--device`, by default `cpu`). Every run then also keeps the batch record of
@@ -30,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
-use streamlog_check::check_program;
-use streamlog_core::{Label, Program};
+use streamlog_check::elaborate;
+use streamlog_core::{Label, Program, Style, canonical_to_string, program_to_string};
 use streamlog_delta::Engine;
 use streamlog_harness::{
     Controlled, Item, Query, Shape, SharedLog, TestLog, check_record, parse_controlled, parse_queries,
@@ -39,7 +40,7 @@ use streamlog_harness::{
 };
 use streamlog_pim::Batching;
 use streamlog_pim::code::Code;
-use streamlog_syntax::{Syntax, load};
+use streamlog_syntax::{Syntax, load, program_to_kl1};
 
 /// The machine the cases are run on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,10 +125,10 @@ fn operators(name: &str, program: &str) -> Vec<&'static str> {
     }
 }
 
-/// Parses and checks a program; `Err` carries every diagnostic.
+/// Parses, elaborates and checks a program; `Err` carries every diagnostic.
 fn checked(src: &str, syntax: Syntax) -> Result<Program, Vec<String>> {
-    let prog = load(src, syntax).map_err(|ds| ds.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    check_program(&prog).map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let mut prog = load(src, syntax).map_err(|ds| ds.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    elaborate(&mut prog).map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     Ok(prog)
 }
 
@@ -436,6 +437,109 @@ impl Suite<'_> {
         Ok(())
     }
 
+    /// O1–O24: the operator and list notation of the front end (§6, item 15). A case is
+    /// judged in its own syntax, and, if the front end reads it, printed in the other
+    /// syntax with its notation, read back and judged again. A case expects a rejection
+    /// with its reason, or an expansion (`% expands-to:`, a program of §1 compared up to
+    /// the names of variables) and runs (`% events:`); `fmt` must read back to itself.
+    fn notation(&mut self) -> Result<(), String> {
+        for path in self.files("notation")? {
+            if file_name(&path).ends_with(".core.sl") {
+                continue;
+            }
+            let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let name = directive(&src, "case").unwrap_or_else(|| file_name(&path));
+            let result = self.notation_case(&src, Syntax::of_path(&path.to_string_lossy()));
+            self.report.case(&name, result);
+        }
+        Ok(())
+    }
+
+    fn notation_case(&self, src: &str, syntax: Syntax) -> Result<String, String> {
+        let print = |prog: &Program, syntax: Syntax| match syntax {
+            Syntax::Formal => Ok(program_to_string(prog, Style::Unicode)),
+            Syntax::Kl1 => program_to_kl1(prog),
+        };
+        let other = match syntax {
+            Syntax::Formal => Syntax::Kl1,
+            Syntax::Kl1 => Syntax::Formal,
+        };
+        let mut variants = vec![(src.to_string(), syntax)];
+        if let Ok(prog) = load(src, syntax) {
+            variants.push((print(&prog, other)?, other));
+        }
+        let both = if variants.len() == 2 { "in both syntaxes" } else { "in its syntax" };
+        if directive(src, "expect").as_deref() == Some("reject") {
+            let reason = directive(src, "reason").ok_or("the case file gives no reason")?;
+            for (text, syntax) in &variants {
+                match checked(text, *syntax) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "accepted in the {} syntax, but the case rejects it",
+                            spelled(*syntax)
+                        ));
+                    }
+                    // Variables are capitalised in the KL1-flavoured syntax.
+                    Err(ds) if ds.iter().any(|d| d.to_lowercase().contains(&reason.to_lowercase())) => {}
+                    Err(ds) => {
+                        return Err(format!(
+                            "rejected in the {} syntax, but not because of `{reason}`: {}",
+                            spelled(*syntax),
+                            ds.join("; ")
+                        ));
+                    }
+                }
+            }
+            return Ok(format!("rejected {both}: {reason}"));
+        }
+        let expected = match directive(src, "expands-to") {
+            Some(file) => {
+                let core = self.read(&format!("notation/{file}"))?;
+                let prog =
+                    checked(&core, Syntax::Formal).map_err(|ds| format!("{file}: {}", ds.join("; ")))?;
+                Some(canonical_to_string(&prog))
+            }
+            None => None,
+        };
+        let events = directive(src, "events");
+        if expected.is_none() && events.is_none() {
+            return Err("the case file has no `% expands-to:`, `% events:` or `% expect: reject`".into());
+        }
+        for (text, syntax) in &variants {
+            let prog = checked(text, *syntax)
+                .map_err(|ds| format!("rejected in the {} syntax: {}", spelled(*syntax), ds.join("; ")))?;
+            // `fmt` prints the notation, and what it prints reads back to itself.
+            let printed = print(&prog, *syntax)?;
+            let again = load(&printed, *syntax).map_err(|ds| {
+                format!("`fmt` in the {} syntax does not read back: {ds:?}\n{printed}", spelled(*syntax))
+            })?;
+            if print(&again, *syntax)? != printed {
+                return Err(format!(
+                    "`fmt` in the {} syntax does not reach a fixed point:\n{printed}",
+                    spelled(*syntax)
+                ));
+            }
+            if let Some(expected) = &expected {
+                let got = canonical_to_string(&prog);
+                if &got != expected {
+                    return Err(format!(
+                        "the expansion in the {} syntax differs:\n{got}\nexpected:\n{expected}",
+                        spelled(*syntax)
+                    ));
+                }
+            }
+            if let Some(events) = &events {
+                Subject::new(self.options, text, *syntax)?.uncontrolled(events)?;
+            }
+        }
+        let what = match (&expected, &events) {
+            (Some(_), Some(_)) => "expansion and events",
+            (Some(_), None) => "expansion",
+            _ => "events",
+        };
+        Ok(format!("{what} {both}"))
+    }
+
     /// The worked examples (§3.8–§3.10), in both syntaxes.
     fn examples(&mut self) -> Result<(), String> {
         for path in self.files("examples")? {
@@ -596,7 +700,15 @@ impl Suite<'_> {
         self.g10()?;
         self.scripted("G12", "bulk/G12.sl")?;
         self.scripted("G17", "bulk/G17.sl")?;
-        self.file("G19", "fixtures/bulk.sl", "bulk/G19.sl")
+        self.file("G19", "fixtures/bulk.sl", "bulk/G19.sl")?;
+        self.notation()
+    }
+}
+
+fn spelled(syntax: Syntax) -> &'static str {
+    match syntax {
+        Syntax::Formal => "formal",
+        Syntax::Kl1 => "KL1-flavoured",
     }
 }
 

@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, and the query forms once, if, all, tabled all and @gpu all. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, and operator and list notation over the built-ins. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -12,7 +12,7 @@ type, mode and linearity checker before it runs, and the checker is right more o
 intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
 before you go on.
 
-## The model in fourteen rules
+## The model in fifteen rules
 
 1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
    effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
@@ -58,7 +58,8 @@ before you go on.
     or an `all` form, as every pure call. A call without an answer (`int::div(x, 0, q)`,
     `set::min({}, x)`) fails like a query with no matching clause: `once` reports
     `err(fail)`, `if` takes its `else`. Integers have no size limit. The table is in
-    [references/syntax.md](references/syntax.md).
+    [references/syntax.md](references/syntax.md). Arithmetic and comparisons are
+    usually written as operators (rule 15).
 12. **Set values** come from the `all` forms, from the set built-ins, or written in the
     program: `{1, 2, 3}`, normalized (`{2, 1, 2}` is `{1, 2}`), with values only as
     elements. To put a variable in a set, use `set::insert(x, {}, s)`.
@@ -76,6 +77,18 @@ before you go on.
     `mul`, `div`, `make`, `num`, `den`, `of_int`, `floor`. The integers are among its
     values (`4/2` is `2`), but `int` and `rat` never mix without a built-in. An integer
     literal is read at `int` unless only `rat` fits.
+15. **Operators, conditions and lists are notation for the built-ins.** `x + 1`, `n * m`,
+    `-x`, `q / 2` (`rat` only), `n div 2` and `n mod 2` (`int` only, floored); `x < y`,
+    `x =< y`, `x > y`, `x >= y`, `x == y`, `x \== y` (`≤ ≥ ≠` in the formal syntax); `[]`,
+    `[a, b]`, `[h | t]`. The type of the operands picks `int::` or `rat::`; they never
+    mix. Operands must be ground where the calls stand: right before the atom in a pure
+    clause, before the action in a process (a partial `div` there fails the task), inside
+    the query after `if`, `once` or an all form (a failed `div` there means *else* or `{}`).
+    Conditions may be sequences: `if x > 0 . x < 10 then …` (KL1: `if X > 0, X < 10 then`),
+    `all(y : edge(x, y) . y > 3)`, `once (p(x, y) . y > 0)`. `==` tests ground values and
+    binds nothing; `=` unifies. No expressions in clause heads, set values, table rows, or
+    the template and destination of an all form. `streamlog fmt <file> --expand` prints
+    what the notation expands to.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -116,8 +129,8 @@ checker and give the stated traces on both machines:
 - transitive closure with `tabled all` and `@gpu all`;
 - a loop that serves inputs from the environment;
 - consuming a set with `member`;
-- counting with integers: a range of numbers by recursion, and a test that chooses a
-  branch;
+- counting with integers: a range of numbers by recursion with operators, a filtered
+  `all`, and a test that chooses a branch;
 - a generic predicate at two types, a fold over a set with `set::to_list`, and rationals.
 
 Branching on the shape of a value is done with a pure predicate in an `if`: write
@@ -131,7 +144,7 @@ Don't invent these. Each has a usual workaround:
 
 | Missing | Instead |
 | --- | --- |
-| operators (`x + 1`, `x < y`) | the built-ins: `int::add(x, 1, y)`, `ord::lt(x, y)` |
+| operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
 | a fold over a set (sum, product) | `set::to_list`, then recursion over the list |
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |

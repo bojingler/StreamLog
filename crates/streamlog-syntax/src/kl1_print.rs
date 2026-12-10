@@ -5,6 +5,7 @@
 use crate::kl1::is_variable;
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use streamlog_core::notation::{self, Cmp};
 use streamlog_core::{
     Action, Actual, AllKind, Cap, Goal, Mode, Name, ParamTy, PredKind, Proc, Program, Query, Symbol, Term, Ty,
 };
@@ -13,6 +14,10 @@ use streamlog_core::{
 /// with the same spelling gets its identifier appended.
 struct Printer {
     seen: BTreeMap<String, Vec<u32>>,
+    /// The conditions written with notation in the program ([`Program::conds`]).
+    conds: Vec<Goal>,
+    /// Whether lists are printed in list notation.
+    lists: bool,
 }
 
 fn capitalised(base: &Symbol) -> String {
@@ -42,8 +47,8 @@ fn ty(t: &Ty) -> String {
 }
 
 impl Printer {
-    fn new() -> Printer {
-        Printer { seen: BTreeMap::new() }
+    fn new(prog: &Program, lists: bool) -> Printer {
+        Printer { seen: BTreeMap::new(), conds: prog.conds.clone(), lists }
     }
 
     fn spelled(&mut self, base: &Symbol, id: u32) -> String {
@@ -64,6 +69,28 @@ impl Printer {
     }
 
     fn term(&mut self, t: &Term) -> String {
+        // Operator notation and lists, as in the source (`streamlog_core::notation`).
+        if let Some((op, _, args)) = notation::expr(t) {
+            let operand = |p: &mut Printer, a: &Term, right: bool| {
+                let text = p.term(a);
+                if notation::needs_parens(op, a, right) { format!("({text})") } else { text }
+            };
+            return match args {
+                [a] => format!("{}{}", op.infix(), operand(self, a, false)),
+                [a, b] => {
+                    let (a, b) = (operand(self, a, false), operand(self, b, true));
+                    format!("{a}{}{b}", op.infix())
+                }
+                _ => unreachable!("an operator has one or two operands"),
+            };
+        }
+        if let Some((elems, tail)) = notation::list_view(t).filter(|_| self.lists) {
+            let elems = elems.iter().map(|e| self.term(e)).collect::<Vec<_>>().join(", ");
+            return match tail {
+                Some(tail) => format!("[{elems} | {}]", self.term(tail)),
+                None => format!("[{elems}]"),
+            };
+        }
         match t {
             Term::Var(x) => self.spelled(&x.base, x.id),
             Term::Int(n) => n.to_string(),
@@ -83,7 +110,32 @@ impl Printer {
     }
 
     fn query(&mut self, q: &Query) -> String {
+        if let (Some(c), [a, b]) = (Cmp::of(q.pred.as_str()), q.args.as_slice()) {
+            return format!("{} {} {}", self.term(a), c.spelling(), self.term(b));
+        }
+        if let Some(k) = notation::cond_index(q) {
+            return self.cond(k).0;
+        }
         format!("{}({})", q.pred, self.terms(&q.args))
+    }
+
+    /// The atoms of condition `k`, separated by `, `, and how many there are.
+    fn cond(&mut self, k: usize) -> (String, usize) {
+        let Some(g) = self.conds.get(k).cloned() else {
+            return (format!("{}({k})", notation::COND), 1);
+        };
+        (self.goal(&g), conj_atoms(&g))
+    }
+
+    /// The query of `once`: a sequence of several atoms is in parentheses.
+    fn once_query(&mut self, q: &Query) -> String {
+        match notation::cond_index(q) {
+            Some(k) => match self.cond(k) {
+                (text, 1) => text,
+                (text, _) => format!("({text})"),
+            },
+            None => self.query(q),
+        }
     }
 
     fn cap(&mut self, c: &Cap) -> String {
@@ -112,7 +164,7 @@ impl Printer {
             Action::Wait(k, x) => format!("wait({}, {})", self.term(k), self.spelled(&x.base, x.id)),
             Action::Call(q, es) => format!("{q}({})", self.actuals(es)),
             Action::Spawn(q, es) => format!("spawn {q}({})", self.actuals(es)),
-            Action::Once(q) => format!("once {}", self.query(q)),
+            Action::Once(q) => format!("once {}", self.once_query(q)),
             Action::All(kind, d, t, q) => {
                 let op = match kind {
                     AllKind::Dfs => "all",
@@ -204,12 +256,32 @@ fn clause(out: &mut String, head: &Symbol, params: Vec<String>, body: String) {
 /// Runs on a stack that holds the deepest program the parsers accept
 /// (`streamlog_core::deep`).
 pub fn program_to_kl1(prog: &Program) -> Result<String, String> {
-    streamlog_core::deep(|| print_kl1(prog))
+    streamlog_core::deep(|| print_kl1(prog.as_source(), true))
 }
 
-fn print_kl1(prog: &Program) -> Result<String, String> {
-    // The program as written, with its ascriptions (§1.3).
-    let prog = prog.as_written();
+/// Prints the program of §1 that runs, in the KL1-flavoured syntax: the expansion of its
+/// operator notation, with lists as `cons` and `nil` (`streamlog fmt --expand --kl1`).
+pub fn expansion_to_kl1(prog: &Program) -> Result<String, String> {
+    streamlog_core::deep(|| print_kl1(prog.as_written(), false))
+}
+
+/// How many atoms a goal has.
+fn conj_atoms(g: &Goal) -> usize {
+    let mut n = 0;
+    let mut g = g;
+    loop {
+        match g {
+            Goal::True => return n,
+            Goal::Unify(_, _, rest) | Goal::Call(_, rest) => {
+                n += 1;
+                g = rest;
+            }
+            Goal::Exists(_, _, rest) => g = rest,
+        }
+    }
+}
+
+fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
     let mut out = String::new();
     for d in prog.datas.iter().filter(|d| !d.is_prelude()) {
         symbol(&d.name, "the data type")?;
@@ -243,14 +315,14 @@ fn print_kl1(prog: &Program) -> Result<String, String> {
                 sig.params.iter().map(|(m, t)| format!("{}{}", mode(m), ty(t))).collect();
             if sig.kind == PredKind::Table {
                 let rows = prog.tables.get(sym).cloned().unwrap_or_default();
-                let mut p = Printer::new();
+                let mut p = Printer::new(prog, lists);
                 let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
                 let _ = writeln!(out, ":- table {sym}({}) = {{{}}}.", params.join(", "), rows.join(", "));
             } else {
                 let _ = writeln!(out, ":- pred {sym}({}).", params.join(", "));
             }
             for c in prog.clauses.get(sym).into_iter().flatten() {
-                let mut p = Printer::new();
+                let mut p = Printer::new(prog, lists);
                 let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
                 let body = p.goal(&c.body);
                 clause(&mut out, sym, params, body);
@@ -267,14 +339,14 @@ fn print_kl1(prog: &Program) -> Result<String, String> {
                 .collect();
             let _ = writeln!(out, ":- proc {sym}({}).", params.join(", "));
             for c in prog.proc_clauses.get(sym).into_iter().flatten() {
-                let mut p = Printer::new();
+                let mut p = Printer::new(prog, lists);
                 let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
                 let body = p.proc(&c.body);
                 clause(&mut out, sym, params, body);
             }
         }
     }
-    let mut p = Printer::new();
+    let mut p = Printer::new(prog, lists);
     let _ = writeln!(out, "main :- {}.", p.proc(&prog.main));
     Ok(out)
 }

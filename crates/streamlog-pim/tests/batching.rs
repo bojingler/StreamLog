@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{FutState, Outcome, Program, Symbol};
 use streamlog_harness::{
     Controlled, Entry, Position, Query, Shape, SharedLog, TestLog, check_record, parse_controlled,
@@ -29,10 +29,10 @@ fn conformance(name: &str) -> String {
 }
 
 fn load(src: &str) -> (Program, Arc<Code>) {
-    let prog = load_formal(src).unwrap_or_else(|ds| {
+    let mut prog = load_formal(src).unwrap_or_else(|ds| {
         panic!("{}\n{src}", ds.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))
     });
-    check_program(&prog).unwrap_or_else(|es| {
+    elaborate(&mut prog).unwrap_or_else(|es| {
         panic!("{}\n{src}", es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     });
     let code = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{e}\n{src}"));

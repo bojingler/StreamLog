@@ -11,15 +11,15 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Label, Outcome};
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, Event, Machine};
 use streamlog_syntax::load_formal;
 
 fn load(src: &str) -> Arc<Code> {
-    let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
-    check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{e}"))
 }
 

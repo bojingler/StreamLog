@@ -16,6 +16,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
+| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`; combine with `--kl1`, `--formal` or `--ascii` |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 

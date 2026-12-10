@@ -9,7 +9,7 @@
 
 use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex};
-use crate::parser::{MAX_NESTING, Parser};
+use crate::parser::{MAX_NESTING, Parser, starts_operand};
 use std::collections::BTreeMap;
 use streamlog_core::{DataDecl, Infer, Symbol, Ty, builtin, prelude};
 
@@ -101,9 +101,9 @@ fn action(p: &mut Parser) -> PResult<SAct> {
         p.expect(&Tok::RParen)?;
         return Ok(SAct::Spawn(q, es, pos));
     }
-    if p.is_kw("once") && matches!(p.peek_at(1), Tok::Ident(_)) {
+    if p.is_kw("once") && starts_operand(p.peek_at(1)) {
         p.bump();
-        return Ok(SAct::Once(p.query()?));
+        return Ok(SAct::Once(p.once_query(&Tok::Comma)?));
     }
     if let Tok::Ident(name) = p.peek().clone() {
         match (p.peek_at(1).clone(), p.peek_at(2).clone()) {
@@ -138,7 +138,10 @@ fn action(p: &mut Parser) -> PResult<SAct> {
                 p.bump();
                 p.bump();
                 if let Ok(es) = p.actuals() {
-                    if p.eat(&Tok::RParen) && p.peek() != &Tok::Eq {
+                    let operator = p.peek() == &Tok::Eq
+                        || p.cmp_op().is_some()
+                        || matches!(p.peek(), Tok::Plus | Tok::Minus | Tok::Times | Tok::Slash);
+                    if p.eat(&Tok::RParen) && !operator {
                         return Ok(SAct::App(name, es, pos));
                     }
                 }
@@ -148,8 +151,15 @@ fn action(p: &mut Parser) -> PResult<SAct> {
         }
     }
     let lhs = p.term()?;
+    // A comparison: an atom of a pure goal (in a process the lowering explains where it
+    // belongs). Sends are written `C ! t`, so `<` is never anything else here.
+    if let Some(op) = p.cmp_op() {
+        p.bump();
+        let rhs = p.cmp_rhs(",")?;
+        return Ok(SAct::Cmp(op, lhs, rhs, pos));
+    }
     p.expect(&Tok::Eq)?;
-    if let Some((kind, template, query)) = p.all_form()? {
+    if let Some((kind, template, query)) = p.all_form(&Tok::Comma)? {
         return Ok(SAct::All(kind, lhs, template, query, pos));
     }
     Ok(SAct::Unify(lhs, p.term()?, pos))
@@ -171,9 +181,9 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         p.bump();
         return Ok(SProc::Nil);
     }
-    if p.is_kw("if") && matches!(p.peek_at(1), Tok::Ident(_)) {
+    if p.is_kw("if") && starts_operand(p.peek_at(1)) {
         p.bump();
-        let q = p.query()?;
+        let q = p.cond(&Tok::Comma)?;
         if !p.eat_kw("then") {
             return Err(p.error("expected `then`"));
         }
@@ -188,7 +198,7 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         // An equation whose left side is an ascription, `(X : rat) = Y`, or a parenthesized
         // body.
         let save = p.save();
-        if let Ok(act @ (SAct::Unify(..) | SAct::All(..))) = action(p) {
+        if let Ok(act @ (SAct::Unify(..) | SAct::All(..) | SAct::Cmp(..))) = action(p) {
             return Ok(SProc::Seq(act, Box::new(rest(p)?)));
         }
         p.restore(save);
@@ -324,8 +334,10 @@ fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
     }
     p.expect(&Tok::LParen)?;
     let mut params = vec![variable(p, "the parameter")?];
+    p.no_head_expression(&params[0].0)?;
     while p.eat(&Tok::Comma) {
         params.push(variable(p, "the parameter")?);
+        p.no_head_expression(&params[params.len() - 1].0)?;
     }
     p.expect(&Tok::RParen)?;
     let clause_body = if p.eat(&Tok::ColonDash) { body(p)? } else { SProc::Nil };
@@ -505,6 +517,39 @@ impl Inference<'_> {
                 self.unify(&inner, &ty);
                 ty
             }
+            // `+`, `-`, `*` and negation at `int` or `rat`; `/` at `rat`; `div` and `mod`
+            // at `int`.
+            STerm::Arith(op, a, b, _) => {
+                let ty = match op {
+                    ArithOp::Div => Ty::Rat,
+                    ArithOp::IntDiv | ArithOp::Mod => Ty::Int,
+                    _ => self.inf.fresh(false, true),
+                };
+                for operand in [a, b] {
+                    let t = self.term(scope, operand);
+                    self.unify(&t, &ty);
+                }
+                ty
+            }
+            STerm::Neg(a, _) => {
+                let ty = self.inf.fresh(false, true);
+                let t = self.term(scope, a);
+                self.unify(&t, &ty);
+                ty
+            }
+            STerm::List(elems, tail, _) => {
+                let elem = self.inf.fresh(false, false);
+                let ty = Ty::Data(Symbol::new("list"), vec![elem.clone()]);
+                for e in elems {
+                    let t = self.term(scope, e);
+                    self.unify(&t, &elem);
+                }
+                if let Some(tail) = tail {
+                    let t = self.term(scope, tail);
+                    self.unify(&t, &ty);
+                }
+                ty
+            }
             STerm::Ident(name, pos) => {
                 if !is_variable(name) {
                     if let Some((own, tys)) = self.ctor(name) {
@@ -567,6 +612,19 @@ impl Inference<'_> {
         }
     }
 
+    /// The atoms of a condition: calls, comparisons (both sides of one type) and equations.
+    fn cond(&mut self, scope: &Scope, c: &SCond) {
+        for atom in &c.atoms {
+            match atom {
+                SAtom::Call(q) => self.query(scope, q),
+                SAtom::Cmp(_, a, b, _) | SAtom::Eq(a, b, _) => {
+                    let (a, b) = (self.term(scope, a), self.term(scope, b));
+                    self.unify(&a, &b);
+                }
+            }
+        }
+    }
+
     fn call(&mut self, scope: &Scope, f: &str, es: &[SActual]) {
         // A built-in in a clause body is a pure call like a query.
         if builtin(f).is_some() {
@@ -619,7 +677,7 @@ impl Inference<'_> {
                 self.proc(scope, b);
             }
             SProc::If(q, a, b) => {
-                self.query(scope, q);
+                self.cond(scope, q);
                 self.proc(scope, a);
                 self.proc(scope, b);
             }
@@ -650,7 +708,7 @@ impl Inference<'_> {
                     SAct::Recv(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, true))),
                     SAct::Wait(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, false))),
                     SAct::App(f, es, _) | SAct::Spawn(f, es, _) => self.call(scope, f, es),
-                    SAct::Unify(a, b, _) => {
+                    SAct::Unify(a, b, _) | SAct::Cmp(_, a, b, _) => {
                         let (a, b) = (self.term(scope, a), self.term(scope, b));
                         self.unify(&a, &b);
                     }
@@ -659,13 +717,13 @@ impl Inference<'_> {
                         let ty = self.term(scope, t);
                         self.unify(&ty, &payload);
                     }
-                    SAct::Once(q) => self.query(scope, q),
+                    SAct::Once(q) => self.cond(scope, q),
                     SAct::All(_, d, t, q, _) => {
                         // Destination and template first, so that implicit variables are
                         // bound in the order in which they are written.
                         let dest = self.term(scope, d);
                         let template = self.term(scope, t);
-                        self.query(scope, q);
+                        self.cond(scope, q);
                         let elem = self.inf.fresh(true, false);
                         self.unify(&elem, &template);
                         self.unify(&dest, &Ty::set(elem));

@@ -5,7 +5,7 @@
 //! The number of generated programs per property is `STREAMLOG_PROPERTY_RUNS` (default 150).
 
 use std::collections::BTreeMap;
-use streamlog_check::check_program;
+use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Name, Outcome, Proc, Program, Query, Supply, Symbol, Term};
 use streamlog_gen::{Rng, concurrent_program, eligible};
 use streamlog_harness::run_default;
@@ -23,9 +23,9 @@ fn runs() -> u64 {
 /// Loads a generated program. The generators produce well-typed programs by construction,
 /// so a rejection is a failure of the test.
 fn load(src: &str, what: &str) -> Program {
-    let prog = load_formal(src)
+    let mut prog = load_formal(src)
         .unwrap_or_else(|d| panic!("{what}: the generated program does not parse: {d:?}\n{src}"));
-    check_program(&prog).unwrap_or_else(|e| {
+    elaborate(&mut prog).unwrap_or_else(|e| {
         let errors: Vec<String> = e.iter().map(ToString::to_string).collect();
         panic!("{what}: the generated program is rejected: {}\n{src}", errors.join("; "))
     });

@@ -118,6 +118,13 @@ pub struct Program {
     /// any (§1.3). The checker and the printers read it; everything that runs reads the
     /// program itself, which is this one with its ascriptions removed.
     pub annotated: Option<Box<Program>>,
+    /// The atoms of the conditions and queries written with operator notation, indexed by
+    /// the query `#cond(k)` that stands for each (`crate::notation`). Empty once the program
+    /// is elaborated.
+    pub conds: Vec<Goal>,
+    /// The program as its source wrote it, operator notation included, once it has been
+    /// elaborated: the printers keep the notation. `None` if the source used none.
+    pub written: Option<Box<Program>>,
 }
 
 impl Drop for Program {
@@ -148,7 +155,43 @@ impl Program {
             decl_order: Vec::new(),
             next_id: 0,
             annotated: None,
+            conds: Vec::new(),
+            written: None,
         }
+    }
+
+    /// Whether the program holds operator notation that is not elaborated yet.
+    pub fn has_notation(&self) -> bool {
+        struct Find(bool);
+        impl Mapper for Find {
+            fn term(&mut self, t: &Term) -> Term {
+                self.0 |= crate::notation::has_expr(t);
+                t.clone()
+            }
+            fn query(&mut self, q: &Query) -> Query {
+                self.0 |= crate::notation::query_has_notation(q);
+                q.clone()
+            }
+        }
+        let prog = self.as_written();
+        if !prog.conds.is_empty() {
+            return true;
+        }
+        let mut find = Find(false);
+        prog.main.map(&mut find);
+        for c in prog.clauses.values().flatten() {
+            c.body.map(&mut find);
+        }
+        for c in prog.proc_clauses.values().flatten() {
+            c.body.map(&mut find);
+        }
+        find.0
+    }
+
+    /// The program as its source wrote it: with operator notation and ascriptions. What the
+    /// printers print, unless asked for the expansion.
+    pub fn as_source(&self) -> &Program {
+        self.written.as_deref().map_or_else(|| self.as_written(), Program::as_written)
     }
 
     /// The program the checker reads: as written, ascriptions included (§1.3, §2.7).

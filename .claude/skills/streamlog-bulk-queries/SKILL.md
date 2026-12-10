@@ -43,12 +43,21 @@ A predicate `p` is GPU-eligible when
    `−rat` with rows `(1/2), (1/3)` is ordered numerically.
 
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
-must be bound by the calls before it:
+must be bound by the calls before it. Written as an operator or as the built-in, it is
+the same test:
 
 ```text
 pred up : −node × −node
-up(x, y) :- edge(x, y) . ord::lt(x, y) . 0
+up(x, y) :- edge(x, y) . x < y . 0          % or ord::lt(x, y)
 ```
+
+The query of a `tabled all` or `@gpu all` may filter too:
+`tabled all(y : path(x, y) . y > 3)`. Such a query becomes a generated predicate
+(`main_all1`; `streamlog fmt <file> --expand` shows it), whose parameters are all
+outputs where that works, so it is eligible when `path` is: the bound `x` selects the
+rows. `+`, `-` and `*` on values bound before the form are computed before it and are
+fine (`path(n + 1, y)`); `/`, `div` and `mod` in the query make the generated predicate
+call a built-in with an output, which is not eligible.
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:
@@ -69,8 +78,8 @@ How to restructure:
   use any constructor.
 - **Data that lives in terms** → flatten it into tables of constants, one column per field.
 - **Sets, `member` or arithmetic** → not expressible in the eligible fragment, since
-  arithmetic could make new values without end; use `all`. Comparisons are fine: use the
-  `ord::` tests.
+  arithmetic could make new values without end; use `all`. Comparisons are fine:
+  `x < y`, `x == y` or the `ord::` tests.
 
 ## Results
 

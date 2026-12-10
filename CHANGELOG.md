@@ -10,10 +10,61 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.9` (2026-12-10), the ninth push after the release; `0.1.8`, `0.1.7`, `0.1.6`,
-`0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before.
-Implements specification v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first
-text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+Version `0.1.10` (2026-12-10), the tenth push after the release; `0.1.9`, `0.1.8`, `0.1.7`,
+`0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came
+before. Implements specification v0.10.1 as its author revised it on 2026-12-10; `0.1.8`,
+the first text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.10)
+
+- **Operator and list notation** in both syntaxes, as decided on 2026-12-10 (ROADMAP,
+  *Decided*, item 22; Appendix C of the specification). Arithmetic `+ - *`, negation, `/` on
+  `rat`, and `div` and `mod` on `int`; the comparisons `< =< > >= == \==`, with `≤ ≥ ≠`;
+  lists `[]`, `[a, b]`, `[h | t]`. The condition of `if`, the query of `once` (in
+  parentheses) and the query of an all form may be a sequence of calls, comparisons and
+  equations. `div` and `mod` are not reserved.
+- **The elaboration** (`streamlog_check::elaborate`), a step between lowering and
+  running. It types the program as written, choosing `int::` or `rat::` by the types of the
+  operands after literals are read at `int` where they can be, then places the calls: before
+  the atom in a pure goal; in `once`s before an action without a query; in the query, as a
+  call of a generated predicate (`main_if1`, `q_all2`, …), in a query position, except for a
+  total expression with operands ground before the form, which moves before it. Generated
+  predicates take their modes from groundness, all-output first under `tabled all` and
+  `@gpu all`. The core checker then checks the expansion; it must accept it.
+  `check_program` elaborates a copy of a program with notation, and `streamlog_pim::load`
+  elaborates one before it compiles it; the reference machine asks for an elaborated
+  program.
+- **Diagnostics in the terms of the source**: mixing `int` and `rat` (naming
+  `rat::of_int`), `/` on `int`, `div` on `rat`, an operand not ground where its calls stand
+  (naming the expression), a comparison with an unbound operand, `==` on channels,
+  chained comparisons, `x / 3/4`, an expression in a clause head, a set value, a table row,
+  or the template or destination of an all form, a condition that binds a variable to no
+  value (`if x = y` with both unbound), and a condition that mentions a type parameter only
+  in an ascription. A generated predicate that is not GPU-eligible is reported with the
+  query it stands for.
+- **Printing**: `fmt` keeps the notation, prints lists in list notation and reads back to
+  itself; `streamlog fmt --expand` (with `--formal`, `--ascii` or `--kl1`) prints the
+  program that runs. Input lines accept list notation; outputs and traces keep the
+  constructor form, so no trace changed.
+- **Conformance**: `conformance/notation/`, the family O: O1–O24 in 40 files, with the
+  expected expansions in 18 more. Each case is judged in its own syntax and in the other one,
+  printed and read back; `streamlog conform` runs them on both machines (228 cases on PIM,
+  222 on PSI). Breaking an expected expansion, an event or a reason makes its case fail.
+- **Tests**: the loaders of the test suites elaborate, so the random edits of the fuzz test,
+  which now produce notation (a `-` before a variable is a negation), run as expanded on
+  both machines. The fuzz test's check of its corpus now requires every program not marked
+  as a rejection to be accepted as written (183 of 253; before, three quarters of all
+  programs, which the rejection cases of O would have broken). `fmt --expand` is tested in
+  each syntax against the run of the source.
+
+### Changed (0.1.10)
+
+- **Lexer**: `<` and `>` are tokens of their own, read as a send or as a comparison by
+  position; a `/` that is not inside a rational literal is the division, and `3/0`
+  points to `3 / 0`.
+- **Documents**: `docs/syntax.md` has the section *Operators and lists* and the grammars
+  with expressions, comparisons, sequences and lists; `conformance/README.md` describes the
+  family O; the skills teach the notation.
 
 ### Changed (0.1.9)
 

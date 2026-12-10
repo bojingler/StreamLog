@@ -1,0 +1,6 @@
+% case: O8-chain-kl1
+% Rejected: comparisons do not chain, in the KL1-flavoured syntax.
+% expect: reject
+% reason: comparisons do not chain
+:- ext out : ch(int).
+main :- N = 1, if 0 < N < 2 then out ! 1 else out ! 0.

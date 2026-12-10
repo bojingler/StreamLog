@@ -49,10 +49,27 @@ pub enum Tok {
     Minus,
     /// `*` or `×`
     Times,
-    /// `<` or `⟨`
+    /// `⟨`, which opens a send
     LAngle,
-    /// `>` or `⟩`
+    /// `⟩`
     RAngle,
+    /// `<`: a comparison, or in the formal syntax the ASCII spelling of `⟨` where an action
+    /// stands (the parser decides by position)
+    Lt,
+    /// `>`: a comparison, or the ASCII spelling of `⟩`
+    Gt,
+    /// `=<` or `≤`
+    Le,
+    /// `>=` or `≥`
+    Ge,
+    /// `==`
+    EqEq,
+    /// `\==` or `≠`
+    NotEq,
+    /// `/` outside a rational literal: division on `rat`
+    Slash,
+    LBracket,
+    RBracket,
     /// `->`
     Arrow,
     /// `@gpu`
@@ -91,8 +108,17 @@ impl fmt::Display for Tok {
             Tok::Plus => f.write_str("`+`"),
             Tok::Minus => f.write_str("`-`"),
             Tok::Times => f.write_str("`*`"),
-            Tok::LAngle => f.write_str("`<`"),
-            Tok::RAngle => f.write_str("`>`"),
+            Tok::LAngle => f.write_str("`⟨`"),
+            Tok::RAngle => f.write_str("`⟩`"),
+            Tok::Lt => f.write_str("`<`"),
+            Tok::Gt => f.write_str("`>`"),
+            Tok::Le => f.write_str("`=<`"),
+            Tok::Ge => f.write_str("`>=`"),
+            Tok::EqEq => f.write_str("`==`"),
+            Tok::NotEq => f.write_str("`\\==`"),
+            Tok::Slash => f.write_str("`/`"),
+            Tok::LBracket => f.write_str("`[`"),
+            Tok::RBracket => f.write_str("`]`"),
             Tok::Arrow => f.write_str("`->`"),
             Tok::AtGpu => f.write_str("`@gpu`"),
             Tok::Exists => f.write_str("`exists`"),
@@ -231,7 +257,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                     return Err(Diag::at(
                         pos,
                         format!(
-                            "`{s}/{ds}` is not a literal: the denominator of a rational literal is a numeral that is not zero (§1.2); `rat::make` divides at run time"
+                            "`{s}/{ds}` is not a literal: the denominator of a rational literal is a numeral that is not zero (§1.2); a division `{s} / {ds}`, with spaces, divides at run time and has no answer"
                         ),
                     ));
                 }
@@ -261,12 +287,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             i = j;
             out.push(Token { tok: Tok::TyParam(name, marks == 2), pos });
             continue;
-        }
-        if c == '/' {
-            return Err(Diag::at(
-                pos,
-                "`/` occurs only in a rational literal `n/d`, written as one token without spaces (§1.2)",
-            ));
         }
         if c == '"' {
             let mut s = String::new();
@@ -299,6 +319,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         let next = chars.get(i + 1).copied();
         let (tok, len) = match (c, next) {
             (':', Some('=')) => (Tok::ColonEq, 2),
+            ('=', Some('<')) => (Tok::Le, 2),
+            ('=', Some('=')) => (Tok::EqEq, 2),
+            ('>', Some('=')) => (Tok::Ge, 2),
+            ('\\', Some('=')) if chars.get(i + 2) == Some(&'=') => (Tok::NotEq, 3),
             (':', Some('-')) => (Tok::ColonDash, 2),
             ('-', Some('>')) => (Tok::Arrow, 2),
             ('(', _) => (Tok::LParen, 1),
@@ -316,8 +340,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             ('+', _) => (Tok::Plus, 1),
             ('-', _) | ('−', _) => (Tok::Minus, 1),
             ('*', _) | ('×', _) => (Tok::Times, 1),
-            ('<', _) | ('⟨', _) => (Tok::LAngle, 1),
-            ('>', _) | ('⟩', _) => (Tok::RAngle, 1),
+            ('⟨', _) => (Tok::LAngle, 1),
+            ('⟩', _) => (Tok::RAngle, 1),
+            ('<', _) => (Tok::Lt, 1),
+            ('>', _) => (Tok::Gt, 1),
+            ('≤', _) => (Tok::Le, 1),
+            ('≥', _) => (Tok::Ge, 1),
+            ('≠', _) => (Tok::NotEq, 1),
+            ('/', _) => (Tok::Slash, 1),
+            ('[', _) => (Tok::LBracket, 1),
+            (']', _) => (Tok::RBracket, 1),
             ('∃', _) => (Tok::Exists, 1),
             ('ν', _) => (Tok::New, 1),
             ('@', _) => {
@@ -352,7 +384,15 @@ mod tests {
     fn unicode_and_ascii_spellings_agree() {
         let a: Vec<Tok> = lex("(∃x:int) c⟨x⟩ . 0").unwrap().into_iter().map(|t| t.tok).collect();
         let b: Vec<Tok> = lex("(exists x:int) c<x> . 0").unwrap().into_iter().map(|t| t.tok).collect();
-        assert_eq!(a, b);
+        assert_eq!(a[..7], b[..7]);
+        // `<` and `>` are tokens of their own: the parser reads them as a send where an
+        // action stands, and as comparisons where a query stands.
+        assert_eq!((&a[7], &b[7]), (&Tok::LAngle, &Tok::Lt));
+        assert_eq!((&a[9], &b[9]), (&Tok::RAngle, &Tok::Gt));
+        let c: Vec<Tok> =
+            lex("a =< b ≤ c >= d ≥ e == f \\== g ≠ h").unwrap().into_iter().map(|t| t.tok).collect();
+        let ops: Vec<&Tok> = c.iter().skip(1).step_by(2).take(7).collect();
+        assert_eq!(ops, [&Tok::Le, &Tok::Le, &Tok::Ge, &Tok::Ge, &Tok::EqEq, &Tok::NotEq, &Tok::NotEq]);
     }
 
     #[test]
@@ -375,7 +415,11 @@ mod tests {
         assert_eq!(toks[3], Tok::TyParam("α".into(), true));
         assert_eq!(toks[4], Tok::Ident("α".into()));
         assert!(lex("1/0").unwrap_err().msg.contains("not a literal"));
-        assert!(lex("1 / 2").is_err());
+        // With spaces, or after a name, `/` is the division operator.
+        let toks: Vec<Tok> = lex("1 / 2 x/2 3/ 4").unwrap().into_iter().map(|t| t.tok).collect();
+        assert_eq!(toks[1], Tok::Slash);
+        assert_eq!(toks[4], Tok::Slash);
+        assert_eq!((&toks[6], &toks[7]), (&Tok::Int(Integer::from(3)), &Tok::Slash));
     }
 
     #[test]

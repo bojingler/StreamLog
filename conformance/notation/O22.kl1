@@ -1,0 +1,7 @@
+% case: O22-kl1
+% Rejected: an expression in a clause head, in the KL1-flavoured syntax.
+% expect: reject
+% reason: a clause head has variables only
+:- pred p(+int, -int).
+p(X + 1, Y) :- Y = X.
+main :- true.
