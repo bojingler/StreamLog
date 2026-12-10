@@ -68,6 +68,17 @@ pub enum Action {
     All(AllKind, Term, Term, Query),
 }
 
+/// A part of a process met by [`Proc::walk`].
+#[derive(Clone, Copy, Debug)]
+pub enum Part<'a> {
+    Term(&'a Term),
+    Cap(&'a Cap),
+    /// The variable of `∃`, of a receive or of a `wait`.
+    BindVar(&'a Var),
+    /// The name of a `ν`.
+    BindName(&'a Name),
+}
+
 /// Processes `P` (§1.5).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Proc {
@@ -150,6 +161,17 @@ impl Goal {
         }
     }
 
+    /// `G ▹ G'` as [`Goal::thread`], on a goal that is given away: its last `0` is replaced
+    /// by `cont`, without copying either goal and without recursion.
+    pub fn threaded(mut self, cont: Goal) -> Goal {
+        let mut g = &mut self;
+        while let Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) = g {
+            g = rest;
+        }
+        *g = cont;
+        self
+    }
+
     /// Free variables.
     pub fn collect_vars(&self, out: &mut BTreeSet<Var>) {
         match self {
@@ -205,6 +227,35 @@ impl Action {
                 let d = m.term(d);
                 let t = m.term(t);
                 Action::All(*kind, d, t, q.map(m))
+            }
+        }
+    }
+
+    /// Calls `f` on the parts of the action in the order in which [`Action::map`] meets them.
+    fn walk<'a>(&'a self, f: &mut dyn FnMut(Part<'a>)) {
+        let actual = |e: &'a Actual| match e {
+            Actual::Term(t) => Part::Term(t),
+            Actual::Cap(c) => Part::Cap(c),
+        };
+        match self {
+            Action::Send(a, b) | Action::Unify(a, b) => {
+                f(Part::Term(a));
+                f(Part::Term(b));
+            }
+            Action::Recv(k, x) | Action::Wait(k, x) => {
+                f(Part::Term(k));
+                f(Part::BindVar(x));
+            }
+            Action::Bind(w, t) => {
+                f(Part::Cap(w));
+                f(Part::Term(t));
+            }
+            Action::Call(_, es) | Action::Spawn(_, es) => es.iter().for_each(|e| f(actual(e))),
+            Action::Once(q) => q.args.iter().for_each(|t| f(Part::Term(t))),
+            Action::All(_, d, t, q) => {
+                f(Part::Term(d));
+                f(Part::Term(t));
+                q.args.iter().for_each(|t| f(Part::Term(t)));
             }
         }
     }
@@ -336,75 +387,88 @@ impl Proc {
 
     /// Free variables, value and promise variables alike.
     pub fn free_vars(&self) -> BTreeSet<Var> {
-        struct Fv {
-            bound: Vec<Var>,
-            free: BTreeSet<Var>,
-        }
-        impl Fv {
-            fn note(&mut self, x: &Var) {
-                if !self.bound.contains(x) {
-                    self.free.insert(x.clone());
+        // Binder ids are unique within a process, so a bound variable never coincides with a
+        // free one and scopes need not be closed.
+        let (mut bound, mut free) = (BTreeSet::new(), BTreeSet::new());
+        self.walk(&mut |part| match part {
+            Part::Term(t) => {
+                t.all_vars(|x| {
+                    if !bound.contains(x) {
+                        free.insert(x.clone());
+                    }
+                    true
+                });
+            }
+            Part::Cap(Cap::Var(x)) => {
+                if !bound.contains(x) {
+                    free.insert(x.clone());
                 }
             }
-        }
-        impl Mapper for Fv {
-            fn term(&mut self, t: &Term) -> Term {
-                for x in t.vars() {
-                    self.note(&x);
-                }
-                t.clone()
+            Part::BindVar(x) => {
+                bound.insert(x);
             }
-            fn cap(&mut self, c: &Cap) -> Cap {
-                if let Cap::Var(x) = c {
-                    self.note(x);
-                }
-                c.clone()
-            }
-            fn bind_var(&mut self, x: &Var) -> Var {
-                // Binder ids are unique within a process, so a bound variable never
-                // coincides with a free one and scopes need not be popped.
-                self.bound.push(x.clone());
-                x.clone()
-            }
-        }
-        let mut fv = Fv { bound: Vec::new(), free: BTreeSet::new() };
-        let _ = self.map(&mut fv);
-        fv.free
+            Part::Cap(Cap::Fut(_)) | Part::BindName(_) => {}
+        });
+        free
     }
 
     /// Free names `fn(P)` (§1.7); a write capability `φ!` counts as an occurrence of `φ`.
     pub fn free_names(&self) -> BTreeSet<Name> {
-        struct Fnames {
-            bound: Vec<Name>,
-            free: BTreeSet<Name>,
-        }
-        impl Mapper for Fnames {
-            fn term(&mut self, t: &Term) -> Term {
-                let mut ns = BTreeSet::new();
-                t.collect_names(&mut ns);
-                for n in ns {
-                    if !self.bound.contains(&n) {
-                        self.free.insert(n);
+        let (mut bound, mut free) = (BTreeSet::new(), BTreeSet::new());
+        self.walk(&mut |part| match part {
+            Part::Term(t) => {
+                t.any_subterm(true, |u| {
+                    if let Term::Name(n) = u {
+                        if !bound.contains(n) {
+                            free.insert(n.clone());
+                        }
                     }
-                }
-                t.clone()
+                    false
+                });
             }
-            fn cap(&mut self, c: &Cap) -> Cap {
-                if let Cap::Fut(n) = c {
-                    if !self.bound.contains(n) {
-                        self.free.insert(n.clone());
-                    }
+            Part::Cap(Cap::Fut(n)) => {
+                if !bound.contains(n) {
+                    free.insert(n.clone());
                 }
-                c.clone()
             }
-            fn bind_name(&mut self, n: &Name) -> Name {
-                self.bound.push(n.clone());
-                n.clone()
+            Part::BindName(n) => {
+                bound.insert(n);
+            }
+            Part::Cap(Cap::Var(_)) | Part::BindVar(_) => {}
+        });
+        free
+    }
+
+    /// Calls `f` on the terms, the capabilities and the binders of the process, in the order
+    /// in which [`Proc::map`] meets them, without building anything and without recursion.
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(Part<'a>)) {
+        let mut todo = vec![self];
+        while let Some(p) = todo.pop() {
+            match p {
+                Proc::Nil => {}
+                Proc::Act(a, rest) => {
+                    a.walk(f);
+                    todo.push(rest);
+                }
+                Proc::If(q, p1, p2) => {
+                    q.args.iter().for_each(|t| f(Part::Term(t)));
+                    todo.push(p2);
+                    todo.push(p1);
+                }
+                Proc::Par(p1, p2) => {
+                    todo.push(p2);
+                    todo.push(p1);
+                }
+                Proc::NewChan(n, _, _, rest) | Proc::NewFut(n, _, rest) => {
+                    f(Part::BindName(n));
+                    todo.push(rest);
+                }
+                Proc::Exists(x, _, rest) => {
+                    f(Part::BindVar(x));
+                    todo.push(rest);
+                }
             }
         }
-        let mut f = Fnames { bound: Vec::new(), free: BTreeSet::new() };
-        let _ = self.map(&mut f);
-        f.free
     }
 
     /// Replaces one name by another throughout (used when a `ν` binder is executed).

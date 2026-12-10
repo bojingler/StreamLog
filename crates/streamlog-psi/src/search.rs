@@ -50,7 +50,10 @@ pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<
         }
         Goal::Unify(t1, t2, rest) => match mgu(&t1, &t2) {
             Some(eta) => {
-                stack.push(Branch { r: eta.apply(&r), goal: eta.apply_goal(&rest) });
+                let (mut r, mut goal) = (r, *rest);
+                eta.apply_mut(&mut r);
+                eta.apply_goal_mut(&mut goal);
+                stack.push(Branch { r, goal });
                 Ok(SRule::Unify)
             }
             None => Ok(SRule::Fail),
@@ -87,7 +90,9 @@ pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<
                     return Err(format!("S-CALL: `{}` called with the wrong number of arguments", q.pred));
                 }
                 let theta = Subst(variant.params.iter().cloned().zip(q.args.iter().cloned()).collect());
-                branches.push(Branch { r: r.clone(), goal: theta.apply_goal(&variant.body.thread(&rest)) });
+                let mut goal = variant.body.threaded((*rest).clone());
+                theta.apply_goal_mut(&mut goal);
+                branches.push(Branch { r: r.clone(), goal });
             }
             stack.extend(branches.into_iter().rev());
             Ok(SRule::Call)
@@ -185,9 +190,12 @@ pub fn branch_variant(a: &Branch, b: &Branch) -> bool {
     ta.len() == tb.len() && ta.iter().zip(&tb).all(|(x, y)| match_terms(x, y, &mut fwd, &mut bwd))
 }
 
-/// `Ξ ≐ Ξ'`: same length and branch-wise variants, each pair by its own renaming.
+/// `Ξ ≐ Ξ'`: same length and branch-wise variants, each pair by its own renaming. Equal
+/// branches are variants by the identity, and are found so first: a task's search and its
+/// traversal witness draw the same fresh variables, so their branches are mostly equal, and
+/// the validator compares them after every transition.
 pub fn stack_variant(a: &Stack, b: &Stack) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| branch_variant(x, y))
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || branch_variant(x, y))
 }
 
 // ---------------------------------------------------------------------------------------

@@ -2,9 +2,9 @@
 //! be opened is reported and skipped: whether a machine has a GPU is not a property of
 //! the code. A device that opens must pass.
 
-use streamlog_delta::Cpu;
 use streamlog_delta::conformance::{self, Rng};
 use streamlog_delta::datalog;
+use streamlog_delta::{Cores, Cpu};
 use streamlog_devices::{NAMES, check, extensions, probe, xpu_members};
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
@@ -36,11 +36,24 @@ fn the_devices_without_hardware_always_run() {
     assert_eq!(NAMES[0], "cpu");
 }
 
+/// `cores` hands the parts of its steps to the pool of the process. With parts of a single
+/// element, every step of every primitive is cut into as many parts as there are threads,
+/// and its results must still be those of `cpu`.
+#[test]
+fn cores_conforms_on_the_pool_with_every_step_cut_into_parts() {
+    let pooled = Cores::with_workers(16, 1, streamlog_devices::pool::pool());
+    assert_eq!(conformance::check(&pooled, 2026, 60, 3000), Ok(60));
+    let few = Cores::with_workers(3, 7, std::sync::Arc::new(streamlog_devices::pool::Pool::new(2)));
+    assert_eq!(conformance::check(&few, 7, 60, 3000), Ok(60));
+}
+
 #[test]
 fn metal_conforms_where_there_is_a_metal_device() {
     let ran = conforms("metal", 150, 1000);
-    // On the machine this is developed on, the device must be there.
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    // On the machine this is developed on, the device must be there; a Mac of GitHub's
+    // runners is a virtual machine and may have no GPU.
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) && std::env::var_os("GITHUB_ACTIONS").is_none()
+    {
         assert!(ran, "an Apple silicon Mac has a Metal device");
     }
 }

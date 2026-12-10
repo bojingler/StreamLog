@@ -10,8 +10,104 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.2` (2026-12-10), the second push after the release; `0.1.1` was the first
-(2026-12-09). Implements specification v0.8.
+Version `0.1.3` (2026-12-10), the third push after the release; `0.1.2` (2026-12-10) and
+`0.1.1` (2026-12-09) came before. Implements specification v0.8.
+
+### Added (0.1.3)
+
+- Continuous integration (`.github/workflows/ci.yml`): every push to `main` and every pull
+  request runs the format check, the lints, every test, the conformance cases on both
+  machines and on `cpu`, `rows`, `host` and `cores`, and the device checks of `host` and
+  `cores`, on GitHub's runners for Linux, macOS and Windows; on Linux also the Lean proofs
+  with the scan for `sorry`, and the loom model check. The runners have no GPU. It is not
+  yet required before a push lands. The two tests that require a Metal device on Apple
+  silicon accept its absence on GitHub's runners, whose Macs are virtual machines.
+- A pool of threads for `cores` (`streamlog-devices`, `pool.rs`): started once, at its
+  first use, with a thread for every core but one; the caller of a step takes parts too, so
+  steps inside steps and steps from several threads at once always finish, and a panic of
+  a part is passed on after every part has returned. `cores` hands the parts of each step
+  to its `Workers` (`streamlog-delta`): scoped threads per step by default, the pool in the
+  device that `streamlog-devices` opens by name. The pool lends the data of a step to
+  threads that outlive it, so it needs `unsafe`, and lives in the crate that already had
+  it. Tested on its own, and with the conformance tests of `cores` with every step cut into
+  parts of one element.
+
+### Changed (0.1.3): shorter checks, and `cores` on many cores
+
+No result changes. The test step of the verification took 120 s on the Linux machine with
+0.1.2 and 64 s now; the slowest tests are named below with their times there.
+
+- The reference machine looked, after every step, at how deeply every goal of every branch
+  of a search nested, which made a search quadratic in its size; it now measures only what
+  the step changed (the branches it made, and the process unless the step was a search
+  step), and stops at the same step as before. A search step substituted into the whole
+  goal of a branch by building it anew; the substitution is now made in place, so nothing
+  is allocated where nothing changes, and `▹` reuses the goals it is given. With both, the
+  differential test of generated queries against the reference went from 41.4 s to 15.1 s
+  and the test of Theorem 4 from 20.9 s to 7.2 s.
+- The validator: a search stack and its traversal witness draw the same fresh variables,
+  so their branches are mostly equal, and equal branches are now accepted as variants
+  before a renaming is searched for; the free variables and names of a process are
+  collected by walking it instead of building a copy; looking at a term without subterms
+  allocates nothing. The deep tests went from 11.8 s to 6.9 s.
+- `ext(p)` on a device found the rules of each component, the relations it reads, and the
+  tables it may use by looking through all of them, for every component: a chain of `n`
+  predicates cost `n²`. They are now found once, and a component is given only the tables
+  it reads. The tests of `ext(p)` (`streamlog-delta`, `--test datalog`), nearly all of
+  their time in a long chain, went from 10.0 s to 0.4 s.
+- `ext(p)` on a device turns a large result back into terms in parts, on as many threads as
+  the machine has (`datalog::decode`); on one thread this took 0.67 s of 2.3 s at 5.1 M
+  rows on `cores` on the Linux machine, and the same on every device. Errors are reported
+  as before. On Linux it costs `cpu` about 0.1 s at 0.8 M rows (below).
+- `cores` hands its steps to the pool (above). On the Linux machine one benchmark run
+  started 82,668 threads before and 290 now.
+
+### Measured on Linux (0.1.3; 2026-12-10)
+
+On x1, otherwise idle, `streamlog bench`, release builds, each the median of five runs
+(three at 20.4 M rows), 0.1.2 and 0.1.3 in turn (01:34 to 01:59). README, *Speed*, has the
+table.
+
+- Bottom-up, 5.1 M rows, two rounds, before and after: `cpu` 5.556 s and 5.755 s, 5.161 s
+  and 5.371 s; `cores` 2.141 s and 2.273 s, 1.257 s and 1.380 s; `opencl` 1.488 s and
+  1.497 s, 1.044 s and 1.055 s; `cuda` 1.248 s and 1.256 s, 0.758 s and 0.771 s; `xpu`
+  2.158 s and 2.289 s, 1.266 s and 1.398 s. At 826,330 rows `cores` 0.359 s and 0.206 s,
+  `cuda` 0.195 s and 0.135 s; at 20.4 M rows `cores` 8.926 s and 5.739 s, `cuda` 5.973 s
+  and 4.078 s.
+- `cores` of 0.1.3 at 5.1 M rows, its threads limited by `taskset`, two rounds: 16
+  threads 1.248 s and 1.224 s, 32 threads 1.230 s and 1.212 s, 64 threads 1.193 s and
+  1.206 s, 128 threads 1.347 s and 1.359 s. It no longer starts threads, but gains nothing
+  past 16 (ROADMAP, 0.3).
+- `cpu` at 826,330 rows, nine runs of each with `cpu` alone: 0.76 to 0.91 s before
+  (median 0.81 s), 0.83 to 0.93 s after (median 0.92 s); 0.77 to 0.80 s in three runs of
+  a build of 0.1.3 that decodes on one thread. The decoding in parts costs `cpu` about
+  0.1 s there and saves CUDA 0.06 s; the cause is not known yet (ROADMAP, 0.3).
+- Batches (64 of 256 requests, four at a time) on 5.1 M rows, after: `cpu` 0.605 s and
+  0.675 s, `cores` 0.691 s and 0.727 s (0.536 s and 0.599 s on 16 threads), `cuda` 0.766 s
+  and 0.767 s.
+
+### Measured on the M4 Max (0.1.3; 2026-12-10)
+
+A timed run of 0.1.3 at 01:48, on a machine that the other sessions had made silent; the
+system's own load remained (total CPU 6.5 to 7 % before the start, samples up to 18 %).
+Against the timed run of 0.1.2 at 00:24:
+
+- Bottom-up: `cores` 0.344 s at 5.1 M rows (0.570 s), 0.069 s at 826,330 rows (0.118 s);
+  `cpu` 3.632 s (3.843 s) and 0.552 s (0.584 s); `metal` 2.388 s (2.555 s); `opencl`
+  3.977 s (4.122 s). Three independent closures on `xpu` 0.101 s (0.228 s).
+- Top-down and one `all`, which 0.1.3 did not change: one worker 9.09 M LIPS (9.06 M),
+  sixteen 92.39 M (94.16 M); one `all` on sixteen 0.197 s (0.183 s). 0.1.3 changed no code
+  there; this run had the higher load above.
+
+### Verified (0.1.3)
+
+On the final sources: the whole verification on the M4 Max (165 tests, 124 conformance
+cases on PIM and on every device, Metal and OpenCL included, every device check, the
+generated programs, the Lean proofs with nothing outside `Open.lean`, loom) and the heavy
+property runs there (`STREAMLOG_PROPERTY_RUNS=2000`, `STREAMLOG_PIM_REPEATS=50`,
+`STREAMLOG_DEVICE_RUNS=300`: 165 passed in 429 s); on Linux the whole verification with
+OpenCL, CUDA and `xpu` on the RTX 4090, without Lean. Windows was not run on a machine of
+ours; CI runs the tests there from this push on.
 
 ### Changed (0.1.2): faster, most of all on Linux
 
@@ -35,7 +131,7 @@ No result changes; the whole verification passes on the final sources (below).
   which merge the longest runs, no longer run on one or two threads. The result is the
   same, element for element.
 
-### Measured on Linux (2026-12-09 and 2026-12-10)
+### Measured on Linux (0.1.2; 2026-12-09 and 2026-12-10)
 
 On x1 (an AMD Threadripper PRO 9985WX, 64 cores and 128 threads; an NVIDIA GeForce RTX
 4090; Ubuntu 26.04), otherwise idle, `streamlog bench`, release builds, each the median of
@@ -63,7 +159,7 @@ five runs, 0.1.1 and 0.1.2 in turn, twice (23:46 to 00:15). The tables are in RE
   about 2, is the processor's: about 3,300 instructions per inference at 3.3 per cycle,
   with 0.4 % of loads missing the first-level cache.
 
-### Measured on the M4 Max (2026-12-10)
+### Measured on the M4 Max (0.1.2; 2026-12-10)
 
 A timed run of 0.1.2 at 00:24, on a machine that the other sessions had made silent
 (total CPU 4.7 to 5.9 % before the start), against the timed runs of 2026-12-08; README,

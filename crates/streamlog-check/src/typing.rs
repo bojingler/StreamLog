@@ -47,7 +47,7 @@ fn show(t: &Term) -> String {
 
 /// `gr_Γ(t)`: every variable of `t` is `ᵍ` in `Γ`.
 pub fn ground(g: &Gamma, t: &Term) -> bool {
-    t.vars().iter().all(|x| g.get(x).is_some_and(|(_, gr)| *gr))
+    t.all_vars(|x| g.get(x).is_some_and(|(_, gr)| *gr))
 }
 
 /// `Γ ⊕ g(t̄)`: marks every variable of `t̄` as ground.

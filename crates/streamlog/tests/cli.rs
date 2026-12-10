@@ -371,7 +371,10 @@ fn the_devices_are_listed_and_the_ones_without_hardware_are_always_there() {
         assert!(here.iter().any(|d| d == name), "{name}: {here:?}");
     }
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        assert!(here.iter().any(|d| d == "metal"), "{here:?}");
+        // A Mac of GitHub's runners is a virtual machine and may have no GPU.
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            assert!(here.iter().any(|d| d == "metal"), "{here:?}");
+        }
         assert!(!here.iter().any(|d| d == "cuda"), "{here:?}");
     }
 }

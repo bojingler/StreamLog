@@ -1,6 +1,6 @@
 //! Running a program on the reference machine under a scheduler.
 
-use crate::machine::{Enabled, Fired, Machine, State};
+use crate::machine::{Enabled, Fired, Machine, Rule, State, Status, Task};
 use streamlog_core::{Label, Outcome, Symbol, TaskId, Term};
 
 /// How the next actor is chosen among the tasks that have a transition of their own.
@@ -37,13 +37,29 @@ pub enum End {
 /// costs time in proportion to the depth.
 pub const MAX_TASK_NESTING: usize = 50_000;
 
-/// How deeply the process of the task, or a goal of its search, nests.
-fn nesting(task: &crate::machine::Task) -> usize {
-    let goals = match &task.status {
-        crate::machine::Status::Srch(stack, _) => stack.iter().map(|b| b.goal.depth()).max().unwrap_or(0),
+/// How many branches at the bottom of the task's search stack its next step cannot change. A
+/// step changes a stack only at its top (a search step replaces the top branch by the
+/// branches it makes, an answer is taken from the top) or makes a new one when a query
+/// starts.
+fn settled(task: Option<&Task>) -> usize {
+    match task.map(|t| &t.status) {
+        Some(Status::Srch(stack, _)) => stack.len().saturating_sub(1),
         _ => 0,
+    }
+}
+
+/// Whether the process of the task, or a goal of its search, nests more than
+/// [`MAX_TASK_NESTING`] levels after a step by `rule`. Only what the step may have changed
+/// is measured: the process unless the step was a search step, and the branches above the
+/// `settled` ones. The rest was measured after the step that made it, so the run stops at
+/// the same step as if everything were measured, and a search of many branches is not
+/// walked in full after each of its steps.
+fn too_deep(task: &Task, rule: Rule, settled: usize) -> bool {
+    let goals = match &task.status {
+        Status::Srch(stack, _) => stack.iter().skip(settled).any(|b| b.goal.depth() > MAX_TASK_NESTING),
+        _ => false,
     };
-    task.proc.depth().max(goals)
+    goals || (rule != Rule::Search && task.proc.depth() > MAX_TASK_NESTING)
 }
 
 /// The environment of a run: asked for an input only when the state is quiescent.
@@ -133,9 +149,10 @@ pub fn run(
             };
             (actor, None)
         };
+        let settled = settled(state.tasks.get(&actor));
         let fired = machine.step(state, &actor, input.as_ref())?;
         steps += 1;
-        if state.tasks.get(&actor).is_some_and(|task| nesting(task) > MAX_TASK_NESTING) {
+        if state.tasks.get(&actor).is_some_and(|task| too_deep(task, fired.rule, settled)) {
             return Ok((trace, End::Deep));
         }
         if streamlog_memory::exceeded() {

@@ -33,6 +33,56 @@ impl Subst {
     pub fn apply_goal(&self, g: &Goal) -> Goal {
         if self.0.is_empty() { g.clone() } else { g.map(&mut SubstMapper(self)) }
     }
+    /// Applies the substitution to a term in place: the same result as [`Subst::apply`], but
+    /// only the occurrences of variables of the domain are replaced, so nothing is
+    /// allocated where nothing changes.
+    pub fn apply_mut(&self, t: &mut Term) {
+        if !self.0.is_empty() {
+            self.replace(vec![t]);
+        }
+    }
+    /// Applies the substitution to a goal in place, as [`Subst::apply_mut`] does to a term:
+    /// the same result as [`Subst::apply_goal`]. A step of the reference machine's search
+    /// substitutes into the whole goal of a branch, most of which an equation leaves as it
+    /// is; building it anew at every step was most of the time of a search.
+    pub fn apply_goal_mut(&self, g: &mut Goal) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut terms: Vec<&mut Term> = Vec::new();
+        let mut g = g;
+        loop {
+            match g {
+                Goal::True => break,
+                Goal::Unify(a, b, rest) => {
+                    terms.push(a);
+                    terms.push(b);
+                    g = rest;
+                }
+                Goal::Call(q, rest) => {
+                    terms.extend(q.args.iter_mut());
+                    g = rest;
+                }
+                Goal::Exists(_, _, rest) => g = rest,
+            }
+        }
+        self.replace(terms);
+    }
+    /// Replaces the variables of the domain in these terms by their images. An image is not
+    /// looked into: the substitution is idempotent. Set values are ground and not looked into.
+    fn replace(&self, mut terms: Vec<&mut Term>) {
+        while let Some(t) = terms.pop() {
+            if let Term::Var(x) = &*t {
+                if let Some(image) = self.0.get(x) {
+                    *t = image.clone();
+                }
+                continue;
+            }
+            if let Term::Ctor(_, args) | Term::Tup(args) = t {
+                terms.extend(args.iter_mut());
+            }
+        }
+    }
     /// Applies the substitution to a process. The binders of the process must be apart
     /// from the domain and the image of the substitution, which holds for every process
     /// of a task because binder identifiers are unique within the task.

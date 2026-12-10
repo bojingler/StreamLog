@@ -188,13 +188,17 @@ of them, as long as each primitive returns exactly what the table above says.
 
 The `cores` device (`crates/streamlog-delta/src/cores.rs`) replaces all of them with
 algorithms suited to a CPU, and uses no kernel. Each primitive is cut into consecutive
-parts, at most one per thread and none smaller than a grain (32,768 elements by default);
-each part runs on a scoped thread, and every element of a result is written by the part
-that owns it. `sort` packs the columns of a row of up to three columns and its index into
-one integer and sorts those by a merge sort (parts sorted side by side, then merged in
-pairs, each round cut among all threads by binary search in both runs, so that every
-thread writes its own piece of the merged result); wider tables are sorted by comparing
-rows. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
+parts, at most one per thread and none smaller than a grain (32,768 elements by default).
+The parts of a step run at the same time on the device's workers (the trait `Workers`):
+scoped threads started for the step, unless others are given. The device that
+`streamlog-devices` opens by the name `cores` gives the pool of the process, threads
+started once at its first use (`crates/streamlog-devices/src/pool.rs`): started anew for
+every step, threads cost more than many steps on a machine of 128 threads. Every element of
+a result is written by the part that owns it. `sort` packs the columns of a row of up to
+three columns and its index into one integer and sorts those by a merge sort (parts sorted
+side by side, then merged in pairs, each round cut among all threads by binary search in
+both runs, so that every thread writes its own piece of the merged result); wider tables
+are sorted by comparing rows. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
 search; `difference` searches `b` the same way.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
@@ -244,8 +248,8 @@ How each is run:
 The tests themselves were tested: a device with one of sixteen injected faults fails item 1
 for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
 grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
-boundary between parts is crossed; six faults put by hand at those boundaries (a wrong
-base in `scan`, a wrong range in `compact`, a wrong first row in `unique` and in the
+boundary between parts is crossed, on scoped threads and on the pool; six faults put by
+hand at those boundaries (a wrong base in `scan`, a wrong range in `compact`, a wrong first row in `unique` and in the
 column-wise outputs, a misplaced odd run in the merge, a run of equal rows one short in
 `join`) were each caught by that test.
 
@@ -299,9 +303,10 @@ is a change to the language, which comes from the specification (§6). It become
 default device only if timed runs show it beating the best single device on real
 programs.
 
-The GPU APIs are foreign code. `crates/streamlog-devices` is the one crate of the workspace
-that contains `unsafe`; it has no dependency outside the workspace, and a build needs no
-SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
+The GPU APIs are foreign code, and the pool of `cores` lends the data of a step to threads
+that outlive it. `crates/streamlog-devices` is the one crate of the bulk engine that
+contains `unsafe` (the other in the workspace is `streamlog-memory`, for its allocator); it
+has no dependency outside the workspace, and a build needs no SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
 libraries loaded at run time by the dynamic loader of a Unix system. On Windows, which loads
 libraries differently, those two are not built yet. A machine without a device says so when
 the device is opened.

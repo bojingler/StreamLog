@@ -40,7 +40,7 @@ use streamlog_core::{Label, Outcome, Symbol};
 use streamlog_delta::conformance::{Rng, constant};
 use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
 use streamlog_delta::engine::Rows;
-use streamlog_delta::{Arg, Cores, Engine, Request};
+use streamlog_delta::{Arg, Engine, Request};
 use streamlog_pim::{Config, Event};
 use streamlog_syntax::{Syntax, load};
 
@@ -436,7 +436,7 @@ fn bottom_up(options: &Options) -> Result<(), String> {
 const BATCH: usize = 256;
 
 fn batches(options: &Options) -> Result<(), String> {
-    let found = datalog::evaluate(&Cores::new(), &closure(options.nodes, options.edges, 1))?;
+    let found = datalog::evaluate(&streamlog_devices::cores(), &closure(options.nodes, options.edges, 1))?;
     let path = Symbol::new("path");
     let rows = found.ext[&path].len();
     let ext: BTreeMap<Symbol, Rows> = found.ext.into_iter().map(|(p, rows)| (p, Arc::new(rows))).collect();

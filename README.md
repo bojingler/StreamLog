@@ -62,7 +62,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.2`, the second push after the first alpha release `0.1.0`, implementing
+Version `0.1.3`, the third push after the first alpha release `0.1.0`, implementing
 specification v0.8 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -110,10 +110,11 @@ applications each release opens, and [`CHANGELOG.md`](CHANGELOG.md) for what has
 
 ## Speed
 
-Measured on 2026-12-10 at 00:24 on an Apple M4 Max (12 performance and 4 efficiency cores),
-version 0.1.2: `streamlog bench`, release build, each time the median of five runs, on a
-machine that the other sessions on it had made silent (total CPU 4.7 to 5.9 % before the
-start, none of it this project's). These are measurements of an untuned implementation,
+Measured on 2026-12-10 at 01:48 on an Apple M4 Max (12 performance and 4 efficiency cores),
+version 0.1.3: `streamlog bench`, release build, each time the median of five runs, on a
+machine that the other sessions on it had made silent; what remained was the system's own
+(total CPU 6.5 to 7 % before the start, samples up to 18 %: the window server, the kernel,
+daemons). These are measurements of an untuned implementation,
 not claims. The numbers of the builds before, and how each change moved them, are in the
 CHANGELOG.
 
@@ -123,14 +124,14 @@ inference is a call of a pure predicate. Each task does the same work, alone on 
 
 | Workers | Tasks | Inferences | Seconds | LIPS | Times one worker |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 4,473,601 | 0.494 | 9.06 M | 1.0 |
-| 4 | 4 | 17,894,404 | 0.512 | 34.97 M | 3.9 |
-| 8 | 8 | 35,788,808 | 0.557 | 64.27 M | 7.1 |
-| 12 | 12 | 53,683,212 | 0.618 | 86.80 M | 9.6 |
-| 16 | 16 | 71,577,616 | 0.760 | 94.16 M | 10.4 |
+| 1 | 1 | 4,473,601 | 0.492 | 9.09 M | 1.0 |
+| 4 | 4 | 17,894,404 | 0.526 | 34.04 M | 3.7 |
+| 8 | 8 | 35,788,808 | 0.533 | 67.09 M | 7.4 |
+| 12 | 12 | 53,683,212 | 0.633 | 84.80 M | 9.3 |
+| 16 | 16 | 71,577,616 | 0.775 | 92.39 M | 10.2 |
 
-A task that takes 0.49 s alone takes 0.62 s among twelve, as many as there are
-performance cores, and 0.76 s among sixteen, when the efficiency cores are in use. One
+A task that takes 0.49 s alone takes 0.63 s among twelve, as many as there are
+performance cores, and 0.78 s among sixteen, when the efficiency cores are in use. One
 worker is 14 % faster than with the build of 2026-12-08 (7.95 M): unification no longer
 allocates, which cost much more under the allocator of Linux than here (below). Before
 that, the largest step was the occurs check, which stopped walking terms known to be
@@ -148,11 +149,11 @@ The calls were counted and equal to the number known in advance in every run.
 
 | Workers | `all`: parts | Seconds | LIPS | Times one worker | `once`: parts | Seconds | LIPS | Times one worker |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0 | 1.690 | 9.04 M | 1.0 | 0 | 1.690 | 9.04 M | 1.0 |
-| 4 | 9 | 0.431 | 35.41 M | 3.9 | 13 | 0.431 | 35.44 M | 3.9 |
-| 8 | 40 | 0.247 | 61.95 M | 6.8 | 54 | 0.260 | 58.86 M | 6.5 |
-| 12 | 85 | 0.196 | 78.04 M | 8.6 | 76 | 0.207 | 73.93 M | 8.2 |
-| 16 | 100 | 0.183 | 83.34 M | 9.2 | 95 | 0.207 | 73.76 M | 8.2 |
+| 1 | 0 | 1.682 | 9.08 M | 1.0 | 0 | 1.684 | 9.07 M | 1.0 |
+| 4 | 15 | 0.436 | 34.99 M | 3.9 | 17 | 0.435 | 35.11 M | 3.9 |
+| 8 | 45 | 0.249 | 61.28 M | 6.7 | 51 | 0.263 | 58.11 M | 6.4 |
+| 12 | 75 | 0.203 | 75.15 M | 8.3 | 97 | 0.217 | 70.39 M | 7.8 |
+| 16 | 111 | 0.197 | 77.35 M | 8.5 | 98 | 0.213 | 71.78 M | 7.9 |
 
 `once` costs about what `all` costs: keeping its parts in depth-first order and holding
 their answers is cheap next to the search. A single query gains less from the workers
@@ -167,33 +168,37 @@ already known are removed. Every device computed the same relation with the same
 
 | Graph | Rows of `ext(path)` | Inferences | `cpu` | `cores` | `metal` | `opencl` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 nodes, 2,500 edges | 826,330 | 2,069,167 | 0.584 s, 3.54 M LIPS | 0.118 s, 17.51 M LIPS | 1.073 s, 1.93 M LIPS | 1.420 s, 1.46 M LIPS |
-| 2,500 nodes, 6,500 edges | 5,100,800 | 13,206,455 | 3.843 s, 3.44 M LIPS | 0.570 s, 23.18 M LIPS | 2.555 s, 5.17 M LIPS | 4.122 s, 3.20 M LIPS |
+| 1,000 nodes, 2,500 edges | 826,330 | 2,069,167 | 0.552 s, 3.75 M LIPS | 0.069 s, 29.83 M LIPS | 1.055 s, 1.96 M LIPS | 1.405 s, 1.47 M LIPS |
+| 2,500 nodes, 6,500 edges | 5,100,800 | 13,206,455 | 3.632 s, 3.64 M LIPS | 0.344 s, 38.37 M LIPS | 2.388 s, 5.53 M LIPS | 3.977 s, 3.32 M LIPS |
 
 What this says and does not say:
 
 - `cores`, the same primitives cut into parts on 16 threads, is the fastest device here:
-  4.9 and 6.7 times as fast as `cpu`, and 9.1 and 4.5 times as fast as Metal. On this
-  machine, for this program, the CPU's cores beat its GPU at both sizes.
+  8.0 and 10.6 times as fast as `cpu`, and 15.3 and 6.9 times as fast as Metal. On this
+  machine, for this program, the CPU's cores beat its GPU at both sizes. Since 0.1.3 the
+  parts run on threads started once, not for every step, which took the five million rows
+  from 0.570 s to 0.344 s.
 - The GPU pays off against `cpu` only on the larger relation, and modestly: Metal is 1.5
   times as fast as `cpu` at five million rows and half as fast at eight hundred thousand.
   OpenCL is slower than `cpu` at both sizes.
 - `cpu` is the reference device: sequential, written to be plain, so "faster than `cpu`"
   is a low bar.
 - `xpu`, every conforming device at once, ran as fast as `cores`: the closure of 1,000
-  nodes in 0.118 s on both; three independent closures of that size in 0.228 s against
-  0.223 s (`cpu` 0.734 s, `metal` 3.115 s); and 64 batches of 256 requests `path(k, y)`,
-  four in flight, in 0.156 s against 0.154 s (`cpu` 0.160 s, `metal` 1.567 s). It
-  measures its members when it starts (Metal 0.007 to 0.008 and OpenCL 0.006 of the speed
-  of `cores`) and so gives them nothing here. It is not the default.
+  nodes in 0.069 s on both; three independent closures of that size in 0.101 s on both
+  (`cpu` 0.604 s, `metal` 3.023 s); and 64 batches of 256 requests `path(k, y)`, four in
+  flight, in 0.134 s against 0.135 s (`cpu` 0.162 s, `metal` 1.593 s). It measures its
+  members when it starts (Metal 0.007 and OpenCL 0.006 of the speed of `cores`) and so
+  gives them nothing here. It is not the default.
+- The same batches on the five million rows took 0.342 s on `cores`, 0.426 s on `cpu`,
+  2.335 s on Metal and 2.957 s on OpenCL.
 - The two parts count different things and cannot be compared with each other.
 - One machine, one slot, one program each.
 
 **On Linux**, the machine x1: an AMD Threadripper PRO 9985WX (64 cores, 128 threads) and
-an NVIDIA GeForce RTX 4090 under Ubuntu 26.04. Measured from 23:46 on 2026-12-09 to 00:15
-on 2026-12-10 on the otherwise idle machine: `streamlog bench`, release builds, each time
-the median of five runs, the builds of 0.1.1 and 0.1.2 in turn, twice. Where the two
-rounds differ, both are given.
+an NVIDIA GeForce RTX 4090 under Ubuntu 26.04, otherwise idle: `streamlog bench`, release
+builds, each time the median of five runs. Top-down and one `all` were measured from 23:46
+on 2026-12-09 to 00:15 on 2026-12-10, the builds of 0.1.1 and 0.1.2 in turn, twice (0.1.3
+changed nothing there). Where the two rounds differ, both are given.
 
 | | 0.1.1 | 0.1.2 |
 | --- | ---: | ---: |
@@ -205,11 +210,18 @@ rounds differ, both are given.
 | One `all`, 32 workers | 0.509 s, 0.509 s | 0.187 s, 0.188 s |
 | One `all`, 128 workers | 0.234 s, 0.236 s | 0.191 s, 0.193 s |
 
-| Rows of `ext(path)` (0.1.2) | `cpu` | `cores` (128 threads) | `opencl` | `cuda` |
-| ---: | ---: | ---: | ---: | ---: |
-| 826,330 | 0.783 s | 0.330 s | 0.394 s | 0.195 s |
-| 5,100,800 | 5.545 s, 5.463 s | 2.083 s, 2.232 s | 1.488 s, 1.496 s | 1.248 s, 1.254 s |
-| 20,403,599 | 25.627 s | 8.937 s | 6.589 s | 6.052 s |
+Bottom-up was measured from 01:34 to 01:47 on 2026-12-10, the builds of 0.1.2 and 0.1.3 in
+turn: twice at 5.1 M rows, once at the other sizes; at 20.4 M rows the median of three
+runs, without OpenCL.
+
+| Rows of `ext(path)` | Build | `cpu` | `cores` (128 threads) | `opencl` | `cuda` |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 826,330 | 0.1.2 | 0.806 s | 0.359 s | 0.342 s | 0.195 s |
+| | 0.1.3 | 0.911 s | 0.206 s | 0.302 s | 0.135 s |
+| 5,100,800 | 0.1.2 | 5.556 s, 5.755 s | 2.141 s, 2.273 s | 1.488 s, 1.497 s | 1.248 s, 1.256 s |
+| | 0.1.3 | 5.161 s, 5.371 s | 1.257 s, 1.380 s | 1.044 s, 1.055 s | 0.758 s, 0.771 s |
+| 20,403,599 | 0.1.2 | 25.865 s | 8.926 s | | 5.973 s |
+| | 0.1.3 | 25.375 s | 5.739 s | | 4.078 s |
 
 - In 0.1.1 one worker here was 3.7 times as slow as one core of the M4 Max with the build
   of the time (7.95 M), and half of its time went into the system's memory allocator:
@@ -221,17 +233,31 @@ rounds differ, both are given.
 - Top-down, with every task alone on a worker, 128 workers do 78 times the work of one.
   One `all` gains up to 32 workers and no further: its steps are cheaper now, its hand-over
   is not.
-- CUDA is the fastest device here at every size: 1.5 to 1.8 times as fast as `cores` and
-  about 4 times as fast as `cpu`. That is partly because `cores` is held back on this
-  machine: it is little faster on 128 threads than on 16, since every parallel step starts
-  its threads anew (82,668 in one benchmark run), and the rows of its result are turned into
-  terms on one thread (0.67 s of the 2.3 s at five million rows). The sixteen cores of the
-  M4 Max took 0.570 s for the five million rows. [ROADMAP](ROADMAP.md) plans the cure.
-- `xpu` measures its members on one small batch and put CUDA at 0.13 of the speed of
-  `cores`, so it gave most batches to `cores`: 0.365 s for the smallest closure, against
-  0.195 s on CUDA alone.
-- Batches of requests gain nothing from any device here: 64 batches of 256 requests took
-  0.27 to 0.49 s on 826,330 rows, `cpu` the fastest.
+- 0.1.3 turns the rows of a large result back into terms in parts, on every thread, which
+  every device gains from (CUDA took 1.25 s for the five million rows before, 0.76 s
+  after), and `cores` runs its steps on threads started once (82,668 thread starts in one
+  benchmark run before, 290 after). CUDA is still the fastest device here at every size:
+  1.4 to 1.8 times as fast as `cores`, and 6 to 7 times as fast as `cpu`.
+- `cores` no longer starts threads, but it is no faster on 128 threads than on 16. Limited
+  by `taskset` and measured in turn, twice, it took 1.248 and 1.224 s for the five million
+  rows on 16 threads, 1.230 and 1.212 s on 32, 1.193 and 1.206 s on 64, and 1.347 and
+  1.359 s on 128; the sixteen cores of the M4 Max take 0.344 s. What holds it back here is
+  no longer the threads; [ROADMAP](ROADMAP.md) (0.3) says what is suspected.
+- `cpu` is about 0.1 s slower at 826,330 rows with 0.1.3. With `cpu` alone, nine runs of
+  each build in turn took 0.76 to 0.91 s with 0.1.2 (median 0.81 s) and 0.83 to 0.93 s
+  with 0.1.3 (median 0.92 s); a build of 0.1.3 that turns the rows back into terms on one
+  thread took 0.77 to 0.80 s in three runs. So the decoding in parts costs the reference
+  device there about what it saves CUDA (0.06 s), and at five million rows it saves every
+  device 0.4 to 0.5 s. Why it costs on this system and not on the M4 Max (where `cpu` took
+  0.552 s, against 0.584 s with 0.1.2) is not known yet.
+- `xpu` measures its members on one small batch and puts CUDA at 0.13 of the speed of
+  `cores`, so it gives most batches to `cores`: 1.266 and 1.398 s for the five million
+  rows, against 0.758 and 0.771 s on CUDA alone.
+- Batches of requests gain little from any device here: 64 batches of 256 requests, four
+  at a time, took 0.28 to 0.48 s on 826,330 rows and 0.61 to 0.89 s on five million rows
+  with 0.1.3, `cpu` the fastest. On 20.4 M rows `cores` was the fastest (1.21 s, against
+  1.34 s on `cpu` and 1.38 s on CUDA), and on 16 threads it was as fast as `cpu` on five
+  million rows (0.54 and 0.60 s).
 
 ## Building and testing
 
@@ -244,6 +270,13 @@ the Lean proofs included, with every GPU device the machine has. On Windows the 
 are not built yet (OpenCL and CUDA are loaded the Unix way), and the script `sl-expect` of
 the skills needs a POSIX shell, such as the one Git for Windows brings. Other systems,
 Linux on arm64 among them, are untested.
+
+**Continuous integration.** Every push to `main` and every pull request runs on GitHub's
+runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format check, the
+lints, every test, the conformance cases on both machines and on the devices without a GPU
+(`cpu`, `rows`, `host`, `cores`), and the device checks of `host` and `cores`; on Linux
+also the Lean proofs, with the scan for `sorry`, and the loom model check below. The
+runners have no GPU, so the GPU devices are verified on machines that have one.
 
 ```
 cargo build --release             # target/release/streamlog
@@ -269,7 +302,8 @@ accepted, and an accepted one runs on both machines. `--test deep` builds, sends
 runs programs as deep as the parsers allow.
 
 The device tests run on every device the machine has and name the ones it has not. On
-Apple silicon a missing Metal device is a failure, not a skip.
+Apple silicon a missing Metal device is a failure, not a skip, except on GitHub's runners,
+whose Macs are virtual machines.
 
 The wake protocol of the runtime is model-checked with [loom](https://github.com/tokio-rs/loom),
 the only external crate, and one that is fetched and built only for this check:
@@ -279,7 +313,8 @@ RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
 ```
 
 Two crates contain `unsafe` code: `streamlog-devices`, for the calls into Metal, OpenCL
-and CUDA, and `streamlog-memory`, whose allocator counts the bytes in use for
+and CUDA and for the pool of threads of `cores`, which lends the data of a step to threads
+that outlive it, and `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
 of Rust is an unsafe trait). Every other crate forbids it.
 
@@ -386,13 +421,14 @@ the same commit as what they describe.
 | `crates/streamlog-gen` | Generators of well-typed programs |
 | `crates/streamlog-pim` | The parallel runtime: compiled programs, tasks, scheduler, wake protocol, test mode |
 | `crates/streamlog-delta` | The bulk engine: batcher, device contract, the `cpu` and `cores` devices, kernels, `ext(p)` on a device, device conformance tests |
-| `crates/streamlog-devices` | The GPU devices: Metal, OpenCL, CUDA |
+| `crates/streamlog-devices` | The GPU devices (Metal, OpenCL, CUDA), `xpu`, and the pool of threads of `cores` |
 | `crates/streamlog` | The command line |
 | `conformance/` | Every normative example and case of the specification as a file; see its README |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
 | `.claude-plugin/` | The plugin marketplace of this repository |
+| `.github/workflows/` | Continuous integration on Linux, macOS and Windows |
 | `SECURITY.md` | How to report a security problem, and what counts as one |
 | `THIRD-PARTY-NOTICES.txt` | The software of others that StreamLog uses, and what of it is in a build |
 

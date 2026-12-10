@@ -151,10 +151,26 @@ impl Term {
         }
     }
 
+    /// Whether `f` holds of every variable of the term; set values have none. Nothing is
+    /// allocated for a term without a constructor application or a tuple in it.
+    pub fn all_vars(&self, mut f: impl FnMut(&Var) -> bool) -> bool {
+        !self.any_subterm(false, |t| matches!(t, Term::Var(x) if !f(x)))
+    }
+
     /// Whether `f` holds of the term or of a subterm, visited in pre-order from left to right
-    /// until `f` holds. The elements of set values are visited only if `into_sets`.
-    fn any_subterm(&self, into_sets: bool, mut f: impl FnMut(&Term) -> bool) -> bool {
-        let mut stack = vec![self];
+    /// until `f` holds. The elements of set values are visited only if `into_sets`. A term
+    /// without subterms is looked at without allocating: most are variables, names and
+    /// constants, and the checker and the validator look at every term of a process.
+    pub fn any_subterm(&self, into_sets: bool, mut f: impl FnMut(&Term) -> bool) -> bool {
+        if f(self) {
+            return true;
+        }
+        let below: &[Term] = match self {
+            Term::Ctor(_, args) | Term::Tup(args) => &args[..],
+            Term::Set(elems) if into_sets => &elems[..],
+            _ => return false,
+        };
+        let mut stack: Vec<&Term> = below.iter().rev().collect();
         while let Some(t) = stack.pop() {
             if f(t) {
                 return true;

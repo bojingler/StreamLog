@@ -23,6 +23,7 @@ pub mod dynamic;
 pub mod metal;
 #[cfg(unix)]
 pub mod opencl;
+pub mod pool;
 pub mod xpu;
 
 use std::collections::BTreeMap;
@@ -160,6 +161,14 @@ opened_once!(
 );
 opened_once!(cuda, unix, cuda::Cuda, cuda::Cuda::open(), "the CUDA device is not built for this system");
 
+/// The device `cores`: the primitives of `cpu` on every core of the machine, the parts of
+/// each step run by the threads of the process's [`pool`](pool::pool), which are started
+/// once.
+pub fn cores() -> Cores {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    Cores::with_workers(threads, Cores::GRAIN, pool::pool())
+}
+
 /// The engine that evaluates the batches of a program on the named device. `ext` is
 /// `ext(p)` for every GPU-eligible predicate of the program.
 pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine>, String> {
@@ -167,7 +176,7 @@ pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine
         "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?),
         "rows" => Arc::new(RowEngine::new(ext.clone())),
         "host" => Arc::new(ColumnEngine::new(Parallel(Host), ext)?),
-        "cores" => Arc::new(ColumnEngine::new(Cores::new(), ext)?),
+        "cores" => Arc::new(ColumnEngine::new(cores(), ext)?),
         "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?),
         "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?),
         "cuda" => Arc::new(ColumnEngine::new(cuda()?, ext)?),
@@ -183,7 +192,7 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
         "cpu" => datalog::evaluate(&Cpu, rules),
         "rows" => datalog::naive(rules).map(|ext| Evaluation { ext, rounds: 0, inferences: 0 }),
         "host" => datalog::evaluate(&Parallel(Host), rules),
-        "cores" => datalog::evaluate(&Cores::new(), rules),
+        "cores" => datalog::evaluate(&cores(), rules),
         "metal" => datalog::evaluate(&metal()?, rules),
         "opencl" => datalog::evaluate(&opencl()?, rules),
         "cuda" => datalog::evaluate(&cuda()?, rules),
@@ -191,7 +200,7 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
         // be finished first.
         "xpu" => {
             let speed = |name: &str| xpu_speeds().iter().find(|(m, _)| *m == name).map_or(1.0, |(_, s)| *s);
-            let (cores, metal, opencl) = (Cores::new(), metal(), opencl());
+            let (cores, metal, opencl) = (cores(), metal(), opencl());
             let mut sites = vec![datalog::Site::on(&cores).speed(speed("cores"))];
             if let Ok(metal) = &metal {
                 sites.push(datalog::Site::on(metal).speed(speed("metal")));
@@ -248,7 +257,7 @@ pub fn probe(name: &str) -> Result<String, String> {
         "cpu" => Ok("the reference device".into()),
         "rows" => Ok("the definition, over rows of terms".into()),
         "host" => Ok("the GPU kernels in Rust, on the calling thread".into()),
-        "cores" => Ok(format!("the primitives of `cpu` on {} threads", Cores::new().threads())),
+        "cores" => Ok(format!("the primitives of `cpu` on {} threads", cores().threads())),
         "metal" => metal().map(|d| describe(&d.0)),
         "opencl" => opencl().map(|d| describe(&d.0)),
         "cuda" => cuda().map(|d| describe(&d.0)),
@@ -264,7 +273,7 @@ pub fn check(name: &str, seed: u64, rounds: usize, most: usize) -> Result<usize,
     match name {
         "cpu" => conformance::check(&Cpu, seed, rounds, most),
         "host" => conformance::check(&Parallel(Host), seed, rounds, most),
-        "cores" => conformance::check(&Cores::new(), seed, rounds, most),
+        "cores" => conformance::check(&cores(), seed, rounds, most),
         "metal" => conformance::check(&metal()?, seed, rounds, most),
         "opencl" => conformance::check(&opencl()?, seed, rounds, most),
         "cuda" => conformance::check(&cuda()?, seed, rounds, most),

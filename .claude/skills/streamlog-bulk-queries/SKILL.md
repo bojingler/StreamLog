@@ -113,11 +113,11 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   components of the dependency graph) are computed at the same time at load. Relations
   that need not depend on each other load faster when their rules keep them apart.
 - Devices pay a fixed cost per launch. On the machine where StreamLog is developed (Apple
-  M4 Max, 16 cores), `cores` computed a 5.1-million-row closure 6.7 times faster than
-  `cpu` and 4.5 times faster than `metal`; `metal` beat `cpu` there (1.5 times) but lost
+  M4 Max, 16 cores), `cores` computed a 5.1-million-row closure 10.6 times faster than
+  `cpu` and 6.9 times faster than `metal`; `metal` beat `cpu` there (1.5 times) but lost
   on a 0.8-million-row closure. On a Linux machine with an NVIDIA GeForce RTX 4090 and 128
-  threads, `cuda` was the fastest device at 0.8, 5.1 and 20 million rows: 1.5 to 1.7 times
-  as fast as `cores` and about 4 times as fast as `cpu`. `xpu` does not see that yet (it
+  threads, `cuda` was the fastest device at 0.8, 5.1 and 20 million rows: 1.4 to 1.8 times
+  as fast as `cores` and 6 to 7 times as fast as `cpu`. `xpu` does not see that yet (it
   measures its members on one small batch and sends most batches to `cores`), so there
   name `--device cuda` yourself. Measure your own program:
   `time streamlog run prog.kl1 --device metal` against `--device cores` and

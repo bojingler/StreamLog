@@ -2,11 +2,13 @@
 //!
 //! Every primitive returns what [`Cpu`](crate::Cpu) returns, bit for bit; only the way
 //! there differs. The work of a primitive is cut into consecutive parts, at most one per
-//! thread and none smaller than the *grain*. Every part runs on a scoped thread of the
-//! standard library, the first on the calling thread, and every element of a result is
-//! written by the part that owns it, so the result does not depend on the order in which
-//! the parts finish. An input smaller than the grain is done on the calling thread alone,
-//! where starting threads would cost more than it saves.
+//! thread and none smaller than the *grain*. The parts run at the same time on the device's
+//! [`Workers`]: scoped threads of the standard library started for the step, unless others
+//! are given (`streamlog-devices` gives a pool of threads that live as long as the
+//! process). Every element of a result is written by the part that owns it, so the result
+//! does not depend on the order in which the parts finish. An input smaller than the grain
+//! is done on the calling thread alone, where handing out parts would cost more than it
+//! saves.
 //!
 //! Where a CPU does better with another algorithm than a GPU, this device uses it. The
 //! contract fixes results, not algorithms:
@@ -22,12 +24,43 @@
 use crate::device::{ANY, CONST, Device, HEAD, Head, NONE, Res, need, request_of};
 use std::cmp::Ordering;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// What runs the parts of a step of [`Cores`].
+pub trait Workers: Send + Sync + std::fmt::Debug {
+    /// Calls `part(0)`, …, `part(n - 1)`, as many of them at the same time as there are
+    /// threads, and returns when every call has returned; then a panic of a part is passed
+    /// on. Part 0 may run on the calling thread.
+    fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync));
+}
+
+/// Threads of the standard library, started for a step and ended with it, part 0 on the
+/// calling thread: the workers of [`Cores`] when no others are given.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scoped;
+
+impl Workers for Scoped {
+    fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
+        if n <= 1 {
+            (0..n).for_each(part);
+            return;
+        }
+        std::thread::scope(|s| {
+            let others: Vec<_> = (1..n).map(|k| s.spawn(move || part(k))).collect();
+            part(0);
+            for handle in others {
+                handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            }
+        });
+    }
+}
 
 /// The reference primitives, on several threads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Cores {
     threads: usize,
     grain: usize,
+    workers: Arc<dyn Workers>,
 }
 
 impl Cores {
@@ -42,7 +75,12 @@ impl Cores {
     /// At most `threads` threads, and parts of at least `grain` elements. The tests use a
     /// small grain, which cuts even a short input into as many parts as there are threads.
     pub fn with(threads: usize, grain: usize) -> Cores {
-        Cores { threads: threads.max(1), grain: grain.max(1) }
+        Cores::with_workers(threads, grain, Arc::new(Scoped))
+    }
+
+    /// As [`Cores::with`], with the parts of every step run by `workers`.
+    pub fn with_workers(threads: usize, grain: usize, workers: Arc<dyn Workers>) -> Cores {
+        Cores { threads: threads.max(1), grain: grain.max(1), workers }
     }
 
     pub fn threads(&self) -> usize {
@@ -64,21 +102,32 @@ impl Cores {
         (0..n).step_by(size).map(|start| start..(start + size).min(n)).collect()
     }
 
+    /// Part `k` of one step gets piece `k`; the parts run at the same time on the workers.
+    fn each<P: Send>(&self, pieces: Vec<P>, f: impl Fn(usize, P) + Sync) {
+        if pieces.len() <= 1 {
+            pieces.into_iter().for_each(|piece| f(0, piece));
+            return;
+        }
+        let slots: Vec<Mutex<Option<P>>> = pieces.into_iter().map(|piece| Mutex::new(Some(piece))).collect();
+        self.workers.run(slots.len(), &|k| {
+            let piece = slots[k].lock().unwrap_or_else(PoisonError::into_inner).take();
+            f(k, piece.expect("every piece is taken once"));
+        });
+    }
+
     /// `f` on every part of `0..n`; the results in the order of the parts.
     fn map<T: Send, F: Fn(Range<usize>) -> T + Sync>(&self, n: usize, f: F) -> Vec<T> {
         let ranges = self.ranges(n);
-        if ranges.len() == 1 {
-            return vec![f(0..n)];
-        }
-        std::thread::scope(|s| {
-            let f = &f;
-            let others: Vec<_> = ranges[1..].iter().map(|r| s.spawn(move || f(r.clone()))).collect();
-            let mut results = vec![f(ranges[0].clone())];
-            for handle in others {
-                results.push(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
-            }
-            results
-        })
+        let results: Vec<Mutex<Option<T>>> = ranges.iter().map(|_| Mutex::new(None)).collect();
+        self.each(ranges, |k, range| {
+            *results[k].lock().unwrap_or_else(PoisonError::into_inner) = Some(f(range));
+        });
+        results
+            .into_iter()
+            .map(|r| {
+                r.into_inner().unwrap_or_else(PoisonError::into_inner).expect("every part has its result")
+            })
+            .collect()
     }
 
     /// `f` on consecutive pieces of `out`, with the index of the first element of each.
@@ -88,17 +137,7 @@ impl Cores {
             f(0, out);
             return;
         }
-        std::thread::scope(|s| {
-            let f = &f;
-            let mut pieces = out.chunks_mut(size).enumerate();
-            let first = pieces.next();
-            for (k, piece) in pieces {
-                s.spawn(move || f(k * size, piece));
-            }
-            if let Some((_, piece)) = first {
-                f(0, piece);
-            }
-        });
+        self.each(out.chunks_mut(size).collect(), |k, piece| f(k * size, piece));
     }
 
     /// [`Cores::fill`] over two outputs of the same length, cut alike.
@@ -112,17 +151,7 @@ impl Cores {
             f(0, a, b);
             return;
         }
-        std::thread::scope(|s| {
-            let f = &f;
-            let mut pieces = a.chunks_mut(size).zip(b.chunks_mut(size)).enumerate();
-            let first = pieces.next();
-            for (k, (x, y)) in pieces {
-                s.spawn(move || f(k * size, x, y));
-            }
-            if let Some((_, (x, y))) = first {
-                f(0, x, y);
-            }
-        });
+        self.each(a.chunks_mut(size).zip(b.chunks_mut(size)).collect(), |k, (x, y)| f(k * size, x, y));
     }
 
     /// `f` on consecutive pieces of `out` of the given lengths, with the number of each.
@@ -132,23 +161,14 @@ impl Cores {
             f(0, out);
             return;
         }
-        std::thread::scope(|s| {
-            let f = &f;
-            let mut rest = out;
-            let mut first = None;
-            for (k, len) in lengths.iter().enumerate() {
-                let (piece, tail) = std::mem::take(&mut rest).split_at_mut(*len);
-                rest = tail;
-                if k == 0 {
-                    first = Some(piece);
-                } else {
-                    s.spawn(move || f(k, piece));
-                }
-            }
-            if let Some(piece) = first {
-                f(0, piece);
-            }
-        });
+        let mut pieces = Vec::with_capacity(lengths.len());
+        let mut rest = out;
+        for len in lengths {
+            let (piece, tail) = std::mem::take(&mut rest).split_at_mut(*len);
+            rest = tail;
+            pieces.push(piece);
+        }
+        self.each(pieces, f);
     }
 
     /// `f` on the parts of the rows of a table of `m` rows, column after column in `out`:
@@ -164,21 +184,7 @@ impl Cores {
                 parts[k].push(piece);
             }
         }
-        if parts.len() == 1 {
-            f(0, &mut parts[0]);
-            return;
-        }
-        std::thread::scope(|s| {
-            let f = &f;
-            let mut parts = parts.into_iter().enumerate();
-            let first = parts.next();
-            for (k, mut part) in parts {
-                s.spawn(move || f(k * size, &mut part));
-            }
-            if let Some((_, mut part)) = first {
-                f(0, &mut part);
-            }
-        });
+        self.each(parts, |k, mut part| f(k * size, &mut part));
     }
 
     /// The elements in the order of `cmp`, which must be a total order without ties: the
