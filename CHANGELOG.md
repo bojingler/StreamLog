@@ -10,8 +10,18 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.4` (2026-12-10), the fourth push after the release; `0.1.3`, `0.1.2` (both
-2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.8.
+Version `0.1.5` (2026-12-10), the fifth push after the release; `0.1.4`, `0.1.3`, `0.1.2`
+(all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.8.
+
+### Changed (0.1.5)
+
+- Continuous integration is required: the branch protection of `main` lists its five jobs
+  (Rust on Linux, macOS and Windows, the Lean proofs, the loom model check) as required
+  checks, so a push to `main` lands only when all of them have passed on its commit. Pushes
+  to the branch `next` run them too; a change goes there first, and `main` moves to the
+  same commit once they are green (README, *Building and testing*).
+- The example of `streamlog --version` in `docs/syntax.md` lists `cuda` among the devices
+  built in, as every build has since `0.1.1`.
 
 ### Fixed (0.1.4)
 

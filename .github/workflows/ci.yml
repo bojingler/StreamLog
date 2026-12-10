@@ -1,11 +1,15 @@
 # Continuous integration: the verification of README "Building and testing" on GitHub's
 # runners for Linux, macOS and Windows. The runners have no GPU, so the GPU devices (metal,
 # opencl, cuda, and xpu with them) are checked on machines that have one, not here.
+#
+# The five jobs are required checks of `main`: a push to `main` lands only when they have
+# passed on its commit. A change is pushed to `next` first, and `main` moves to the same
+# commit once they are green there (README, "Continuous integration").
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
   workflow_dispatch:
 

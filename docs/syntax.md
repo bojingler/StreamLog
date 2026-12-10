@@ -336,8 +336,8 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.4 (alpha), commit 9ae5342, specification v0.8
-devices built in: cpu, rows, host, cores, metal, opencl, xpu
+streamlog 0.1.5 (alpha), commit 6783a77, specification v0.8
+devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
 ### Embedding

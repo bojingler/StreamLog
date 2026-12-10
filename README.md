@@ -62,7 +62,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.4`, the fourth push after the first alpha release `0.1.0`, implementing
+Version `0.1.5`, the fifth push after the first alpha release `0.1.0`, implementing
 specification v0.8 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -271,12 +271,15 @@ are not built yet (OpenCL and CUDA are loaded the Unix way), and the script `sl-
 the skills needs a POSIX shell, such as the one Git for Windows brings. Other systems,
 Linux on arm64 among them, are untested.
 
-**Continuous integration.** Every push to `main` and every pull request runs on GitHub's
-runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format check, the
-lints, every test, the conformance cases on both machines and on the devices without a GPU
-(`cpu`, `rows`, `host`, `cores`), and the device checks of `host` and `cores`; on Linux
-also the Lean proofs, with the scan for `sorry`, and the loom model check below. The
-runners have no GPU, so the GPU devices are verified on machines that have one.
+**Continuous integration.** Every push to `main` or `next` and every pull request runs on
+GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
+check, the lints, every test, the conformance cases on both machines and on the devices
+without a GPU (`cpu`, `rows`, `host`, `cores`), and the device checks of `host` and
+`cores`; on Linux also the Lean proofs, with the scan for `sorry`, and the loom model check
+below. The runners have no GPU, so the GPU devices are verified on machines that have one.
+Since `0.1.5` the five jobs are required: a push to `main` lands only when all of them have
+passed on its commit. A change therefore goes to the branch `next` first, and `main` moves
+to the same commit, as a fast-forward, once they are green there.
 
 ```
 cargo build --release             # target/release/streamlog
