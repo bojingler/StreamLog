@@ -10,9 +10,30 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.8` (2026-12-10), the eighth push after the release; `0.1.7`, `0.1.6`, `0.1.5`,
-`0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
-specification v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+Version `0.1.9` (2026-12-10), the ninth push after the release; `0.1.8`, `0.1.7`, `0.1.6`,
+`0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before.
+Implements specification v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first
+text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Changed (0.1.9)
+
+- **Specification v0.10.1, revised by its author** without a new number, in `spec/` as
+  written. §1.9 names the third place where a name-free parameter is needed: a marked
+  parameter of another declaration, so the mark propagates. It also says that `δ(τ̄)` is a
+  type only as an instance, wherever it is written. §2.6 adds N38 and N39. Appendix C, on
+  operator notation, is tightened: in a query position the calls of an expression stay in
+  the query, and only a total expression with operands ground before the form may move in
+  front of it (Appendix A, items 10 and 11). No verdict changed.
+- **Conformance**: N38 (`data wrap(α) = w(bag(α))` for `data bag(⋄α)`) and N39 (a clause
+  of `pred p : +α` that calls `same : +⋄α × +⋄α` on its argument), each with its control;
+  `static/` has 53 files. The checker already rejected both, for the reasons §2.6 gives.
+- **Checker messages**: where an unrestricted parameter `α` stands at a name-free
+  position, in a data declaration or at a call, the message now says to mark it `⋄α`,
+  since the mark propagates.
+- **Skill streamlog-programming**: rule 13 and the rejections name the third place to
+  mark a parameter.
+- **ROADMAP**: the decisions on operator notation (*Decided*, item 22) and the translation
+  they give, in the 0.2 item on the concrete syntax. Nothing of it is implemented yet.
 
 ### Changed (0.1.8)
 

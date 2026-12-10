@@ -75,7 +75,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.8`, the eighth push after the first alpha release `0.1.0`, implementing
+Version `0.1.9`, the ninth push after the first alpha release `0.1.0`, implementing
 specification v0.10.1 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -100,7 +100,7 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | --- | --- |
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program |
-| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N37 of §2.6 pass, with the determined instances of §2.7 and the rule on recursive groups of §1.9 |
+| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N39 of §2.6 pass, with the determined instances of §2.7 and the rule on recursive groups of §1.9 |
 | **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
 | Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
@@ -297,7 +297,7 @@ to the same commit, as a fast-forward, once they are green there.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N37 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N39 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults

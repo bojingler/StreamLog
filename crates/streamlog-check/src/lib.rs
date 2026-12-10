@@ -124,8 +124,15 @@ fn type_ok(prog: &Program, inf: &Infer<'_>, ty: &Ty, scope: Scope<'_>) -> Result
             for (arg, (p, nf)) in args.iter().zip(&decl.params) {
                 type_ok(prog, inf, arg, scope)?;
                 if *nf && !inf.name_free(arg) {
+                    let hint = match arg {
+                        Ty::Param(a, false) => format!(
+                            "; mark the parameter `{}` in this declaration as well, since the mark propagates",
+                            Ty::Param(a.clone(), true)
+                        ),
+                        _ => String::new(),
+                    };
                     return Err(format!(
-                        "{ty}: the parameter {} of `{d}` is name-free, and {arg} is not a name-free type (§1.9)",
+                        "{ty}: the parameter {} of `{d}` is name-free, and {arg} is not a name-free type (§1.9){hint}",
                         streamlog_core::param_to_string(p, true)
                     ));
                 }

@@ -72,6 +72,7 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `the type parameter α is not in scope here` | a binder in a clause mentions a parameter that its signature does not have | use the signature's parameters, or a closed type |
 | `… types here must be closed: tables, environment channels, the initial process and GPU-eligible predicates have no parameters` | `table t : −list(α)`, `Ext: out : ch(α)`, a type parameter written in `main` | write the closed type |
 | `set(α) is not a type: the element type of a set must be name-free` | a set of an unrestricted parameter | use `⋄α` |
+| `wrap: bag(α): the parameter ⋄α of bag is name-free, and α is not a name-free type …; mark the parameter ⋄α in this declaration as well, since the mark propagates` | a data declaration passes its unmarked parameter on to a marked one: `data wrap(α) = w(bag(α))` for `data bag(⋄α)` | `data wrap(⋄α) = w(bag(⋄α))`; a predicate that passes its parameter on to `same : +⋄α × +⋄α` needs `⋄α` the same way |
 | `nil is a name of the prelude and is reserved` | declaring `list`, `option`, `pair`, `nil`, `cons`, `none`, `some` | use the prelude's declaration, or another name |
 | `1/0 is not a literal` | a rational literal with denominator zero | `rat::make(n, d, q)` divides at run time and has no answer for `d = 0` |
 | `1/2 has type rat, expected int` | a rational literal, `4/2` included, where an `int` is needed | the types stay apart: `rat::floor`, `rat::num`, or an `int` literal |
@@ -150,6 +151,13 @@ pred len : +list(α) × −int
 len(l, n) :- (l = nil) . (n = 0) . 0
 len(l, n) :- (∃h:α) (∃t:list(α)) (l = cons(h, t)) . (∃m:int) len(t, m) . int::add(m, 1, n) . 0
 P₀ = (∃n:int) once len(nil, n) . out⟨n⟩ . 0
+```
+
+```sl
+% expect-error: since the mark propagates
+data bag(⋄α) = bag(set(⋄α))
+data wrap(α) = w(bag(α))
+P₀ = 0
 ```
 
 ```sl

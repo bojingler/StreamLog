@@ -65,7 +65,9 @@ before you go on.
 13. **Type parameters.** `data tree(α) = …` lists its parameters; `pred len : +list(α) ×
     −int` has those of its signature. A declaration is checked once, with `α` as a type of
     its own, and used at any type. Mark a parameter `⋄α` (`''a`) if the code compares it,
-    puts it in a set or passes it to a set built-in. Every program has `list(α)` (`nil`,
+    puts it in a set, passes it to a set built-in, or passes it on to a marked parameter of
+    another declaration: with `data bag(⋄α)`, write `data wrap(⋄α) = w(bag(⋄α))`, and a
+    predicate that calls `same : +⋄α × +⋄α` on its argument needs `⋄α` too. Every program has `list(α)` (`nil`,
     `cons`), `option(α)` (`none`, `some`) and `pair(α, β)`; don't declare those names.
     Tables, `Ext` channels, `main` and predicates for `tabled all` / `@gpu all` use closed
     types. Each clause must fix the type of every term: where nothing does (`len(nil, n)`),

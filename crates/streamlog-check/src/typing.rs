@@ -85,6 +85,17 @@ fn param_note(ty: &Ty) -> &'static str {
     }
 }
 
+/// How to repair an unrestricted parameter where a name-free type is needed (§1.9).
+pub fn mark_note(ty: &Ty) -> String {
+    match ty {
+        Ty::Param(a, false) => format!(
+            "; if the code only compares, collects or passes on values of {ty}, mark the parameter `{}` in the signature, since the mark propagates",
+            Ty::Param(a.clone(), true)
+        ),
+        _ => String::new(),
+    }
+}
+
 /// `gr_Γ(t)`: every variable of `t` is `ᵍ` in `Γ`.
 pub fn ground(g: &Gamma, t: &Term) -> bool {
     t.all_vars(|x| g.get(x).is_some_and(|(_, gr)| *gr))
@@ -179,8 +190,9 @@ impl<'a> Checker<'a> {
     fn clash(&self, clash: Clash, t: &Term, found: &Ty, expected: &Ty) -> String {
         match clash {
             Clash::NotNameFree(ty) => format!(
-                "`{}` has type {ty}, which is not name-free, where a name-free type is required: channels, futures and unrestricted type parameters are not (§1.2, §1.9)",
-                show(t)
+                "`{}` has type {ty}, which is not name-free, where a name-free type is required: channels, futures and unrestricted type parameters are not (§1.2, §1.9){}",
+                show(t),
+                mark_note(&ty)
             ),
             Clash::NotNumeric(ty) => format!(
                 "`{}` holds an integer literal, which has the type int or rat and not {ty} (lit){}",

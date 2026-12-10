@@ -10,7 +10,7 @@ One directory is not from the specification: `contract/` holds cases of this imp
 | Directory | Specification | Contents |
 | --- | --- | --- |
 | `examples/` | §3.8–§3.10 | The three worked examples, in both concrete syntaxes, with their traces |
-| `static/` | §2.6 | N1–N37: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`) |
+| `static/` | §2.6 | N1–N39: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`) |
 | `fixtures/` | §5.1–§5.3 | The declarations shared by the cases of a suite, without an initial process |
 | `controls/` | §5.3 | B1–B27: behavioural controls. Every run must produce exactly the given trace |
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |

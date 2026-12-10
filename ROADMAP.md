@@ -355,8 +355,9 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.8`, and each
-push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10.1 (v0.10 with erratum E1 corrected). The
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.9`, and each
+push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10.1 (v0.10 with erratum E1 corrected, and revised once more by its author on
+2026-12-10 without a new number: §1.9 completed, N38 and N39 added, Appendix C tightened). The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -415,12 +416,16 @@ specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in 
 **In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
 - Operators for the built-ins, and list notation, in both syntaxes. Since v0.10 operator
-  notation is outside the specification (§6, item 15): it is ours to define, here, under the
-  four constraints of its Appendix C (the generated calls stand where the expression stood,
-  in a `once` only before an action; operators stand for functional built-ins and tests
-  only; which built-in is meant follows from the types, so `x / y` on two `int` variables is
-  ill-typed; generated predicates are ordinary `pred`s with names the program does not use).
-  It needs conformance cases of its own, from source text to the program of §1.
+  notation is outside the specification (§6, item 15): it is ours to define, under its
+  Appendix C, which v0.10.1 tightened. The translation was decided on 2026-12-10
+  (*Decided*, item 22). It is a typed elaboration, and the core checker accepts what it
+  writes. In a pure goal the calls stand before the atom, and before an action without a
+  query they go into `once`s. In a query position (`if`, `once`, an all form) they stay in
+  the query, in a generated predicate, unless the expression is total and its operands are
+  ground before the form, so that a partial operation never turns *else* or `{}` into an
+  error. Conditions and queries may be sequences of atoms, which gives KL1's guards back as
+  notation. The cases O1–O24 in `conformance/notation/` go from source text to the program
+  of §1.
 - Patterns in the heads of pure clauses.
 - Clause sets with patterns and guards for procedures, read as a decision tree. This gives
   KL1 its notation back without its suspension: an input is ground when a procedure is
@@ -786,6 +791,14 @@ its author went beyond or against the proposal:
     `pred`s with names the program does not use.
 21. The theorems carry over to programs with parameters through Lemma 10 and a reading rule
     for §4, not through a literal expansion into instances.
+22. Operator notation, 2026-12-10. Comparisons are `<  =<  >  >=  ==  \==`, with `≤ ≥ ≠`
+    in the formal syntax, told apart from the ASCII send `c<t>` by position alone. `div`
+    and `mod` are infix words that are not reserved, and `/` is for `rat` only. A sign
+    before a numeral is part of the literal, so `- 3` stays `-3`. The condition of an
+    `if`, the query of a `once` and the query of an all form may be sequences of atoms.
+    Input lines accept list notation, and traces keep `cons(…)`. `streamlog fmt --expand`
+    prints the expansion. Not now: operators on strings and sets, powers, and operators
+    that a program declares.
 
 ## Standing work
 
