@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: the definitions of the static substitution layer.
+StreamLog v0.10, §4.2: the definitions of the static substitution layer.
 
 * admissible substitutions (A1)–(A3);
 * the action of a substitution on a context, `Γθ`, and on an obligation, `Oθ`;
@@ -72,6 +72,15 @@ def Subst.comp (ρ θ : Subst) : Subst := fun x =>
   | none => θ x
 
 infixl:70 " ;ₛ " => Subst.seq
+
+/-! ### Instance substitution on contexts (Lemma 10(a)) -/
+
+/-- `Γσ`: types substituted, modes kept. -/
+def Ctx.tsubst (σ : Inst) (Γ : Ctx) : Ctx := fun x => (Γ x).map (fun p => (p.1.isubst σ, p.2))
+/-- `Δσ`. -/
+def NCtx.tsubst (σ : Inst) (Δ : NCtx) : NCtx := fun n => (Δ n).map (Ty.isubst σ)
+/-- `Πσ`. -/
+def PCtx.tsubst (σ : Inst) (Pi : PCtx) : PCtx := fun w => (Pi w).map (Ty.isubst σ)
 
 /-! ### Binder conditions -/
 

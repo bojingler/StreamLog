@@ -1,6 +1,6 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.9).
+Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.10).
 This file is the map from the specification to the development: where each
 fact, lemma and theorem of §4 lives, whether it is proved, and which
 hypotheses and readings the mechanization had to make explicit.
@@ -14,11 +14,11 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build: `lake build` succeeds (52 jobs) with no warning. No
-`sorry` and no `axiom` occurs in any module that the root imports. A scan
-of every constant of those modules with `Lean.collectAxioms` (2026-12-10:
-2848 constants, among them 1217 theorems and 1199 definitions, auxiliary
-ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
+State of the build (v0.10, 2026-12-10): `lake build` succeeds (60 jobs) with
+no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in any
+module that the root imports. A scan of every constant of those modules with
+`Lean.collectAxioms` (3294 constants, among them 1420 theorems and 1428
+definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
 
@@ -40,7 +40,7 @@ statement at present (see "Open").
 
 | Module | Content |
 | --- | --- |
-| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`); built-in symbols, signature schemas, name-free types and instances (§1.2, §1.8) |
+| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`); built-in symbols, signature schemas, name-free types and instances (§1.2, §1.8); type parameters, unrestricted or name-free (`TParam`), data types with parameters, instance substitutions (`Inst`, `InstSubst`), the instance of a call recorded at the call (`Ref`), `τσ`, `Gσ`, `Pσ`, `Γσ` (`Ty.isubst`, `Goal.tsubst`, `Proc.tsubst`, `Ctx.tsubst`), constants with integer literals at `rat` (`Decls.ConstTy`) (§1.2, §1.9) |
 | `Regression` | §4.5, the cases about the static layer: R1–R6, R9–R11, R14, R17, R18, R22 |
 | `Facts` | (F1)–(F7), (U1)–(U3) |
 | `Weaken` | Lemma 4(ii), Lemma 2ₚ(o), Lemma 9 |
@@ -50,11 +50,15 @@ statement at present (see "Open").
 | `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
+| `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |
 | `PresAux`, `Preservation` | Theorem 1 |
 | `Realize` | Lemma 4(iii) |
+| `Instantiate` | Lemma 10(a); R26 derived from it |
+| `Closed` | Lemma 10(b) |
+| `Observe` | Lemma 10(d) for the pure search |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
 ## Map of §4
@@ -115,13 +119,23 @@ section; **part** partly; **—** not formulated.
 | Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv'`, `lemma5_trav'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
 | Lemma 8, (I2), (I3), second part | | | — |
 | Lemma 9 | `lemma9_ch`, `lemma9_fut`, `lemma9_set` | `Weaken` | P |
+| Lemma 10(a), "if `τ` is name-free, so is `τσ`" | `Ty.NameFree.isubst` | `Instantiate` | P\* (`DataWF`) |
+| Lemma 10(a), terms, queries, pure goals, processes: `Γσ;Δσ ⊢ t : τσ`, `Γσ;Δσ ⊢q p(ū) ⇒ Γ₁σ`, `O;Γσ;Δσ ⊢ₚ Gσ`, `O;Γσ;Δσ;Πσ ⊢ Pσ`; modes and obligations unchanged | `HasTy.inst`, `Query.inst`, `PTyped.inst`, `Typed.inst`; a composite of instance substitutions is one, `InstSubst.comp` | `Instantiate` | P\* (`DataWF`) |
+| Lemma 10(a), a clause well-typed with its parameters is well-typed at every instance | `PureClauseOk.inst`; `ProcClauseOk.inst` (also `ExtClosed`) | `Instantiate` | P\* (`DataWF`, `ExtClosed`) |
+| Lemma 10(b), a call typed under a context of closed types is typed at a closed instance | `Query.close`; for all calls of a process at once `Typed.close` (`Pκ`, `κ` = `int` for every parameter) | `Closed` | P\* (`DataWF`) |
+| Lemma 10(b), the variant at a closed instance has closed types | `Proc.tsubst_TClosed` (variants `Bσ`); for the program's variants the hypothesis `VariantsClosed` | `Closed` | P |
+| Lemma 10(b), every reachable state can be typed with closed types | `lemma10b`, from `WT.close`, `step_TClosed`, `theorem1_star'`; initial state `initial_TClosed`, `Typed.close`, `ExtClosed.closed` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`); search branches not covered |
+| Lemma 10(c) | | | — |
+| Lemma 10(d), two variants at different instances differ only in written types | `Goal.erase_tsubst` | `Observe` | P |
+| Lemma 10(d), search steps and the reference traversal do not observe types | `sstep_erase`, `dstep_erase`, `trav_erase` (same answer substitutions at every instance of the query); the fixture satisfies the hypothesis, `FxT.pt_uniform` | `Observe` | P\* (`VariantsUniform`); part: not for the rules of §3.3–§3.6 |
+| Lemma 10(d), built-ins | by construction: `Program.completions` and `Program.interp` take no instance; checked in R29 | `Dynamic`, `RegressionTP` | P (by construction) |
 
 ### §4.1 and §4.3
 
 | Spec | Lean | File | Status |
 | --- | --- | --- | --- |
 | `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` | `initial_wt` | `Preservation` | P |
-| Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`) | `Preservation` | P\* (`Program.Ok`) |
+| Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`). `WT` does not ask for closed types; the form with closed `Δ'` is `lemma10b` (see finding 1) | `Preservation` | P\* (`Program.Ok`) |
 | Corollary 1.1, Theorems 2–5 | | | — (not in Stage 1-L) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
@@ -139,17 +153,40 @@ are in `PresAux`.
 
 ### §4.5, regression cases
 
-All of R1–R25 are checked examples, in `Regression` (static layer) and
-`RegressionDyn` (dynamic layer), each before the proofs that depend on it.
+R1–R27 and R29 are checked examples, in `Regression` (static layer),
+`RegressionDyn` (dynamic layer) and `RegressionTP` (type parameters and
+integer literals), each before the proofs that depend on it. R28 is about
+Lemma 10(c) and is not formulated (see "Open").
 R25 is checked as far as the development states it: `⟦int::div⟧` has no
 tuple `(1, 0, v)`, `int::div(1, 0, ·)` has no completion, and the traversal
 of `p25(x)` is exhausted without an answer (`trav_p25`). Its first column,
 "no `p(v)` is in `M_{Cls,Δ}`", is about the least model of §3.4, which the
-development does not define (Theorem 5 is outside Stage 1-L). R23 is checked
-as: both instances type the call ((query)), the completion `(0)` is typed at
-the `−` position of both ((B4)), and S-BUILTIN gives the call exactly one
-successor, which no instance enters. R24 is checked as: the single child of
-`ord::lt(1, 2)` is `⟨r, G⟩`, and `ord::lt(2, 1)` has no child.
+development does not define (Theorem 5 is outside Stage 1-L). R23 (restated
+in v0.10) is checked as: ascriptions are removed before §3 and §4 (§1.3), so
+the three calls are the one call `set::card({}, n)`; both instances
+`+set(int) × −int` and `+set(string) × −int` type it ((query)), the
+completion `(0)` is typed at the `−` position of both ((B4)), and S-BUILTIN
+gives the call exactly one successor, which no instance enters; the rejection
+of the unascribed call by §2.7 is not modelled. R24 is checked as: the single
+child of `ord::lt(1, 2)` is `⟨r, G⟩`, and `ord::lt(2, 1)` has no child.
+
+R26 is checked as: `α ↦ ch(int)` is an instance substitution (and not for a
+name-free `⋄α`); the query `len(cons(c, nil), n)` is typed at that instance in
+the world `c : ch(int)` and at the plain `len` it is not; the variant of the
+second clause at that instance has the binders `(∃h:ch(int))
+(∃t:list(ch(int)))`, is well-typed in every world (`R26.variant_typed`) and
+is a well-typed pure clause of the instance of the signature, both directly
+and by Lemma 10(a) (`Instantiate`); the variant with `α` left in its binders,
+applied to the call's arguments, is not typed in that world. R27 is checked
+as: `4/2` is the term `int 2` (a rational with denominator 1 has no other
+term, `¬ … ⊢ rat (4/2) : τ`); the task is typed, R-EXISTS and R-UNIFY lead
+to `outq⟨2⟩ . 0`, which (send) types because `int 2 : rat`, and every typing
+of the reduct needs `int 2 : rat`. R29 is checked as: `ord::lt(1, 2)` and
+`set::to_list({1, 2}, l)` are typed at `int` and at `rat`; their completions
+`()` and `(cons(1, cons(2, nil)))` are computed by `Program.completions`,
+which has no type argument; the completion is typed at `list(int)` and at
+`list(rat)`; the S-BUILTIN step of `set::to_list` is one step whatever the
+instance; and the rational `1` is not a term of any type.
 
 ## Hypotheses and readings made explicit
 
@@ -195,11 +232,11 @@ well-formed judgments, identification of tasks up to renaming).
 | Lemma 4(iii-b), the equations `P₁ρ[x ↦ v] = P₁(ρ, x ↦ v)` and `(P₁ρ)θ = P₁(ρ ; θ)`: the binder is outside `dom Γ'` (value, new variable); the binders of `P₁` are apart from `dom Γ'` and `P₁` is typed under a context with the domain of `Γ` (unifier) | `lemma4_iiib_value`, `lemma4_iiib_newvar`, `Realizes.subst_seq` | States for the value case (R11); convention for the unifier case |
 | Lemma 4(iii-b), unifier: the general form is for any continuation context with the entries of `Γ` whose ground variables have variable-free images (`Realizes.seq`); (unify) is covered whether or not a side is ground | `Realize` | States the instances |
 
-### Built-ins (§1.8, v0.9)
+### Built-ins (§1.8)
 
 | Reading or hypothesis | Where | Specification |
 | --- | --- | --- |
-| The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), and the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
+| The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`), and so does the table of `RegressionTP` with `ord::lt`, `set::to_list` and `int::add` (`fixtureT_builtins_ok`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
 | Built-in symbols and declared symbols are two constructors of `PredSym` (`builtin b`, `user p`); the reservation of `member` and of the qualified names is this separation. S-CALL is stated for `user p` only, so dispatch is disjoint by the shape of the rules | `Syntax`, `Dynamic` | States (§1.1, §3.4 "Dispatch is disjoint") |
 | Schemas: types with numbered type variables (`STy`); an instance replaces every variable by a name-free type (`IsInstance`). Name-free is the complement of `Ty.HasNames`, the least fixpoint of "`ch`/`fut` reachable through set types and constructor signatures" | `Typing` | States (§1.2, §1.8) |
 | (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed, a Lean function being the representation. (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 6(a), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
@@ -208,10 +245,57 @@ well-formed judgments, identification of tasks up to renaming).
 | `in(ū)` and `out(ū)` are `pick .inp` and `pick .out` of the modes of the schema, the same for every instance (`Schema.inst_modes`); `(out(ū) = w̄) . G` is `Goal.eqs`, one equation per `−` position in order, and `G` itself for a test | `Typing`, `Dynamic` | States (§2.1 Notation, §3.4 after S-BUILTIN) |
 | The fixture's `ord::lt` compares integer literals only, with the fixture's `≺` (numeric order); its `set::card` takes the length of the listed elements, which is the cardinality for a set value of §1.3 | `RegressionDyn` | A fixture, not the table of §1.8; it only has to satisfy (B1)–(B4), which `fixture_builtins_ok` checks |
 
-None of these is, in my judgment, a gap in a statement of the
-specification: in each case the specification states the condition, or it
-follows from a convention the specification declares. There is therefore no
-`FINDINGS.md`; nothing formulated so far has turned out false.
+### Type parameters (§1.9, §4 "Type parameters", v0.10)
+
+| Reading or hypothesis | Where | Specification |
+| --- | --- | --- |
+| **The instance of a call is recorded at the call.** `PredSym.user`, `Action.call` and `Action.spawn` (and so `once`, `if`, `all`) carry a `Ref`: the symbol and an instance substitution. The signature at the call is the instance of the declared one, `Schema.inst sig p.inst` (`HasPredSig`, `Decls.HasProcSig`); the variants of S-CALL and R-PROC are taken for the `Ref` (`predVariants`, `procVariant`). A program text has the identity at every call (`Ref.plain`), and `Pσ` composes a recorded `σ'` with `σ` (`σ'σ`, `Inst.comp`). | `Syntax`, `Typing`, `Dynamic` | States: "a fresh variant in R-PROC or S-CALL is a variant of that instance", the instance at which the call is typed (§4 "Type parameters"). The state of §3 carries no instance, so the mechanization puts it in the syntax; see remark 1 below |
+| Data declarations: the parameters in the argument types of a constructor are those of its declaration (`Decls.DataWF`). Hypothesis of Lemma 10(a) and (b); it enters through (con) and through the constructor argument types of a reachable instance in `Ty.HasNames` | `Instantiate`, `Closed` | States (§1.9, "no other parameter occurs on its right-hand side") |
+| The payload types of `Ext` are closed (`Decls.ExtClosed`). Hypothesis of `ProcClauseOk.inst` (a procedure clause is typed under `Δ₀`) and of Lemma 10(b) | `Instantiate`, `Closed` | States (§1.9: payload types of `Ext` are closed) |
+| (con) and (const): the instance of a constructor is the one that its result type `δ(τ̄)` gives (`instOf`, `Decls.ConInst`); by `DataWF` a constructor has no other parameter | `Typing` | States (§2.2, §1.9) |
+| Integer literals: an integer constant has the types `int` and `rat` (`ConstTy.int`, `ConstTy.intRat`), a rational constant with denominator other than 1 the type `rat` only (`ConstTy.rat`). A literal such as `4/2` is the term `int 2`: normalizing literals is a matter of the front end | `Typing`, R27, R29 | States (§1.2, (lit): the values of `rat` include the integers) |
+| Well-formedness of written types (§1.9: set element types name-free, parameters in scope, data types at their arity) is not modelled, with one exception: (all) has the premise that the element type of its destination is name-free (`Typed.all`). R-ALL-DONE, R-TAB-ALL and R-GPU-ALL type the collected set by (set), which asks for it (`typed_set_dest`). In the specification it follows from `Γ;Δ ⊢ d : set(τ)` and the well-formedness of the types in contexts | `Typing`, `PresAux` | Convention (§1.9; every type in a context is well-formed) |
+| §2.7 (determined instances, ascriptions, the convention for literals) is not modelled; typing asks for *some* instance, as §2.2–§2.5 do, and ascriptions are removed before §3 (§1.3) | — | States (§2.7 is a requirement on the checker, not part of §3 and §4) |
+| `WT P Δ S` does not ask that the types of `Δ` be closed; Theorem 1 is proved for it, with open types. Closed types are Lemma 10(b): `lemma10b` gives a closed world `Δ'` under the further hypothesis that the processes of the tasks have closed written types (`State.TClosed`), which every step keeps (`step_TClosed`). See finding 1 | `ConfigTyping`, `Closed` | §4.1 asks for closed types in `Δ` and for nothing about the types written in tasks |
+| The contexts of search branches are not shown to be closed: `TaskTyped` and `SearchInv` do not type branches under closed contexts, and `State.TClosed` does not look at search stacks. For R26 the branch of the variant at the closed instance is checked directly | `Closed`, `RegressionTP` | States (§4 "Type parameters": the contexts of search branches contain closed types only) |
+| `Program.Ok` asks that the variants for a `Ref` be well-typed at the instance of the signature at that `Ref` (`pureOk`, `procOk`). Lemma 10(a) derives this for variants `Bσ` of a clause that is well-typed with its parameters (`PureClauseOk.inst`, `ProcClauseOk.inst`); it is not derived for `Program` in general, because variants are a parameter of `Program` | `ConfigTyping`, `Instantiate` | States (§4 "Type parameters", by Lemma 10(a)) |
+| `VariantsClosed P` (procedure variants at closed instances have closed written types) and `VariantsUniform P` (the variants of a predicate at two instances differ only in written types and instances) are hypotheses for the same reason. Both hold for variants of the form `Bσ` (`Proc.tsubst_TClosed`, `Goal.erase_tsubst`); the fixture satisfies the second (`FxT.pt_uniform`) | `Closed`, `Observe` | States (Lemma 10(b), (d)) |
+| `bulkTyped`: tables and GPU-eligible predicates have closed signatures, so the instance at a call is the signature; the hypothesis is stated for the instance at the call | `ConfigTyping` | States (§1.9, §3.6) |
+
+## Findings and remarks against the specification
+
+All other readings above are, in my judgment, not gaps in a statement of the
+specification: the specification states the condition, or it follows from a
+convention that it declares.
+
+**Finding 1 (§4.1, `Δ ⊢ S`, with Theorem 1).** v0.10 adds "every type in `Δ`
+is closed" to `Δ ⊢ S`, and nothing about the types written in the processes
+of tasks. With that definition Theorem 1 fails for a well-typed state.
+Counterexample: `Φ = M = ∅`, `Δ = ∅` (no `Ext`), one task
+`⟨(νc:⋄α,1) c(y) . (∃x:⋄α) (x = y) . 0, run⟩`, typed under `Γ = ∅`, `Π = ∅`
+by (newc) at `⋄α`, (recv) with `y : ⋄α`, (exists) and (unify) at `⋄α`. So
+`∅ ⊢ S`. R-NEWC allocates `c`; every `Δ'` with `Δ' ⊢ S'` has `c ∈ dom Δ'`
+and `Δ'(c) = ch(τ)` with `τ` closed, (recv) gives `y : τ`, and (unify) asks
+`⋄α = τ`, which no closed `τ` satisfies. No execution of a program reaches
+such a state (§1.9: the types written in `P₀` are closed; a variant at a
+closed instance has closed types), but Theorem 1 ranges over all well-typed
+states. The "Type parameters" paragraph of §4 says "a state … contain[s]
+closed types only (§4.1)", and §1.9 says it for `P₀` and for the instances
+of uses in a state; §4.1 should also ask that the types written in the
+processes of tasks be closed. With that condition the statement holds; the
+mechanization proves it in the form `lemma10b` (closed `Δ`, `State.TClosed`),
+and Theorem 1 in the form without any closedness (`theorem1'`).
+
+**Remark 1 (§4 "Type parameters", Lemma 10(d), first sentence).** Theorem 1
+holds only for the variant at the instance at which the call is typed, and
+that instance is not part of the state. Example: `proc q : +α`,
+`q(y) :- (∃h:α) (h = y) . 0`, and the task `q(1) . 0`, typed at `α ↦ int`.
+R-PROC with the variant at `α ↦ string` gives `(∃h:string) (h = 1) . 0`,
+which is not typed. The specification says so ("a variant of that
+instance"), so this is not a gap in a statement; but "the transitions of a
+state are determined by the state alone" holds for the erasure of the
+written types only: the written types of the result depend on the typing.
+The mechanization makes the instance part of the call (`Ref`).
 
 ## Open
 
@@ -228,3 +312,12 @@ raw goals (a renaming that also renames binders, and that raw substitution
 commutes with it), concrete clause variants in place of the abstract
 `predVariants`, uniqueness of mgus up to renaming, and the ordered search
 tree with paths and its left-to-right order.
+
+Not formulated either (v0.10): Lemma 10(c), finitely many instances, and
+R28, which checks it. The development has no dependency graph of
+declarations and its groups, no "uses" relation (§1.9) and no admissible
+typing (§2.7); its declarations are maps without a program text from which
+uses could be read. Lemma 10(d) is proved for the pure search and the
+reference traversal (`Observe`); the same simulation for the rules of §3.3
+to §3.6 (`LStep`, `TStep`) with procedure variants is not mechanized: it
+needs the erasure of processes, states and labels and a case for each rule.

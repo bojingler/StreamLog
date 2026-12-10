@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: Lemma 2(i), promise substitution.
+StreamLog v0.10, §4.2: Lemma 2(i), promise substitution.
 
 A capability substitution `ρ` renames the promise variables of a linear
 context `Π`; the concrete capabilities `φ!` are fixed (`Cap.csubst`). The
@@ -478,9 +478,9 @@ theorem Typed.csubst_gen (h : Typed D O Γ Δ Pi B) :
         (fun c hc => hbn c (Proc.mem_bn_ite_left hc)))
       (ih₂ hρ himg (fun x hx => hbv x (Proc.mem_bv_ite_right hx))
         (fun c hc => hbn c (Proc.mem_bn_ite_right hc)))
-  | all hq ht gt hd hgpu _ ih =>
+  | all hq ht gt hd hnf hgpu _ ih =>
     intro Pi' hρ himg hbv hbn
-    exact .all hq ht gt hd hgpu
+    exact .all hq ht gt hd hnf hgpu
       (ih hρ himg (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
   | @par Γ Δ Pi Pi₁ Pi₂ P Q hs _ _ ih₁ ih₂ =>

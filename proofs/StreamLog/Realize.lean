@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: Lemma 4(iii), steps that realize their continuation
+StreamLog v0.10, §4.2: Lemma 4(iii), steps that realize their continuation
 context.
 
 The lemma has two parts.
@@ -511,7 +511,7 @@ theorem Typed.vars_dom {O : VSet} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi
       · refine Or.inr ?_
         show y ∈ P₁.bv ++ P₂.bv
         exact List.mem_append_right _ h'
-  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht _ hd _ _ ih =>
+  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht _ hd _ _ _ ih =>
     intro y hy
     have hy' : y ∈ ((d.vars ++ t.vars) ++ Term.varsL ū) ++ P.vars := hy
     rcases List.mem_append.mp hy' with hy' | hy'

@@ -58,10 +58,26 @@ specification v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
   `pair` in place of a declared one). All of them pass: 184 cases on the parallel runtime,
   178 on the reference machine, and 184 with bulk queries on each of `cpu`, `rows`, `host`,
   `cores`, `metal`, `opencl` and `xpu` here; `device check` passes on every device here
-  (300 rounds, `xpu` 900). No verdict of §2.6 or §5.3 disagrees with the machines, so
-  there is no erratum.
+  (300 rounds, `xpu` 900). No verdict of §2.6 or §5.3 disagrees with the machines.
 - **Generated programs** call a predicate with a type parameter at two instances, list
   sets with `set::to_list`, and compute with rationals.
+- **Proofs**: the Lean development follows v0.10. A call carries its instance, an integer
+  literal also has the type `rat`, name-free types are defined for types with parameters,
+  and (set) asks for a name-free element type. **Lemma 10(a)** is proved (instantiation
+  keeps terms, queries, goals, processes and clauses typed, under well-formed data
+  declarations), and **10(b)** (every state reachable from a closed well-typed state is
+  typed under a closed world, `lemma10b`); **10(d)** for the pure search and the reference
+  traversal (the answers are the same at every instance). R26, R27 and R29 are checked
+  examples. All earlier results still hold. Not formulated: Lemma 10(c) and R28 (the
+  development has no dependency graph of declarations), and 10(d) for the rules of
+  §3.3–§3.6. `lake build` passes (60 jobs) with no warning, and no `sorry` or axiom of its
+  own; an audit of 3294 constants (1420 theorems) finds only `propext`, `Classical.choice`
+  and `Quot.sound` (`proofs/README.md`).
+- **Erratum E1** (`spec/ERRATA.md`, the first): with the definition of `Δ ⊢ S` in §4.1 of
+  v0.10, which asks for closed types in `Δ` only, Theorem 1 fails for a well-typed state that
+  no program reaches (a task that writes `(νc:⋄α,1)`). The paragraph *Type parameters* of §4
+  already reads the states as closed; §4.1 would say so too. Found by the proofs; reported
+  to the author.
 - **Application skills**: type parameters, the prelude, ascriptions and rationals in
   streamlog-programming (rules, grammar, built-ins, rejections, and an idiom with a generic
   predicate, a fold over a set and rationals whose trace the tests check);

@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §1.7 and §4.2: first-order unification with occurs check.
+StreamLog v0.10, §1.7 and §4.2: first-order unification with occurs check.
 
 The rules of §3 use `mgu(t̄, ū)`, "an idempotent most general unifier whose
 variables are among those of the two sides" (convention before Lemma 1),
@@ -417,7 +417,7 @@ theorem HasTy.subst_of {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     simp only [Term.subst]
     exact hσ x (by simp [Term.vars]) τ m h
   | const h => exact .const h
-  | @con Γ g args τs δ hs hl _ ih =>
+  | @con Γ g args τs δ targs hs hl _ ih =>
     simp only [Term.subst]
     refine .con hs (by simpa using hl) (fun p hp => ?_)
     rw [Term.substL_eq_map, List.zip_map_left] at hp
@@ -427,13 +427,13 @@ theorem HasTy.subst_of {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
       exact Term.mem_varsL.mpr ⟨p₀.1, (List.of_mem_zip hp₀).1, hz⟩))
   | chan h => exact .chan h
   | fut h => exact .fut h
-  | @set Γ vs τ h _ =>
+  | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have e : Term.substL σ vs = vs := Term.substL_eq_self (fun x hx => by
       obtain ⟨v, hv, hxv⟩ := Term.mem_varsL.mp hx
       exact absurd rfl ((h v hv).vars_dom x hxv))
     rw [e]
-    exact .set h
+    exact .set h hnf
 
 theorem HasTy.subst_tp {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     (h : HasTy D Δ Γ t τ) {θ : Subst} (hθ : TyPres D Δ Γ θ) : HasTy D Δ Γ (t.subst θ) τ :=
@@ -549,8 +549,7 @@ theorem args {t u : Term} {τ : Ty} (ht : HasTy D Δ Γ t τ) (hu : HasTy D Δ �
       | con hs hl₁ ha =>
         cases hu with
         | con hs' hl₂ hb =>
-          rw [hs] at hs'
-          obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj hs')
+          obtain rfl := Decls.ConInst.unique hs hs'
           exact of_tyL (TyL.of_zip hl₁ ha) (TyL.of_zip hl₂ hb)
     | var _ => simp [Term.hd] at hh
     | const _ => simp [Term.hd] at hh
@@ -561,9 +560,9 @@ theorem args {t u : Term} {τ : Ty} (ht : HasTy D Δ Γ t τ) (hu : HasTy D Δ �
     | setv ws =>
       simp only [Term.hd, Option.some.injEq, Head.setv.injEq] at hh
       cases ht with
-      | set hv =>
+      | set hv _ =>
         cases hu with
-        | set hw =>
+        | set hw _ =>
           exact of_all hh (fun v h => (hv v h).of_closed Γ) (fun w h => (hw w h).of_closed Γ)
     | var _ => simp [Term.hd] at hh
     | const _ => simp [Term.hd] at hh
@@ -880,8 +879,8 @@ example (x : Var) (g : Sym) : ¬ Unifiable [.var x] [.con g [.var x]] := by
 /-- The empty set value has every set type: the equation `{} = {}` is typed at
 `set(int)` and at `set(string)` alike, and `TyEq` asks for one common type. -/
 example (D : Decls) (Δ : NCtx) (Γ : Ctx) : TyEq D Δ Γ [.setv []] [.setv []] :=
-  .cons (τ := .set (.base .int)) (.set (fun _ h => by cases h)) (.set (fun _ h => by cases h))
-    .nil
+  .cons (τ := .set (.base .int)) (.set (fun _ h => by cases h) (fun h => by cases h))
+    (.set (fun _ h => by cases h) (fun h => by cases h)) .nil
 
 /-- (A3) for a set-typed variable and the empty set value: whichever mgu of
 `x = {}` is chosen, its image of `x` has the type of `x`. -/
@@ -889,6 +888,7 @@ example (D : Decls) (θ : Subst) (h : IsMgu θ [.var 0] [.setv []]) :
     HasTy D NCtx.empty (Ctx.empty.ext 0 (.set (.base .int)) .u) (θ.app 0) (.set (.base .int)) :=
   mguTyped D NCtx.empty (Ctx.empty.ext 0 (.set (.base .int)) .u) [.var 0] [.setv []]
     [.set (.base .int)] θ (.cons (.var (Ctx.ext_same _ _ _ _)) .nil)
-    (.cons (.set (fun _ h => by cases h)) .nil) h 0 _ .u (Ctx.ext_same _ _ _ _)
+    (.cons (.set (fun _ h => by cases h) (fun h => by cases h)) .nil) h 0 _ .u
+    (Ctx.ext_same _ _ _ _)
 
 end StreamLog

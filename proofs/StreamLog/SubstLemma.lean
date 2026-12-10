@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: substitution.
+StreamLog v0.10, §4.2: substitution.
 
 One general statement, `Typed.subst_gen`, about a substitution that is typed
 from a context `Γ` into a context `Γ'`, and its three uses:
@@ -47,7 +47,7 @@ theorem hasTy (hθ : SubstTyped D Δ Γ θ Γ') {t : Term} {τ : Ty} (h : HasTy 
     simp only [Term.subst]
     exact hθ.ty x τ m h
   | const h => exact .const h
-  | @con Γ g args τs δ hs hl _ ih =>
+  | @con Γ g args τs δ targs hs hl _ ih =>
     simp only [Term.subst]
     refine .con hs (by simpa using hl) (fun p hp => ?_)
     rw [Term.substL_eq_map, List.zip_map_left] at hp
@@ -55,13 +55,13 @@ theorem hasTy (hθ : SubstTyped D Δ Γ θ Γ') {t : Term} {τ : Ty} (h : HasTy 
     exact ih p₀ hp₀ hθ
   | chan h => exact .chan h
   | fut h => exact .fut h
-  | @set Γ vs τ h _ =>
+  | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have : Term.substL θ vs = vs := Term.substL_eq_self (fun x hx => by
       obtain ⟨v, hv, hxv⟩ := Term.mem_varsL.mp hx
       exact absurd rfl ((h v hv).vars_dom x hxv))
     rw [this]
-    exact .set h
+    exact .set h hnf
 
 /-- Groundness premises carry over (the general form of (F2)). -/
 theorem gr_subst (hθ : SubstTyped D Δ Γ θ Γ') {t : Term} (h : Γ.gr t) :
@@ -332,13 +332,13 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     exact .ite hq'
       (ih₁ hθ₁ (fun x hx => hq'.eq_none.mpr (hbv x (Proc.mem_bv_ite_left hx))))
       (ih₂ hθ (fun x hx => hbv x (Proc.mem_bv_ite_right hx)))
-  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht gt hd hgpu _ ih =>
+  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht gt hd hnf hgpu _ ih =>
     intro θ Γ' hθ hbv
     obtain ⟨Γ₁', hq', hθ₁⟩ := hq.subst hθ
     have hP' : Typed D (O.act θ) (Γ'.mark (d.subst θ).vars) Δ Pi (P.subst θ) :=
       ih (hθ.mark _ _ (fun x hx z hz => (Term.mem_vars_subst d).mpr ⟨x, hx, hz⟩))
         (fun x hx => Ctx.mark_eq_none.mpr (hbv x (Proc.mem_bv_act hx)))
-    exact .all hq' (hθ₁.hasTy ht) (hθ₁.gr_subst gt) (hθ.hasTy hd) hgpu hP'
+    exact .all hq' (hθ₁.hasTy ht) (hθ₁.gr_subst gt) (hθ.hasTy hd) hnf hgpu hP'
   | par hs _ _ ih₁ ih₂ =>
     intro θ Γ' hθ hbv
     exact .par hs (ih₁ hθ (fun x hx => hbv x (Proc.mem_bv_par_left hx)))

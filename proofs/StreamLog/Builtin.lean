@@ -1,12 +1,12 @@
 /-
-StreamLog v0.9, §1.8: built-ins as instances of the schema.
+StreamLog v0.10, §1.8: built-ins as instances of the schema.
 
 The results of §4 are proved for every table of built-ins that satisfies
 (B1)–(B4) (`BuiltinsOk`, `ConfigTyping.lean`); no proof has a case for a
 particular built-in. This file shows that `member` is such a built-in:
 
-* its schema is `member : −α × +set(α)` (`memberSchema`); the instances are
-  the signatures `−τ × +set(τ)` with `τ` name-free (`member_instance`);
+* its schema is `member : −⋄α × +set(⋄α)` (`memberSchema`); the instances
+  are the signatures `−τ × +set(τ)` with `τ` name-free (`member_instance`);
 * `⟦member⟧ = { (v, V) | V a set value, v ∈ V }` (§3.4, `memberInterp`);
 * its completions at the input `V = {v₁, …, vₙ}` are the one-tuples
   `(v₁), …, (vₙ)`, in the order in which the set value lists its elements,
@@ -18,34 +18,29 @@ S-BUILTIN instantiated with these is the rule S-MEMBER of v0.8: one branch
 `⟨r, (u = vⱼ) . G⟩` per element (`RegressionDyn.lean`, R20).
 -/
 import StreamLog.ConfigTyping
+import StreamLog.Basic
 
 namespace StreamLog
 
 /-! ### Name-free types -/
 
-theorem Ty.HasNames.of_set {D : Decls} {τ : Ty} (h : (Ty.set τ).HasNames D) : τ.HasNames D := by
-  cases h with
-  | set h => exact h
+/-- The name-free parameter `⋄αᵢ`. -/
+abbrev nfParam (i : Nat) : Ty := .param ⟨i, true⟩
 
-theorem Ty.NameFree.set {D : Decls} {τ : Ty} (h : τ.NameFree D) : (Ty.set τ).NameFree D :=
-  fun h' => h h'.of_set
-
-theorem Ty.NameFree.base (D : Decls) (b : BaseTy) : (Ty.base b).NameFree D := fun h => by
-  cases h
-
-/-- A schema type built from type variables, base types and `set(·)` only. -/
-def STy.plain : STy → Bool
-  | .tvar _ => true
+/-- A schema type built from name-free parameters, base types and `set(·)`
+only. -/
+def Ty.plain : Ty → Bool
+  | .param π => π.nf
   | .base _ => true
   | .set σ => σ.plain
   | _ => false
 
-theorem STy.inst_nameFree {D : Decls} {s : Nat → Ty} (hs : ∀ α, (s α).NameFree D) :
-    ∀ σ : STy, σ.plain = true → (σ.inst s).NameFree D
-  | .tvar α, _ => hs α
+theorem Ty.inst_nameFree {D : Decls} {σ : Inst} (hs : InstSubst D σ) :
+    ∀ τ : Ty, τ.plain = true → (τ.isubst σ).NameFree D
+  | .param π, h => hs π h
   | .base b, _ => Ty.NameFree.base D b
-  | .set σ, h => (STy.inst_nameFree hs σ h).set
-  | .data _, h => by cases h
+  | .set τ, h => (Ty.inst_nameFree hs τ h).set
+  | .data _ _, h => by cases h
   | .ch _, h => by cases h
   | .fut _, h => by cases h
 
@@ -55,17 +50,28 @@ theorem nameFree_of_plain {D : Decls} {sch : Schema} (hp : ∀ e, e ∈ sch → 
     ∀ sig, IsInstance D sch sig → ∀ e, e ∈ sig → e.2.NameFree D := by
   rintro sig ⟨s, hs, rfl⟩ e he
   obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he
-  exact STy.inst_nameFree hs e₀.2 (hp e₀ he₀)
+  exact Ty.inst_nameFree hs e₀.2 (hp e₀ he₀)
 
 /-- The modes of an instance are those of the schema. -/
-theorem Schema.inst_modes (sch : Schema) (s : Nat → Ty) :
+theorem Schema.inst_modes (sch : Schema) (s : Inst) :
     (sch.inst s).map Prod.fst = sch.modes := by
   simp [Schema.inst, Schema.modes, Function.comp_def]
 
+/-- The instance substitution that sends `⋄α₀` to `τ` and every other
+parameter to itself. -/
+def inst0 (τ : Ty) : Inst := fun π => if π = ⟨0, true⟩ then τ else .param π
+
+theorem inst0_ok {D : Decls} {τ : Ty} (hτ : τ.NameFree D) : InstSubst D (inst0 τ) := by
+  intro π hπ
+  unfold inst0
+  split
+  · exact hτ
+  · exact Ty.NameFree.param D hπ
+
 /-! ### `member` -/
 
-/-- `member : −α × +set(α)` (§1.6, §1.8). -/
-def memberSchema : Schema := [(.out, .tvar 0), (.inp, .set (.tvar 0))]
+/-- `member : −⋄α × +set(⋄α)` (§1.6, §1.8). -/
+def memberSchema : Schema := [(.out, nfParam 0), (.inp, .set (nfParam 0))]
 
 /-- `⟦member⟧ = { (v, V) | V a set value, v ∈ V }` (§3.4). -/
 def memberInterp (tup : List Term) : Prop := ∃ v vs, tup = [v, .setv vs] ∧ v ∈ vs
@@ -76,16 +82,16 @@ def memberCompletions : List Term → List (List Term)
   | [.setv vs] => vs.map (fun v => [v])
   | _ => []
 
-/-- The instances of `−α × +set(α)` are `−τ × +set(τ)` with `τ` name-free:
-the signatures of `member` in v0.8, restricted to name-free `τ`. -/
+/-- The instances of `−⋄α × +set(⋄α)` are `−τ × +set(τ)` with `τ`
+name-free: the signatures of `member` in v0.8, restricted to name-free `τ`. -/
 theorem member_instance {D : Decls} {sig : List (IO × Ty)} :
     IsInstance D memberSchema sig ↔
       ∃ τ, τ.NameFree D ∧ sig = [(.out, τ), (.inp, .set τ)] := by
   constructor
   · rintro ⟨s, hs, rfl⟩
-    exact ⟨s 0, hs 0, rfl⟩
+    exact ⟨s ⟨0, true⟩, hs _ rfl, rfl⟩
   · rintro ⟨τ, hτ, rfl⟩
-    exact ⟨fun _ => τ, fun _ => hτ, rfl⟩
+    exact ⟨inst0 τ, inst0_ok hτ, by simp [memberSchema, Schema.inst, inst0]⟩
 
 theorem memberCompletions_mem {vin wout : List Term} :
     wout ∈ memberCompletions vin ↔ ∃ v vs, vin = [.setv vs] ∧ v ∈ vs ∧ wout = [v] := by
@@ -142,6 +148,6 @@ theorem member_ok {P : Program} {b : Sym} (hi : P.interp b = memberInterp)
     cases hv' with
     | cons hV _ =>
       cases hV with
-      | set hvs => exact .cons (hvs v hmem) .nil
+      | set hvs _ => exact .cons (hvs v hmem) .nil
 
 end StreamLog

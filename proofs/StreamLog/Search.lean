@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: Lemma 5 (branch invariant for pure search), parts
+StreamLog v0.10, §4.2: Lemma 5 (branch invariant for pure search), parts
 (a) to (e2), and the part of Lemma 6(b) that does not depend on Lemma 6(a).
 
 The four cases of the proof of (b) are stated once for the typing part `WM`
@@ -249,7 +249,7 @@ standing hypotheses, so by parameter instantiation and pure composition
 continuation; the body's own obligation is discharged at its exits, which is
 where the continuation's assumption `Γ ⊕ g(out(ū'))` is met. -/
 theorem WM.call {P : Program} (hP : P.Ok) {Δ : NCtx} {ts : List Term} {τs : List Ty}
-    {p : Sym} {ū : List Term} {G : Goal} {cs : List (List Var × Goal)} {c : List Var × Goal}
+    {p : Ref} {ū : List Term} {G : Goal} {cs : List (List Var × Goal)} {c : List Var × Goal}
     (h : WM P.D Δ ts τs (.call (.user p) ū G)) (hcs : P.predVariants p cs) (hc : c ∈ cs)
     (hfr : ∀ z, z ∈ c.1 ++ c.2.vars → z ∉ Term.varsL ts ∧ z ∉ Term.varsL ū ∧ z ∉ G.vars) :
     WM P.D Δ ts τs ((c.2 ▹ₚ G).subst (Subst.zip c.1 ū)) := by
@@ -278,9 +278,8 @@ theorem WM.call {P : Program} (hP : P.Ok) {Δ : NCtx} {ts : List Term} {τs : Li
   cases hGr with
   | call hq hG' =>
     obtain ⟨sig, hs, ha, e⟩ := hq
-    have hs' : P.D.predSig p = some sig := hs
     obtain ⟨sig', hsig', hall⟩ := hP.pureOk p cs hcs
-    have esig : sig' = sig := Option.some.inj (hsig'.symm.trans hs')
+    have esig : sig' = sig := HasPredSig.unique_user hsig' hs
     rw [esig] at hall
     have hok : PureClauseOk P.D sig c.1 c.2 := hall c hc
     -- the body of the clause, instantiated

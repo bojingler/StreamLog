@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: Lemma 5(b), the half "an S-rule applies".
+StreamLog v0.10, §4.2: Lemma 5(b), the half "an S-rule applies".
 
 `lemma5_b` (in `Search.lean`) is the preservation half: whatever a step puts
 in place of a well-moded branch is well-moded. This file adds that a
@@ -15,9 +15,10 @@ rules of §3.4 presuppose them:
   of the convention before Lemma 1. It is proved (`mguExists`, from
   `exists_mgu` in `Unify`), and `lemma5_b_progress'` is the statement with it
   discharged;
-* `VariantsExist P`: a declared predicate has variants of its clauses apart
-  from any finite set of variables (§1.7; `predVariants` is a parameter of
-  `Program`, so this stays a hypothesis).
+* `VariantsExist P`: a declared predicate has variants of its clauses, at
+  every instance of its signature, apart from any finite set of variables
+  (§1.7; `predVariants` is a parameter of `Program`, so this stays a
+  hypothesis).
 
 "Exactly one rule": which rule can apply is determined by the head of the
 goal, by the shape of the rules of `SStep`; the only head with two rules is an
@@ -37,10 +38,10 @@ def MguExists : Prop :=
 `exists_mgu` (`Unify`). This discharges the hypothesis `MguExists`. -/
 theorem mguExists : MguExists := fun _ _ hu => exists_mgu hu
 
-/-- Every declared predicate has clause variants apart from a given finite
-set of variables. -/
+/-- Every declared predicate has clause variants, at every instance of its
+signature, apart from a given finite set of variables. -/
 def VariantsExist (P : Program) : Prop :=
-  ∀ p sig, P.D.predSig p = some sig → ∀ l : List Var,
+  ∀ p sig, HasPredSig P.D (.user p) sig → ∀ l : List Var,
     ∃ cs, P.predVariants p cs ∧ ∀ c, c ∈ cs → ∀ z, z ∈ c.1 ++ c.2.vars → z ∉ l
 
 /-- S-UNIFY and S-FAIL exclude each other. -/

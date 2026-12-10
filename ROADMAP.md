@@ -469,7 +469,10 @@ sixteen workers, the ring and the tree of tasks.
 task, so that the theorem speaks about the identified tasks of the specification, and "a
 variant of a well-typed clause is well-typed" becomes a lemma. Then the search layer in
 full, with the schema for built-ins, which the development has since `0.1.6`: Lemma 5(e2)
-and (e3), Lemma 6, and Lemma 8 (I2) and (I3).
+and (e3), Lemma 6, and Lemma 8 (I2) and (I3). For the type parameters of v0.10, which the
+development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely many
+instances) and R28, which need the dependency graph of the declarations in the model, and
+10(d) for the rules of §3.3–§3.6, beyond the pure search where it is proved.
 
 **Programs that must run.** The sieve of Eratosthenes as a chain of filter tasks; Hamming's
 problem (the numbers 2ⁱ3ʲ5ᵏ in order, from three streams); quicksort; the queens, all

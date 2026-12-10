@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: Lemma 4(iv), procedure expansion.
+StreamLog v0.10, §4.2: Lemma 4(iv), procedure expansion.
 
 * substitutions do not change the binders of a process, nor whether it is
   sequential;
@@ -311,9 +311,9 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
         (fun Γl Δl hr hg => hexit Γl Δl
           (hr.same (Ctx.Le.refl _) (fun _ e => e) (fun _ h => Proc.mem_bv_ite_right h)
             (fun _ h => Proc.mem_bn_ite_right h)) hg))
-  | all hq ht gt hd hgpu _ ih =>
+  | all hq ht gt hd hnf hgpu _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
-    exact .all hq ht gt hd hgpu
+    exact .all hq ht gt hd hnf hgpu
       (ih hseq hsplit (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hr hg => hexit Γl Δl
@@ -492,7 +492,7 @@ theorem Typed.subst_id (h : Typed D O Γ Δ Pi P) :
     show Proc.ite p (Term.substL θ ū) (P₁.subst θ) (P₂.subst θ) = Proc.ite p ū P₁ P₂
     rw [hq.subst_id hθ,
       ih₁ (θ := θ) (fun x hx => hθ x (fun e => hx (hq.eq_none.mpr e))), ih₂ hθ]
-  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht _ hd _ _ ih =>
+  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht _ hd _ _ _ ih =>
     intro θ hθ
     have hθ₁ : ∀ x, Γ₁ x ≠ none → θ x = none :=
       fun x hx => hθ x (fun e => hx (hq.eq_none.mpr e))
@@ -1204,9 +1204,9 @@ Lemma 3 for all parameters at once) and on its promise parameters
 (Lemma 2(i)), and composed with `P` (Lemma 2(ii)); `P` is typed at each exit
 by Lemma 4(ii), because the obligation of the head, instantiated, is
 `vars(out(ē))` and is ground there. -/
-theorem lemma4_iv {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Sym}
+theorem lemma4_iv {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Ref}
     {sig : List ParamTy} {ys : List Var} {B P : Proc} {es : List Actual}
-    (hworld : World D Δ) (hsig : D.procSig q = some sig)
+    (hworld : World D Δ) (hsig : D.HasProcSig q sig)
     (hclause : ProcClauseOk D sig ys B)
     (hys : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none)
     (hbv : ∀ x, x ∈ B.bv → Γ x = none ∧ Pi (.pvar x) = none ∧ x ∉ P.bv)
@@ -1215,7 +1215,7 @@ theorem lemma4_iv {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q :
     Typed D O Γ Δ Pi (expand ys B es P) := by
   cases h with
   | call hs ha hnd hcaps hP =>
-    have e' := Option.some.inj (hs.symm.trans hsig)
+    have e' := Decls.HasProcSig.unique hs hsig
     rw [e'] at ha hnd hcaps hP
     have hΔ : D.ext.Le Δ := hworld
     -- the body, under the world `Δ`

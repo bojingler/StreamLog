@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: structural lemmas about the typing judgments.
+StreamLog v0.10, §4.2: structural lemmas about the typing judgments.
 
 * the binders of a typed process are fresh for its contexts (§2.1);
 * Lemma 4(ii), monotonicity and weakening, for `Γ` and for `Δ`;
@@ -24,9 +24,9 @@ theorem bv_unify {t₁ t₂ : Term} {P : Proc} : (Proc.act (.unify t₁ t₂) P)
 theorem bv_bind {w : Cap} {t : Term} {P : Proc} : (Proc.act (.bind w t) P).bv = P.bv := rfl
 theorem bv_wait {k : Term} {x : Var} {P : Proc} :
     (Proc.act (.wait k x) P).bv = x :: P.bv := rfl
-theorem bv_call {q : Sym} {es : List Actual} {P : Proc} :
+theorem bv_call {q : Ref} {es : List Actual} {P : Proc} :
     (Proc.act (.call q es) P).bv = P.bv := rfl
-theorem bv_spawn {q : Sym} {es : List Actual} {P : Proc} :
+theorem bv_spawn {q : Ref} {es : List Actual} {P : Proc} :
     (Proc.act (.spawn q es) P).bv = P.bv := rfl
 theorem bv_once {p : PredSym} {ū : List Term} {P : Proc} :
     (Proc.act (.once p ū) P).bv = P.bv := rfl
@@ -350,7 +350,7 @@ theorem Typed.bv_fresh (h : Typed D O Γ Δ Pi P) : ∀ y, y ∈ P.bv → Γ y =
     rcases List.mem_append.mp hy with hy' | hy'
     · exact hq.eq_none.mp (ih₁ y hy')
     · exact ih₂ y hy'
-  | all _ _ _ _ _ _ ih =>
+  | all _ _ _ _ _ _ _ ih =>
     intro y hy; rw [Proc.bv_all] at hy; exact Ctx.mark_eq_none.mp (ih y hy)
   | par _ _ _ ih₁ ih₂ =>
     intro y hy
@@ -384,7 +384,7 @@ theorem Typed.bn_fresh (h : Typed D O Γ Δ Pi P) : ∀ c, c ∈ P.bn → Δ c =
     rcases List.mem_append.mp hc with hc' | hc'
     · exact ih₁ c hc'
     · exact ih₂ c hc'
-  | all _ _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
+  | all _ _ _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
   | par _ _ _ ih₁ ih₂ =>
     intro c hc
     rw [Proc.bn_par] at hc
@@ -495,11 +495,11 @@ theorem Typed.weaken (h : Typed D O Γ Δ Pi P) :
         (fun c hc => hbn c (Proc.mem_bn_ite_left hc)))
       (ih₂ hΓ hΔ (fun x hx => hbv x (Proc.mem_bv_ite_right hx))
         (fun c hc => hbn c (Proc.mem_bn_ite_right hc)))
-  | all hq ht gt hd hgpu _ ih =>
+  | all hq ht gt hd hnf hgpu _ ih =>
     intro Γp Δp hΓ hΔ hbv hbn
     obtain ⟨Γ₁p, hq', hΓ₁⟩ := hq.weaken hΓ hΔ
     exact .all hq' ((ht.weaken hΓ₁).weaken_names hΔ) (hΓ₁.gr gt)
-      ((hd.weaken hΓ).weaken_names hΔ) hgpu
+      ((hd.weaken hΓ).weaken_names hΔ) hnf hgpu
       (ih (hΓ.mark _) hΔ
         (fun x hx => Ctx.mark_eq_none.mpr (hbv x (Proc.mem_bv_act hx)))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
@@ -661,29 +661,14 @@ section Canonical
 variable {D : Decls} {Δ : NCtx}
 
 /-- A constant has a base type or a data type. -/
-theorem Decls.constTy_cases (D : Decls) {a : Const} {τ : Ty} (h : D.constTy a = some τ) :
-    (∃ b, τ = .base b) ∨ (∃ d, τ = .data d) := by
-  cases a with
-  | int n =>
-    have h' : some (Ty.base BaseTy.int) = some τ := h
-    cases h'
-    exact Or.inl ⟨_, rfl⟩
-  | str s =>
-    have h' : some (Ty.base BaseTy.string) = some τ := h
-    cases h'
-    exact Or.inl ⟨_, rfl⟩
-  | sym s =>
-    have h' : (D.constOf s).map Ty.data = some τ := h
-    cases hc : D.constOf s with
-    | none =>
-      rw [hc] at h'
-      have h'' : (none : Option Ty) = some τ := h'
-      cases h''
-    | some d =>
-      rw [hc] at h'
-      have h'' : some (Ty.data d) = some τ := h'
-      cases h''
-      exact Or.inr ⟨d, rfl⟩
+theorem Decls.constTy_cases (D : Decls) {a : Const} {τ : Ty} (h : D.ConstTy a τ) :
+    (∃ b, τ = .base b) ∨ (∃ d args, τ = .data d args) := by
+  cases h with
+  | int => exact Or.inl ⟨_, rfl⟩
+  | intRat => exact Or.inl ⟨_, rfl⟩
+  | rat _ => exact Or.inl ⟨_, rfl⟩
+  | str => exact Or.inl ⟨_, rfl⟩
+  | sym _ _ _ _ => exact Or.inr ⟨_, _, rfl⟩
 
 /-- **Lemma 9**, channels. If `·;Δ ⊢ v : ch(τ)` then `v = c` for some `c`
 with `c : ch(τ) ∈ Δ`. (A term typed in the empty context is ground, so the
@@ -693,7 +678,7 @@ theorem lemma9_ch {v : Term} {τ : Ty} (h : HasTy D Δ Ctx.empty v (.ch τ)) :
   cases h with
   | var h => rw [Ctx.empty_apply] at h; cases h
   | const h =>
-    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, hd⟩
+    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, args, hd⟩
     · cases hb
     · cases hd
   | chan h => exact ⟨_, rfl, h⟩
@@ -704,7 +689,7 @@ theorem lemma9_fut {v : Term} {τ : Ty} (h : HasTy D Δ Ctx.empty v (.fut τ)) :
   cases h with
   | var h => rw [Ctx.empty_apply] at h; cases h
   | const h =>
-    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, hd⟩
+    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, args, hd⟩
     · cases hb
     · cases hd
   | fut h => exact ⟨_, rfl, h⟩
@@ -716,10 +701,10 @@ theorem lemma9_set {v : Term} {τ : Ty} (h : HasTy D Δ Ctx.empty v (.set τ)) :
   cases h with
   | var h => rw [Ctx.empty_apply] at h; cases h
   | const h =>
-    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, hd⟩
+    rcases D.constTy_cases h with ⟨b, hb⟩ | ⟨d, args, hd⟩
     · cases hb
     · cases hd
-  | set h => exact ⟨_, rfl, h⟩
+  | set h _ => exact ⟨_, rfl, h⟩
 
 end Canonical
 

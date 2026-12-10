@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.3: the parts of the proof of Theorem 1.
+StreamLog v0.10, §4.3: the parts of the proof of Theorem 1.
 
 * Frame lemmas: how `Δ ⊢ S` is re-established when one task, the mailboxes,
   the future store or the promise contexts change.
@@ -912,11 +912,11 @@ theorem typed_answer_step {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : 
 /-- The destination of an `all` form unified with a set value of the template
 type: Lemma 1 and (U3). -/
 theorem typed_set_dest (hmgu : MguTyped D) {d : Term} {τ : Ty} {ws : List Term} {θ : Subst}
-    {Q : Proc} (hU : Γ.AllU) (hd : HasTy D Δ Γ d (.set τ))
+    {Q : Proc} (hU : Γ.AllU) (hd : HasTy D Δ Γ d (.set τ)) (hnf : τ.NameFree D)
     (hws : ∀ v, v ∈ ws → HasTy D Δ Ctx.empty v τ) (hθ : IsMgu θ [d] [.setv ws])
     (hQ : Typed D VSet.empty (Γ.mark d.vars) Δ Pi Q) :
     ∃ Γ' : Ctx, Γ'.AllU ∧ Typed D VSet.empty Γ' Δ Pi (Q.subst θ) := by
-  have hs : HasTy D Δ Γ (.setv ws) (.set τ) := .set hws
+  have hs : HasTy D Δ Γ (.setv ws) (.set τ) := .set hws hnf
   have hadm : Admissible D Δ Γ θ := hθ.admissible hmgu (TyL.cons hd .nil) (TyL.cons hs .nil)
   have hsc : ∀ x, x ∉ (Term.setv ws).vars := by
     intro x hx
@@ -942,13 +942,13 @@ theorem typed_all_done {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NCt
     (hs : SetOf P (fun v => v ∈ A) s) (hθ : IsMgu θ [d] [s]) :
     ∃ Γ' : Ctx, Γ'.AllU ∧ Typed P.D VSet.empty Γ' Δ Pi (Q.subst θ) := by
   cases hty with
-  | all hq ht hg hd _ hQ =>
+  | all hq ht hg hd hnf _ hQ =>
     obtain ⟨sig, hsig, ha, e⟩ := hq
     have hinv := Trav.inv hP hmgu (lemma5_a_sig hU hsig ha) htrav
     obtain ⟨ws, es, _, hws⟩ := hs
     rw [es] at hθ
     rw [e] at ht hg
-    refine typed_set_dest hmgu hU hd (fun v hv => ?_) hθ hQ
+    refine typed_set_dest hmgu hU hd hnf (fun v hv => ?_) hθ hQ
     obtain ⟨η, hη, ev⟩ := (hA v).mp ((hws v).mp hv)
     obtain ⟨r, hmg, hrc, hrt⟩ := hinv.2 η hη
     rw [ev]
@@ -956,18 +956,18 @@ theorem typed_all_done {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NCt
 
 /-- (R-GPU-ALL), (R-TAB-ALL): `ext(p)` consists of tuples of constants. -/
 theorem typed_bulk_all {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NCtx} {Γ : Ctx}
-    {Pi : PCtx} {kd : AllKind} {d tm : Term} {p : Sym} {ū : List Term} {Q : Proc} {s : Term}
+    {Pi : PCtx} {kd : AllKind} {d tm : Term} {p : Ref} {ū : List Term} {Q : Proc} {s : Term}
     {θ : Subst} (hU : Γ.AllU)
     (hty : Typed P.D VSet.empty Γ Δ Pi (.act (.all kd d tm (.user p) ū) Q))
-    (hs : SetOf P (BulkAns P tm p ū) s) (hθ : IsMgu θ [d] [s]) :
+    (hs : SetOf P (BulkAns P tm p.sym ū) s) (hθ : IsMgu θ [d] [s]) :
     ∃ Γ' : Ctx, Γ'.AllU ∧ Typed P.D VSet.empty Γ' Δ Pi (Q.subst θ) := by
   cases hty with
-  | all hq ht hg hd _ hQ =>
+  | all hq ht hg hd hnf _ hQ =>
     obtain ⟨sig, hsig, ha, e⟩ := hq
     obtain ⟨ws, es, _, hws⟩ := hs
     rw [es] at hθ
     rw [e] at ht hg
-    refine typed_set_dest hmgu hU hd (fun v hv => ?_) hθ hQ
+    refine typed_set_dest hmgu hU hd hnf (fun v hv => ?_) hθ hQ
     obtain ⟨ā, η, hā, hmg, ev⟩ := (hws v).mp hv
     have hāt : TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd) := hP.bulkTyped p sig ā hsig hā
     have hāc : ∀ x, x ∉ Term.varsL ā := fun x hx => hāt.vars_dom x hx rfl
@@ -978,7 +978,7 @@ theorem typed_bulk_all {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NCt
 
 /-- (R-PROC): Lemma 4(iv), after restricting the context to the variables of
 the task, for which the variant is fresh. -/
-theorem typed_proc_step {P : Program} (hP : P.Ok) {Δ : NCtx} {Γ : Ctx} {Pi : PCtx} {q : Sym}
+theorem typed_proc_step {P : Program} (hP : P.Ok) {Δ : NCtx} {Γ : Ctx} {Pi : PCtx} {q : Ref}
     {es : List Actual} {Q : Proc} {ys : List Var} {B : Proc} (hw : World P.D Δ) (hU : Γ.AllU)
     (hty : Typed P.D VSet.empty Γ Δ Pi (.act (.call q es) Q)) (hv : P.procVariant q ys B)
     (hfr : ∀ z, z ∈ ys ++ B.vars → z ∉ (Proc.act (.call q es) Q).vars)

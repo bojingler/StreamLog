@@ -292,6 +292,128 @@ theorem erase_other {Pi : PCtx} {w v : Cap} (h : v ≠ w) : Pi.erase w v = Pi v 
   simp [erase, h]
 end PCtx
 
+/-! ### Types (§1.2, §1.9) -/
+
+/-- The argument types of a constructor at a data instance are determined by
+the instance: two typings of `g(…)` at `δ(targs)` use the same argument
+types. -/
+theorem Decls.ConInst.unique {D : Decls} {g δ : Sym} {targs τs τs' : List Ty}
+    (h : D.ConInst g τs δ targs) (h' : D.ConInst g τs' δ targs) : τs = τs' := by
+  obtain ⟨τ₀, π₀, hg, hp, _, _, rfl⟩ := h
+  obtain ⟨τ₁, π₁, hg', hp', _, _, rfl⟩ := h'
+  rw [hg] at hg'
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hg')
+  rw [hp] at hp'
+  cases hp'
+  rfl
+
+/-- The signature of a procedure at a call is determined by the call. -/
+theorem Decls.HasProcSig.unique {D : Decls} {q : Ref} {sig sig' : List ParamTy}
+    (h : D.HasProcSig q sig) (h' : D.HasProcSig q sig') : sig = sig' := by
+  obtain ⟨s₀, hs, _, rfl⟩ := h
+  obtain ⟨s₁, hs', _, rfl⟩ := h'
+  rw [hs] at hs'
+  cases hs'
+  rfl
+
+/-- The signature of a declared predicate at a call is determined by the
+call. -/
+theorem HasPredSig.unique_user {D : Decls} {p : Ref} {sig sig' : List (IO × Ty)}
+    (h : HasPredSig D (.user p) sig) (h' : HasPredSig D (.user p) sig') : sig = sig' := by
+  obtain ⟨s₀, hs, _, rfl⟩ := h
+  obtain ⟨s₁, hs', _, rfl⟩ := h'
+  rw [hs] at hs'
+  cases hs'
+  rfl
+
+/-- A base type is name-free. -/
+theorem Ty.NameFree.base (D : Decls) (b : BaseTy) : (Ty.base b).NameFree D := fun h => by
+  cases h
+
+/-- A name-free parameter `⋄α` is name-free. -/
+theorem Ty.NameFree.param (D : Decls) {π : TParam} (h : π.nf = true) :
+    (Ty.param π).NameFree D := fun h' => by
+  cases h' with
+  | param h₀ => rw [h] at h₀; cases h₀
+
+theorem Ty.HasNames.of_set {D : Decls} {τ : Ty} (h : (Ty.set τ).HasNames D) : τ.HasNames D := by
+  cases h with
+  | set h => exact h
+
+theorem Ty.NameFree.set {D : Decls} {τ : Ty} (h : τ.NameFree D) : (Ty.set τ).NameFree D :=
+  fun h' => h h'.of_set
+
+theorem Ty.NameFree.of_set {D : Decls} {τ : Ty} (h : (Ty.set τ).NameFree D) : τ.NameFree D :=
+  fun h' => h (.set h')
+
+/-- The identity is an instance substitution. -/
+theorem InstSubst.id (D : Decls) : InstSubst D Inst.id := fun _ h => Ty.NameFree.param D h
+
+theorem Ty.isubstL_eq_map (σ : Inst) : ∀ τs : List Ty, Ty.isubstL σ τs = τs.map (Ty.isubst σ)
+  | [] => rfl
+  | τ :: τs => by simp [Ty.isubstL, Ty.isubstL_eq_map σ τs]
+
+@[simp] theorem Ty.isubst_base (σ : Inst) (b : BaseTy) : (Ty.base b).isubst σ = .base b := rfl
+@[simp] theorem Ty.isubst_param (σ : Inst) (π : TParam) : (Ty.param π).isubst σ = σ π := rfl
+@[simp] theorem Ty.isubst_ch (σ : Inst) (τ : Ty) : (Ty.ch τ).isubst σ = .ch (τ.isubst σ) := rfl
+@[simp] theorem Ty.isubst_fut (σ : Inst) (τ : Ty) : (Ty.fut τ).isubst σ = .fut (τ.isubst σ) := rfl
+@[simp] theorem Ty.isubst_set (σ : Inst) (τ : Ty) : (Ty.set τ).isubst σ = .set (τ.isubst σ) := rfl
+@[simp] theorem Ty.isubst_data (σ : Inst) (d : Sym) (args : List Ty) :
+    (Ty.data d args).isubst σ = .data d (args.map (Ty.isubst σ)) := by
+  simp [Ty.isubst, Ty.isubstL_eq_map]
+
+mutual
+/-- The identity instance substitution changes nothing. -/
+theorem Ty.isubst_id : ∀ τ : Ty, τ.isubst Inst.id = τ
+  | .base _ => rfl
+  | .param _ => rfl
+  | .data d args => by simp only [Ty.isubst]; rw [Ty.isubstL_id args]
+  | .ch τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+  | .fut τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+  | .set τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+theorem Ty.isubstL_id : ∀ τs : List Ty, Ty.isubstL Inst.id τs = τs
+  | [] => rfl
+  | τ :: τs => by simp only [Ty.isubstL]; rw [Ty.isubst_id τ, Ty.isubstL_id τs]
+end
+
+mutual
+/-- `(τσ')σ = τ(σ'σ)`. -/
+theorem Ty.isubst_comp (σ' σ : Inst) : ∀ τ : Ty, (τ.isubst σ').isubst σ = τ.isubst (σ'.comp σ)
+  | .base _ => rfl
+  | .param _ => rfl
+  | .data d args => by simp only [Ty.isubst]; rw [Ty.isubstL_comp σ' σ args]
+  | .ch τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+  | .fut τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+  | .set τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+theorem Ty.isubstL_comp (σ' σ : Inst) :
+    ∀ τs : List Ty, Ty.isubstL σ (Ty.isubstL σ' τs) = Ty.isubstL (σ'.comp σ) τs
+  | [] => rfl
+  | τ :: τs => by simp only [Ty.isubstL]; rw [Ty.isubst_comp σ' σ τ, Ty.isubstL_comp σ' σ τs]
+end
+
+theorem ParamTy.isubst_id : ∀ ρ : ParamTy, ρ.isubst Inst.id = ρ
+  | .val m τ => by simp [ParamTy.isubst, Ty.isubst_id]
+  | .prom τ => by simp [ParamTy.isubst, Ty.isubst_id]
+
+theorem ParamTy.map_isubst_id (sig : List ParamTy) : sig.map (ParamTy.isubst Inst.id) = sig := by
+  have : ParamTy.isubst Inst.id = id := funext ParamTy.isubst_id
+  rw [this, List.map_id]
+
+theorem Schema.inst_id (sch : Schema) : sch.inst Inst.id = sch := by
+  simp [Schema.inst, Ty.isubst_id]
+
+/-- A procedure without type parameters, called at the identity instance, has
+its declared signature. -/
+theorem Decls.HasProcSig.plain {D : Decls} {q : Sym} {sig : List ParamTy}
+    (h : D.procSig q = some sig) : D.HasProcSig (.plain q) sig :=
+  ⟨sig, h, InstSubst.id D, (ParamTy.map_isubst_id sig).symm⟩
+
+/-- A declared predicate called at the identity instance has its declared
+signature. -/
+theorem HasPredSig.plain {D : Decls} {p : Sym} {sig : List (IO × Ty)}
+    (h : D.predSig p = some sig) : HasPredSig D (.user (.plain p)) sig :=
+  ⟨sig, h, InstSubst.id D, (Schema.inst_id sig).symm⟩
+
 namespace NCtx
 @[simp] theorem empty_apply (n : Name) : NCtx.empty n = none := rfl
 @[simp] theorem ext_same (Δ : NCtx) (n : Name) (τ : Ty) : Δ.ext n τ n = some τ := by simp [ext]

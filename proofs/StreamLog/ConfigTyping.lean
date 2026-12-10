@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4: the standing hypotheses, well-moded branches (Lemma 5)
+StreamLog v0.10, §4: the standing hypotheses, well-moded branches (Lemma 5)
 and configuration typing `Δ ⊢ S` (§4.1). Definitions only.
 
 The search invariant of §4.1 says that a search status is a finite prefix of
@@ -98,10 +98,13 @@ structure PureClauseOk (D : Decls) (sig : List (IO × Ty)) (ys : List Var) (G : 
 /-- The standing hypotheses of §4 on the program, as far as the results of
 this development use them. Every variant of a clause is well-typed: the
 specification types a clause as an α-equivalence class, the mechanization
-types each representative the rules may take. The table of built-ins is a
-parameter, so the conditions (B1)–(B4) that §1.8 states for it are a
-hypothesis here (`builtins`); for the table of §1.8 they are facts of the
-specification. -/
+types each representative the rules may take. A variant is taken at an
+instance (`Ref`), and it is well-typed at the instance of the signature: the
+clause with its parameters is well-typed (§2.4, §2.5), and its instance at
+`σ` is well-typed by Lemma 10(a) (`Instantiate.lean`, `PureClauseOk.inst`,
+`ProcClauseOk.inst`). The table of built-ins is a parameter, so the
+conditions (B1)–(B4) that §1.8 states for it are a hypothesis here
+(`builtins`); for the table of §1.8 they are facts of the specification. -/
 structure Program.Ok (P : Program) : Prop where
   /-- `Ext` consists of channels -/
   extCh : ∀ c σ, P.D.ext c = some σ → ∃ τ, σ = .ch τ
@@ -109,12 +112,15 @@ structure Program.Ok (P : Program) : Prop where
   extFin : ∃ l : List Name, ∀ c, P.D.ext c ≠ none → c ∈ l
   /-- every pure clause is well-typed and well-moded -/
   pureOk : ∀ p cs, P.predVariants p cs →
-    ∃ sig, P.D.predSig p = some sig ∧ ∀ c, c ∈ cs → PureClauseOk P.D sig c.1 c.2
+    ∃ sig, HasPredSig P.D (.user p) sig ∧ ∀ c, c ∈ cs → PureClauseOk P.D sig c.1 c.2
   /-- every procedure clause is well-typed under `Δ₀` -/
   procOk : ∀ q ys B, P.procVariant q ys B →
-    ∃ sig, P.D.procSig q = some sig ∧ ProcClauseOk P.D sig ys B
-  /-- `ext(p)` consists of tuples of constants of the declared column types -/
-  bulkTyped : ∀ p sig ā, P.D.predSig p = some sig → P.bulkExt p ā →
+    ∃ sig, P.D.HasProcSig q sig ∧ ProcClauseOk P.D sig ys B
+  /-- `ext(p)` consists of tuples of constants of the declared column types.
+  Tables and GPU-eligible predicates have closed signatures (§1.9, §3.6), so
+  the instance of the signature at a call is the signature itself; the
+  hypothesis is stated for the instance at the call. -/
+  bulkTyped : ∀ p sig ā, HasPredSig P.D (.user p) sig → P.bulkExt p.sym ā →
     TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd)
   /-- every built-in of the table satisfies (B1)–(B4) of §1.8 -/
   builtins : BuiltinsOk P

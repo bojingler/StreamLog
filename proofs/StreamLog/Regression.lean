@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.5: the static regression cases, as tests of the
+StreamLog v0.10, §4.5: the static regression cases, as tests of the
 definitions. They come before every proof in the import order (§4.5: a
 mechanization "should contain each as a test of its definitions before any
 proof is attempted").
@@ -46,6 +46,7 @@ def skipBody : Proc := .nil
 def emitBody : Proc := .act (.send (.name out) (.var n₀)) .nil
 
 def D0 : Decls where
+  dataParams := fun _ => none
   constOf := fun _ => none
   conSig := fun _ => none
   predSig := fun _ => none
@@ -88,7 +89,7 @@ theorem typed_nil {D : Decls} {Γ : Ctx} {Δ : NCtx} : Typed D noObl Γ Δ PCtx.
 
 /-- A constant of type `int` is not of type `string`, and so on. -/
 theorem const_ty {D : Decls} {Δ : NCtx} {Γ : Ctx} {a : Const} {τ : Ty}
-    (h : HasTy D Δ Γ (.const a) τ) : D.constTy a = some τ := by
+    (h : HasTy D Δ Γ (.const a) τ) : D.ConstTy a τ := by
   cases h with | const h => exact h
 
 theorem var_ty {D : Decls} {Δ : NCtx} {Γ : Ctx} {x : Var} {τ : Ty}
@@ -117,7 +118,7 @@ def P : Proc := .ex z int (.act (.unify (.var z) (lit 0)) .nil)
 /-- `P` is typed under `Γ` by weakening; `a` does not occur in it. -/
 example : Typed D0 noObl Γ NCtx.empty PCtx.empty P := by
   refine .ex (by decide) rfl ?_
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact typed_nil
 
 example : P.subst ρ = P := rfl
@@ -215,9 +216,9 @@ def z' : Var := 1
 def Γ : Ctx := Ctx.empty.ext x str .u
 
 /-- The call is typed under `Γ` although `x` does not occur in it. -/
-example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call "k" [.tm (lit 0)]) .nil) := by
-  refine .call (sig := [.val .inp int]) rfl
-    (.val (.const rfl) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
+example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call (.plain "k") [.tm (lit 0)]) .nil) := by
+  refine .call (sig := [.val .inp int]) (.plain rfl)
+    (.val (.const (by constructor)) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
   exact .nil (fun _ h => h.elim) (fun w => by simp [PCtx.eraseL])
 
 /-- R-PROC: the expansion is the clause body. -/
@@ -225,14 +226,14 @@ example : expand [n₀] kBody [.tm (lit 0)] .nil = kBody := rfl
 
 example : Typed D0 noObl Γ Δ₀ PCtx.empty kBody := by
   refine .ex (by decide) rfl ?_
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact typed_nil
 
 /-- Correct: R-EXISTS picks a variable outside the tracked tuple; the entry
 `x : string` is left alone. -/
 example : Typed D0 noObl (Γ.ext z' int .u) Δ₀ PCtx.empty
     (.act (.unify (.var z') (lit 0)) .nil) := by
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact typed_nil
 
 /-- Wrong: picking `x` itself. The process `(x = 0) . 0` identifies the
@@ -245,9 +246,7 @@ example : ¬ Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.unify (.var x) (lit 0)) 
     have h2 := const_ty h2
     have e : Γ x = some (str, Mode.u) := by decide
     rw [e] at h1
-    simp [Decls.constTy] at h2
-    subst h2
-    cases h1
+    cases h2 <;> cases h1
 
 /-- The same choice written as a binder is rejected by (exists): the binder
 is not fresh for `Γ`. -/
@@ -262,7 +261,7 @@ example : ¬ Typed D0 noObl Γ Δ₀ PCtx.empty
 example : ¬ HasTy D0 Δ₀ Γ ((Subst.single x (lit 0)).app x) str := by
   intro h
   have h := const_ty (a := .int 0) h
-  simp [Decls.constTy, str] at h
+  cases h
 
 end R2
 
@@ -443,7 +442,7 @@ example : Realizes D0 NCtx.empty PCtx.empty (ρ ;ₛ θ)
       have e : Γ.markEq (.var x) (lit 0) x = some (int, Mode.g) := by decide
       rw [e] at h
       cases h
-      exact .const rfl
+      exact .const (by constructor)
     · have e2 : Γ.markEq (.var x) (lit 0) v = none := by
         rw [Ctx.markEq_of_ground (t₁ := .var x) (t₂ := lit 0) (Or.inr (gr_const Γ (.int 0)))]
         exact Ctx.mark_eq_none.mpr (by simp [Γ, Ctx.ext, hv])
@@ -477,8 +476,8 @@ def ρ : Subst := Subst.single x (.var u)
 def P : Proc := .act (.unify (.var x) (lit 0)) (.act (.bind (.pvar u) (lit 0)) .nil)
 
 example : Typed D0 noObl Γ NCtx.empty Pi P := by
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
-  refine .bind (τ := int) (by decide) (.const rfl) (gr_const _ _) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
+  refine .bind (τ := int) (by decide) (.const (by constructor)) (gr_const _ _) ?_
   exact .nil (fun _ h => h.elim) (fun w => by
     by_cases h : w = .pvar u <;> simp [PCtx.erase, Pi, PCtx.ins, h])
 
@@ -500,8 +499,8 @@ example : P.subst ρ = .act (.unify (.var u) (lit 0)) (.act (.bind (.pvar u) (li
 a value variable and as a promise variable. The rules alone do not reject
 the result; the well-formedness of the judgment does. -/
 example : Typed D0 noObl Γ' NCtx.empty Pi (P.subst ρ) := by
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
-  refine .bind (τ := int) (by decide) (.const rfl) (gr_const _ _) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
+  refine .bind (τ := int) (by decide) (.const (by constructor)) (gr_const _ _) ?_
   exact .nil (fun _ h => h.elim) (fun w => by
     by_cases h : w = .pvar u <;> simp [PCtx.erase, Pi, PCtx.ins, h])
 
@@ -579,7 +578,7 @@ example : Realizes D0 Δ₀ PCtx.empty (Subst.empty.upd z (lit 7))
     · subst hv
       rw [Ctx.ext_same] at h
       cases h
-      exact .const rfl
+      exact .const (by constructor)
     · rw [Ctx.ext_other _ _ hv] at h; cases h
   unbound := by
     intro v τ h
@@ -590,7 +589,7 @@ example : Realizes D0 Δ₀ PCtx.empty (Subst.empty.upd z (lit 7))
 example : P₁.subst (Subst.empty.upd z (lit 7)) = .act (.send (.name out) (lit 7)) .nil := rfl
 
 example : Typed D0 noObl Ctx.empty Δ₀ PCtx.empty (P₁.subst (Subst.empty.upd z (lit 7))) :=
-  .send (τ := int) (.chan (by decide)) (gr_name _ _) (.const rfl) (gr_const _ _) typed_nil
+  .send (τ := int) (.chan (by decide)) (gr_name _ _) (.const (by constructor)) (gr_const _ _) typed_nil
 
 /-- Wrong: describing the residual context as `Γ'θ` with `θ = [z ↦ 7]`.
 `θ` is not admissible for `Γ' = ∅`: `z ∉ dom Γ'`, against (A1). -/
@@ -620,7 +619,7 @@ def Pw : Proc := .act (.recv (.name src) w) P₁
 /-- The typing of `P` keeps its binder apart from `dom Γ` only. -/
 example : Typed D0 noObl Γ Δ₀ PCtx.empty P :=
   .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl
-    (.unify (τ := str) (.var (m := .u) (by decide)) (.const rfl) typed_nil)
+    (.unify (τ := str) (.var (m := .u) (by decide)) (.const (by constructor)) typed_nil)
 
 example : ¬ P.BindersApart Γ' := fun h => absurd (h z (by simp [P, Proc.bv, Action.bv])) (by decide)
 
@@ -637,7 +636,7 @@ example : Pw.subst ρ = .act (.recv (.name src) w) (.act (.unify (.var z) (slit 
 example : P₁.subst (ρ.upd w (lit 7)) = .act (.unify (.var z) (slit "ok")) .nil := rfl
 
 example : Typed D0 noObl Γ' Δ₀ PCtx.empty (P₁.subst (ρ.upd w (lit 7))) :=
-  .unify (τ := str) (.var (m := .u) (by decide)) (.const rfl) typed_nil
+  .unify (τ := str) (.var (m := .u) (by decide)) (.const (by constructor)) typed_nil
 
 /-- Wrong: with the source spelling of the binder, `P₁ρ[z ↦ 7]` is
 `(7 = "ok") . 0`: the value is substituted for a residual variable. It is
@@ -651,9 +650,7 @@ example : ¬ Typed D0 noObl Γ' Δ₀ PCtx.empty (.act (.unify (lit 7) (slit "ok
   | unify h1 h2 _ =>
     have h1 := const_ty h1
     have h2 := const_ty h2
-    simp [Decls.constTy] at h1 h2
-    subst h1
-    cases h2
+    cases h1 <;> cases h2
 
 end R11
 
@@ -674,7 +671,7 @@ def Γl : Ctx := (Γ.ext z int .u).markEq (.var z) (lit 1)
 
 example : PTyped D0 NCtx.empty noObl Γ B := by
   refine .ex (by decide) ?_
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact .nil (fun v h => by
     rcases h with h | h
     · exact h.elim
@@ -682,7 +679,7 @@ example : PTyped D0 NCtx.empty noObl Γ B := by
 
 /-- `G` is typed at the exit of `B` with its own obligation `O_G`. -/
 example : PTyped D0 NCtx.empty OG Γl G := by
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact .nil (fun v h => by subst h; decide)
 
 example : B ▹ₚ G = .ex z int (.unify (.var z) (lit 1) (.unify (.var y) (lit 2) .nil)) := rfl
@@ -691,8 +688,8 @@ example : B ▹ₚ G = .ex z int (.unify (.var z) (lit 1) (.unify (.var y) (lit 
 under `O_G ∪ {z}`, which holds because `z` is ground at the exit. -/
 example : PTyped D0 NCtx.empty OG Γ (B ▹ₚ G) := by
   refine .ex (by decide) ?_
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   exact .nil (fun v h => by
     rcases h with h | h
     · subst h; decide
@@ -725,8 +722,8 @@ def Γ : Ctx := Ctx.empty.ext x int .u
 def P : Proc := .act (.send (.name out) (.var x)) .nil
 
 /-- `q(x) . P` is typed … -/
-example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call "q" [.tm (.var x)]) P) := by
-  refine .call (sig := [.val .out int]) rfl
+example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call (.plain "q") [.tm (.var x)]) P) := by
+  refine .call (sig := [.val .out int]) (.plain rfl)
     (.val (.var (m := .u) (by decide)) (fun h => by cases h) .nil)
     (by simp [pCaps]) (by simp [pCaps]) ?_
   refine .send (τ := int) (.chan (by decide)) (gr_name _ _) (.var (m := .g) (by decide))
@@ -740,23 +737,23 @@ example : expand [y₀] qBody [.tm (.var x)] P =
 step of the body the output is `7`, before any return, in an execution that
 may never return. -/
 example : Typed D0 noObl Γ Δ₀ PCtx.empty (expand [y₀] qBody [.tm (.var x)] P) := by
-  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const rfl) ?_
+  refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
   refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl ?_
   refine .send (τ := int) (.chan (by decide)) (gr_name _ _) (.var (m := .g) (by decide))
     (gr_var (by decide)) typed_nil
 
 /-- `q(7) . 0`: the output actual is ground before R-PROC; a `−` position
 accepts any term of its type. -/
-example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call "q" [.tm (lit 7)]) .nil) := by
-  refine .call (sig := [.val .out int]) rfl
-    (.val (.const rfl) (fun h => by cases h) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
+example : Typed D0 noObl Γ Δ₀ PCtx.empty (.act (.call (.plain "q") [.tm (lit 7)]) .nil) := by
+  refine .call (sig := [.val .out int]) (.plain rfl)
+    (.val (.const (by constructor)) (fun h => by cases h) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
   exact .nil (fun _ h => h.elim) (fun w => by simp [PCtx.eraseL])
 
 example : expand [y₀] qBody [.tm (lit 7)] .nil =
     .act (.unify (lit 7) (lit 7)) (.act (.recv (.name src) z₀) .nil) := rfl
 
 example : Typed D0 noObl Γ Δ₀ PCtx.empty (expand [y₀] qBody [.tm (lit 7)] .nil) := by
-  refine .unify (τ := int) (.const rfl) (.const rfl) ?_
+  refine .unify (τ := int) (.const (by constructor)) (.const (by constructor)) ?_
   refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl typed_nil
 
 end R17
@@ -770,9 +767,9 @@ namespace R18
 /-- `skip(1) . 0` and its expansion `0` are both typed under the empty `Δ`,
 which does not extend `Δ₀`. -/
 example : Typed D0 noObl Ctx.empty NCtx.empty PCtx.empty
-    (.act (.call "skip" [.tm (lit 1)]) .nil) := by
-  refine .call (sig := [.val .inp int]) rfl
-    (.val (.const rfl) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
+    (.act (.call (.plain "skip") [.tm (lit 1)]) .nil) := by
+  refine .call (sig := [.val .inp int]) (.plain rfl)
+    (.val (.const (by constructor)) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
   exact .nil (fun _ h => h.elim) (fun w => by simp [PCtx.eraseL])
 
 example : expand [n₀] skipBody [.tm (lit 1)] .nil = .nil := rfl
@@ -783,9 +780,9 @@ example : Typed D0 noObl Ctx.empty NCtx.empty PCtx.empty
 /-- `emit(1) . 0` is typed under the empty `Δ` as well: (proc) needs only the
 signature and the argument … -/
 example : Typed D0 noObl Ctx.empty NCtx.empty PCtx.empty
-    (.act (.call "emit" [.tm (lit 1)]) .nil) := by
-  refine .call (sig := [.val .inp int]) rfl
-    (.val (.const rfl) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
+    (.act (.call (.plain "emit") [.tm (lit 1)]) .nil) := by
+  refine .call (sig := [.val .inp int]) (.plain rfl)
+    (.val (.const (by constructor)) (fun _ => gr_const _ _) .nil) (by simp [pCaps]) (by simp [pCaps]) ?_
   exact .nil (fun _ h => h.elim) (fun w => by simp [PCtx.eraseL])
 
 example : expand [n₀] emitBody [.tm (lit 1)] .nil = .act (.send (.name out) (lit 1)) .nil := rfl
@@ -800,7 +797,7 @@ example : ¬ Typed D0 noObl Ctx.empty NCtx.empty PCtx.empty
 
 /-- Under a world the expansion is typed. -/
 example : Typed D0 noObl Ctx.empty Δ₀ PCtx.empty (expand [n₀] emitBody [.tm (lit 1)] .nil) :=
-  .send (τ := int) (.chan (by decide)) (gr_name _ _) (.const rfl) (gr_const _ _) typed_nil
+  .send (τ := int) (.chan (by decide)) (gr_name _ _) (.const (by constructor)) (gr_const _ _) typed_nil
 
 end R18
 
@@ -817,8 +814,8 @@ def ρ : CapSubst := fun y => if y = u then some (.fut φ) else none
 def B : Proc := .act (.bind (.pvar u) (lit 0)) (.act (.bind (.fut φ) (lit 1)) .nil)
 
 example : Typed D0 noObl Ctx.empty NCtx.empty Pi B := by
-  refine .bind (τ := int) (by decide) (.const rfl) (gr_const _ _) ?_
-  refine .bind (τ := int) (by decide) (.const rfl) (gr_const _ _) ?_
+  refine .bind (τ := int) (by decide) (.const (by constructor)) (gr_const _ _) ?_
+  refine .bind (τ := int) (by decide) (.const (by constructor)) (gr_const _ _) ?_
   exact .nil (fun _ h => h.elim) (fun w => by
     by_cases h1 : w = .fut φ <;> by_cases h2 : w = .pvar u <;>
       simp [PCtx.erase, Pi, PCtx.ins, h1, h2])

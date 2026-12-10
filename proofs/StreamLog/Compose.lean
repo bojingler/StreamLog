@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: composition.
+StreamLog v0.10, §4.2: composition.
 
 * Lemma 2(iii): the free write capabilities of a typed process are `dom Π`;
 * Lemma 2ₚ(p): pure composition `B ▹ G`;
@@ -119,8 +119,8 @@ theorem caps_recv {k : Term} {x : Var} : (Action.recv k x).caps = [] := rfl
 theorem caps_unify {t₁ t₂ : Term} : (Action.unify t₁ t₂).caps = [] := rfl
 theorem caps_bind {w : Cap} {t : Term} : (Action.bind w t).caps = [w] := rfl
 theorem caps_wait {k : Term} {x : Var} : (Action.wait k x).caps = [] := rfl
-theorem caps_call {q : Sym} {es : List Actual} : (Action.call q es).caps = Actual.caps es := rfl
-theorem caps_spawn {q : Sym} {es : List Actual} :
+theorem caps_call {q : Ref} {es : List Actual} : (Action.call q es).caps = Actual.caps es := rfl
+theorem caps_spawn {q : Ref} {es : List Actual} :
     (Action.spawn q es).caps = Actual.caps es := rfl
 theorem caps_once {p : PredSym} {ū : List Term} : (Action.once p ū).caps = [] := rfl
 theorem caps_all {kd : AllKind} {d t : Term} {p : PredSym} {ū : List Term} :
@@ -234,7 +234,7 @@ theorem lemma2_iii (h : Typed D O Γ Δ Pi P) : ∀ v, v ∈ P.fcaps ↔ Pi v �
     intro v
     rw [Proc.mem_fcaps_ite, ih₁ v, ih₂ v]
     exact ⟨fun h => h.elim id id, Or.inl⟩
-  | all _ _ _ _ _ _ ih =>
+  | all _ _ _ _ _ _ _ ih =>
     intro v
     rw [Proc.mem_fcaps_act, Action.caps_all, mem_nil_or]
     exact ih v
@@ -339,11 +339,11 @@ inductive Exit (D : Decls) : Ctx → NCtx → Proc → Ctx → NCtx → Prop whe
   | wait {Γ Γl : Ctx} {Δ Δl : NCtx} {k : Term} {x : Var} {τ : Ty} {P : Proc} :
       HasTy D Δ Γ k (.fut τ) → Exit D (Γ.ext x τ .g) Δ P Γl Δl →
       Exit D Γ Δ (.act (.wait k x) P) Γl Δl
-  | call {Γ Γl : Ctx} {Δ Δl : NCtx} {q : Sym} {sig : List ParamTy} {es : List Actual}
+  | call {Γ Γl : Ctx} {Δ Δl : NCtx} {q : Ref} {sig : List ParamTy} {es : List Actual}
       {P : Proc} :
-      D.procSig q = some sig → Exit D (Γ.mark (Term.varsL (pOuts sig es))) Δ P Γl Δl →
+      D.HasProcSig q sig → Exit D (Γ.mark (Term.varsL (pOuts sig es))) Δ P Γl Δl →
       Exit D Γ Δ (.act (.call q es) P) Γl Δl
-  | spawn {Γ Γl : Ctx} {Δ Δl : NCtx} {q : Sym} {es : List Actual} {P : Proc} :
+  | spawn {Γ Γl : Ctx} {Δ Δl : NCtx} {q : Ref} {es : List Actual} {P : Proc} :
       Exit D Γ Δ P Γl Δl → Exit D Γ Δ (.act (.spawn q es) P) Γl Δl
   | once {Γ Γ₁ Γl : Ctx} {Δ Δl : NCtx} {p : PredSym} {ū : List Term} {P : Proc} :
       Query D Δ Γ p ū Γ₁ → Exit D Γ₁ Δ P Γl Δl → Exit D Γ Δ (.act (.once p ū) P) Γl Δl
@@ -463,9 +463,9 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       (ih₂ hseq'.2 hsplit (fun x hx => hbv x (Proc.mem_bv_ite_right hx))
         (fun c hc => hbn c (Proc.mem_bn_ite_right hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.iteElse hl) hg))
-  | all hq ht gt hd hgpu _ ih =>
+  | all hq ht gt hd hnf hgpu _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
-    exact .all hq ht gt hd hgpu
+    exact .all hq ht gt hd hnf hgpu
       (ih hseq hsplit (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.all hl) hg))

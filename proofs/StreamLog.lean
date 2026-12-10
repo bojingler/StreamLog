@@ -14,6 +14,8 @@ import StreamLog.ConfigTyping
 import StreamLog.Builtin
 import StreamLog.DynBasic
 import StreamLog.RegressionDyn
+import StreamLog.RegressionTP
+import StreamLog.Instantiate
 import StreamLog.Strengthen
 import StreamLog.PureAux
 import StreamLog.Unify
@@ -22,3 +24,5 @@ import StreamLog.SearchProgress
 import StreamLog.PresAux
 import StreamLog.Preservation
 import StreamLog.Realize
+import StreamLog.Closed
+import StreamLog.Observe

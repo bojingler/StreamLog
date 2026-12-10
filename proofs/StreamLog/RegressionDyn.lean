@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.5: the regression cases that concern the dynamic layer, as
+StreamLog v0.10, §4.5: the regression cases that concern the dynamic layer, as
 tests of the definitions of `Dynamic.lean` and `ConfigTyping.lean`. They come
 before every proof about search and steps in the import order.
 
@@ -40,10 +40,10 @@ def ltB : Term → Term → Bool
   | .const (.int m), .const (.int n) => decide (m < n)
   | _, _ => false
 
-/-- `set::card : +set(α) × −int` -/
-def cardSchema : Schema := [(.inp, .set (.tvar 0)), (.out, .base .int)]
-/-- `ord::lt : +α × +α` (a test) -/
-def ltSchema : Schema := [(.inp, .tvar 0), (.inp, .tvar 0)]
+/-- `set::card : +set(⋄α) × −int` -/
+def cardSchema : Schema := [(.inp, .set (nfParam 0)), (.out, .base .int)]
+/-- `ord::lt : +⋄α × +⋄α` (a test) -/
+def ltSchema : Schema := [(.inp, nfParam 0), (.inp, nfParam 0)]
 /-- `int::div : +int × +int × −int` -/
 def divSchema : Schema := [(.inp, .base .int), (.inp, .base .int), (.out, .base .int)]
 
@@ -89,6 +89,7 @@ def bcompletions (b : Sym) : List Term → List (List Term) :=
   else fun _ => []
 
 def Dd : Decls where
+  dataParams := fun _ => none
   constOf := fun _ => none
   conSig := fun _ => none
   predSig := fun p =>
@@ -122,16 +123,16 @@ A variant is the clause with any choice of names. -/
 def Pd : Program where
   D := Dd
   predVariants := fun p cs =>
-    (p = "one" ∧ ∃ y, cs = [row y 1]) ∨
-    (p = "item" ∧ ∃ y, cs = [row y 1]) ∨
-    (p = "p12" ∧ ∃ n m, cs = [([n], .ex m int (.call (.user "item") [.var m] .nil))]) ∨
-    (p = "p13" ∧ ∃ n u v, cs = [([n], .ex u int (.unify (.var u) (lit 1)
+    (p.sym = "one" ∧ ∃ y, cs = [row y 1]) ∨
+    (p.sym = "item" ∧ ∃ y, cs = [row y 1]) ∨
+    (p.sym = "p12" ∧ ∃ n m, cs = [([n], .ex m int (.call (.user (.plain "item")) [.var m] .nil))]) ∨
+    (p.sym = "p13" ∧ ∃ n u v, cs = [([n], .ex u int (.unify (.var u) (lit 1)
         (.ex v int (.unify (.var v) (lit 2) .nil))))]) ∨
-    (p = "pick" ∧ ∃ s x, cs = [([s, x], .call .member [.var x, .var s] .nil)]) ∨
-    (p = "loop" ∧ ∃ x, cs = [([x], .call (.user "loop") [.var x] .nil)]) ∨
-    (p = "p21" ∧ ∃ x y, cs = [([x], .unify (.var x) (lit 1) .nil),
-        ([y], .call (.user "p21") [.var y] .nil)]) ∨
-    (p = "p25" ∧ ∃ y, cs = [([y], .call (.builtin "int::div") [lit 1, lit 0, .var y] .nil)])
+    (p.sym = "pick" ∧ ∃ s x, cs = [([s, x], .call .member [.var x, .var s] .nil)]) ∨
+    (p.sym = "loop" ∧ ∃ x, cs = [([x], .call (.user (.plain "loop")) [.var x] .nil)]) ∨
+    (p.sym = "p21" ∧ ∃ x y, cs = [([x], .unify (.var x) (lit 1) .nil),
+        ([y], .call (.user (.plain "p21")) [.var y] .nil)]) ∨
+    (p.sym = "p25" ∧ ∃ y, cs = [([y], .call (.builtin "int::div") [lit 1, lit 0, .var y] .nil)])
   procVariant := fun _ _ _ => False
   lt := fun v w => ltB v w = true
   bulkExt := fun _ _ => False
@@ -237,7 +238,7 @@ theorem card_ok {P : Program} {b : Sym} (hi : P.interp b = cardInterp)
     obtain ⟨s, _, rfl⟩ := hsig
     rw [hc, cardCompletions_mem] at hw
     obtain ⟨vs, rfl, rfl⟩ := hw
-    exact .cons (.const rfl) .nil
+    exact .cons (.const .int) .nil
 
 theorem lt_ok {P : Program} {b : Sym} (hi : P.interp b = ltInterp)
     (hc : P.completions b = ltCompletions) : BuiltinOk P b ltSchema where
@@ -295,7 +296,7 @@ theorem div_ok {P : Program} {b : Sym} (hi : P.interp b = divInterp)
     obtain ⟨s, _, rfl⟩ := hsig
     rw [hc, divCompletions_mem] at hw
     obtain ⟨m, n, _, rfl, rfl⟩ := hw
-    exact .cons (.const rfl) .nil
+    exact .cons (.const .int) .nil
 
 /-- The table of the fixture satisfies (B1)–(B4): the hypothesis `BuiltinsOk`
 of the proofs is met by `member` (several completions), `set::card`
@@ -408,8 +409,8 @@ def ū : List Term := [.var x]
 
 /-- `D₀ ↦ ↦ ↦ ([], η)`: S-CALL, S-UNIFY, D-YIELD. The stack is empty and `Y`
 lists the one success leaf. -/
-example : Trav Pd (.user "one") ū ([], [η₁]) := by
-  have s1 : DStep Pd ū ([rootBranch (.user "one") ū], [])
+example : Trav Pd (.user (.plain "one")) ū ([], [η₁]) := by
+  have s1 : DStep Pd ū ([rootBranch (.user (.plain "one")) ū], [])
       ([(ū, .unify (.var x) (lit 1) .nil)], []) :=
     .step (SStep.call (cs := [row 1 1]) (Or.inl ⟨rfl, 1, rfl⟩) (by decide))
   have s2 : DStep Pd ū ([(ū, .unify (.var x) (lit 1) .nil)], []) ([([lit 1], .nil)], []) :=
@@ -431,15 +432,15 @@ end R8
 at every node; the history is `(1)` at the leaf. -/
 namespace R12
 
-def b0 : HBranch := ([lit 0], [], .call (.user "p12") [lit 0] .nil)
-def b1 : HBranch := ([lit 0], [], .ex 11 int (.call (.user "item") [.var 11] .nil))
-def b2 : HBranch := ([lit 0], [(.var 0, int)], .call (.user "item") [.var 0] .nil)
+def b0 : HBranch := ([lit 0], [], .call (.user (.plain "p12")) [lit 0] .nil)
+def b1 : HBranch := ([lit 0], [], .ex 11 int (.call (.user (.plain "item")) [.var 11] .nil))
+def b2 : HBranch := ([lit 0], [(.var 0, int)], .call (.user (.plain "item")) [.var 0] .nil)
 def b3 : HBranch := ([lit 0], [(.var 0, int)], .unify (.var 0) (lit 1) .nil)
 def b4 : HBranch := ([lit 0], [(lit 1, int)], .nil)
 
 example : Star (HChild Pd) b0 b4 := by
   have s1 : HChild Pd b0 b1 :=
-    HChild.call (cs := [([10], .ex 11 int (.call (.user "item") [.var 11] .nil))])
+    HChild.call (cs := [([10], .ex 11 int (.call (.user (.plain "item")) [.var 11] .nil))])
       (Or.inr (Or.inr (Or.inl ⟨rfl, 10, 11, rfl⟩))) (by decide) (.head _)
   have s2 : HChild Pd b1 b2 :=
     HChild.ex (x' := 0) (by decide) (by decide) (by decide) (by decide)
@@ -462,7 +463,7 @@ namespace R13
 
 def body : Goal :=
   .ex 11 int (.unify (.var 11) (lit 1) (.ex 12 int (.unify (.var 12) (lit 2) .nil)))
-def b0 : HBranch := ([lit 0], [], .call (.user "p13") [lit 0] .nil)
+def b0 : HBranch := ([lit 0], [], .call (.user (.plain "p13")) [lit 0] .nil)
 def b1 : HBranch := ([lit 0], [], body)
 def b2 : HBranch := ([lit 0], [(.var 0, int)],
   .unify (.var 0) (lit 1) (.ex 12 int (.unify (.var 12) (lit 2) .nil)))
@@ -534,8 +535,7 @@ example : ¬ WT Pd Δ S := by
   | bind hw ht _ _ =>
     obtain ⟨φ', e, _, hΔ⟩ := (h.own (.fut φ) _).mp ⟨0, hw⟩
     cases e
-    have hτ : some (Ty.base .string) = some _ := const_ty ht
-    cases hτ
+    cases const_ty ht
     have e2 : Δ φ = some (.fut int) := rfl
     rw [e2] at hΔ
     cases hΔ
@@ -551,8 +551,8 @@ namespace R19
 def ū : List Term := [.var x]
 
 /-- Every configuration of the traversal of `loop(x)` is the root one. -/
-theorem trav_loop {c : IterCfg} (h : Trav Pd (.user "loop") ū c) :
-    c = ([rootBranch (.user "loop") ū], []) := by
+theorem trav_loop {c : IterCfg} (h : Trav Pd (.user (.plain "loop")) ū c) :
+    c = ([rootBranch (.user (.plain "loop")) ū], []) := by
   unfold Trav at h
   induction h with
   | refl => rfl
@@ -562,14 +562,14 @@ theorem trav_loop {c : IterCfg} (h : Trav Pd (.user "loop") ū c) :
     | step hs =>
       cases hs with
       | call hv _ =>
-        simp [Pd] at hv
+        simp [Pd, Ref.plain] at hv
         obtain ⟨y, rfl⟩ := hv
         simp [rootBranch, ū, Subst.zip, Subst.upd, Subst.app, Goal.thread, Goal.subst,
-          Term.substL, Term.subst]
+          Term.substL, Term.subst, Ref.plain]
 
 /-- The candidate status `⟨once loop(x) . P, srch([], ∅)⟩` is excluded,
 although it has no stack entry and no success leaf unaccounted for. -/
-example (Q : Proc) : ¬ SearchInv Pd (.act (.once (.user "loop") ū) Q) [] [] := by
+example (Q : Proc) : ¬ SearchInv Pd (.act (.once (.user (.plain "loop")) ū) Q) [] [] := by
   rintro ⟨p, ū', ot, Y, hq, ht, _⟩
   cases hq
   have e := trav_loop ht
@@ -585,7 +585,7 @@ namespace R20
 def ū : List Term := [.setv [lit 1], .var x]
 
 /-- S-CALL on `pick`, then S-BUILTIN, then the S-UNIFY of the chosen element. -/
-example : SStep Pd [(ū, .call (.user "pick") ū .nil)]
+example : SStep Pd [(ū, .call (.user (.plain "pick")) ū .nil)]
     [(ū, .call .member [.var x, .setv [lit 1]] .nil)] :=
   SStep.call (cs := [([10, 11], .call .member [.var 11, .var 10] .nil)])
     (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 10, 11, rfl⟩))))) (by decide)
@@ -628,30 +628,30 @@ the traversal is back at the root stack with one more copy of the answer. -/
 namespace R21
 
 def ū : List Term := [.var x]
-def R : Stack := [rootBranch (.user "p21") ū]
+def R : Stack := [rootBranch (.user (.plain "p21")) ū]
 
 /-- S-CALL, S-UNIFY, D-YIELD lead from the root stack back to the root stack. -/
 theorem round (Y : List Subst) : Star (DStep Pd ū) (R, Y) (R, Y ++ [η₁]) := by
   have s1 : DStep Pd ū (R, Y)
-      ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user "p21") [.var x] .nil)], Y) :=
+      ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user (.plain "p21")) [.var x] .nil)], Y) :=
     .step (SStep.call
-      (cs := [([1], .unify (.var 1) (lit 1) .nil), ([2], .call (.user "p21") [.var 2] .nil)])
+      (cs := [([1], .unify (.var 1) (lit 1) .nil), ([2], .call (.user (.plain "p21")) [.var 2] .nil)])
       (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 1, 2, rfl⟩))))))) (by decide))
   have s2 : DStep Pd ū
-      ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user "p21") [.var x] .nil)], Y)
-      ([([lit 1], .nil), (ū, .call (.user "p21") [.var x] .nil)], Y) :=
+      ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user (.plain "p21")) [.var x] .nil)], Y)
+      ([([lit 1], .nil), (ū, .call (.user (.plain "p21")) [.var x] .nil)], Y) :=
     .step (SStep.unify mgu₁)
-  have s3 : DStep Pd ū ([([lit 1], .nil), (ū, .call (.user "p21") [.var x] .nil)], Y)
+  have s3 : DStep Pd ū ([([lit 1], .nil), (ū, .call (.user (.plain "p21")) [.var x] .nil)], Y)
       (R, Y ++ [η₁]) := .yield mgu₁
   exact .tail (.tail (.tail .refl s1) s2) s3
 
-theorem trav1 : Trav Pd (.user "p21") ū (R, [η₁]) := round []
-theorem trav2 : Trav Pd (.user "p21") ū (R, [η₁, η₁]) := Star.trans (round []) (round [η₁])
+theorem trav1 : Trav Pd (.user (.plain "p21")) ū (R, [η₁]) := round []
+theorem trav2 : Trav Pd (.user (.plain "p21")) ū (R, [η₁, η₁]) := Star.trans (round []) (round [η₁])
 
 /-- The status `srch(R, {1})` of `d = all(x : p21(x))` is justified by the
 configuration after one yield … -/
 example (d : Term) (Q : Proc) :
-    SearchInv Pd (.act (.all .dfs d (.var x) (.user "p21") ū) Q) R [lit 1] := by
+    SearchInv Pd (.act (.all .dfs d (.var x) (.user (.plain "p21")) ū) Q) R [lit 1] := by
   refine ⟨_, _, _, [η₁], .all, trav1, fun v => ⟨fun hv => ?_, ?_⟩⟩
   · rw [List.mem_singleton.mp hv]
     exact ⟨η₁, .head _, rfl⟩
@@ -663,7 +663,7 @@ example (d : Term) (Q : Proc) :
 /-- … and by the configuration after two, whose `Y` has two copies of the
 answer. -/
 example (d : Term) (Q : Proc) :
-    SearchInv Pd (.act (.all .dfs d (.var x) (.user "p21") ū) Q) R [lit 1] := by
+    SearchInv Pd (.act (.all .dfs d (.var x) (.user (.plain "p21")) ū) Q) R [lit 1] := by
   refine ⟨_, _, _, [η₁, η₁], .all, trav2, fun v => ⟨fun hv => ?_, ?_⟩⟩
   · rw [List.mem_singleton.mp hv]
     exact ⟨η₁, .head _, rfl⟩
@@ -679,15 +679,24 @@ example (d : Term) (Q : Proc) :
 /-- So the witness of a searching state is not unique: two traversal
 prefixes of different length reach the same stack. -/
 example : ∃ Y₁ Y₂ : List Subst, Y₁.length ≠ Y₂.length ∧
-    Trav Pd (.user "p21") ū (R, Y₁) ∧ Trav Pd (.user "p21") ū (R, Y₂) :=
+    Trav Pd (.user (.plain "p21")) ū (R, Y₁) ∧ Trav Pd (.user (.plain "p21")) ū (R, Y₂) :=
   ⟨[η₁], [η₁, η₁], by decide, trav1, trav2⟩
 
 end R21
 
 /-! ### R23. One interpretation for all instances
 
-The call `set::card({}, n)`, typed at the instance `+set(int) × −int` and at
-`+set(string) × −int`. -/
+v0.10 states R23 for the calls `set::card(({} : set(int)), n)` and
+`set::card(({} : set(string)), n)`, and for `set::card({}, n)` without an
+ascription. Ascriptions are removed before §3 and §4 (§1.3), so all three are
+the one call `set::card({}, n)` here, typed at the instance
+`+set(int) × −int` and at `+set(string) × −int`. What is checked: both
+instances type the call ((query)), the completion `(0)` is typed at the `−`
+position of both ((B4)), and S-BUILTIN gives the call exactly one successor,
+which no instance enters. That the call without an ascription has an open
+instance is checked by the two different signatures that type it; its
+rejection by §2.7 is a requirement on the checker, which the development does
+not model (§2.7 is not part of §3 and §4). -/
 namespace R23
 
 def n : Var := 0
@@ -698,8 +707,9 @@ def Γ : Ctx := Ctx.empty.ext n int .u
 instance `+set(τ) × −int` that types the call. -/
 theorem typed_at (τ : Ty) (hτ : τ.NameFree Dd) :
     Query Dd NCtx.empty Γ (.builtin "set::card") args (Γ.mark [n]) :=
-  ⟨[(.inp, .set τ), (.out, int)], ⟨cardSchema, bsig_card, fun _ => τ, fun _ => hτ, rfl⟩,
-    .cons (.set (fun v hv => by cases hv))
+  ⟨[(.inp, .set τ), (.out, int)],
+    ⟨cardSchema, bsig_card, inst0 τ, inst0_ok hτ, by simp [cardSchema, Schema.inst, inst0]; rfl⟩,
+    .cons (.set (fun v hv => by cases hv) hτ)
       (fun _ x hx => by simp [Term.vars, Term.varsL] at hx)
       (.cons (.var (m := .u) rfl) (fun h => by cases h) .nil), rfl⟩
 
@@ -719,8 +729,8 @@ example :
 /-- (B4): the completion `(0)` is typed at the `−` position of every instance. -/
 example (τ : Ty) (hτ : τ.NameFree Dd) : TyL Dd NCtx.empty Ctx.empty [lit 0] [int] :=
   (fixture_builtins_ok "set::card" cardSchema bsig_card).typed [(.inp, .set τ), (.out, int)]
-    ⟨fun _ => τ, fun _ => hτ, rfl⟩ NCtx.empty [.setv []] [lit 0]
-    (.cons (.set (fun v hv => by cases hv)) .nil)
+    ⟨inst0 τ, inst0_ok hτ, by simp [cardSchema, Schema.inst, inst0]; rfl⟩ NCtx.empty
+    [.setv []] [lit 0] (.cons (.set (fun v hv => by cases hv) hτ) .nil)
     (by rw [comps_card]; exact List.mem_singleton.mpr rfl)
 
 /-- S-BUILTIN consults no instance: the call has exactly one successor, with
@@ -822,8 +832,8 @@ example : Pd.completions "int::div" [lit 1, lit 0] = [] := by
 
 /-- S-CALL, then S-BUILTIN with `k = 0`: the traversal of `p25(x)` is
 exhausted, without an answer and without an error. -/
-example : Trav Pd (.user "p25") ū ([], []) := by
-  have s1 : DStep Pd ū ([rootBranch (.user "p25") ū], []) ([mid], []) :=
+example : Trav Pd (.user (.plain "p25")) ū ([], []) := by
+  have s1 : DStep Pd ū ([rootBranch (.user (.plain "p25")) ū], []) ([mid], []) :=
     .step (SStep.call (cs := [([1], .call (.builtin "int::div") [lit 1, lit 0, .var 1] .nil)])
       (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, 1, rfl⟩)))))))
       (by decide))
@@ -837,8 +847,8 @@ example : Trav Pd (.user "p25") ū ([], []) := by
 /-- Wrong: a default value or an error. Every configuration of the traversal
 is one of these three, and none has yielded an answer: no `p25(v)` is
 computed, as no `p25(v)` holds. -/
-theorem trav_p25 {c : IterCfg} (h : Trav Pd (.user "p25") ū c) :
-    c = ([rootBranch (.user "p25") ū], []) ∨ c = ([mid], []) ∨ c = ([], []) := by
+theorem trav_p25 {c : IterCfg} (h : Trav Pd (.user (.plain "p25")) ū c) :
+    c = ([rootBranch (.user (.plain "p25")) ū], []) ∨ c = ([mid], []) ∨ c = ([], []) := by
   unfold Trav at h
   induction h with
   | refl => exact Or.inl rfl
@@ -848,7 +858,7 @@ theorem trav_p25 {c : IterCfg} (h : Trav Pd (.user "p25") ū c) :
       | step hs =>
         cases hs with
         | call hv _ =>
-          simp [Pd] at hv
+          simp [Pd, Ref.plain] at hv
           obtain ⟨y, rfl⟩ := hv
           refine Or.inr (Or.inl ?_)
           simp [mid, ū, lit, Subst.zip, Subst.upd, Subst.app, Goal.thread, Goal.subst,
@@ -865,7 +875,7 @@ theorem trav_p25 {c : IterCfg} (h : Trav Pd (.user "p25") ū c) :
     · cases hstep with
       | step hs => cases hs
 
-example {c : IterCfg} (h : Trav Pd (.user "p25") ū c) : c.2 = [] := by
+example {c : IterCfg} (h : Trav Pd (.user (.plain "p25")) ū c) : c.2 = [] := by
   rcases trav_p25 h with rfl | rfl | rfl <;> rfl
 
 end R25

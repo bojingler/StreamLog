@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §3: operational semantics. Definitions only.
+StreamLog v0.10, §3: operational semantics. Definitions only.
 
 Representation, and what it fixes (see `README.md` for the full list):
 
@@ -13,7 +13,9 @@ Representation, and what it fixes (see `README.md` for the full list):
   specification gets from α-conversion).
 * A *fresh variant* of a clause is supplied by the program
   (`Program.predVariants`, `Program.procVariant`); the rules add the freshness
-  conditions of §1.7.
+  conditions of §1.7. A variant is taken at the instance recorded at the call
+  (`Ref`, `Syntax.lean`): its written types are those of the clause with that
+  instance put for the type parameters (§3.4, §1.9). No rule reads a type.
 * `mgu` is a relation (`IsMgu`): any idempotent most general unifier whose
   variables are among those of the two sides. No representative is fixed.
 * The internal tuple constructor `tup` is not used: the first component of a
@@ -159,9 +161,11 @@ inductive Label where
 /-- `⟨D, Cls, Tab, P₀⟩` as far as the transition rules consult it.
 
 * `predVariants p cs`: `cs` is a list of variants of the clauses of the `pred`
-  or `table` symbol `p`, in textual order (for a table: its induced row
-  clauses in the order `≺` of the rows). A variant is `(ȳ, G)` for `p(ȳ) :- G`.
-* `procVariant q ȳ B`: `q(ȳ) :- B` is a variant of the clause of `q`.
+  or `table` symbol `p.sym` at the instance `p.inst`, in textual order (for a
+  table: its induced row clauses in the order `≺` of the rows). A variant is
+  `(ȳ, G)` for `p(ȳ) :- G`.
+* `procVariant q ȳ B`: `q(ȳ) :- B` is a variant of the clause of `q.sym` at the
+  instance `q.inst`.
 * `lt v w`: `v ≺ w` in the canonical order of §1.2 (on name-free values; its
   properties are not assumed, no proved statement uses them).
 * `bulkExt p ā`: `ā ∈ ext(p)` (§3.6).
@@ -173,8 +177,8 @@ inductive Label where
   `BuiltinOk` (`ConfigTyping.lean`). -/
 structure Program where
   D : Decls
-  predVariants : Sym → List (List Var × Goal) → Prop
-  procVariant : Sym → List Var → Proc → Prop
+  predVariants : Ref → List (List Var × Goal) → Prop
+  procVariant : Ref → List Var → Proc → Prop
   lt : Term → Term → Prop
   bulkExt : Sym → List Term → Prop
   interp : Sym → List Term → Prop
@@ -249,7 +253,7 @@ inductive SStep (P : Program) : Stack → Stack → Prop where
       x' ∉ Term.varsL r → x' ≠ x → x' ∉ G.vars →
       SStep P ((r, .ex x τ G) :: Ξ) ((r, G.subst (Subst.single x (.var x'))) :: Ξ)
   /-- (S-CALL): the variants are apart from the branch (§1.7). -/
-  | call {r : List Term} {p : Sym} {ū : List Term} {G : Goal} {Ξ : Stack}
+  | call {r : List Term} {p : Ref} {ū : List Term} {G : Goal} {Ξ : Stack}
       {cs : List (List Var × Goal)} :
       P.predVariants p cs →
       (∀ c, c ∈ cs → ∀ z, z ∈ c.1 ++ c.2.vars →
@@ -325,7 +329,7 @@ inductive HChild (P : Program) : HBranch → HBranch → Prop where
   | ex {r : List Term} {h : List (Term × Ty)} {x : Var} {τ : Ty} {G : Goal} {x' : Var} :
       x' ∉ Term.varsL r → x' ∉ Term.varsL (h.map Prod.fst) → x' ≠ x → x' ∉ G.vars →
       HChild P (r, h, .ex x τ G) (r, h ++ [(.var x', τ)], G.subst (Subst.single x (.var x')))
-  | call {r : List Term} {h : List (Term × Ty)} {p : Sym} {ū : List Term} {G : Goal}
+  | call {r : List Term} {h : List (Term × Ty)} {p : Ref} {ū : List Term} {G : Goal}
       {cs : List (List Var × Goal)} {c : List Var × Goal} :
       P.predVariants p cs →
       (∀ c, c ∈ cs → ∀ z, z ∈ c.1 ++ c.2.vars →
@@ -447,7 +451,7 @@ inductive LStep (P : Program) (others : Name → Prop) :
   /-- (R-PROC): a variant whose parameters and variables do not occur in the
   task, and whose bound names are neither allocated nor bound in the
   continuation. -/
-  | proc {Φ : FStore} {M : MBoxes} {q : Sym} {es : List Actual} {Q : Proc}
+  | proc {Φ : FStore} {M : MBoxes} {q : Ref} {es : List Actual} {Q : Proc}
       {ys : List Var} {B : Proc} :
       P.procVariant q ys B →
       (∀ z, z ∈ ys ++ B.vars → z ∉ (Proc.act (.call q es) Q).vars) →
@@ -492,9 +496,9 @@ inductive LStep (P : Program) (others : Name → Prop) :
       LStep P others Φ M ⟨.act (.all .dfs d t p ū) Q, .srch [] A⟩ .tau Φ M
         ⟨Q.subst θ, .run⟩
   /-- (R-GPU-ALL) and (R-TAB-ALL) -/
-  | bulkAll {Φ : FStore} {M : MBoxes} {kd : AllKind} {d t : Term} {p : Sym}
+  | bulkAll {Φ : FStore} {M : MBoxes} {kd : AllKind} {d t : Term} {p : Ref}
       {ū : List Term} {Q : Proc} {s : Term} {θ : Subst} :
-      kd ≠ .dfs → SetOf P (BulkAns P t p ū) s → IsMgu θ [d] [s] →
+      kd ≠ .dfs → SetOf P (BulkAns P t p.sym ū) s → IsMgu θ [d] [s] →
       LStep P others Φ M ⟨.act (.all kd d t (.user p) ū) Q, .run⟩ .tau Φ M
         ⟨Q.subst θ, .run⟩
 
@@ -515,9 +519,9 @@ inductive Raises (P : Program) : FStore → Task → Err → Prop where
       SetOf P (fun v => v ∈ A) s → ¬ Unifiable [d] [s] →
       Raises P Φ ⟨.act (.all .dfs d t p ū) Q, .srch [] A⟩ .fail
   /-- (R-GPU-FAIL) and (R-TAB-FAIL) -/
-  | bulkFail {Φ : FStore} {kd : AllKind} {d t : Term} {p : Sym} {ū : List Term}
+  | bulkFail {Φ : FStore} {kd : AllKind} {d t : Term} {p : Ref} {ū : List Term}
       {Q : Proc} {s : Term} :
-      kd ≠ .dfs → SetOf P (BulkAns P t p ū) s → ¬ Unifiable [d] [s] →
+      kd ≠ .dfs → SetOf P (BulkAns P t p.sym ū) s → ¬ Unifiable [d] [s] →
       Raises P Φ ⟨.act (.all kd d t (.user p) ū) Q, .run⟩ .fail
 
 /-! ### Transitions of states -/
@@ -544,7 +548,7 @@ inductive TStep (P : Program) : State → Label → Ident → State → Prop whe
       TStep P S .tau i
         ⟨S.Φ, S.M, setAt (setAt (setAt S.T i none) j (some ⟨Q₁, .run⟩)) k (some ⟨Q₂, .run⟩)⟩
   /-- (R-SPAWN): the spawner keeps its identity -/
-  | spawn {S : State} {i j : Ident} {q : Sym} {es : List Actual} {Q : Proc} :
+  | spawn {S : State} {i j : Ident} {q : Ref} {es : List Actual} {Q : Proc} :
       S.T i = some ⟨.act (.spawn q es) Q, .run⟩ → S.T j = none →
       TStep P S .tau i
         ⟨S.Φ, S.M, setAt (setAt S.T i (some ⟨Q, .run⟩)) j

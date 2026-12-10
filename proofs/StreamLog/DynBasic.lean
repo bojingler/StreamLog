@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §3: first facts about the definitions of `Dynamic.lean` that
+StreamLog v0.10, §3: first facts about the definitions of `Dynamic.lean` that
 the regression cases need: a fresh variable exists, and binding a variable to
 a term in which it does not occur is a most general unifier.
 -/

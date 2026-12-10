@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9: strengthening.
+StreamLog v0.10: strengthening.
 
 A typing judgment depends only on the variables that occur in its subject and
 in its obligation: the context may be restricted to any list that contains
@@ -365,7 +365,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
     have k3 : ∀ x, x ∈ P₂.vars → x ∈ ks :=
       fun x hx => hks x (by simp [Proc.vars, hx])
     exact .ite (hq.restrictL k1) (ih₁ k2 hO) (ih₂ k3 hO)
-  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht hg hd hgpu _ ih =>
+  | @all Γ Γ₁ Δ Pi kd d t τ p ū P hq ht hg hd hnf hgpu _ ih =>
     intro ks hks hO
     have k1 : ∀ x, x ∈ d.vars → x ∈ ks :=
       fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
@@ -376,7 +376,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
     have k4 : ∀ x, x ∈ P.vars → x ∈ ks :=
       fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
     refine .all (hq.restrictL k3) (ht.restrictL k2) ((Ctx.gr_restrictL k2).mpr hg)
-      (hd.restrictL k1) hgpu ?_
+      (hd.restrictL k1) hnf hgpu ?_
     rw [← Ctx.restrictL_mark]
     exact ih k4 hO
   | @par Γ Δ Pi Pi₁ Pi₂ P Q hs _ _ ih₁ ih₂ =>

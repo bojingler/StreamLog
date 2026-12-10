@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §2: static semantics.
+StreamLog v0.10, §2: static semantics.
 
 Contexts are finite maps in the spec. Here they are partial functions, which
 makes context equalities extensional; finiteness is a separate predicate
@@ -95,39 +95,29 @@ inductive ParamTy where
   | prom (τ : Ty)
   deriving Repr
 
-/-! ### Signature schemas of built-ins (§1.8) -/
+/-- `ρσ`: the instance substitution applied to the type of a parameter; modes
+are not affected (§1.9). -/
+def ParamTy.isubst (σ : Inst) : ParamTy → ParamTy
+  | .val m τ => .val m (τ.isubst σ)
+  | .prom τ => .prom (τ.isubst σ)
 
-/-- The types of a signature schema: value types that may contain type
-variables `α` (numbered). -/
-inductive STy where
-  | tvar (α : Nat)
-  | base (b : BaseTy)
-  | data (d : Sym)
-  | ch (σ : STy)
-  | fut (σ : STy)
-  | set (σ : STy)
-  deriving DecidableEq, Repr
+/-! ### Signatures and their instances (§1.8, §1.9)
 
-/-- Replace every type variable `α` by `s α`, the same type for every
-occurrence of the same variable. -/
-def STy.inst (s : Nat → Ty) : STy → Ty
-  | .tvar α => s α
-  | .base b => .base b
-  | .data d => .data d
-  | .ch σ => .ch (σ.inst s)
-  | .fut σ => .fut (σ.inst s)
-  | .set σ => .set (σ.inst s)
+A signature schema of a built-in and the signature of a declared predicate
+are both lists of modes and types that may contain type parameters. Since
+v0.10 the parameters of a schema are name-free parameters `⋄α`, instantiated
+like those of a declared signature, so one type language serves both. -/
 
 /-- A signature schema `b : m₁τ₁ × … × mₙτₙ`. -/
-abbrev Schema := List (IO × STy)
+abbrev Schema := List (IO × Ty)
 
 /-- The modes `m₁ … mₙ` of a schema; they are the modes of every instance. -/
 def Schema.modes (sch : Schema) : List IO := sch.map Prod.fst
 
-/-- The signature obtained from a schema by the substitution `s` of types for
-type variables. -/
-def Schema.inst (sch : Schema) (s : Nat → Ty) : List (IO × Ty) :=
-  sch.map (fun e => (e.1, e.2.inst s))
+/-- The instance `m̄τ̄σ` of a signature or schema: `σ` applied to every type,
+the modes unchanged. -/
+def Schema.inst (sch : Schema) (σ : Inst) : Schema :=
+  sch.map (fun e => (e.1, e.2.isubst σ))
 
 /-- The entries of `as` at the positions whose mode in `ms` is `m`: for a call
 `p(ū)` against modes `m̄`, `pick .inp m̄ ū = in(ū)` and `pick .out m̄ ū = out(ū)`
@@ -140,15 +130,25 @@ def pick {α : Type} (m : IO) : List IO → List α → List α
 GPU eligibility (§3.6) is a property of the pure clauses; the static rules
 only consult it, so it is abstract here.
 
+The types of `conSig`, `predSig` and `procSig` may contain type parameters
+(§1.9). `dataParams δ` lists the parameters `π̄` of `data δ(π̄) = …`; the
+constructors and constants of `δ` have the signatures `g : τ̄ → δ(π̄)` and
+`a : δ(π̄)`. That the only parameters in the `τ̄` are those in `π̄` is the
+well-formedness condition `Decls.DataWF`, assumed where it is needed
+(Lemma 10, `Program.Ok`). The prelude of §1.9 is a set of declarations like
+any other; nothing in the development depends on which data types exist.
+
 The table of built-ins (§1.8) is not part of a program; it is fixed by the
 specification. The mechanization takes it as a parameter, so that every
 result holds for every table that satisfies (B1)–(B4) (`BuiltinsOk`,
 `ConfigTyping.lean`): `builtinSig` gives the schemas, `Program.interp` and
 `Program.completions` the interpretations. -/
 structure Decls where
+  /-- the type parameters `π̄` of `data δ(π̄) = …` -/
+  dataParams : Sym → Option (List TParam)
   /-- nullary constructor `a` ↦ its data type -/
   constOf : Sym → Option Sym
-  /-- `g : τ₁ × … × τₙ → δ` -/
+  /-- `g : τ₁ × … × τₙ → δ(π̄)`, with the parameters `π̄` of `δ` -/
   conSig : Sym → Option (List Ty × Sym)
   /-- signatures of `pred` and `table` symbols -/
   predSig : Sym → Option (List (IO × Ty))
@@ -163,61 +163,116 @@ structure Decls where
   that is not in the table (a call of it is ill-typed, §1.8, §2.3) -/
   builtinSig : Sym → Option Schema
 
-/-- Each constant has one type: literals their base type, a nullary
-constructor its data type. -/
-def Decls.constTy (D : Decls) : Const → Option Ty
-  | .int _ => some (.base .int)
-  | .str _ => some (.base .string)
-  | .sym a => (D.constOf a).map Ty.data
+/-- The instance substitution of a data instance `δ(τ̄)`: the parameters `π̄`
+of the declaration of `δ` mapped to `τ̄`, position by position (the first
+occurrence of a parameter counts); every other parameter to itself. -/
+def instOf : List TParam → List Ty → Inst
+  | π' :: πs, τ :: τs => fun π => if π = π' then τ else instOf πs τs π
+  | _, _ => Ty.param
 
-/-- `τ` is not name-free: `ch(·)` or `fut(·)` occurs in it, or in the
-constructor signatures of a data type reachable from it (§1.2, "External
-types"). Least fixpoint: the occurrence is reached along a finite path. -/
+/-- `τ` is not name-free: `ch(·)`, `fut(·)` or an unrestricted parameter `α`
+occurs in it, or in the constructor argument types of an instance reachable
+from it (§1.2, "Name-free and external types"). The constructor argument
+types of `δ(τ̄)` are those of the declaration with `τ̄` put for its
+parameters. Least fixpoint: the occurrence is reached along a finite path. -/
 inductive Ty.HasNames (D : Decls) : Ty → Prop where
   | ch {τ : Ty} : Ty.HasNames D (.ch τ)
   | fut {τ : Ty} : Ty.HasNames D (.fut τ)
+  | param {π : TParam} : π.nf = false → Ty.HasNames D (.param π)
   | set {τ : Ty} : Ty.HasNames D τ → Ty.HasNames D (.set τ)
-  | data {δ g : Sym} {τs : List Ty} {τ : Ty} :
-      D.conSig g = some (τs, δ) → τ ∈ τs → Ty.HasNames D τ → Ty.HasNames D (.data δ)
+  | arg {δ : Sym} {targs : List Ty} {τ : Ty} :
+      τ ∈ targs → Ty.HasNames D τ → Ty.HasNames D (.data δ targs)
+  | data {δ g : Sym} {τs : List Ty} {πs : List TParam} {targs : List Ty} {τ : Ty} :
+      D.conSig g = some (τs, δ) → D.dataParams δ = some πs → targs.length = πs.length →
+      τ ∈ τs → Ty.HasNames D (τ.isubst (instOf πs targs)) → Ty.HasNames D (.data δ targs)
 
-/-- A **name-free** value type (§1.2). -/
+/-- A **name-free** value type (§1.2). A name-free parameter `⋄α` is
+name-free, an unrestricted one is not. -/
 def Ty.NameFree (D : Decls) (τ : Ty) : Prop := ¬ τ.HasNames D
 
-/-- `sig` is an **instance** of the schema `sch` (§1.8): every type variable
-is replaced by a name-free type, the same type for every occurrence of the
-same variable. -/
-def IsInstance (D : Decls) (sch : Schema) (sig : List (IO × Ty)) : Prop :=
-  ∃ s : Nat → Ty, (∀ α, (s α).NameFree D) ∧ sig = sch.inst s
+/-- `σ` is an **instance substitution** (§1.9): it maps every name-free
+parameter to a name-free type. -/
+def InstSubst (D : Decls) (σ : Inst) : Prop := ∀ π : TParam, π.nf = true → (σ π).NameFree D
 
-/-- `p` has the signature `sig`: declared with it by `pred` or `table`, or a
-built-in of which `sig` is an instance of the schema (§2.3, (query)). -/
+/-- `sig` is an **instance** of the schema or signature `sch` (§1.8, §1.9):
+`sch` under an instance substitution. -/
+def IsInstance (D : Decls) (sch : Schema) (sig : List (IO × Ty)) : Prop :=
+  ∃ σ : Inst, InstSubst D σ ∧ sig = sch.inst σ
+
+/-- `p` has the signature `sig` at the call: for a declared predicate (`pred`
+or `table`), the instance of its signature at the instance recorded at the
+call; for a built-in, any instance of its schema (§2.3, (query)). -/
 def HasPredSig (D : Decls) : PredSym → List (IO × Ty) → Prop
   | .builtin b, sig => ∃ sch, D.builtinSig b = some sch ∧ IsInstance D sch sig
-  | .user p, sig => D.predSig p = some sig
+  | .user p, sig => ∃ sig₀, D.predSig p.sym = some sig₀ ∧ InstSubst D p.inst ∧
+      sig = Schema.inst sig₀ p.inst
+
+/-- The procedure `q` has the signature `sig` at the call: the instance of its
+declared signature at the instance recorded at the call ((proc), (spawn)). -/
+def Decls.HasProcSig (D : Decls) (q : Ref) (sig : List ParamTy) : Prop :=
+  ∃ sig₀, D.procSig q.sym = some sig₀ ∧ InstSubst D q.inst ∧ sig = sig₀.map (ParamTy.isubst q.inst)
 
 /-- A built-in is not GPU-eligible: eligibility (§3.6, item 1) asks for a
 table or a predicate declared all-output. -/
 def GpuEligible (D : Decls) : PredSym → Prop
   | .builtin _ => False
-  | .user p => D.gpuEligible p
+  | .user p => D.gpuEligible p.sym
+
+/-- The types of a constant ((const), (lit)). An integer literal has the type
+`int` and also `rat`; a non-integral rational (`den ≠ 1`, so that one value
+has one term) the type `rat`; a string literal `string`; a constant of a data
+type every instance `δ(π̄)σ` of its declaration. -/
+inductive Decls.ConstTy (D : Decls) : Const → Ty → Prop where
+  | int {n : Int} : D.ConstTy (.int n) (.base .int)
+  | intRat {n : Int} : D.ConstTy (.int n) (.base .rat)
+  | rat {q : Rat} : q.den ≠ 1 → D.ConstTy (.rat q) (.base .rat)
+  | str {s : String} : D.ConstTy (.str s) (.base .string)
+  | sym {a δ : Sym} {πs : List TParam} {targs : List Ty} :
+      D.constOf a = some δ → D.dataParams δ = some πs → targs.length = πs.length →
+      InstSubst D (instOf πs targs) → D.ConstTy (.sym a) (.data δ targs)
+
+/-- The argument types `τs'` of the constructor `g` at the data instance
+`δ(targs)`: `g : τ̄ → δ(π̄)` is declared, `σ = instOf π̄ targs` is an instance
+substitution for the declaration, and `τs' = τ̄σ` ((con)). -/
+def Decls.ConInst (D : Decls) (g : Sym) (τs' : List Ty) (δ : Sym) (targs : List Ty) : Prop :=
+  ∃ τs πs, D.conSig g = some (τs, δ) ∧ D.dataParams δ = some πs ∧
+    targs.length = πs.length ∧ InstSubst D (instOf πs targs) ∧
+    τs' = τs.map (Ty.isubst (instOf πs targs))
+
+/-! ### Well-formed declarations (§1.9) -/
+
+/-- The only type parameters in the argument types of a constructor are the
+parameters of its data declaration (§1.2, §1.9). -/
+def Decls.DataWF (D : Decls) : Prop :=
+  ∀ g τs δ πs, D.conSig g = some (τs, δ) → D.dataParams δ = some πs →
+    ∀ τ, τ ∈ τs → ∀ π, π ∈ τ.params → π ∈ πs
+
+/-- The payload types of `Ext` are closed (§1.9). -/
+def Decls.ExtClosed (D : Decls) : Prop := ∀ c τ, D.ext c = some τ → τ.Closed
 
 /-! ### §2.2 Term typing `Γ;Δ ⊢ t : τ` -/
 
+/-- (var), (const) with (lit), (con), (chan), (fut), (set). The instance
+substitution of (const) and (con) is determined by the type `δ(targs)` of the
+term (`ConstTy`, `ConInst`). (asc) is absent: ascriptions are removed before
+§3 and §4 (§1.3), and the term language here is that of the program with its
+ascriptions removed. -/
 inductive HasTy (D : Decls) (Δ : NCtx) : Ctx → Term → Ty → Prop where
   | var {Γ : Ctx} {x : Var} {τ : Ty} {m : Mode} :
       Γ x = some (τ, m) → HasTy D Δ Γ (.var x) τ
   | const {Γ : Ctx} {a : Const} {τ : Ty} :
-      D.constTy a = some τ → HasTy D Δ Γ (.const a) τ
-  | con {Γ : Ctx} {g : Sym} {args : List Term} {τs : List Ty} {δ : Sym} :
-      D.conSig g = some (τs, δ) → args.length = τs.length →
+      D.ConstTy a τ → HasTy D Δ Γ (.const a) τ
+  | con {Γ : Ctx} {g : Sym} {args : List Term} {τs : List Ty} {δ : Sym} {targs : List Ty} :
+      D.ConInst g τs δ targs → args.length = τs.length →
       (∀ p, p ∈ args.zip τs → HasTy D Δ Γ p.1 p.2) →
-      HasTy D Δ Γ (.con g args) (.data δ)
+      HasTy D Δ Γ (.con g args) (.data δ targs)
   | chan {Γ : Ctx} {c : Name} {τ : Ty} :
       Δ c = some (.ch τ) → HasTy D Δ Γ (.name c) (.ch τ)
   | fut {Γ : Ctx} {φ : Name} {τ : Ty} :
       Δ φ = some (.fut τ) → HasTy D Δ Γ (.name φ) (.fut τ)
   | set {Γ : Ctx} {vs : List Term} {τ : Ty} :
-      (∀ v, v ∈ vs → HasTy D Δ Ctx.empty v τ) → HasTy D Δ Γ (.setv vs) (.set τ)
+      (∀ v, v ∈ vs → HasTy D Δ Ctx.empty v τ) → τ.NameFree D →
+      HasTy D Δ Γ (.setv vs) (.set τ)
 
 /-! ### §2.3 Query checking `Γ;Δ ⊢q p(ū) ⇒ Γ₁` -/
 
@@ -298,17 +353,17 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
   | wait {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {k : Term} {x : Var} {τ : Ty} {P : Proc} :
       HasTy D Δ Γ k (.fut τ) → Γ.gr k → Γ x = none → Pi (.pvar x) = none →
       Typed D O (Γ.ext x τ .g) Δ Pi P → Typed D O Γ Δ Pi (.act (.wait k x) P)
-  | call {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Sym} {sig : List ParamTy}
+  | call {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Ref} {sig : List ParamTy}
       {es : List Actual} {P : Proc} :
-      D.procSig q = some sig → PArgs D Δ Γ sig es →
+      D.HasProcSig q sig → PArgs D Δ Γ sig es →
       ((pCaps sig es).map Prod.fst).Nodup →
       (∀ w τ, (w, τ) ∈ pCaps sig es → Pi w = some τ) →
       Typed D O (Γ.mark (Term.varsL (pOuts sig es))) Δ
         (Pi.eraseL ((pCaps sig es).map Prod.fst)) P →
       Typed D O Γ Δ Pi (.act (.call q es) P)
-  | spawn {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Sym} {sig : List ParamTy}
+  | spawn {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q : Ref} {sig : List ParamTy}
       {es : List Actual} {P : Proc} :
-      D.procSig q = some sig → AllInputs sig → PArgs D Δ Γ sig es →
+      D.HasProcSig q sig → AllInputs sig → PArgs D Δ Γ sig es →
       ((pCaps sig es).map Prod.fst).Nodup →
       (∀ w τ, (w, τ) ∈ pCaps sig es → Pi w = some τ) →
       Typed D O Γ Δ (Pi.eraseL ((pCaps sig es).map Prod.fst)) P →
@@ -318,11 +373,18 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
   | ite {Γ Γ₁ : Ctx} {Δ : NCtx} {Pi : PCtx} {p : PredSym} {ū : List Term} {P₁ P₂ : Proc} :
       Query D Δ Γ p ū Γ₁ → Typed D O Γ₁ Δ Pi P₁ → Typed D O Γ Δ Pi P₂ →
       Typed D O Γ Δ Pi (.ite p ū P₁ P₂)
-  /-- (all) for `kd = dfs`, (gpu) for `tabled` and `gpu`. -/
+  /-- (all) for `kd = dfs`, (gpu) for `tabled` and `gpu`. The premise that
+  the element type `τ` is name-free is not written in the rules of §2.5; in
+  the specification it follows from `Γ;Δ ⊢ d : set(τ)`, because every type
+  that occurs (written in a binder, §2.5, or in a declaration, §1.9) has
+  name-free set elements. The mechanization does not model that
+  well-formedness of types, and states its one consequence that the proofs
+  use here (R-ALL-DONE, R-TAB-ALL, R-GPU-ALL type the collected set by
+  (set)). -/
   | all {Γ Γ₁ : Ctx} {Δ : NCtx} {Pi : PCtx} {kd : AllKind} {d t : Term} {τ : Ty}
       {p : PredSym} {ū : List Term} {P : Proc} :
       Query D Δ Γ p ū Γ₁ → HasTy D Δ Γ₁ t τ → Γ₁.gr t → HasTy D Δ Γ d (.set τ) →
-      (kd ≠ .dfs → GpuEligible D p) →
+      τ.NameFree D → (kd ≠ .dfs → GpuEligible D p) →
       Typed D O (Γ.mark d.vars) Δ Pi P → Typed D O Γ Δ Pi (.act (.all kd d t p ū) P)
   | par {Γ : Ctx} {Δ : NCtx} {Pi Pi₁ Pi₂ : PCtx} {P Q : Proc} :
       Pi.Split Pi₁ Pi₂ → Typed D O Γ Δ Pi₁ P → Typed D O Γ Δ Pi₂ Q →

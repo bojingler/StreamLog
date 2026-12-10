@@ -1,5 +1,5 @@
 /-
-StreamLog v0.9, §4.2: the facts (F1)–(F7) and (U1)–(U3) about the action of
+StreamLog v0.10, §4.2: the facts (F1)–(F7) and (U1)–(U3) about the action of
 an admissible substitution on a context.
 
 `Pi` stands for the linear context `Π` of the specification.
@@ -164,7 +164,7 @@ theorem HasTy.vars_dom {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     exact ih _ hτ x hxt
   | chan _ => intro x hx; simp [Term.vars] at hx
   | fut _ => intro x hx; simp [Term.vars] at hx
-  | set _ ih =>
+  | set _ _ ih =>
     intro x hx
     simp only [Term.vars] at hx
     obtain ⟨t, ht, hxt⟩ := Term.mem_varsL.mp hx
@@ -192,7 +192,7 @@ theorem HasTy.congr_ctx {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     exact Term.mem_varsL.mpr ⟨p.1, (List.of_mem_zip hp).1, hx⟩
   | chan h => exact .chan h
   | fut h => exact .fut h
-  | set h _ => exact .set h
+  | set h hnf _ => exact .set h hnf
 
 /-- Weakening of the value context for terms. -/
 theorem HasTy.weaken {D : Decls} {Δ : NCtx} {Γ Γp : Ctx} {t : Term} {τ : Ty}
@@ -215,7 +215,7 @@ theorem HasTy.weaken_names {D : Decls} {Δ Δp : NCtx} {Γ : Ctx} {t : Term} {τ
   | con hs hl _ ih => exact .con hs hl ih
   | chan h => exact .chan (hΔ _ _ h)
   | fut h => exact .fut (hΔ _ _ h)
-  | set _ ih => exact .set ih
+  | set _ hnf ih => exact .set ih hnf
 
 /-! ### Admissible substitutions: the image of a context variable -/
 
@@ -288,7 +288,7 @@ theorem F1 (hθ : Admissible D Δ Γ θ) {t : Term} {τ : Ty} (h : HasTy D Δ Γ
     refine (hθ.a3 x τ m h).congr_ctx (fun z hz σ hσ => ?_)
     exact Ctx.hasType_act_of (hθ.img (by simp [h]) hz).1 hσ
   | const h => exact .const h
-  | @con Γ g args τs δ hs hl _ ih =>
+  | @con Γ g args τs δ targs hs hl _ ih =>
     simp only [Term.subst]
     refine .con hs (by simpa using hl) (fun p hp => ?_)
     rw [Term.substL_eq_map, List.zip_map_left] at hp
@@ -296,13 +296,13 @@ theorem F1 (hθ : Admissible D Δ Γ θ) {t : Term} {τ : Ty} (h : HasTy D Δ Γ
     exact ih p₀ hp₀ hθ
   | chan h => exact .chan h
   | fut h => exact .fut h
-  | @set Γ vs τ h _ =>
+  | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have : Term.substL θ vs = vs := Term.substL_eq_self (fun x hx => by
       obtain ⟨v, hv, hxv⟩ := Term.mem_varsL.mp hx
       exact absurd rfl ((h v hv).vars_dom x hxv))
     rw [this]
-    exact .set h
+    exact .set h hnf
 
 /-- The *Mode* clause for the image of a ground variable. -/
 theorem Admissible.isG_img (hθ : Admissible D Δ Γ θ) {x z : Var} (hx : Γ.isG x = true)
