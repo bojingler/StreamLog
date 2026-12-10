@@ -1,8 +1,8 @@
 //! The built-in predicates of §1.8: their signature schemas and their completions.
 //!
 //! A built-in is a pure predicate defined by the specification and not by clauses. It has a
-//! signature schema, whose types may contain the type variable `α` (ranging over the
-//! name-free value types), and an interpretation `⟦b⟧`, given here as the function from the
+//! signature schema, whose types may contain the name-free type parameter `⋄α` (ranging over
+//! the name-free value types, §1.9), and an interpretation `⟦b⟧`, given here as the function from the
 //! values at its `+` positions to its completions `C_b(v̄)`: the tuples at its `−` positions,
 //! in ascending canonical order. The checker instantiates the schema (§2.3), the reference
 //! machine applies S-BUILTIN with the completions (§3.4), and the runtime and the bulk
@@ -13,21 +13,26 @@
 //! be (§4.5, R23).
 
 use crate::Integer;
-use crate::term::{Mode, Term, Ty, canon_cmp};
+use crate::ids::Symbol;
+use crate::rat::Number;
+use crate::term::{Ctor, Mode, Term, Ty, canon_cmp};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-/// The name of the built-in `member : −α × +set(α)`, the first instance of the schema.
+/// The name of the built-in `member : −⋄α × +set(⋄α)`, the first instance of the schema.
 pub const MEMBER: &str = "member";
 
-/// A type in a signature schema. The schemas of v0.9 need only these.
+/// A type in a signature schema. The schemas of v0.10 need only these.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Slot {
-    /// The type variable `α`, a name-free value type.
+    /// The name-free type parameter `⋄α`.
     Alpha,
-    /// `set(α)`.
+    /// `set(⋄α)`.
     SetOfAlpha,
+    /// `list(⋄α)`, the prelude type (§1.9).
+    ListOfAlpha,
     Int,
+    Rat,
     Str,
 }
 
@@ -77,16 +82,26 @@ enum Op {
     Card,
     Min,
     Max,
+    ToList,
+    RatAdd,
+    RatSub,
+    RatMul,
+    RatDiv,
+    RatMake,
+    RatNum,
+    RatDen,
+    RatOfInt,
+    RatFloor,
 }
 
 use Mode::{In, Out};
-use Slot::{Alpha, Int, SetOfAlpha, Str};
+use Slot::{Alpha, Int, ListOfAlpha, Rat, SetOfAlpha, Str};
 
 const fn row(name: &'static str, params: &'static [(Mode, Slot)], kind: Kind, op: Op) -> Builtin {
     Builtin { name, params, kind, op }
 }
 
-/// The built-ins of v0.9, in the order of the table of §1.8. The table is closed: a
+/// The built-ins of v0.10, in the order of the table of §1.8. The table is closed: a
 /// qualified name that is not in it is not a predicate.
 pub const BUILTINS: &[Builtin] = &[
     row(MEMBER, &[(Out, Alpha), (In, SetOfAlpha)], Kind::Several, Op::Member),
@@ -95,6 +110,15 @@ pub const BUILTINS: &[Builtin] = &[
     row("int::mul", &[(In, Int), (In, Int), (Out, Int)], Kind::Functional, Op::Mul),
     row("int::div", &[(In, Int), (In, Int), (Out, Int)], Kind::Functional, Op::Div),
     row("int::mod", &[(In, Int), (In, Int), (Out, Int)], Kind::Functional, Op::Mod),
+    row("rat::add", &[(In, Rat), (In, Rat), (Out, Rat)], Kind::Functional, Op::RatAdd),
+    row("rat::sub", &[(In, Rat), (In, Rat), (Out, Rat)], Kind::Functional, Op::RatSub),
+    row("rat::mul", &[(In, Rat), (In, Rat), (Out, Rat)], Kind::Functional, Op::RatMul),
+    row("rat::div", &[(In, Rat), (In, Rat), (Out, Rat)], Kind::Functional, Op::RatDiv),
+    row("rat::make", &[(In, Int), (In, Int), (Out, Rat)], Kind::Functional, Op::RatMake),
+    row("rat::num", &[(In, Rat), (Out, Int)], Kind::Functional, Op::RatNum),
+    row("rat::den", &[(In, Rat), (Out, Int)], Kind::Functional, Op::RatDen),
+    row("rat::of_int", &[(In, Int), (Out, Rat)], Kind::Functional, Op::RatOfInt),
+    row("rat::floor", &[(In, Rat), (Out, Int)], Kind::Functional, Op::RatFloor),
     row("ord::lt", &[(In, Alpha), (In, Alpha)], Kind::Test, Op::Lt),
     row("ord::le", &[(In, Alpha), (In, Alpha)], Kind::Test, Op::Le),
     row("ord::eq", &[(In, Alpha), (In, Alpha)], Kind::Test, Op::Eq),
@@ -113,6 +137,7 @@ pub const BUILTINS: &[Builtin] = &[
     row("set::card", &[(In, SetOfAlpha), (Out, Int)], Kind::Functional, Op::Card),
     row("set::min", &[(In, SetOfAlpha), (Out, Alpha)], Kind::Functional, Op::Min),
     row("set::max", &[(In, SetOfAlpha), (Out, Alpha)], Kind::Functional, Op::Max),
+    row("set::to_list", &[(In, SetOfAlpha), (Out, ListOfAlpha)], Kind::Functional, Op::ToList),
 ];
 
 /// The built-in of that name, if the table has one.
@@ -132,9 +157,9 @@ impl Builtin {
         self.params.len()
     }
 
-    /// Whether the schema has the type variable `α`.
+    /// Whether the schema has the type parameter `⋄α`.
     pub fn is_generic(&self) -> bool {
-        self.params.iter().any(|(_, s)| matches!(s, Alpha | SetOfAlpha))
+        self.params.iter().any(|(_, s)| matches!(s, Alpha | SetOfAlpha | ListOfAlpha))
     }
 
     /// A test has no `−` position (§1.8).
@@ -142,7 +167,7 @@ impl Builtin {
         self.kind == Kind::Test
     }
 
-    /// The instance of the schema at `α = alpha`, as moded parameter types (§1.8).
+    /// The instance of the schema at `⋄α = alpha`, as moded parameter types (§1.8).
     pub fn instance(&self, alpha: &Ty) -> Vec<(Mode, Ty)> {
         self.params
             .iter()
@@ -150,7 +175,9 @@ impl Builtin {
                 let t = match s {
                     Alpha => alpha.clone(),
                     SetOfAlpha => Ty::set(alpha.clone()),
+                    ListOfAlpha => Ty::list(alpha.clone()),
                     Int => Ty::Int,
+                    Rat => Ty::Rat,
                     Str => Ty::Str,
                 };
                 (*m, t)
@@ -232,9 +259,52 @@ impl Builtin {
                 Some(v) => one(v.clone()),
                 None => none(),
             },
+            (Op::ToList, [Term::Set(s)]) => one(list(s)),
+            (Op::RatMake, [Term::Int(n), Term::Int(d)]) => match Number::make(n, d) {
+                Some(q) => one(Term::number(q)),
+                None => none(),
+            },
+            (Op::RatOfInt, [Term::Int(n)]) => one(Term::Int(n.clone())),
+            (op, [x, y]) if matches!(op, Op::RatAdd | Op::RatSub | Op::RatMul | Op::RatDiv) => {
+                let (Some(x), Some(y)) = (x.as_number(), y.as_number()) else { return Err(shape()) };
+                match op {
+                    Op::RatAdd => one(Term::number(x.add(&y))),
+                    Op::RatSub => one(Term::number(x.sub(&y))),
+                    Op::RatMul => one(Term::number(x.mul(&y))),
+                    _ => match x.div(&y) {
+                        Some(q) => one(Term::number(q)),
+                        None => none(),
+                    },
+                }
+            }
+            (op, [x]) if matches!(op, Op::RatNum | Op::RatDen | Op::RatFloor) => {
+                let Some(x) = x.as_number() else { return Err(shape()) };
+                let (num, den) = x.ratio();
+                match op {
+                    Op::RatNum => one(Term::Int(num)),
+                    Op::RatDen => one(Term::Int(den)),
+                    _ => one(Term::Int(x.floor())),
+                }
+            }
             _ => Err(shape()),
         }
     }
+}
+
+/// The constant `nil` and the constructor `cons` of the prelude type `list` (§1.9), with
+/// their positions in its declaration.
+pub fn nil() -> Term {
+    Term::Ctor(Ctor { name: Symbol::new("nil"), idx: 0 }, Vec::new())
+}
+
+pub fn cons(head: Term, tail: Term) -> Term {
+    Term::Ctor(Ctor { name: Symbol::new("cons"), idx: 1 }, vec![head, tail])
+}
+
+/// The list of the elements in the order given: `cons(v₁, … cons(vₙ, nil) …)`, built from
+/// the end so that a long list costs no recursion.
+pub fn list(elems: &[Term]) -> Term {
+    elems.iter().rev().fold(nil(), |tail, v| cons(v.clone(), tail))
 }
 
 /// A count as an integer value.
@@ -310,12 +380,12 @@ mod tests {
 
     #[test]
     fn the_table_is_the_table_of_the_specification() {
-        assert_eq!(BUILTINS.len(), 24);
+        assert_eq!(BUILTINS.len(), 34);
         for b in BUILTINS {
             assert!(is_builtin_symbol(b.name), "{}", b.name);
             assert_eq!(b.is_test(), b.params.iter().all(|(m, _)| *m == In), "{}", b.name);
         }
-        assert!(builtin("set::sum").is_none(), "dropped from the proposal; v0.9 has no fold over a set");
+        assert!(builtin("set::sum").is_none(), "no fold over a set is a built-in; folds use set::to_list");
         assert!(is_builtin_symbol("set::sum") && !is_builtin_symbol("member2"));
     }
 
@@ -375,6 +445,44 @@ mod tests {
         assert_eq!(value("set::max", &[s23]), Some(int(3)));
         assert_eq!(value("set::min", &[set(vec![])]), None);
         assert_eq!(call("member", &[set(vec![int(2), int(1)])]), vec![vec![int(1)], vec![int(2)]]);
+    }
+
+    fn rat(n: i64, d: i64) -> Term {
+        Term::number(Number::make(&Integer::from(n), &Integer::from(d)).unwrap())
+    }
+
+    #[test]
+    fn rationals_are_exact_and_in_lowest_terms() {
+        let half = value("rat::make", &[int(2), int(4)]).unwrap(); // B22
+        assert_eq!(half, rat(1, 2));
+        assert_eq!(value("rat::make", &[int(-1), int(-2)]), Some(rat(1, 2)));
+        assert_eq!(value("rat::add", &[half.clone(), rat(1, 3)]), Some(rat(5, 6)));
+        let q = value("rat::make", &[int(3), int(-6)]).unwrap(); // B23
+        assert_eq!(value("rat::num", std::slice::from_ref(&q)), Some(int(-1)));
+        assert_eq!(value("rat::den", std::slice::from_ref(&q)), Some(int(2)));
+        assert_eq!(value("rat::mul", &[q, int(-4)]), Some(int(2)));
+        assert_eq!(value("rat::floor", &[rat(-7, 2)]), Some(int(-4))); // B24
+        assert_eq!(call("rat::make", &[int(1), int(0)]), Vec::<Vec<Term>>::new()); // B25
+        assert_eq!(call("rat::div", &[int(1), int(0)]), Vec::<Vec<Term>>::new());
+        assert_eq!(value("rat::of_int", &[int(5)]), Some(int(5)));
+        assert_eq!(value("rat::num", &[int(5)]), Some(int(5)));
+        assert_eq!(value("rat::den", &[int(5)]), Some(int(1)));
+        // The integer two and the rational 4/2 are one value (B27, R29).
+        assert_eq!(rat(4, 2), int(2));
+        assert_eq!(call("ord::eq", &[rat(4, 2), int(2)]), vec![Vec::new()]);
+        assert_eq!(call("ord::lt", &[rat(1, 3), rat(1, 2)]), vec![Vec::new()]);
+        assert_eq!(call("ord::lt", &[int(0), rat(1, 3)]), vec![Vec::new()]);
+        // B26: four literals, three values, the greatest is 1/2.
+        let s = set(vec![rat(1, 2), rat(1, 3), int(0), rat(2, 4)]);
+        assert_eq!(value("set::card", std::slice::from_ref(&s)), Some(int(3)));
+        assert_eq!(value("set::max", &[s]), Some(rat(1, 2)));
+    }
+
+    #[test]
+    fn to_list_gives_the_elements_in_canonical_order() {
+        let l = value("set::to_list", &[set(vec![int(3), int(1), int(2)])]).unwrap(); // B19
+        assert_eq!(l.to_string(), "cons(1,cons(2,cons(3,nil)))");
+        assert_eq!(value("set::to_list", &[set(vec![])]).unwrap().to_string(), "nil");
     }
 
     #[test]

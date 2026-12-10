@@ -21,6 +21,12 @@ pub enum Tok {
     Ident(String),
     /// A decimal numeral, of any size (§1.2).
     Int(Integer),
+    /// A rational literal `n/d`, one token: a numeral, a slash and a numeral that is not
+    /// zero, with no space in between (§1.2).
+    Rat(Integer, Integer),
+    /// A type parameter written `'a` (unrestricted) or `''a` / `⋄a` (name-free, §1.9). A
+    /// Greek identifier in a type is a parameter as well; the parser decides that.
+    TyParam(String, bool),
     Str(String),
     LParen,
     RParen,
@@ -63,6 +69,10 @@ impl fmt::Display for Tok {
         match self {
             Tok::Ident(s) => write!(f, "`{s}`"),
             Tok::Int(n) => write!(f, "`{n}`"),
+            Tok::Rat(n, d) => write!(f, "`{n}/{d}`"),
+            Tok::TyParam(a, nf) => {
+                write!(f, "`{}`", streamlog_core::param_to_string(&streamlog_core::Symbol::new(a), *nf))
+            }
             Tok::Str(s) => write!(f, "{s:?}"),
             Tok::LParen => f.write_str("`(`"),
             Tok::RParen => f.write_str("`)`"),
@@ -205,8 +215,58 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             // Integers have no size limit (§1.2), so every numeral is a literal.
             let n =
                 Integer::parse(&s).ok_or_else(|| Diag::at(pos, format!("`{s}` is not a decimal numeral")))?;
+            // A rational literal `n/d` is one token (§1.2).
+            if chars.get(i) == Some(&'/') && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+                let dstart = i + 1;
+                let mut j = dstart;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let ds: String = chars[dstart..j].iter().collect();
+                col += (j - i) as u32;
+                i = j;
+                let d = Integer::parse(&ds)
+                    .ok_or_else(|| Diag::at(pos, format!("`{ds}` is not a decimal numeral")))?;
+                if d.small() == Some(0) {
+                    return Err(Diag::at(
+                        pos,
+                        format!(
+                            "`{s}/{ds}` is not a literal: the denominator of a rational literal is a numeral that is not zero (§1.2); `rat::make` divides at run time"
+                        ),
+                    ));
+                }
+                out.push(Token { tok: Tok::Rat(n, d), pos });
+                continue;
+            }
             out.push(Token { tok: Tok::Int(n), pos });
             continue;
+        }
+        // A type parameter: `'a`, `''a` or `⋄a` (§1.9).
+        if c == '\'' || c == '⋄' {
+            let marks = if c == '⋄' || chars.get(i + 1) == Some(&'\'') { 2 } else { 1 };
+            let skip = if c == '⋄' { 1 } else { marks };
+            let start = i + skip;
+            if !chars.get(start).is_some_and(|ch| is_ident_start(*ch)) {
+                return Err(Diag::at(
+                    pos,
+                    "a type parameter is written `'a`, `''a`, `α` or `⋄α`: a mark followed by a name (§1.9)",
+                ));
+            }
+            let mut j = start;
+            while j < chars.len() && is_ident_continue(chars[j]) && chars[j] != '\'' {
+                j += 1;
+            }
+            let name: String = chars[start..j].iter().collect();
+            col += (j - i) as u32;
+            i = j;
+            out.push(Token { tok: Tok::TyParam(name, marks == 2), pos });
+            continue;
+        }
+        if c == '/' {
+            return Err(Diag::at(
+                pos,
+                "`/` occurs only in a rational literal `n/d`, written as one token without spaces (§1.2)",
+            ));
         }
         if c == '"' {
             let mut s = String::new();
@@ -304,6 +364,18 @@ mod tests {
         // A type annotation and a clause arrow are not qualified names.
         let toks: Vec<Tok> = lex("(∃x:int) p :- 0").unwrap().into_iter().map(|t| t.tok).collect();
         assert_eq!(toks[3], Tok::Colon);
+    }
+
+    #[test]
+    fn rational_literals_and_type_parameters_are_single_tokens() {
+        let toks: Vec<Tok> = lex("4/2 'a ''b ⋄α α").unwrap().into_iter().map(|t| t.tok).collect();
+        assert_eq!(toks[0], Tok::Rat(Integer::from(4), Integer::from(2)));
+        assert_eq!(toks[1], Tok::TyParam("a".into(), false));
+        assert_eq!(toks[2], Tok::TyParam("b".into(), true));
+        assert_eq!(toks[3], Tok::TyParam("α".into(), true));
+        assert_eq!(toks[4], Tok::Ident("α".into()));
+        assert!(lex("1/0").unwrap_err().msg.contains("not a literal"));
+        assert!(lex("1 / 2").is_err());
     }
 
     #[test]

@@ -1,21 +1,31 @@
-//! Types, terms, values and the canonical order `≺` (spec §1.2, §1.3).
+//! Types, terms, values and the canonical order `≺` (spec §1.2, §1.3, §1.9).
 
 use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
+use crate::rat::{Number, Rational};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Value types `τ` (§1.2).
+/// Value types `τ` (§1.2), with type parameters (§1.9).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     Int,
+    Rat,
     Str,
-    Data(Symbol),
+    /// An instance `δ(τ₁,…,τₙ)` of a data declaration; no arguments for a declaration
+    /// without parameters.
+    Data(Symbol, Vec<Ty>),
+    /// A type parameter (§1.9): its name as written without the mark, and whether it is
+    /// name-free (`⋄α`). The mark is part of the spelling: `α` and `⋄α` are different.
+    Param(Symbol, bool),
     Ch(Box<Ty>),
     Fut(Box<Ty>),
     Set(Box<Ty>),
+    /// An unknown of type inference: the checker and the KL1 front-end use it while they
+    /// work out the instances of a unit. It never occurs in a program or in a state.
+    Meta(u32),
 }
 
 impl Ty {
@@ -27,6 +37,71 @@ impl Ty {
     }
     pub fn set(t: Ty) -> Ty {
         Ty::Set(Box::new(t))
+    }
+    /// The data type `d` of a declaration without parameters.
+    pub fn data(d: &str) -> Ty {
+        Ty::Data(Symbol::new(d), Vec::new())
+    }
+    /// The prelude type `list(τ)` (§1.9).
+    pub fn list(t: Ty) -> Ty {
+        Ty::Data(Symbol::new("list"), vec![t])
+    }
+
+    /// The types directly below this one.
+    pub fn children(&self) -> &[Ty] {
+        match self {
+            Ty::Data(_, args) => args,
+            Ty::Ch(t) | Ty::Fut(t) | Ty::Set(t) => std::slice::from_ref(&**t),
+            Ty::Int | Ty::Rat | Ty::Str | Ty::Param(..) | Ty::Meta(_) => &[],
+        }
+    }
+
+    /// Whether `f` holds of the type or of a type in it.
+    pub fn any(&self, f: &mut impl FnMut(&Ty) -> bool) -> bool {
+        f(self) || self.children().iter().any(|t| t.any(f))
+    }
+
+    /// Closed: no type parameter occurs in it (§1.2).
+    pub fn is_closed(&self) -> bool {
+        !self.any(&mut |t| matches!(t, Ty::Param(..)))
+    }
+
+    /// The type parameters that occur in it, in order of first occurrence.
+    pub fn params_into(&self, out: &mut Vec<(Symbol, bool)>) {
+        self.any(&mut |t| {
+            if let Ty::Param(a, nf) = t {
+                if !out.iter().any(|(b, m)| b == a && m == nf) {
+                    out.push((a.clone(), *nf));
+                }
+            }
+            false
+        });
+    }
+
+    /// Replaces the parameters for which `f` gives a type, and the unknowns for which `g`
+    /// gives one.
+    pub fn map(&self, f: &mut impl FnMut(&Ty) -> Option<Ty>) -> Ty {
+        if let Some(t) = f(self) {
+            return t;
+        }
+        match self {
+            Ty::Data(d, args) => Ty::Data(d.clone(), args.iter().map(|t| t.map(f)).collect()),
+            Ty::Ch(t) => Ty::ch(t.map(f)),
+            Ty::Fut(t) => Ty::fut(t.map(f)),
+            Ty::Set(t) => Ty::set(t.map(f)),
+            other => other.clone(),
+        }
+    }
+
+    /// The type under an instance substitution, given as parameter–type pairs (§1.9).
+    pub fn instantiate(&self, sigma: &[((Symbol, bool), Ty)]) -> Ty {
+        if sigma.is_empty() {
+            return self.clone();
+        }
+        self.map(&mut |t| match t {
+            Ty::Param(a, nf) => sigma.iter().find(|((b, m), _)| b == a && m == nf).map(|(_, t)| t.clone()),
+            _ => None,
+        })
     }
 }
 
@@ -62,6 +137,9 @@ pub struct Ctor {
 pub enum Term {
     Var(Var),
     Int(Integer),
+    /// A rational that is not an integer (§1.2). The rationals that are integers are
+    /// `Int`: one value, one term.
+    Rat(Arc<Rational>),
     Str(Arc<str>),
     Ctor(Ctor, Vec<Term>),
     Name(Name),
@@ -70,12 +148,51 @@ pub enum Term {
     Set(Arc<[Term]>),
     /// The internal tuple constructor `tup` of §3.4. Never written in a program.
     Tup(Vec<Term>),
+    /// A type ascription `(t : τ)` (§1.3). It exists only in the annotated view of a program
+    /// that the checker reads (`Program::annotated`); the program that runs has none.
+    Asc(Box<(Term, Ty)>),
 }
 
 impl Term {
     /// The integer `n`.
     pub fn int(n: impl Into<Integer>) -> Term {
         Term::Int(n.into())
+    }
+
+    /// The number as a value of type `rat`: an `Int` if it is an integer.
+    pub fn number(n: Number) -> Term {
+        match n {
+            Number::Int(i) => Term::Int(i),
+            Number::Rat(q) => Term::Rat(Arc::new(q)),
+        }
+    }
+
+    /// The number this value is, if it is one.
+    pub fn as_number(&self) -> Option<Number> {
+        match self {
+            Term::Int(i) => Some(Number::Int(i.clone())),
+            Term::Rat(q) => Some(Number::Rat((**q).clone())),
+            _ => None,
+        }
+    }
+
+    /// The ascription `(t : τ)`.
+    pub fn asc(t: Term, ty: Ty) -> Term {
+        Term::Asc(Box::new((t, ty)))
+    }
+
+    /// The term with its ascriptions removed (§1.3): what §3 runs.
+    pub fn strip(&self) -> Term {
+        if !self.any_subterm(true, |t| matches!(t, Term::Asc(_))) {
+            return self.clone();
+        }
+        // Recursion here is as deep as ascriptions are nested, not as deep as the term.
+        self.rebuild(&mut |t| match t {
+            Term::Asc(b) => Some(b.0.strip()),
+            Term::Set(elems) => Some(Term::set(elems.iter().map(Term::strip).collect())),
+            Term::Ctor(..) | Term::Tup(_) => None,
+            atom => Some(atom.clone_atom()),
+        })
     }
 
     /// Builds the canonical set value of the given elements (§1.3).
@@ -153,7 +270,8 @@ impl Term {
         match self {
             Term::Ctor(_, args) | Term::Tup(args) => args.as_slice(),
             Term::Set(elems) => &elems[..],
-            Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => &[],
+            Term::Asc(b) => std::slice::from_ref(&b.0),
+            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => &[],
         }
     }
 
@@ -174,6 +292,7 @@ impl Term {
         let below: &[Term] = match self {
             Term::Ctor(_, args) | Term::Tup(args) => &args[..],
             Term::Set(elems) if into_sets => &elems[..],
+            Term::Asc(b) => std::slice::from_ref(&b.0),
             _ => return false,
         };
         let mut stack: Vec<&Term> = below.iter().rev().collect();
@@ -184,6 +303,7 @@ impl Term {
             match t {
                 Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
                 Term::Set(elems) if into_sets => stack.extend(elems.iter().rev()),
+                Term::Asc(b) => stack.push(&b.0),
                 _ => {}
             }
         }
@@ -196,10 +316,11 @@ impl Term {
         match self {
             Term::Var(x) => Term::Var(x.clone()),
             Term::Int(n) => Term::Int(n.clone()),
+            Term::Rat(q) => Term::Rat(q.clone()),
             Term::Str(s) => Term::Str(s.clone()),
             Term::Name(n) => Term::Name(n.clone()),
             Term::Set(elems) => Term::Set(elems.clone()),
-            Term::Ctor(..) | Term::Tup(_) => self.clone(),
+            Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => self.clone(),
         }
     }
 
@@ -211,6 +332,7 @@ impl Term {
             Visit(&'a Term),
             Ctor(&'a Ctor, usize),
             Tup(usize),
+            Asc(&'a Ty),
         }
         let mut steps = vec![Step::Visit(self)];
         let mut built: Vec<Term> = Vec::new();
@@ -230,6 +352,11 @@ impl Term {
                             steps.push(Step::Tup(args.len()));
                             args
                         }
+                        Term::Asc(b) => {
+                            steps.push(Step::Asc(&b.1));
+                            steps.push(Step::Visit(&b.0));
+                            continue;
+                        }
                         atom => {
                             built.push(atom.clone_atom());
                             continue;
@@ -245,6 +372,10 @@ impl Term {
                     let args = built.split_off(built.len() - n);
                     built.push(Term::Tup(args));
                 }
+                Step::Asc(ty) => {
+                    let t = built.pop().expect("the ascribed term was built");
+                    built.push(Term::asc(t, ty.clone()));
+                }
             }
         }
         built.pop().unwrap_or(Term::Int(Integer::ZERO))
@@ -254,7 +385,8 @@ impl Term {
         match self {
             Term::Ctor(_, args) | Term::Tup(args) => !args.is_empty(),
             Term::Set(elems) => !elems.is_empty(),
-            Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => false,
+            Term::Asc(_) => true,
+            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => false,
         }
     }
 
@@ -268,6 +400,8 @@ impl Term {
             Term::Name(_) => 4,
             Term::Set(_) => 5,
             Term::Tup(_) => 6,
+            Term::Rat(_) => 7,
+            Term::Asc(_) => 8,
         }
     }
 }
@@ -281,8 +415,8 @@ impl Clone for Term {
             Term::Tup(args) if !args.iter().any(Term::is_compound) => {
                 Term::Tup(args.iter().map(Term::clone_atom).collect())
             }
-            Term::Ctor(..) | Term::Tup(_) => self.rebuild(&mut |t| match t {
-                Term::Ctor(..) | Term::Tup(_) => None,
+            Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => self.rebuild(&mut |t| match t {
+                Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => None,
                 atom => Some(atom.clone_atom()),
             }),
             atom => atom.clone_atom(),
@@ -303,7 +437,8 @@ impl Drop for Term {
                         into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(Integer::ZERO))));
                     }
                 }
-                Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => {}
+                Term::Asc(b) => into.push(std::mem::replace(&mut b.0, Term::Int(Integer::ZERO))),
+                Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => {}
             }
         }
         if !self.subterms().iter().any(Term::is_compound) {
@@ -325,8 +460,10 @@ impl PartialEq for Term {
             let same = match (a, b) {
                 (Term::Var(x), Term::Var(y)) => x == y,
                 (Term::Int(x), Term::Int(y)) => x == y,
+                (Term::Rat(x), Term::Rat(y)) => x == y,
                 (Term::Str(x), Term::Str(y)) => x == y,
                 (Term::Name(x), Term::Name(y)) => x == y,
+                (Term::Asc(x), Term::Asc(y)) => x.1 == y.1,
                 (Term::Ctor(c, xs), Term::Ctor(d, ys)) => c == d && xs.len() == ys.len(),
                 (Term::Tup(xs), Term::Tup(ys)) => xs.len() == ys.len(),
                 (Term::Set(xs), Term::Set(ys)) => {
@@ -399,8 +536,13 @@ impl Ord for Term {
         compare(self, other, |a, b| match (a, b) {
             (Term::Var(x), Term::Var(y)) => Step::Decided(x.cmp(y)),
             (Term::Int(x), Term::Int(y)) => Step::Decided(x.cmp(y)),
+            (Term::Rat(x), Term::Rat(y)) => Step::Decided((x.num(), x.den()).cmp(&(y.num(), y.den()))),
             (Term::Str(x), Term::Str(y)) => Step::Decided(x.cmp(y)),
             (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
+            (Term::Asc(x), Term::Asc(y)) => match x.1.cmp(&y.1) {
+                Ordering::Equal => Step::Sequences(std::slice::from_ref(&x.0), std::slice::from_ref(&y.0)),
+                other => Step::Decided(other),
+            },
             (Term::Ctor(c, xs), Term::Ctor(d, ys)) => match c.cmp(d) {
                 Ordering::Equal => Step::Sequences(xs, ys),
                 other => Step::Decided(other),
@@ -426,9 +568,11 @@ impl Hash for Term {
             match t {
                 Term::Var(x) => x.hash(state),
                 Term::Int(n) => n.hash(state),
+                Term::Rat(q) => q.hash(state),
                 Term::Str(s) => s.hash(state),
                 Term::Name(n) => n.hash(state),
                 Term::Ctor(c, _) => c.hash(state),
+                Term::Asc(b) => b.1.hash(state),
                 Term::Set(_) | Term::Tup(_) => {}
             }
             let subterms = t.subterms();
@@ -461,6 +605,16 @@ impl std::fmt::Debug for Term {
                 }
                 Term::Int(n) => {
                     write!(f, "Int({n:?})")?;
+                    continue;
+                }
+                Term::Rat(q) => {
+                    write!(f, "Rat({q})")?;
+                    continue;
+                }
+                Term::Asc(b) => {
+                    write!(f, "Asc({:?}, ", b.1)?;
+                    stack.push(Piece::Text(")"));
+                    stack.push(Piece::Term(&b.0));
                     continue;
                 }
                 Term::Str(s) => {
@@ -498,19 +652,22 @@ impl std::fmt::Debug for Term {
 
 fn rank(t: &Term) -> u8 {
     match t {
-        Term::Int(_) => 0,
+        Term::Int(_) | Term::Rat(_) => 0,
         Term::Str(_) => 1,
         Term::Ctor(..) => 2,
         Term::Set(_) => 3,
         Term::Tup(_) => 4,
         Term::Name(_) => 5,
         Term::Var(_) => 6,
+        Term::Asc(_) => 7,
     }
 }
 
-/// The canonical order `≺` on name-free values (§1.2): the standard order on base types,
-/// declaration order then lexicographic arguments on data types, lexicographic ascending
-/// element sequences on sets (a proper prefix being smaller), lexicographic on tuples.
+/// The canonical order `≺` on name-free values (§1.2): the numeric order on `int` and `rat`,
+/// which is one order since the integers are rationals, the order of scalar values on
+/// strings, declaration order then lexicographic arguments on data types, lexicographic
+/// ascending element sequences on sets (a proper prefix being smaller), lexicographic on
+/// tuples.
 ///
 /// It is a strict total order on the name-free values of one type. Values of different
 /// types, and names, are never compared by a well-typed program; they are given an
@@ -518,6 +675,10 @@ fn rank(t: &Term) -> u8 {
 pub fn canon_cmp(a: &Term, b: &Term) -> Ordering {
     compare(a, b, |a, b| match (a, b) {
         (Term::Int(x), Term::Int(y)) => Step::Decided(x.cmp(y)),
+        (Term::Int(_) | Term::Rat(_), Term::Int(_) | Term::Rat(_)) => {
+            let (x, y) = (a.as_number().expect("a number"), b.as_number().expect("a number"));
+            Step::Decided(x.cmp_num(&y))
+        }
         // Rust compares `str` bytewise, which for UTF-8 is the order of code points.
         (Term::Str(x), Term::Str(y)) => Step::Decided(x.as_ref().cmp(y.as_ref())),
         // Constructor arguments and tuples of one type have equal length.

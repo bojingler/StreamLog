@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.9). That document is normative. Everything else in this
+(StreamLog Formal Specification v0.10). That document is normative. Everything else in this
 repository implements it, tests it, or proves things about it.
 
 ## A taste
@@ -62,11 +62,21 @@ What the language has:
   such as a division by zero, fails its branch of the search. Integers have no size limit,
   sets can be written in a program (`{2, 1, 2}` is the set `{1, 2}`), and the order tests
   may be used inside predicates that `@gpu all` evaluates.
+- **Type parameters and the prelude.** `data tree(α) = …`, `pred len : +list(α) × −int`:
+  a declaration is checked once and used at its instances, and a parameter written `⋄α`
+  stands for types without channels and futures, so that it may be compared and put in a
+  set. Every program has `list(α)`, `option(α)` and `pair(α, β)`, and `set::to_list` turns
+  a set into a list in canonical order, over which a sum or any other fold is written. The
+  instances of each clause must be determined; `(nil : list(int))` says which one is
+  meant where nothing else does.
+- **Exact rationals.** The base type `rat`, with literals `1/2`, nine built-ins
+  (`rat::add`, `rat::make`, `rat::floor`, …) and the integers among its values: `4/2` is
+  `2`, written `2` in a trace.
 
 ## Status
 
-Version `0.1.6`, the sixth push after the first alpha release `0.1.0`, implementing
-specification v0.9 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
+Version `0.1.7`, the seventh push after the first alpha release `0.1.0`, implementing
+specification v0.10 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
 similar, will mean that the language is closed and sound: a program that is accepted keeps
@@ -90,12 +100,12 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | --- | --- |
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program |
-| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N18 of §2.6 pass |
-| **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B17, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
+| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N37 of §2.6 pass, with the determined instances of §2.7 and the rule on recursive groups of §1.9 |
+| **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
 | Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
 | Property tests of the theorems of §4 over generated programs | works; no violation in any run |
-| **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B17, S1–S7 (S6a and S6b as written) and G1–G21 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
+| **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B27, S1–S7 (S6a and S6b as written) and G1–G21 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
 | PIM: or-parallel search: workers without a task of their own search parts of the tree of a running `all`, `once` or `if` | works; `all` gives the same set as the reference on every generated query, with parts taken over, and stays open when its tree is infinite; `once` and `if` take the depth-first first answer, the reference's on every generated query, and stay open while the depth-first search would not reach an answer, whatever parts to its right have found; the hand-over and the decision are model-checked. On sixteen workers of the M4 Max one `all` ran 9.2 times as fast as on one and one `once` 8.2 times; on the Linux machine one `all` gains up to 32 workers (see *Speed*) |
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
 | Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and fourteen kernels in one C source for every GPU API | works |
@@ -287,7 +297,7 @@ to the same commit, as a fast-forward, once they are green there.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N18 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N37 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults

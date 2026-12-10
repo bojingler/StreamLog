@@ -12,6 +12,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Futures and promises (linearity)
 - Tasks and procedures
 - Queries and predicates
+- Type parameters, the prelude and rationals
 - Declarations and syntax
 - Examples the test suite keeps honest
 
@@ -59,6 +60,21 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `the input argument y of int::add is not known to be ground (query)` | a `+` argument of a built-in that nothing has bound yet | bind it first: built-ins compute forward, from inputs to outputs |
 | `int::add is a built-in pure predicate; use once, if or an all form (§0)` | a built-in called as an action of a process | `once int::add(x, 1, y)`, or `if ord::lt(x, y) then … else …` |
 | `t is declared by table: … cannot head a handwritten clause` | clauses for a table | declare a `pred` that calls the table |
+
+## Type parameters, the prelude and rationals
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `open instance: the type of nil (or {}, or the instance of len at this call) is not determined …` | a term that has many types (`nil`, `{}`, `none`) meets a type parameter of a callee and nothing else fixes it: `len(nil, n)`, `ord::eq({}, {})` | write an ascription `(nil : list(int))`, or put the term in a variable with a declared type |
+| `p has no instance at these arguments: … is not name-free …` | a value with a channel, future or unrestricted parameter `α` in it at a `⋄α` position: `ord::eq` on channels, `member` over `α`, a call of a predicate whose parameter is marked | mark the parameter `⋄α` in your signature if it is only ever compared or collected, or don't compare it |
+| `… an integer literal has the type int or rat and not ⋄α … a type parameter is a type of its own` | a literal where the clause has a parameter type: `one(x) :- (x = 1)` for `one : −⋄α` | inside its clause `α` is no particular type; give the predicate a closed signature |
+| `p uses q(…), a member of its own recursive group, at …: no polymorphic recursion` | a recursive call or a recursive data type at a type that is not one of the user's own parameters: `grow(cons(x, nil))` for `grow : +α`, `data nest(α) = … nest(list(α))` | recurse at the same parameters (permuting them is fine); restructure nested data types |
+| `the type parameter α is not in scope here` | a binder in a clause mentions a parameter that its signature does not have | use the signature's parameters, or a closed type |
+| `… types here must be closed: tables, environment channels, the initial process and GPU-eligible predicates have no parameters` | `table t : −list(α)`, `Ext: out : ch(α)`, a type parameter written in `main` | write the closed type |
+| `set(α) is not a type: the element type of a set must be name-free` | a set of an unrestricted parameter | use `⋄α` |
+| `nil is a name of the prelude and is reserved` | declaring `list`, `option`, `pair`, `nil`, `cons`, `none`, `some` | use the prelude's declaration, or another name |
+| `1/0 is not a literal` | a rational literal with denominator zero | `rat::make(n, d, q)` divides at run time and has no answer for `d = 0` |
+| `1/2 has type rat, expected int` | a rational literal, `4/2` included, where an `int` is needed | the types stay apart: `rat::floor`, `rat::num`, or an `int` literal |
 
 ## Declarations and syntax
 
@@ -125,4 +141,22 @@ P₀ = (∃s:set(node)) (∃y:node) (s = tabled all(y : succ(a, y))) . out⟨s�
 % expect-error: cannot be inferred
 :- ext out : ch(int).
 main :- X = Y, out ! 1.
+```
+
+```sl
+% expect-error: open instance
+Ext: out : ch(int)
+pred len : +list(α) × −int
+len(l, n) :- (l = nil) . (n = 0) . 0
+len(l, n) :- (∃h:α) (∃t:list(α)) (l = cons(h, t)) . (∃m:int) len(t, m) . int::add(m, 1, n) . 0
+P₀ = (∃n:int) once len(nil, n) . out⟨n⟩ . 0
+```
+
+```sl
+% expect-error: no instance
+pred same : +⋄α × +⋄α
+same(x, y) :- ord::eq(x, y) . 0
+proc q : +ch(int)
+q(c) :- if same(c, c) then 0 else 0
+P₀ = (νc:int, 1) q(c) . 0
 ```

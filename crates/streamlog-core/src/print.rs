@@ -49,14 +49,31 @@ impl Printer {
         }
     }
 
+    /// A type parameter. In the ASCII style the mark `⋄` is written `''`; the name is an
+    /// identifier and is kept, as every identifier is (`''α` is `⋄α`).
+    pub fn param(&self, a: &Symbol, nf: bool) -> String {
+        match self.style {
+            Style::Unicode => param_to_string(a, nf),
+            Style::Ascii if nf => format!("''{a}"),
+            Style::Ascii => param_to_string(a, false),
+        }
+    }
+
     pub fn ty(&self, t: &Ty) -> String {
         match t {
             Ty::Int => "int".into(),
+            Ty::Rat => "rat".into(),
             Ty::Str => "string".into(),
-            Ty::Data(d) => d.to_string(),
+            Ty::Data(d, args) if args.is_empty() => d.to_string(),
+            Ty::Data(d, args) => {
+                format!("{d}({})", args.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "))
+            }
+            Ty::Param(a, nf) => self.param(a, *nf),
             Ty::Ch(t) => format!("ch({})", self.ty(t)),
             Ty::Fut(t) => format!("fut({})", self.ty(t)),
             Ty::Set(t) => format!("set({})", self.ty(t)),
+            // An unknown of inference shows as a hole in a diagnostic.
+            Ty::Meta(_) => "?".into(),
         }
     }
 
@@ -90,6 +107,7 @@ impl Printer {
         enum Piece<'a> {
             Term(&'a Term),
             Text(&'static str),
+            Owned(String),
         }
         fn push_all<'a>(stack: &mut Vec<Piece<'a>>, ts: &'a [Term], sep: &'static str) {
             for (i, t) in ts.iter().enumerate().rev() {
@@ -108,6 +126,10 @@ impl Printer {
                     out.push_str(s);
                     continue;
                 }
+                Piece::Owned(s) => {
+                    out.push_str(&s);
+                    continue;
+                }
                 Piece::Term(t) => t,
             };
             let (open, close, inner) = match t {
@@ -118,6 +140,17 @@ impl Printer {
                 }
                 Term::Int(n) => {
                     let _ = write!(out, "{n}");
+                    continue;
+                }
+                Term::Rat(q) => {
+                    let _ = write!(out, "{q}");
+                    continue;
+                }
+                Term::Asc(b) => {
+                    let ty = self.ty(&b.1);
+                    out.push('(');
+                    stack.push(Piece::Owned(format!(" : {ty})")));
+                    stack.push(Piece::Term(&b.0));
                     continue;
                 }
                 Term::Str(s) => {
@@ -224,6 +257,18 @@ impl Printer {
     }
 }
 
+/// A type parameter as written: `α` and `⋄α` for a Greek name, `'a` and `''a` otherwise
+/// (docs/syntax.md).
+pub fn param_to_string(a: &Symbol, nf: bool) -> String {
+    let greek = a.as_str().chars().next().is_some_and(|c| ('α'..='ω').contains(&c));
+    match (greek, nf) {
+        (true, false) => a.to_string(),
+        (true, true) => format!("⋄{a}"),
+        (false, false) => format!("'{a}"),
+        (false, true) => format!("''{a}"),
+    }
+}
+
 /// Prints a whole program in the formal syntax.
 ///
 /// Runs on a stack that holds the deepest program the parsers accept (`crate::deep`).
@@ -232,9 +277,12 @@ pub fn program_to_string(prog: &Program, style: Style) -> String {
 }
 
 fn print_program(prog: &Program, style: Style) -> String {
+    // The program as written, with its ascriptions (§1.3).
+    let prog = prog.as_written();
     let mut out = String::new();
     let pr = Printer::new(style);
-    for d in &prog.datas {
+    // The prelude is part of every program and is not written (§1.9).
+    for d in prog.datas.iter().filter(|d| !d.is_prelude()) {
         let alts: Vec<String> = d
             .alts
             .iter()
@@ -246,7 +294,13 @@ fn print_program(prog: &Program, style: Style) -> String {
                 }
             })
             .collect();
-        let _ = writeln!(out, "data {} = {}", d.name, alts.join(" | "));
+        let params = if d.params.is_empty() {
+            String::new()
+        } else {
+            let ps: Vec<String> = d.params.iter().map(|(a, nf)| pr.param(a, *nf)).collect();
+            format!("({})", ps.join(", "))
+        };
+        let _ = writeln!(out, "data {}{params} = {}", d.name, alts.join(" | "));
     }
     for (c, ty) in &prog.ext {
         let _ = writeln!(out, "ext {c} : ch({})", pr.ty(ty));

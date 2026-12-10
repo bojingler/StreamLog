@@ -67,7 +67,7 @@ use streamlog_pim::{Config, Event, Policy, Stop};
 use streamlog_psi::{
     End, Environment, Fired, Machine, Schedule, State, deadlock_report, interruption_report, run, validate,
 };
-use streamlog_syntax::{Syntax, load, parse_value, program_to_kl1};
+use streamlog_syntax::{Syntax, load, parse_written_value, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -163,8 +163,10 @@ impl Lines<'_> {
                 eprintln!("streamlog: input `{line}` ignored: no task is receiving on `{c}`");
                 continue;
             }
-            // R-IN: the environment may supply only values of the payload type (§3.2).
-            let value = match parse_value(self.prog, v.trim()) {
+            // R-IN: the environment may supply only values of the payload type (§3.2), read
+            // at that type (§1.2): `4/2` is an input for a `rat` channel and not for an `int`
+            // one.
+            let value = match parse_written_value(self.prog, v.trim()) {
                 Ok(value) => value,
                 Err(d) => {
                     eprintln!("streamlog: input `{line}` ignored: {d}");
@@ -172,10 +174,13 @@ impl Lines<'_> {
                 }
             };
             if let Err(why) = Checker::new(self.prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
-                eprintln!("streamlog: input `{line}` ignored: {why}");
+                eprintln!(
+                    "streamlog: input `{line}` ignored: `{c}` carries {payload}, and `{}` is not a value of that type (§1.2, §3.2): {why}",
+                    v.trim()
+                );
                 continue;
             }
-            return Some((c, value));
+            return Some((c, value.strip()));
         }
     }
 }
@@ -632,7 +637,7 @@ fn version() -> String {
         "release"
     };
     format!(
-        "streamlog {version} ({stage}), commit {}, specification v0.9\ndevices built in: {}",
+        "streamlog {version} ({stage}), commit {}, specification v0.10\ndevices built in: {}",
         env!("STREAMLOG_COMMIT"),
         streamlog_devices::built_in().join(", ")
     )

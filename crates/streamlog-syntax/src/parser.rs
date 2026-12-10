@@ -21,6 +21,12 @@ pub const MAX_NESTING: u32 = 10_000;
 
 type PResult<T> = Result<T, Diag>;
 
+/// Whether an identifier in a type is a type parameter: it starts with a lower-case Greek
+/// letter, as in the specification (`α`, `β`, §1.9).
+pub(crate) fn is_greek(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| ('α'..='ω').contains(&c))
+}
+
 impl Parser {
     pub(crate) fn new(toks: Vec<Token>) -> Parser {
         Parser { toks, i: 0, depth: 0 }
@@ -104,6 +110,11 @@ impl Parser {
     }
 
     fn ty_here(&mut self) -> PResult<STy> {
+        let pos = self.pos();
+        if let Tok::TyParam(a, nf) = self.peek().clone() {
+            self.bump();
+            return Ok(STy::Param(a, nf, pos));
+        }
         let (name, pos) = self.ident()?;
         let wrap = |p: &mut Parser, f: fn(Box<STy>) -> STy| -> PResult<STy> {
             p.expect(&Tok::LParen)?;
@@ -115,8 +126,48 @@ impl Parser {
             "ch" => wrap(self, STy::Ch),
             "fut" => wrap(self, STy::Fut),
             "set" => wrap(self, STy::Set),
-            _ => Ok(STy::Named(name, pos)),
+            _ if is_greek(&name) => Ok(STy::Param(name, false, pos)),
+            _ => {
+                let mut args = Vec::new();
+                if self.eat(&Tok::LParen) {
+                    loop {
+                        args.push(self.ty()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(&Tok::RParen)?;
+                }
+                Ok(STy::Named(name, args, pos))
+            }
         }
+    }
+
+    /// The parameter list of a data declaration, `(π₁, …, πₙ)`, if one follows.
+    pub(crate) fn data_params(&mut self) -> PResult<Vec<(String, bool, Pos)>> {
+        let mut params = Vec::new();
+        if self.eat(&Tok::LParen) {
+            loop {
+                let pos = self.pos();
+                match self.bump() {
+                    Tok::TyParam(a, nf) => params.push((a, nf, pos)),
+                    Tok::Ident(a) if is_greek(&a) => params.push((a, false, pos)),
+                    other => {
+                        return Err(Diag::at(
+                            pos,
+                            format!(
+                                "expected a type parameter (`'a`, `''a`, `α` or `⋄α`), found {other}: a data declaration lists its parameters (§1.9)"
+                            ),
+                        ));
+                    }
+                }
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen)?;
+        }
+        Ok(params)
     }
 
     pub(crate) fn param(&mut self) -> PResult<SParam> {
@@ -157,12 +208,26 @@ impl Parser {
                 self.bump();
                 Ok(STerm::Int(n, pos))
             }
+            Tok::Rat(n, d) => {
+                self.bump();
+                Ok(STerm::Rat(n, d, pos))
+            }
             Tok::Minus => {
                 self.bump();
                 match self.bump() {
                     Tok::Int(n) => Ok(STerm::Int(n.neg(), pos)),
-                    other => Err(Diag::at(pos, format!("expected an integer after `-`, found {other}"))),
+                    Tok::Rat(n, d) => Ok(STerm::Rat(n.neg(), d, pos)),
+                    other => Err(Diag::at(pos, format!("expected a number after `-`, found {other}"))),
                 }
+            }
+            // A type ascription `(t : τ)` (§1.3).
+            Tok::LParen => {
+                self.bump();
+                let t = self.term()?;
+                self.expect(&Tok::Colon)?;
+                let ty = self.ty()?;
+                self.expect(&Tok::RParen)?;
+                Ok(STerm::Asc(Box::new(t), ty, pos))
             }
             Tok::Str(s) => {
                 self.bump();
@@ -436,9 +501,13 @@ impl Parser {
             self.bump();
             return Ok(vec![SItem::Main { body: self.proc()?, pos }]);
         }
-        if self.is_kw("data") && matches!(self.peek_at(1), Tok::Ident(_)) && self.peek_at(2) == &Tok::Eq {
+        if self.is_kw("data")
+            && matches!(self.peek_at(1), Tok::Ident(_))
+            && matches!(self.peek_at(2), Tok::Eq | Tok::LParen)
+        {
             self.bump();
             let (name, _) = self.ident()?;
+            let params = self.data_params()?;
             self.expect(&Tok::Eq)?;
             let mut alts = Vec::new();
             loop {
@@ -458,7 +527,7 @@ impl Parser {
                     break;
                 }
             }
-            return Ok(vec![SItem::Data { name, alts, pos }]);
+            return Ok(vec![SItem::Data { name, params, alts, pos }]);
         }
         let ext_kw =
             self.is_kw("ext") && matches!(self.peek_at(1), Tok::Ident(_)) && self.peek_at(2) == &Tok::Colon;

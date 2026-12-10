@@ -237,7 +237,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.9"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.10"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -331,10 +331,10 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 22 files. Examples: 3 in each syntax. B: 18. S: 7, and S7 per operator. C: 12. G: 51
+    // N: 49 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19.
-    let cases = 22 + 6 + 18 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1);
+    let cases = 49 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1);
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {
@@ -618,5 +618,36 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
         let ran = streamlog(&["bench", "--device", "cuda"], "");
         assert_eq!(ran.status, 69, "{}", ran.stderr);
         assert_eq!(ran.stdout, "");
+    }
+}
+
+#[test]
+fn inputs_are_read_at_the_payload_type_rationals_included() {
+    // §1.2: at `rat` an integer or a rational literal, in any form, is read; at `int` only
+    // an integer literal, so `4/2` is not an input for an `int` channel.
+    let src = "Ext: inq : ch(rat), ini : ch(int), outq : ch(rat), outi : ch(int)\n\
+               main = (∃q:rat) inq(q) . (∃r:rat) once rat::mul(q, -1/3, r) . outq⟨r⟩ . \
+               (∃i:int) ini(i) . outi⟨i⟩ . 0\n";
+    let path = program("rat-input.sl", src);
+    for machine in MACHINES {
+        let ran = run(machine, &path, &[], "inq?4/2\nini?7\n");
+        assert_eq!(
+            (ran.status, ran.stdout.as_str()),
+            (0, "outq!-2/3\nouti!7\n"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+        let ran = run(machine, &path, &[], "inq?-6/4\nini?4/2\nini?1\n");
+        assert_eq!(
+            (ran.status, ran.stdout.as_str()),
+            (0, "outq!1/2\nouti!1\n"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+        assert!(
+            ran.stderr.contains("`ini` carries int, and `4/2` is not a value of that type"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
     }
 }

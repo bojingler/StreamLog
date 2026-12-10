@@ -10,9 +10,77 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.6` (2026-12-10), the sixth push after the release; `0.1.5`, `0.1.4`, `0.1.3`,
-`0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification
-v0.9; up to `0.1.5`, v0.8.
+Version `0.1.7` (2026-12-10), the seventh push after the release; `0.1.6`, `0.1.5`, `0.1.4`,
+`0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
+specification v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.7)
+
+- **Specification v0.10** in `spec/`, unchanged from its author's text. It adds type
+  parameters with a prelude, determined instances with type ascription, and the type `rat`
+  with nine built-ins, and Lemma 10; no rule of the operational semantics changed.
+- **Type parameters** (§1.9). `data tree(α) = …` lists its parameters; a `pred` or `proc`
+  has those of its signature, in scope in its clauses. Two kinds: `α`, and the name-free
+  `⋄α`, whose instances are name-free; a set element type, an argument of `member`, the
+  `ord::` tests and the `set::` built-ins need it. In the concrete syntax a parameter is a
+  Greek letter (`α`, `⋄α`) or an ASCII spelling (`'a`, `''a`). Declarations are checked
+  once, with each parameter as a type of its own (`x = 1` is rejected for `x : α`), and used
+  at every instance. Recursive groups are the strongly connected components of the
+  dependency graphs of data types and of predicates and procedures; a use inside its own
+  group must be at the user's own parameters, permuted or not (no polymorphic recursion).
+  Tables, `Ext` channels, the initial process and GPU-eligible predicates have closed types.
+- **The prelude**: `list(α)` with `nil` and `cons`, `option(α)` with `none` and `some`, and
+  `pair(α, β)`, in every program. Their names are reserved: a program that declares them
+  is rejected with the reason.
+- **Determined instances** (§2.7). Each clause and the initial process is a unit, checked
+  by unification with unknowns for the instances the rules leave open
+  (`streamlog_core::Infer`). Integer literals still open at the end are read at `int`;
+  then a term with several types (`nil`, `{}`, `none`) or a call whose instance is still
+  open is an *open instance*, and the program is rejected, naming the term. A type
+  ascription `(t : τ)` determines it. Ascriptions belong to the program as written:
+  printers show them, and what runs is the program without them (`Program::as_written`).
+- **Rationals** (§1.2, §1.8): the base type `rat`, exact, with the integers among its
+  values; rational literals `n/d` as one token (a zero denominator is a parse error); the
+  built-ins `rat::add`, `sub`, `mul`, `div`, `make`, `num`, `den`, `of_int`, `floor`; and
+  `set::to_list`, which lists a set in canonical order, so that folds go over lists. A
+  rational is written in lowest terms with the sign in front, an integral one as an
+  integer. An `Ext` channel of type `rat` reads `4/2` or `2`; one of type `int` reads `2`
+  only. The canonical order compares `int` and `rat` values numerically.
+- **The KL1-flavoured syntax** infers the type of an implicit variable by unification over
+  the whole clause, with fresh instances at every call, constructor and built-in; an
+  integer literal nothing else fixes is `int`.
+- **The reference machine** gives the binders of a procedure body closed types at R-PROC,
+  from the types of the values of the call, so that the validator types closed
+  configurations (Lemma 10(b)). `ext(p)` computes the active domain per variable type: a
+  constant belongs to every type it has (§3.6).
+- **Conformance**: N19–N37 (27 new files in `static/`, 49 in all), B18–B27, and the
+  changes of §5.3 to the fixtures (`absent` for the control constant `none`, the prelude
+  `pair` in place of a declared one). All of them pass: 184 cases on the parallel runtime,
+  178 on the reference machine, and 184 with bulk queries on each of `cpu`, `rows`, `host`,
+  `cores`, `metal`, `opencl` and `xpu` here; `device check` passes on every device here
+  (300 rounds, `xpu` 900). No verdict of §2.6 or §5.3 disagrees with the machines, so
+  there is no erratum.
+- **Generated programs** call a predicate with a type parameter at two instances, list
+  sets with `set::to_list`, and compute with rationals.
+- **Application skills**: type parameters, the prelude, ascriptions and rationals in
+  streamlog-programming (rules, grammar, built-ins, rejections, and an idiom with a generic
+  predicate, a fold over a set and rationals whose trace the tests check);
+  streamlog-bulk-queries says that GPU-eligible predicates have closed signatures.
+
+### Changed (0.1.7)
+
+- `rat` is a reserved word, like `int` and `string`; `list`, `option`, `pair`, `nil`,
+  `cons`, `none` and `some` can no longer be declared. Programs that declared their own
+  `list` or `pair` use the prelude.
+- `Ty::Data` carries type arguments, and `Ty` has `Rat`, `Param` and `Meta`; `Term` has
+  `Rat` and `Asc`; `DataDecl` has `params`. A host that builds types or terms itself
+  changes accordingly.
+- `streamlog --version` names specification v0.10.
+
+### Not verified yet (0.1.7)
+
+- Nothing beyond what `0.1.6` left unverified (below); the Linux and Windows machines run
+  the new code first on Friday 2026-12-11 morning.
 
 ### Added (0.1.6)
 

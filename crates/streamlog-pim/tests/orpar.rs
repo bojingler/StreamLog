@@ -22,18 +22,17 @@ fn words(n: usize) -> String {
     let length = (0..n).fold("z".to_string(), |t, _| format!("s({t})"));
     format!(
         "data bit = a | b
-data bits = nil | cons(bit, bits)
 data nat = z | s(nat)
-Ext: out : ch(set(bits))
+Ext: out : ch(set(list(bit)))
 
 pred digit : −bit
 digit(x) :- x = a . 0
 digit(x) :- x = b . 0
-pred word : +nat × −bits
+pred word : +nat × −list(bit)
 word(n, w) :- n = z . w = nil . 0
-word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:list(bit)) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
 
-P₀ = (∃r:set(bits)) (∃w:bits) (r = all(w : word({length}, w))) . out⟨r⟩ . 0
+P₀ = (∃r:set(list(bit))) (∃w:list(bit)) (r = all(w : word({length}, w))) . out⟨r⟩ . 0
 "
     )
 }
@@ -94,13 +93,13 @@ Ext: out : ch(set(nat))
 pred deep : +nat × −nat
 deep(n, x) :- x = n . 0
 deep(n, x) :- deep(s(n), x) . 0
-pred some : −nat
-some(x) :- x = z . 0
-some(x) :- x = s(z) . 0
-some(x) :- deep(z, x) . 0
-some(x) :- x = s(s(z)) . 0
+pred anyn : −nat
+anyn(x) :- x = z . 0
+anyn(x) :- x = s(z) . 0
+anyn(x) :- deep(z, x) . 0
+anyn(x) :- x = s(s(z)) . 0
 
-P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : some(x))) . out⟨r⟩ . 0
+P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : anyn(x))) . out⟨r⟩ . 0
 ";
     let code = load(src);
     for workers in [1, 16] {
@@ -149,33 +148,32 @@ fn first_answers(n: usize, main: &str) -> String {
     let length = (0..n).fold("z".to_string(), |t, _| format!("s({t})"));
     format!(
         "data bit = a | b
-data bits = nil | cons(bit, bits)
 data nat = z | s(nat)
-Ext: out : ch(bits)
+Ext: out : ch(list(bit))
 
 pred digit : −bit
 digit(x) :- x = a . 0
 digit(x) :- x = b . 0
-pred word : +nat × −bits
+pred word : +nat × −list(bit)
 word(n, w) :- n = z . w = nil . 0
-word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
-pred allb : +bits
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:list(bit)) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+pred allb : +list(bit)
 allb(w) :- w = nil . 0
-allb(w) :- (∃v:bits) w = cons(b, v) . allb(v) . 0
-pred last : −bits
+allb(w) :- (∃v:list(bit)) w = cons(b, v) . allb(v) . 0
+pred last : −list(bit)
 last(w) :- word({length}, w) . allb(w) . 0
-pred never : −bits
+pred never : −list(bit)
 never(w) :- word({length}, w) . w = nil . 0
-pred pick : −bits
+pred pick : −list(bit)
 pick(w) :- never(w) . 0
 pick(w) :- w = cons(a, nil) . 0
-pred firstb : −bits
-firstb(w) :- (∃v:bits) word({length}, w) . w = cons(b, v) . 0
-pred late : −bits
+pred firstb : −list(bit)
+firstb(w) :- (∃v:list(bit)) word({length}, w) . w = cons(b, v) . 0
+pred late : −list(bit)
 late(w) :- last(w) . 0
 late(w) :- word({length}, w) . 0
 
-P₀ = (∃w:bits) {main}
+P₀ = (∃w:list(bit)) {main}
 "
     )
 }
@@ -230,16 +228,16 @@ fn once_and_if_take_the_first_answer_of_the_traversal_with_every_number_of_worke
 fn an_answer_right_of_an_infinite_branch_does_not_decide() {
     // The depth-first traversal never leaves the first branch, so `once` and `if` stay in
     // the query, although a part to its right has an answer at once.
-    for main in ["once some(x) . out⟨x⟩ . 0", "if some(x) then out⟨x⟩ . 0 else out⟨s(z)⟩ . 0"] {
+    for main in ["once anyn(x) . out⟨x⟩ . 0", "if anyn(x) then out⟨x⟩ . 0 else out⟨s(z)⟩ . 0"] {
         let src = format!(
             "data nat = z | s(nat)
 Ext: out : ch(nat)
 
 pred deep : +nat × −nat
 deep(n, x) :- deep(s(n), x) . 0
-pred some : −nat
-some(x) :- deep(z, x) . 0
-some(x) :- x = z . 0
+pred anyn : −nat
+anyn(x) :- deep(z, x) . 0
+anyn(x) :- x = z . 0
 
 P₀ = (∃x:nat) {main}
 "
@@ -274,22 +272,21 @@ fn the_part_that_decides_moves_on_while_tasks_fill_every_worker() {
         let nat = |k: usize| format!("{}z{}", "s(".repeat(k), ")".repeat(k));
         format!(
             "data bit = a | b
-data bits = nil | cons(bit, bits)
 data nat = z | s(nat)
-Ext: out : ch(bits)
+Ext: out : ch(list(bit))
 
 pred digit : −bit
 digit(x) :- x = a . 0
 digit(x) :- x = b . 0
-pred word : +nat × −bits
+pred word : +nat × −list(bit)
 word(n, w) :- n = z . w = nil . 0
-word(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
-pred allb : +bits
+word(n, w) :- (∃m:nat) (∃x:bit) (∃v:list(bit)) n = s(m) . digit(x) . word(m, v) . w = cons(x, v) . 0
+pred allb : +list(bit)
 allb(w) :- w = nil . 0
-allb(w) :- (∃v:bits) w = cons(b, v) . allb(v) . 0
-pred forever : +nat × −bits
+allb(w) :- (∃v:list(bit)) w = cons(b, v) . allb(v) . 0
+pred forever : +nat × −list(bit)
 forever(n, w) :- forever(n, w) . 0
-pred target : −bits
+pred target : −list(bit)
 target(w) :- word({}, w) . w = nil . 0
 target(w) :- word({}, w) . allb(w) . 0
 target(w) :- forever(z, w) . 0
@@ -305,7 +302,7 @@ spinners(n) :- if zero(n) then 0 else (∃m:nat) once less(n, m) . spawn spin(z)
 proc delay : +nat
 delay(n) :- if zero(n) then spinners({}) . 0 else (∃m:nat) once less(n, m) . delay(m) . 0
 
-P₀ = (∃w:bits) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0
+P₀ = (∃w:list(bit)) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else out⟨nil⟩ . 0
 ",
             nat(9),
             nat(LENGTH),

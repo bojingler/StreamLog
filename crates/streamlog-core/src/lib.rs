@@ -1,4 +1,4 @@
-//! The core language of StreamLog: the abstract syntax of specification v0.9, §1, with the
+//! The core language of StreamLog: the abstract syntax of specification v0.10, §1, with the
 //! operations every later stage shares: the canonical order `≺`, substitution, unification
 //! with occurs check, fresh variants and continuation threading `▹`.
 //!
@@ -8,21 +8,28 @@
 mod builtin;
 mod deep;
 mod ids;
+mod infer;
 mod int;
 mod print;
 mod proc;
 mod program;
+mod rat;
 mod semantics;
 mod subst;
 mod term;
 
-pub use builtin::{BUILTINS, Builtin, Kind, MEMBER, Slot, builtin, is_builtin_symbol};
+pub use builtin::{BUILTINS, Builtin, Kind, MEMBER, Slot, builtin, cons, is_builtin_symbol, list, nil};
 pub use deep::{DEEP_STACK, deep};
 pub use ids::{Name, Supply, Symbol, TaskId, Var};
+pub use infer::{Clash, Infer, name_free_decls};
 pub use int::Integer;
-pub use print::{Printer, Style, program_to_string, value_to_string};
-pub use proc::{Action, Actual, AllKind, Cap, Goal, Mapper, Proc, Query};
-pub use program::{DataDecl, PredKind, PredSig, ProcClause, ProcSig, Program, PureClause};
+pub use print::{Printer, Style, param_to_string, program_to_string, value_to_string};
+pub use proc::{Action, Actual, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip};
+pub use program::{
+    DataDecl, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program, PureClause,
+    prelude,
+};
+pub use rat::{Number, Rational, gcd};
 pub use semantics::{ErrorValue, FutState, Label, Outcome};
 pub use subst::{ParamSubst, Subst, freshen_proc, mgu, variant_proc_clause, variant_pure_clause};
 pub use term::{Ctor, Mode, ParamTy, Term, Ty, canon_cmp};

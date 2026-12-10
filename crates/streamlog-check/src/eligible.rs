@@ -7,8 +7,10 @@ use streamlog_core::{Goal, Mode, PredKind, Program, Symbol, Term, builtin, is_bu
 
 fn function_free(t: &Term) -> bool {
     match t {
-        Term::Var(_) | Term::Int(_) | Term::Str(_) => true,
+        Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) => true,
         Term::Ctor(_, args) => args.is_empty(),
+        // An ascription is removed before the program runs (§1.3).
+        Term::Asc(b) => function_free(&b.0),
         Term::Name(_) | Term::Set(_) | Term::Tup(_) => false,
     }
 }
@@ -72,11 +74,12 @@ pub fn reach(prog: &Program, p: &Symbol) -> BTreeSet<Symbol> {
 
 /// Whether `p` is GPU-eligible, and if not, why.
 ///
-/// 1. `p` is a table, or is declared with all parameters of mode `−`;
+/// 1. `p` is a table, or is declared with all parameters of mode `−` and closed types;
 /// 2. every clause of `p` and of every predicate reachable from it is function-free (its
 ///    terms are variables and constants only: no constructors and no set values), its only
 ///    built-in calls are tests (`member` and every built-in with an output are excluded),
-///    and every reachable predicate is a table or itself all-output.
+///    and every reachable predicate is a table or itself all-output with a closed
+///    signature (§1.9).
 pub fn gpu_eligible(prog: &Program, p: &Symbol) -> Result<(), String> {
     if is_builtin_symbol(p.as_str()) {
         return Err(format!("`{p}` is a built-in, not a table or an all-output predicate"));
@@ -90,6 +93,15 @@ pub fn gpu_eligible(prog: &Program, p: &Symbol) -> Result<(), String> {
                 "it has an input parameter".to_string()
             } else {
                 format!("it reaches `{q}`, which has an input parameter")
+            });
+        }
+        if sig.params.iter().any(|(_, t)| !t.is_closed()) {
+            return Err(if &q == p {
+                "its signature has type parameters; an eligible predicate has closed types (§1.9)".to_string()
+            } else {
+                format!(
+                    "it reaches `{q}`, whose signature has type parameters; eligible predicates have closed types (§1.9)"
+                )
             });
         }
         for clause in prog.clauses.get(&q).into_iter().flatten() {

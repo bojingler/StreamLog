@@ -355,8 +355,8 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.6`, and each
-push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.9. The
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.7`, and each
+push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10. The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -397,28 +397,30 @@ once.
 
 **For the specification.** Built-in predicates as one schema with `member` as its first
 instance, exact integers of any size, set values written in programs, and order tests in
-GPU-eligible predicates are in specification v0.9 and implemented since `0.1.6`. What is
-left for 0.2 is in §6 of v0.9, items 13 to 15:
+GPU-eligible predicates are in specification v0.9 and implemented since `0.1.6`. Type
+parameters for data types, predicates and procedures, with the prelude `list(α)`,
+`option(α)`, `pair(α, β)` and the built-in `set::to_list`; the rule that every instance is
+determined, with the ascription `(t : τ)`; and the base type `rat` with nine built-ins are in
+specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in its §6:
 
-- **Type parameters** for data types, predicates and procedures, defined by their
-  instances. A declaration with parameters is checked once, with its parameters as unknown
-  types, and stands for its instances at types without parameters; a program means the
-  instances that its initial process reaches. They are finitely many, because a declaration
-  may not use itself at another instance. So the rules of §2 and §3 and the proofs stay
-  about programs without parameters. This belongs to the specification and not to a front
-  end: constructor names appear in traces, and the traces are the meaning of a program.
-  With it comes a prelude that the specification fixes: `list(α)`, `option(α)`,
-  `pair(α, β)`, and the built-in `set::to_list`, the elements of a set in canonical order,
-  from which the sum of a set and every other fold over it are written in the language
-  (§6, item 13).
-- Then **exact rationals** as a base type with the arithmetic of `int`, for money and for
-  geometry on rational points (§6, item 14).
+- **Type parameters, what is left out** (item 13): nested data types and polymorphic
+  recursion, parameters on tables and GPU-eligible predicates (the two belong together,
+  since both give up or use the finite set of instances), further prelude types under
+  qualified names, and a way from a list to a set other than a fold with `set::insert`.
+- **Rationals, what is left out** (item 14): conversion between `rat` and `string`, other
+  rounding modes and powers, decimal literals.
 - Arithmetic in GPU-eligible predicates needs a criterion under which `ext(p)` stays finite
-  (§6, item 12), and waits for 0.3.
+  (item 12), and waits for 0.3.
 
 **In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
-- Operators for the built-ins (§6, item 15), and list notation, in both syntaxes.
+- Operators for the built-ins, and list notation, in both syntaxes. Since v0.10 operator
+  notation is outside the specification (§6, item 15): it is ours to define, here, under the
+  four constraints of its Appendix C (the generated calls stand where the expression stood,
+  in a `once` only before an action; operators stand for functional built-ins and tests
+  only; which built-in is meant follows from the types, so `x / y` on two `int` variables is
+  ill-typed; generated predicates are ordinary `pred`s with names the program does not use).
+  It needs conformance cases of its own, from source text to the program of §1.
 - Patterns in the heads of pure clauses.
 - Clause sets with patterns and guards for procedures, read as a decision tree. This gives
   KL1 its notation back without its suspension: an input is ground when a procedure is
@@ -761,6 +763,26 @@ The author changed the proposal in four places: a built-in means the same at eve
 instance (condition B4); there is no built-in sum of a set, which waits for lists; sets
 written in a program are normalized; and strings are not Unicode-normalized, while
 `string::to_int` accepts leading zeros and `-0`.
+
+On 2026-12-10, the remaining language items of 0.2, answered by specification v0.10, where
+its author went beyond or against the proposal:
+
+14. The restricted kind of type parameter is called *name-free* and written `⋄α`; the mark
+    is part of the spelling.
+15. No polymorphic recursion is stated over the strongly connected components of the
+    dependency graph, and a use may permute the user's parameters.
+16. Tables, `Ext`, the initial process and GPU-eligible predicates take no parameters.
+17. The integers are among the rationals as values: `2` and `4/2` are one value, of either
+    type, and the types stay apart in the rules.
+18. Integer literals are read at `int` wherever they can be. It is the one convention
+    besides "nothing is defaulted"; an open element type is an error, repaired by an
+    ascription.
+19. The names of the prelude are reserved; fixtures use the prelude's `pair`, and the
+    control predicate `none` of §5.3 is now `absent`.
+20. Predicates that a notation generates get no reserved namespace: they are ordinary
+    `pred`s with names the program does not use.
+21. The theorems carry over to programs with parameters through Lemma 10 and a reading rule
+    for §4, not through a literal expansion into instances.
 
 ## Standing work
 

@@ -9,13 +9,23 @@
 //! consumes. This is equivalent to the declarative rules, because a process must use
 //! every capability of its `Π` exactly once on every path ((end) requires `Π = ∅`), so
 //! the only `Π` under which it is typable is the set of capabilities it uses.
+//!
+//! **Instances** (§1.9, §2.7). The rules ask that *some* instance type each constant,
+//! constructor, set value, literal and call. A *unit* (one clause, or the initial process)
+//! is checked with unknowns for every choice the rules leave open, which unification
+//! solves ([`streamlog_core::Infer`]). At the end of a unit the integer literals still open
+//! are read at `int`, and every occurrence of a term with several types, and every call,
+//! must have a determined type: otherwise the unit has an open instance and is rejected.
+//! The types written in a clause may mention the parameters of its signature, which are
+//! types of their own there. The validator of the reference machine types the states of a
+//! run, which have closed types; there any instance will do, as in §2.2 to §2.5.
 
 use crate::eligible::gpu_eligible;
-use crate::name_free;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::{
-    Action, Actual, AllKind, Builtin, Cap, Goal, Mode, Name, ParamTy, Proc, Program, Query, Slot, Symbol,
-    Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, AllKind, Cap, Clash, DataDecl, Goal, Infer, Mode, Name, ParamTy, Proc, Program, Query,
+    Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 /// `Γ`: value variables with their type and groundness mode (`true` is `ᵍ`).
@@ -29,21 +39,50 @@ pub type Obligations = BTreeSet<Var>;
 
 pub type TResult<T> = Result<T, String>;
 
-pub struct Checker<'a> {
-    pub prog: &'a Program,
+/// An instance substitution: each type parameter of a declaration with its type (§1.9).
+pub type Sigma = Vec<((Symbol, bool), Ty)>;
+
+/// A call of a declared predicate or procedure in a unit, at the instance that type
+/// checking found for it: what the rule on recursive groups of §1.9 is applied to.
+#[derive(Clone, Debug)]
+pub struct CallInstance {
+    pub callee: Symbol,
+    pub sigma: Sigma,
 }
 
-/// An obligation of term typing (§2.2) still to be met.
-enum Pending<'t> {
-    /// `Γ;Δ ⊢ t : τ`; inside a set value (`true`) with the empty `Γ`.
-    Check(&'t Term, Ty, bool),
-    /// The term was found to have the type (`None`: the empty set value); it must have the
-    /// second.
-    Compare(&'t Term, Option<Ty>, Ty),
+/// A term or a call whose type §2.7 requires to be determined.
+struct Occurrence {
+    what: String,
+    ty: Ty,
+    /// A term, which an ascription can fix, rather than a call.
+    term: bool,
+}
+
+/// The unknowns of the unit being checked, and what is to be determined at its end.
+struct Unit<'a> {
+    inf: Infer<'a>,
+    /// Source checking records occurrences and calls; the validator does not.
+    record: bool,
+    occurrences: Vec<Occurrence>,
+    calls: Vec<CallInstance>,
+}
+
+pub struct Checker<'a> {
+    pub prog: &'a Program,
+    unit: RefCell<Unit<'a>>,
 }
 
 fn show(t: &Term) -> String {
     t.to_string()
+}
+
+/// Why a literal cannot have a type parameter's type, if the type is one (§1.9).
+fn param_note(ty: &Ty) -> &'static str {
+    if matches!(ty, Ty::Param(..)) {
+        ": inside its clause a type parameter is a type of its own, equal to itself only (§1.9)"
+    } else {
+        ""
+    }
 }
 
 /// `gr_Γ(t)`: every variable of `t` is `ᵍ` in `Γ`.
@@ -89,159 +128,239 @@ pub fn cap_name(c: &Cap) -> String {
     }
 }
 
+/// The type parameters of a signature, in order of first occurrence (§1.9: they are not
+/// listed; they are those that occur in it).
+pub fn sig_params<'t>(tys: impl IntoIterator<Item = &'t Ty>) -> Vec<(Symbol, bool)> {
+    let mut out = Vec::new();
+    for t in tys {
+        t.params_into(&mut out);
+    }
+    out
+}
+
+fn param_tys(sig: &[ParamTy]) -> impl Iterator<Item = &Ty> {
+    sig.iter().map(|p| match p {
+        ParamTy::Val(_, t) | ParamTy::Prom(t) => t,
+    })
+}
+
 impl<'a> Checker<'a> {
     pub fn new(prog: &'a Program) -> Checker<'a> {
-        Checker { prog }
+        Checker { prog, unit: RefCell::new(Unit::new(&prog.datas, false)) }
+    }
+
+    /// Starts a unit: new unknowns, nothing recorded.
+    fn begin(&self, record: bool) {
+        *self.unit.borrow_mut() = Unit::new(&self.prog.datas, record);
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Unit<'a>) -> R) -> R {
+        f(&mut self.unit.borrow_mut())
+    }
+
+    fn fresh(&self, name_free: bool, numeric: bool) -> Ty {
+        self.with(|u| u.inf.fresh(name_free, numeric))
+    }
+
+    fn resolve(&self, t: &Ty) -> Ty {
+        self.with(|u| u.inf.resolve(t))
+    }
+
+    fn shallow(&self, t: &Ty) -> Ty {
+        self.with(|u| u.inf.shallow(t))
+    }
+
+    /// The term has type `found`, and must have type `expected`.
+    fn expect(&self, found: &Ty, expected: &Ty, t: &Term) -> TResult<()> {
+        let r = self.with(|u| u.inf.unify(found, expected));
+        r.map_err(|clash| self.clash(clash, t, found, expected))
+    }
+
+    fn clash(&self, clash: Clash, t: &Term, found: &Ty, expected: &Ty) -> String {
+        match clash {
+            Clash::NotNameFree(ty) => format!(
+                "`{}` has type {ty}, which is not name-free, where a name-free type is required: channels, futures and unrestricted type parameters are not (§1.2, §1.9)",
+                show(t)
+            ),
+            Clash::NotNumeric(ty) => format!(
+                "`{}` holds an integer literal, which has the type int or rat and not {ty} (lit){}",
+                show(t),
+                param_note(&ty)
+            ),
+            Clash::Mismatch(..) => {
+                format!("`{}` has type {}, expected {}", show(t), self.resolve(found), self.resolve(expected))
+            }
+        }
+    }
+
+    fn note(&self, what: String, ty: Ty, term: bool) {
+        self.with(|u| {
+            if u.record {
+                u.occurrences.push(Occurrence { what, ty, term });
+            }
+        });
     }
 
     // -- §2.2 term typing ---------------------------------------------------------------
 
-    /// Infers the type of a term. `None` means the empty set value, whose element type is
-    /// not determined by the term.
-    ///
-    /// The validator of the reference machine types the values of a run, which may be deeper
-    /// than the thread's stack: term typing keeps its obligations on a stack in the heap and
-    /// meets them in the order a recursive reading of §2.2 would, so the first error found
-    /// is the same.
-    pub fn infer(&self, g: &Gamma, d: &Delta, t: &Term) -> TResult<Option<Ty>> {
-        let mut pending = Vec::new();
-        let ty = self.infer_head(g, d, t, false, &mut pending)?;
-        self.meet(g, d, pending)?;
+    /// `Γ;Δ ⊢ t : τ`, as a judgment of its own: for a value of a run or a table row, where
+    /// any instance will do.
+    pub fn check(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
+        self.begin(false);
+        self.term(g, d, t, ty)
+    }
+
+    /// The type of a term, with unknowns for what the term leaves open.
+    fn infer(&self, g: &Gamma, d: &Delta, t: &Term) -> TResult<Ty> {
+        let ty = self.fresh(false, false);
+        self.term(g, d, t, &ty)?;
         Ok(ty)
     }
 
-    /// `Γ;Δ ⊢ t : τ`.
-    pub fn check(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
-        self.meet(g, d, vec![Pending::Check(t, ty.clone(), false)])
-    }
-
-    /// The type of a term as far as it follows without its arguments; the typing of the
-    /// arguments, and of the elements of a set value, is pushed to `pending`, the first on
-    /// top. Inside a set value (`in_set`) the context is empty.
-    fn infer_head<'t>(
-        &self,
-        g: &Gamma,
-        d: &Delta,
-        t: &'t Term,
-        in_set: bool,
-        pending: &mut Vec<Pending<'t>>,
-    ) -> TResult<Option<Ty>> {
-        Ok(Some(match t {
-            Term::Var(x) => match g.get(x) {
-                Some((ty, _)) => ty.clone(),
-                None => return Err(format!("`{x}` is not a value variable in scope (var)")),
-            },
-            Term::Int(_) => Ty::Int,
-            Term::Str(_) => Ty::Str,
-            Term::Ctor(c, args) => {
-                let Some((data, _, tys)) = self.prog.ctor(&c.name) else {
-                    return Err(format!(
-                        "`{}` is not a declared constant or constructor (const/con)",
-                        c.name
-                    ));
-                };
-                if tys.len() != args.len() {
-                    return Err(format!(
-                        "`{}` takes {} argument(s), {} given (con)",
-                        c.name,
-                        tys.len(),
-                        args.len()
-                    ));
-                }
-                pending
-                    .extend(args.iter().zip(tys).rev().map(|(a, ty)| Pending::Check(a, ty.clone(), in_set)));
-                Ty::Data(data.name.clone())
-            }
-            Term::Name(n) => match d.get(n) {
-                Some(ty) => ty.clone(),
-                None => return Err(format!("the name `{n}` is not typed by `Δ` (chan/fut)")),
-            },
-            Term::Set(elems) => {
-                if !t.is_name_free_value() {
-                    return Err(format!("the set value {} contains a name or a variable (set)", show(t)));
-                }
-                let Some(first) = elems.first() else { return Ok(None) };
-                // This recursion is as deep as set types are nested in the program, not as
-                // deep as the value.
-                let Some(ty) = self.infer(&Gamma::new(), d, first)? else {
-                    // A set of empty sets: the element type is a set type we cannot name.
-                    return Ok(None);
-                };
-                pending.extend(elems.iter().rev().map(|e| Pending::Check(e, ty.clone(), true)));
-                Ty::set(ty)
-            }
-            Term::Tup(_) => {
-                return Err("`tup` is internal to search and is not a term of the language".into());
-            }
-        }))
-    }
-
-    /// Meets the obligations of term typing, the top one first.
-    fn meet<'t>(&self, g: &Gamma, d: &Delta, mut pending: Vec<Pending<'t>>) -> TResult<()> {
+    /// `Γ;Δ ⊢ t : τ` inside the current unit. The validator of the reference machine types
+    /// the values of a run, which may be deeper than the thread's stack: term typing keeps
+    /// its obligations on a stack in the heap, in the order a recursive reading of §2.2
+    /// meets them.
+    fn term(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
         let empty = Gamma::new();
-        while let Some(next) = pending.pop() {
-            match next {
-                Pending::Compare(t, found, expected) => match found {
-                    Some(found) if found == expected => {}
-                    Some(found) => {
-                        return Err(format!("`{}` has type {found}, expected {expected}", show(t)));
-                    }
-                    None => return Err(format!("`{}` is a set value, expected {expected}", show(t))),
+        let mut stack: Vec<(&Term, Ty, bool)> = vec![(t, ty.clone(), false)];
+        while let Some((t, ty, in_set)) = stack.pop() {
+            let g = if in_set { &empty } else { g };
+            match t {
+                Term::Var(x) => match g.get(x) {
+                    Some((xt, _)) => self.expect(xt, &ty, t)?,
+                    None => return Err(format!("`{x}` is not a value variable in scope (var)")),
                 },
-                Pending::Check(t, ty, in_set) => {
-                    let g = if in_set { &empty } else { g };
-                    if let (Term::Set(elems), Ty::Set(elem_ty)) = (t, &ty) {
-                        if !t.is_name_free_value() {
-                            return Err(format!(
-                                "the set value {} contains a name or a variable (set)",
-                                show(t)
-                            ));
-                        }
-                        pending
-                            .extend(elems.iter().rev().map(|e| Pending::Check(e, (**elem_ty).clone(), true)));
-                        continue;
+                Term::Int(_) => {
+                    let r = self.with(|u| u.inf.require_numeric(&ty));
+                    if let Err(clash) = r {
+                        return Err(self.clash(clash, t, &ty, &ty));
                     }
-                    // The arguments are typed before the type found is compared.
-                    let mark = pending.len();
-                    let found = self.infer_head(g, d, t, in_set, &mut pending)?;
-                    pending.insert(mark, Pending::Compare(t, found, ty));
+                }
+                Term::Rat(_) => self.expect(&Ty::Rat, &ty, t)?,
+                Term::Str(_) => self.expect(&Ty::Str, &ty, t)?,
+                Term::Name(n) => match d.get(n) {
+                    Some(nt) => self.expect(nt, &ty, t)?,
+                    None => return Err(format!("the name `{n}` is not typed by `Δ` (chan/fut)")),
+                },
+                Term::Ctor(c, args) => {
+                    let Some((decl, _, tys)) = self.prog.ctor(&c.name) else {
+                        return Err(format!(
+                            "`{}` is not a declared constant or constructor (const/con)",
+                            c.name
+                        ));
+                    };
+                    if tys.len() != args.len() {
+                        return Err(format!(
+                            "`{}` takes {} argument(s), {} given (con)",
+                            c.name,
+                            tys.len(),
+                            args.len()
+                        ));
+                    }
+                    let sigma = self.instance_of_data(decl, &ty, t)?;
+                    stack.extend(
+                        args.iter().zip(tys).rev().map(|(a, aty)| (a, aty.instantiate(&sigma), in_set)),
+                    );
+                }
+                Term::Set(elems) => {
+                    if !t.is_name_free_value() {
+                        return Err(format!("the set value {} contains a name or a variable (set)", show(t)));
+                    }
+                    let elem = match self.shallow(&ty) {
+                        Ty::Set(e) => *e,
+                        _ => {
+                            let e = self.fresh(true, false);
+                            self.expect(&Ty::set(e.clone()), &ty, t)?;
+                            e
+                        }
+                    };
+                    let r = self.with(|u| u.inf.require_name_free(&elem));
+                    if let Err(Clash::NotNameFree(et)) = r {
+                        return Err(format!(
+                            "the set value {} would have elements of type {et}, which is not name-free (set)",
+                            show(t)
+                        ));
+                    }
+                    self.note(show(t), Ty::set(elem.clone()), true);
+                    stack.extend(elems.iter().rev().map(|e| (e, elem.clone(), true)));
+                }
+                Term::Asc(b) => {
+                    self.expect(&b.1, &ty, t)?;
+                    stack.push((&b.0, b.1.clone(), in_set));
+                }
+                Term::Tup(_) => {
+                    return Err("`tup` is internal to search and is not a term of the language".into());
                 }
             }
         }
         Ok(())
     }
 
+    /// The instance substitution at which a constant or constructor of `decl` is typed when
+    /// it must have type `expected` (const, con).
+    fn instance_of_data(&self, decl: &DataDecl, expected: &Ty, t: &Term) -> TResult<Sigma> {
+        if decl.params.is_empty() {
+            self.expect(&Ty::Data(decl.name.clone(), Vec::new()), expected, t)?;
+            return Ok(Vec::new());
+        }
+        let sigma = match self.shallow(expected) {
+            Ty::Data(e, args) if e == decl.name && args.len() == decl.params.len() => decl.sigma(&args),
+            _ => {
+                let sigma = self.with(|u| u.inf.fresh_instance(&decl.params));
+                let own = Ty::Data(decl.name.clone(), sigma.iter().map(|(_, t)| t.clone()).collect());
+                self.expect(&own, expected, t)?;
+                sigma
+            }
+        };
+        if self.with(|u| u.record) {
+            let own = Ty::Data(decl.name.clone(), sigma.iter().map(|(_, t)| t.clone()).collect());
+            let what = match t {
+                Term::Ctor(c, args) if !args.is_empty() => format!("{}(…)", c.name),
+                _ => show(t),
+            };
+            self.note(what, own, true);
+        }
+        Ok(sigma)
+    }
+
     /// The type of a channel or future position.
     fn position(&self, g: &Gamma, d: &Delta, k: &Term, rule: &str) -> TResult<Ty> {
-        let ty = self
-            .infer(g, d, k)?
-            .ok_or_else(|| format!("`{}` is not a channel or a future ({rule})", show(k)))?;
+        let ty = self.infer(g, d, k)?;
         if !ground(g, k) {
             return Err(format!("the position `{}` is not known to be ground ({rule})", show(k)));
         }
-        Ok(ty)
+        Ok(self.shallow(&ty))
     }
 
     /// Types both sides of an equation at one common type.
     fn equation(&self, g: &Gamma, d: &Delta, t1: &Term, t2: &Term) -> TResult<()> {
-        match (self.infer(g, d, t1)?, self.infer(g, d, t2)?) {
-            (Some(a), Some(b)) if a == b => Ok(()),
-            (Some(a), Some(b)) => Err(format!(
-                "the two sides of `{} = {}` have different types, {a} and {b} (unify)",
+        let a = self.infer(g, d, t1)?;
+        let b = self.infer(g, d, t2)?;
+        let r = self.with(|u| u.inf.unify(&a, &b));
+        r.map_err(|clash| match clash {
+            Clash::NotNumeric(ty) => format!(
+                "the two sides of `{} = {}` have different types: an integer literal has the type int or rat and not {ty} (lit, unify){}",
                 show(t1),
-                show(t2)
-            )),
-            (Some(a), None) => self.check(g, d, t2, &a),
-            (None, Some(b)) => self.check(g, d, t1, &b),
-            (None, None) => Ok(()),
-        }
+                show(t2),
+                param_note(&ty)
+            ),
+            _ => format!(
+                "the two sides of `{} = {}` have different types, {} and {} (unify)",
+                show(t1),
+                show(t2),
+                self.resolve(&a),
+                self.resolve(&b)
+            ),
+        })
     }
 
     // -- §2.3 query checking ------------------------------------------------------------
 
-    /// The signature of a pure predicate as moded parameter types. A built-in is
-    /// instantiated at the type that its arguments give its type variable (query, §1.8).
-    fn pred_sig(&self, g: &Gamma, d: &Delta, q: &Query) -> TResult<Vec<(Mode, Ty)>> {
+    /// The instance of the signature of a pure predicate at a call, as moded parameter
+    /// types, with unknowns for its parameters; and whether a failure to type an argument
+    /// means that the call has no instance.
+    fn pred_instance(&self, q: &Query) -> TResult<(Vec<(Mode, Ty)>, bool)> {
         if is_builtin_symbol(q.pred.as_str()) {
             let Some(b) = builtin(q.pred.as_str()) else {
                 return Err(format!(
@@ -257,97 +376,62 @@ impl<'a> Checker<'a> {
                     q.args.len()
                 ));
             }
-            return Ok(b.instance(&self.instance_of(g, d, b, &q.args)?));
+            let alpha = self.fresh(true, false);
+            if b.is_generic() {
+                self.note(format!("{}(…)", b.name), alpha.clone(), false);
+            }
+            return Ok((b.instance(&alpha), b.is_generic()));
         }
-        match self.prog.preds.get(&q.pred) {
-            Some(sig) if sig.params.len() == q.args.len() => Ok(sig.params.clone()),
-            Some(sig) => Err(format!(
+        let Some(sig) = self.prog.preds.get(&q.pred) else {
+            return Err(format!("`{}` is not a declared pure predicate (query)", q.pred));
+        };
+        if sig.params.len() != q.args.len() {
+            return Err(format!(
                 "`{}` takes {} argument(s), {} given (query)",
                 q.pred,
                 sig.params.len(),
                 q.args.len()
-            )),
-            None => Err(format!("`{}` is not a declared pure predicate (query)", q.pred)),
-        }
-    }
-
-    /// The type for `α` under which the arguments of a call of `b` are typed by one instance
-    /// of its schema. `α` ranges over the name-free value types (B1), and every argument at
-    /// `α` or `set(α)` must give it the same type. An argument that fixes nothing (the empty
-    /// set value) leaves the choice free; then any instance will do, since by (B4) the
-    /// completions do not depend on it (§2.3, §4.5 R23), and a type is chosen that types
-    /// the arguments. The arguments themselves are checked against the instance afterwards.
-    fn instance_of(&self, g: &Gamma, d: &Delta, b: &Builtin, args: &[Term]) -> TResult<Ty> {
-        if !b.is_generic() {
-            return Ok(Ty::Int);
-        }
-        let mut alpha: Option<Ty> = None;
-        let mut free_set: Option<&Term> = None;
-        for ((_, slot), arg) in b.params.iter().zip(args) {
-            let found = match (slot, self.infer(g, d, arg)?) {
-                (Slot::Alpha, Some(t)) => t,
-                (Slot::SetOfAlpha, Some(Ty::Set(t))) => *t,
-                (Slot::SetOfAlpha, Some(other)) => {
-                    return Err(format!(
-                        "`{}` has no instance at these arguments: `{}` has type {other}, where the schema has a set (query, §1.8)",
-                        b.name,
-                        show(arg)
-                    ));
-                }
-                (Slot::Alpha, None) => {
-                    free_set.get_or_insert(arg);
-                    continue;
-                }
-                (_, None) => continue,
-                (Slot::Int | Slot::Str, Some(_)) => continue,
-            };
-            match &alpha {
-                Some(a) if *a != found => {
-                    return Err(format!(
-                        "`{}` has no instance at these arguments: its type variable would have to be both {a} and {found} (query, §1.8)",
-                        b.name
-                    ));
-                }
-                Some(_) => {}
-                None => alpha = Some(found),
-            }
-        }
-        let alpha = match (alpha, free_set) {
-            (Some(a), _) => a,
-            // A set value whose element type no argument fixes: some set type, nested as
-            // deep as the value's first elements are.
-            (None, Some(set)) => {
-                let mut ty = Ty::set(Ty::Int);
-                let mut t = set;
-                while let Term::Set(elems) = t {
-                    match elems.first() {
-                        Some(first @ Term::Set(_)) => {
-                            ty = Ty::set(ty);
-                            t = first;
-                        }
-                        _ => break,
-                    }
-                }
-                ty
-            }
-            (None, None) => Ty::Int,
-        };
-        if !name_free(self.prog, &alpha) {
-            return Err(format!(
-                "`{}` has no instance at these arguments: its type variable stands for a name-free type, and {alpha} is not one; channels and futures are not ordered (query, §1.8 B1)",
-                b.name
             ));
         }
-        Ok(alpha)
+        let sigma = self.call_instance(&q.pred, &sig_params(sig.params.iter().map(|(_, t)| t)));
+        let generic = !sigma.is_empty();
+        Ok((sig.params.iter().map(|(m, t)| (*m, t.instantiate(&sigma))).collect(), generic))
+    }
+
+    /// A fresh instance of a callee's parameters, recorded for §2.7 and the group rule.
+    fn call_instance(&self, callee: &Symbol, params: &[(Symbol, bool)]) -> Sigma {
+        if params.is_empty() {
+            return Vec::new();
+        }
+        let sigma = self.with(|u| u.inf.fresh_instance(params));
+        self.with(|u| {
+            if u.record {
+                for (_, ty) in &sigma {
+                    u.occurrences.push(Occurrence {
+                        what: format!("{callee}(…)"),
+                        ty: ty.clone(),
+                        term: false,
+                    });
+                }
+                u.calls.push(CallInstance { callee: callee.clone(), sigma: sigma.clone() });
+            }
+        });
+        sigma
     }
 
     /// `Γ;Δ ⊢q p(ū) ⇒ Γ₁`: checks the arguments and the input modes, and returns the
     /// context that holds if the query succeeds.
     pub fn query(&self, g: &Gamma, d: &Delta, q: &Query) -> TResult<Gamma> {
-        let sig = self.pred_sig(g, d, q)?;
+        let (sig, generic) = self.pred_instance(q)?;
         let mut outs = Vec::new();
         for (u, (mode, ty)) in q.args.iter().zip(&sig) {
-            self.check(g, d, u, ty)?;
+            if let Err(why) = self.term(g, d, u, ty) {
+                return Err(if generic {
+                    format!("`{}` has no instance at these arguments: {why} (query, §1.8, §1.9)", q.pred)
+                } else {
+                    why
+                });
+            }
             match mode {
                 Mode::In if !ground(g, u) => {
                     return Err(format!(
@@ -428,8 +512,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The value and promise positions of a call, checked against the signature of `q`.
-    /// Returns `Π_args` and the terms at the `−` value positions.
+    /// The value and promise positions of a call, checked against an instance of the
+    /// signature of `q`. Returns `Π_args` and the terms at the `−` value positions.
     fn call_args<'t>(
         &self,
         g: &Gamma,
@@ -445,12 +529,20 @@ impl<'a> Checker<'a> {
         if sig.params.len() != es.len() {
             return Err(format!("`{q}` takes {} argument(s), {} given ({rule})", sig.params.len(), es.len()));
         }
+        let sigma = self.call_instance(q, &sig_params(param_tys(&sig.params)));
+        let no_instance = |why: String| {
+            if sigma.is_empty() {
+                why
+            } else {
+                format!("`{q}` has no instance at these arguments: {why} ({rule}, §1.9)")
+            }
+        };
         let mut caps = Caps::new();
         let mut outs = Vec::new();
         for (i, (param, e)) in sig.params.iter().zip(es).enumerate() {
             match (param, e) {
                 (ParamTy::Val(mode, ty), Actual::Term(t)) => {
-                    self.check(g, d, t, ty)?;
+                    self.term(g, d, t, &ty.instantiate(&sigma)).map_err(no_instance)?;
                     match mode {
                         Mode::In if !ground(g, t) => {
                             return Err(format!(
@@ -470,12 +562,14 @@ impl<'a> Checker<'a> {
                 }
                 (ParamTy::Prom(ty), Actual::Cap(w)) => {
                     let found = self.cap_ty(d, pv, w, rule)?;
-                    if &found != ty {
-                        return Err(format!(
-                            "`{}` is a capability for {found}, argument {} of `{q}` expects prom({ty}) ({rule})",
+                    let want = ty.instantiate(&sigma);
+                    if self.with(|u| u.inf.unify(&found, &want)).is_err() {
+                        return Err(no_instance(format!(
+                            "`{}` is a capability for {found}, argument {} of `{q}` expects prom({}) ({rule})",
                             cap_name(w),
-                            i + 1
-                        ));
+                            i + 1,
+                            self.resolve(&want)
+                        )));
                     }
                     if caps.insert(w.clone(), found).is_some() {
                         return Err(format!(
@@ -503,9 +597,22 @@ impl<'a> Checker<'a> {
         Ok((caps, outs))
     }
 
-    /// `O;Γ;Δ;Π ⊢ P`, returning the `Π` that `P` consumes. `pv` gives the promise
+    /// `O;Γ;Δ;Π ⊢ P` as a judgment of its own, returning the `Π` that `P` consumes: for the
+    /// process of a running task, where any instance will do. `pv` gives the promise
     /// variables in scope with their payload types.
     pub fn proc(
+        &self,
+        o: &Obligations,
+        g: &Gamma,
+        d: &Delta,
+        pv: &BTreeMap<Var, Ty>,
+        p: &Proc,
+    ) -> TResult<Caps> {
+        self.begin(false);
+        self.process(o, g, d, pv, p)
+    }
+
+    fn process(
         &self,
         o: &Obligations,
         g: &Gamma,
@@ -521,9 +628,9 @@ impl<'a> Checker<'a> {
             Proc::Act(act, rest) => self.action(o, g, d, pv, act, rest),
             Proc::If(q, p1, p2) => {
                 let g1 = self.query(g, d, q)?;
-                let c1 = self.proc(o, &g1, d, pv, p1)?;
-                let c2 = self.proc(o, g, d, pv, p2)?;
-                if c1 != c2 {
+                let c1 = self.process(o, &g1, d, pv, p1)?;
+                let c2 = self.process(o, g, d, pv, p2)?;
+                if c1.keys().ne(c2.keys()) {
                     let differ: Vec<String> = c1
                         .keys()
                         .filter(|k| !c2.contains_key(*k))
@@ -538,8 +645,8 @@ impl<'a> Checker<'a> {
                 Ok(c1)
             }
             Proc::Par(p1, p2) => {
-                let c1 = self.proc(o, g, d, pv, p1)?;
-                let c2 = self.proc(o, g, d, pv, p2)?;
+                let c1 = self.process(o, g, d, pv, p1)?;
+                let c2 = self.process(o, g, d, pv, p2)?;
                 disjoint_union(c1, c2, "by both components of `|` (par)")
             }
             Proc::NewChan(c, ty, capacity, rest) => {
@@ -554,7 +661,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut d1 = d.clone();
                 d1.insert(c.clone(), Ty::ch(ty.clone()));
-                self.proc(o, g, &d1, pv, rest)
+                self.process(o, g, &d1, pv, rest)
             }
             Proc::NewFut(f, ty, rest) => {
                 if d.contains_key(f) {
@@ -562,7 +669,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut d1 = d.clone();
                 d1.insert(f.clone(), Ty::fut(ty.clone()));
-                let mut caps = self.proc(o, g, &d1, pv, rest)?;
+                let mut caps = self.process(o, g, &d1, pv, rest)?;
                 if caps.remove(&Cap::Fut(f.clone())).is_none() {
                     return Err(format!(
                         "the write capability `{f}!` is never used: `Π` must be empty at `0`, and there is no weakening (newf, end)"
@@ -574,7 +681,7 @@ impl<'a> Checker<'a> {
                 self.fresh_var(g, pv, x, "exists")?;
                 let mut g1 = g.clone();
                 g1.insert(x.clone(), (ty.clone(), false));
-                self.proc(o, &g1, d, pv, rest)
+                self.process(o, &g1, d, pv, rest)
             }
         }
     }
@@ -593,11 +700,11 @@ impl<'a> Checker<'a> {
                 let Ty::Ch(payload) = self.position(g, d, k, "send")? else {
                     return Err(format!("`{}` is not a channel (send)", show(k)));
                 };
-                self.check(g, d, t, &payload)?;
+                self.term(g, d, t, &payload)?;
                 if !ground(g, t) {
                     return Err(format!("the message `{}` is not known to be ground (send)", show(t)));
                 }
-                self.proc(o, g, d, pv, rest)
+                self.process(o, g, d, pv, rest)
             }
             Action::Recv(k, x) => {
                 let Ty::Ch(payload) = self.position(g, d, k, "recv")? else {
@@ -605,16 +712,16 @@ impl<'a> Checker<'a> {
                 };
                 self.fresh_var(g, pv, x, "recv")?;
                 let mut g1 = g.clone();
-                g1.insert(x.clone(), (*payload, true));
-                self.proc(o, &g1, d, pv, rest)
+                g1.insert(x.clone(), (self.resolve(&payload), true));
+                self.process(o, &g1, d, pv, rest)
             }
             Action::Unify(t1, t2) => {
                 self.equation(g, d, t1, t2)?;
-                self.proc(o, &mark_unify(g, t1, t2), d, pv, rest)
+                self.process(o, &mark_unify(g, t1, t2), d, pv, rest)
             }
             Action::Bind(w, t) => {
                 let ty = self.cap_ty(d, pv, w, "bind")?;
-                self.check(g, d, t, &ty)?;
+                self.term(g, d, t, &ty)?;
                 if !ground(g, t) {
                     return Err(format!(
                         "the value `{}` bound to `{}` is not known to be ground (bind)",
@@ -622,7 +729,7 @@ impl<'a> Checker<'a> {
                         cap_name(w)
                     ));
                 }
-                let caps = self.proc(o, g, d, pv, rest)?;
+                let caps = self.process(o, g, d, pv, rest)?;
                 disjoint_union(Caps::from([(w.clone(), ty)]), caps, "(bind)")
             }
             Action::Wait(k, x) => {
@@ -631,23 +738,23 @@ impl<'a> Checker<'a> {
                 };
                 self.fresh_var(g, pv, x, "wait")?;
                 let mut g1 = g.clone();
-                g1.insert(x.clone(), (*payload, true));
-                self.proc(o, &g1, d, pv, rest)
+                g1.insert(x.clone(), (self.resolve(&payload), true));
+                self.process(o, &g1, d, pv, rest)
             }
             Action::Call(q, es) => {
                 let (args, outs) = self.call_args(g, d, pv, q, es, "proc")?;
-                let caps = self.proc(o, &mark_ground(g, outs), d, pv, rest)?;
+                let caps = self.process(o, &mark_ground(g, outs), d, pv, rest)?;
                 disjoint_union(args, caps, "(proc)")
             }
             Action::Spawn(q, es) => {
                 let (args, _) = self.call_args(g, d, pv, q, es, "spawn")?;
                 // The continuation is typed under the same Γ, without the moved capabilities.
-                let caps = self.proc(o, g, d, pv, rest)?;
+                let caps = self.process(o, g, d, pv, rest)?;
                 disjoint_union(args, caps, "after it was moved to a spawned task (spawn)")
             }
             Action::Once(q) => {
                 let g1 = self.query(g, d, q)?;
-                self.proc(o, &g1, d, pv, rest)
+                self.process(o, &g1, d, pv, rest)
             }
             Action::All(kind, dest, template, q) => {
                 let rule = if *kind == AllKind::Dfs { "all" } else { "gpu" };
@@ -658,19 +765,21 @@ impl<'a> Checker<'a> {
                         show(template)
                     ));
                 }
-                match self.infer(&g1, d, template)? {
-                    Some(elem) => self.check(g, d, dest, &Ty::set(elem))?,
-                    None => match self.infer(g, d, dest)? {
-                        Some(Ty::Set(elem)) => self.check(&g1, d, template, &elem)?,
-                        Some(other) => {
-                            return Err(format!(
-                                "the destination `{}` has type {other}, not a set ({rule})",
-                                show(dest)
-                            ));
-                        }
-                        None => {}
-                    },
+                let elem = self.infer(&g1, d, template)?;
+                let r = self.with(|u| u.inf.require_name_free(&elem));
+                if let Err(Clash::NotNameFree(et)) = r {
+                    return Err(format!(
+                        "the template `{}` has type {et}, which is not name-free, so its answers cannot be collected in a set ({rule})",
+                        show(template)
+                    ));
                 }
+                self.term(g, d, dest, &Ty::set(elem.clone())).map_err(|why| {
+                    format!(
+                        "the destination `{}` does not hold a set of {}: {why} ({rule})",
+                        show(dest),
+                        self.resolve(&elem)
+                    )
+                })?;
                 if *kind != AllKind::Dfs {
                     gpu_eligible(self.prog, &q.pred).map_err(|why| {
                         format!("`{}` is not GPU-eligible, as `tabled all` and `@gpu all` require: {why} (gpu, §3.6)", q.pred)
@@ -678,8 +787,80 @@ impl<'a> Checker<'a> {
                 }
                 // The continuation sees the context before the query plus groundness of the
                 // destination; no answer binding escapes.
-                self.proc(o, &mark_ground(g, [dest]), d, pv, rest)
+                self.process(o, &mark_ground(g, [dest]), d, pv, rest)
             }
         }
+    }
+
+    // -- Units (§2.7) -------------------------------------------------------------------
+
+    /// Checks a pure clause body as one unit: `O;Γ;Δ ⊢ₚ G`, then §2.7. Returns the calls of
+    /// declared predicates with their instances.
+    pub fn unit_goal(
+        &self,
+        o: &Obligations,
+        g: &Gamma,
+        d: &Delta,
+        goal: &Goal,
+    ) -> TResult<Vec<CallInstance>> {
+        self.begin(true);
+        self.goal(o, g, d, goal)?;
+        self.finish()
+    }
+
+    /// Checks a procedure clause body or the initial process as one unit, then §2.7.
+    pub fn unit_proc(
+        &self,
+        o: &Obligations,
+        g: &Gamma,
+        d: &Delta,
+        pv: &BTreeMap<Var, Ty>,
+        p: &Proc,
+    ) -> TResult<(Caps, Vec<CallInstance>)> {
+        self.begin(true);
+        let caps = self.process(o, g, d, pv, p)?;
+        Ok((caps, self.finish()?))
+    }
+
+    /// The end of a unit: integer literals still open are read at `int`, and every recorded
+    /// occurrence must have a determined type (§2.7).
+    fn finish(&self) -> TResult<Vec<CallInstance>> {
+        self.with(|u| u.inf.read_literals());
+        let open = self.with(|u| {
+            let first = |term: bool| {
+                u.occurrences
+                    .iter()
+                    .find(|o| o.term == term && u.inf.is_open(&o.ty))
+                    .map(|o| (o.what.clone(), u.inf.resolve(&o.ty)))
+            };
+            first(true).map(|o| (o, true)).or_else(|| first(false).map(|o| (o, false)))
+        });
+        if let Some(((what, ty), term)) = open {
+            return Err(if term {
+                format!(
+                    "open instance: the type of `{what}` here is {ty} for any type in place of `?`, and nothing determines it (§2.7); write a type ascription `({what} : τ)`, or use a variable with a declared type"
+                )
+            } else {
+                format!(
+                    "open instance: the instance of `{}` at this call is not determined (§2.7); write a type ascription on one of its arguments",
+                    what.trim_end_matches("(…)")
+                )
+            });
+        }
+        Ok(self.with(|u| {
+            u.calls
+                .iter()
+                .map(|c| CallInstance {
+                    callee: c.callee.clone(),
+                    sigma: c.sigma.iter().map(|(p, t)| (p.clone(), u.inf.resolve(t))).collect(),
+                })
+                .collect()
+        }))
+    }
+}
+
+impl<'a> Unit<'a> {
+    fn new(datas: &'a [DataDecl], record: bool) -> Unit<'a> {
+        Unit { inf: Infer::new(datas), record, occurrences: Vec::new(), calls: Vec::new() }
     }
 }

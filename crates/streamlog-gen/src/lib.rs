@@ -43,7 +43,8 @@ impl Rng {
 
 const PRELUDE: &str = "\
 data color = red | green | blue
-Ext: out : ch(int), outc : ch(color), outs : ch(set(color)), inp : ch(int)
+Ext: out : ch(int), outc : ch(color), outs : ch(set(color)), inp : ch(int), outq : ch(rat),
+     outl : ch(list(color))
 
 table hue  : −color            rows (green), (red)
 table link : −color × −color   rows (red,green), (green,blue), (red,blue)
@@ -59,6 +60,10 @@ orbit(x, y) :- (∃z:color) loop(x, z) . orbit(z, y) . 0
 
 pred pick : +set(color) × −color
 pick(s, x) :- member(x, s) . 0
+
+pred len : +list(α) × −int
+len(l, n) :- (l = nil) . (n = 0) . 0
+len(l, n) :- (∃h:α) (∃t:list(α)) (l = cons(h, t)) . (∃m:int) len(t, m) . int::add(m, 1, n) . 0
 
 proc fill : prom(int) × +int
 fill(u, n) :- (u := n) . 0
@@ -139,7 +144,7 @@ impl Gen<'_> {
         }
         self.budget -= 1;
         let rest = |g: &mut Self, env: Env, caps: Vec<String>| g.proc(env, caps, depth - 1);
-        match self.rng.below(29) {
+        match self.rng.below(32) {
             0 | 1 => {
                 let f = self.fresh("f");
                 env.futs.push(f.clone());
@@ -339,6 +344,42 @@ impl Gen<'_> {
                         )
                     }
                 }
+            }
+            29 if !env.sets.is_empty() => {
+                // A set as a list in canonical order (§1.8), and a predicate with a type
+                // parameter at the instance `color` (§1.9).
+                let s = self.rng.pick(&env.sets).clone();
+                let (l, n) = (self.fresh("l"), self.fresh("n"));
+                env.ints.push(n.clone());
+                format!(
+                    "(∃{l}:list(color)) once set::to_list({s}, {l}) . outl⟨{l}⟩ . (∃{n}:int) once len({l}, {n}) . out⟨{n}⟩ . {}",
+                    rest(self, env, caps)
+                )
+            }
+            30 => {
+                // The same predicate at two instances: `int` and `color`.
+                let n = self.fresh("n");
+                let list = if self.rng.chance(1, 2) {
+                    format!("cons({}, cons({}, nil))", self.int(&env), self.int(&env))
+                } else {
+                    format!("cons({}, nil)", self.color(&env))
+                };
+                env.ints.push(n.clone());
+                format!("(∃{n}:int) once len({list}, {n}) . out⟨{n}⟩ . {}", rest(self, env, caps))
+            }
+            31 => {
+                // Exact rationals (§1.2, §1.8). A division by zero has no completion.
+                let q = self.fresh("q");
+                let lits = ["1/2", "-3/4", "2", "0", "4/2", "-1"];
+                let (a, b) = (*self.rng.pick(&lits), *self.rng.pick(&lits));
+                let call = match self.rng.below(5) {
+                    0 => format!("rat::add({a}, {b}, {q})"),
+                    1 => format!("rat::sub({a}, {b}, {q})"),
+                    2 => format!("rat::mul({a}, {b}, {q})"),
+                    3 => format!("rat::div({a}, {b}, {q})"),
+                    _ => format!("rat::make({}, {}, {q})", self.int(&env), self.int(&env)),
+                };
+                format!("(∃{q}:rat) once {call} . outq⟨{q}⟩ . {}", rest(self, env, caps))
             }
             // The production drawn does not apply here: fall back to an output.
             _ => format!("out⟨{}⟩ . {}", self.int(&env), rest(self, env, caps)),

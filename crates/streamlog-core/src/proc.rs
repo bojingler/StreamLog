@@ -107,6 +107,32 @@ pub trait Mapper {
     fn bind_name(&mut self, n: &Name) -> Name {
         n.clone()
     }
+    /// The type written in a binder (§1.9: a variant at an instance has the instance's types).
+    fn ty(&mut self, t: &Ty) -> Ty {
+        t.clone()
+    }
+}
+
+/// Removes the type ascriptions of every term (§1.3).
+pub struct Strip;
+
+impl Mapper for Strip {
+    fn term(&mut self, t: &Term) -> Term {
+        t.strip()
+    }
+}
+
+/// Puts types for the type parameters written in binders (§1.6: the variant of a clause at
+/// an instance) and leaves every term as it is.
+pub struct Instantiate<'s>(pub &'s [((Symbol, bool), Ty)]);
+
+impl Mapper for Instantiate<'_> {
+    fn term(&mut self, t: &Term) -> Term {
+        t.clone()
+    }
+    fn ty(&mut self, t: &Ty) -> Ty {
+        t.instantiate(self.0)
+    }
 }
 
 impl Query {
@@ -145,7 +171,8 @@ impl Goal {
             }
             Goal::Exists(x, ty, g) => {
                 let x = m.bind_var(x);
-                Goal::Exists(x, ty.clone(), Box::new(g.map(m)))
+                let ty = m.ty(ty);
+                Goal::Exists(x, ty, Box::new(g.map(m)))
             }
         }
     }
@@ -297,15 +324,18 @@ impl Proc {
             }
             Proc::NewChan(c, ty, cap, p) => {
                 let c = m.bind_name(c);
-                Proc::NewChan(c, ty.clone(), *cap, Box::new(p.map(m)))
+                let ty = m.ty(ty);
+                Proc::NewChan(c, ty, *cap, Box::new(p.map(m)))
             }
             Proc::NewFut(f, ty, p) => {
                 let f = m.bind_name(f);
-                Proc::NewFut(f, ty.clone(), Box::new(p.map(m)))
+                let ty = m.ty(ty);
+                Proc::NewFut(f, ty, Box::new(p.map(m)))
             }
             Proc::Exists(x, ty, p) => {
                 let x = m.bind_var(x);
-                Proc::Exists(x, ty.clone(), Box::new(p.map(m)))
+                let ty = m.ty(ty);
+                Proc::Exists(x, ty, Box::new(p.map(m)))
             }
         }
     }

@@ -21,6 +21,11 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Qualified names `ns::name` (no spaces) name built-ins: `int::add`, `ord::lt`. That form is
   reserved: you cannot declare, bind or call one that is not built in.
 - Integers: any size, `18446744073709551616` included. `-5` where a term is expected.
+- Rationals: `n/d` as one token, no spaces, `d` not zero: `1/2`, `-7/2`, `4/2` (which is
+  the integer `2`, of type `rat`). `1/0` is rejected where it is written.
+- Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free
+  ones `⋄α` or `''a`. `α` and `⋄α` are different parameters: write the mark the same way
+  at every occurrence. `''` is the ASCII spelling of `⋄` (`''α` is `⋄α`).
 - Strings: double quotes, escapes `\n \t \\ \"`.
 - `%` starts a comment to the end of the line. White space has no meaning.
 
@@ -29,13 +34,14 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 | `ν` | `new` | | `−` (mode) | `-` |
 | `∃` | `exists` | | `×` | `*` |
 | `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
+| `⋄α` | `''α` | | | |
 
 ## Formal syntax (`.sl`)
 
 ```
 program ::= item*
 
-item    ::= 'data' name '=' alt ('|' alt)*
+item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'ext' name ':' type (',' name ':' type)*
           | 'Ext' ':' name ':' type (',' name ':' type)*
           | 'pred'  name ':' sig
@@ -47,7 +53,9 @@ item    ::= 'data' name '=' alt ('|' alt)*
 alt     ::= name [ '(' type (',' type)* ')' ]
 sig     ::= param ('×' param)*
 param   ::= '+' type | '−' type | 'prom' '(' type ')'
-type    ::= 'int' | 'string' | name | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+type    ::= 'int' | 'rat' | 'string' | tparam | name [ '(' type (',' type)* ')' ]
+          | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+tparam  ::= α | ⋄α | 'a | ''a
 row     ::= '(' term (',' term)* ')'
 
 proc    ::= seq [ '|' proc ]
@@ -72,8 +80,9 @@ equation ::= term '=' term
 actual  ::= term | ident '!'
 query   ::= (name | qname) '(' term (',' term)* ')'
 qname   ::= ident '::' ident                                  a built-in
-term    ::= ident | integer | string | name '(' term (',' term)* ')'
+term    ::= ident | integer | rational | string | name '(' term (',' term)* ')'
           | '{' [ term (',' term)* ] '}'                       a set value
+          | '(' term ':' type ')'                              a type ascription
 ```
 
 Notes:
@@ -89,6 +98,25 @@ Notes:
   calls, and end in `0`.
 - `∃` and `ν` binders are parenthesized and scope over the rest of the sequence.
 - A table without `rows` is empty.
+- **Type parameters.** `data tree(α) = leaf | node(tree(α), α, tree(α))` lists its
+  parameters. A `pred` or `proc` has the parameters that occur in its signature
+  (`pred len : +list(α) × −int`), and its clauses may write those and no others in their
+  binders. Inside the clause a parameter is a type of its own: `x = 1` is rejected for
+  `x : α`. A parameter that is compared, put in a set or passed to a set built-in must be
+  name-free, `⋄α`: `pred same : +⋄α × +⋄α` may call `ord::eq`, `+α × +α` may not. Tables,
+  `Ext` channels, the initial process and predicates used by `tabled all` / `@gpu all`
+  have no parameters. A recursive call is at the clause's own parameters (permuted is
+  fine; `grow(cons(x, nil))` from `grow : +α` is not).
+- **The prelude** is in every program: `data list(α) = nil | cons(α, list(α))`,
+  `data option(α) = none | some(α)`, `data pair(α, β) = pair(α, β)`. Don't declare these
+  names again.
+- **Ascription** `(t : τ)` says which type a term has where nothing else does:
+  `len((nil : list(int)), n)`, `ord::eq(({} : set(int)), s)`. Every clause and the initial
+  process must fix the type of each term; otherwise `streamlog check` reports an *open
+  instance* and names the term. A typed variable works as well as an ascription.
+- **Integer literals** have the types `int` and `rat`; they are read at `int` unless only
+  `rat` fits (`rat::add(q, 1, p)` reads `1` at `rat`). A rational literal is `rat` only:
+  `x = 4/2` is rejected for `x : int`.
 
 ## KL1-flavoured syntax (`.kl1`)
 
@@ -103,7 +131,7 @@ item    ::= ':-' decl '.'
           | name '(' Var (',' Var)* ')' [ ':-' body ] '.'      clause
           | 'main' ':-' body '.'                               initial process
 
-decl    ::= 'data' name '=' alt ('|' alt)*
+decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'ext' name ':' type (',' name ':' type)*
           | 'pred'  name '(' param (',' param)* ')'
           | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ]
@@ -155,34 +183,43 @@ branches of an `if` run to the end of the clause, and nothing can follow `( … 
 A variable that no binder introduces is bound by `∃` at the front of its clause body,
 in order of first appearance. Binders are: clause parameters, `new`, `exists`, the
 variable of `C ? X`, and the variable of `wait(F, X)`. The type is inferred from the
-declarations: parameter types of calls and queries, constructor argument types, the
+declarations by solving the equations of the whole clause: parameter types of calls and
+queries (at a fresh instance of the callee's parameters), constructor argument types, the
 payload type of a channel or future, the other side of an equation, the element type
-of an `all`, and the signatures of built-ins (`set::insert(X, S, T)` gives `X` the
-element type of `S`). If nothing determines it, the program is rejected with a request to
-write `exists X : τ`. To bind a variable somewhere other than the front of the clause, write
+of an `all`, the signatures of built-ins (`set::insert(X, S, T)` gives `X` the
+element type of `S`) and ascriptions. An integer literal nothing else fixes is `int`. If
+the type is still open (`X = nil` alone), the program is rejected with a request to write
+`exists X : τ`. To bind a variable somewhere other than the front of the clause, write
 `exists` yourself.
 
 ## Built-ins
 
 Called like pure predicates: in a clause body, or as the query of `once`, `if`, `all`.
-`+` arguments must be ground; `α` is any type without `ch` or `fut` in it.
+`+` arguments must be ground; `⋄α` is any name-free type: no `ch`, `fut` or unrestricted
+parameter in it.
 
 | Built-in | Signature | Holds when |
 | --- | --- | --- |
-| `member(x, s)` | `−α × +set(α)` | `x` is an element of `s`; one answer per element, in canonical order |
+| `member(x, s)` | `−⋄α × +set(⋄α)` | `x` is an element of `s`; one answer per element, in canonical order |
 | `int::add(a, b, c)`, `int::sub`, `int::mul` | `+int × +int × −int` | `c` is `a + b`, `a − b`, `a · b` |
 | `int::div(a, b, q)`, `int::mod(a, b, r)` | `+int × +int × −int` | `b ≠ 0`; floored: `int::div(-7, 2, q)` gives `-4`, `int::mod(-7, 2, r)` gives `1` |
-| `ord::lt(a, b)`, `ord::le`, `ord::eq`, `ord::ne` | `+α × +α` | `<`, `≤`, `=`, `≠` in the canonical order |
+| `rat::add(p, q, r)`, `rat::sub`, `rat::mul` | `+rat × +rat × −rat` | exact `p + q`, `p − q`, `p · q` |
+| `rat::div(p, q, r)` | `+rat × +rat × −rat` | `q ≠ 0`; `r` is `p / q` |
+| `rat::make(n, d, q)` | `+int × +int × −rat` | `d ≠ 0`; `q` is `n / d` in lowest terms (`rat::make(2, 4, q)` gives `1/2`) |
+| `rat::num(q, n)`, `rat::den(q, d)` | `+rat × −int` | numerator and positive denominator in lowest terms |
+| `rat::of_int(n, q)`, `rat::floor(q, n)` | `+int × −rat`, `+rat × −int` | `q` is `n`; `n` is the greatest integer `≤ q` |
+| `ord::lt(a, b)`, `ord::le`, `ord::eq`, `ord::ne` | `+⋄α × +⋄α` | `<`, `≤`, `=`, `≠` in the canonical order |
 | `string::length(s, n)` | `+string × −int` | `n` is the number of characters (Unicode scalar values) |
 | `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` then `t` |
 | `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` characters of `s` from position `i` (from 0), all present |
 | `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i` |
 | `string::of_code(n, s)` | `+int × −string` | `s` is the one character numbered `n` |
 | `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`; `to_int` accepts `-`, leading zeros and `-0` |
-| `set::insert(x, s, t)` | `+α × +set(α) × −set(α)` | `t` is `s` with `x` |
-| `set::union(s, t, u)`, `set::inter`, `set::diff` | `+set(α) × +set(α) × −set(α)` | `u` is `s ∪ t`, `s ∩ t`, `s ∖ t` |
-| `set::card(s, n)` | `+set(α) × −int` | `n` is the number of elements |
-| `set::min(s, x)`, `set::max(s, x)` | `+set(α) × −α` | `s` is not empty; least or greatest element |
+| `set::insert(x, s, t)` | `+⋄α × +set(⋄α) × −set(⋄α)` | `t` is `s` with `x` |
+| `set::union(s, t, u)`, `set::inter`, `set::diff` | `+set(⋄α) × +set(⋄α) × −set(⋄α)` | `u` is `s ∪ t`, `s ∩ t`, `s ∖ t` |
+| `set::card(s, n)` | `+set(⋄α) × −int` | `n` is the number of elements |
+| `set::min(s, x)`, `set::max(s, x)` | `+set(⋄α) × −⋄α` | `s` is not empty; least or greatest element |
+| `set::to_list(s, l)` | `+set(⋄α) × −list(⋄α)` | `l` holds the elements in canonical order; folds go over `l` |
 
 A call without an answer fails its branch: there is no error value. The `ord::` tests are
 the only built-ins allowed in a predicate that `@gpu all` evaluates.
@@ -190,22 +227,27 @@ the only built-ins allowed in a predicate that `@gpu all` evaluates.
 ## Restrictions
 
 - Reserved words: `member tup all tabled once if then else wait spawn new exists data ext
-  Ext pred table proc rows row main int string ch fut set prom`.
+  Ext pred table proc rows row main int rat string ch fut set prom`.
+- Prelude names: `list option pair` are not data types you declare, and `nil cons none some
+  pair` are not constants, constructors, predicates or procedures you declare.
 - A spelling is at most one of: constructor, environment channel, pure predicate,
   procedure. Binders cannot reuse those spellings.
 - Predicates and procedures have at least one parameter. Constants are written without
   parentheses.
-- Base types: `int` (no size limit), `string` (not Unicode-normalized). Set element types
-  contain no `ch` or `fut`.
+- Base types: `int` (no size limit), `rat` (exact rationals; the integers are among its
+  values), `string` (not Unicode-normalized). Set element types are name-free: no `ch`,
+  `fut` or unrestricted parameter `α`.
 - A set written in a program holds values only: `{1, x}` is rejected; use
   `set::insert(x, {1}, s)`.
 - Exactly one initial process. Mailbox capacity at least 1.
 
 ## Values in output, input and tests
 
-A value is an integer, a string, a constant, a constructor applied to values, or a set
-`{v₁,…,vₙ}`. Output is canonical: no spaces, set elements in canonical order without
-duplicates (`pair(42,done)`, `{b,c,d}`). The canonical order is numeric for `int`,
-code-point lexicographic for `string`, declaration order of constructors for data types,
-then arguments left to right. On input a set may be written in any order and with
-duplicates.
+A value is an integer, a rational, a string, a constant, a constructor applied to values,
+or a set `{v₁,…,vₙ}`. Output is canonical: no spaces, set elements in canonical order without
+duplicates (`pair(42,done)`, `{b,c,d}`), rationals in lowest terms with the sign in front
+(`-1/2`), and an integer value written as an integer on a `rat` channel too (`2`). The
+canonical order is numeric for `int` and `rat` together, code-point lexicographic for
+`string`, declaration order of constructors for data types (`nil` before `cons`), then
+arguments left to right. On input a set may be written in any order and with duplicates;
+a `rat` channel takes `4/2` or `2`, an `int` channel only `2`.

@@ -103,27 +103,26 @@ fn nrev_program(tasks: usize, rounds: usize) -> String {
     let task = format!("loop({counter}) . 0");
     format!(
         "data elem = e
-data list = nil | cons(elem, list)
 data unit = done
 Ext: out : ch(unit)
 
-pred app : +list × +list × −list
+pred app : +list(elem) × +list(elem) × −list(elem)
 app(xs, ys, zs) :- (xs = nil) . (zs = ys) . 0
-app(xs, ys, zs) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . app(t, ys, r) . (zs = cons(x, r)) . 0
+app(xs, ys, zs) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (xs = cons(x, t)) . app(t, ys, r) . (zs = cons(x, r)) . 0
 
-pred nrev : +list × −list
+pred nrev : +list(elem) × −list(elem)
 nrev(xs, ys) :- (xs = nil) . (ys = nil) . 0
-nrev(xs, ys) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
+nrev(xs, ys) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (xs = cons(x, t)) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
 
-pred thirty : +list × −unit
+pred thirty : +list(elem) × −unit
 thirty(k, u) :- (k = nil) . (u = done) . 0
-thirty(k, u) :- (∃x:elem) (∃t:list) (∃r:list) (k = cons(x, t)) . nrev({thirty}, r) . thirty(t, u) . 0
+thirty(k, u) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (k = cons(x, t)) . nrev({thirty}, r) . thirty(t, u) . 0
 
-pred step : +list × −list
+pred step : +list(elem) × −list(elem)
 step(k, t) :- (∃x:elem) (∃u:unit) (k = cons(x, t)) . thirty({thirty}, u) . 0
 
-proc loop : +list
-loop(k) :- (∃t:list) if step(k, t) then loop(t) . 0 else out⟨done⟩ . 0
+proc loop : +list(elem)
+loop(k) :- (∃t:list(elem)) if step(k, t) then loop(t) . 0 else out⟨done⟩ . 0
 
 main = {}
 ",
@@ -150,24 +149,23 @@ fn tree_program(depth: usize, once: bool) -> String {
     let (thirty, depth) = (list(30), (0..depth).fold("z".to_string(), |t, _| format!("s({t})")));
     format!(
         "data elem = e
-data list = nil | cons(elem, list)
 data unit = done
 data bit = a | b
-data bits = none | more(bit, bits)
+data bits = stop | more(bit, bits)
 data nat = z | s(nat)
 Ext: out : {ext}
 
-pred app : +list × +list × −list
+pred app : +list(elem) × +list(elem) × −list(elem)
 app(xs, ys, zs) :- (xs = nil) . (zs = ys) . 0
-app(xs, ys, zs) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . app(t, ys, r) . (zs = cons(x, r)) . 0
+app(xs, ys, zs) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (xs = cons(x, t)) . app(t, ys, r) . (zs = cons(x, r)) . 0
 
-pred nrev : +list × −list
+pred nrev : +list(elem) × −list(elem)
 nrev(xs, ys) :- (xs = nil) . (ys = nil) . 0
-nrev(xs, ys) :- (∃x:elem) (∃t:list) (∃r:list) (xs = cons(x, t)) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
+nrev(xs, ys) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (xs = cons(x, t)) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
 
-pred thirty : +list × −unit
+pred thirty : +list(elem) × −unit
 thirty(k, u) :- (k = nil) . (u = done) . 0
-thirty(k, u) :- (∃x:elem) (∃t:list) (∃r:list) (k = cons(x, t)) . nrev({thirty}, r) . thirty(t, u) . 0
+thirty(k, u) :- (∃x:elem) (∃t:list(elem)) (∃r:list(elem)) (k = cons(x, t)) . nrev({thirty}, r) . thirty(t, u) . 0
 
 pred digit : −bit
 digit(x) :- (x = a) . 0
@@ -178,11 +176,11 @@ leaf(n, u) :- (n = z) . thirty({thirty}, u) . 0
 leaf(n, u) :- (∃m:nat) (∃x:bit) (n = s(m)) . digit(x) . leaf(m, u) . 0
 
 pred path : +nat × −bits
-path(n, w) :- (∃u:unit) (n = z) . thirty({thirty}, u) . (w = none) . 0
+path(n, w) :- (∃u:unit) (n = z) . thirty({thirty}, u) . (w = stop) . 0
 path(n, w) :- (∃m:nat) (∃x:bit) (∃v:bits) (n = s(m)) . digit(x) . path(m, v) . (w = more(x, v)) . 0
 
 pred allb : +bits
-allb(w) :- (w = none) . 0
+allb(w) :- (w = stop) . 0
 allb(w) :- (∃v:bits) (w = more(b, v)) . allb(v) . 0
 
 pred last : −bits

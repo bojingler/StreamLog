@@ -11,7 +11,7 @@ use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex};
 use crate::parser::{MAX_NESTING, Parser};
 use std::collections::BTreeMap;
-use streamlog_core::{Slot as BSlot, builtin};
+use streamlog_core::{DataDecl, Infer, Symbol, Ty, builtin, prelude};
 
 type PResult<T> = Result<T, Diag>;
 
@@ -184,7 +184,15 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         let p2 = seq(p)?;
         return Ok(SProc::If(q, Box::new(p1), Box::new(p2)));
     }
-    if p.eat(&Tok::LParen) {
+    if p.peek() == &Tok::LParen {
+        // An equation whose left side is an ascription, `(X : rat) = Y`, or a parenthesized
+        // body.
+        let save = p.save();
+        if let Ok(act @ (SAct::Unify(..) | SAct::All(..))) = action(p) {
+            return Ok(SProc::Seq(act, Box::new(rest(p)?)));
+        }
+        p.restore(save);
+        p.bump();
         let inner = body(p)?;
         p.expect(&Tok::RParen)?;
         if p.peek() == &Tok::Comma {
@@ -230,6 +238,7 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
     match kw.as_str() {
         "data" => {
             let (name, _) = symbol(p, "the data type")?;
+            let params = p.data_params()?;
             p.expect(&Tok::Eq)?;
             let mut alts = Vec::new();
             loop {
@@ -249,7 +258,7 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
                     break;
                 }
             }
-            Ok(vec![SItem::Data { name, alts, pos }])
+            Ok(vec![SItem::Data { name, params, alts, pos }])
         }
         "ext" => {
             let mut items = Vec::new();
@@ -327,27 +336,73 @@ fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
 // ---------------------------------------------------------------------------------------
 // Implicit ∃: which variables, and at which types
 
+/// The declarations, in the types of the core language, for the inference of implicit
+/// variables. The inference only proposes binder types; the lowering and the checker judge
+/// the program that results, so a declaration with an error does no harm here.
 struct Decls {
-    /// Constructor ↦ its data type and argument types.
-    ctors: BTreeMap<String, (String, Vec<STy>)>,
+    datas: Vec<DataDecl>,
+    /// Constructor ↦ its declaration (an index into `datas`) and argument types.
+    ctors: BTreeMap<String, (usize, Vec<Ty>)>,
     /// Pure predicates and tables ↦ parameter types.
-    preds: BTreeMap<String, Vec<STy>>,
+    preds: BTreeMap<String, Vec<Ty>>,
     /// Procedures ↦ parameter types; a promise parameter `prom(τ)` is recorded as `fut(τ)`,
     /// which is all the inference needs: the payload type of a bind.
-    procs: BTreeMap<String, Vec<STy>>,
-    ext: BTreeMap<String, STy>,
+    procs: BTreeMap<String, Vec<Ty>>,
+    ext: BTreeMap<String, Ty>,
 }
 
-fn param_ty(p: &SParam) -> STy {
-    match p {
-        SParam::Val(_, t) => t.clone(),
-        SParam::Prom(t) => STy::Fut(Box::new(t.clone())),
+/// A surface type as a core type, without resolving names: a name that is not a base type
+/// is taken for a data type.
+fn core_ty(t: &STy) -> Ty {
+    match t {
+        STy::Named(n, args, _) => match (n.as_str(), args.is_empty()) {
+            ("int", true) => Ty::Int,
+            ("rat", true) => Ty::Rat,
+            ("string", true) => Ty::Str,
+            _ => Ty::Data(Symbol::new(n), args.iter().map(core_ty).collect()),
+        },
+        STy::Param(a, nf, _) => Ty::Param(Symbol::new(a), *nf),
+        STy::Ch(t) => Ty::ch(core_ty(t)),
+        STy::Fut(t) => Ty::fut(core_ty(t)),
+        STy::Set(t) => Ty::set(core_ty(t)),
     }
+}
+
+/// A core type without unknowns as a surface type.
+fn surface_ty(t: &Ty, pos: Pos) -> STy {
+    match t {
+        Ty::Int => STy::Named("int".into(), Vec::new(), pos),
+        Ty::Rat => STy::Named("rat".into(), Vec::new(), pos),
+        Ty::Str => STy::Named("string".into(), Vec::new(), pos),
+        Ty::Data(d, args) => {
+            STy::Named(d.to_string(), args.iter().map(|a| surface_ty(a, pos)).collect(), pos)
+        }
+        Ty::Param(a, nf) => STy::Param(a.to_string(), *nf, pos),
+        Ty::Ch(t) => STy::Ch(Box::new(surface_ty(t, pos))),
+        Ty::Fut(t) => STy::Fut(Box::new(surface_ty(t, pos))),
+        Ty::Set(t) => STy::Set(Box::new(surface_ty(t, pos))),
+        Ty::Meta(_) => unreachable!("an open type is reported before it is written"),
+    }
+}
+
+fn param_ty(p: &SParam) -> Ty {
+    match p {
+        SParam::Val(_, t) => core_ty(t),
+        SParam::Prom(t) => Ty::fut(core_ty(t)),
+    }
+}
+
+/// The type parameters of a signature: those that occur in it (§1.9).
+fn params_of(tys: &[Ty]) -> Vec<(Symbol, bool)> {
+    let mut out = Vec::new();
+    tys.iter().for_each(|t| t.params_into(&mut out));
+    out
 }
 
 impl Decls {
     fn of(prog: &SProgram) -> Decls {
         let mut d = Decls {
+            datas: prelude(),
             ctors: BTreeMap::new(),
             preds: BTreeMap::new(),
             procs: BTreeMap::new(),
@@ -355,13 +410,16 @@ impl Decls {
         };
         for item in &prog.items {
             match item {
-                SItem::Data { name, alts, .. } => {
-                    for (alt, tys) in alts {
-                        d.ctors.insert(alt.clone(), (name.clone(), tys.clone()));
-                    }
-                }
+                SItem::Data { name, params, alts, .. } => d.datas.push(DataDecl {
+                    name: Symbol::new(name),
+                    params: params.iter().map(|(a, nf, _)| (Symbol::new(a), *nf)).collect(),
+                    alts: alts
+                        .iter()
+                        .map(|(c, tys)| (Symbol::new(c), tys.iter().map(core_ty).collect()))
+                        .collect(),
+                }),
                 SItem::Ext { name, ty, .. } => {
-                    d.ext.insert(name.clone(), ty.clone());
+                    d.ext.insert(name.clone(), core_ty(ty));
                 }
                 SItem::Pred { name, params, .. } | SItem::Table { name, params, .. } => {
                     d.preds.insert(name.clone(), params.iter().map(param_ty).collect());
@@ -372,158 +430,138 @@ impl Decls {
                 SItem::Clause { .. } | SItem::Main { .. } => {}
             }
         }
+        for (i, decl) in d.datas.iter().enumerate() {
+            for (c, tys) in &decl.alts {
+                d.ctors.insert(c.to_string(), (i, tys.clone()));
+            }
+        }
         d
     }
 }
 
-fn named(name: &str) -> STy {
-    STy::Named(name.to_string(), Pos::default())
-}
-
-/// The implicit variables of one clause, in order of first occurrence, with the types
-/// found for them so far.
-struct Infer<'d> {
+/// The implicit variables of one clause, in order of first occurrence, and the unknowns of
+/// their types. Every rule of §2.2 to §2.5 relates types by equations, so unification finds
+/// the most general types; integer literals are then read at `int` where they can be (§2.7).
+struct Inference<'d> {
     decls: &'d Decls,
-    implicit: Vec<(String, Option<STy>, Pos)>,
-    changed: bool,
+    inf: Infer<'d>,
+    implicit: Vec<(String, Ty, Pos)>,
 }
 
-type Scope = Vec<(String, STy)>;
+type Scope = Vec<(String, Ty)>;
 
-impl Infer<'_> {
-    fn bound(scope: &Scope, name: &str) -> bool {
-        scope.iter().any(|(n, _)| n == name)
+impl Inference<'_> {
+    /// Relates two types. A clash is left to the checker, which reports it at the term that
+    /// has it; the inference keeps what it found before.
+    fn unify(&mut self, a: &Ty, b: &Ty) {
+        let _ = self.inf.unify(a, b);
     }
 
-    /// Records an occurrence of an identifier; an unbound variable becomes implicit.
-    fn occurs(&mut self, scope: &Scope, name: &str, pos: Pos) {
-        if is_variable(name) && !Self::bound(scope, name) && !self.implicit.iter().any(|(n, _, _)| n == name)
-        {
-            self.implicit.push((name.to_string(), None, pos));
-        }
-    }
-
-    fn lookup(&self, scope: &Scope, name: &str) -> Option<STy> {
+    /// The type of a variable, a bound name or an environment channel. A variable that no
+    /// binder introduces becomes implicit.
+    fn ident_ty(&mut self, scope: &Scope, name: &str, pos: Pos) -> Ty {
         if let Some((_, ty)) = scope.iter().rev().find(|(n, _)| n == name) {
-            return Some(ty.clone());
+            return ty.clone();
         }
         if let Some(ty) = self.decls.ext.get(name) {
-            return Some(ty.clone());
+            return ty.clone();
         }
-        self.implicit.iter().find(|(n, _, _)| n == name).and_then(|(_, ty, _)| ty.clone())
+        if let Some((_, ty, _)) = self.implicit.iter().find(|(n, _, _)| n == name) {
+            return ty.clone();
+        }
+        let ty = self.inf.fresh(false, false);
+        if is_variable(name) {
+            self.implicit.push((name.to_string(), ty.clone(), pos));
+        }
+        ty
     }
 
-    /// The term is used at type `ty`.
-    fn expect(&mut self, scope: &Scope, t: &STerm, ty: &STy) {
-        match t {
-            STerm::Ident(name, pos) if is_variable(name) => {
-                self.occurs(scope, name, *pos);
-                if !Self::bound(scope, name) {
-                    if let Some(entry) = self.implicit.iter_mut().find(|(n, _, _)| n == name) {
-                        if entry.1.is_none() {
-                            entry.1 = Some(ty.clone());
-                            self.changed = true;
-                        }
-                    }
-                }
-            }
-            _ => {
-                self.synth(scope, t);
-            }
-        }
+    /// A fresh instance of a constructor's declaration (§2.2, (const) and (con)).
+    fn ctor(&mut self, c: &str) -> Option<(Ty, Vec<Ty>)> {
+        let decls = self.decls;
+        let (i, tys) = decls.ctors.get(c)?;
+        let decl = &decls.datas[*i];
+        let sigma = self.inf.fresh_instance(&decl.params);
+        let own = Ty::Data(decl.name.clone(), sigma.iter().map(|(_, t)| t.clone()).collect());
+        Some((own, tys.iter().map(|t| t.instantiate(&sigma)).collect()))
     }
 
-    /// The type of the term, if the declarations determine it.
-    fn synth(&mut self, scope: &Scope, t: &STerm) -> Option<STy> {
+    fn term(&mut self, scope: &Scope, t: &STerm) -> Ty {
         match t {
-            STerm::Int(..) => Some(named("int")),
-            STerm::Str(..) => Some(named("string")),
-            // A set written in the program: the type of its elements, if one of them has one.
+            STerm::Int(..) => self.inf.fresh(false, true),
+            STerm::Rat(..) => Ty::Rat,
+            STerm::Str(..) => Ty::Str,
             STerm::SetLit(elems, _) => {
-                let mut elem = None;
+                let elem = self.inf.fresh(true, false);
                 for e in elems {
-                    elem = elem.or(self.synth(scope, e));
+                    let ty = self.term(scope, e);
+                    self.unify(&elem, &ty);
                 }
-                elem.map(|e| STy::Set(Box::new(e)))
+                Ty::set(elem)
+            }
+            STerm::Asc(t, ty, _) => {
+                let inner = self.term(scope, t);
+                let ty = core_ty(ty);
+                self.unify(&inner, &ty);
+                ty
             }
             STerm::Ident(name, pos) => {
-                self.occurs(scope, name, *pos);
-                if is_variable(name) {
-                    return self.lookup(scope, name);
-                }
-                match self.decls.ctors.get(name) {
-                    Some((data, _)) => Some(named(data)),
-                    None => self.decls.ext.get(name).cloned(),
-                }
-            }
-            STerm::App(c, args, _) => {
-                let decls = self.decls;
-                match decls.ctors.get(c) {
-                    Some((data, tys)) => {
-                        for (arg, ty) in args.iter().zip(tys) {
-                            self.expect(scope, arg, ty);
+                if !is_variable(name) {
+                    if let Some((own, tys)) = self.ctor(name) {
+                        if tys.is_empty() {
+                            return own;
                         }
-                        Some(named(data))
-                    }
-                    None => {
-                        for arg in args {
-                            self.synth(scope, arg);
-                        }
-                        None
                     }
                 }
+                self.ident_ty(scope, name, *pos)
             }
+            STerm::App(c, args, _) => match self.ctor(c) {
+                Some((own, tys)) if tys.len() == args.len() => {
+                    for (arg, ty) in args.iter().zip(&tys) {
+                        let a = self.term(scope, arg);
+                        self.unify(&a, ty);
+                    }
+                    own
+                }
+                _ => {
+                    for arg in args {
+                        self.term(scope, arg);
+                    }
+                    self.inf.fresh(false, false)
+                }
+            },
         }
     }
 
-    fn unify(&mut self, scope: &Scope, a: &STerm, b: &STerm) {
-        if let Some(ty) = self.synth(scope, a) {
-            self.expect(scope, b, &ty);
-        }
-        if let Some(ty) = self.synth(scope, b) {
-            self.expect(scope, a, &ty);
+    /// The arguments of a call meet the parameter types of a fresh instance of the callee.
+    fn args(&mut self, scope: &Scope, tys: &[Ty], args: &[&STerm]) {
+        let sigma = self.inf.fresh_instance(&params_of(tys));
+        for (i, arg) in args.iter().enumerate() {
+            let a = self.term(scope, arg);
+            if let Some(ty) = tys.get(i) {
+                self.unify(&a, &ty.instantiate(&sigma));
+            }
         }
     }
 
     fn query(&mut self, scope: &Scope, q: &SQuery) {
-        // A built-in (§1.8): its fixed slots give their types; the slots of the type
-        // variable take the type that one of them has, or the element type of a set.
+        let args: Vec<&STerm> = q.args.iter().collect();
+        // A built-in (§1.8) at a fresh instance of its name-free parameter.
         if let Some(b) = builtin(&q.pred).filter(|b| b.arity() == q.args.len()) {
-            let mut alpha = None;
-            for ((_, slot), arg) in b.params.iter().zip(&q.args) {
-                match (slot, self.synth(scope, arg)) {
-                    (BSlot::Alpha, Some(ty)) => alpha = alpha.or(Some(ty)),
-                    (BSlot::SetOfAlpha, Some(STy::Set(elem))) => alpha = alpha.or(Some(*elem)),
-                    _ => {}
-                }
-            }
-            for ((_, slot), arg) in b.params.iter().zip(&q.args) {
-                let ty = match slot {
-                    BSlot::Int => Some(named("int")),
-                    BSlot::Str => Some(named("string")),
-                    BSlot::Alpha => alpha.clone(),
-                    BSlot::SetOfAlpha => alpha.clone().map(|a| STy::Set(Box::new(a))),
-                };
-                if let Some(ty) = ty {
-                    self.expect(scope, arg, &ty);
-                }
+            let alpha = self.inf.fresh(true, false);
+            let tys: Vec<Ty> = b.instance(&alpha).into_iter().map(|(_, t)| t).collect();
+            for (arg, ty) in args.iter().zip(&tys) {
+                let a = self.term(scope, arg);
+                self.unify(&a, ty);
             }
             return;
         }
         let decls = self.decls;
         match decls.preds.get(&q.pred) {
-            Some(tys) => {
-                for (arg, ty) in q.args.iter().zip(tys) {
-                    self.expect(scope, arg, ty);
-                }
-                // Arguments beyond the signature are still scanned for variables.
-                for arg in q.args.iter().skip(tys.len()) {
-                    self.synth(scope, arg);
-                }
-            }
+            Some(tys) => self.args(scope, tys, &args),
             None => {
-                for arg in &q.args {
-                    self.synth(scope, arg);
+                for arg in args {
+                    self.term(scope, arg);
                 }
             }
         }
@@ -547,27 +585,30 @@ impl Infer<'_> {
             }
         }
         let decls = self.decls;
-        let tys = decls.procs.get(f).or_else(|| decls.preds.get(f));
+        let tys = decls.procs.get(f).or_else(|| decls.preds.get(f)).map(Vec::as_slice).unwrap_or(&[]);
+        let sigma = self.inf.fresh_instance(&params_of(tys));
         for (i, e) in es.iter().enumerate() {
             match e {
-                SActual::Term(t) => match tys.and_then(|tys| tys.get(i)) {
-                    Some(ty) => self.expect(scope, t, ty),
-                    None => {
-                        self.synth(scope, t);
+                SActual::Term(t) => {
+                    let a = self.term(scope, t);
+                    if let Some(ty) = tys.get(i) {
+                        self.unify(&a, &ty.instantiate(&sigma));
                     }
-                },
-                SActual::Bang(name, pos) => self.occurs(scope, name, *pos),
+                }
+                SActual::Bang(name, pos) => {
+                    self.ident_ty(scope, name, *pos);
+                }
             }
         }
     }
 
-    /// The payload type of a channel or future written as an identifier.
-    fn payload(&mut self, scope: &Scope, name: &str, pos: Pos) -> Option<STy> {
-        self.occurs(scope, name, pos);
-        match self.lookup(scope, name) {
-            Some(STy::Ch(t) | STy::Fut(t)) => Some(*t),
-            _ => None,
-        }
+    /// The payload type of a channel (`ch`) or future (`fut`) written as an identifier.
+    fn payload(&mut self, scope: &Scope, name: &str, pos: Pos, channel: bool) -> Ty {
+        let k = self.ident_ty(scope, name, pos);
+        let payload = self.inf.fresh(false, false);
+        let wrapped = if channel { Ty::ch(payload.clone()) } else { Ty::fut(payload.clone()) };
+        self.unify(&k, &wrapped);
+        payload
     }
 
     fn proc(&mut self, scope: &mut Scope, p: &SProc) {
@@ -583,17 +624,17 @@ impl Infer<'_> {
                 self.proc(scope, b);
             }
             SProc::NewChan(name, ty, _, rest, _) => {
-                scope.push((name.clone(), STy::Ch(Box::new(ty.clone()))));
+                scope.push((name.clone(), Ty::ch(core_ty(ty))));
                 self.proc(scope, rest);
                 scope.pop();
             }
             SProc::NewFut(name, ty, rest, _) => {
-                scope.push((name.clone(), STy::Fut(Box::new(ty.clone()))));
+                scope.push((name.clone(), Ty::fut(core_ty(ty))));
                 self.proc(scope, rest);
                 scope.pop();
             }
             SProc::Exists(name, ty, rest, _) => {
-                scope.push((name.clone(), ty.clone()));
+                scope.push((name.clone(), core_ty(ty)));
                 self.proc(scope, rest);
                 scope.pop();
             }
@@ -601,43 +642,38 @@ impl Infer<'_> {
                 // A receive and a wait bind their variable in the rest of the sequence.
                 let mut binds = None;
                 match act {
-                    SAct::Send(k, t, pos) => match self.payload(scope, k, *pos) {
-                        Some(ty) => self.expect(scope, t, &ty),
-                        None => {
-                            self.synth(scope, t);
-                        }
-                    },
-                    SAct::Recv(k, x, pos) | SAct::Wait(k, x, pos) => {
-                        binds = Some((x.clone(), self.payload(scope, k, *pos)));
+                    SAct::Send(k, t, pos) => {
+                        let payload = self.payload(scope, k, *pos, true);
+                        let ty = self.term(scope, t);
+                        self.unify(&ty, &payload);
                     }
+                    SAct::Recv(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, true))),
+                    SAct::Wait(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, false))),
                     SAct::App(f, es, _) | SAct::Spawn(f, es, _) => self.call(scope, f, es),
-                    SAct::Unify(a, b, _) => self.unify(scope, a, b),
-                    SAct::Bind(w, _, t, pos) => match self.payload(scope, w, *pos) {
-                        Some(ty) => self.expect(scope, t, &ty),
-                        None => {
-                            self.synth(scope, t);
-                        }
-                    },
+                    SAct::Unify(a, b, _) => {
+                        let (a, b) = (self.term(scope, a), self.term(scope, b));
+                        self.unify(&a, &b);
+                    }
+                    SAct::Bind(w, _, t, pos) => {
+                        let payload = self.payload(scope, w, *pos, false);
+                        let ty = self.term(scope, t);
+                        self.unify(&ty, &payload);
+                    }
                     SAct::Once(q) => self.query(scope, q),
                     SAct::All(_, d, t, q, _) => {
                         // Destination and template first, so that implicit variables are
                         // bound in the order in which they are written.
-                        self.synth(scope, d);
-                        self.synth(scope, t);
+                        let dest = self.term(scope, d);
+                        let template = self.term(scope, t);
                         self.query(scope, q);
-                        if let Some(STy::Set(elem)) = self.synth(scope, d) {
-                            self.expect(scope, t, &elem);
-                        }
-                        if let Some(elem) = self.synth(scope, t) {
-                            self.expect(scope, d, &STy::Set(Box::new(elem)));
-                        }
+                        let elem = self.inf.fresh(true, false);
+                        self.unify(&elem, &template);
+                        self.unify(&dest, &Ty::set(elem));
                     }
                 }
                 match binds {
                     Some((x, ty)) => {
-                        // An unknown payload type is reported by the lowering or the checker
-                        // at the channel; any type will do for the scope entry here.
-                        scope.push((x, ty.unwrap_or_else(|| named("int"))));
+                        scope.push((x, ty));
                         self.proc(scope, rest);
                         scope.pop();
                     }
@@ -650,11 +686,9 @@ impl Infer<'_> {
 
 /// Binds the implicit variables of a clause body by `∃` at its front.
 fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
-    let mut infer = Infer { decls, implicit: Vec::new(), changed: true };
-    while infer.changed {
-        infer.changed = false;
-        infer.proc(scope, &body);
-    }
+    let mut infer = Inference { decls, inf: Infer::new(&decls.datas), implicit: Vec::new() };
+    infer.proc(scope, &body);
+    infer.inf.read_literals();
     // Each implicit variable adds a binder around the body: they count like nesting.
     if let Some((name, _, pos)) = infer.implicit.get(MAX_NESTING as usize) {
         return Err(Diag::at(
@@ -665,16 +699,17 @@ fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
         ));
     }
     let mut closed = body;
-    for (name, ty, pos) in infer.implicit.into_iter().rev() {
-        let Some(ty) = ty else {
+    for (name, ty, pos) in infer.implicit.iter().rev() {
+        let ty = infer.inf.resolve(ty);
+        if infer.inf.is_open(&ty) {
             return Err(Diag::at(
-                pos,
+                *pos,
                 format!(
                     "the type of `{name}` cannot be inferred from the declarations; bind it with `exists {name} : τ`"
                 ),
             ));
-        };
-        closed = SProc::Exists(name, ty, Box::new(closed), pos);
+        }
+        closed = SProc::Exists(name.clone(), surface_ty(&ty, *pos), Box::new(closed), *pos);
     }
     Ok(closed)
 }
@@ -697,7 +732,7 @@ pub fn parse_kl1(src: &str) -> Result<SProgram, Diag> {
                     .iter()
                     .enumerate()
                     .map(|(i, (name, _))| {
-                        (name.clone(), tys.and_then(|t| t.get(i)).cloned().unwrap_or_else(|| named("int")))
+                        (name.clone(), tys.and_then(|t| t.get(i)).cloned().unwrap_or(Ty::Int))
                     })
                     .collect();
                 *body = close(&decls, &mut scope, std::mem::replace(body, SProc::Nil))?;

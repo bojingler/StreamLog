@@ -15,6 +15,7 @@ correct as the implementation changes.
 6. Serving inputs from the environment
 7. Consuming a set with `member`
 8. Counting with integers
+9. Generic predicates, folds over a set, and rationals
 
 ## 1. A result through a future
 
@@ -205,3 +206,36 @@ main :- S = all(X : between(1, 5, X)), range ! S, once total(S, T), sum ! T,
 `{X}` would not be accepted: a set written in a program holds values only, so a set with
 a variable is built with `set::insert`. `set::min` has no answer for the empty set, so
 the second clause of `total` simply does not apply there.
+
+## 9. Generic predicates, folds over a set, and rationals
+
+A predicate whose signature mentions a type parameter is checked once and used at every
+type: `len` below counts a list of integers and a list of strings. The prelude gives
+`list`, `option` and `pair`. `set::to_list` lists a set in canonical order, and every fold
+(a sum, a product, a mean) is a recursion over that list. Rationals are exact and their
+built-ins say which type a literal has: `rat::div(1, 2, H)` reads `1` and `2` at `rat`.
+
+```kl1
+% events: count!3 count!2 total!6 mean!2 half!1/2 ✓
+:- ext count : ch(int).
+:- ext total : ch(int).
+:- ext mean : ch(rat).
+:- ext half : ch(rat).
+:- pred len(+list('a), -int).
+len(L, N) :- L = nil, N = 0.
+len(L, N) :- L = cons(_H, T), len(T, M), int::add(M, 1, N).
+:- pred sum(+list(int), -int).
+sum(L, S) :- L = nil, S = 0.
+sum(L, S) :- L = cons(H, T), sum(T, U), int::add(H, U, S).
+main :- once set::to_list({3, 1, 2}, L), once len(L, N), count ! N,
+        once len(cons("a", cons("b", nil)), M), count ! M,
+        once sum(L, S), total ! S,
+        once rat::make(S, N, Q), mean ! Q,
+        once rat::div(1, 2, H), half ! H.
+```
+
+Where nothing says which type a term has, write it: `len(nil, N)` alone is rejected as an
+*open instance*, and `len((nil : list(int)), N)` is accepted. Inside the clauses of `len`,
+`'a` is a type of its own: `len` cannot compare its elements. A predicate that does
+compare or collect them marks its parameter name-free, `''a` (or `⋄α`), as the built-ins
+do: `pred same(+''a, +''a)` may call `ord::eq`.

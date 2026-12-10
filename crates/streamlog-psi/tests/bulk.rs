@@ -15,7 +15,7 @@ use streamlog_psi::{ControlledRun, Machine, Schedule, Silent, check_script, run,
 use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
-const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pair(node, node))) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 fn conformance(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);

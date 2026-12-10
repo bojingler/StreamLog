@@ -6,8 +6,8 @@ use crate::search::{Branch, Stack, Traversal, answer_subst, root, s_step};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use streamlog_check::{Checker, Delta, Gamma, gpu_eligible};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, ErrorValue, FutState, Label, Name, Outcome, ParamSubst, PredKind, Proc,
-    Program, Query, Subst, Supply, Symbol, TaskId, Term, Ty, Var, mgu, variant_proc_clause,
+    Action, Actual, AllKind, Cap, ErrorValue, FutState, Infer, Instantiate, Label, Name, Outcome, ParamSubst,
+    PredKind, Proc, Program, Query, Subst, Supply, Symbol, TaskId, Term, Ty, Var, mgu, variant_proc_clause,
 };
 
 /// Task status `s` (§3.1).
@@ -155,6 +155,96 @@ impl<'p> Machine<'p> {
             }
         }
         Ok(Machine { prog, checker: Checker::new(prog), ext: table })
+    }
+
+    /// The instance of a procedure call, found from the types of its actuals in the task and
+    /// the world (§1.9), or `None` if the procedure has no type parameters. An instance the
+    /// actuals leave open is closed with `int`: any instance types the step (Lemma 10(b)).
+    fn instance_of_call(
+        &self,
+        q: &Symbol,
+        es: &[Actual],
+        var_types: &BTreeMap<Var, Ty>,
+        world: &Delta,
+    ) -> Option<Vec<((Symbol, bool), Ty)>> {
+        let sig = self.prog.procs.get(q)?;
+        let tys: Vec<&Ty> = sig
+            .params
+            .iter()
+            .map(|p| match p {
+                streamlog_core::ParamTy::Val(_, t) | streamlog_core::ParamTy::Prom(t) => t,
+            })
+            .collect();
+        let params = streamlog_check::sig_params(tys.iter().copied());
+        if params.is_empty() {
+            return None;
+        }
+        let mut inf = Infer::new(&self.prog.datas);
+        let sigma = inf.fresh_instance(&params);
+        // Pairs of a term and the type it must have, on a stack: a value may be deeper than
+        // the thread's stack. A clash cannot happen in a well-typed state, and the validator
+        // would report the state if it did.
+        let mut work: Vec<(&Term, Ty)> = Vec::new();
+        for (e, ty) in es.iter().zip(&tys) {
+            let expected = ty.instantiate(&sigma);
+            match e {
+                Actual::Term(t) => work.push((t, expected)),
+                Actual::Cap(Cap::Fut(f)) => {
+                    if let Some(Ty::Fut(payload)) = world.get(f) {
+                        let _ = inf.unify(payload, &expected);
+                    }
+                }
+                Actual::Cap(Cap::Var(_)) => {}
+            }
+        }
+        while let Some((t, expected)) = work.pop() {
+            match t {
+                Term::Var(x) => {
+                    if let Some(ty) = var_types.get(x) {
+                        let _ = inf.unify(ty, &expected);
+                    }
+                }
+                Term::Int(_) => {
+                    let _ = inf.require_numeric(&expected);
+                }
+                Term::Rat(_) => {
+                    let _ = inf.unify(&expected, &Ty::Rat);
+                }
+                Term::Str(_) => {
+                    let _ = inf.unify(&expected, &Ty::Str);
+                }
+                Term::Name(n) => {
+                    let ty = match n {
+                        Name::Ext(c) => self.prog.ext_payload(c).map(|p| Ty::ch(p.clone())),
+                        _ => world.get(n).cloned(),
+                    };
+                    if let Some(ty) = ty {
+                        let _ = inf.unify(&ty, &expected);
+                    }
+                }
+                Term::Ctor(c, args) => {
+                    if let Some((decl, _, arg_tys)) = self.prog.ctor(&c.name) {
+                        let inner = inf.fresh_instance(&decl.params);
+                        let own = Ty::Data(decl.name.clone(), inner.iter().map(|(_, t)| t.clone()).collect());
+                        let _ = inf.unify(&own, &expected);
+                        work.extend(args.iter().zip(arg_tys.iter().map(|t| t.instantiate(&inner))));
+                    }
+                }
+                Term::Set(elems) => {
+                    let elem = inf.fresh(true, false);
+                    let _ = inf.unify(&Ty::set(elem.clone()), &expected);
+                    work.extend(elems.iter().map(|e| (e, elem.clone())));
+                }
+                Term::Asc(b) => {
+                    let _ = inf.unify(&b.1, &expected);
+                    work.push((&b.0, b.1.clone()));
+                }
+                Term::Tup(_) => {}
+            }
+        }
+        inf.read_literals();
+        inf.close_with_int();
+        Some(sigma.into_iter().map(|(p, t)| (p, inf.resolve(&t))).collect())
     }
 
     pub fn ext_of(&self, p: &Symbol) -> Option<&Vec<Vec<Term>>> {
@@ -480,7 +570,13 @@ impl<'p> Machine<'p> {
             }
             (Rule::Proc, Proc::Act(Action::Call(q, es), rest)) => {
                 let clause = self.prog.proc_clause(&q).expect("enabled");
-                let variant = variant_proc_clause(clause, &mut task.supply);
+                let mut variant = variant_proc_clause(clause, &mut task.supply);
+                // The binder types of the body at the instance of this call (§1.9): types do
+                // not exist at run time, but the validator types the state, and a state has
+                // closed types (Lemma 10(b)).
+                if let Some(sigma) = self.instance_of_call(&q, &es, &task.var_types, &*world) {
+                    variant.body = variant.body.map(&mut Instantiate(&sigma));
+                }
                 let mut theta = ParamSubst::default();
                 for (y, e) in variant.params.iter().zip(es) {
                     match e {

@@ -7,15 +7,16 @@ use crate::ast::*;
 use crate::lexer::{Diag, Pos};
 use std::collections::BTreeMap;
 use streamlog_core::{
-    Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, ParamTy, PredKind, PredSig, Proc, ProcClause,
-    ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
+    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
+    builtin, is_builtin_symbol,
 };
 
 /// Words that are not constructors, predicates, procedures or variables (§1.1), and the
 /// keywords of the concrete syntax.
 const RESERVED: &[&str] = &[
     "member", "tup", "all", "tabled", "once", "if", "then", "else", "wait", "spawn", "new", "exists", "data",
-    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "string", "ch", "fut", "set",
+    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "rat", "string", "ch", "fut", "set",
     "prom",
 ];
 
@@ -53,7 +54,8 @@ enum Ctx {
 
 struct Lower {
     prog: Program,
-    data_names: Vec<String>,
+    /// Data type names, of the prelude and the program, with their numbers of parameters.
+    data_arity: BTreeMap<String, usize>,
     globals: BTreeMap<String, Global>,
     supply: Supply,
     scope: Vec<(String, Binding)>,
@@ -64,12 +66,34 @@ type LResult<T> = Result<T, Diag>;
 impl Lower {
     fn ty(&self, t: &STy) -> LResult<Ty> {
         Ok(match t {
-            STy::Named(n, pos) => match n.as_str() {
-                "int" => Ty::Int,
-                "string" => Ty::Str,
-                _ if self.data_names.contains(n) => Ty::Data(Symbol::new(n)),
-                _ => return Err(Diag::at(*pos, format!("unknown type `{n}`"))),
-            },
+            STy::Named(n, args, pos) => {
+                let base = match n.as_str() {
+                    "int" => Some(Ty::Int),
+                    "rat" => Some(Ty::Rat),
+                    "string" => Some(Ty::Str),
+                    _ => None,
+                };
+                if let Some(base) = base {
+                    if !args.is_empty() {
+                        return Err(Diag::at(*pos, format!("the base type `{n}` takes no type arguments")));
+                    }
+                    return Ok(base);
+                }
+                let Some(&arity) = self.data_arity.get(n) else {
+                    return Err(Diag::at(*pos, format!("unknown type `{n}`")));
+                };
+                if args.len() != arity {
+                    return Err(Diag::at(
+                        *pos,
+                        format!(
+                            "the data type `{n}` takes {arity} type argument(s), {} given (§1.9)",
+                            args.len()
+                        ),
+                    ));
+                }
+                Ty::Data(Symbol::new(n), args.iter().map(|a| self.ty(a)).collect::<LResult<Vec<_>>>()?)
+            }
+            STy::Param(a, nf, _) => Ty::Param(Symbol::new(a), *nf),
             STy::Ch(t) => Ty::ch(self.ty(t)?),
             STy::Fut(t) => Ty::fut(self.ty(t)?),
             STy::Set(t) => Ty::set(self.ty(t)?),
@@ -79,6 +103,9 @@ impl Lower {
     fn declare(&mut self, name: &str, kind: Global, pos: Pos) -> LResult<()> {
         if is_builtin_symbol(name) {
             return Err(Diag::at(pos, builtin_reserved(name)));
+        }
+        if PRELUDE_CTORS.contains(&name) {
+            return Err(Diag::at(pos, prelude_reserved(name)));
         }
         if RESERVED.contains(&name) {
             return Err(Diag::at(pos, format!("`{name}` is a reserved word (§1.1)")));
@@ -136,12 +163,14 @@ impl Lower {
     fn term(&self, t: &STerm, ctx: Ctx) -> LResult<Term> {
         match t {
             STerm::Int(n, _) => Ok(Term::Int(n.clone())),
+            STerm::Rat(n, d, _) => Ok(rational(n, d)),
             STerm::Str(s, _) => Ok(Term::Str(s.as_str().into())),
+            STerm::Asc(t, ty, _) => Ok(Term::asc(self.term(t, ctx)?, self.ty(ty)?)),
             // A set written in a program is a value, normalized: `{2, 1, 2}` is `{1, 2}`
             // (§1.3). A set with a variable or a name in it is not a term.
             STerm::SetLit(elems, pos) => {
                 let elems = elems.iter().map(|e| self.term(e, ctx)).collect::<LResult<Vec<_>>>()?;
-                if let Some(bad) = elems.iter().find(|e| !e.is_name_free_value()) {
+                if let Some(bad) = elems.iter().find(|e| !e.strip().is_name_free_value()) {
                     return Err(Diag::at(
                         *pos,
                         format!(
@@ -498,11 +527,18 @@ fn params(lo: &Lower, ps: &[SParam], what: &str, pos: Pos) -> LResult<Vec<ParamT
 pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
     let mut lo = Lower {
         prog: Program::empty(),
-        data_names: Vec::new(),
+        data_arity: BTreeMap::new(),
         globals: BTreeMap::new(),
         supply: Supply::default(),
         scope: Vec::new(),
     };
+    // The prelude (§1.9): its types and constructors are in every program.
+    for decl in &lo.prog.datas {
+        lo.data_arity.insert(decl.name.to_string(), decl.params.len());
+        for (c, _) in &decl.alts {
+            lo.globals.insert(c.to_string(), Global::Ctor);
+        }
+    }
     let mut diags = Vec::new();
     macro_rules! attempt {
         ($e:expr) => {
@@ -513,17 +549,27 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
     }
 
     // Data type names first, so that declarations may refer to one another.
+    let mut refused = Vec::new();
     for item in &sp.items {
-        if let SItem::Data { name, pos, .. } = item {
-            if RESERVED.contains(&name.as_str()) || is_builtin_symbol(name) || lo.data_names.contains(name) {
-                diags.push(Diag::at(*pos, format!("data type `{name}` is reserved or declared twice")));
+        if let SItem::Data { name, params, pos, .. } = item {
+            if PRELUDE_TYPES.contains(&name.as_str()) {
+                diags.push(Diag::at(*pos, prelude_reserved(name)));
+            } else if RESERVED.contains(&name.as_str()) || is_builtin_symbol(name) {
+                diags.push(Diag::at(*pos, format!("data type `{name}` is reserved (§1.1)")));
+            } else if lo.data_arity.contains_key(name) {
+                diags.push(Diag::at(*pos, format!("data type `{name}` is declared twice")));
             } else {
-                lo.data_names.push(name.clone());
+                lo.data_arity.insert(name.clone(), params.len());
+                continue;
             }
+            refused.push(*pos);
         }
     }
     for item in &sp.items {
-        if let SItem::Data { name, alts, pos } = item {
+        if let SItem::Data { name, params, alts, pos } = item {
+            if refused.contains(pos) {
+                continue;
+            }
             attempt!((|| -> LResult<()> {
                 let mut lowered = Vec::new();
                 for (alt, tys) in alts {
@@ -531,7 +577,8 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
                     lowered
                         .push((Symbol::new(alt), tys.iter().map(|t| lo.ty(t)).collect::<LResult<Vec<_>>>()?));
                 }
-                lo.prog.datas.push(DataDecl { name: Symbol::new(name), alts: lowered });
+                let params = params.iter().map(|(a, nf, _)| (Symbol::new(a), *nf)).collect();
+                lo.prog.datas.push(DataDecl { name: Symbol::new(name), params, alts: lowered });
                 Ok(())
             })());
         }
@@ -600,7 +647,7 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
                     }
                     let mut cells = Vec::new();
                     for cell in row {
-                        let ok = matches!(cell, STerm::Int(..) | STerm::Str(..))
+                        let ok = matches!(cell, STerm::Int(..) | STerm::Rat(..) | STerm::Str(..))
                             || matches!(cell, STerm::Ident(c, _) if lo.globals.get(c.as_str()) == Some(&Global::Ctor));
                         if !ok {
                             return Err(Diag::at(
@@ -643,7 +690,28 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
         diags.push(Diag::new("the program has no initial process (`main = …`)"));
     }
     lo.prog.next_id = lo.supply.0;
-    if diags.is_empty() { Ok(lo.prog) } else { Err(diags) }
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+    // Ascriptions are removed before the program runs (§1.3); the program as written is
+    // kept beside it, for the checker and the printers.
+    let mut prog = lo.prog;
+    if let Some(mut stripped) = prog.stripped() {
+        stripped.annotated = Some(Box::new(prog));
+        prog = stripped;
+    }
+    Ok(prog)
+}
+
+/// The value of a rational literal `n/d` (§1.2). A literal whose value is an integer is that
+/// integer, ascribed `rat`: it has the type `rat` only, and `(x = 4/2)` is rejected for an
+/// `x : int` (§2.6, N31).
+fn rational(n: &streamlog_core::Integer, d: &streamlog_core::Integer) -> Term {
+    match Number::make(n, d) {
+        Some(Number::Int(v)) => Term::asc(Term::Int(v), Ty::Rat),
+        Some(q) => Term::number(q),
+        None => unreachable!("the lexer refuses a zero denominator"),
+    }
 }
 
 /// Lowers a surface term to a name-free value of the program: literals, constants,
@@ -651,6 +719,10 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
 pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
     Ok(match t {
         STerm::Int(n, _) => Term::Int(n.clone()),
+        STerm::Rat(n, d, _) => rational(n, d),
+        STerm::Asc(_, _, pos) => {
+            return Err(Diag::at(*pos, "a value is written without a type ascription"));
+        }
         STerm::Str(s, _) => Term::Str(s.as_str().into()),
         STerm::SetLit(elems, _) => {
             Term::set(elems.iter().map(|e| lower_value(prog, e)).collect::<Result<Vec<_>, _>>()?)
@@ -668,6 +740,13 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
             }
         },
     })
+}
+
+/// Why a name of the prelude cannot be declared (§1.1, §1.9).
+fn prelude_reserved(name: &str) -> String {
+    format!(
+        "`{name}` is a name of the prelude and is reserved: `list`, `option` and `pair` are not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not declared as constants, constructors, predicates or procedures (§1.1, §1.9)"
+    )
 }
 
 /// Why a built-in symbol cannot be declared, bound or given clauses (§1.1, §1.6).

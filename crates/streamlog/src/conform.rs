@@ -77,7 +77,7 @@ impl Default for Options {
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
 /// The binders the single-component cases of §5.1 are written under.
-const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pair(node, node))) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 /// The bound on the exploration of the reference machine, in states.
 const STATES: usize = 2_000_000;
 /// The bound on a run of the reference machine under its fair scheduler, in transitions.

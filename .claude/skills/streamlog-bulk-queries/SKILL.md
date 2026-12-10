@@ -37,7 +37,10 @@ A predicate `p` is GPU-eligible when
 2. every clause of `p`, and of every predicate reachable from it, is function-free (only
    variables and constants: no constructors, no set values), calls no built-in except the
    tests `ord::lt`, `ord::le`, `ord::eq` and `ord::ne` (no `member`, no arithmetic), and
-   every reachable predicate is a table or all-output too.
+   every reachable predicate is a table or all-output too; and
+3. `p` and every reachable predicate have closed signatures: no type parameter `α`
+   (tables never have one). Constants of every base type work, `rat` included: a column
+   `−rat` with rows `(1/2), (1/3)` is ordered numerically.
 
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
 must be bound by the calls before it:

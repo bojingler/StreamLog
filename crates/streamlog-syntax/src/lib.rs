@@ -64,8 +64,15 @@ pub fn load(src: &str, syntax: Syntax) -> Result<Program, Vec<Diag>> {
     }
 }
 
-/// Parses a name-free value of `prog`, such as `{b,c,d}` or `pair(42,done)`.
+/// Parses a name-free value of `prog`, such as `{b,c,d}`, `pair(42,done)` or `-1/2`.
 pub fn parse_value(prog: &Program, src: &str) -> Result<Term, Diag> {
+    parse_written_value(prog, src).map(|v| v.strip())
+}
+
+/// Parses a value as written, for reading it at a type (§1.2): a rational literal whose value
+/// is an integer, such as `4/2`, comes back ascribed `rat`, so that a check at `int` refuses
+/// it. Strip the result ([`Term::strip`]) before it runs.
+pub fn parse_written_value(prog: &Program, src: &str) -> Result<Term, Diag> {
     streamlog_core::deep(|| lower_value(prog, &parse_term(src)?))
 }
 
@@ -76,8 +83,7 @@ mod tests {
 
     const EX1: &str = r#"
         data atom = done
-        data pr   = pair(int, atom)
-        Ext: out : ch(pr)
+        Ext: out : ch(pair(int, atom))
 
         P₀ = (νφ:int)(νc:atom, 2)( (φ! := 42) . c⟨done⟩ . 0
                                   | wait φ(x) . c(y) . out⟨pair(x, y)⟩ . 0 )

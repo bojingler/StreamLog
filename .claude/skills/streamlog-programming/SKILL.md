@@ -12,7 +12,7 @@ type, mode and linearity checker before it runs, and the checker is right more o
 intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
 before you go on.
 
-## The model in twelve rules
+## The model in fourteen rules
 
 1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
    effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
@@ -62,6 +62,18 @@ before you go on.
 12. **Set values** come from the `all` forms, from the set built-ins, or written in the
     program: `{1, 2, 3}`, normalized (`{2, 1, 2}` is `{1, 2}`), with values only as
     elements. To put a variable in a set, use `set::insert(x, {}, s)`.
+13. **Type parameters.** `data tree(α) = …` lists its parameters; `pred len : +list(α) ×
+    −int` has those of its signature. A declaration is checked once, with `α` as a type of
+    its own, and used at any type. Mark a parameter `⋄α` (`''a`) if the code compares it,
+    puts it in a set or passes it to a set built-in. Every program has `list(α)` (`nil`,
+    `cons`), `option(α)` (`none`, `some`) and `pair(α, β)`; don't declare those names.
+    Tables, `Ext` channels, `main` and predicates for `tabled all` / `@gpu all` use closed
+    types. Each clause must fix the type of every term: where nothing does (`len(nil, n)`),
+    write an ascription `(nil : list(int))`.
+14. **Rationals.** `rat` is exact: literals `1/2`, `-7/2`, built-ins `rat::add`, `sub`,
+    `mul`, `div`, `make`, `num`, `den`, `of_int`, `floor`. The integers are among its
+    values (`4/2` is `2`), but `int` and `rat` never mix without a built-in. An integer
+    literal is read at `int` unless only `rat` fits.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -103,7 +115,8 @@ checker and give the stated traces on both machines:
 - a loop that serves inputs from the environment;
 - consuming a set with `member`;
 - counting with integers: a range of numbers by recursion, and a test that chooses a
-  branch.
+  branch;
+- a generic predicate at two types, a fold over a set with `set::to_list`, and rationals.
 
 Branching on the shape of a value is done with a pure predicate in an `if`: write
 `pred item_of : +msg × −int` with the clause `item_of(m, n) :- (m = item(n)) . 0`, then
@@ -117,12 +130,13 @@ Don't invent these. Each has a usual workaround:
 | Missing | Instead |
 | --- | --- |
 | operators (`x + 1`, `x < y`) | the built-ins: `int::add(x, 1, y)`, `ord::lt(x, y)` |
-| a fold over a set (sum, product) | recursion over `set::min` and `set::diff`, or let the host compute |
+| a fold over a set (sum, product) | `set::to_list`, then recursion over the list |
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
 | negation, cut, assert | `if … then … else …`; tables are fixed at load time |
 | aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
+| floating point | `rat`, exact; there is no conversion to or from strings yet |
 | rendezvous channels | capacity 1 and a reply channel |
 
 A server that waits on its inbox after its last client has gone is *deadlocked* in the

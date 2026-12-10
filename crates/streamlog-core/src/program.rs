@@ -1,16 +1,65 @@
 //! Programs `⟨D, Cls, Tab, P₀⟩` (spec §1.6).
 
 use crate::ids::{Name, Symbol, Var};
-use crate::proc::{Goal, Proc, Query};
+use crate::proc::{Goal, Mapper, Proc, Query, Strip};
 use crate::term::{Ctor, Mode, ParamTy, Term, Ty, canon_cmp};
 use std::collections::BTreeMap;
 
-/// `data δ = g₁(τ̄₁) | … | a₁ | …`. Alternatives are kept in declaration order, which is
-/// the order `≺` uses.
+/// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
+/// declaration order, which is the order `≺` uses at every instance.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DataDecl {
     pub name: Symbol,
+    /// The type parameters, with their marks (`true` for name-free).
+    pub params: Vec<(Symbol, bool)>,
     pub alts: Vec<(Symbol, Vec<Ty>)>,
+}
+
+/// The data types of the prelude (§1.9): `list(α)`, `option(α)`, `pair(α, β)`.
+pub const PRELUDE_TYPES: [&str; 3] = ["list", "option", "pair"];
+/// The constants and constructors of the prelude.
+pub const PRELUDE_CTORS: [&str; 5] = ["nil", "cons", "none", "some", "pair"];
+
+impl DataDecl {
+    /// The declaration's type at its own parameters, `δ(π̄)`.
+    pub fn own_type(&self) -> Ty {
+        Ty::Data(self.name.clone(), self.params.iter().map(|(a, nf)| Ty::Param(a.clone(), *nf)).collect())
+    }
+
+    /// The instance substitution that maps the parameters to `args` (§1.9).
+    pub fn sigma(&self, args: &[Ty]) -> Vec<((Symbol, bool), Ty)> {
+        self.params.iter().cloned().zip(args.iter().cloned()).collect()
+    }
+
+    /// Whether the declaration is one of the prelude's.
+    pub fn is_prelude(&self) -> bool {
+        PRELUDE_TYPES.contains(&self.name.as_str())
+    }
+}
+
+/// The three declarations of the prelude, in their fixed order of alternatives.
+pub fn prelude() -> Vec<DataDecl> {
+    let a = || Ty::Param(Symbol::new("α"), false);
+    let b = || Ty::Param(Symbol::new("β"), false);
+    let alpha = (Symbol::new("α"), false);
+    let beta = (Symbol::new("β"), false);
+    vec![
+        DataDecl {
+            name: Symbol::new("list"),
+            params: vec![alpha.clone()],
+            alts: vec![(Symbol::new("nil"), vec![]), (Symbol::new("cons"), vec![a(), Ty::list(a())])],
+        },
+        DataDecl {
+            name: Symbol::new("option"),
+            params: vec![alpha.clone()],
+            alts: vec![(Symbol::new("none"), vec![]), (Symbol::new("some"), vec![a()])],
+        },
+        DataDecl {
+            name: Symbol::new("pair"),
+            params: vec![alpha, beta],
+            alts: vec![(Symbol::new("pair"), vec![a(), b()])],
+        },
+    ]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +114,10 @@ pub struct Program {
     pub decl_order: Vec<Symbol>,
     /// The first identifier not used by any binder of the program.
     pub next_id: u32,
+    /// The program as written, with its type ascriptions and rational literals, if it has
+    /// any (§1.3). The checker and the printers read it; everything that runs reads the
+    /// program itself, which is this one with its ascriptions removed.
+    pub annotated: Option<Box<Program>>,
 }
 
 impl Drop for Program {
@@ -84,7 +137,7 @@ impl Drop for Program {
 impl Program {
     pub fn empty() -> Program {
         Program {
-            datas: Vec::new(),
+            datas: prelude(),
             ext: Vec::new(),
             preds: BTreeMap::new(),
             clauses: BTreeMap::new(),
@@ -94,14 +147,78 @@ impl Program {
             main: Proc::Nil,
             decl_order: Vec::new(),
             next_id: 0,
+            annotated: None,
         }
     }
 
+    /// The program the checker reads: as written, ascriptions included (§1.3, §2.7).
+    pub fn as_written(&self) -> &Program {
+        self.annotated.as_deref().unwrap_or(self)
+    }
+
+    /// The program with its type ascriptions removed: what §3 and §4 refer to (§1.3).
+    /// `None` if it has none.
+    pub fn stripped(&self) -> Option<Program> {
+        struct Find(bool);
+        impl Mapper for Find {
+            fn term(&mut self, t: &Term) -> Term {
+                self.0 |= t.any_subterm(true, |u| matches!(u, Term::Asc(_)));
+                t.clone()
+            }
+        }
+        let mut find = Find(false);
+        self.main.map(&mut find);
+        for c in self.clauses.values().flatten() {
+            c.body.map(&mut find);
+        }
+        for c in self.proc_clauses.values().flatten() {
+            c.body.map(&mut find);
+        }
+        for t in self.tables.values().flatten().flatten() {
+            find.term(t);
+        }
+        if !find.0 {
+            return None;
+        }
+        let mut out = Program::empty();
+        out.datas = self.datas.clone();
+        out.ext = self.ext.clone();
+        out.preds = self.preds.clone();
+        out.procs = self.procs.clone();
+        out.decl_order = self.decl_order.clone();
+        out.next_id = self.next_id;
+        out.main = self.main.map(&mut Strip);
+        out.clauses = self
+            .clauses
+            .iter()
+            .map(|(p, cs)| {
+                let cs =
+                    cs.iter().map(|c| PureClause { params: c.params.clone(), body: c.body.map(&mut Strip) });
+                (p.clone(), cs.collect())
+            })
+            .collect();
+        out.proc_clauses = self
+            .proc_clauses
+            .iter()
+            .map(|(q, cs)| {
+                let cs =
+                    cs.iter().map(|c| ProcClause { params: c.params.clone(), body: c.body.map(&mut Strip) });
+                (q.clone(), cs.collect())
+            })
+            .collect();
+        for (p, rows) in &self.tables {
+            out.set_table_rows(p.clone(), rows.iter().map(|r| r.iter().map(Term::strip).collect()).collect());
+        }
+        Some(out)
+    }
+
+    /// The declaration of a data type, the prelude's included.
     pub fn data(&self, name: &Symbol) -> Option<&DataDecl> {
         self.datas.iter().find(|d| &d.name == name)
     }
 
-    /// Looks up a constructor or constant: its data type, its `Ctor` and argument types.
+    /// Looks up a constructor or constant: its data declaration, its `Ctor` and argument
+    /// types, which may mention the declaration's parameters.
     pub fn ctor(&self, name: &Symbol) -> Option<(&DataDecl, Ctor, &[Ty])> {
         for d in &self.datas {
             for (idx, (alt, tys)) in d.alts.iter().enumerate() {

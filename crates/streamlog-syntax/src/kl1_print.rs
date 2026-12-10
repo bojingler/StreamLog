@@ -29,8 +29,12 @@ fn capitalised(base: &Symbol) -> String {
 fn ty(t: &Ty) -> String {
     match t {
         Ty::Int => "int".into(),
+        Ty::Rat => "rat".into(),
         Ty::Str => "string".into(),
-        Ty::Data(d) => d.to_string(),
+        Ty::Data(d, args) if args.is_empty() => d.to_string(),
+        Ty::Data(d, args) => format!("{d}({})", args.iter().map(ty).collect::<Vec<_>>().join(", ")),
+        Ty::Param(a, nf) => streamlog_core::param_to_string(a, *nf),
+        Ty::Meta(_) => "?".into(),
         Ty::Ch(t) => format!("ch({})", ty(t)),
         Ty::Fut(t) => format!("fut({})", ty(t)),
         Ty::Set(t) => format!("set({})", ty(t)),
@@ -63,6 +67,8 @@ impl Printer {
         match t {
             Term::Var(x) => self.spelled(&x.base, x.id),
             Term::Int(n) => n.to_string(),
+            Term::Rat(q) => q.to_string(),
+            Term::Asc(b) => format!("({} : {})", self.term(&b.0), ty(&b.1)),
             Term::Str(s) => format!("{:?}", s.as_ref()),
             Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
             Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
@@ -202,8 +208,10 @@ pub fn program_to_kl1(prog: &Program) -> Result<String, String> {
 }
 
 fn print_kl1(prog: &Program) -> Result<String, String> {
+    // The program as written, with its ascriptions (§1.3).
+    let prog = prog.as_written();
     let mut out = String::new();
-    for d in &prog.datas {
+    for d in prog.datas.iter().filter(|d| !d.is_prelude()) {
         symbol(&d.name, "the data type")?;
         let mut alts = Vec::new();
         for (name, tys) in &d.alts {
@@ -214,7 +222,14 @@ fn print_kl1(prog: &Program) -> Result<String, String> {
                 format!("{name}({})", tys.iter().map(ty).collect::<Vec<_>>().join(", "))
             });
         }
-        let _ = writeln!(out, ":- data {} = {}.", d.name, alts.join(" | "));
+        let params = if d.params.is_empty() {
+            String::new()
+        } else {
+            let ps: Vec<String> =
+                d.params.iter().map(|(a, nf)| streamlog_core::param_to_string(a, *nf)).collect();
+            format!("({})", ps.join(", "))
+        };
+        let _ = writeln!(out, ":- data {}{params} = {}.", d.name, alts.join(" | "));
     }
     for (c, payload) in &prog.ext {
         symbol(c, "the environment channel")?;

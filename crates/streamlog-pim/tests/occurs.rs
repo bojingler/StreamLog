@@ -29,17 +29,16 @@ fn load(src: &str) -> Arc<Code> {
 fn program(preds: &str, query: &str) -> String {
     format!(
         "data bit = a | b
-data bits = nil | cons(bit, bits)
-Ext: out : ch(bits)
+Ext: out : ch(list(bit))
 
 pred bit : −bit
 bit(d) :- d = a . 0
 bit(d) :- d = b . 0
-pred gen : −bits
+pred gen : −list(bit)
 gen(y) :- y = nil . 0
-gen(y) :- (∃d:bit) (∃t:bits) y = cons(d, t) . bit(d) . gen(t) . y = cons(d, t) . 0
+gen(y) :- (∃d:bit) (∃t:list(bit)) y = cons(d, t) . bit(d) . gen(t) . y = cons(d, t) . 0
 {preds}
-P₀ = (∃r:bits) if {query}(r) then out⟨cons(a, nil)⟩ . 0 else out⟨nil⟩ . 0
+P₀ = (∃r:list(bit)) if {query}(r) then out⟨cons(a, nil)⟩ . 0 else out⟨nil⟩ . 0
 "
     )
 }
@@ -76,8 +75,8 @@ fn a_term_that_is_not_ground_is_not_marked() {
     // of `v = cons(b, x)`.
     fails_at_once(
         &program(
-            "pred cyc : −bits
-cyc(r) :- (∃x:bits) (∃v:bits) x = cons(a, v) . v = cons(b, x) . gen(x) . gen(v) . r = nil . 0
+            "pred cyc : −list(bit)
+cyc(r) :- (∃x:list(bit)) (∃v:list(bit)) x = cons(a, v) . v = cons(b, x) . gen(x) . gen(v) . r = nil . 0
 ",
             "cyc",
         ),
@@ -93,11 +92,11 @@ fn a_mark_does_not_outlive_a_binding_it_relies_on() {
     // check of `x = cons(b, y)` in the second clause, where `y` holds `c`.
     fails_at_once(
         &program(
-            "pred q : −bits × −bits
+            "pred q : −list(bit) × −list(bit)
 q(x, y) :- x = nil . gen(y) . 0
 q(x, y) :- x = cons(b, y) . gen(x) . gen(y) . 0
-pred late : −bits
-late(r) :- (∃v:bits) (∃c:bits) (∃u:bits) c = cons(a, v) . q(v, cons(a, c)) . u = cons(a, c) . v = cons(b, nil) . r = nil . 0
+pred late : −list(bit)
+late(r) :- (∃v:list(bit)) (∃c:list(bit)) (∃u:list(bit)) c = cons(a, v) . q(v, cons(a, c)) . u = cons(a, c) . v = cons(b, nil) . r = nil . 0
 ",
             "late",
         ),
@@ -114,19 +113,18 @@ fn a_long_list_reversed_twice_is_the_list() {
         (0..400).fold("nil".to_string(), |t, i| format!("cons({}, {t})", if i % 3 == 0 { "b" } else { "a" }));
     let src = format!(
         "data bit = a | b
-data bits = nil | cons(bit, bits)
-Ext: out : ch(bits)
+Ext: out : ch(list(bit))
 
-pred app : +bits × +bits × −bits
+pred app : +list(bit) × +list(bit) × −list(bit)
 app(xs, ys, zs) :- xs = nil . zs = ys . 0
-app(xs, ys, zs) :- (∃x:bit) (∃t:bits) (∃r:bits) xs = cons(x, t) . app(t, ys, r) . zs = cons(x, r) . 0
-pred nrev : +bits × −bits
+app(xs, ys, zs) :- (∃x:bit) (∃t:list(bit)) (∃r:list(bit)) xs = cons(x, t) . app(t, ys, r) . zs = cons(x, r) . 0
+pred nrev : +list(bit) × −list(bit)
 nrev(xs, ys) :- xs = nil . ys = nil . 0
-nrev(xs, ys) :- (∃x:bit) (∃t:bits) (∃r:bits) xs = cons(x, t) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
-pred twice : −bits
-twice(w) :- (∃v:bits) nrev({list}, v) . nrev(v, w) . 0
+nrev(xs, ys) :- (∃x:bit) (∃t:list(bit)) (∃r:list(bit)) xs = cons(x, t) . nrev(t, r) . app(r, cons(x, nil), ys) . 0
+pred twice : −list(bit)
+twice(w) :- (∃v:list(bit)) nrev({list}, v) . nrev(v, w) . 0
 
-P₀ = (∃w:bits) once twice(w) . out⟨w⟩ . 0
+P₀ = (∃w:list(bit)) once twice(w) . out⟨w⟩ . 0
 "
     );
     let code = load(&src);

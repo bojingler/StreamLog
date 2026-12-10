@@ -6,7 +6,10 @@ use streamlog_core::{AllKind, Integer};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum STy {
-    Named(String, Pos),
+    /// A base type, or a data type applied to its type arguments (none for `δ`).
+    Named(String, Vec<STy>, Pos),
+    /// A type parameter; the flag says whether it is name-free, `⋄α` (§1.9).
+    Param(String, bool, Pos),
     Ch(Box<STy>),
     Fut(Box<STy>),
     Set(Box<STy>),
@@ -16,9 +19,13 @@ pub enum STy {
 pub enum STerm {
     Ident(String, Pos),
     Int(Integer, Pos),
+    /// A rational literal `n/d`, with its sign on the numerator (§1.2).
+    Rat(Integer, Integer, Pos),
     Str(String, Pos),
     App(String, Vec<STerm>, Pos),
     SetLit(Vec<STerm>, Pos),
+    /// A type ascription `(t : τ)` (§1.3).
+    Asc(Box<STerm>, STy, Pos),
 }
 
 impl STerm {
@@ -26,6 +33,8 @@ impl STerm {
         match self {
             STerm::Ident(_, p)
             | STerm::Int(_, p)
+            | STerm::Rat(_, _, p)
+            | STerm::Asc(_, _, p)
             | STerm::Str(_, p)
             | STerm::App(_, _, p)
             | STerm::SetLit(_, p) => *p,
@@ -89,7 +98,7 @@ pub enum SParam {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SItem {
-    Data { name: String, alts: Vec<(String, Vec<STy>)>, pos: Pos },
+    Data { name: String, params: Vec<(String, bool, Pos)>, alts: Vec<(String, Vec<STy>)>, pos: Pos },
     Ext { name: String, ty: STy, pos: Pos },
     Pred { name: String, params: Vec<SParam>, pos: Pos },
     Table { name: String, params: Vec<SParam>, rows: Vec<Vec<STerm>>, pos: Pos },

@@ -1,15 +1,21 @@
-//! Well-formedness and the static semantics of StreamLog (specification §1.2, §1.6, §2,
-//! §3.6): a program that passes [`check_program`] satisfies the standing hypotheses of §4.
+//! Well-formedness and the static semantics of StreamLog (specification §1.2, §1.6, §1.9,
+//! §2, §3.6): a program that passes [`check_program`] is accepted in the sense of §2.5, so it
+//! satisfies the standing hypotheses of §4.
 
 mod eligible;
 mod typing;
 
 pub use eligible::{gpu_eligible, reach};
-pub use typing::{Caps, Checker, Delta, Gamma, Obligations, cap_name, ground, mark_ground, mark_unify};
+pub use typing::{
+    CallInstance, Caps, Checker, Delta, Gamma, Obligations, Sigma, cap_name, ground, mark_ground, mark_unify,
+    sig_params,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use streamlog_core::{Cap, Mode, ParamTy, Program, Symbol, Term, Ty};
+use streamlog_core::{
+    Action, Cap, DataDecl, Goal, Infer, Mode, ParamTy, Proc, Program, Symbol, Term, Ty, is_builtin_symbol,
+};
 
 /// A rejection of a program: where it was found and why.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -26,93 +32,134 @@ impl fmt::Display for CheckError {
 
 impl std::error::Error for CheckError {}
 
-/// Name-free types (§1.2): neither `ch(·)` nor `fut(·)` occurs in the type or in the
-/// constructor signatures of any data type reachable from it.
+/// Name-free types (§1.2): none of `ch(·)`, `fut(·)` and an unrestricted type parameter
+/// occurs in the type or in the constructor argument types of an instance reachable from
+/// it. A name-free parameter `⋄α` counts as name-free.
 pub fn name_free(prog: &Program, ty: &Ty) -> bool {
-    fn go(prog: &Program, ty: &Ty, seen: &mut BTreeSet<Symbol>) -> bool {
-        match ty {
-            Ty::Int | Ty::Str => true,
-            Ty::Ch(_) | Ty::Fut(_) => false,
-            Ty::Set(t) => go(prog, t, seen),
-            Ty::Data(d) => {
-                if !seen.insert(d.clone()) {
-                    return true;
-                }
-                match prog.data(d) {
-                    Some(decl) => decl.alts.iter().all(|(_, tys)| tys.iter().all(|t| go(prog, t, seen))),
-                    None => false,
-                }
-            }
-        }
-    }
-    go(prog, ty, &mut BTreeSet::new())
+    Infer::new(&prog.datas).name_free(ty)
 }
 
-/// The inhabited data types (§1.2): the least set such that `δ` is inhabited if it has a
-/// constant, or a constructor all of whose argument types are inhabited. Base types and
-/// set types are always inhabited. The definition is applied to name-free types; channel
-/// and future types are treated as uninhabited, since no name exists in the empty world.
-fn inhabited_datas(prog: &Program) -> BTreeSet<Symbol> {
-    fn inhabited(ty: &Ty, known: &BTreeSet<Symbol>) -> bool {
-        match ty {
-            Ty::Int | Ty::Str | Ty::Set(_) => true,
-            Ty::Ch(_) | Ty::Fut(_) => false,
-            Ty::Data(d) => known.contains(d),
-        }
-    }
-    let mut known = BTreeSet::new();
-    loop {
-        let before = known.len();
-        for decl in &prog.datas {
-            if decl.alts.iter().any(|(_, tys)| tys.iter().all(|t| inhabited(t, &known))) {
-                known.insert(decl.name.clone());
-            }
-        }
-        if known.len() == before {
-            return known;
-        }
-    }
-}
-
-/// External types (§1.2): name-free and inhabited. Every value of an external type is
-/// typable in the empty world, and at least one exists.
-pub fn external(prog: &Program, ty: &Ty) -> bool {
-    let known = inhabited_datas(prog);
-    let inhabited = match ty {
-        Ty::Int | Ty::Str | Ty::Set(_) => true,
-        Ty::Ch(_) | Ty::Fut(_) => false,
-        Ty::Data(d) => known.contains(d),
-    };
-    name_free(prog, ty) && inhabited
-}
-
-/// Every type written in the program is well-formed: data types are declared and set
-/// element types are name-free (§1.2).
-fn type_ok(prog: &Program, ty: &Ty) -> Result<(), String> {
+/// Whether a closed name-free type is inhabited (§1.2): the least set such that base types
+/// and set types are inhabited, and `δ(τ̄)` is if its declaration has a constant, or a
+/// constructor all of whose argument types at `τ̄` are inhabited. Finitely many instances
+/// are reachable from a closed type (§1.9), so the search ends; an instance met again on
+/// the way contributes nothing, since a value is finite.
+fn inhabited(prog: &Program, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
     match ty {
-        Ty::Int | Ty::Str => Ok(()),
-        Ty::Data(d) if prog.data(d).is_some() => Ok(()),
-        Ty::Data(d) => Err(format!("the data type `{d}` is not declared")),
-        Ty::Ch(t) | Ty::Fut(t) => type_ok(prog, t),
+        Ty::Int | Ty::Rat | Ty::Str | Ty::Set(_) => true,
+        Ty::Ch(_) | Ty::Fut(_) | Ty::Param(..) | Ty::Meta(_) => false,
+        Ty::Data(d, args) => {
+            if visiting.contains(ty) {
+                return false;
+            }
+            let Some(decl) = prog.data(d) else { return false };
+            visiting.push(ty.clone());
+            let sigma = decl.sigma(args);
+            let found = decl
+                .alts
+                .iter()
+                .any(|(_, tys)| tys.iter().all(|t| inhabited(prog, &t.instantiate(&sigma), visiting)));
+            visiting.pop();
+            found
+        }
+    }
+}
+
+/// External types (§1.2): closed, name-free and inhabited. Every value of an external type
+/// is typable in the empty world, and at least one exists.
+pub fn external(prog: &Program, ty: &Ty) -> bool {
+    ty.is_closed() && name_free(prog, ty) && inhabited(prog, ty, &mut Vec::new())
+}
+
+/// Which type parameters a type written in the program may mention.
+#[derive(Clone, Copy)]
+enum Scope<'s> {
+    /// None: tables, environment channels, the initial process (§1.9).
+    Closed,
+    /// Those listed: the parameters of a data declaration, or of the signature whose clause
+    /// the type is written in.
+    Only(&'s [(Symbol, bool)]),
+    /// Any: a signature, whose parameters are those that occur in it.
+    Signature,
+}
+
+/// Every type written in the program is well-formed (§1.2, §1.9): data types are declared and
+/// applied to as many types as they have parameters, a marked parameter of a declaration
+/// is given a name-free type, set element types are name-free, and the type parameters are
+/// those in scope.
+fn type_ok(prog: &Program, inf: &Infer<'_>, ty: &Ty, scope: Scope<'_>) -> Result<(), String> {
+    match ty {
+        Ty::Int | Ty::Rat | Ty::Str => Ok(()),
+        Ty::Param(a, nf) => match scope {
+            Scope::Signature => Ok(()),
+            Scope::Only(params) if params.iter().any(|(b, m)| b == a && m == nf) => Ok(()),
+            Scope::Only(params) => {
+                let other = params.iter().find(|(b, m)| b == a && m != nf);
+                let hint = match other {
+                    Some((b, m)) => format!(
+                        "; {} is, and the mark is part of the spelling of a parameter, so write it the same way everywhere",
+                        Ty::Param(b.clone(), *m)
+                    ),
+                    None => String::new(),
+                };
+                Err(format!(
+                    "the type parameter {ty} is not in scope here{hint}: a clause may mention the parameters of its signature only, and a data declaration those it lists (§1.9)"
+                ))
+            }
+            Scope::Closed => Err(format!(
+                "the type {ty} is a type parameter, and types here must be closed: tables, environment channels, the initial process and GPU-eligible predicates have no parameters (§1.9)"
+            )),
+        },
+        Ty::Data(d, args) => {
+            let Some(decl) = prog.data(d) else {
+                return Err(format!("the data type `{d}` is not declared"));
+            };
+            if args.len() != decl.params.len() {
+                return Err(format!(
+                    "the data type `{d}` takes {} type argument(s), {} given (§1.9)",
+                    decl.params.len(),
+                    args.len()
+                ));
+            }
+            for (arg, (p, nf)) in args.iter().zip(&decl.params) {
+                type_ok(prog, inf, arg, scope)?;
+                if *nf && !inf.name_free(arg) {
+                    return Err(format!(
+                        "{ty}: the parameter {} of `{d}` is name-free, and {arg} is not a name-free type (§1.9)",
+                        streamlog_core::param_to_string(p, true)
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Ty::Ch(t) | Ty::Fut(t) => type_ok(prog, inf, t, scope),
         Ty::Set(t) => {
-            type_ok(prog, t)?;
-            if name_free(prog, t) {
+            type_ok(prog, inf, t, scope)?;
+            if inf.name_free(t) {
                 Ok(())
             } else {
                 Err(format!(
-                    "`set({t})`: the element type of a set must be name-free (§1.2); use a data type such as a list for channels or futures"
+                    "`set({t})` is not a type: the element type of a set must be name-free (§1.2), and channels, futures and unrestricted type parameters are not; use `list(…)` for channels or futures, or a name-free parameter `⋄α`"
                 ))
             }
         }
+        Ty::Meta(_) => Err("an unknown of inference is not a type of the program".into()),
     }
 }
 
-fn types_in_proc(p: &streamlog_core::Proc, out: &mut Vec<Ty>) {
-    use streamlog_core::Proc;
+fn types_in_proc(p: &Proc, out: &mut Vec<Ty>) {
     match p {
         Proc::Nil => {}
-        Proc::Act(_, rest) => types_in_proc(rest, out),
-        Proc::If(_, a, b) | Proc::Par(a, b) => {
+        Proc::Act(act, rest) => {
+            types_in_action(act, out);
+            types_in_proc(rest, out)
+        }
+        Proc::If(q, a, b) => {
+            q.args.iter().for_each(|t| types_in_term(t, out));
+            types_in_proc(a, out);
+            types_in_proc(b, out);
+        }
+        Proc::Par(a, b) => {
             types_in_proc(a, out);
             types_in_proc(b, out);
         }
@@ -123,11 +170,49 @@ fn types_in_proc(p: &streamlog_core::Proc, out: &mut Vec<Ty>) {
     }
 }
 
-fn types_in_goal(g: &streamlog_core::Goal, out: &mut Vec<Ty>) {
-    use streamlog_core::Goal;
+fn types_in_action(a: &Action, out: &mut Vec<Ty>) {
+    let mut terms = |ts: &[&Term]| ts.iter().for_each(|t| types_in_term(t, out));
+    match a {
+        Action::Send(k, t) | Action::Unify(k, t) => terms(&[k, t]),
+        Action::Recv(k, _) | Action::Wait(k, _) => terms(&[k]),
+        Action::Bind(_, t) => terms(&[t]),
+        Action::Call(_, es) | Action::Spawn(_, es) => {
+            for e in es {
+                if let streamlog_core::Actual::Term(t) = e {
+                    types_in_term(t, out);
+                }
+            }
+        }
+        Action::Once(q) => q.args.iter().for_each(|t| types_in_term(t, out)),
+        Action::All(_, d, t, q) => {
+            terms(&[d, t]);
+            q.args.iter().for_each(|t| types_in_term(t, out));
+        }
+    }
+}
+
+/// The types written in ascriptions inside a term.
+fn types_in_term(t: &Term, out: &mut Vec<Ty>) {
+    t.any_subterm(true, |u| {
+        if let Term::Asc(b) = u {
+            out.push(b.1.clone());
+        }
+        false
+    });
+}
+
+fn types_in_goal(g: &Goal, out: &mut Vec<Ty>) {
     match g {
         Goal::True => {}
-        Goal::Unify(_, _, rest) | Goal::Call(_, rest) => types_in_goal(rest, out),
+        Goal::Unify(a, b, rest) => {
+            types_in_term(a, out);
+            types_in_term(b, out);
+            types_in_goal(rest, out)
+        }
+        Goal::Call(q, rest) => {
+            q.args.iter().for_each(|t| types_in_term(t, out));
+            types_in_goal(rest, out)
+        }
         Goal::Exists(_, ty, rest) => {
             out.push(ty.clone());
             types_in_goal(rest, out);
@@ -135,38 +220,198 @@ fn types_in_goal(g: &streamlog_core::Goal, out: &mut Vec<Ty>) {
     }
 }
 
-/// Checks that a program is well-formed and well-typed (§1.6, §2): the standing hypotheses
-/// of §4. Every error found is reported. Runs on a stack that holds the deepest program
-/// the parsers accept (`streamlog_core::deep`).
+/// The predicates and procedures a body uses (§1.9): calls, spawned calls and the
+/// predicates of query forms; built-ins are not declarations.
+fn uses_in_goal(g: &Goal, out: &mut BTreeSet<Symbol>) {
+    match g {
+        Goal::True => {}
+        Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => uses_in_goal(rest, out),
+        Goal::Call(q, rest) => {
+            if !is_builtin_symbol(q.pred.as_str()) {
+                out.insert(q.pred.clone());
+            }
+            uses_in_goal(rest, out)
+        }
+    }
+}
+
+fn uses_in_proc(p: &Proc, out: &mut BTreeSet<Symbol>) {
+    let query = |pred: &Symbol, out: &mut BTreeSet<Symbol>| {
+        if !is_builtin_symbol(pred.as_str()) {
+            out.insert(pred.clone());
+        }
+    };
+    match p {
+        Proc::Nil => {}
+        Proc::Act(act, rest) => {
+            match act {
+                Action::Call(q, _) | Action::Spawn(q, _) => {
+                    out.insert(q.clone());
+                }
+                Action::Once(q) | Action::All(_, _, _, q) => query(&q.pred, out),
+                _ => {}
+            }
+            uses_in_proc(rest, out)
+        }
+        Proc::If(q, a, b) => {
+            query(&q.pred, out);
+            uses_in_proc(a, out);
+            uses_in_proc(b, out);
+        }
+        Proc::Par(a, b) => {
+            uses_in_proc(a, out);
+            uses_in_proc(b, out);
+        }
+        Proc::NewChan(_, _, _, rest) | Proc::NewFut(_, _, rest) | Proc::Exists(_, _, rest) => {
+            uses_in_proc(rest, out)
+        }
+    }
+}
+
+/// The strongly connected components of a graph, as a map from each node to the number of
+/// its component (Tarjan's algorithm, iterative).
+fn components(nodes: &[Symbol], edges: &BTreeMap<Symbol, BTreeSet<Symbol>>) -> BTreeMap<Symbol, usize> {
+    let index_of: BTreeMap<&Symbol, usize> = nodes.iter().enumerate().map(|(i, n)| (n, i)).collect();
+    let succ: Vec<Vec<usize>> = nodes
+        .iter()
+        .map(|n| edges.get(n).into_iter().flatten().filter_map(|m| index_of.get(m).copied()).collect())
+        .collect();
+    let n = nodes.len();
+    let (mut index, mut low, mut on) = (vec![usize::MAX; n], vec![0; n], vec![false; n]);
+    let (mut comp, mut stack, mut next, mut ncomp) = (vec![usize::MAX; n], Vec::new(), 0, 0);
+    for root in 0..n {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        let mut work = vec![(root, 0usize)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on[root] = true;
+        while let Some(&mut (v, ref mut i)) = work.last_mut() {
+            if *i < succ[v].len() {
+                let w = succ[v][*i];
+                *i += 1;
+                if index[w] == usize::MAX {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on[w] = true;
+                    work.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                work.pop();
+                if let Some(&(u, _)) = work.last() {
+                    low[u] = low[u].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    while let Some(w) = stack.pop() {
+                        on[w] = false;
+                        comp[w] = ncomp;
+                        if w == v {
+                            break;
+                        }
+                    }
+                    ncomp += 1;
+                }
+            }
+        }
+    }
+    nodes.iter().cloned().zip(comp).collect()
+}
+
+/// The rule on recursive groups for data (§1.9): where a declaration uses a member of its
+/// own group, every type argument of that use is a parameter of the using declaration.
+fn data_groups(prog: &Program) -> Vec<(Symbol, String)> {
+    let nodes: Vec<Symbol> = prog.datas.iter().map(|d| d.name.clone()).collect();
+    let mut edges: BTreeMap<Symbol, BTreeSet<Symbol>> = BTreeMap::new();
+    let uses = |d: &DataDecl| {
+        let mut found: Vec<(Symbol, Vec<Ty>)> = Vec::new();
+        for (_, tys) in &d.alts {
+            for t in tys {
+                t.any(&mut |u| {
+                    if let Ty::Data(e, args) = u {
+                        found.push((e.clone(), args.clone()));
+                    }
+                    false
+                });
+            }
+        }
+        found
+    };
+    for d in &prog.datas {
+        edges.insert(d.name.clone(), uses(d).into_iter().map(|(e, _)| e).collect());
+    }
+    let comp = components(&nodes, &edges);
+    let mut errors = Vec::new();
+    for d in &prog.datas {
+        for (e, args) in uses(d) {
+            if comp.get(&e) != comp.get(&d.name) {
+                continue;
+            }
+            if let Some(bad) =
+                args.iter().find(|a| !matches!(a, Ty::Param(p, nf) if d.params.contains(&(p.clone(), *nf))))
+            {
+                let used = Ty::Data(e.clone(), args.clone());
+                errors.push((
+                    d.name.clone(),
+                    format!(
+                        "`{}` uses {used}, a member of its own recursive group, at the type {bad}, which is not a type parameter of `{}`: no polymorphic recursion, so that a program has finitely many instances (§1.9)",
+                        d.name, d.name
+                    ),
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// Checks that a program is accepted (§2.5): well-formed, including type parameters and
+/// recursive groups (§1.9), well-typed, and determined (§2.7). This makes it satisfy the
+/// standing hypotheses of §4. Every error found is reported. Runs on a stack that holds the
+/// deepest program the parsers accept (`streamlog_core::deep`).
 pub fn check_program(prog: &Program) -> Result<(), Vec<CheckError>> {
-    streamlog_core::deep(|| check(prog))
+    streamlog_core::deep(|| check(prog.as_written()))
 }
 
 fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
     let mut errors = Vec::new();
     let mut fail = |place: String, msg: String| errors.push(CheckError { place, msg });
     let checker = Checker::new(prog);
+    let inf = Infer::new(&prog.datas);
     let delta0 = prog.delta0();
 
     // Declarations.
     let mut ctors = BTreeSet::new();
     for decl in &prog.datas {
+        let place = format!("data {}", decl.name);
+        let distinct: BTreeSet<&Symbol> = decl.params.iter().map(|(a, _)| a).collect();
+        if distinct.len() != decl.params.len() {
+            fail(
+                place.clone(),
+                "the type parameters of a data declaration are pairwise distinct (§1.9)".into(),
+            );
+        }
         for (alt, tys) in &decl.alts {
             if !ctors.insert(alt.clone()) {
-                fail(
-                    format!("data {}", decl.name),
-                    format!("the constructor `{alt}` is declared more than once"),
-                );
+                fail(place.clone(), format!("the constructor `{alt}` is declared more than once"));
             }
             for ty in tys {
-                if let Err(msg) = type_ok(prog, ty) {
-                    fail(format!("data {}", decl.name), msg);
+                if let Err(msg) = type_ok(prog, &inf, ty, Scope::Only(&decl.params)) {
+                    fail(place.clone(), msg);
                 }
             }
         }
     }
+    for (d, msg) in data_groups(prog) {
+        fail(format!("data {d}"), msg);
+    }
     for (c, payload) in &prog.ext {
-        if let Err(msg) = type_ok(prog, payload) {
+        if let Err(msg) = type_ok(prog, &inf, payload, Scope::Closed) {
             fail(format!("ext {c}"), msg);
         } else if !external(prog, payload) {
             fail(
@@ -178,8 +423,10 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
         }
     }
     for (p, sig) in &prog.preds {
+        let scope =
+            if sig.kind == streamlog_core::PredKind::Table { Scope::Closed } else { Scope::Signature };
         for (_, ty) in &sig.params {
-            if let Err(msg) = type_ok(prog, ty) {
+            if let Err(msg) = type_ok(prog, &inf, ty, scope) {
                 fail(format!("signature of {p}"), msg);
             }
         }
@@ -190,7 +437,7 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
     for (q, sig) in &prog.procs {
         for param in &sig.params {
             let (ParamTy::Val(_, ty) | ParamTy::Prom(ty)) = param;
-            if let Err(msg) = type_ok(prog, ty) {
+            if let Err(msg) = type_ok(prog, &inf, ty, Scope::Signature) {
                 fail(format!("signature of {q}"), msg);
             }
         }
@@ -209,8 +456,12 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
                 continue;
             }
             for (cell, (_, ty)) in row.iter().zip(&sig.params) {
-                let constant = matches!(cell, Term::Int(_) | Term::Str(_))
-                    || matches!(cell, Term::Ctor(_, args) if args.is_empty());
+                let bare = match cell {
+                    Term::Asc(b) => &b.0,
+                    other => other,
+                };
+                let constant = matches!(bare, Term::Int(_) | Term::Rat(_) | Term::Str(_))
+                    || matches!(bare, Term::Ctor(_, args) if args.is_empty());
                 if !constant {
                     fail(
                         place.clone(),
@@ -225,12 +476,47 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
         }
     }
 
-    // Pure clauses: well-typed and well-moded (§2.4), under the empty `Δ`.
+    // The dependency graph of predicates and procedures, for the rule on recursive groups.
+    let mut nodes: Vec<Symbol> = prog.preds.keys().cloned().collect();
+    nodes.extend(prog.procs.keys().cloned());
+    let mut edges: BTreeMap<Symbol, BTreeSet<Symbol>> = BTreeMap::new();
+    for (p, clauses) in &prog.clauses {
+        let set = edges.entry(p.clone()).or_default();
+        clauses.iter().for_each(|c| uses_in_goal(&c.body, set));
+    }
+    for (q, clauses) in &prog.proc_clauses {
+        let set = edges.entry(q.clone()).or_default();
+        clauses.iter().for_each(|c| uses_in_proc(&c.body, set));
+    }
+    let comp = components(&nodes, &edges);
+    let group_rule = |caller: &Symbol,
+                      params: &[(Symbol, bool)],
+                      calls: Vec<CallInstance>|
+     -> Result<(), String> {
+        for call in calls {
+            if comp.get(&call.callee) != comp.get(caller) {
+                continue;
+            }
+            for ((p, nf), ty) in &call.sigma {
+                if !matches!(ty, Ty::Param(a, m) if params.contains(&(a.clone(), *m))) {
+                    return Err(format!(
+                        "`{caller}` uses `{}`, a member of its own recursive group, at the instance {} ↦ {ty}, and {ty} is not a type parameter of `{caller}`: no polymorphic recursion, so that a program has finitely many instances (§1.9)",
+                        call.callee,
+                        streamlog_core::param_to_string(p, *nf)
+                    ));
+                }
+            }
+        }
+        Ok(())
+    };
+
+    // Pure clauses: well-typed, well-moded and determined (§2.4, §2.7), under the empty `Δ`.
     for (p, clauses) in &prog.clauses {
         let Some(sig) = prog.preds.get(p) else {
             fail(format!("clause of {p}"), "the head symbol is not declared by `pred` (§1.6)".into());
             continue;
         };
+        let params = sig_params(sig.params.iter().map(|(_, t)| t));
         for (i, clause) in clauses.iter().enumerate() {
             let place = format!("clause {} of {p}", i + 1);
             if clause.params.len() != sig.params.len()
@@ -244,7 +530,9 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
             }
             let mut body_types = Vec::new();
             types_in_goal(&clause.body, &mut body_types);
-            if let Some(msg) = body_types.iter().find_map(|t| type_ok(prog, t).err()) {
+            if let Some(msg) =
+                body_types.iter().find_map(|t| type_ok(prog, &inf, t, Scope::Only(&params)).err())
+            {
                 fail(place, msg);
                 continue;
             }
@@ -256,13 +544,19 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
                     obligations.insert(y.clone());
                 }
             }
-            if let Err(msg) = checker.goal(&obligations, &gamma, &Delta::new(), &clause.body) {
-                fail(place, msg);
+            match checker.unit_goal(&obligations, &gamma, &Delta::new(), &clause.body) {
+                Err(msg) => fail(place, msg),
+                Ok(calls) => {
+                    if let Err(msg) = group_rule(p, &params, calls) {
+                        fail(place, msg);
+                    }
+                }
             }
         }
     }
 
-    // Procedures: exactly one clause, sequential, well-typed under `Δ₀` (§1.6, §2.5).
+    // Procedures: exactly one clause, sequential, well-typed under `Δ₀` and determined
+    // (§1.6, §2.5, §2.7).
     for (q, sig) in &prog.procs {
         let clauses = prog.proc_clauses.get(q).map(Vec::as_slice).unwrap_or(&[]);
         let [clause] = clauses else {
@@ -283,9 +577,13 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
             fail(place, "a procedure body is a sequential process: it contains no `|` (§1.6)".into());
             continue;
         }
+        let params = sig_params(sig.params.iter().map(|p| match p {
+            ParamTy::Val(_, t) | ParamTy::Prom(t) => t,
+        }));
         let mut body_types = Vec::new();
         types_in_proc(&clause.body, &mut body_types);
-        if let Some(msg) = body_types.iter().find_map(|t| type_ok(prog, t).err()) {
+        if let Some(msg) = body_types.iter().find_map(|t| type_ok(prog, &inf, t, Scope::Only(&params)).err())
+        {
             fail(place, msg);
             continue;
         }
@@ -305,9 +603,9 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
                 }
             }
         }
-        match checker.proc(&obligations, &gamma, &delta0, &pv, &clause.body) {
+        match checker.unit_proc(&obligations, &gamma, &delta0, &pv, &clause.body) {
             Err(msg) => fail(place, msg),
-            Ok(used) => {
+            Ok((used, calls)) => {
                 // Π₀ is exactly the promise parameters: none may be left over.
                 for y in pv.keys() {
                     if !used.contains_key(&Cap::Var(y.clone())) {
@@ -319,19 +617,22 @@ fn check(prog: &Program) -> Result<(), Vec<CheckError>> {
                         );
                     }
                 }
+                if let Err(msg) = group_rule(q, &params, calls) {
+                    fail(place.clone(), msg);
+                }
             }
         }
     }
 
-    // The initial process: ∅;·;Δ₀;∅ ⊢ P₀.
+    // The initial process: ∅;·;Δ₀;∅ ⊢ P₀, with closed types (§1.6, §1.9), determined.
     let mut main_types = Vec::new();
     types_in_proc(&prog.main, &mut main_types);
-    if let Some(msg) = main_types.iter().find_map(|t| type_ok(prog, t).err()) {
+    if let Some(msg) = main_types.iter().find_map(|t| type_ok(prog, &inf, t, Scope::Closed).err()) {
         fail("main".into(), msg);
     } else {
-        match checker.proc(&Obligations::new(), &Gamma::new(), &delta0, &BTreeMap::new(), &prog.main) {
+        match checker.unit_proc(&Obligations::new(), &Gamma::new(), &delta0, &BTreeMap::new(), &prog.main) {
             Err(msg) => fail("main".into(), msg),
-            Ok(used) if !used.is_empty() => {
+            Ok((used, _)) if !used.is_empty() => {
                 let names: Vec<String> = used.keys().map(cap_name).collect();
                 fail(
                     "main".into(),

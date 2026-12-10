@@ -17,7 +17,7 @@ use streamlog_psi::{
 };
 use streamlog_syntax::{MAX_NESTING, load_formal, load_kl1, program_to_kl1};
 
-const BITS: &str = "data bit = a | b\ndata bits = nil | cons(bit, bits)\n";
+const BITS: &str = "data bit = a | b\n";
 
 /// `cons(a, cons(a, … nil))` with `n` elements, the last one `last`.
 fn list(n: usize, last: &str) -> Term {
@@ -80,18 +80,18 @@ fn run_pim(code: &Arc<Code>, workers: usize, inputs: Vec<Term>) -> Vec<Term> {
 #[test]
 fn a_list_of_a_million_elements_is_built_sent_and_printed() {
     let doublings = 20;
-    let exists: String = (1..doublings).map(|i| format!("(∃x{i}:bits) ")).collect();
+    let exists: String = (1..doublings).map(|i| format!("(∃x{i}:list(bit)) ")).collect();
     let mut chain = vec!["dbl(cons(a, nil), x1)".to_string()];
     chain.extend((1..doublings - 1).map(|i| format!("dbl(x{i}, x{})", i + 1)));
     chain.push(format!("dbl(x{}, r)", doublings - 1));
     let src = format!(
-        "{BITS}Ext: out : ch(bits)
-pred dbl : +bits × −bits
+        "{BITS}Ext: out : ch(list(bit))
+pred dbl : +list(bit) × −list(bit)
 dbl(x, y) :- x = nil . y = nil . 0
-dbl(x, y) :- (∃d:bit) (∃t:bits) (∃u:bits) x = cons(d, t) . dbl(t, u) . y = cons(d, cons(d, u)) . 0
-pred big : −bits
+dbl(x, y) :- (∃d:bit) (∃t:list(bit)) (∃u:list(bit)) x = cons(d, t) . dbl(t, u) . y = cons(d, cons(d, u)) . 0
+pred big : −list(bit)
 big(r) :- {exists}{} . 0
-P₀ = (∃r:bits) if big(r) then out⟨r⟩ . 0 else out⟨nil⟩ . 0
+P₀ = (∃r:list(bit)) if big(r) then out⟨r⟩ . 0 else out⟨nil⟩ . 0
 ",
         chain.join(" . ")
     );
@@ -112,9 +112,9 @@ P₀ = (∃r:bits) if big(r) then out⟨r⟩ . 0 else out⟨nil⟩ . 0
 #[test]
 fn deep_values_from_the_environment_are_typed_compared_and_echoed() {
     let src = format!(
-        "{BITS}Ext: inp : ch(bits)
-Ext: out : ch(bits)
-pred same : +bits × +bits
+        "{BITS}Ext: inp : ch(list(bit))
+Ext: out : ch(list(bit))
+pred same : +list(bit) × +list(bit)
 same(x, y) :- x = y . 0
 P₀ = inp(x) . inp(y) . if same(x, y) then out⟨x⟩ . 0 else out⟨nil⟩ . 0
 "
@@ -143,8 +143,8 @@ impl Environment for Inputs {
 #[test]
 fn the_reference_machine_validates_a_run_with_a_deep_value() {
     let src = format!(
-        "{BITS}Ext: inp : ch(bits)
-Ext: out : ch(bits)
+        "{BITS}Ext: inp : ch(list(bit))
+Ext: out : ch(list(bit))
 P₀ = inp(x) . out⟨x⟩ . 0
 "
     );

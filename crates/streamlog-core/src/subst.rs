@@ -157,7 +157,8 @@ fn occurs(x: &Var, t: &Term, bindings: &BTreeMap<Var, Term>) -> bool {
                 }
             }
             Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
-            Term::Int(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => {}
+            Term::Asc(b) => stack.push(&b.0),
+            Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => {}
         }
     }
     false
@@ -203,6 +204,11 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
                 }
             }
             (Term::Str(x), Term::Str(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Term::Rat(x), Term::Rat(y)) => {
                 if x != y {
                     return false;
                 }

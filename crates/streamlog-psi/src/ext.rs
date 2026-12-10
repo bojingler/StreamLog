@@ -122,21 +122,29 @@ pub fn ext(prog: &Program, p: &Symbol) -> Result<Vec<Vec<Term>>, String> {
 // ---------------------------------------------------------------------------------------
 // The definition, literally
 
-fn const_ty(prog: &Program, t: &Term) -> Option<Ty> {
-    match t {
-        Term::Int(_) => Some(Ty::Int),
-        Term::Str(_) => Some(Ty::Str),
-        Term::Ctor(c, args) if args.is_empty() => {
-            prog.ctor(&c.name).map(|(d, _, _)| Ty::Data(d.name.clone()))
+/// Whether a term is a constant: a literal or a nullary constructor.
+fn is_constant(t: &Term) -> bool {
+    matches!(t, Term::Int(_) | Term::Rat(_) | Term::Str(_))
+        || matches!(t, Term::Ctor(_, args) if args.is_empty())
+}
+
+/// Whether the constant `c` has the type `τ`. A constant belongs to every type it has: an
+/// integer literal is an `int` and a `rat`, and a constant of a declaration with parameters
+/// has every instance of it (§1.2, §3.6).
+fn constant_has_type(prog: &Program, c: &Term, ty: &Ty) -> bool {
+    match (c, ty) {
+        (Term::Int(_), Ty::Int | Ty::Rat) | (Term::Rat(_), Ty::Rat) | (Term::Str(_), Ty::Str) => true,
+        (Term::Ctor(k, args), Ty::Data(d, _)) if args.is_empty() => {
+            prog.ctor(&k.name).is_some_and(|(decl, _, _)| &decl.name == d)
         }
-        _ => None,
+        _ => false,
     }
 }
 
-fn goal_constants(prog: &Program, g: &Goal, adom: &mut BTreeMap<Ty, BTreeSet<Term>>) {
+fn goal_constants(g: &Goal, consts: &mut BTreeSet<Term>) {
     let mut note = |t: &Term| {
-        if let Some(ty) = const_ty(prog, t) {
-            adom.entry(ty).or_default().insert(t.clone());
+        if is_constant(t) {
+            consts.insert(t.clone());
         }
     };
     match g {
@@ -144,35 +152,43 @@ fn goal_constants(prog: &Program, g: &Goal, adom: &mut BTreeMap<Ty, BTreeSet<Ter
         Goal::Unify(a, b, rest) => {
             note(a);
             note(b);
-            goal_constants(prog, rest, adom);
+            goal_constants(rest, consts);
         }
         Goal::Call(q, rest) => {
             q.args.iter().for_each(&mut note);
-            goal_constants(prog, rest, adom);
+            goal_constants(rest, consts);
         }
-        Goal::Exists(_, _, rest) => goal_constants(prog, rest, adom),
+        Goal::Exists(_, _, rest) => goal_constants(rest, consts),
     }
 }
 
-/// The typed active domain `adom_τ(p)`: the constants of each type that occur in `Cls_p`,
-/// in clause bodies or in rows of reachable tables.
-pub fn active_domain(prog: &Program, p: &Symbol) -> BTreeMap<Ty, BTreeSet<Term>> {
-    let mut adom: BTreeMap<Ty, BTreeSet<Term>> = BTreeMap::new();
+/// The constants that occur in `Cls_p`, in clause bodies or in rows of reachable tables.
+fn constants(prog: &Program, p: &Symbol) -> BTreeSet<Term> {
+    let mut consts = BTreeSet::new();
     for q in reach(prog, p) {
         if prog.preds.get(&q).map(|s| s.kind) == Some(PredKind::Table) {
             for row in prog.tables.get(&q).into_iter().flatten() {
-                for cell in row {
-                    if let Some(ty) = const_ty(prog, cell) {
-                        adom.entry(ty).or_default().insert(cell.clone());
-                    }
-                }
+                consts.extend(row.iter().filter(|c| is_constant(c)).cloned());
             }
         }
         for clause in prog.clauses.get(&q).into_iter().flatten() {
-            goal_constants(prog, &clause.body, &mut adom);
+            goal_constants(&clause.body, &mut consts);
         }
     }
-    adom
+    consts
+}
+
+/// The typed active domain `adom_τ(p)` for the given types: the constants of type `τ` that
+/// occur in `Cls_p`, in clause bodies or in rows of reachable tables.
+pub fn active_domain<'t>(
+    prog: &Program,
+    p: &Symbol,
+    tys: impl IntoIterator<Item = &'t Ty>,
+) -> BTreeMap<Ty, BTreeSet<Term>> {
+    let consts = constants(prog, p);
+    tys.into_iter()
+        .map(|ty| (ty.clone(), consts.iter().filter(|c| constant_has_type(prog, c, ty)).cloned().collect()))
+        .collect()
 }
 
 fn clause_vars(prog: &Program, q: &Symbol, clause: &PureClause) -> Vec<(Var, Ty)> {
@@ -217,7 +233,13 @@ fn holds(goal: &Goal, gamma: &Subst, interp: &Interp) -> Result<bool, String> {
 /// constants to all the variables of a clause is tried. Induced table clauses are the
 /// rows. `limit` bounds the number of assignments tried per clause and per round.
 pub fn ext_literal(prog: &Program, p: &Symbol, limit: usize) -> Result<Vec<Vec<Term>>, String> {
-    let adom = active_domain(prog, p);
+    let mut tys: Vec<Ty> = Vec::new();
+    for q in reach(prog, p) {
+        for clause in prog.clauses.get(&q).into_iter().flatten() {
+            tys.extend(clause_vars(prog, &q, clause).into_iter().map(|(_, t)| t));
+        }
+    }
+    let adom = active_domain(prog, p, &tys);
     let empty = BTreeSet::new();
     lfp(prog, p, |preds, interp| {
         let mut next = Interp::new();

@@ -1,9 +1,8 @@
 % Fixture of specification §5.1 (backend conformance).
 data node  = a | b | c | d
 data boxed = box(node)
-data pr    = pair(node, node)
 data arg   = wrap(set(node)) | plain
-Ext: report : ch(set(node)),  report2 : ch(set(node)),  reportb : ch(set(boxed)),  reportp : ch(set(pr)),
+Ext: report : ch(set(node)),  report2 : ch(set(node)),  reportb : ch(set(boxed)),  reportp : ch(set(pair(node, node))),
      reports : ch(set(string))
 
 table edge : −node × −node          rows (a,b), (a,c), (b,c), (c,d)

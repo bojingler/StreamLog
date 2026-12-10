@@ -258,20 +258,22 @@ impl Code {
     /// type. Channel and future types have no such values.
     /// A value may be deeper than the thread's stack, so this does not recurse.
     pub fn has_type(&self, v: &Term, ty: &Ty) -> bool {
-        let mut stack = vec![(v, ty)];
+        let mut stack = vec![(v, ty.clone())];
         while let Some((v, ty)) = stack.pop() {
-            match (v, ty) {
-                (Term::Int(_), Ty::Int) | (Term::Str(_), Ty::Str) => {}
-                (Term::Set(elems), Ty::Set(elem)) => stack.extend(elems.iter().map(|e| (e, &**elem))),
-                (Term::Ctor(c, args), Ty::Data(d)) => {
-                    let alt = self
-                        .datas
-                        .iter()
-                        .find(|decl| &decl.name == d)
-                        .and_then(|decl| decl.alts.get(c.idx as usize));
+            match (v, &ty) {
+                // The integers are among the rationals (§1.2).
+                (Term::Int(_), Ty::Int | Ty::Rat) | (Term::Rat(_), Ty::Rat) | (Term::Str(_), Ty::Str) => {}
+                (Term::Set(elems), Ty::Set(elem)) => {
+                    stack.extend(elems.iter().map(|e| (e, (**elem).clone())))
+                }
+                (Term::Ctor(c, args), Ty::Data(d, targs)) => {
+                    let decl = self.datas.iter().find(|decl| &decl.name == d);
+                    let alt = decl.and_then(|decl| decl.alts.get(c.idx as usize).map(|alt| (decl, alt)));
                     match alt {
-                        Some((name, tys)) if name == &c.name && tys.len() == args.len() => {
-                            stack.extend(args.iter().zip(tys));
+                        Some((decl, (name, tys))) if name == &c.name && tys.len() == args.len() => {
+                            // The constructor argument types at this instance (§1.9).
+                            let sigma = decl.sigma(targs);
+                            stack.extend(args.iter().zip(tys.iter().map(|t| t.instantiate(&sigma))));
                         }
                         _ => return false,
                     }
@@ -303,8 +305,10 @@ struct Compiler<'p> {
 fn closed(t: &Term) -> bool {
     match t {
         Term::Var(_) | Term::Name(Name::Bound(..)) => false,
-        Term::Int(_) | Term::Str(_) | Term::Set(_) | Term::Name(_) => true,
+        Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Set(_) | Term::Name(_) => true,
         Term::Ctor(_, args) | Term::Tup(args) => args.iter().all(closed),
+        // Ascriptions are removed before a program runs (§1.3).
+        Term::Asc(b) => closed(&b.0),
     }
 }
 
