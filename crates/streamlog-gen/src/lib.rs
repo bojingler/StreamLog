@@ -139,7 +139,7 @@ impl Gen<'_> {
         }
         self.budget -= 1;
         let rest = |g: &mut Self, env: Env, caps: Vec<String>| g.proc(env, caps, depth - 1);
-        match self.rng.below(26) {
+        match self.rng.below(29) {
             0 | 1 => {
                 let f = self.fresh("f");
                 env.futs.push(f.clone());
@@ -287,6 +287,59 @@ impl Gen<'_> {
                 0 => format!("(1 = 2) . {}", rest(self, env, caps)),
                 _ => format!("outc⟨{}⟩ . {}", self.color(&env), rest(self, env, caps)),
             },
+            26 => {
+                // Arithmetic (§1.8). A division by zero has no completion: the query
+                // fails, and with it the task.
+                let y = self.fresh("y");
+                let (a, b) = (self.int(&env), self.int(&env));
+                let f = *self.rng.pick(&["add", "sub", "mul", "div", "mod"]);
+                env.ints.push(y.clone());
+                format!("(∃{y}:int) once int::{f}({a}, {b}, {y}) . out⟨{y}⟩ . {}", rest(self, env, caps))
+            }
+            27 => {
+                // A test chooses the branch; as with every `if`, both use the capabilities.
+                let (a, b) = if self.rng.chance(1, 2) {
+                    (self.int(&env), self.int(&env))
+                } else {
+                    (self.color(&env), self.color(&env))
+                };
+                let t = *self.rng.pick(&["lt", "le", "eq", "ne"]);
+                let p = self.proc(env.clone(), caps.clone(), depth - 1);
+                let q = self.proc(env, caps, depth - 1);
+                format!("if ord::{t}({a}, {b}) then {p} else {q}")
+            }
+            28 if !env.sets.is_empty() => {
+                // The set built-ins on a set the program computed: min and max fail on the
+                // empty set.
+                let s = self.rng.pick(&env.sets).clone();
+                match self.rng.below(3) {
+                    0 => {
+                        let n = self.fresh("n");
+                        env.ints.push(n.clone());
+                        format!("(∃{n}:int) once set::card({s}, {n}) . out⟨{n}⟩ . {}", rest(self, env, caps))
+                    }
+                    1 => {
+                        let x = self.fresh("x");
+                        let f = *self.rng.pick(&["min", "max"]);
+                        env.colors.push(x.clone());
+                        format!(
+                            "(∃{x}:color) once set::{f}({s}, {x}) . outc⟨{x}⟩ . {}",
+                            rest(self, env, caps)
+                        )
+                    }
+                    _ => {
+                        let t = self.fresh("s");
+                        let c = self.color(&env);
+                        let f = *self.rng.pick(&["insert", "union", "inter", "diff"]);
+                        let other = if f == "insert" { c } else { self.rng.pick(&env.sets).clone() };
+                        env.sets.push(t.clone());
+                        format!(
+                            "(∃{t}:set(color)) once set::{f}({other}, {s}, {t}) . outs⟨{t}⟩ . {}",
+                            rest(self, env, caps)
+                        )
+                    }
+                }
+            }
             // The production drawn does not apply here: fall back to an output.
             _ => format!("out⟨{}⟩ . {}", self.int(&env), rest(self, env, caps)),
         }
@@ -388,7 +441,7 @@ fn rows(rng: &mut Rng, arity: usize) -> String {
 
 /// One function-free clause of an all-output predicate. Every head variable and every
 /// local variable is grounded by a call or by an equation with a constant, which is what
-/// the mode discipline of §2.4 requires.
+/// the mode discipline of §2.4 requires; a test reads only what is ground before it.
 fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)]) -> String {
     let head_vars: Vec<String> = (0..arity).map(|i| format!("h{i}")).collect();
     let locals: Vec<String> = (0..rng.below(3)).map(|i| format!("l{i}")).collect();
@@ -396,7 +449,14 @@ fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)])
     let mut grounded: Vec<String> = Vec::new();
     let mut body = String::new();
     for _ in 0..1 + rng.below(3) {
-        if rng.chance(1, 6) {
+        if !grounded.is_empty() && rng.chance(1, 5) {
+            // A test on what is ground so far, or on a constant (§3.6): it selects by the
+            // canonical order and binds nothing.
+            let mut operand =
+                || if rng.chance(1, 4) { rng.pick(&NODES).to_string() } else { rng.pick(&grounded).clone() };
+            let (a, b) = (operand(), operand());
+            body.push_str(&format!("ord::{}({a}, {b}) . ", rng.pick(&["lt", "le", "eq", "ne"])));
+        } else if rng.chance(1, 6) {
             // An equation between a variable and a constant.
             let v = rng.pick(&all).clone();
             body.push_str(&format!("({v} = {}) . ", rng.pick(&NODES)));

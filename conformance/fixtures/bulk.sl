@@ -3,12 +3,15 @@ data node  = a | b | c | d
 data boxed = box(node)
 data pr    = pair(node, node)
 data arg   = wrap(set(node)) | plain
-Ext: report : ch(set(node)),  report2 : ch(set(node)),  reportb : ch(set(boxed)),  reportp : ch(set(pr))
+Ext: report : ch(set(node)),  report2 : ch(set(node)),  reportb : ch(set(boxed)),  reportp : ch(set(pr)),
+     reports : ch(set(string))
 
 table edge : −node × −node          rows (a,b), (a,c), (b,c), (c,d)
 table rel  : −node × −node          rows (a,a), (a,b), (b,b), (c,d)
 table cyc  : −node × −node          rows (a,b), (b,a)
 table tag  : −arg                   row  (plain)
+% The rows of `word` are written and loaded in the order "Z", "a", "B".
+table word : −string                rows ("Z"), ("a"), ("B")
 
 pred path : −node × −node
 path(x, y) :- edge(x, y) . 0
@@ -22,3 +25,9 @@ pred nos : −set(node)
 
 pred copy : +set(node) × −set(node)
 copy(i, o) :- (o = i) . 0
+
+pred up : −node × −node
+up(x, y) :- cyc(x, y) . ord::lt(x, y) . 0
+
+pred early : −string
+early(w) :- word(w) . ord::lt(w, "a") . 0

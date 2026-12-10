@@ -8,7 +8,7 @@
 
 use crate::columnar::ColumnEngine;
 use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive};
-use crate::device::{Cpu, Device};
+use crate::device::{CODE, COLUMN, Cpu, Device};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
 use std::collections::BTreeMap;
@@ -198,6 +198,25 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     let (b, m) = normal(&table(rng, m, cols, domain), m, cols);
     let expected = cpu.difference(&a, n, &b, m, cols)?;
     same("difference", seed, &expected, &d.download(&d.difference(&up(&a)?, n, &up(&b)?, m, cols)?, n)?)?;
+
+    // filter: up to four tests, each operand a column or a code near the values
+    let cols = 1 + rng.below(3);
+    let rows = length(rng, most);
+    let domain = [2, 5, 40][rng.below(3)];
+    let t = table(rng, rows, cols, domain);
+    let mut tests = Vec::new();
+    for _ in 0..rng.below(5) {
+        tests.push(rng.below(4) as u32);
+        for _ in 0..2 {
+            if rng.chance(60) {
+                tests.extend([COLUMN, rng.below(cols) as u32]);
+            } else {
+                tests.extend([CODE, rng.below(domain + 1) as u32]);
+            }
+        }
+    }
+    let expected = cpu.filter(&t, rows, cols, &tests)?;
+    same("filter", seed, &expected, &d.download(&d.filter(&up(&t)?, rows, cols, &tests)?, rows)?)?;
     Ok(())
 }
 
@@ -288,7 +307,7 @@ fn batches_once<D: Device + Clone>(d: &D, seed: u64, most: usize) -> Result<(), 
 
 /// Random rules: a few tables and derived predicates of zero to three arguments over a
 /// small domain, and rules with joins, constants, repeated variables, constants that no
-/// table has, bodies without atoms, and recursion through any predicate.
+/// table has, bodies without atoms, recursion through any predicate, and tests.
 pub fn rules(rng: &mut Rng) -> Rules {
     let domain = [1, 2, 3, 5][rng.below(4)];
     let mut out = Rules::default();
@@ -322,6 +341,20 @@ pub fn rules(rng: &mut Rng) -> Rules {
                     })
                     .collect();
                 body.push(Atom { pred, args });
+                // A test on what the atoms so far bind, or on a constant (§3.6).
+                if !bound.is_empty() && rng.chance(30) {
+                    let test = ["ord::lt", "ord::le", "ord::eq", "ord::ne"][rng.below(4)];
+                    let args = (0..2)
+                        .map(|_| {
+                            if rng.chance(25) {
+                                Slot::Const(any(rng))
+                            } else {
+                                Slot::Var(bound[rng.below(bound.len())])
+                            }
+                        })
+                        .collect();
+                    body.push(Atom { pred: Symbol::new(test), args });
+                }
             }
             let args = (0..out.arity[d])
                 .map(|_| {

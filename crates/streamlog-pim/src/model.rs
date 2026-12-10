@@ -37,7 +37,7 @@ fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'stat
     let prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
     check_program(&prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
-    let input = input.map(|(c, v)| (Symbol::new(c), Term::Int(v)));
+    let input = input.map(|(c, v)| (Symbol::new(c), Term::int(v)));
 
     let mut builder = loom::model::Builder::new();
     if builder.preemption_bound.is_none() {

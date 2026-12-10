@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: Lemma 2(i), promise substitution.
+StreamLog v0.9, §4.2: Lemma 2(i), promise substitution.
 
 A capability substitution `ρ` renames the promise variables of a linear
 context `Π`; the concrete capabilities `φ!` are fixed (`Cap.csubst`). The

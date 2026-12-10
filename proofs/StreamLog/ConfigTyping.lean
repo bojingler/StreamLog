@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4: the standing hypotheses, well-moded branches (Lemma 5)
+StreamLog v0.9, §4: the standing hypotheses, well-moded branches (Lemma 5)
 and configuration typing `Δ ⊢ S` (§4.1). Definitions only.
 
 The search invariant of §4.1 says that a search status is a finite prefix of
@@ -37,6 +37,45 @@ def MguTyped (D : Decls) : Prop :=
     TyL D Δ Γ ts τs → TyL D Δ Γ us τs → IsMgu θ ts us →
     ∀ x τ m, Γ x = some (τ, m) → HasTy D Δ Γ (θ.app x) τ
 
+/-! ### The conditions on built-ins (§1.8) -/
+
+/-- The conditions of §1.8 on the built-in `b` with schema `sch`, for the
+interpretation `P.interp b` and the completion list `P.completions b`.
+
+* (B1) is `nameFree`.
+* (B2): `C_b(v̄)` is finite and `v̄ ↦ C_b(v̄)` computable. The completions are
+  given as a function `P.completions b` to finite lists, and `complete` says
+  that it lists exactly `C_b(v̄)`, as defined from `⟦b⟧` (`Program.Completes`).
+  Computability is not expressed: a Lean function is the representation.
+* (B3) holds by construction: `P.completions b v̄` depends on `b`, `v̄` and
+  the program only; no state, world, schedule or time is an argument.
+* (B4): `⟦b⟧` is one set of tuples, not a family indexed by instances, and
+  `P.completions` has no instance argument, so the completions of `v̄` are the
+  same under every instance by construction; `typed` is the remaining half,
+  that a completion is typed at the `−` positions of every instance that
+  types `v̄`. It is stated in every world `Δ`; with (B1) the world is
+  immaterial.
+* `sorted`: the order `w̄₁ ≺ … ≺ w̄ₖ` of S-BUILTIN, for inputs that are values
+  in the sense of §1.3 (set values in canonical order). -/
+structure BuiltinOk (P : Program) (b : Sym) (sch : Schema) : Prop where
+  /-- (B1) every type of every instance is name-free -/
+  nameFree : ∀ sig, IsInstance P.D sch sig → ∀ e, e ∈ sig → e.2.NameFree P.D
+  /-- (B2) the list of completions is `C_b(v̄)` -/
+  complete : ∀ vin wout, wout ∈ P.completions b vin ↔ P.Completes b sch vin wout
+  /-- the completions are listed in ascending canonical order of tuples -/
+  sorted : ∀ vin, (∀ v, v ∈ vin → P.IsValue v) →
+    (P.completions b vin).Pairwise (List.Lex P.lt)
+  /-- (B4) a completion is typed at the `−` positions of every instance that
+  types the inputs -/
+  typed : ∀ sig, IsInstance P.D sch sig → ∀ (Δ : NCtx) (vin wout : List Term),
+    TyL P.D Δ Ctx.empty vin (pick .inp sch.modes (sig.map Prod.snd)) →
+    wout ∈ P.completions b vin →
+    TyL P.D Δ Ctx.empty wout (pick .out sch.modes (sig.map Prod.snd))
+
+/-- Every built-in of the table satisfies (B1)–(B4). -/
+def BuiltinsOk (P : Program) : Prop :=
+  ∀ b sch, P.D.builtinSig b = some sch → BuiltinOk P b sch
+
 /-- `Γ₀` of a pure clause head: `+` parameters ground, `−` parameters unbound. -/
 def qparamCtx : List (IO × Ty) → List Var → Ctx
   | (m, τ) :: sig, y :: ys => (qparamCtx sig ys).ext y τ (if m = .inp then .g else .u)
@@ -59,7 +98,10 @@ structure PureClauseOk (D : Decls) (sig : List (IO × Ty)) (ys : List Var) (G : 
 /-- The standing hypotheses of §4 on the program, as far as the results of
 this development use them. Every variant of a clause is well-typed: the
 specification types a clause as an α-equivalence class, the mechanization
-types each representative the rules may take. -/
+types each representative the rules may take. The table of built-ins is a
+parameter, so the conditions (B1)–(B4) that §1.8 states for it are a
+hypothesis here (`builtins`); for the table of §1.8 they are facts of the
+specification. -/
 structure Program.Ok (P : Program) : Prop where
   /-- `Ext` consists of channels -/
   extCh : ∀ c σ, P.D.ext c = some σ → ∃ τ, σ = .ch τ
@@ -74,6 +116,8 @@ structure Program.Ok (P : Program) : Prop where
   /-- `ext(p)` consists of tuples of constants of the declared column types -/
   bulkTyped : ∀ p sig ā, P.D.predSig p = some sig → P.bulkExt p ā →
     TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd)
+  /-- every built-in of the table satisfies (B1)–(B4) of §1.8 -/
+  builtins : BuiltinsOk P
 
 /-! ### Realized queries and well-moded branches (§3.4, Lemma 5) -/
 

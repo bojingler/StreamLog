@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §1: abstract syntax.
+StreamLog v0.9, §1: abstract syntax.
 
 Representation. Variables and names are *named* (natural numbers), not de
 Bruijn indices: the regression cases of §4.5 are about freshness, shadowing
@@ -121,12 +121,20 @@ inductive Actual where
   | cap (w : Cap)
   deriving Repr
 
-/-- Pure predicate symbols: the built-in `member`, or a symbol declared by
-`pred` or `table`. -/
+/-- Pure predicate symbols (§1.1): a **built-in** symbol (§1.8), spelled as
+the specification spells it (`"member"`, `"int::div"`, …), or a symbol
+declared by `pred` or `table`. The two classes are disjoint by construction:
+the constructor, not the spelling, says which class a symbol is in, which is
+what reserving `member` and the qualified names `ns::name` achieves in the
+specification. Which built-ins exist, with which schema and interpretation,
+is a parameter (`Decls.builtinSig`, `Program.interp`, `Program.completions`). -/
 inductive PredSym where
-  | member
+  | builtin (b : Sym)
   | user (p : Sym)
   deriving DecidableEq, Repr
+
+/-- The built-in `member` (§1.6, §1.8). -/
+abbrev PredSym.member : PredSym := .builtin "member"
 
 /-- Pure goals (§1.4). -/
 inductive Goal where

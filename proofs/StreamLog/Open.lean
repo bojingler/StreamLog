@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4: statements that are formulated and **not proved**.
+StreamLog v0.9, §4: statements that are formulated and **not proved**.
 
 This file is not imported by the root module `StreamLog`; it is the only
 place where a `sorry` may stand, each with a note on what blocks it. Build it

@@ -3,7 +3,10 @@
 //! `docs/device-abi.md`.
 //!
 //! [`Rules`] is the program as this module sees it: tables, and rules whose atoms hold
-//! variables and constants. [`naive`] is the definition, the iteration of `T_p` from the
+//! variables and constants. An atom on one of the tests `ord::lt`, `ord::le`, `ord::eq`,
+//! `ord::ne` (§1.8) is no relation: it selects among the instances of its rule by the
+//! canonical order and binds nothing (§3.6), so its variables are bound by the atoms
+//! before it. [`naive`] is the definition, the iteration of `T_p` from the
 //! empty relations over rows of terms. [`evaluate`] is the semi-naive evaluation on a
 //! device, and is tested against it.
 //!
@@ -15,7 +18,9 @@
 //! A rule is evaluated atom after atom. An atom selects its rows (`matches`, `scan`,
 //! `compact`, `project`: constants and repeated variables) and is joined to the rows so
 //! far on the variables they share (`join`, `gather`, `assemble`); columns that nothing
-//! further needs are dropped. The head rows of all rules of a predicate are put together,
+//! further needs are dropped. A test is applied (`filter`) as soon as the atoms that bind
+//! its variables have been joined; codes ascend in the canonical order, so comparing codes
+//! compares the constants. The head rows of all rules of a predicate are put together,
 //! sorted, made distinct (`sort`, `gather`, `unique`), and the rows the relation already
 //! has are removed (`difference`): what is left is the delta of the round. From the second
 //! round on, a rule is evaluated once for each of its atoms on a derived predicate, with
@@ -31,12 +36,36 @@
 //! inferences count per component.
 
 use crate::columnar::Dictionary;
-use crate::device::{ANY, CONST, Device, Res, SAME};
+use crate::device::{ANY, CODE, COLUMN, CONST, Device, EQ, LE, LT, NE, Res, SAME, TEST};
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Term, canon_cmp};
+
+/// The operation of an atom on a test (§1.8): `LT`, `LE`, `EQ` or `NE` of the device
+/// contract, or `None` if the atom is on a relation.
+pub fn test_of(pred: &Symbol) -> Option<u32> {
+    match pred.as_str() {
+        "ord::lt" => Some(LT),
+        "ord::le" => Some(LE),
+        "ord::eq" => Some(EQ),
+        "ord::ne" => Some(NE),
+        _ => None,
+    }
+}
+
+/// Whether the operation holds between two values in the order `o` of the first to the
+/// second.
+fn holds(op: u32, o: std::cmp::Ordering) -> bool {
+    use std::cmp::Ordering;
+    match op {
+        LT => o == Ordering::Less,
+        LE => o != Ordering::Greater,
+        EQ => o == Ordering::Equal,
+        _ => o != Ordering::Equal,
+    }
+}
 
 /// An argument of an atom: a variable of the rule, by number, or a constant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +118,28 @@ impl Rules {
                 return Err(format!("a rule for the table `{}`", rule.head.pred));
             }
             let mut bound = BTreeSet::new();
+            if test_of(&rule.head.pred).is_some() {
+                return Err(format!("a rule for the test `{}`", rule.head.pred));
+            }
             for atom in rule.body.iter().chain([&rule.head]) {
+                if test_of(&atom.pred).is_some() {
+                    if atom.args.len() != 2 {
+                        return Err(format!("the test `{}` has two arguments", atom.pred));
+                    }
+                    for arg in &atom.args {
+                        match arg {
+                            Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                            Slot::Var(v) if !bound.contains(v) => {
+                                return Err(format!(
+                                    "a test of a rule of `{}` reads a variable that no atom before it binds",
+                                    rule.head.pred
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
                 let arity = *self.arity.get(&atom.pred).ok_or(format!("`{}` has no arity", atom.pred))?;
                 if atom.args.len() != arity {
                     return Err(format!("`{}` has {arity} arguments, not {}", atom.pred, atom.args.len()));
@@ -126,6 +176,18 @@ fn satisfy(
     found: &mut dyn FnMut(&[Option<Term>]),
 ) {
     let Some(atom) = body.get(at) else { return found(env) };
+    if let Some(op) = test_of(&atom.pred) {
+        let value = |s: &Slot| match s {
+            Slot::Const(c) => Some(c.clone()),
+            Slot::Var(v) => env[*v].clone(),
+        };
+        if let (Some(a), Some(b)) = (value(&atom.args[0]), value(&atom.args[1])) {
+            if holds(op, canon_cmp(&a, &b)) {
+                satisfy(body, at + 1, env, relations, found);
+            }
+        }
+        return;
+    }
     for row in relations.get(&atom.pred).into_iter().flatten() {
         let before = env.clone();
         let fits = atom.args.iter().zip(row).all(|(arg, value)| match arg {
@@ -235,10 +297,32 @@ enum HeadSlot {
     Code(u32),
 }
 
+/// An operand of a test: a variable of the rule, or a code.
+enum Operand {
+    Var(usize),
+    Code(u32),
+}
+
+/// A test of a rule, applied after the step `at` (the last atom that binds a variable of
+/// it).
+struct Check {
+    op: u32,
+    left: Operand,
+    right: Operand,
+    at: usize,
+}
+
+impl Check {
+    fn reads(&self, v: usize) -> bool {
+        [&self.left, &self.right].iter().any(|o| matches!(o, Operand::Var(w) if *w == v))
+    }
+}
+
 struct Compiled {
     head: Symbol,
     slots: Vec<HeadSlot>,
     steps: Vec<Step>,
+    checks: Vec<Check>,
 }
 
 /// The most rows a table may have on the device during an evaluation.
@@ -313,6 +397,7 @@ impl<D: Device> Evaluator<'_, D> {
             let needed = |v: usize| {
                 rule.slots.iter().any(|s| matches!(s, HeadSlot::Var(h) if *h == v))
                     || rule.steps[i + 1..].iter().any(|s| s.vars.iter().any(|(w, _)| *w == v))
+                    || rule.checks.iter().any(|c| c.at >= i && c.reads(v))
             };
             let selected = self.select(source, step)?;
             if selected.rows == 0 {
@@ -323,6 +408,9 @@ impl<D: Device> Evaluator<'_, D> {
                 let keep: Vec<usize> = (0..vars.len()).filter(|k| needed(vars[*k])).collect();
                 let kept = self.columns(&selected, &keep.iter().map(|k| k + 1).collect::<Vec<_>>())?;
                 acc = Some((kept, keep.iter().map(|k| vars[*k]).collect()));
+                if !self.tested(rule, i, &mut acc)? {
+                    return Ok(None);
+                }
                 continue;
             };
             // The key: the variables on both sides, as columns in the same order.
@@ -368,6 +456,9 @@ impl<D: Device> Evaluator<'_, D> {
             }
             let cols = 1 + keep_left.len() + keep_right.len();
             acc = Some((self.table(data, total, cols), keep_left.into_iter().chain(keep_right).collect()));
+            if !self.tested(rule, i, &mut acc)? {
+                return Ok(None);
+            }
         }
 
         let head = match acc {
@@ -411,6 +502,34 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(Some(head))
     }
 
+    /// Applies the tests of the rule that are due after step `i` to the rows so far;
+    /// `false` if no row is left.
+    fn tested(&self, rule: &Compiled, i: usize, acc: &mut Option<(Table<D>, Vec<usize>)>) -> Res<bool> {
+        let Some((rows, vars)) = acc.as_mut() else { return Ok(true) };
+        let due: Vec<&Check> = rule.checks.iter().filter(|c| c.at == i).collect();
+        if due.is_empty() {
+            return Ok(rows.rows > 0);
+        }
+        let mut list = Vec::with_capacity(TEST * due.len());
+        for check in due {
+            list.push(check.op);
+            for operand in [&check.left, &check.right] {
+                match operand {
+                    Operand::Var(v) => {
+                        let col =
+                            vars.iter().position(|w| w == v).ok_or("a variable of a test was dropped")?;
+                        list.extend([COLUMN, 1 + col as u32]);
+                    }
+                    Operand::Code(code) => list.extend([CODE, *code]),
+                }
+            }
+        }
+        let flags = self.device.filter(&rows.data, rows.rows, rows.cols, &list)?;
+        let kept = self.flagged(rows, &flags)?;
+        *rows = kept;
+        Ok(rows.rows > 0)
+    }
+
     /// The rows of several tables of the same columns, one table after the other.
     fn union(&self, tables: &[&Table<D>], cols: usize) -> Res<Table<D>> {
         if let [one] = tables {
@@ -446,11 +565,33 @@ impl<D: Device> Evaluator<'_, D> {
     }
 }
 
-fn compile(rules: &Rules, dictionary: &Dictionary) -> Vec<Compiled> {
+fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
     let mut out = Vec::new();
     'rules: for rule in &rules.rules {
-        let mut steps = Vec::new();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut checks = Vec::new();
         for atom in &rule.body {
+            if let Some(op) = test_of(&atom.pred) {
+                let (left, right) = (&atom.args[0], &atom.args[1]);
+                if let (Slot::Const(a), Slot::Const(b)) = (left, right) {
+                    // A test of two constants holds or not, whatever the rows.
+                    if holds(op, canon_cmp(a, b)) {
+                        continue;
+                    }
+                    continue 'rules;
+                }
+                let operand = |s: &Slot| match s {
+                    Slot::Var(v) => Some(Operand::Var(*v)),
+                    Slot::Const(c) => dictionary.code(c).map(Operand::Code),
+                };
+                let (Some(left), Some(right)) = (operand(left), operand(right)) else {
+                    return Err(format!("a constant of a test of `{}` has no code", rule.head.pred));
+                };
+                // `check` saw to it that an atom before the test binds its variables.
+                let at = steps.len().checked_sub(1).ok_or("a test before every atom")?;
+                checks.push(Check { op, left, right, at });
+                continue;
+            }
             let mut vars: Vec<(usize, usize)> = Vec::new();
             let mut pattern = Vec::new();
             for (j, arg) in atom.args.iter().enumerate() {
@@ -476,9 +617,9 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Vec<Compiled> {
             Slot::Const(c) => dictionary.code(c).map(HeadSlot::Code),
         });
         let Some(slots) = slots.collect::<Option<Vec<_>>>() else { continue };
-        out.push(Compiled { head: rule.head.pred.clone(), slots, steps });
+        out.push(Compiled { head: rule.head.pred.clone(), slots, steps, checks });
     }
-    out
+    Ok(out)
 }
 
 /// `ext(p)` of the derived predicates, computed on the device.
@@ -521,7 +662,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         }
     }
     let dictionary = Dictionary::of(constants.iter())?;
-    let compiled = compile(rules, &dictionary);
+    let compiled = compile(rules, &dictionary)?;
 
     // The tables, coded on the host once: distinct rows, the zeros first. A site uploads
     // the ones its components read.

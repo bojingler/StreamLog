@@ -53,7 +53,7 @@ fn a_stack_entry_that_occurs_in_no_configuration_of_the_traversal() {
     let mut bad = state.clone();
     let task = bad.tasks.values_mut().next().unwrap();
     let Status::Srch(stack, _) = &mut task.status else { panic!() };
-    *stack = vec![Branch { r: Term::Tup(vec![Term::Int(2)]), goal: Goal::True }];
+    *stack = vec![Branch { r: Term::Tup(vec![Term::int(2)]), goal: Goal::True }];
     rejected(&machine, &bad, "traversal witness");
 }
 
@@ -124,7 +124,7 @@ fn r21_a_status_can_agree_with_many_configurations_of_the_traversal() {
         // … and the same collected set {1}: every one of them justifies srch(Ξ, {1}).
         assert_eq!(pair[0].collected(template), pair[1].collected(template));
     }
-    assert_eq!(after_yield[0].collected(template).into_iter().collect::<Vec<_>>(), vec![Term::Int(1)]);
+    assert_eq!(after_yield[0].collected(template).into_iter().collect::<Vec<_>>(), vec![Term::int(1)]);
 }
 
 const N9: &str = "ext out : ch(int)\nproc fill : prom(int)\nfill(u) :- (u := 7) . 0\n\
@@ -171,7 +171,7 @@ fn the_ownership_equation() {
 
     // An owner of a future that is already resolved.
     let mut bad = state.clone();
-    bad.futures.insert(phi.clone(), FutState::Some(Term::Int(1)));
+    bad.futures.insert(phi.clone(), FutState::Some(Term::int(1)));
     rejected(&machine, &bad, "is already resolved");
 
     // A capability for a future that is not allocated.
@@ -213,7 +213,7 @@ fn mailboxes() {
 
     // A message that is not of the payload type.
     let mut bad = state.clone();
-    bad.mailboxes.get_mut(&c).unwrap().queue.push_back(Term::Int(1));
+    bad.mailboxes.get_mut(&c).unwrap().queue.push_back(Term::int(1));
     assert!(validate(&machine, &bad).is_err());
 
     // A mailbox for an environment channel.

@@ -305,3 +305,47 @@ fn work_goes_where_it_would_be_finished_first() {
     // A faster second device takes the work at once.
     assert_eq!(earliest(&[0, 0], &[1.0, 2.0], 1), 1);
 }
+
+#[test]
+fn tests_select_by_the_canonical_order_and_bind_nothing() {
+    // edge: 0 → 1, 1 → 0, 1 → 2, 2 → 2.
+    let lt = |a, b| atom("ord::lt", &[a, b]);
+    let rules = program(
+        &[("edge", 2, &[&[0, 1], &[1, 0], &[1, 2], &[2, 2]])],
+        &[("up", 2), ("low", 1), ("never", 1), ("far", 2)],
+        vec![
+            // up(x, y) :- edge(x, y) . ord::lt(x, y)
+            Rule { head: atom("up", &[v(0), v(1)]), body: vec![atom("edge", &[v(0), v(1)]), lt(v(0), v(1))] },
+            // low(x) :- edge(x, y) . ord::le(y, 1) . ord::ne(x, 0): y is read by tests only
+            Rule {
+                head: atom("low", &[v(0)]),
+                body: vec![
+                    atom("edge", &[v(0), v(1)]),
+                    atom("ord::le", &[v(1), c(1)]),
+                    atom("ord::ne", &[v(0), c(0)]),
+                ],
+            },
+            // A test of two constants that fails: the rule derives nothing.
+            Rule { head: atom("never", &[v(0)]), body: vec![atom("edge", &[v(0), v(1)]), lt(c(2), c(1))] },
+            // far(x, z) :- up(x, y) . up(y, z) . ord::lt(x, z): a test after a join, on
+            // variables of both sides
+            Rule {
+                head: atom("far", &[v(0), v(2)]),
+                body: vec![atom("up", &[v(0), v(1)]), atom("up", &[v(1), v(2)]), lt(v(0), v(2))],
+            },
+        ],
+    );
+    let (ext, _, _) = ext(&rules);
+    assert_eq!(ext["up"], rows(&[&[0, 1], &[1, 2]]));
+    assert_eq!(ext["low"], rows(&[&[1]]));
+    assert_eq!(ext["never"], rows(&[]));
+    assert_eq!(ext["far"], rows(&[&[0, 2]]));
+    // A test before any atom binds its variable is refused, never read as false.
+    let bad = program(
+        &[("edge", 2, &[&[0, 1]])],
+        &[("p", 1)],
+        vec![Rule { head: atom("p", &[v(0)]), body: vec![lt(v(0), c(1)), atom("edge", &[v(0), v(1)])] }],
+    );
+    assert!(naive(&bad).is_err());
+    assert!(evaluate(&Cpu, &bad).is_err());
+}

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, check, constant};
 use streamlog_delta::datalog::{Site, evaluate, evaluate_spread};
+use streamlog_delta::device::{CODE, COLUMN, LE, LT, TEST};
 use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
 
 #[test]
@@ -130,7 +131,7 @@ fn the_reference_device_passes_its_own_conformance_tests() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 16] = [
+const FAULTS: [&str; 18] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -147,6 +148,8 @@ const FAULTS: [&str; 16] = [
     "download returns the elements in reverse",
     "assemble reads every range from the start of its buffer",
     "assemble writes the second range over the first",
+    "filter takes `≤` for `<`",
+    "filter applies the first test only",
 ];
 
 impl Device for Faulty {
@@ -302,6 +305,49 @@ impl Device for Faulty {
         }
         Ok(out)
     }
+    fn filter(&self, table: &Vec<u32>, rows: usize, cols: usize, tests: &[u32]) -> Result<Vec<u32>, String> {
+        let mut tests = tests.to_vec();
+        if self.0 == 16 {
+            tests.chunks_mut(TEST).filter(|t| t[0] == LT).for_each(|t| t[0] = LE);
+        }
+        if self.0 == 17 {
+            tests.truncate(TEST);
+        }
+        Cpu.filter(table, rows, cols, &tests)
+    }
+}
+
+#[test]
+fn filter_compares_codes_and_refuses_a_list_it_cannot_read() {
+    use streamlog_delta::{Cores, Host, Parallel};
+    // Columns 0 and 1 of three rows: (0, 1), (2, 2), (5, 3).
+    let table = vec![0, 2, 5, 1, 2, 3];
+    let lt = [LT, COLUMN, 0, COLUMN, 1];
+    let le_code = [LE, COLUMN, 0, CODE, 2];
+    let both: Vec<u32> = lt.iter().chain(&le_code).copied().collect();
+    let cases: [(&[u32], [u32; 3]); 4] =
+        [(&lt, [1, 0, 0]), (&le_code, [1, 1, 0]), (&both, [1, 0, 0]), (&[], [1, 1, 1])];
+    let bad: [&[u32]; 4] = [
+        &[LT, COLUMN, 0, COLUMN],
+        &[7, COLUMN, 0, COLUMN, 1],
+        &[LT, COLUMN, 2, CODE, 0],
+        &[LT, 5, 0, CODE, 0],
+    ];
+    fn on<D: Device>(d: &D, table: &[u32], cases: &[(&[u32], [u32; 3])], bad: &[&[u32]]) {
+        let t = d.upload(table).unwrap();
+        for (tests, flags) in cases {
+            assert_eq!(d.download(&d.filter(&t, 3, 2, tests).unwrap(), 3).unwrap(), flags, "{}", d.name());
+        }
+        for tests in bad {
+            assert!(d.filter(&t, 3, 2, tests).is_err(), "{} reads {tests:?}", d.name());
+        }
+        // No rows: no flags, whatever the tests.
+        assert_eq!(d.download(&d.filter(&t, 0, 2, cases[0].0).unwrap(), 0).unwrap(), Vec::<u32>::new());
+    }
+    assert_eq!(TEST, 5);
+    on(&Cpu, &table, &cases, &bad);
+    on(&Parallel(Host), &table, &cases, &bad);
+    on(&Cores::with(3, 1), &table, &cases, &bad);
 }
 
 #[test]

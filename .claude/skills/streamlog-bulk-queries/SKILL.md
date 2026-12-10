@@ -24,8 +24,8 @@ deliberately:
   `all`, left recursion or a cycle in the data makes the search infinite and the task
   never returns. Nothing is ever delivered in part.
 - Many tasks issuing the same kind of query, or large relations → `@gpu all`.
-- Predicates that need constructors, sets, `member` or input parameters → `all`, `once`
-  or `if`. Keep their search trees finite. `streamlog run` lets workers that have no task
+- Predicates that need constructors, sets, arithmetic or another built-in with an output,
+  or input parameters → `all`, `once` or `if`. Keep their search trees finite. `streamlog run` lets workers that have no task
   of their own search parts of a large `all` at the same time; the set is the same, so a
   program needs no change for it. `once` and `if` stay on one worker.
 
@@ -35,8 +35,17 @@ A predicate `p` is GPU-eligible when
 
 1. `p` is a table, or is declared all-output: `pred p : −τ₁ × … × −τₙ`; and
 2. every clause of `p`, and of every predicate reachable from it, is function-free (only
-   variables and constants: no constructors, no set values, no `member`), and every
-   reachable predicate is a table or all-output too.
+   variables and constants: no constructors, no set values), calls no built-in except the
+   tests `ord::lt`, `ord::le`, `ord::eq` and `ord::ne` (no `member`, no arithmetic), and
+   every reachable predicate is a table or all-output too.
+
+A test keeps or drops a row by the canonical order and binds nothing, so its variables
+must be bound by the calls before it:
+
+```text
+pred up : −node × −node
+up(x, y) :- edge(x, y) . ord::lt(x, y) . 0
+```
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:
@@ -44,6 +53,7 @@ fine. The checker says which condition failed:
 ```text
 prog.sl: main: `succ` is not GPU-eligible, as `tabled all` and `@gpu all` require: it has an input parameter (gpu, §3.6)
 prog.sl: main: `wp` is not GPU-eligible, as `tabled all` and `@gpu all` require: in a clause of `wp`, the equation `x = w(z)` is not function-free (gpu, §3.6)
+prog.sl: main: `next` is not GPU-eligible, as `tabled all` and `@gpu all` require: it calls the built-in `int::add`, which has an output; of the built-ins only tests may occur (§3.6)
 ```
 
 How to restructure:
@@ -55,7 +65,9 @@ How to restructure:
   `tabled all(link(X, Y) : ancestor(X, Y))`. The template is applied to each answer and may
   use any constructor.
 - **Data that lives in terms** → flatten it into tables of constants, one column per field.
-- **Sets or `member`** → not expressible in the eligible fragment; use `all`.
+- **Sets, `member` or arithmetic** → not expressible in the eligible fragment, since
+  arithmetic could make new values without end; use `all`. Comparisons are fine: use the
+  `ord::` tests.
 
 ## Results
 
@@ -64,8 +76,9 @@ the same template instance count once. The destination is *unified* with the set
 fresh variable is bound; an equal set succeeds without effect (so `all` can serve as an
 equality test); any other value makes the task fail with `err(fail)`.
 
-There are no aggregates. To count or sum, send the set to the host, or walk it with
-`member` in pure code over a data type such as `s(z)`.
+There are no aggregates in the query forms. Count the result with `set::card(S, N)`; for
+a sum, walk the set in pure code with `set::min` and `set::diff` (the
+**streamlog-programming** skill has the idiom).
 
 ## Devices and batching
 
@@ -96,7 +109,7 @@ and the test suites check that.
 | `host` | the GPU kernels compiled as Rust, on the CPU |
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
-| `cuda` | NVIDIA GPUs, through the driver and its run-time compiler NVRTC; conforming on an RTX 4090 under Linux. On Windows `opencl` and `cuda` are not built yet: bulk queries run on the CPU devices there |
+| `cuda` | NVIDIA GPUs, through the driver and its run-time compiler NVRTC; conforming on an RTX 4090 under Linux, except that the tests of `ord::` in eligible predicates (since `0.1.6`) have not run on it yet. On Windows `opencl` and `cuda` are not built yet: bulk queries run on the CPU devices there |
 | `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`: on the development machine (Apple M4 Max) it was timed exactly as fast as `cores`, so choose `cores` there; `xpu` can help only on a machine whose GPU is near the CPU's cores in speed |
 
 A device that this machine does not have ends the command with status 69 before the run

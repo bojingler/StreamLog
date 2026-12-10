@@ -11,3 +11,8 @@ lead(x) :- (x = 4) . 0
 lead(x) :- lead(x) . 0
 pred  pick2 : +set(int) × −int
 pick2(s, x) :- member(x, s) . (x = 2) . 0
+pred  big : −int
+big(x) :- item(x) . ord::lt(1, x) . 0
+pred  between : +int × +int × −int
+between(l, h, x) :- ord::le(l, h) . (x = l) . 0
+between(l, h, x) :- ord::lt(l, h) . (∃m:int) int::add(l, 1, m) . between(m, h, x) . 0

@@ -21,9 +21,12 @@ checking is done on the core.
 - An **identifier** starts with a letter or `_` and continues with letters, digits, `_` and `'`.
   Letters are Unicode letters, so `φ`, `ψ` and `r'` are identifiers. The letter `ν` is the
   binder keyword and is never part of an identifier, so `(νc:int, 1)` reads as written.
+- A **qualified name** `ns::name` is two identifiers joined by `::`, without spaces, and is
+  one token. It names a built-in (§1.1, §1.8): `int::add`, `ord::lt`, `set::card`. The class
+  is reserved: a qualified name that is not built in cannot be declared, bound or called.
 - An **integer** literal is a sequence of digits, optionally preceded by `-` where a term is
-  expected. Integers are 64-bit; literals range from −(2⁶³−1) to 2⁶³−1, and a literal outside
-  that range is rejected.
+  expected. Integers have no size limit (§1.2): `18446744073709551616` is a literal like
+  any other, and `007` is `7`.
 - A **string** literal is enclosed in double quotes, with the escapes `\n`, `\t`, `\\` and `\"`.
 - `%` starts a comment that runs to the end of the line.
 - White space, including line breaks, separates tokens and has no other meaning.
@@ -76,8 +79,10 @@ equation ::= term '=' term
           | ident '!' ':=' term | ident ':=' term              bind
 
 actual  ::= term | ident '!'
-query   ::= name '(' term (',' term)* ')'
+query   ::= (name | qname) '(' term (',' term)* ')'
+qname   ::= ident '::' ident                                  a built-in
 term    ::= ident | integer | string | name '(' term (',' term)* ')'
+          | '{' [ term (',' term)* ] '}'                       a set value
 ```
 
 Notes.
@@ -99,6 +104,9 @@ Notes.
   their order in the file has no meaning (§1.6).
 - **`∃` and `ν` binders** are always parenthesized, as in the specification, and scope over
   the rest of the sequence.
+- **Built-ins** are called like declared pure predicates, inside a clause body or as the
+  query of `once`, `if` and the `all` forms, never as an action of their own (§1.8, §3.4).
+  Their `+` arguments must be ground at the call, as for every pure call.
 
 Example 2 of the specification, as it appears there:
 
@@ -187,8 +195,11 @@ variable is introduced by a binder if it is a clause parameter, is bound by `new
 The type of an implicit variable is inferred from the declarations: from the parameter type
 of a call or query in which it is an argument, from the argument type of a constructor
 around it, from the payload type of a channel or future it is sent on or bound to, from the
-other side of an equation, and from the element type of a collection (`D = all(T : q(…))`
-relates `D : set(τ)` and `T : τ`). If the declarations do not determine the type, the
+other side of an equation, from the element type of a collection (`D = all(T : q(…))`
+relates `D : set(τ)` and `T : τ`), and from the signature of a built-in: its fixed
+positions give `int` or `string`, and its positions of the type variable take the type
+that another of them has (`set::insert(X, S, T)` relates `X : τ`, `S : set(τ)` and
+`T : set(τ)`). If the declarations do not determine the type, the
 program is rejected with a request to write the binder: `exists X : τ`.
 
 The inference only chooses the annotation. The program that results is then checked by the
@@ -224,10 +235,12 @@ core program as the formal version above, up to the spelling of variables.
   of them.
 - **Arity.** Predicates and procedures have at least one parameter. A constant is a
   constructor without arguments and is written without parentheses.
-- **Base types** are `int` (64-bit) and `string`.
-- **Set values cannot be written in a program** (§1.3). A set is built with `all`,
-  `tabled all` or `@gpu all`. Set literals `{…}` appear only as values, in inputs and in
-  test scripts.
+- **Base types** are `int`, the integers without a size limit, and `string`, sequences of
+  Unicode scalar values compared one by one, without Unicode normalization (§1.2).
+- **Set values may be written in a program** (§1.3), and are normalized: `{2, 1, 2}` is the
+  set `{1, 2}`. Their elements must be values: a set with a variable or a name in it is not
+  a term, because sets are never unified element by element. Build such a set with `all`
+  or with the set built-ins (`set::insert(x, {}, s)`).
 - **Exactly one initial process.**
 - **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type
   inside a type, each action of a sequence, each binder, each branch of an `if` and each
@@ -236,6 +249,40 @@ core program as the formal version above, up to the spelling of variables.
   protocol are read by the same parser and have the same bound. Terms built at run time,
   and values a host offers through the embedding API, have none: they are as deep as
   memory allows.
+
+## Built-ins
+
+The built-ins are the table of §1.8 of the specification, which gives each one's signature,
+its answers and its conditions; the specification is the reference. In short:
+
+| Built-in | Signature | Holds when |
+| --- | --- | --- |
+| `member(x, s)` | `−α × +set(α)` | `x` is an element of `s`; one answer per element, in the order `≺` |
+| `int::add(a, b, c)`, `int::sub`, `int::mul` | `+int × +int × −int` | `c` is `a + b`, `a − b`, `a · b` |
+| `int::div(a, b, q)`, `int::mod(a, b, r)` | `+int × +int × −int` | `b ≠ 0` and `q`, `r` are the quotient and remainder of floored division (`int::div(-7, 2, q)` gives `-4`, `int::mod(-7, 2, r)` gives `1`) |
+| `ord::lt(a, b)`, `ord::le`, `ord::eq`, `ord::ne` | `+α × +α` | `a ≺ b`, `a ⪯ b`, `a = b`, `a ≠ b` in the canonical order (§1.2): numeric on `int`, by scalar values on `string` |
+| `string::length(s, n)` | `+string × −int` | `n` is the number of Unicode scalar values of `s` |
+| `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` followed by `t` |
+| `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` scalar values of `s` from position `i` on, counted from 0, and they exist |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the scalar value at position `i` of `s`, counted from 0, and there is one |
+| `string::of_code(n, s)` | `+int × −string` | `s` is the one scalar value whose number is `n`, and there is one |
+| `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`: `of_int` writes the shortest one; `to_int` accepts an optional `-` and digits, leading zeros and `-0` included |
+| `set::insert(x, s, t)` | `+α × +set(α) × −set(α)` | `t` is `s` with `x` |
+| `set::union(s, t, u)`, `set::inter`, `set::diff` | `+set(α) × +set(α) × −set(α)` | `u` is `s ∪ t`, `s ∩ t`, `s ∖ t` |
+| `set::card(s, n)` | `+set(α) × −int` | `n` is the number of elements of `s` |
+| `set::min(s, x)`, `set::max(s, x)` | `+set(α) × −α` | `s` is not empty and `x` is its least or greatest element |
+
+`α` stands for any type without channels and futures in it. A call with no answer, such as
+`int::div(1, 0, q)`, `string::code("ab", 2, n)` or `set::min({}, x)`, fails its branch of the
+search, like a query that matches no clause; it is not an error (§3.4). A process meets
+it as a failed `once` or the `else` of an `if`. A built-in with no `−` argument (the
+`ord::` ones) is a **test**: it binds nothing and only keeps or drops its branch. Tests may
+be used in the clauses of a predicate that `@gpu all` evaluates (§3.6); the other
+built-ins may not.
+
+Arithmetic never wraps around. A result that does not fit in the memory the run may use,
+a huge integer or string, ends the run with a resource stop (status 5, `--max-memory`),
+never with a wrong value.
 
 ## Values
 
@@ -336,7 +383,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.5 (alpha), commit 6783a77, specification v0.8
+streamlog 0.1.6 (alpha), commit 95d84b0, specification v0.9
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

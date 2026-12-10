@@ -3,7 +3,7 @@
 //! pasted as they stand, in Unicode or with the ASCII spellings.
 
 use crate::ast::*;
-use crate::lexer::{Diag, Pos, Tok, Token, lex};
+use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex};
 use streamlog_core::AllKind;
 
 pub(crate) struct Parser {
@@ -160,7 +160,7 @@ impl Parser {
             Tok::Minus => {
                 self.bump();
                 match self.bump() {
-                    Tok::Int(n) => Ok(STerm::Int(-n, pos)),
+                    Tok::Int(n) => Ok(STerm::Int(n.neg(), pos)),
                     other => Err(Diag::at(pos, format!("expected an integer after `-`, found {other}"))),
                 }
             }
@@ -336,7 +336,7 @@ impl Parser {
 
     fn seq_here(&mut self) -> PResult<SProc> {
         let pos = self.pos();
-        if matches!(self.peek(), Tok::Int(0)) && self.peek_at(1) != &Tok::Eq {
+        if matches!(self.peek(), Tok::Int(n) if n.small() == Some(0)) && self.peek_at(1) != &Tok::Eq {
             self.bump();
             return Ok(SProc::Nil);
         }
@@ -362,7 +362,7 @@ impl Parser {
                     let ty = self.ty()?;
                     let cap = if self.eat(&Tok::Comma) {
                         match self.bump() {
-                            Tok::Int(n) if n >= 1 && n <= u32::MAX as i64 => Some(n as u32),
+                            Tok::Int(n) if capacity(&n).is_some() => capacity(&n),
                             Tok::Int(_) => {
                                 return Err(Diag::at(pos, "a mailbox capacity κ must be at least 1 (§1.1)"));
                             }

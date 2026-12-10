@@ -8,7 +8,7 @@ use crate::lexer::{Diag, Pos};
 use std::collections::BTreeMap;
 use streamlog_core::{
     Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, ParamTy, PredKind, PredSig, Proc, ProcClause,
-    ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
+    ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 /// Words that are not constructors, predicates, procedures or variables (§1.1), and the
@@ -77,6 +77,9 @@ impl Lower {
     }
 
     fn declare(&mut self, name: &str, kind: Global, pos: Pos) -> LResult<()> {
+        if is_builtin_symbol(name) {
+            return Err(Diag::at(pos, builtin_reserved(name)));
+        }
         if RESERVED.contains(&name) {
             return Err(Diag::at(pos, format!("`{name}` is a reserved word (§1.1)")));
         }
@@ -98,6 +101,9 @@ impl Lower {
     }
 
     fn check_binder(&self, name: &str, pos: Pos) -> LResult<()> {
+        if is_builtin_symbol(name) && name != MEMBER {
+            return Err(Diag::at(pos, builtin_reserved(name)));
+        }
         if RESERVED.contains(&name) {
             return Err(Diag::at(pos, format!("`{name}` is a reserved word and cannot be bound (§1.1)")));
         }
@@ -129,12 +135,22 @@ impl Lower {
 
     fn term(&self, t: &STerm, ctx: Ctx) -> LResult<Term> {
         match t {
-            STerm::Int(n, _) => Ok(Term::Int(*n)),
+            STerm::Int(n, _) => Ok(Term::Int(n.clone())),
             STerm::Str(s, _) => Ok(Term::Str(s.as_str().into())),
-            STerm::SetLit(_, pos) => Err(Diag::at(
-                *pos,
-                "set values are runtime values and cannot be written in a program (§1.3); build one with `all`",
-            )),
+            // A set written in a program is a value, normalized: `{2, 1, 2}` is `{1, 2}`
+            // (§1.3). A set with a variable or a name in it is not a term.
+            STerm::SetLit(elems, pos) => {
+                let elems = elems.iter().map(|e| self.term(e, ctx)).collect::<LResult<Vec<_>>>()?;
+                if let Some(bad) = elems.iter().find(|e| !e.is_name_free_value()) {
+                    return Err(Diag::at(
+                        *pos,
+                        format!(
+                            "a set written in a program holds values only, and `{bad}` is not one: a set with a variable in it would need unification of sets (§1.3); build it with `all` or the set built-ins"
+                        ),
+                    ));
+                }
+                Ok(Term::set(elems))
+            }
             STerm::Ident(name, pos) => {
                 match self.lookup(name) {
                     Some(Binding::Var(x)) => return Ok(Term::Var(x.clone())),
@@ -349,10 +365,12 @@ impl Lower {
                             ),
                         ));
                     }
-                    _ if f == MEMBER => {
+                    _ if is_builtin_symbol(f) => {
                         return Err(Diag::at(
                             *pos,
-                            "`member` is a pure predicate; use `once`, `if` or an `all` form",
+                            format!(
+                                "`{f}` is a built-in pure predicate; use `once`, `if` or an `all` form (§0)"
+                            ),
                         ));
                     }
                     Some(Global::Ctor) => {
@@ -447,8 +465,8 @@ impl Lower {
                 let body = self.process(body)?;
                 self.prog.proc_clauses.entry(sym).or_default().push(ProcClause { params, body });
             }
-            _ if head == MEMBER => {
-                return Err(Diag::at(pos, "`member` is built in and cannot be given clauses (§3.4)"));
+            _ if is_builtin_symbol(head) => {
+                return Err(Diag::at(pos, builtin_reserved(head)));
             }
             _ => {
                 return Err(Diag::at(
@@ -497,7 +515,7 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
     // Data type names first, so that declarations may refer to one another.
     for item in &sp.items {
         if let SItem::Data { name, pos, .. } = item {
-            if RESERVED.contains(&name.as_str()) || lo.data_names.contains(name) {
+            if RESERVED.contains(&name.as_str()) || is_builtin_symbol(name) || lo.data_names.contains(name) {
                 diags.push(Diag::at(*pos, format!("data type `{name}` is reserved or declared twice")));
             } else {
                 lo.data_names.push(name.clone());
@@ -632,7 +650,7 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
 /// constructor terms and set values. Used for inputs, scripts and expected events.
 pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
     Ok(match t {
-        STerm::Int(n, _) => Term::Int(*n),
+        STerm::Int(n, _) => Term::Int(n.clone()),
         STerm::Str(s, _) => Term::Str(s.as_str().into()),
         STerm::SetLit(elems, _) => {
             Term::set(elems.iter().map(|e| lower_value(prog, e)).collect::<Result<Vec<_>, _>>()?)
@@ -650,6 +668,17 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
             }
         },
     })
+}
+
+/// Why a built-in symbol cannot be declared, bound or given clauses (§1.1, §1.6).
+fn builtin_reserved(name: &str) -> String {
+    if builtin(name).is_some() {
+        format!("`{name}` is built in: a built-in cannot be declared and cannot head a clause (§1.6)")
+    } else {
+        format!(
+            "`{name}` has the form `ns::name`, which is reserved for built-ins (§1.1); it is not built in, and it cannot be declared, bound or given clauses"
+        )
+    }
 }
 
 /// A constructor whose data declaration was refused: its name is declared, but its type is

@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §3: operational semantics. Definitions only.
+StreamLog v0.9, §3: operational semantics. Definitions only.
 
 Representation, and what it fixes (see `README.md` for the full list):
 
@@ -20,6 +20,10 @@ Representation, and what it fixes (see `README.md` for the full list):
   branch is the list of the query's arguments, and unification is stated for
   lists of terms.
 * `ext(p)` of §3.6 and the canonical order `≺` are parameters of the program.
+* So is the table of built-ins (§1.8): schemas in `Decls.builtinSig`,
+  interpretations `⟦b⟧` in `Program.interp`, and the completions as a list
+  (`Program.completions`), which S-BUILTIN enumerates. The conditions
+  (B1)–(B4) are hypotheses (`BuiltinsOk`, part of `Program.Ok`).
 -/
 import StreamLog.Typing
 
@@ -158,15 +162,44 @@ inductive Label where
   or `table` symbol `p`, in textual order (for a table: its induced row
   clauses in the order `≺` of the rows). A variant is `(ȳ, G)` for `p(ȳ) :- G`.
 * `procVariant q ȳ B`: `q(ȳ) :- B` is a variant of the clause of `q`.
-* `canonical vs`: the list `vs` is strictly ascending in the canonical order
-  `≺` of §1.2, i.e. it is the representation of a set value.
-* `bulkExt p ā`: `ā ∈ ext(p)` (§3.6). -/
+* `lt v w`: `v ≺ w` in the canonical order of §1.2 (on name-free values; its
+  properties are not assumed, no proved statement uses them).
+* `bulkExt p ā`: `ā ∈ ext(p)` (§3.6).
+* `interp b t̄`: `t̄ ∈ ⟦b⟧`, the interpretation of the built-in `b` (§1.8), a
+  set of tuples of values with the arguments in the order of the schema.
+* `completions b v̄`: the completions `C_b(v̄)` of `b` at the input values
+  `v̄`, as a list `w̄₁, …, w̄ₖ` (B2: finitely many, given by a function of
+  `v̄`). That it lists exactly `C_b(v̄)`, in ascending order `≺`, is part of
+  `BuiltinOk` (`ConfigTyping.lean`). -/
 structure Program where
   D : Decls
   predVariants : Sym → List (List Var × Goal) → Prop
   procVariant : Sym → List Var → Proc → Prop
-  canonical : List Term → Prop
+  lt : Term → Term → Prop
   bulkExt : Sym → List Term → Prop
+  interp : Sym → List Term → Prop
+  completions : Sym → List Term → List (List Term)
+
+/-- The list `vs` is strictly ascending in the canonical order `≺` of §1.2,
+i.e. it is the representation of a set value. -/
+def Program.canonical (P : Program) (vs : List Term) : Prop := vs.Pairwise P.lt
+
+/-- A value in the sense of §1.3: a ground term in which every set value is
+listed in canonical order. (A term `.setv vs` of the development may list its
+elements in any order, see `Syntax.lean`; typing does not ask for the order.) -/
+inductive Program.IsValue (P : Program) : Term → Prop where
+  | const {a : Const} : P.IsValue (.const a)
+  | name {n : Name} : P.IsValue (.name n)
+  | con {g : Sym} {args : List Term} :
+      (∀ t, t ∈ args → P.IsValue t) → P.IsValue (.con g args)
+  | setv {vs : List Term} :
+      P.canonical vs → (∀ t, t ∈ vs → P.IsValue t) → P.IsValue (.setv vs)
+
+/-- `w̄ ∈ C_b(v̄)` (§1.8): the tuple with `v̄` at the `+` positions of the
+schema `sch` of `b` and `w̄` at its `−` positions is in `⟦b⟧`. -/
+def Program.Completes (P : Program) (b : Sym) (sch : Schema) (vin wout : List Term) : Prop :=
+  ∃ tup, P.interp b tup ∧ tup.length = sch.length ∧
+    pick .inp sch.modes tup = vin ∧ pick .out sch.modes tup = wout
 
 /-! ### Most general unifiers -/
 
@@ -194,6 +227,12 @@ def Subst.zip : List Var → List Term → Subst
 
 /-! ### §3.4 Pure search -/
 
+/-- `(t̄ = w̄) . G`, which abbreviates `(t₁ = w₁) . … . (tₘ = wₘ) . G`, and is
+`G` itself when `m = 0` (S-BUILTIN). -/
+def Goal.eqs : List Term → List Term → Goal → Goal
+  | t :: ts, w :: ws, G => .unify t w (Goal.eqs ts ws G)
+  | _, _, G => G
+
 /-- The search relation `Ξ ⇝ Ξ'`. No rule applies to an answer `⟨r, 0⟩` at
 the top of the stack, so the side condition "head of `Ξ` is not an answer" of
 D-STEP and R-SEARCH holds by construction. -/
@@ -217,10 +256,16 @@ inductive SStep (P : Program) : Stack → Stack → Prop where
         z ∉ Term.varsL r ++ Term.varsL ū ++ G.vars) →
       SStep P ((r, .call (.user p) ū G) :: Ξ)
         (cs.map (fun c => (r, (c.2 ▹ₚ G).subst (Subst.zip c.1 ū))) ++ Ξ)
-  /-- (S-MEMBER): a set value is the list of its elements in canonical order. -/
-  | member {r : List Term} {u : Term} {vs : List Term} {G : Goal} {Ξ : Stack} :
-      SStep P ((r, .call .member [u, .setv vs] G) :: Ξ)
-        (vs.map (fun v => (r, Goal.unify u v G)) ++ Ξ)
+  /-- (S-BUILTIN): `b` is a built-in with schema `sch`; the inputs
+  `v̄ = in(ū)` are values; the completions `C_b(v̄) = {w̄₁, …, w̄ₖ}`,
+  `w̄₁ ≺ … ≺ w̄ₖ`, are the list `P.completions b v̄`; the branch is replaced by
+  one branch per completion, with the equations `out(ū) = w̄ⱼ` in front. -/
+  | builtin {r : List Term} {b : Sym} {ū : List Term} {G : Goal} {Ξ : Stack} {sch : Schema} :
+      P.D.builtinSig b = some sch →
+      Term.varsL (pick .inp sch.modes ū) = [] →
+      SStep P ((r, .call (.builtin b) ū G) :: Ξ)
+        ((P.completions b (pick .inp sch.modes ū)).map
+          (fun wout => (r, Goal.eqs (pick .out sch.modes ū) wout G)) ++ Ξ)
 
 /-- The root branch `⟨tup(ū), p(ū) . 0⟩` of the search for `p(ū)`. -/
 def rootBranch (p : PredSym) (ū : List Term) : Branch := (ū, .call p ū .nil)
@@ -287,9 +332,12 @@ inductive HChild (P : Program) : HBranch → HBranch → Prop where
         z ∉ Term.varsL r ++ Term.varsL (h.map Prod.fst) ++ Term.varsL ū ++ G.vars) →
       c ∈ cs →
       HChild P (r, h, .call (.user p) ū G) (r, h, (c.2 ▹ₚ G).subst (Subst.zip c.1 ū))
-  | member {r : List Term} {h : List (Term × Ty)} {u : Term} {vs : List Term} {G : Goal}
-      {v : Term} :
-      v ∈ vs → HChild P (r, h, .call .member [u, .setv vs] G) (r, h, .unify u v G)
+  | builtin {r : List Term} {h : List (Term × Ty)} {b : Sym} {ū : List Term} {G : Goal}
+      {sch : Schema} {wout : List Term} :
+      P.D.builtinSig b = some sch →
+      Term.varsL (pick .inp sch.modes ū) = [] →
+      wout ∈ P.completions b (pick .inp sch.modes ū) →
+      HChild P (r, h, .call (.builtin b) ū G) (r, h, Goal.eqs (pick .out sch.modes ū) wout G)
 
 /-! ### §3.5, §3.6 Query forms -/
 

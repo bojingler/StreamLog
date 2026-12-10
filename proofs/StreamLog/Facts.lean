@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: the facts (F1)–(F7) and (U1)–(U3) about the action of
+StreamLog v0.9, §4.2: the facts (F1)–(F7) and (U1)–(U3) about the action of
 an admissible substitution on a context.
 
 `Pi` stands for the linear context `Π` of the specification.

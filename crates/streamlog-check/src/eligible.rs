@@ -1,8 +1,9 @@
 //! GPU eligibility (specification §3.6): the decidable fragment on which `tabled all` and
-//! `@gpu all` are defined, i.e. positive function-free Datalog over all-output predicates.
+//! `@gpu all` are defined, i.e. positive function-free Datalog over all-output predicates,
+//! whose clauses may call tests (§1.8) but no other built-in.
 
 use std::collections::BTreeSet;
-use streamlog_core::{Goal, MEMBER, Mode, PredKind, Program, Symbol, Term};
+use streamlog_core::{Goal, Mode, PredKind, Program, Symbol, Term, builtin, is_builtin_symbol};
 
 fn function_free(t: &Term) -> bool {
     match t {
@@ -17,7 +18,10 @@ fn calls(g: &Goal, out: &mut Vec<Symbol>) {
         Goal::True => {}
         Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => calls(rest, out),
         Goal::Call(q, rest) => {
-            out.push(q.pred.clone());
+            // A built-in is not a predicate of `Reach(p)`: it has no clauses (§3.6).
+            if !is_builtin_symbol(q.pred.as_str()) {
+                out.push(q.pred.clone());
+            }
             calls(rest, out);
         }
     }
@@ -33,8 +37,11 @@ fn goal_function_free(g: &Goal) -> Result<(), String> {
             goal_function_free(rest)
         }
         Goal::Call(q, rest) => {
-            if q.pred.as_str() == MEMBER {
-                return Err("a clause calls `member`".into());
+            if is_builtin_symbol(q.pred.as_str()) && !builtin(q.pred.as_str()).is_some_and(|b| b.is_test()) {
+                return Err(format!(
+                    "it calls the built-in `{}`, which has an output; of the built-ins only tests may occur (§3.6)",
+                    q.pred
+                ));
             }
             if let Some(bad) = q.args.iter().find(|t| !function_free(t)) {
                 return Err(format!(
@@ -67,16 +74,14 @@ pub fn reach(prog: &Program, p: &Symbol) -> BTreeSet<Symbol> {
 ///
 /// 1. `p` is a table, or is declared with all parameters of mode `−`;
 /// 2. every clause of `p` and of every predicate reachable from it is function-free (its
-///    terms are variables and constants only: no constructors, set values or `member`),
+///    terms are variables and constants only: no constructors and no set values), its only
+///    built-in calls are tests (`member` and every built-in with an output are excluded),
 ///    and every reachable predicate is a table or itself all-output.
 pub fn gpu_eligible(prog: &Program, p: &Symbol) -> Result<(), String> {
-    if p.as_str() == MEMBER {
-        return Err("`member` is not a table or an all-output predicate".into());
+    if is_builtin_symbol(p.as_str()) {
+        return Err(format!("`{p}` is a built-in, not a table or an all-output predicate"));
     }
     for q in reach(prog, p) {
-        if q.as_str() == MEMBER {
-            return Err("it reaches the built-in `member`".into());
-        }
         let Some(sig) = prog.preds.get(&q) else {
             return Err(format!("it reaches `{q}`, which is not declared"));
         };

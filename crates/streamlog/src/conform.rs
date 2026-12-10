@@ -77,8 +77,7 @@ impl Default for Options {
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
 /// The binders the single-component cases of §5.1 are written under.
-const PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 /// The bound on the exploration of the reference machine, in states.
 const STATES: usize = 2_000_000;
 /// The bound on a run of the reference machine under its fair scheduler, in transitions.
@@ -412,7 +411,7 @@ impl Suite<'_> {
         Subject::new(self.options, src, Syntax::Formal)
     }
 
-    /// N1–N12 (§2.6): the verdict of the checker, and the reason of a rejection.
+    /// N1–N18 (§2.6): the verdict of the checker, and the reason of a rejection.
     fn static_cases(&mut self) -> Result<(), String> {
         for path in self.files("static")? {
             let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;

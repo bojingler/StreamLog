@@ -1,5 +1,6 @@
-//! Backend conformance (specification §5.1) on the reference machine: the cases G1–G18
-//! under the controlled harness, for each query operator, and G19 under the fair scheduler.
+//! Backend conformance (specification §5.1) on the reference machine: the cases G1–G18,
+//! G20 and G21 under the controlled harness, for each query operator, and G19 under the
+//! fair scheduler.
 //!
 //! The reference machine is the evaluator the other machines are compared with, so what
 //! these tests check is the specification itself: that the rules of §3, executed literally,
@@ -14,8 +15,7 @@ use streamlog_psi::{ControlledRun, Machine, Schedule, Silent, check_script, run,
 use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
-const PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 fn conformance(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);
@@ -85,8 +85,8 @@ fn single_component_cases_under_the_default_script() {
             runs += 1;
         }
     }
-    // 14 cases with three operators, G11 with two, G16 with one.
-    assert_eq!(runs, 14 * 3 + 2 + 1);
+    // 16 cases with three operators, G11 with two, G16 with one.
+    assert_eq!(runs, 16 * 3 + 2 + 1);
 }
 
 #[test]

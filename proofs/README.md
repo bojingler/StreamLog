@@ -1,6 +1,6 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.8).
+Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.9).
 This file is the map from the specification to the development: where each
 fact, lemma and theorem of §4 lives, whether it is proved, and which
 hypotheses and readings the mechanization had to make explicit.
@@ -14,12 +14,12 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build: `lake build` succeeds (50 jobs) with no warning. No
+State of the build: `lake build` succeeds (52 jobs) with no warning. No
 `sorry` and no `axiom` occurs in any module that the root imports. A scan
-of every declaration of those modules with `Lean.collectAxioms` (2026-12-09:
-1074 theorems, auxiliary ones included, and 1074 definitions) finds only
-`propext`, `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared
-axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
+of every constant of those modules with `Lean.collectAxioms` (2026-12-10:
+2848 constants, among them 1217 theorems and 1199 definitions, auxiliary
+ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
+`sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
 
 ## Conventions of the development
@@ -40,15 +40,16 @@ statement at present (see "Open").
 
 | Module | Content |
 | --- | --- |
-| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`) |
+| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`); built-in symbols, signature schemas, name-free types and instances (§1.2, §1.8) |
 | `Regression` | §4.5, the cases about the static layer: R1–R6, R9–R11, R14, R17, R18, R22 |
 | `Facts` | (F1)–(F7), (U1)–(U3) |
 | `Weaken` | Lemma 4(ii), Lemma 2ₚ(o), Lemma 9 |
 | `SubstLemma` | Lemma 1, Lemma 3, Lemma 4(i) |
 | `Compose`, `Promise`, `Expand` | Lemma 2ₚ(p), Lemma 2(i)–(iii), Lemma 4(iv) |
-| `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`) |
-| `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; the standing hypotheses `Program.Ok` and `MguTyped` |
-| `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21 |
+| `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
+| `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
+| `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
+| `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |
@@ -99,8 +100,8 @@ section; **part** partly; **—** not formulated.
 | Lemma 4(iii), (iii-a) then (iii-b) for R-EXISTS | `lemma4_iii_exists` | `Realize` | P |
 | Lemma 4(iv) | `lemma4_iv` | `Expand` | P |
 | Lemma 5(a) | `lemma5_a`, `lemma5_a_sig` (`PresAux`) | `Search` | P |
-| Lemma 5(b), the step keeps branches well-moded | `lemma5_b'`, `lemma5_b_stack'` (unprimed: with the premise `MguTyped`) | `Search` | P\* (`Program.Ok`) |
-| Lemma 5(b), an S-rule applies; S-MEMBER is never stuck; a call is a realized query | `lemma5_b_progress'` (unprimed: with the premise `MguExists`), `IsMgu.unifiable`, `WM.member_shape`, `WM.call_realized` | `SearchProgress`, `Search` | P\* (`VariantsExist`) |
+| Lemma 5(b), the step keeps branches well-moded | `lemma5_b'`, `lemma5_b_stack'` (unprimed: with the premise `MguTyped`); the case of a built-in, one case for every built-in: `WM.builtin` | `Search` | P\* (`Program.Ok`) |
+| Lemma 5(b), an S-rule applies; S-BUILTIN is never stuck; a call is a realized query | `lemma5_b_progress'` (unprimed: with the premise `MguExists`), `IsMgu.unifiable`, `WM.builtin_values`, `WM.call_realized` | `SearchProgress`, `Search` | P\* (`VariantsExist`) |
 | Lemma 5(c) | `lemma5_c'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(d) | `lemma5_d'` (unprimed: with `MguTyped`), `lemma5_d_answer`, `lemma5_d_subst` | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(e1) | `lemma5_e1'`, `lemma5_e1_step'` (unprimed: with `MguTyped`), `lemma5_e1_root` | `Search` | P\* (`Program.Ok`) |
@@ -138,8 +139,17 @@ are in `PresAux`.
 
 ### §4.5, regression cases
 
-All of R1–R22 are checked examples, in `Regression` (static layer) and
+All of R1–R25 are checked examples, in `Regression` (static layer) and
 `RegressionDyn` (dynamic layer), each before the proofs that depend on it.
+R25 is checked as far as the development states it: `⟦int::div⟧` has no
+tuple `(1, 0, v)`, `int::div(1, 0, ·)` has no completion, and the traversal
+of `p25(x)` is exhausted without an answer (`trav_p25`). Its first column,
+"no `p(v)` is in `M_{Cls,Δ}`", is about the least model of §3.4, which the
+development does not define (Theorem 5 is outside Stage 1-L). R23 is checked
+as: both instances type the call ((query)), the completion `(0)` is typed at
+the `−` position of both ((B4)), and S-BUILTIN gives the call exactly one
+successor, which no instance enters. R24 is checked as: the single child of
+`ord::lt(1, 2)` is `⟨r, G⟩`, and `ord::lt(2, 1)` has no child.
 
 ## Hypotheses and readings made explicit
 
@@ -172,11 +182,11 @@ well-formed judgments, identification of tasks up to renaming).
 | `MguTyped D`: the mgu of terms typed at the same types is type-preserving, (A3). A premise of the unprimed statements of Lemma 5, of the unifier instances of Lemma 4(iii) and of Theorem 1, and **proved**: `mguTyped` (`Unify`); each of those statements has a primed form without it. Together with the mgu convention (`IsMgu.dom`, `IsMgu.rng`) it gives admissibility, `IsMgu.admissible'`. Proof: a Martelli–Montanari induction constructs one mgu whose bindings are made between terms of one type, and `TyPres.of_mgu` transfers type preservation to every `IsMgu` of the problem (the two mgus are instances of each other, and `θ` sends each residual variable of the constructed mgu to a variable of the same type) | `ConfigTyping`, `Unify` | States, by reference to "the standard argument for many-sorted unification" (§4.2, after (A3)). The term language is not literally many-sorted (the empty set value has every set type). The proof never needs the type of a term to be unique: its invariant (`TyEq`) gives each equation *some* common type, and the only uniqueness used is that of a variable's type in `Γ`, so the empty set value needs no special case |
 | `MguExists`: unifiable terms have an mgu. **Proved**: `mguExists` (`SearchProgress`), from `exists_mgu` (`Unify`) for lists of terms. Set values are decomposed like constructor terms of their length; the occurs check is a size argument (`Term.occurs_no_unifier`) | `SearchProgress`, `Unify` | Convention (the mgu convention before Lemma 1; §1.7, occurs-check unification) |
 | `IsMgu θ t̄ ū`: unifier; `θσ = σ` for every unifier `σ`; domain and range variables among those of the problem; range apart from the domain | `Dynamic` | States (convention before Lemma 1) |
-| `Program.Ok`: environment names are channels and finitely many; every clause *variant* is well-typed; `ext(p)` consists of typed tuples of constants. Clause variants are parameters of `Program` (`predVariants`, `procVariant`), so "a variant of a well-typed clause is well-typed" is assumed and not derived | `ConfigTyping` | Standing hypotheses of §4; invariance of typing under renaming is a convention (§2.1, used in the proof of Lemma 4(i)) |
+| `Program.Ok`: environment names are channels and finitely many; every clause *variant* is well-typed; `ext(p)` consists of typed tuples of constants; the table of built-ins satisfies (B1)–(B4) (`BuiltinsOk`, see "Built-ins" below). Clause variants are parameters of `Program` (`predVariants`, `procVariant`), so "a variant of a well-typed clause is well-typed" is assumed and not derived | `ConfigTyping` | Standing hypotheses of §4; invariance of typing under renaming is a convention (§2.1, used in the proof of Lemma 4(i)); (B1)–(B4) are conditions that §1.8 states for its table |
 | Tasks are raw representatives. R-NEWC and R-NEWF allocate the binder's own name and require it unallocated and not `ν`-bound in another task; R-EXISTS and S-EXISTS rename the binder to a variable that does not occur in the task or branch; R-PROC and S-CALL take a variant apart from the task or branch, with bound names unallocated. Theorem 1 is about this step relation; that every step of the specification has such a representative (α-renaming of a task preserves its typing) is not mechanized | `LStep`, `SStep` | Convention (§3.1: tasks are identified up to renaming; "the binder can be α-renamed") |
 | The search invariant is exact reachability, `Trav P p ū (Ξ, Y)`, not agreement "up to `≐`". R-QUERY, R-SEARCH and R-ALL-ANS move the status along the traversal itself, so Theorem 1 needs neither Lemma 6(a) nor Lemma 8 | `SearchInv` | States it up to `≐`; without the quotient the exact form is the one that the rules preserve |
 | Theorem 1 does not use Lemma 4(iii). A task is typed under some all-`ᵘ` context (§4.1), so the proof uses Lemma 1 with (U2)/(U3) directly. The case R1 (a variable fresh for the task but not for the context) is handled by restricting the context to the variables of the task (`Typed.restrictL`) instead of choosing another representative | `PresAux` | The sketch cites Lemma 4(iii); a different proof of the same statement |
-| The signature of a query is taken from the typing derivation, because `member` has a signature for every `τ` (`lemma5_a_sig`) | `PresAux` | Silent; no effect on any statement |
+| The signature of a query is taken from the typing derivation, because a built-in has a signature for every instance of its schema (`lemma5_a_sig`) | `PresAux` | States ((query) admits any instance, §2.3); no effect on any statement |
 | R-SPAWN: the new task is typed under the spawner's context, not the empty one | `tstep_preserves` | States "the empty value context"; task typing only asks for some all-`ᵘ` context |
 | Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, proved: `mguExists`) and that fresh variants exist (`VariantsExist P`, a hypothesis because clause variants are a parameter of `Program`); `lemma5_b_progress'` has only the second | `lemma5_b_progress`, `lemma5_b_progress'` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
 | Lemma 5(c) and (e1): a node is given by its path in `Node`, a path with history by `Star (HChild P)`; (d) by `Star (Move P)` | `Search` | States |
@@ -184,6 +194,19 @@ well-formed judgments, identification of tasks up to renaming).
 | Lemma 4(iii-b), new variable: `x''` is not a promise variable, `Π(x'') = none` | `lemma4_iiib_newvar` | Convention: (iii) is about a runtime task, where `pv(Π) = ∅` (§4.2, "Mixed contexts"); the Lean statement is for an arbitrary `Π` |
 | Lemma 4(iii-b), the equations `P₁ρ[x ↦ v] = P₁(ρ, x ↦ v)` and `(P₁ρ)θ = P₁(ρ ; θ)`: the binder is outside `dom Γ'` (value, new variable); the binders of `P₁` are apart from `dom Γ'` and `P₁` is typed under a context with the domain of `Γ` (unifier) | `lemma4_iiib_value`, `lemma4_iiib_newvar`, `Realizes.subst_seq` | States for the value case (R11); convention for the unifier case |
 | Lemma 4(iii-b), unifier: the general form is for any continuation context with the entries of `Γ` whose ground variables have variable-free images (`Realizes.seq`); (unify) is covered whether or not a side is ground | `Realize` | States the instances |
+
+### Built-ins (§1.8, v0.9)
+
+| Reading or hypothesis | Where | Specification |
+| --- | --- | --- |
+| The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), and the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
+| Built-in symbols and declared symbols are two constructors of `PredSym` (`builtin b`, `user p`); the reservation of `member` and of the qualified names is this separation. S-CALL is stated for `user p` only, so dispatch is disjoint by the shape of the rules | `Syntax`, `Dynamic` | States (§1.1, §3.4 "Dispatch is disjoint") |
+| Schemas: types with numbered type variables (`STy`); an instance replaces every variable by a name-free type (`IsInstance`). Name-free is the complement of `Ty.HasNames`, the least fixpoint of "`ch`/`fut` reachable through set types and constructor signatures" | `Typing` | States (§1.2, §1.8) |
+| (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed, a Lean function being the representation. (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 6(a), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
+| **Canonical order of completions.** S-BUILTIN enumerates the list `P.completions b v̄` in its order. `BuiltinOk.sorted` says the list ascends strictly in `≺` of tuples (`List.Pairwise (List.Lex P.lt)`; for a strict order this makes it duplicate-free) whenever the inputs are values in the sense of §1.3 (`Program.IsValue`: set values in canonical order). The proofs about typing and preservation use membership only. `≺` is the parameter `Program.lt`; `Program.canonical` (set values, R-ALL-DONE) is now defined from it, `vs.Pairwise P.lt`, instead of being a separate abstract predicate | `Dynamic`, `ConfigTyping` | States (`w̄₁ ≺ … ≺ w̄ₖ`, tuples ordered lexicographically, §1.2) |
+| "`v̄ = in(ū)` are values" in S-BUILTIN is `varsL (in(ū)) = []`. Terms of the development may list a set value in any order (typing does not ask for the canonical order, `Syntax`), so the order condition of `sorted` is stated for `IsValue` inputs and not made a premise of the rule; otherwise a typed, realized call with a set value listed out of order would have no step | `Dynamic` | States "values"; the mechanization does not identify a set value with its canonical listing |
+| `in(ū)` and `out(ū)` are `pick .inp` and `pick .out` of the modes of the schema, the same for every instance (`Schema.inst_modes`); `(out(ū) = w̄) . G` is `Goal.eqs`, one equation per `−` position in order, and `G` itself for a test | `Typing`, `Dynamic` | States (§2.1 Notation, §3.4 after S-BUILTIN) |
+| The fixture's `ord::lt` compares integer literals only, with the fixture's `≺` (numeric order); its `set::card` takes the length of the listed elements, which is the cardinality for a set value of §1.3 | `RegressionDyn` | A fixture, not the table of §1.8; it only has to satisfy (B1)–(B4), which `fixture_builtins_ok` checks |
 
 None of these is, in my judgment, a gap in a statement of the
 specification: in each case the specification states the condition, or it

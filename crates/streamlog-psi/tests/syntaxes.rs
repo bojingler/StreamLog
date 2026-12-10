@@ -14,8 +14,7 @@ use streamlog_psi::{Coverage, Machine, check_script};
 use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
-const BULK_PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const BULK_PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 fn conformance(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);
@@ -131,9 +130,9 @@ fn readings(what: &str, prog: &Program, script: &str) -> Vec<(String, Program, S
 #[test]
 fn every_suite_program_is_the_same_program_in_each_syntax() {
     let programs = programs();
-    // 3 examples, 10 controls, S1–S5, C1–C9, S7 and G10 for three operators, 45
+    // 3 examples, 18 controls, S1–S5, C1–C9, S7 and G10 for three operators, 51
     // single-component runs.
-    assert_eq!(programs.len(), 3 + 10 + 5 + 9 + 3 + 3 + 45);
+    assert_eq!(programs.len(), 3 + 18 + 5 + 9 + 3 + 3 + 51);
     for (name, src, script) in programs {
         let prog = load_formal(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
         well_typed(&name, &prog);

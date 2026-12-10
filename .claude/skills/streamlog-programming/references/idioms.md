@@ -14,6 +14,7 @@ correct as the implementation changes.
 5. Transitive closure: `tabled all` and `@gpu all`
 6. Serving inputs from the environment
 7. Consuming a set with `member`
+8. Counting with integers
 
 ## 1. A result through a future
 
@@ -176,3 +177,31 @@ does not matter.
 :- table t(-d) = {(c), (a), (b)}.
 main :- S = all(X : t(X)), all_out ! S, once member(Y, S), out ! Y.
 ```
+
+## 8. Counting with integers
+
+Arithmetic is done by built-in predicates with an output, so a range of numbers is a
+recursive predicate that stops by a test, and `all` collects it. A sum over a set is a
+recursion that takes the least element away until the set is empty. A test in an `if`
+chooses a branch. Built-ins compute from their `+` arguments, so bind those first.
+
+```kl1
+% events: range!{1,2,3,4,5} sum!15 large!yes ✓
+:- data answer = yes | no.
+:- ext range : ch(set(int)).
+:- ext sum : ch(int).
+:- ext large : ch(answer).
+:- pred between(+int, +int, -int).
+between(L, H, X) :- ord::le(L, H), X = L.
+between(L, H, X) :- ord::lt(L, H), int::add(L, 1, M), between(M, H, X).
+:- pred total(+set(int), -int).
+total(S, T) :- S = {}, T = 0.
+total(S, T) :- set::min(S, X), set::insert(X, {}, One), set::diff(S, One, R),
+               total(R, U), int::add(X, U, T).
+main :- S = all(X : between(1, 5, X)), range ! S, once total(S, T), sum ! T,
+        if ord::lt(10, T) then large ! yes else large ! no.
+```
+
+`{X}` would not be accepted: a set written in a program holds values only, so a set with
+a variable is built with `set::insert`. `set::min` has no answer for the empty set, so
+the second clause of `total` simply does not apply there.

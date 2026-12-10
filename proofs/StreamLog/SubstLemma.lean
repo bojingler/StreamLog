@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: substitution.
+StreamLog v0.9, §4.2: substitution.
 
 One general statement, `Typed.subst_gen`, about a substitution that is typed
 from a context `Γ` into a context `Γ'`, and its three uses:

@@ -7,6 +7,14 @@ B4 | `if` takes the then-branch, with an answer found after backtracking | (∃x
 B5 | `if` takes the else-branch, and no binding of the failed search survives | (∃x:int) if none(x) then out⟨x⟩ . 0 else (x = 5) . out⟨x⟩ . 0 | out!5 ✓
 B6 | `if` takes the first of several answers | (∃x:int) if item(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 | out!1 ✓
 B7 | `if` commits at the first answer and abandons the rest of the search | (∃x:int) if lead(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 | out!4 ✓
-B8 | First element of a set in canonical order (S-MEMBER) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once member(x, s) . out⟨x⟩ . 0 | out!1 ✓
-B9 | Backtracking into the elements of a set (S-MEMBER) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once pick2(s, x) . out⟨x⟩ . 0 | out!2 ✓
+B8 | First element of a set in canonical order (S-BUILTIN for `member`) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once member(x, s) . out⟨x⟩ . 0 | out!1 ✓
+B9 | Backtracking into the elements of a set (S-BUILTIN for `member`) | (∃s:set(int)) (∃y:int) (s = all(y : item(y))) . (∃x:int) once pick2(s, x) . out⟨x⟩ . 0 | out!2 ✓
+B10 | Integers have no size limit | (∃x:int) once int::mul(4294967296, 4294967296, x) . out⟨x⟩ . 0 | out!18446744073709551616 ✓
+B11 | A built-in without a completion fails the query | (∃x:int) once int::div(7, 0, x) . out⟨x⟩ . 0 | err(fail) ✓
+B12 | Floored division, negative dividend | (∃x:int) (∃y:int) once int::div(-7, 2, x) . once int::mod(-7, 2, y) . out⟨x⟩ . out⟨y⟩ . 0 | out!-4 out!1 ✓
+B13 | Floored division, negative divisor | (∃x:int) (∃y:int) once int::div(7, -2, x) . once int::mod(7, -2, y) . out⟨x⟩ . out⟨y⟩ . 0 | out!-4 out!-1 ✓
+B14 | Strings are ordered by scalar values | if ord::lt("Z", "a") then out⟨1⟩ . 0 else out⟨2⟩ . 0 | out!1 ✓
+B15 | A test drops a branch and the search goes on | (∃x:int) once big(x) . out⟨x⟩ . 0 | out!2 ✓
+B16 | String length counts scalar values | (∃s:string) (∃n:int) once string::concat("aß", "𝄞", s) . once string::length(s, n) . out⟨n⟩ . 0 | out!3 ✓
+B17 | Recursion over arithmetic, and sets without duplicates | (∃s:set(int)) (∃x:int) (s = all(x : between(1, 3, x))) . (∃t:set(int)) once set::insert(2, s, t) . (∃n:int) once set::card(t, n) . out⟨n⟩ . 0 | out!3 ✓
 B7-once | `once` on the infinite tree of `lead` | (∃x:int) once lead(x) . out⟨x⟩ . 0 | out!4 ✓

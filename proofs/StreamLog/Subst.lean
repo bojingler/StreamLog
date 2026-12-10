@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: the definitions of the static substitution layer.
+StreamLog v0.9, §4.2: the definitions of the static substitution layer.
 
 * admissible substitutions (A1)–(A3);
 * the action of a substitution on a context, `Γθ`, and on an obligation, `Oθ`;

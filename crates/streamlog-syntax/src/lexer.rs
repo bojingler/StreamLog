@@ -1,6 +1,7 @@
 //! Tokens shared by both concrete syntaxes.
 
 use std::fmt;
+use streamlog_core::Integer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Pos {
@@ -16,8 +17,10 @@ impl fmt::Display for Pos {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Tok {
+    /// An identifier, or a qualified name `ns::name` of a built-in (§1.1).
     Ident(String),
-    Int(i64),
+    /// A decimal numeral, of any size (§1.2).
+    Int(Integer),
     Str(String),
     LParen,
     RParen,
@@ -122,6 +125,12 @@ impl fmt::Display for Diag {
 
 impl std::error::Error for Diag {}
 
+/// A mailbox capacity `κ ∈ ℕ₊` (§1.1) that fits the runtime's counters, if the numeral is
+/// one.
+pub fn capacity(n: &Integer) -> Option<u32> {
+    n.small().and_then(|n| u32::try_from(n).ok()).filter(|n| *n >= 1)
+}
+
 fn is_ident_start(c: char) -> bool {
     // `ν` is the binder keyword of the formal syntax and never part of an identifier,
     // so that `(νc:int, 1)` reads as written in the specification.
@@ -165,6 +174,17 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             while i < chars.len() && is_ident_continue(chars[i]) {
                 i += 1;
             }
+            // A qualified name `ns::name` is one token: the built-ins are named so (§1.1).
+            while i + 2 < chars.len()
+                && chars[i] == ':'
+                && chars[i + 1] == ':'
+                && is_ident_start(chars[i + 2])
+            {
+                i += 2;
+                while i < chars.len() && is_ident_continue(chars[i]) {
+                    i += 1;
+                }
+            }
             let s: String = chars[start..i].iter().collect();
             col += (i - start) as u32;
             let tok = match s.as_str() {
@@ -182,9 +202,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             }
             let s: String = chars[start..i].iter().collect();
             col += (i - start) as u32;
-            let n = s
-                .parse::<i64>()
-                .map_err(|_| Diag::at(pos, format!("integer literal {s} is out of range")))?;
+            // Integers have no size limit (§1.2), so every numeral is a literal.
+            let n =
+                Integer::parse(&s).ok_or_else(|| Diag::at(pos, format!("`{s}` is not a decimal numeral")))?;
             out.push(Token { tok: Tok::Int(n), pos });
             continue;
         }
@@ -273,6 +293,17 @@ mod tests {
         let a: Vec<Tok> = lex("(∃x:int) c⟨x⟩ . 0").unwrap().into_iter().map(|t| t.tok).collect();
         let b: Vec<Tok> = lex("(exists x:int) c<x> . 0").unwrap().into_iter().map(|t| t.tok).collect();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn qualified_names_and_large_numerals_are_single_tokens() {
+        let toks: Vec<Tok> =
+            lex("int::add(18446744073709551616, x, y)").unwrap().into_iter().map(|t| t.tok).collect();
+        assert_eq!(toks[0], Tok::Ident("int::add".into()));
+        assert_eq!(toks[2], Tok::Int(Integer::parse("18446744073709551616").unwrap()));
+        // A type annotation and a clause arrow are not qualified names.
+        let toks: Vec<Tok> = lex("(∃x:int) p :- 0").unwrap().into_iter().map(|t| t.tok).collect();
+        assert_eq!(toks[3], Tok::Colon);
     }
 
     #[test]

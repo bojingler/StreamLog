@@ -62,8 +62,7 @@ impl Rng {
 const OPS: [&str; 3] = ["all", "tabled all", "@gpu all"];
 
 /// The local variables that the bulk cases of a case table use (as in `batching.rs`).
-const BULK_PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const BULK_PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 /// A program, once for each operator if it has `OP`.
 fn push(out: &mut Vec<(String, String)>, name: String, src: String) {

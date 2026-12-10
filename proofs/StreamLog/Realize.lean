@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: Lemma 4(iii), steps that realize their continuation
+StreamLog v0.9, §4.2: Lemma 4(iii), steps that realize their continuation
 context.
 
 The lemma has two parts.

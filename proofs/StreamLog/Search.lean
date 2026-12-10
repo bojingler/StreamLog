@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: Lemma 5 (branch invariant for pure search), parts
+StreamLog v0.9, §4.2: Lemma 5 (branch invariant for pure search), parts
 (a) to (e2), and the part of Lemma 6(b) that does not depend on Lemma 6(a).
 
 The four cases of the proof of (b) are stated once for the typing part `WM`
@@ -7,14 +7,128 @@ of "well-moded", so that the plain branches of (a) to (d) and the branches
 with history of (e) use the same argument.
 
 Standing hypotheses that appear as premises: `P.Ok` (the clauses are
-well-typed and well-moded) and `MguTyped` ((A3) for most general unifiers).
-`MguTyped` is proved (`mguTyped`, in `Unify`); the primed statements
-(`lemma5_b'`, …, `lemma5_e1'`) are the ones with it discharged.
+well-typed and well-moded, and the table of built-ins satisfies (B1)–(B4))
+and `MguTyped` ((A3) for most general unifiers). `MguTyped` is proved
+(`mguTyped`, in `Unify`); the primed statements (`lemma5_b'`, …,
+`lemma5_e1'`) are the ones with it discharged.
+
+The case of a built-in is one case for every built-in (`WM.builtin`): it
+uses (B4) and nothing about a particular built-in.
 -/
 import StreamLog.PureAux
 import StreamLog.Unify
+import StreamLog.Builtin
 
 namespace StreamLog
+
+/-! ### Auxiliary: the positions of a mode, and the equations of S-BUILTIN -/
+
+theorem Ctx.mark_nil (Γ : Ctx) : Γ.mark [] = Γ := by
+  funext x
+  cases h : Γ x with
+  | none => exact Ctx.mark_eq_none.mpr h
+  | some p =>
+    obtain ⟨τ, m⟩ := p
+    rw [Ctx.mark_eq_some.mpr ⟨m, h, rfl⟩]
+    simp
+
+theorem Ctx.mark_mark (Γ : Ctx) (xs ys : List Var) :
+    (Γ.mark xs).mark ys = Γ.mark (xs ++ ys) := by
+  funext x
+  cases h : Γ x with
+  | none =>
+    rw [Ctx.mark_eq_none.mpr (Ctx.mark_eq_none.mpr h), Ctx.mark_eq_none.mpr h]
+  | some p =>
+    obtain ⟨τ, m⟩ := p
+    have e₁ : (Γ.mark xs) x = some (τ, if x ∈ xs then .g else m) :=
+      Ctx.mark_eq_some.mpr ⟨m, h, rfl⟩
+    rw [Ctx.mark_eq_some.mpr ⟨_, e₁, rfl⟩, Ctx.mark_eq_some.mpr ⟨m, h, rfl⟩]
+    by_cases hx : x ∈ xs <;> by_cases hy : x ∈ ys <;> simp [hx, hy]
+
+/-- `out(ū)` of (query) is `pick .out` of the modes. -/
+theorem qOuts_eq_pick : ∀ (sig : List (IO × Ty)) (ū : List Term),
+    qOuts sig ū = pick .out (sig.map Prod.fst) ū
+  | [], ū => by cases ū <;> rfl
+  | (m, _) :: _, [] => by cases m <;> rfl
+  | (.out, _) :: sig, _ :: ū => by
+    simp only [qOuts, List.map_cons, pick, ite_true]
+    rw [qOuts_eq_pick sig ū]
+  | (.inp, _) :: sig, _ :: ū => by
+    simp only [qOuts, List.map_cons, pick, reduceCtorEq, ite_false]
+    exact qOuts_eq_pick sig ū
+
+section Pick
+
+variable {D : Decls} {Δ : NCtx} {Γ : Ctx}
+
+/-- The arguments at the positions of one mode are typed at the types of
+those positions. -/
+theorem QArgs.pick_typed {sig : List (IO × Ty)} {ū : List Term} (h : QArgs D Δ Γ sig ū)
+    (m : IO) :
+    TyL D Δ Γ (pick m (sig.map Prod.fst) ū) (pick m (sig.map Prod.fst) (sig.map Prod.snd)) := by
+  induction h with
+  | nil => exact .nil
+  | @cons m₀ τ sig u ū hu _ _ ih =>
+    by_cases hm : m₀ = m
+    · subst hm
+      simp only [List.map_cons, pick, ite_true]
+      exact .cons hu ih
+    · simp only [List.map_cons, pick, hm, ite_false]
+      exact ih
+
+/-- The input arguments of a checked query are ground. -/
+theorem QArgs.pick_inp_ground {sig : List (IO × Ty)} {ū : List Term} (h : QArgs D Δ Γ sig ū) :
+    ∀ x, x ∈ Term.varsL (pick .inp (sig.map Prod.fst) ū) → Γ.isG x = true := by
+  induction h with
+  | nil =>
+    intro x hx
+    have hx' : x ∈ ([] : List Var) := hx
+    cases hx'
+  | @cons m₀ τ sig u ū _ hg _ ih =>
+    intro x hx
+    cases m₀ with
+    | inp =>
+      simp only [List.map_cons, pick, ite_true] at hx
+      rcases Term.mem_varsL_cons.mp hx with h₁ | h₂
+      · exact hg rfl x h₁
+      · exact ih x h₂
+    | out =>
+      simp only [List.map_cons, pick, reduceCtorEq, ite_false] at hx
+      exact ih x hx
+
+/-- `(out(ū) = w̄) . G` is typed by (p-unify), once per equation, when the
+`wᵢ` are values of the types of the positions: each equation has a ground
+side, so it marks the variables of `uᵢ` ground, and together they give the
+context `Γ ⊕ g(out(ū))` of (p-call). For no equation the goal is `G`. -/
+theorem PTyped.eqs {O : VSet} {us : List Term} :
+    ∀ {Γ : Ctx} {ws : List Term} {τs : List Ty} {G : Goal},
+    TyL D Δ Γ us τs → TyL D Δ Ctx.empty ws τs → PTyped D Δ O (Γ.mark (Term.varsL us)) G →
+    PTyped D Δ O Γ (Goal.eqs us ws G) := by
+  induction us with
+  | nil =>
+    intro Γ ws τs G hus hws hG
+    cases hus
+    cases hws
+    have hG' : PTyped D Δ O (Γ.mark []) G := hG
+    rw [Ctx.mark_nil] at hG'
+    exact hG'
+  | cons u us ih =>
+    intro Γ ws τs G hus hws hG
+    cases hus with
+    | cons hu hus' =>
+      cases hws with
+      | @cons w _ ws' _ hw hws' =>
+        have hwc : w.vars = [] := hw.closed
+        have hgw : Γ.gr w := fun x hx => by rw [hwc] at hx; cases hx
+        have e : Γ.markEq u w = Γ.mark u.vars := by
+          rw [Ctx.markEq_of_ground (Or.inr hgw), hwc, List.append_nil]
+        refine .unify hu (hw.of_closed Γ) ?_
+        rw [e]
+        refine ih (hus'.weaken (Ctx.le_mark Γ u.vars)) hws' ?_
+        rw [Ctx.mark_mark]
+        exact hG
+
+end Pick
 
 section Cases
 
@@ -106,58 +220,19 @@ theorem WM.ex {x : Var} {τ : Ty} {G : Goal} {x' : Var}
   obtain ⟨O, Γ, hU, hG, hts, _, _, hO⟩ := h.ex_core h₁ h₂ h₃
   exact ⟨O, Γ, hU, hG, hts, hO⟩
 
-/-- *`member(u, V)`*: by its mode the second argument is a value, hence a set
-value; each new goal `(u = vⱼ) . G` is typed by (p-unify) with the ground
-side `vⱼ`, which marks the variables of `u` ground as (p-call) did. -/
-theorem WM.member {u : Term} {vs : List Term} {G : Goal}
-    (h : WM D Δ ts τs (.call .member [u, .setv vs] G)) :
-    ∀ v, v ∈ vs → WM D Δ ts τs (.unify u v G) := by
-  obtain ⟨O, Γ, hU, hG, hts, hO⟩ := h
-  intro v hv
-  cases hG with
-  | call hq hG' =>
-    obtain ⟨sig, hs, ha, e⟩ := hq
-    obtain ⟨τ, rfl⟩ := hs
-    cases ha with
-    | cons hu _ ha' =>
-      cases ha' with
-      | cons hV _ ha'' =>
-        cases ha''
-        cases hV with
-        | set hvs =>
-          have hvτ : HasTy D Δ Ctx.empty v τ := hvs v hv
-          have hvc : v.vars = [] := hvτ.closed
-          have hgv : Γ.gr v := by
-            intro x hx
-            rw [hvc] at hx
-            cases hx
-          have e' : Γ.markEq u v = Γ.mark (Term.varsL [u]) := by
-            rw [Ctx.markEq_of_ground (Or.inr hgv), hvc]
-            rfl
-          refine ⟨O, Γ, hU, .unify hu (hvτ.of_closed Γ) ?_, hts, hO⟩
-          rw [e']
-          rw [e] at hG'
-          exact hG'
-
-/-- S-MEMBER is never stuck: the set argument of a selected `member` call is
-a set value. -/
-theorem WM.member_shape {ū : List Term} {G : Goal} (h : WM D Δ ts τs (.call .member ū G)) :
-    ∃ u vs, ū = [u, .setv vs] := by
+/-- S-BUILTIN is never stuck: a built-in called at the head of the goal of a
+well-moded branch is in the table (it has an instance, (query)), and its
+inputs are values, by (p-call) under the all-`ᵘ` context. -/
+theorem WM.builtin_values {b : Sym} {ū : List Term} {G : Goal}
+    (h : WM D Δ ts τs (.call (.builtin b) ū G)) :
+    ∃ sch, D.builtinSig b = some sch ∧ Term.varsL (pick .inp sch.modes ū) = [] := by
   obtain ⟨O, Γ, hU, hG, _, _⟩ := h
   cases hG with
-  | call hq hG' =>
-    obtain ⟨sig, hs, ha, e⟩ := hq
-    obtain ⟨τ, rfl⟩ := hs
-    cases ha with
-    | @cons _ _ _ u _ hu _ ha' =>
-      cases ha' with
-      | @cons _ _ _ V _ hV hgV ha'' =>
-        cases ha''
-        have hVc : ∀ x, x ∉ V.vars := by
-          intro x hx
-          exact hU.not_isG x (hgV rfl x hx)
-        obtain ⟨vs, e, _⟩ := lemma9_set (hV.of_no_vars hVc Ctx.empty)
-        exact ⟨u, vs, by rw [e]⟩
+  | call hq _ =>
+    obtain ⟨sig, hs, ha, _⟩ := hq
+    obtain ⟨sch, hsch, s, _, rfl⟩ := hs
+    refine ⟨sch, hsch, List.eq_nil_iff_forall_not_mem.mpr (fun x hx => ?_)⟩
+    exact hU.not_isG x (ha.pick_inp_ground x (by rw [Schema.inst_modes]; exact hx))
 
 /-- A call at the head of the goal of a well-moded branch is a realized query. -/
 theorem WM.call_realized {p : PredSym} {ū : List Term} {G : Goal}
@@ -250,6 +325,39 @@ theorem WM.call {P : Program} (hP : P.Ok) {Δ : NCtx} {ts : List Term} {τs : Li
     rw [ethread]
     exact ⟨_, Γ.restrictL ks, hU.restrictL, hcomp, htsr, fun y hy => hy⟩
 
+/-- *Call of a built-in `b(ū)`* (S-BUILTIN): (p-call) gives `gr(in(ū))`, so
+the inputs are values; each new goal `(out(ū) = w̄ⱼ) . G` is typed by
+(p-unify), once per equation, each with the ground side `wⱼᵢ`, which is a
+value of the type of its position by (B4); together the equations mark the
+variables of `out(ū)` ground, as (p-call) did. For a test there is no
+equation and the goal `G` is typed as it was. One argument for every
+built-in: nothing but (B4) is used. -/
+theorem WM.builtin {P : Program} (hP : P.Ok) {Δ : NCtx} {ts : List Term} {τs : List Ty}
+    {b : Sym} {ū : List Term} {G : Goal} {sch : Schema} {wout : List Term}
+    (h : WM P.D Δ ts τs (.call (.builtin b) ū G)) (hsch : P.D.builtinSig b = some sch)
+    (hw : wout ∈ P.completions b (pick .inp sch.modes ū)) :
+    WM P.D Δ ts τs (Goal.eqs (pick .out sch.modes ū) wout G) := by
+  obtain ⟨O, Γ, hU, hG, hts, hO⟩ := h
+  cases hG with
+  | call hq hG' =>
+    obtain ⟨sig, hs, ha, e⟩ := hq
+    obtain ⟨sch', hsch', s, hsnf, rfl⟩ := hs
+    rw [hsch] at hsch'
+    cases hsch'
+    have hm : (sch.inst s).map Prod.fst = sch.modes := Schema.inst_modes sch s
+    have hin := ha.pick_typed .inp
+    have hout := ha.pick_typed .out
+    rw [hm] at hin hout
+    have hinc : ∀ x, x ∉ Term.varsL (pick .inp sch.modes ū) := by
+      intro x hx
+      exact hU.not_isG x (ha.pick_inp_ground x (by rw [hm]; exact hx))
+    have hw' : TyL P.D Δ Ctx.empty wout (pick .out sch.modes ((sch.inst s).map Prod.snd)) :=
+      (hP.builtins b sch hsch).typed (sch.inst s) ⟨s, hsnf, rfl⟩ Δ _ wout
+        (hin.of_no_vars hinc Ctx.empty) hw
+    refine ⟨O, Γ, hU, PTyped.eqs hout hw' ?_, hts, hO⟩
+    rw [e, qOuts_eq_pick, hm] at hG'
+    exact hG'
+
 /-! ### Lemma 5 (a) to (d) -/
 
 section Lemma5
@@ -295,10 +403,11 @@ theorem lemma5_b (hP : P.Ok) (hmgu : MguTyped P.D) {b : Branch} {Ξ Ξ' : Stack}
     · exact List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inl hm)))
     · exact List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr hm)))
     · exact List.mem_append.mpr (Or.inr hm)
-  | @member r u vs G _ =>
-    refine ⟨vs.map (fun v => (r, Goal.unify u v G)), rfl, fun b' hb' => ?_⟩
-    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hb'
-    exact ⟨WM.member hwm v hv, σ, hσ⟩
+  | @builtin r p ū' G _ sch hsch _ =>
+    refine ⟨(P.completions p (pick .inp sch.modes ū')).map
+      (fun wout => (r, Goal.eqs (pick .out sch.modes ū') wout G)), rfl, fun b' hb' => ?_⟩
+    obtain ⟨wout, hw, rfl⟩ := List.mem_map.mp hb'
+    exact ⟨WM.builtin hP hwm hsch hw, σ, hσ⟩
 
 /-- Lemma 5(b) for a whole stack. -/
 theorem lemma5_b_stack (hP : P.Ok) (hmgu : MguTyped P.D) {Ξ Ξ' : Stack}
@@ -466,7 +575,7 @@ theorem Term.substL_append (η : Subst) (ts us : List Term) :
 /-- **Lemma 5(e1), the step.** The invariant of a branch with history is kept
 by every step along a path: S-EXISTS adds `x'` to `h`, to `O` and to `Γ` at
 its declared type; S-UNIFY turns `O` into `Oη`, which contains `vars(hη)`,
-and keeps the entries typed; S-CALL and S-MEMBER keep `O` and `h`. -/
+and keeps the entries typed; S-CALL and S-BUILTIN keep `O` and `h`. -/
 theorem lemma5_e1_step (hP : P.Ok) (hmgu : MguTyped P.D) {b b' : HBranch}
     (hb : WellModedH P.D Δ τs b) (hc : HChild P b b') : WellModedH P.D Δ τs b' := by
   cases hc with
@@ -508,10 +617,10 @@ theorem lemma5_e1_step (hP : P.Ok) (hmgu : MguTyped P.D) {b b' : HBranch}
           (Or.inl (List.mem_append.mpr (Or.inr hm)))))
     · exact List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr hm)))
     · exact List.mem_append.mpr (Or.inr hm)
-  | @member r h u vs G v hv =>
+  | @builtin r h p ū G sch wout hsch _ hw =>
     have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd)
-        (.call .member [u, .setv vs] G) := hb
-    exact WM.member hwm v hv
+        (.call (.builtin p) ū G) := hb
+    exact WM.builtin hP hwm hsch hw
 
 /-- **Lemma 5(e1) (invariant).** The node at the end of any finite path has a
 history with `O;Γ;Δ ⊢ₚ G`, `vars(r) ∪ vars(h) ⊆ O`, and every entry of `h`

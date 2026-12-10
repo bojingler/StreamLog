@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8: auxiliary facts for the pure search (Lemma 5).
+StreamLog v0.9: auxiliary facts for the pure search (Lemma 5).
 
 Lists of typed terms, composition of substitutions, the action of a
 substitution on a threaded goal, the exit contexts of a typed goal, and the

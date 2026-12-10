@@ -10,6 +10,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - KL1-flavoured syntax (`.kl1`)
 - Desugaring table
 - Implicit variables (KL1)
+- Built-ins
 - Restrictions
 - Values in output, input and tests
 
@@ -17,7 +18,9 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 
 - Identifiers: a letter or `_`, then letters, digits, `_`, `'`. Unicode letters count
   (`φ`, `r'`), except `ν`, which is the binder keyword.
-- Integers: 64-bit; a literal outside −(2⁶³−1) … 2⁶³−1 is rejected. `-5` where a term is expected.
+- Qualified names `ns::name` (no spaces) name built-ins: `int::add`, `ord::lt`. That form is
+  reserved: you cannot declare, bind or call one that is not built in.
+- Integers: any size, `18446744073709551616` included. `-5` where a term is expected.
 - Strings: double quotes, escapes `\n \t \\ \"`.
 - `%` starts a comment to the end of the line. White space has no meaning.
 
@@ -67,8 +70,10 @@ equation ::= term '=' term
           | ident '!' ':=' term | ident ':=' term              bind
 
 actual  ::= term | ident '!'
-query   ::= name '(' term (',' term)* ')'
+query   ::= (name | qname) '(' term (',' term)* ')'
+qname   ::= ident '::' ident                                  a built-in
 term    ::= ident | integer | string | name '(' term (',' term)* ')'
+          | '{' [ term (',' term)* ] '}'                       a set value
 ```
 
 Notes:
@@ -152,9 +157,35 @@ in order of first appearance. Binders are: clause parameters, `new`, `exists`, t
 variable of `C ? X`, and the variable of `wait(F, X)`. The type is inferred from the
 declarations: parameter types of calls and queries, constructor argument types, the
 payload type of a channel or future, the other side of an equation, the element type
-of an `all`. If nothing determines it, the program is rejected with a request to write
-`exists X : τ`. To bind a variable somewhere other than the front of the clause, write
+of an `all`, and the signatures of built-ins (`set::insert(X, S, T)` gives `X` the
+element type of `S`). If nothing determines it, the program is rejected with a request to
+write `exists X : τ`. To bind a variable somewhere other than the front of the clause, write
 `exists` yourself.
+
+## Built-ins
+
+Called like pure predicates: in a clause body, or as the query of `once`, `if`, `all`.
+`+` arguments must be ground; `α` is any type without `ch` or `fut` in it.
+
+| Built-in | Signature | Holds when |
+| --- | --- | --- |
+| `member(x, s)` | `−α × +set(α)` | `x` is an element of `s`; one answer per element, in canonical order |
+| `int::add(a, b, c)`, `int::sub`, `int::mul` | `+int × +int × −int` | `c` is `a + b`, `a − b`, `a · b` |
+| `int::div(a, b, q)`, `int::mod(a, b, r)` | `+int × +int × −int` | `b ≠ 0`; floored: `int::div(-7, 2, q)` gives `-4`, `int::mod(-7, 2, r)` gives `1` |
+| `ord::lt(a, b)`, `ord::le`, `ord::eq`, `ord::ne` | `+α × +α` | `<`, `≤`, `=`, `≠` in the canonical order |
+| `string::length(s, n)` | `+string × −int` | `n` is the number of characters (Unicode scalar values) |
+| `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` then `t` |
+| `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` characters of `s` from position `i` (from 0), all present |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i` |
+| `string::of_code(n, s)` | `+int × −string` | `s` is the one character numbered `n` |
+| `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`; `to_int` accepts `-`, leading zeros and `-0` |
+| `set::insert(x, s, t)` | `+α × +set(α) × −set(α)` | `t` is `s` with `x` |
+| `set::union(s, t, u)`, `set::inter`, `set::diff` | `+set(α) × +set(α) × −set(α)` | `u` is `s ∪ t`, `s ∩ t`, `s ∖ t` |
+| `set::card(s, n)` | `+set(α) × −int` | `n` is the number of elements |
+| `set::min(s, x)`, `set::max(s, x)` | `+set(α) × −α` | `s` is not empty; least or greatest element |
+
+A call without an answer fails its branch: there is no error value. The `ord::` tests are
+the only built-ins allowed in a predicate that `@gpu all` evaluates.
 
 ## Restrictions
 
@@ -164,7 +195,10 @@ of an `all`. If nothing determines it, the program is rejected with a request to
   procedure. Binders cannot reuse those spellings.
 - Predicates and procedures have at least one parameter. Constants are written without
   parentheses.
-- Base types: `int`, `string`. Set element types contain no `ch` or `fut`.
+- Base types: `int` (no size limit), `string` (not Unicode-normalized). Set element types
+  contain no `ch` or `fut`.
+- A set written in a program holds values only: `{1, x}` is rejected; use
+  `set::insert(x, {1}, s)`.
 - Exactly one initial process. Mailbox capacity at least 1.
 
 ## Values in output, input and tests

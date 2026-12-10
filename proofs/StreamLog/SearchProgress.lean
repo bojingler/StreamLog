@@ -1,11 +1,12 @@
 /-
-StreamLog v0.8, §4.2: Lemma 5(b), the half "an S-rule applies".
+StreamLog v0.9, §4.2: Lemma 5(b), the half "an S-rule applies".
 
 `lemma5_b` (in `Search.lean`) is the preservation half: whatever a step puts
 in place of a well-moded branch is well-moded. This file adds that a
 well-moded branch that is not an answer has a step, whatever the rest of the
-stack is. In particular S-MEMBER is never stuck: the set argument of a
-selected `member` call is a set value (`WM.member_shape`).
+stack is. In particular S-BUILTIN is never stuck: a selected built-in call
+has a schema and values in its input positions (`WM.builtin_values`), and its
+completions are given by a function (B2), so the rule needs nothing else.
 
 Two existence facts enter as hypotheses of `lemma5_b_progress`, because the
 rules of §3.4 presuppose them:
@@ -20,7 +21,9 @@ rules of §3.4 presuppose them:
 
 "Exactly one rule": which rule can apply is determined by the head of the
 goal, by the shape of the rules of `SStep`; the only head with two rules is an
-equation, and S-UNIFY and S-FAIL exclude each other (`IsMgu.unifiable`).
+equation, and S-UNIFY and S-FAIL exclude each other (`IsMgu.unifiable`). A
+call of a built-in is handled by S-BUILTIN alone: S-CALL is stated for
+declared symbols (`.user p`) only.
 -/
 import StreamLog.Search
 
@@ -65,11 +68,10 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
       (fun e => hfr (List.mem_cons_of_mem _ (List.mem_append_right _ e)))⟩
   | call p ū' G =>
     cases p with
-    | member =>
-      have hwm : WM P.D Δ r τs (.call .member ū' G) := hb.1
-      obtain ⟨u, vs, e⟩ := WM.member_shape hwm
-      rw [e]
-      exact ⟨_, SStep.member⟩
+    | builtin p =>
+      have hwm : WM P.D Δ r τs (.call (.builtin p) ū' G) := hb.1
+      obtain ⟨sch, hsch, hvals⟩ := WM.builtin_values hwm
+      exact ⟨_, SStep.builtin hsch hvals⟩
     | user p =>
       have hwm : WM P.D Δ r τs (.call (.user p) ū' G) := hb.1
       obtain ⟨O, Γ, _, hG, _, _⟩ := hwm

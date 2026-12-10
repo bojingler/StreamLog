@@ -55,10 +55,13 @@ pub enum Kernel {
     /// Parameters `[n, from, to]`; input `src`; output: `src[from + i]` at `to + i`. The
     /// other elements of the output are left as they are.
     Copy,
+    /// Parameters `[rows, count]`; inputs table, tests; output: 1 if the row passes every
+    /// test (`Device::filter`).
+    Filter,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 13] = [
+    pub const ALL: [Kernel; 14] = [
         Kernel::Match,
         Kernel::ScanStep,
         Kernel::Minus,
@@ -72,6 +75,7 @@ impl Kernel {
         Kernel::Expand,
         Kernel::Difference,
         Kernel::Copy,
+        Kernel::Filter,
     ];
 
     /// The name of the kernel in [`SOURCE`].
@@ -90,6 +94,7 @@ impl Kernel {
             Kernel::Expand => "sl_expand",
             Kernel::Difference => "sl_difference",
             Kernel::Copy => "sl_copy",
+            Kernel::Filter => "sl_filter",
         }
     }
 
@@ -109,6 +114,7 @@ impl Kernel {
             Kernel::Expand => (3, 2),
             Kernel::Difference => (2, 1),
             Kernel::Copy => (1, 1),
+            Kernel::Filter => (2, 1),
         }
     }
 
@@ -116,7 +122,7 @@ impl Kernel {
     pub fn parameters(self) -> usize {
         match self {
             Kernel::Match | Kernel::Minus | Kernel::Compact | Kernel::Iota => 1,
-            Kernel::ScanStep | Kernel::Project | Kernel::Unique | Kernel::Expand => 2,
+            Kernel::ScanStep | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
             Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
             Kernel::SortStep => 5,
         }
@@ -304,6 +310,28 @@ KERNEL(sl_unique) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst) END_ARGS
     if (g >= rows) { return; }
     u32 flag = 1;
     if (g > 0 && sl_compare(table, rows, g, table, rows, g - 1, P[1]) == 1) { flag = 0; }
+    dst[g] = flag;
+}
+
+/* filter: one flag per row, 1 if the row passes every test. P[0] rows, P[1] the number of
+   tests. A test is five elements: the operation (0 <, 1 <=, 2 ==, 3 !=), then per operand
+   a kind (0: the column of that number, 1: the code itself) and a value. */
+KERNEL(sl_filter) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, tests), RW_ARG(3, dst) END_ARGS
+{
+    u32 g = GID;
+    u32 rows = P[0];
+    if (g >= rows) { return; }
+    u32 flag = 1;
+    for (u32 k = 0; k < P[1]; k++) {
+        u32 t = 5 * k;
+        u32 a = tests[t + 1] == 0 ? table[tests[t + 2] * rows + g] : tests[t + 2];
+        u32 b = tests[t + 3] == 0 ? table[tests[t + 4] * rows + g] : tests[t + 4];
+        u32 op = tests[t];
+        if (op == 0 && !(a < b)) { flag = 0; }
+        if (op == 1 && !(a <= b)) { flag = 0; }
+        if (op == 2 && a != b) { flag = 0; }
+        if (op == 3 && a == b) { flag = 0; }
+    }
     dst[g] = flag;
 }
 
@@ -594,6 +622,29 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
                 return;
             }
             outs[0][at(p[2] + g)] = ins[0][at(p[1] + g)];
+        }
+        Kernel::Filter => {
+            let (table, tests) = (ins[0], ins[1]);
+            let rows = p[0];
+            if g >= rows {
+                return;
+            }
+            let mut flag = 1;
+            for k in 0..p[1] {
+                let t = at(5 * k);
+                let a = if tests[t + 1] == 0 { table[at(tests[t + 2] * rows + g)] } else { tests[t + 2] };
+                let b = if tests[t + 3] == 0 { table[at(tests[t + 4] * rows + g)] } else { tests[t + 4] };
+                let holds = match tests[t] {
+                    0 => a < b,
+                    1 => a <= b,
+                    2 => a == b,
+                    _ => a != b,
+                };
+                if !holds {
+                    flag = 0;
+                }
+            }
+            outs[0][at(g)] = flag;
         }
     }
 }

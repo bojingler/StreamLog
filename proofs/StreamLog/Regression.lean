@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.5: the static regression cases, as tests of the
+StreamLog v0.9, §4.5: the static regression cases, as tests of the
 definitions. They come before every proof in the import order (§4.5: a
 mechanization "should contain each as a test of its definitions before any
 proof is attempted").
@@ -65,6 +65,7 @@ def D0 : Decls where
     else if q = "skip" then some ([n₀], skipBody)
     else if q = "emit" then some ([n₀], emitBody)
     else none
+  builtinSig := fun _ => none
 
 /-- the empty obligation -/
 def noObl : VSet := fun _ => False

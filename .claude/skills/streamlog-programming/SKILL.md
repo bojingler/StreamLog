@@ -51,11 +51,17 @@ before you go on.
     payload types must be *external*: no channels or futures inside, and at least one value.
     With the command line, every `c!v` goes to standard output, and inputs come from standard
     input as lines `c?v` or `c v`.
-11. **No arithmetic, no comparison, no string operations.** `member` is the only built-in.
-    Integers and strings are literals you can match and copy, not compute with. Model
-    counters and orders with data types (`data nat = z | s(nat)`) or with tables.
-12. **Set values** are produced only by the `all` forms. They cannot be written in a
-    program, only consumed by unification or by `member(x, S)` in pure code.
+11. **Built-ins are pure predicates.** Arithmetic, comparison, strings and sets are
+    predicates with outputs, called like your own: `int::add(x, 1, y)`,
+    `ord::lt(x, y)`, `string::concat(s, t, u)`, `set::card(s, n)`, and `member(x, s)`.
+    Their `+` arguments must be ground. In a procedure, reach them through `once`, `if`
+    or an `all` form, as every pure call. A call without an answer (`int::div(x, 0, q)`,
+    `set::min({}, x)`) fails like a query with no matching clause: `once` reports
+    `err(fail)`, `if` takes its `else`. Integers have no size limit. The table is in
+    [references/syntax.md](references/syntax.md).
+12. **Set values** come from the `all` forms, from the set built-ins, or written in the
+    program: `{1, 2, 3}`, normalized (`{2, 1, 2}` is `{1, 2}`), with values only as
+    elements. To put a variable in a set, use `set::insert(x, {}, s)`.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -95,7 +101,9 @@ checker and give the stated traces on both machines:
 - searching with `once`, and collecting with `all`;
 - transitive closure with `tabled all` and `@gpu all`;
 - a loop that serves inputs from the environment;
-- consuming a set with `member`.
+- consuming a set with `member`;
+- counting with integers: a range of numbers by recursion, and a test that chooses a
+  branch.
 
 Branching on the shape of a value is done with a pure predicate in an `if`: write
 `pred item_of : +msg × −int` with the clause `item_of(m, n) :- (m = item(n)) . 0`, then
@@ -108,12 +116,13 @@ Don't invent these. Each has a usual workaround:
 
 | Missing | Instead |
 | --- | --- |
-| arithmetic, `<`, string functions | data types (`s(z)`), tables of facts, or a host that computes |
+| operators (`x + 1`, `x < y`) | the built-ins: `int::add(x, 1, y)`, `ord::lt(x, y)` |
+| a fold over a set (sum, product) | recursion over `set::min` and `set::diff`, or let the host compute |
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
 | negation, cut, assert | `if … then … else …`; tables are fixed at load time |
-| aggregates (count, sum) | collect a set with `all`, then let the host count |
+| aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
 | rendezvous channels | capacity 1 and a reply channel |
 
 A server that waits on its inbox after its last client has gone is *deadlocked* in the

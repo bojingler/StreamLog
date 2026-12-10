@@ -1,6 +1,7 @@
 % Backend conformance of specification §5.1, over fixtures/bulk.sl: the cases with one component.
 % Each case: name | items of "What the tests must cover" | program after the ∃ prefix | required events on every run.
-% The omitted prefix is: (∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)
+% The omitted prefix is: (∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string)
+%   (∃x:node) (∃y:node) (∃z:node)
 % OP is replaced by each of: all, tabled all, @gpu all. The default script is used.
 % G11 has no completed trace under `all` (its search diverges) and is not run with it.
 % G16 is written with `all` and exists for `all` only.
@@ -22,3 +23,5 @@ G14 | 9 | (sp = OP(pair(y, x) : edge(x, y))) . reportp⟨sp⟩ . 0 | reportp!{pa
 G15 | 4, 10 | (s = OP(a : nos(s))) . report⟨s⟩ . 0 | report!{} ✓
 G16 | 11 | (bset = all(b : edge(a, y))) . (s = all(a : copy(bset, s))) . report⟨s⟩ . 0 | report!{a} ✓
 G18 | 4, 10 | (s = OP(a : tag(wrap(s)))) . report⟨s⟩ . 0 | report!{} ✓
+G20 | 12 | (sp = OP(pair(x, y) : up(x, y))) . reportp⟨sp⟩ . 0 | reportp!{pair(a,b)} ✓
+G21 | 12 | (ss = OP(w : early(w))) . reports⟨ss⟩ . 0 | reports!{"B","Z"} ✓

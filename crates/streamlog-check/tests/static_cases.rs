@@ -1,4 +1,4 @@
-//! The type-checking regression cases of specification §2.6 (N1–N12), and acceptance of
+//! The type-checking regression cases of specification §2.6 (N1–N18), and acceptance of
 //! every example and fixture of the specification.
 
 use std::fs;
@@ -25,7 +25,7 @@ fn n_cases_have_the_verdicts_of_section_2_6() {
     let mut names: Vec<_> =
         fs::read_dir(conformance().join("static")).unwrap().map(|e| e.unwrap().path()).collect();
     names.sort();
-    assert_eq!(names.len(), 13, "N1–N12 and the control of N12");
+    assert_eq!(names.len(), 22, "N1–N18, the control of N12, of N16 and the two of N18");
     for path in names {
         let src = fs::read_to_string(&path).unwrap();
         let expect = directive(&src, "expect").unwrap();

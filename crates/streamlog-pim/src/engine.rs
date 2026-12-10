@@ -4,12 +4,14 @@
 //! The reference machine keeps a stack of branches, each with its own copy of the goal.
 //! This engine keeps one binding store and undoes bindings on backtracking instead. The
 //! correspondence: a branch on the reference stack that is not on top is a *choice point*
-//! here, and the alternatives of S-CALL and S-MEMBER that the reference pushes all at once
+//! here, and the alternatives of S-CALL and S-BUILTIN that the reference pushes all at once
 //! are taken one after the other, in the same order. So the answers come in the order of
 //! the reference traversal (Lemma 6), and the search diverges where it diverges.
 //!
-//! Every call to a table and every `member` call is a choice point that backtracking
-//! re-enters, with its matches in canonical order (§5; the controls B3 and B9).
+//! Every call to a table and every call of a built-in that can have several completions
+//! (in v0.9, `member`) is a choice point that backtracking re-enters, with its matches in
+//! canonical order (§5; the controls B3 and B9). A functional built-in or a test leaves no
+//! choice point: its one completion, if any, is taken at once (B15).
 //!
 //! A clause whose body begins with an equation between a parameter and a term with a
 //! constructor is not tried when the argument there has another constructor
@@ -25,7 +27,7 @@ use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
 use std::sync::atomic::{AtomicU64, Ordering};
-use streamlog_core::Term;
+use streamlog_core::{Builtin, Kind, MEMBER, Mode, Term};
 
 const NO_KONT: u32 = u32::MAX;
 
@@ -40,7 +42,7 @@ struct Kont {
 /// A call with alternatives left, and the state to return to for the next one.
 #[derive(Clone, Copy, Debug)]
 struct Choice {
-    /// The `Call` or `Member` goal, the frame it is read in, and what follows the call.
+    /// The `Call` or `Builtin` goal, the frame it is read in, and what follows the call.
     call: GoalId,
     base: u32,
     kont: u32,
@@ -66,7 +68,7 @@ pub enum Found {
 /// The calls that the searches of this process have made so far.
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
-/// The number of calls of pure predicates (and of `member`) that the searches of this
+/// The number of calls of pure predicates (and of built-ins) that the searches of this
 /// process have made: the logical inferences of the top-down engine, as a benchmark
 /// counts them. It is a counter for measurements, added to once per turn of a search, and
 /// nothing in a run depends on it.
@@ -105,6 +107,22 @@ fn may_match(code: &Code, store: &Store, clause: &ClauseCode, args: &[TermId], b
         },
         View::Var(_) | View::Cap(_) => true,
     }
+}
+
+/// The values at the `+` positions of a built-in call, or `None` if one is not ground (the
+/// call is then not realized, which a well-moded program never does).
+fn inputs(code: &Code, store: &Store, b: &Builtin, args: &[TermId], base: u32) -> Option<Vec<Term>> {
+    b.params
+        .iter()
+        .zip(args)
+        .filter(|((m, _), _)| *m == Mode::In)
+        .map(|(_, a)| store.resolve(code, &Tm::Code(*a, base)))
+        .collect()
+}
+
+/// The arguments at the `−` positions of a built-in call, in order.
+fn outputs(b: &Builtin, args: &[TermId]) -> Vec<TermId> {
+    b.params.iter().zip(args).filter(|((m, _), _)| *m == Mode::Out).map(|(_, a)| *a).collect()
 }
 
 /// The elements of the set value that the term denotes, if it denotes one.
@@ -226,24 +244,38 @@ impl Search {
                         (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
                     }
                 },
-                CGoal::Member(x, set, next) => {
-                    // S-MEMBER: one branch per element, in ascending canonical order.
-                    let elems =
-                        elements(code, store, *set, top.base).unwrap_or_else(|| Arc::from(Vec::new()));
+                CGoal::Builtin(b, args, next) => {
+                    // S-BUILTIN for a built-in with several completions: one branch per
+                    // completion, in ascending canonical order. For `member` the
+                    // completions are the elements of the set, read where they are.
+                    let completions: Arc<[Vec<Term>]> = match (b.name, args.as_slice()) {
+                        (MEMBER, [_, set]) => elements(code, store, *set, top.base)
+                            .map(|elems| elems.iter().map(|v| vec![v.clone()]).collect())
+                            .unwrap_or_else(|| Arc::from(Vec::new())),
+                        _ => inputs(code, store, b, args, top.base)
+                            .and_then(|vs| b.completions(&vs).ok())
+                            .map(Arc::from)
+                            .unwrap_or_else(|| Arc::from(Vec::new())),
+                    };
+                    let outs: Vec<TermId> = outputs(b, args);
                     let mark = store.trail.len();
                     let mut i = first;
-                    while i < elems.len() {
-                        if store.unify_value(code, *x, top.base, &elems[i]) {
+                    while i < completions.len() {
+                        if outs
+                            .iter()
+                            .zip(&completions[i])
+                            .all(|(o, v)| store.unify_value(code, *o, top.base, v))
+                        {
                             break;
                         }
                         store.undo_to(mark);
                         i += 1;
                     }
-                    if i >= elems.len() {
+                    if i >= completions.len() {
                         self.pop_choice(store);
                         continue;
                     }
-                    self.taken(store, (i + 1) as u32, i + 1 == elems.len());
+                    self.taken(store, (i + 1) as u32, i + 1 == completions.len());
                     (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
                 }
                 CGoal::True | CGoal::Unify(..) => {
@@ -293,7 +325,28 @@ impl Search {
                         self.backtrack = true;
                     }
                 }
-                CGoal::Call(..) | CGoal::Member(..) => {
+                CGoal::Builtin(b, args, next) if b.kind != Kind::Several => {
+                    // A functional built-in or a test: at most one completion, so no choice
+                    // point. Its equations are made at once; if there is no completion, or
+                    // an equation fails, the search backtracks (S-BUILTIN, §5).
+                    *calls += 1;
+                    let one = inputs(code, store, b, args, self.base)
+                        .and_then(|vs| b.completions(&vs).ok())
+                        .and_then(|mut cs| cs.pop());
+                    let base = self.base;
+                    match one {
+                        Some(w)
+                            if outputs(b, args)
+                                .iter()
+                                .zip(&w)
+                                .all(|(o, v)| store.unify_value(code, *o, base, v)) =>
+                        {
+                            self.goal = *next;
+                        }
+                        _ => self.backtrack = true,
+                    }
+                }
+                CGoal::Call(..) | CGoal::Builtin(..) => {
                     *calls += 1;
                     let cells = store.cells.len() as u32;
                     self.choices.push(Choice {

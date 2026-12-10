@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: composition.
+StreamLog v0.9, §4.2: composition.
 
 * Lemma 2(iii): the free write capabilities of a typed process are `dom Π`;
 * Lemma 2ₚ(p): pure composition `B ▹ G`;

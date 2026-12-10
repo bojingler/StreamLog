@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, Ctor, DataDecl, Goal, MEMBER, Mode, Name, ParamTy, PredKind, Proc, Program,
-    Query, Symbol, TaskId, Term, Ty, Var,
+    Action, Actual, AllKind, Builtin, Cap, Ctor, DataDecl, Goal, Mode, Name, ParamTy, PredKind, Proc,
+    Program, Query, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 use streamlog_delta::{ColumnEngine, Cpu, Engine, RowEngine};
@@ -50,8 +50,8 @@ pub enum CGoal {
     True,
     Unify(TermId, TermId, GoalId),
     Call(PredIx, Vec<TermId>, GoalId),
-    /// `member(x, s) . G`
-    Member(TermId, TermId, GoalId),
+    /// `b(ū) . G` for a built-in `b` (§1.8), its arguments in the order of its schema.
+    Builtin(&'static Builtin, Vec<TermId>, GoalId),
 }
 
 /// A write-capability position.
@@ -422,12 +422,15 @@ impl Compiler<'_> {
 
     /// The call `q . G` as a goal, given `G`.
     fn call(&mut self, q: &Query, next: GoalId) -> Result<GoalId, String> {
-        if q.pred.as_str() == MEMBER {
-            let [x, s] = q.args.as_slice() else {
-                return Err("`member` takes two arguments".into());
+        if is_builtin_symbol(q.pred.as_str()) {
+            let Some(b) = builtin(q.pred.as_str()) else {
+                return Err(format!("`{}` is not in the table of built-ins (§1.8)", q.pred));
             };
-            let (x, s) = (self.term(x)?, self.term(s)?);
-            return Ok(self.push_goal(CGoal::Member(x, s, next)));
+            if b.arity() != q.args.len() {
+                return Err(format!("`{}` is called with the wrong number of arguments", q.pred));
+            }
+            let args = q.args.iter().map(|t| self.term(t)).collect::<Result<Vec<_>, _>>()?;
+            return Ok(self.push_goal(CGoal::Builtin(b, args, next)));
         }
         let Some(&p) = self.pred_ix.get(&q.pred) else {
             return Err(format!("`{}` is not a predicate", q.pred));

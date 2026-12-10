@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.8). That document is normative. Everything else in this
+(StreamLog Formal Specification v0.9). That document is normative. Everything else in this
 repository implements it, tests it, or proves things about it.
 
 ## A taste
@@ -55,15 +55,18 @@ What the language has:
   poisons the futures it still owns.
 - **Bulk queries.** `tabled all` and `@gpu all` compute the least fixpoint of a Datalog
   fragment. `@gpu` is a placement annotation and never changes a result.
-- **No arithmetic yet.** `member` is the only built-in. The specification puts an executable
-  semantics and checked proofs of its static layer before any further language feature
-  (§6), and so did this repository. Both exist now, and numbers are the first thing the
-  [roadmap](ROADMAP.md) proposes after Alpha.
+- **Built-in predicates.** Exact integer arithmetic (`int::add`, `int::sub`, `int::mul`,
+  and `int::div` and `int::mod`, which round toward minus infinity), comparison in the
+  canonical order (`ord::lt`, `ord::le`, `ord::eq`, `ord::ne`), and operations on strings
+  and sets, besides `member` (§1.8). They are pure predicates: a call that has no answer,
+  such as a division by zero, fails its branch of the search. Integers have no size limit,
+  sets can be written in a program (`{2, 1, 2}` is the set `{1, 2}`), and the order tests
+  may be used inside predicates that `@gpu all` evaluates.
 
 ## Status
 
-Version `0.1.5`, the fifth push after the first alpha release `0.1.0`, implementing
-specification v0.8 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
+Version `0.1.6`, the sixth push after the first alpha release `0.1.0`, implementing
+specification v0.9 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
 similar, will mean that the language is closed and sound: a program that is accepted keeps
@@ -87,20 +90,20 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | --- | --- |
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program |
-| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N12 of §2.6 pass |
-| **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B9, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
-| Both test harnesses and the backend cases G1–G19 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
+| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N18 of §2.6 pass |
+| **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B17, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
+| Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
 | Property tests of the theorems of §4 over generated programs | works; no violation in any run |
-| **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B9, S1–S7 (S6a and S6b as written) and G1–G19 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
+| **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B17, S1–S7 (S6a and S6b as written) and G1–G21 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
 | PIM: or-parallel search: workers without a task of their own search parts of the tree of a running `all`, `once` or `if` | works; `all` gives the same set as the reference on every generated query, with parts taken over, and stays open when its tree is infinite; `once` and `if` take the depth-first first answer, the reference's on every generated query, and stay open while the depth-first search would not reach an answer, whatever parts to its right have found; the hand-over and the decision are model-checked. On sixteen workers of the M4 Max one `all` ran 9.2 times as fast as on one and one `once` 8.2 times; on the Linux machine one `all` gains up to 32 workers (see *Speed*) |
 | **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
-| Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and thirteen kernels in one C source for every GPU API | works |
+| Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and fourteen kernels in one C source for every GPU API | works |
 | Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
 | Devices (`streamlog-devices`) | `cpu`, `cores`, `metal`, `opencl` and `cuda` are **conforming**: each passed the device tests on real hardware, `metal` on the M4 Max, `opencl` on the M4 Max and on an RTX 4090 under Linux, `cuda` on the RTX 4090. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: as fast as `cores` on the M4 Max, where the GPUs are much slower; on the Linux machine slower than CUDA alone, which it misjudges (see *Speed*) |
-| Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 16 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
+| Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 18 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
-| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R22 are checked examples. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
+| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3). See [`proofs/README.md`](proofs/README.md) |
 
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
 under every schedule and on every device; their speed has been measured (see *Speed*) and
@@ -284,7 +287,7 @@ to the same commit, as a fast-forward, once they are green there.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N12 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N18 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults

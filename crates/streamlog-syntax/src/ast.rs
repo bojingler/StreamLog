@@ -2,7 +2,7 @@
 //! build this tree; `lower` turns it into the core language.
 
 use crate::lexer::Pos;
-use streamlog_core::AllKind;
+use streamlog_core::{AllKind, Integer};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum STy {
@@ -15,7 +15,7 @@ pub enum STy {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum STerm {
     Ident(String, Pos),
-    Int(i64, Pos),
+    Int(Integer, Pos),
     Str(String, Pos),
     App(String, Vec<STerm>, Pos),
     SetLit(Vec<STerm>, Pos),

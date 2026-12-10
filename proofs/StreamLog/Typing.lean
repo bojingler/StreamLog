@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §2: static semantics.
+StreamLog v0.9, §2: static semantics.
 
 Contexts are finite maps in the spec. Here they are partial functions, which
 makes context equalities extensional; finiteness is a separate predicate
@@ -95,9 +95,56 @@ inductive ParamTy where
   | prom (τ : Ty)
   deriving Repr
 
+/-! ### Signature schemas of built-ins (§1.8) -/
+
+/-- The types of a signature schema: value types that may contain type
+variables `α` (numbered). -/
+inductive STy where
+  | tvar (α : Nat)
+  | base (b : BaseTy)
+  | data (d : Sym)
+  | ch (σ : STy)
+  | fut (σ : STy)
+  | set (σ : STy)
+  deriving DecidableEq, Repr
+
+/-- Replace every type variable `α` by `s α`, the same type for every
+occurrence of the same variable. -/
+def STy.inst (s : Nat → Ty) : STy → Ty
+  | .tvar α => s α
+  | .base b => .base b
+  | .data d => .data d
+  | .ch σ => .ch (σ.inst s)
+  | .fut σ => .fut (σ.inst s)
+  | .set σ => .set (σ.inst s)
+
+/-- A signature schema `b : m₁τ₁ × … × mₙτₙ`. -/
+abbrev Schema := List (IO × STy)
+
+/-- The modes `m₁ … mₙ` of a schema; they are the modes of every instance. -/
+def Schema.modes (sch : Schema) : List IO := sch.map Prod.fst
+
+/-- The signature obtained from a schema by the substitution `s` of types for
+type variables. -/
+def Schema.inst (sch : Schema) (s : Nat → Ty) : List (IO × Ty) :=
+  sch.map (fun e => (e.1, e.2.inst s))
+
+/-- The entries of `as` at the positions whose mode in `ms` is `m`: for a call
+`p(ū)` against modes `m̄`, `pick .inp m̄ ū = in(ū)` and `pick .out m̄ ū = out(ū)`
+(§2.1, Notation). -/
+def pick {α : Type} (m : IO) : List IO → List α → List α
+  | m' :: ms, a :: as => if m' = m then a :: pick m ms as else pick m ms as
+  | _, _ => []
+
 /-- The part of a program `⟨D, Cls, Tab, P₀⟩` that the static judgments use.
 GPU eligibility (§3.6) is a property of the pure clauses; the static rules
-only consult it, so it is abstract here. -/
+only consult it, so it is abstract here.
+
+The table of built-ins (§1.8) is not part of a program; it is fixed by the
+specification. The mechanization takes it as a parameter, so that every
+result holds for every table that satisfies (B1)–(B4) (`BuiltinsOk`,
+`ConfigTyping.lean`): `builtinSig` gives the schemas, `Program.interp` and
+`Program.completions` the interpretations. -/
 structure Decls where
   /-- nullary constructor `a` ↦ its data type -/
   constOf : Sym → Option Sym
@@ -112,6 +159,9 @@ structure Decls where
   ext : NCtx
   /-- the single clause `q(ȳ) :- B` of a procedure -/
   procClause : Sym → Option (List Var × Proc)
+  /-- the signature schema of each built-in of the table; `none` for a symbol
+  that is not in the table (a call of it is ill-typed, §1.8, §2.3) -/
+  builtinSig : Sym → Option Schema
 
 /-- Each constant has one type: literals their base type, a nullary
 constructor its data type. -/
@@ -120,14 +170,35 @@ def Decls.constTy (D : Decls) : Const → Option Ty
   | .str _ => some (.base .string)
   | .sym a => (D.constOf a).map Ty.data
 
-/-- `p` is declared with signature `sig` (pred, table, or the built-in
-`member : −τ × +set(τ)`). -/
+/-- `τ` is not name-free: `ch(·)` or `fut(·)` occurs in it, or in the
+constructor signatures of a data type reachable from it (§1.2, "External
+types"). Least fixpoint: the occurrence is reached along a finite path. -/
+inductive Ty.HasNames (D : Decls) : Ty → Prop where
+  | ch {τ : Ty} : Ty.HasNames D (.ch τ)
+  | fut {τ : Ty} : Ty.HasNames D (.fut τ)
+  | set {τ : Ty} : Ty.HasNames D τ → Ty.HasNames D (.set τ)
+  | data {δ g : Sym} {τs : List Ty} {τ : Ty} :
+      D.conSig g = some (τs, δ) → τ ∈ τs → Ty.HasNames D τ → Ty.HasNames D (.data δ)
+
+/-- A **name-free** value type (§1.2). -/
+def Ty.NameFree (D : Decls) (τ : Ty) : Prop := ¬ τ.HasNames D
+
+/-- `sig` is an **instance** of the schema `sch` (§1.8): every type variable
+is replaced by a name-free type, the same type for every occurrence of the
+same variable. -/
+def IsInstance (D : Decls) (sch : Schema) (sig : List (IO × Ty)) : Prop :=
+  ∃ s : Nat → Ty, (∀ α, (s α).NameFree D) ∧ sig = sch.inst s
+
+/-- `p` has the signature `sig`: declared with it by `pred` or `table`, or a
+built-in of which `sig` is an instance of the schema (§2.3, (query)). -/
 def HasPredSig (D : Decls) : PredSym → List (IO × Ty) → Prop
-  | .member, sig => ∃ τ, sig = [(.out, τ), (.inp, .set τ)]
+  | .builtin b, sig => ∃ sch, D.builtinSig b = some sch ∧ IsInstance D sch sig
   | .user p, sig => D.predSig p = some sig
 
+/-- A built-in is not GPU-eligible: eligibility (§3.6, item 1) asks for a
+table or a predicate declared all-output. -/
 def GpuEligible (D : Decls) : PredSym → Prop
-  | .member => False
+  | .builtin _ => False
   | .user p => D.gpuEligible p
 
 /-! ### §2.2 Term typing `Γ;Δ ⊢ t : τ` -/

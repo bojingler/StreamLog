@@ -127,6 +127,16 @@ accepts the length zero.
 | `unique` | A sorted table | Flags: 1 on the first row of every run of equal rows |
 | `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
+| `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
+
+**`filter`** reads a list of five elements per test: the operation (0 `<`, 1 `≤`, 2 `=`,
+3 `≠`) and two operands, each a kind and a value: kind 0 is the column of that number,
+kind 1 is the code itself. A test holds if the left operand stands in the relation to the
+right one, as numbers. Since the codes are numbered in the order `≺`, this is the order
+of the constants, which is what the tests `ord::lt`, `ord::le`, `ord::eq` and `ord::ne` of
+§1.8 ask (§3.6). The list stays on the host, so that every device checks it before a kernel
+reads a column: a list that is not of whole tests, an unknown operation or kind, or a
+column the table does not have is an error, never a flag. No tests flag every row.
 
 The engine builds everything else from these.
 
@@ -144,7 +154,10 @@ join on the zeros (the product), gives a predicate without arguments a table, an
 `project` puts there anyway. A rule is evaluated atom after atom. An atom selects its rows
 (`matches`, `scan`, `compact`, `project`: constants and repeated variables) and is joined to
 the rows so far on the variables they share (`join`, `gather`, `assemble`); columns that
-nothing further needs are dropped. The head rows of all rules of a predicate are put
+nothing further needs are dropped. A test of the rule (§3.6) is applied as soon as the
+atoms that bind its variables are joined (`filter`, then `scan`, `compact`, `gather`); a
+test of two constants is decided on the CPU, and a rule whose test fails is left out. The
+head rows of all rules of a predicate are put
 together, sorted and made distinct (`sort`, `gather`, `unique`), and the rows the relation
 already has are removed (`difference`): what is left is the delta of the round. From the
 second round on, a rule is evaluated once for each of its atoms on a derived predicate,
@@ -174,9 +187,10 @@ that does not accept C ports the kernels by hand and passes the same tests.
 
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
-the result does not depend on the order of the indices. There are thirteen: `sl_match`,
+the result does not depend on the order of the indices. There are fourteen: `sl_match`,
 `sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
-`sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`.
+`sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`,
+`sl_filter`.
 
 The algorithms built from them are data-parallel and deterministic
 (`crates/streamlog-delta/src/parallel.rs`): `scan` by doubling, `sort` by a bitonic network
@@ -231,8 +245,8 @@ hardware**:
    and tables with many equal rows;
 2. `ext(p)` computed on the device against the definition of the least model, on generated
    rules, on the fixture of §5.1 and on generated eligible programs;
-3. the cases G1 to G18 of §5.1 under the controlled harness, in shared and in separate
-   batches, with the batch record and its event sequence checked;
+3. the cases G1 to G18, G20 and G21 of §5.1 under the controlled harness, in shared and
+   in separate batches, with the batch record and its event sequence checked;
 4. G19 and S7 under the machine's own scheduler;
 5. generated programs of the eligible fragment against the reference machine, one query at
    a time and many at once.
@@ -245,7 +259,7 @@ How each is run:
 | 2 on the fixture, 3, 4 | `streamlog conform --device <name>` | Every case of the specification; the device computes `ext(p)` of each program and evaluates its batches; the record must name the device, and a device failure fails the case |
 | 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
 
-The tests themselves were tested: a device with one of sixteen injected faults fails item 1
+The tests themselves were tested: a device with one of eighteen injected faults fails item 1
 for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
 grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
 boundary between parts is crossed, on scoped threads and on the pool; six faults put by
@@ -257,11 +271,11 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | --- | --- | --- |
 | `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
-| `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
-| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08 |
-| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (Unix only so far) | **Conforming** on the development machine, on the same day and the same GPU, and on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09. macOS has deprecated OpenCL |
-| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time (Unix only so far) | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09. It was written without the hardware, and that was the first time it ran; nothing in it had to change |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09, on Windows (member `cores`) the same day. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
+| `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
+| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` |
+| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (Unix only so far) | **Conforming** on the development machine, on the same day and the same GPU, and on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09. On the development machine again on 2026-12-10 with the kernel `sl_filter`, which has not yet run on the RTX 4090. macOS has deprecated OpenCL |
+| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time (Unix only so far) | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09. It was written without the hardware, and that was the first time it ran; nothing in it had to change. The kernel `sl_filter` (2026-12-10) has not run on CUDA yet: until it has, `cuda` is unverified for predicates with tests |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09, on Windows (member `cores`) the same day. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.

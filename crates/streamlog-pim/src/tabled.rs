@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
-use streamlog_core::{Goal, PredKind, Program, PureClause, Symbol, Term, Var, canon_cmp};
+use streamlog_core::{Goal, PredKind, Program, PureClause, Symbol, Term, Var, builtin, canon_cmp};
 use streamlog_delta::datalog::{Atom, Rule, Rules, Slot};
 
 type Rows = BTreeSet<Vec<Term>>;
@@ -73,6 +73,15 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
             }
             env.0.truncate(mark);
         }
+        // A test (§1.8): its arguments are ground here, since the clause is well-moded,
+        // and it holds or not; it binds nothing (§3.6).
+        Goal::Call(q, rest) if builtin(q.pred.as_str()).is_some() => {
+            let b = builtin(q.pred.as_str()).expect("a built-in");
+            let args: Vec<Term> = q.args.iter().map(|a| env.walk(a)).collect();
+            if b.completions(&args).is_ok_and(|c| !c.is_empty()) {
+                solve(rest, env, facts, derived, found);
+            }
+        }
         Goal::Call(q, rest) => {
             let mut each = |row: &Vec<Term>, env: &mut Env, derived: usize| {
                 let mark = env.0.len();
@@ -100,7 +109,10 @@ fn derived_calls(goal: &Goal, tables: &BTreeMap<Symbol, Vec<Vec<Term>>>) -> usiz
     match goal {
         Goal::True => 0,
         Goal::Exists(_, _, rest) | Goal::Unify(_, _, rest) => derived_calls(rest, tables),
-        Goal::Call(q, rest) => usize::from(!tables.contains_key(&q.pred)) + derived_calls(rest, tables),
+        Goal::Call(q, rest) => {
+            let derived = !tables.contains_key(&q.pred) && builtin(q.pred.as_str()).is_none();
+            usize::from(derived) + derived_calls(rest, tables)
+        }
     }
 }
 

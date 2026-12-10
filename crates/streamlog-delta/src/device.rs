@@ -41,6 +41,17 @@ pub const ANY: u32 = 0;
 pub const CONST: u32 = 1;
 pub const SAME: u32 = 2;
 
+/// The operations of a test of `filter`: `<`, `≤`, `=`, `≠` on codes.
+pub const LT: u32 = 0;
+pub const LE: u32 = 1;
+pub const EQ: u32 = 2;
+pub const NE: u32 = 3;
+/// The kinds of an operand of a test of `filter`: a column of the row, or a code.
+pub const COLUMN: u32 = 0;
+pub const CODE: u32 = 1;
+/// The number of elements of a test of `filter`.
+pub const TEST: usize = 5;
+
 pub type Res<T> = Result<T, String>;
 
 /// A device. Every primitive accepts the length zero. A failure is reported as `Err` and is
@@ -129,6 +140,56 @@ pub trait Device: Send + Sync + 'static {
         m: usize,
         cols: usize,
     ) -> Res<Self::Buffer>;
+
+    /// Flags on the rows of a table of `cols` columns: 1 if the row passes every test of
+    /// `tests`, a list on the host of five elements per test: the operation (`LT`, `LE`,
+    /// `EQ`, `NE`) and two operands, each a kind and a value: `COLUMN` and the number of a
+    /// column of the table, or `CODE` and a code. The test holds if the left operand stands
+    /// in the relation to the right one, as numbers. Codes are numbered in the canonical
+    /// order, so this is the order `≺` of the constants (specification §3.6, the backend
+    /// obligation). A list that is not of whole tests, or that names an unknown operation
+    /// or kind or a column the table does not have, is an error (`check_tests`).
+    fn filter(&self, table: &Self::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<Self::Buffer>;
+}
+
+/// The tests of a `filter` checked against the table they read: known operations and kinds,
+/// and columns that the table has.
+pub fn check_tests(tests: &[u32], cols: usize) -> Res<()> {
+    if tests.len() % TEST != 0 {
+        return Err(format!("filter: {} elements are no whole number of tests", tests.len()));
+    }
+    for k in 0..tests.len() / TEST {
+        let t = &tests[TEST * k..TEST * (k + 1)];
+        if t[0] > NE {
+            return Err(format!("filter: test {k} has the unknown operation {}", t[0]));
+        }
+        for (kind, value) in [(t[1], t[2]), (t[3], t[4])] {
+            match kind {
+                COLUMN if (value as usize) < cols => {}
+                CODE => {}
+                COLUMN => return Err(format!("filter: test {k} reads column {value} of {cols}")),
+                _ => return Err(format!("filter: test {k} has an operand of the unknown kind {kind}")),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether row `i` of a table of `rows` rows passes the tests: the plain reading of
+/// `filter`, shared by the reference devices.
+pub fn passes(table: &[u32], rows: usize, tests: &[u32], i: usize) -> bool {
+    let operand =
+        |kind: u32, value: u32| if kind == COLUMN { table[value as usize * rows + i] } else { value };
+    (0..tests.len() / TEST).all(|k| {
+        let t = &tests[TEST * k..TEST * (k + 1)];
+        let (a, b) = (operand(t[1], t[2]), operand(t[3], t[4]));
+        match t[0] {
+            LT => a < b,
+            LE => a <= b,
+            EQ => a == b,
+            _ => a != b,
+        }
+    })
 }
 
 /// The head of request `r` of a plan.
@@ -365,5 +426,11 @@ impl Device for Cpu {
         let known: std::collections::BTreeSet<Vec<u32>> =
             (0..m).map(|j| row_of(b, m, cols, j).collect()).collect();
         Ok((0..n).map(|i| u32::from(!known.contains(&row_of(a, n, cols, i).collect::<Vec<u32>>()))).collect())
+    }
+
+    fn filter(&self, table: &Vec<u32>, rows: usize, cols: usize, tests: &[u32]) -> Res<Vec<u32>> {
+        need("filter", table, rows * cols)?;
+        check_tests(tests, cols)?;
+        Ok((0..rows).map(|i| u32::from(passes(table, rows, tests, i))).collect())
     }
 }

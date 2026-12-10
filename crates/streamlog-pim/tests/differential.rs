@@ -69,7 +69,7 @@ fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) 
                 value += 1;
                 let receiving = machine.receiving();
                 let c = receiving.first().unwrap_or_else(|| panic!("{what}: quiescent without a receiver"));
-                machine.offer(c, &Term::Int(value)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                machine.offer(c, &Term::int(value)).unwrap_or_else(|e| panic!("{what}: {e}"));
             }
             Some(Event::Stopped(why)) => panic!("{what}: the run was stopped: {why:?}"),
             None => {
@@ -133,7 +133,7 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
             // The search has teeth: with a label in front that no task can emit, the same
             // observation is not an execution.
             if seed % 5 == 0 {
-                let mut altered = vec![Label::Out(Symbol::new("no-such-channel"), Term::Int(0))];
+                let mut altered = vec![Label::Out(Symbol::new("no-such-channel"), Term::int(0))];
                 altered.extend(trace.iter().cloned());
                 let verdict = admits(&reference, reference.initial(), &altered, ending, 400_000)
                     .unwrap_or_else(|why| panic!("{what}: {why}\n{src}"));

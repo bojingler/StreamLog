@@ -21,8 +21,7 @@ use streamlog_pim::{Config, ControlledRun, Event, Machine, Stop, UncontrolledRun
 use streamlog_syntax::load_formal;
 
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
-const PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 fn conformance(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);
@@ -124,10 +123,10 @@ fn the_examples_of_the_specification() {
 }
 
 #[test]
-fn behavioural_controls_b1_to_b9() {
+fn behavioural_controls_b1_to_b17() {
     let fixture = conformance("fixtures/controls.sl");
     let table = cases(&conformance("controls/cases.txt"));
-    assert_eq!(table.len(), 10);
+    assert_eq!(table.len(), 18);
     for (name, p0, trace) in table {
         let (prog, code) = load(&format!("{fixture}\nmain = {p0}\n"));
         passes(&name, &prog, &code, &trace);
@@ -199,8 +198,8 @@ fn single_component_bulk_cases() {
             runs += 1;
         }
     }
-    // 14 cases with three operators, G11 with two, G16 with one.
-    assert_eq!(runs, 14 * 3 + 2 + 1);
+    // 16 cases with three operators, G11 with two, G16 with one.
+    assert_eq!(runs, 16 * 3 + 2 + 1);
 }
 
 #[test]

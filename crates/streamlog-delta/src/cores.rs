@@ -21,7 +21,7 @@
 //!   search; `difference` searches `b`, which arrives sorted, the same way.
 //! - `scan` and `compact` count per part first, then write per part.
 
-use crate::device::{ANY, CONST, Device, HEAD, Head, NONE, Res, need, request_of};
+use crate::device::{ANY, CONST, Device, HEAD, Head, NONE, Res, check_tests, need, passes, request_of};
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -671,6 +671,18 @@ impl Device for Cores {
                 }
             });
         }
+        Ok(out)
+    }
+
+    fn filter(&self, table: &Vec<u32>, rows: usize, cols: usize, tests: &[u32]) -> Res<Vec<u32>> {
+        need("filter", table, rows * cols)?;
+        check_tests(tests, cols)?;
+        let mut out = vec![0; rows];
+        self.fill(&mut out, |start, piece| {
+            for (k, flag) in piece.iter_mut().enumerate() {
+                *flag = u32::from(passes(table, rows, tests, start + k));
+            }
+        });
         Ok(out)
     }
 }

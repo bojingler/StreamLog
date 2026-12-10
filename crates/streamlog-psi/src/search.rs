@@ -2,7 +2,10 @@
 //! the reference traversal (the exhaustive iterator, D-STEP and D-YIELD).
 
 use std::collections::BTreeMap;
-use streamlog_core::{Goal, MEMBER, Program, Query, Subst, Supply, Term, Var, mgu, variant_pure_clause};
+use streamlog_core::{
+    Goal, Mode, Program, Query, Subst, Supply, Term, Var, builtin, is_builtin_symbol, mgu,
+    variant_pure_clause,
+};
 
 /// A branch `⟨r, G⟩`: the current instance of the query's argument tuple and the
 /// remaining goal. `⟨r, 0⟩` is an answer.
@@ -33,7 +36,7 @@ pub enum SRule {
     Fail,
     Exists,
     Call,
-    Member,
+    Builtin,
 }
 
 /// One step `Ξ ⇝ Ξ'` on the top branch, which must not be an answer. Exactly one rule
@@ -63,20 +66,37 @@ pub fn s_step(prog: &Program, stack: &mut Stack, supply: &mut Supply) -> Result<
             stack.push(Branch { r, goal: *rest });
             Ok(SRule::Exists)
         }
-        Goal::Call(q, rest) if q.pred.as_str() == MEMBER => {
-            let [u, set] = q.args.as_slice() else {
-                return Err("`member` takes two arguments".into());
+        Goal::Call(q, rest) if is_builtin_symbol(q.pred.as_str()) => {
+            let Some(b) = builtin(q.pred.as_str()) else {
+                return Err(format!("S-BUILTIN has no instance: `{}` is not in the table of §1.8", q.pred));
             };
-            let Term::Set(elems) = set else {
-                return Err(format!(
-                    "S-MEMBER has no instance: the second argument `{set}` is not a set value"
-                ));
-            };
-            // One branch per element in ascending canonical order; the least is on top.
-            for v in elems.iter().rev() {
-                stack.push(Branch { r: r.clone(), goal: Goal::Unify(u.clone(), v.clone(), rest.clone()) });
+            if b.arity() != q.args.len() {
+                return Err(format!("S-BUILTIN: `{}` called with the wrong number of arguments", q.pred));
             }
-            Ok(SRule::Member)
+            let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+            for ((mode, _), u) in b.params.iter().zip(&q.args) {
+                match mode {
+                    Mode::In => inputs.push(u.clone()),
+                    Mode::Out => outputs.push(u),
+                }
+            }
+            if let Some(u) = inputs.iter().find(|u| !u.is_ground()) {
+                return Err(format!(
+                    "S-BUILTIN has no instance: the input `{u}` of `{}` is not a value (the query is not realized)",
+                    q.pred
+                ));
+            }
+            // One branch per completion, in ascending canonical order of the tuples, the
+            // least on top; each puts the equations `out(ū) = w̄` in front of the goal, none
+            // for a test.
+            for w in b.completions(&inputs)?.into_iter().rev() {
+                let mut goal = (*rest).clone();
+                for (t, v) in outputs.iter().zip(w).rev() {
+                    goal = Goal::Unify((*t).clone(), v, Box::new(goal));
+                }
+                stack.push(Branch { r: r.clone(), goal });
+            }
+            Ok(SRule::Builtin)
         }
         Goal::Call(q, rest) => {
             let Some(clauses) = prog.pure_clauses(&q.pred) else {

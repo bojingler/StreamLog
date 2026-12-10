@@ -1,5 +1,6 @@
 //! `ext(p)` for GPU-eligible predicates (specification §3.6): the least fixpoint of the
-//! immediate-consequence operator `T_p`, obtained by naive iteration from `∅`.
+//! immediate-consequence operator `T_p`, obtained by naive iteration from `∅`. A clause may
+//! call tests (§1.8): a test atom of a clause instance must be in `⟦b⟧`; it binds nothing.
 //!
 //! Two evaluators are provided. [`ext`] iterates `T_p` by evaluating clause bodies against
 //! the current interpretation, binding variables as it goes. [`ext_literal`] follows the
@@ -10,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::reach;
 use streamlog_core::{
-    Goal, Mode, PredKind, Program, PureClause, Subst, Symbol, Term, Ty, Var, canon_cmp, mgu,
+    Goal, Mode, PredKind, Program, PureClause, Subst, Symbol, Term, Ty, Var, builtin, canon_cmp, mgu,
 };
 
 /// An interpretation `I ⊆ B_p`: for each predicate of `Reach(p)`, a set of constant tuples.
@@ -20,24 +21,43 @@ fn clauses_of(prog: &Program, q: &Symbol) -> Vec<PureClause> {
     prog.pure_clauses(q).unwrap_or_default()
 }
 
-fn solve(goal: &Goal, env: Subst, interp: &Interp, out: &mut Vec<Subst>) {
+/// Whether the test atom `b(ā)` is in `⟦b⟧`. Its arguments must be values: a test is
+/// reached with them ground in a well-moded clause (§3.6).
+fn test_holds(pred: &Symbol, args: &[Term]) -> Result<bool, String> {
+    let Some(b) = builtin(pred.as_str()).filter(|b| b.is_test()) else {
+        return Err(format!("`{pred}` is a built-in with an output: the predicate is not GPU-eligible"));
+    };
+    if let Some(a) = args.iter().find(|a| !a.is_ground()) {
+        return Err(format!("the test `{pred}` is reached with the argument `{a}` unbound: not well-moded"));
+    }
+    Ok(!b.completions(args)?.is_empty())
+}
+
+fn solve(goal: &Goal, env: Subst, interp: &Interp, out: &mut Vec<Subst>) -> Result<(), String> {
     match goal {
         Goal::True => out.push(env),
         Goal::Unify(a, b, rest) => {
             if let Some(eta) = mgu(&env.apply(a), &env.apply(b)) {
-                solve(rest, compose(&env, &eta), interp, out);
+                solve(rest, compose(&env, &eta), interp, out)?;
             }
         }
-        Goal::Exists(_, _, rest) => solve(rest, env, interp, out),
+        Goal::Exists(_, _, rest) => solve(rest, env, interp, out)?,
+        Goal::Call(q, rest) if builtin(q.pred.as_str()).is_some() => {
+            let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+            if test_holds(&q.pred, &args)? {
+                solve(rest, env, interp, out)?;
+            }
+        }
         Goal::Call(q, rest) => {
             let args = Term::Tup(q.args.iter().map(|a| env.apply(a)).collect());
             for row in interp.get(&q.pred).into_iter().flatten() {
                 if let Some(eta) = mgu(&args, &Term::Tup(row.clone())) {
-                    solve(rest, compose(&env, &eta), interp, out);
+                    solve(rest, compose(&env, &eta), interp, out)?;
                 }
             }
         }
     }
+    Ok(())
 }
 
 /// `env` followed by `eta`, where `eta` binds variables that `env` leaves free.
@@ -56,7 +76,7 @@ fn consequences(prog: &Program, preds: &BTreeSet<Symbol>, interp: &Interp) -> Re
         let rows = next.entry(q.clone()).or_default();
         for clause in clauses_of(prog, q) {
             let mut envs = Vec::new();
-            solve(&clause.body, Subst::new(), interp, &mut envs);
+            solve(&clause.body, Subst::new(), interp, &mut envs)?;
             for env in envs {
                 let head: Vec<Term> =
                     clause.params.iter().map(|y| env.apply(&Term::Var(y.clone()))).collect();
@@ -175,16 +195,22 @@ fn clause_vars(prog: &Program, q: &Symbol, clause: &PureClause) -> Vec<(Var, Ty)
     vars
 }
 
-fn holds(goal: &Goal, gamma: &Subst, interp: &Interp) -> bool {
-    match goal {
+fn holds(goal: &Goal, gamma: &Subst, interp: &Interp) -> Result<bool, String> {
+    Ok(match goal {
         Goal::True => true,
-        Goal::Unify(a, b, rest) => gamma.apply(a) == gamma.apply(b) && holds(rest, gamma, interp),
-        Goal::Exists(_, _, rest) => holds(rest, gamma, interp),
+        Goal::Unify(a, b, rest) => gamma.apply(a) == gamma.apply(b) && holds(rest, gamma, interp)?,
+        Goal::Exists(_, _, rest) => holds(rest, gamma, interp)?,
         Goal::Call(q, rest) => {
             let atom: Vec<Term> = q.args.iter().map(|a| gamma.apply(a)).collect();
-            interp.get(&q.pred).is_some_and(|rows| rows.contains(&atom)) && holds(rest, gamma, interp)
+            // A test atom must be in `⟦b⟧`; a call atom of `Reach(p)` in `I`.
+            let atom_holds = if builtin(q.pred.as_str()).is_some() {
+                test_holds(&q.pred, &atom)?
+            } else {
+                interp.get(&q.pred).is_some_and(|rows| rows.contains(&atom))
+            };
+            atom_holds && holds(rest, gamma, interp)?
         }
-    }
+    })
 }
 
 /// `ext(p)` by the definition of `T_p` itself: every assignment `γ` of active-domain
@@ -222,7 +248,7 @@ pub fn ext_literal(prog: &Program, p: &Symbol, limit: usize) -> Result<Vec<Vec<T
                             .map(|(((x, _), i), d)| (x.clone(), d[*i].clone()))
                             .collect(),
                     );
-                    if holds(&clause.body, &gamma, interp) {
+                    if holds(&clause.body, &gamma, interp)? {
                         rows.insert(
                             clause.params.iter().map(|y| gamma.apply(&Term::Var(y.clone()))).collect(),
                         );

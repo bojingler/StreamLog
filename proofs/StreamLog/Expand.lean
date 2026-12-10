@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8, §4.2: Lemma 4(iv), procedure expansion.
+StreamLog v0.9, §4.2: Lemma 4(iv), procedure expansion.
 
 * substitutions do not change the binders of a process, nor whether it is
   sequential;

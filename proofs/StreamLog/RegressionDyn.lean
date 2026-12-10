@@ -1,17 +1,28 @@
 /-
-StreamLog v0.8, §4.5: the regression cases that concern the dynamic layer, as
+StreamLog v0.9, §4.5: the regression cases that concern the dynamic layer, as
 tests of the definitions of `Dynamic.lean` and `ConfigTyping.lean`. They come
 before every proof about search and steps in the import order.
 
 Encoded here: R7, R8, R12, R13, R15, R16, R19 (through the `loop` example of
-§4.1), R20, R21. R19 itself is a statement about decidability and is not a
-statement of this object language; what is checked is the fact it rests on: a
-status with an empty stack is not a prefix of a traversal that never empties
-its stack, and the witness of a status is the traversal prefix itself.
+§4.1), R20, R21, R23, R24, R25. R19 itself is a statement about decidability
+and is not a statement of this object language; what is checked is the fact
+it rests on: a status with an empty stack is not a prefix of a traversal that
+never empties its stack, and the witness of a status is the traversal prefix
+itself. R25 speaks of the least model `M_{Cls,Δ}`, which the development does
+not define (Theorem 5 is outside Stage 1-L); what is checked is that `⟦int::div⟧`
+has no tuple `(1, 0, v)` and that the search drops the branch with `k = 0`,
+so that the traversal of `p25(x)` is exhausted without an answer.
+
+The fixture has a table of four built-ins: `member` with the definitions of
+`Builtin.lean`, and `set::card`, `ord::lt`, `int::div`. `fixture_builtins_ok`
+checks that this table satisfies (B1)–(B4), so the hypotheses of the proofs
+are met by a table with a built-in of several completions, a polymorphic
+functional one, a test and a partial one.
 -/
 import StreamLog.ConfigTyping
 import StreamLog.DynBasic
 import StreamLog.Regression
+import StreamLog.Builtin
 
 namespace StreamLog
 
@@ -20,6 +31,62 @@ namespace StreamLog
 namespace FxD
 
 open Fx
+
+/-! #### The built-ins of the fixture -/
+
+/-- The canonical order `≺` of the fixture: numeric order on integer
+literals; the fixture compares no other values. -/
+def ltB : Term → Term → Bool
+  | .const (.int m), .const (.int n) => decide (m < n)
+  | _, _ => false
+
+/-- `set::card : +set(α) × −int` -/
+def cardSchema : Schema := [(.inp, .set (.tvar 0)), (.out, .base .int)]
+/-- `ord::lt : +α × +α` (a test) -/
+def ltSchema : Schema := [(.inp, .tvar 0), (.inp, .tvar 0)]
+/-- `int::div : +int × +int × −int` -/
+def divSchema : Schema := [(.inp, .base .int), (.inp, .base .int), (.out, .base .int)]
+
+/-- `⟦set::card⟧`: a set value and the number of its elements (a set value
+of §1.3 lists each element once). -/
+def cardInterp (tup : List Term) : Prop := ∃ vs : List Term, tup = [.setv vs, lit vs.length]
+def cardCompletions : List Term → List (List Term)
+  | [.setv vs] => [[lit vs.length]]
+  | _ => []
+
+/-- `⟦ord::lt⟧ = { (v, w) | v ≺ w }` -/
+def ltInterp (tup : List Term) : Prop := ∃ v w, tup = [v, w] ∧ ltB v w = true
+def ltCompletions : List Term → List (List Term)
+  | [v, w] => if ltB v w then [[]] else []
+  | _ => []
+
+/-- `⟦int::div⟧ = { (x, y, ⌊x / y⌋) | y ≠ 0 }`, floored division. -/
+def divInterp (tup : List Term) : Prop :=
+  ∃ m n : Int, n ≠ 0 ∧ tup = [lit m, lit n, lit (m.fdiv n)]
+def divCompletions : List Term → List (List Term)
+  | [.const (.int m), .const (.int n)] => if n = 0 then [] else [[lit (m.fdiv n)]]
+  | _ => []
+
+def bsig (b : Sym) : Option Schema :=
+  if b = "member" then some memberSchema
+  else if b = "set::card" then some cardSchema
+  else if b = "ord::lt" then some ltSchema
+  else if b = "int::div" then some divSchema
+  else none
+
+def binterp (b : Sym) : List Term → Prop :=
+  if b = "member" then memberInterp
+  else if b = "set::card" then cardInterp
+  else if b = "ord::lt" then ltInterp
+  else if b = "int::div" then divInterp
+  else fun _ => False
+
+def bcompletions (b : Sym) : List Term → List (List Term) :=
+  if b = "member" then memberCompletions
+  else if b = "set::card" then cardCompletions
+  else if b = "ord::lt" then ltCompletions
+  else if b = "int::div" then divCompletions
+  else fun _ => []
 
 def Dd : Decls where
   constOf := fun _ => none
@@ -32,11 +99,13 @@ def Dd : Decls where
     else if p = "pick" then some [(.inp, .set int), (.out, int)]
     else if p = "loop" then some [(.out, int)]
     else if p = "p21" then some [(.out, int)]
+    else if p = "p25" then some [(.out, int)]
     else none
   procSig := fun _ => none
   gpuEligible := fun _ => False
   ext := NCtx.empty
   procClause := fun _ => none
+  builtinSig := bsig
 
 /-- The row clause `p(y) :- (y = n) . 0` of a one-column table. -/
 def row (y : Var) (n : Int) : List Var × Goal := ([y], .unify (.var y) (lit n) .nil)
@@ -46,7 +115,8 @@ def row (y : Var) (n : Int) : List Var × Goal := ([y], .unify (.var y) (lit n) 
 * `p13(n) :- (∃u:int) (u = 1) . (∃v:int) (v = 2) . 0`;
 * `pick(s, x) :- member(x, s) . 0`;
 * `loop(x) :- loop(x) . 0`;
-* `p21(x) :- (x = 1) . 0` followed by `p21(y) :- p21(y) . 0`.
+* `p21(x) :- (x = 1) . 0` followed by `p21(y) :- p21(y) . 0`;
+* `p25(x) :- int::div(1, 0, x) . 0`.
 
 A variant is the clause with any choice of names. -/
 def Pd : Program where
@@ -60,10 +130,13 @@ def Pd : Program where
     (p = "pick" ∧ ∃ s x, cs = [([s, x], .call .member [.var x, .var s] .nil)]) ∨
     (p = "loop" ∧ ∃ x, cs = [([x], .call (.user "loop") [.var x] .nil)]) ∨
     (p = "p21" ∧ ∃ x y, cs = [([x], .unify (.var x) (lit 1) .nil),
-        ([y], .call (.user "p21") [.var y] .nil)])
+        ([y], .call (.user "p21") [.var y] .nil)]) ∨
+    (p = "p25" ∧ ∃ y, cs = [([y], .call (.builtin "int::div") [lit 1, lit 0, .var y] .nil)])
   procVariant := fun _ _ _ => False
-  canonical := fun _ => True
+  lt := fun v w => ltB v w = true
   bulkExt := fun _ _ => False
+  interp := binterp
+  completions := bcompletions
 
 /-- the query variable -/
 def x : Var := 0
@@ -71,6 +144,241 @@ def x : Var := 0
 def η₁ : Subst := Subst.single x (lit 1)
 
 theorem mgu₁ : IsMgu η₁ [.var x] [lit 1] := IsMgu.bind (by simp [lit, Term.vars])
+
+/-! #### The table of the fixture satisfies (B1)–(B4) -/
+
+theorem cardCompletions_mem {vin wout : List Term} :
+    wout ∈ cardCompletions vin ↔ ∃ vs, vin = [.setv vs] ∧ wout = [lit vs.length] := by
+  unfold cardCompletions
+  split
+  · rename_i vs
+    constructor
+    · intro h
+      exact ⟨vs, rfl, List.mem_singleton.mp h⟩
+    · rintro ⟨vs', e, rfl⟩
+      cases e
+      exact List.mem_singleton.mpr rfl
+  · rename_i hne
+    constructor
+    · intro h
+      cases h
+    · rintro ⟨vs, rfl, _⟩
+      exact absurd rfl (hne vs)
+
+theorem ltCompletions_mem {vin wout : List Term} :
+    wout ∈ ltCompletions vin ↔ ∃ v w, vin = [v, w] ∧ ltB v w = true ∧ wout = [] := by
+  unfold ltCompletions
+  split
+  · rename_i v w
+    constructor
+    · intro hm
+      by_cases h : ltB v w = true
+      · rw [ite_eq_left h] at hm
+        exact ⟨v, w, rfl, h, List.mem_singleton.mp hm⟩
+      · rw [ite_eq_right h] at hm
+        cases hm
+    · rintro ⟨v', w', e, h, rfl⟩
+      cases e
+      rw [ite_eq_left h]
+      exact List.mem_singleton.mpr rfl
+  · rename_i hne
+    constructor
+    · intro h
+      cases h
+    · rintro ⟨v, w, rfl, _, _⟩
+      exact absurd rfl (hne v w)
+
+theorem divCompletions_mem {vin wout : List Term} :
+    wout ∈ divCompletions vin ↔
+      ∃ m n : Int, n ≠ 0 ∧ vin = [lit m, lit n] ∧ wout = [lit (m.fdiv n)] := by
+  unfold divCompletions
+  split
+  · rename_i m n
+    constructor
+    · intro hm
+      by_cases h : n = 0
+      · rw [ite_eq_left h] at hm
+        cases hm
+      · rw [ite_eq_right h] at hm
+        exact ⟨m, n, h, rfl, List.mem_singleton.mp hm⟩
+    · rintro ⟨m', n', h, e, rfl⟩
+      cases e
+      rw [ite_eq_right h]
+      exact List.mem_singleton.mpr rfl
+  · rename_i hne
+    constructor
+    · intro h
+      cases h
+    · rintro ⟨m, n, _, rfl, _⟩
+      exact absurd rfl (hne m n)
+
+theorem card_ok {P : Program} {b : Sym} (hi : P.interp b = cardInterp)
+    (hc : P.completions b = cardCompletions) : BuiltinOk P b cardSchema where
+  nameFree := nameFree_of_plain (by decide)
+  complete := by
+    intro vin wout
+    rw [hc, cardCompletions_mem]
+    constructor
+    · rintro ⟨vs, rfl, rfl⟩
+      exact ⟨[.setv vs, lit vs.length], by rw [hi]; exact ⟨vs, rfl⟩, rfl, rfl, rfl⟩
+    · rintro ⟨tup, ht, _, hin, hout⟩
+      rw [hi] at ht
+      obtain ⟨vs, rfl⟩ := ht
+      exact ⟨vs, hin.symm, hout.symm⟩
+  sorted := by
+    intro vin _
+    rw [hc]
+    unfold cardCompletions
+    split
+    · exact List.pairwise_singleton _ _
+    · exact List.Pairwise.nil
+  typed := by
+    intro sig hsig Δ vin wout _ hw
+    obtain ⟨s, _, rfl⟩ := hsig
+    rw [hc, cardCompletions_mem] at hw
+    obtain ⟨vs, rfl, rfl⟩ := hw
+    exact .cons (.const rfl) .nil
+
+theorem lt_ok {P : Program} {b : Sym} (hi : P.interp b = ltInterp)
+    (hc : P.completions b = ltCompletions) : BuiltinOk P b ltSchema where
+  nameFree := nameFree_of_plain (by decide)
+  complete := by
+    intro vin wout
+    rw [hc, ltCompletions_mem]
+    constructor
+    · rintro ⟨v, w, rfl, h, rfl⟩
+      exact ⟨[v, w], by rw [hi]; exact ⟨v, w, rfl, h⟩, rfl, rfl, rfl⟩
+    · rintro ⟨tup, ht, _, hin, hout⟩
+      rw [hi] at ht
+      obtain ⟨v, w, rfl, h⟩ := ht
+      exact ⟨v, w, hin.symm, h, hout.symm⟩
+  sorted := by
+    intro vin _
+    rw [hc]
+    unfold ltCompletions
+    split
+    · split
+      · exact List.pairwise_singleton _ _
+      · exact List.Pairwise.nil
+    · exact List.Pairwise.nil
+  typed := by
+    intro sig hsig Δ vin wout _ hw
+    obtain ⟨s, _, rfl⟩ := hsig
+    rw [hc, ltCompletions_mem] at hw
+    obtain ⟨v, w, rfl, _, rfl⟩ := hw
+    exact .nil
+
+theorem div_ok {P : Program} {b : Sym} (hi : P.interp b = divInterp)
+    (hc : P.completions b = divCompletions) : BuiltinOk P b divSchema where
+  nameFree := nameFree_of_plain (by decide)
+  complete := by
+    intro vin wout
+    rw [hc, divCompletions_mem]
+    constructor
+    · rintro ⟨m, n, h, rfl, rfl⟩
+      exact ⟨[lit m, lit n, lit (m.fdiv n)], by rw [hi]; exact ⟨m, n, h, rfl⟩, rfl, rfl, rfl⟩
+    · rintro ⟨tup, ht, _, hin, hout⟩
+      rw [hi] at ht
+      obtain ⟨m, n, h, rfl⟩ := ht
+      exact ⟨m, n, h, hin.symm, hout.symm⟩
+  sorted := by
+    intro vin _
+    rw [hc]
+    unfold divCompletions
+    split
+    · split
+      · exact List.Pairwise.nil
+      · exact List.pairwise_singleton _ _
+    · exact List.Pairwise.nil
+  typed := by
+    intro sig hsig Δ vin wout _ hw
+    obtain ⟨s, _, rfl⟩ := hsig
+    rw [hc, divCompletions_mem] at hw
+    obtain ⟨m, n, _, rfl, rfl⟩ := hw
+    exact .cons (.const rfl) .nil
+
+/-- The table of the fixture satisfies (B1)–(B4): the hypothesis `BuiltinsOk`
+of the proofs is met by `member` (several completions), `set::card`
+(polymorphic, functional), `ord::lt` (a test) and `int::div` (partial). -/
+theorem fixture_builtins_ok : BuiltinsOk Pd := by
+  intro b sch hb
+  have hb' : bsig b = some sch := hb
+  have hi : Pd.interp b = binterp b := rfl
+  have hc : Pd.completions b = bcompletions b := rfl
+  unfold bsig at hb'
+  unfold binterp at hi
+  unfold bcompletions at hc
+  by_cases h1 : b = "member"
+  · rw [ite_eq_left h1] at hb' hi hc
+    cases hb'
+    exact member_ok hi hc
+  · rw [ite_eq_right h1] at hb' hi hc
+    by_cases h2 : b = "set::card"
+    · rw [ite_eq_left h2] at hb' hi hc
+      cases hb'
+      exact card_ok hi hc
+    · rw [ite_eq_right h2] at hb' hi hc
+      by_cases h3 : b = "ord::lt"
+      · rw [ite_eq_left h3] at hb' hi hc
+        cases hb'
+        exact lt_ok hi hc
+      · rw [ite_eq_right h3] at hb' hi hc
+        by_cases h4 : b = "int::div"
+        · rw [ite_eq_left h4] at hb' hi hc
+          cases hb'
+          exact div_ok hi hc
+        · rw [ite_eq_right h4] at hb'
+          cases hb'
+
+theorem bsig_member : Pd.D.builtinSig "member" = some memberSchema := by
+  show bsig "member" = _
+  unfold bsig
+  rw [ite_eq_left rfl]
+
+theorem bsig_card : Pd.D.builtinSig "set::card" = some cardSchema := by
+  show bsig "set::card" = _
+  unfold bsig
+  rw [ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem bsig_lt : Pd.D.builtinSig "ord::lt" = some ltSchema := by
+  show bsig "ord::lt" = _
+  unfold bsig
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem bsig_div : Pd.D.builtinSig "int::div" = some divSchema := by
+  show bsig "int::div" = _
+  unfold bsig
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem interp_member : Pd.interp "member" = memberInterp := by
+  show binterp "member" = _
+  unfold binterp
+  rw [ite_eq_left rfl]
+
+theorem interp_div : Pd.interp "int::div" = divInterp := by
+  show binterp "int::div" = _
+  unfold binterp
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem comps_member : Pd.completions "member" = memberCompletions := by
+  show bcompletions "member" = _
+  unfold bcompletions
+  rw [ite_eq_left rfl]
+
+theorem comps_card : Pd.completions "set::card" = cardCompletions := by
+  show bcompletions "set::card" = _
+  unfold bcompletions
+  rw [ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem comps_lt : Pd.completions "ord::lt" = ltCompletions := by
+  show bcompletions "ord::lt" = _
+  unfold bcompletions
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem comps_div : Pd.completions "int::div" = divCompletions := by
+  show bcompletions "int::div" = _
+  unfold bcompletions
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
 
 end FxD
 
@@ -269,33 +577,47 @@ example (Q : Proc) : ¬ SearchInv Pd (.act (.once (.user "loop") ū) Q) [] [] :=
 
 end R19
 
-/-! ### R20. `member` is never the subject of an S-CALL step
+/-! ### R20. A built-in is never the subject of an S-CALL step
 
 `pick(s, x) :- member(x, s) . 0`, query `pick({1}, x)`. -/
 namespace R20
 
 def ū : List Term := [.setv [lit 1], .var x]
 
-/-- S-CALL on `pick`, then S-MEMBER, then the S-UNIFY of the chosen element. -/
+/-- S-CALL on `pick`, then S-BUILTIN, then the S-UNIFY of the chosen element. -/
 example : SStep Pd [(ū, .call (.user "pick") ū .nil)]
     [(ū, .call .member [.var x, .setv [lit 1]] .nil)] :=
   SStep.call (cs := [([10, 11], .call .member [.var 11, .var 10] .nil)])
     (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 10, 11, rfl⟩))))) (by decide)
 
+/-- S-BUILTIN for `member(x, {1})`: the input is the set, the completions are
+the one-tuple `(1)`, and the branch receives the equation `x = 1`. -/
 example : SStep Pd [(ū, .call .member [.var x, .setv [lit 1]] .nil)]
-    [(ū, .unify (.var x) (lit 1) .nil)] :=
-  SStep.member
+    [(ū, .unify (.var x) (lit 1) .nil)] := by
+  have h := SStep.builtin (P := Pd) (r := ū) (ū := [.var x, .setv [lit 1]]) (G := .nil)
+    (Ξ := []) bsig_member rfl
+  rw [comps_member] at h
+  exact h
 
 example : SStep Pd [(ū, .unify (.var x) (lit 1) .nil)]
     [([.setv [lit 1], lit 1], .nil)] :=
   SStep.unify mgu₁
 
-/-- The only S-rule for a `member` call at the head is S-MEMBER. -/
+/-- The only S-rule for a call of `member` at the head is S-BUILTIN: there is
+no S-CALL step for a built-in. -/
 example (r args : List Term) (G : Goal) (Ξ Ξ' : Stack)
     (h : SStep Pd ((r, .call .member args G) :: Ξ) Ξ') :
-    ∃ u vs, args = [u, .setv vs] ∧ Ξ' = vs.map (fun v => (r, Goal.unify u v G)) ++ Ξ := by
+    ∃ sch, Pd.D.builtinSig "member" = some sch ∧
+      Ξ' = (Pd.completions "member" (pick .inp sch.modes args)).map
+        (fun wout => (r, Goal.eqs (pick .out sch.modes args) wout G)) ++ Ξ := by
   cases h with
-  | member => exact ⟨_, _, rfl, rfl⟩
+  | builtin hsch _ => exact ⟨_, hsch, rfl⟩
+
+/-- The condition of the call in the ground clause instance
+`pick({1}, 1) :- member(1, {1})` is membership in `⟦member⟧`. -/
+example : Pd.interp "member" [lit 1, .setv [lit 1]] := by
+  rw [interp_member]
+  exact ⟨lit 1, [lit 1], rfl, List.mem_singleton.mpr rfl⟩
 
 end R20
 
@@ -314,7 +636,7 @@ theorem round (Y : List Subst) : Star (DStep Pd ū) (R, Y) (R, Y ++ [η₁]) := 
       ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user "p21") [.var x] .nil)], Y) :=
     .step (SStep.call
       (cs := [([1], .unify (.var 1) (lit 1) .nil), ([2], .call (.user "p21") [.var 2] .nil)])
-      (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, 1, 2, rfl⟩)))))) (by decide))
+      (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 1, 2, rfl⟩))))))) (by decide))
   have s2 : DStep Pd ū
       ([(ū, .unify (.var x) (lit 1) .nil), (ū, .call (.user "p21") [.var x] .nil)], Y)
       ([([lit 1], .nil), (ū, .call (.user "p21") [.var x] .nil)], Y) :=
@@ -361,5 +683,191 @@ example : ∃ Y₁ Y₂ : List Subst, Y₁.length ≠ Y₂.length ∧
   ⟨[η₁], [η₁, η₁], by decide, trav1, trav2⟩
 
 end R21
+
+/-! ### R23. One interpretation for all instances
+
+The call `set::card({}, n)`, typed at the instance `+set(int) × −int` and at
+`+set(string) × −int`. -/
+namespace R23
+
+def n : Var := 0
+def args : List Term := [.setv [], .var n]
+def Γ : Ctx := Ctx.empty.ext n int .u
+
+/-- (query) admits an instance of the schema: every name-free `τ` gives an
+instance `+set(τ) × −int` that types the call. -/
+theorem typed_at (τ : Ty) (hτ : τ.NameFree Dd) :
+    Query Dd NCtx.empty Γ (.builtin "set::card") args (Γ.mark [n]) :=
+  ⟨[(.inp, .set τ), (.out, int)], ⟨cardSchema, bsig_card, fun _ => τ, fun _ => hτ, rfl⟩,
+    .cons (.set (fun v hv => by cases hv))
+      (fun _ x hx => by simp [Term.vars, Term.varsL] at hx)
+      (.cons (.var (m := .u) rfl) (fun h => by cases h) .nil), rfl⟩
+
+/-- Both instances type the call … -/
+example : Query Dd NCtx.empty Γ (.builtin "set::card") args (Γ.mark [n]) :=
+  typed_at int (Ty.NameFree.base _ _)
+
+example : Query Dd NCtx.empty Γ (.builtin "set::card") args (Γ.mark [n]) :=
+  typed_at str (Ty.NameFree.base _ _)
+
+/-- … and they are different signatures: the call does not show which one
+the type checker picks. -/
+example :
+    ([(.inp, .set int), (.out, int)] : List (IO × Ty)) ≠ [(.inp, .set str), (.out, int)] := by
+  decide
+
+/-- (B4): the completion `(0)` is typed at the `−` position of every instance. -/
+example (τ : Ty) (hτ : τ.NameFree Dd) : TyL Dd NCtx.empty Ctx.empty [lit 0] [int] :=
+  (fixture_builtins_ok "set::card" cardSchema bsig_card).typed [(.inp, .set τ), (.out, int)]
+    ⟨fun _ => τ, fun _ => hτ, rfl⟩ NCtx.empty [.setv []] [lit 0]
+    (.cons (.set (fun v hv => by cases hv)) .nil)
+    (by rw [comps_card]; exact List.mem_singleton.mpr rfl)
+
+/-- S-BUILTIN consults no instance: the call has exactly one successor, with
+the completion `(0)`, whichever instance typed it. An interpretation indexed by
+instances could not be stated with this rule. -/
+example (r : List Term) (G : Goal) (Ξ' : Stack)
+    (h : SStep Pd [(r, .call (.builtin "set::card") args G)] Ξ') :
+    Ξ' = [(r, .unify (.var n) (lit 0) G)] := by
+  cases h with
+  | builtin hsch _ =>
+    rw [bsig_card] at hsch
+    cases hsch
+    rw [comps_card]
+    rfl
+
+end R23
+
+/-! ### R24. A test binds nothing, and a failed test has no child
+
+The branches `⟨r, ord::lt(1, 2) . G⟩` and `⟨r, ord::lt(2, 1) . G⟩`. -/
+namespace R24
+
+theorem lt12 : ltB (lit 1) (lit 2) = true := by decide
+theorem lt21 : ltB (lit 2) (lit 1) = false := by decide
+
+theorem comps12 : Pd.completions "ord::lt" (pick .inp ltSchema.modes [lit 1, lit 2]) = [[]] := by
+  rw [comps_lt]
+  show (if ltB (lit 1) (lit 2) = true then [[]] else []) = [[]]
+  rw [lt12]
+  rfl
+
+theorem comps21 : Pd.completions "ord::lt" (pick .inp ltSchema.modes [lit 2, lit 1]) = [] := by
+  rw [comps_lt]
+  show (if ltB (lit 2) (lit 1) = true then [[]] else []) = []
+  rw [lt21]
+  rfl
+
+/-- `ord::lt(1, 2)`: the single child is `⟨r, G⟩`, with no equation; its goal is
+the goal `G` as it was. -/
+example (r : List Term) (G : Goal) (Ξ : Stack) :
+    SStep Pd ((r, .call (.builtin "ord::lt") [lit 1, lit 2] G) :: Ξ) ((r, G) :: Ξ) := by
+  have h := SStep.builtin (P := Pd) (r := r) (ū := [lit 1, lit 2]) (G := G) (Ξ := Ξ) bsig_lt rfl
+  rw [comps12] at h
+  exact h
+
+/-- `ord::lt(2, 1)`: the branch is dropped, S-BUILTIN with `k = 0`. -/
+example (r : List Term) (G : Goal) (Ξ : Stack) :
+    SStep Pd ((r, .call (.builtin "ord::lt") [lit 2, lit 1] G) :: Ξ) Ξ := by
+  have h := SStep.builtin (P := Pd) (r := r) (ū := [lit 2, lit 1]) (G := G) (Ξ := Ξ) bsig_lt rfl
+  rw [comps21] at h
+  exact h
+
+/-- Wrong: a test that must bind something, or a second child. The successor
+of `⟨r, ord::lt(1, 2) . G⟩` is exactly `⟨r, G⟩`. -/
+example (r : List Term) (G : Goal) (Ξ Ξ' : Stack)
+    (h : SStep Pd ((r, .call (.builtin "ord::lt") [lit 1, lit 2] G) :: Ξ) Ξ') :
+    Ξ' = (r, G) :: Ξ := by
+  cases h with
+  | builtin hsch _ =>
+    rw [bsig_lt] at hsch
+    cases hsch
+    rw [comps12]
+    rfl
+
+/-- Wrong: a child for a failed test. `⟨r, ord::lt(2, 1) . G⟩` is a failure
+leaf: it has no child in the search tree. -/
+example (r : List Term) (G : Goal) :
+    ¬ ∃ i b', Child Pd (r, .call (.builtin "ord::lt") [lit 2, lit 1] G) i b' := by
+  rintro ⟨i, b', Ξ', h, hi⟩
+  cases h with
+  | builtin hsch _ =>
+    rw [bsig_lt] at hsch
+    cases hsch
+    rw [comps21] at hi
+    simp at hi
+
+end R24
+
+/-! ### R25. A partial built-in fails its branch; there is no error
+
+`pred p25 : −int`, `p25(x) :- int::div(1, 0, x) . 0`. -/
+namespace R25
+
+def ū : List Term := [.var x]
+/-- the branch after S-CALL -/
+def mid : Branch := (ū, .call (.builtin "int::div") [lit 1, lit 0, .var x] .nil)
+
+/-- No tuple `(1, 0, v)` is in `⟦int::div⟧`. -/
+example (v : Term) : ¬ Pd.interp "int::div" [lit 1, lit 0, v] := by
+  rw [interp_div]
+  rintro ⟨m, k, hk, e⟩
+  simp [lit] at e
+  exact hk e.2.1.symm
+
+/-- So `int::div(1, 0, ·)` has no completion. -/
+example : Pd.completions "int::div" [lit 1, lit 0] = [] := by
+  rw [comps_div]
+  rfl
+
+/-- S-CALL, then S-BUILTIN with `k = 0`: the traversal of `p25(x)` is
+exhausted, without an answer and without an error. -/
+example : Trav Pd (.user "p25") ū ([], []) := by
+  have s1 : DStep Pd ū ([rootBranch (.user "p25") ū], []) ([mid], []) :=
+    .step (SStep.call (cs := [([1], .call (.builtin "int::div") [lit 1, lit 0, .var 1] .nil)])
+      (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, 1, rfl⟩)))))))
+      (by decide))
+  have s2 : DStep Pd ū ([mid], []) ([], []) := by
+    have h := SStep.builtin (P := Pd) (r := ū) (ū := [lit 1, lit 0, .var x]) (G := .nil)
+      (Ξ := []) bsig_div rfl
+    rw [comps_div] at h
+    exact .step h
+  exact .tail (.tail .refl s1) s2
+
+/-- Wrong: a default value or an error. Every configuration of the traversal
+is one of these three, and none has yielded an answer: no `p25(v)` is
+computed, as no `p25(v)` holds. -/
+theorem trav_p25 {c : IterCfg} (h : Trav Pd (.user "p25") ū c) :
+    c = ([rootBranch (.user "p25") ū], []) ∨ c = ([mid], []) ∨ c = ([], []) := by
+  unfold Trav at h
+  induction h with
+  | refl => exact Or.inl rfl
+  | tail _ hstep ih =>
+    rcases ih with rfl | rfl | rfl
+    · cases hstep with
+      | step hs =>
+        cases hs with
+        | call hv _ =>
+          simp [Pd] at hv
+          obtain ⟨y, rfl⟩ := hv
+          refine Or.inr (Or.inl ?_)
+          simp [mid, ū, lit, Subst.zip, Subst.upd, Subst.app, Goal.thread, Goal.subst,
+            Term.substL, Term.subst]
+    · cases hstep with
+      | step hs =>
+        cases hs with
+        | builtin hsch _ =>
+          rw [bsig_div] at hsch
+          cases hsch
+          refine Or.inr (Or.inr ?_)
+          rw [comps_div]
+          rfl
+    · cases hstep with
+      | step hs => cases hs
+
+example {c : IterCfg} (h : Trav Pd (.user "p25") ū c) : c.2 = [] := by
+  rcases trav_p25 h with rfl | rfl | rfl <;> rfl
+
+end R25
 
 end StreamLog

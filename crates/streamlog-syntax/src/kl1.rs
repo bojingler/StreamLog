@@ -8,9 +8,10 @@
 //! front of its clause, with its type inferred from the declarations.
 
 use crate::ast::*;
-use crate::lexer::{Diag, Pos, Tok, lex};
+use crate::lexer::{Diag, Pos, Tok, capacity, lex};
 use crate::parser::{MAX_NESTING, Parser};
 use std::collections::BTreeMap;
+use streamlog_core::{Slot as BSlot, builtin};
 
 type PResult<T> = Result<T, Diag>;
 
@@ -69,7 +70,7 @@ fn new_binder(p: &mut Parser, pos: Pos) -> PResult<(String, STy, Option<u32>)> {
         "ch" => {
             p.expect(&Tok::Comma)?;
             match p.bump() {
-                Tok::Int(n) if n >= 1 && n <= u32::MAX as i64 => Some(n as u32),
+                Tok::Int(n) if capacity(&n).is_some() => capacity(&n),
                 Tok::Int(_) => return Err(Diag::at(pos, "a mailbox capacity κ must be at least 1 (§1.1)")),
                 other => return Err(Diag::at(pos, format!("expected a capacity, found {other}"))),
             }
@@ -437,7 +438,14 @@ impl Infer<'_> {
         match t {
             STerm::Int(..) => Some(named("int")),
             STerm::Str(..) => Some(named("string")),
-            STerm::SetLit(..) => None,
+            // A set written in the program: the type of its elements, if one of them has one.
+            STerm::SetLit(elems, _) => {
+                let mut elem = None;
+                for e in elems {
+                    elem = elem.or(self.synth(scope, e));
+                }
+                elem.map(|e| STy::Set(Box::new(e)))
+            }
             STerm::Ident(name, pos) => {
                 self.occurs(scope, name, *pos);
                 if is_variable(name) {
@@ -478,12 +486,27 @@ impl Infer<'_> {
     }
 
     fn query(&mut self, scope: &Scope, q: &SQuery) {
-        if q.pred == "member" && q.args.len() == 2 {
-            if let Some(STy::Set(elem)) = self.synth(scope, &q.args[1]) {
-                self.expect(scope, &q.args[0], &elem);
+        // A built-in (§1.8): its fixed slots give their types; the slots of the type
+        // variable take the type that one of them has, or the element type of a set.
+        if let Some(b) = builtin(&q.pred).filter(|b| b.arity() == q.args.len()) {
+            let mut alpha = None;
+            for ((_, slot), arg) in b.params.iter().zip(&q.args) {
+                match (slot, self.synth(scope, arg)) {
+                    (BSlot::Alpha, Some(ty)) => alpha = alpha.or(Some(ty)),
+                    (BSlot::SetOfAlpha, Some(STy::Set(elem))) => alpha = alpha.or(Some(*elem)),
+                    _ => {}
+                }
             }
-            if let Some(elem) = self.synth(scope, &q.args[0]) {
-                self.expect(scope, &q.args[1], &STy::Set(Box::new(elem)));
+            for ((_, slot), arg) in b.params.iter().zip(&q.args) {
+                let ty = match slot {
+                    BSlot::Int => Some(named("int")),
+                    BSlot::Str => Some(named("string")),
+                    BSlot::Alpha => alpha.clone(),
+                    BSlot::SetOfAlpha => alpha.clone().map(|a| STy::Set(Box::new(a))),
+                };
+                if let Some(ty) = ty {
+                    self.expect(scope, arg, &ty);
+                }
             }
             return;
         }
@@ -507,6 +530,22 @@ impl Infer<'_> {
     }
 
     fn call(&mut self, scope: &Scope, f: &str, es: &[SActual]) {
+        // A built-in in a clause body is a pure call like a query.
+        if builtin(f).is_some() {
+            if let Some(args) = es
+                .iter()
+                .map(|e| match e {
+                    SActual::Term(t) => Some(t.clone()),
+                    SActual::Bang(..) => None,
+                })
+                .collect::<Option<Vec<STerm>>>()
+            {
+                if let Some(pos) = args.first().map(STerm::pos) {
+                    self.query(scope, &SQuery { pred: f.to_string(), args, pos });
+                    return;
+                }
+            }
+        }
         let decls = self.decls;
         let tys = decls.procs.get(f).or_else(|| decls.preds.get(f));
         for (i, e) in es.iter().enumerate() {

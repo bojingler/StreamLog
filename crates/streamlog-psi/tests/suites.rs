@@ -46,10 +46,10 @@ fn explore(name: &str, src: &str, script: &str) -> Coverage {
 }
 
 #[test]
-fn behavioural_controls_b1_to_b9() {
+fn behavioural_controls_b1_to_b17() {
     let fixture = conformance("fixtures/controls.sl");
     let table = cases(&conformance("controls/cases.txt"));
-    assert_eq!(table.len(), 10);
+    assert_eq!(table.len(), 18);
     for (name, p0, trace) in table {
         let coverage = explore(&name, &format!("{fixture}\nmain = {p0}\n"), &trace);
         assert!(coverage.ends >= 1, "{name}");
@@ -186,7 +186,7 @@ fn controls_and_spawn_suite_as_single_runs_through_the_harness() {
             s7_script.clone(),
         ));
     }
-    assert_eq!(programs.len(), 10 + 5 + 3);
+    assert_eq!(programs.len(), 18 + 5 + 3);
     for (name, src, script) in programs {
         let prog = load(&src);
         let script = parse_script(&prog, &script).unwrap();

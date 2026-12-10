@@ -21,8 +21,7 @@ use streamlog_pim::{Batching, Config, ControlledRun, Event, Machine, Policy, Unc
 use streamlog_syntax::load_formal;
 
 const OP: &str = "@gpu all";
-const PREFIX: &str =
-    "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃x:node) (∃y:node) (∃z:node)";
+const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pr)) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
 fn conformance(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance").join(name);
@@ -123,7 +122,7 @@ fn the_single_component_cases_under_every_grouping() {
             }
         }
     }
-    assert_eq!(cases, 15);
+    assert_eq!(cases, 17);
 }
 
 /// A case with explicit scripts and a batch-shape set: every script in the shared and in

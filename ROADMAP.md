@@ -7,7 +7,7 @@ measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page whe
 done.
 
 The versions, the order of the releases and the decisions listed under *Decided* are
-agreed (2026-12-09). What each release contains is the plan as proposed. The language is
+agreed (2026-12-09 and 2026-12-10). What each release contains is the plan as proposed. The language is
 defined by the specification, and the implementation does not edit it: each release names
 what a next version of the specification would have to take up, and its text is for its
 author to write. Where the implementation disagrees with a verdict of the specification,
@@ -333,7 +333,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Numbers, order, "not equal", strings, sets written in the source | Nearly every first program | 0.2 |
+| Rationals, operators for the built-ins, folds over a set | Money and geometry on rational points; formulas written as formulas; the sum of a set | 0.2 |
 | Lists of any element type, patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
 | The GPU devices on Windows; `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | People with an NVIDIA GPU under Windows; anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; continuous integration on Linux, macOS and Windows runs since `0.1.3` |
@@ -355,9 +355,9 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.5`, and each
-push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.8. The
-path below would take it through three more versions to a closed one; how they are cut is
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.6`, and each
+push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.9. The
+path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
 
@@ -395,25 +395,11 @@ once.
 
 *Opens:* the first hour of all three roles, and the classics of the line.
 
-**For the specification.**
+**For the specification.** Built-in predicates as one schema with `member` as its first
+instance, exact integers of any size, set values written in programs, and order tests in
+GPU-eligible predicates are in specification v0.9 and implemented since `0.1.6`. What is
+left for 0.2 is in §6 of v0.9, items 13 to 15:
 
-- **Built-in predicates as tables given by a rule.** `member` is the model (§1.6): a pure
-  predicate without clauses, whose answers the specification states, called with its `+`
-  arguments ground, so that its matches are finitely many and come in canonical order. The
-  proposal is one schema for such predicates, with `member` as its first instance. A
-  built-in is then a line in a table of the specification and no new rule, and the proofs
-  gain one case, not one per built-in. The first ones:
-  - on `int`: sum, difference, product, quotient and remainder. Integers have any size, so
-    arithmetic is exact and nothing overflows; the limit of 64 bits on literals goes;
-  - on every name-free type: less, less or equal, and not equal, by the canonical order `≺`,
-    which is numeric on `int` and by code point on `string` (§1.2);
-  - on `string`: length, concatenation, a slice, to and from `int` and code points;
-  - on sets: union, intersection, difference, cardinality, the least and the greatest
-    element, the sum of a set of integers; and set values written in the source. These are
-    functions of ground sets, so the elementary theory of finite sets is complete without
-    negation and without a new query form;
-  - the elements of a set as a list in canonical order, with the list type of the prelude
-    (next item).
 - **Type parameters** for data types, predicates and procedures, defined by their
   instances. A declaration with parameters is checked once, with its parameters as unknown
   types, and stands for its instances at types without parameters; a program means the
@@ -422,18 +408,17 @@ once.
   about programs without parameters. This belongs to the specification and not to a front
   end: constructor names appear in traces, and the traces are the meaning of a program.
   With it comes a prelude that the specification fixes: `list(α)`, `option(α)`,
-  `pair(α, β)`.
-- **A namespace for built-ins**, so that one added later breaks no program that already
-  uses its name.
-- **Comparisons in GPU-eligible predicates.** They make no new value, and the codes of a
-  device are already in canonical order (`docs/device-abi.md`). Arithmetic there needs an
-  argument that `ext(p)` stays finite, and waits for 0.3.
-- Then **exact rationals** as a base type with the same built-ins, for money and for
-  geometry on rational points.
+  `pair(α, β)`, and the built-in `set::to_list`, the elements of a set in canonical order,
+  from which the sum of a set and every other fold over it are written in the language
+  (§6, item 13).
+- Then **exact rationals** as a base type with the arithmetic of `int`, for money and for
+  geometry on rational points (§6, item 14).
+- Arithmetic in GPU-eligible predicates needs a criterion under which `ext(p)` stays finite
+  (§6, item 12), and waits for 0.3.
 
 **In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
-- Operators for the built-ins, and list notation, in both syntaxes.
+- Operators for the built-ins (§6, item 15), and list notation, in both syntaxes.
 - Patterns in the heads of pure clauses.
 - Clause sets with patterns and guards for procedures, read as a decision tree. This gives
   KL1 its notation back without its suspension: an input is ground when a procedure is
@@ -470,18 +455,19 @@ once.
 
 **Engines.** The costs the classics will show: reading the store (21 % of the latest
 profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
-a single query to 8.7 times one worker on sixteen. Integers are kept as the platform
-suits: in a machine word while the value fits, in as many words as it needs beyond. What
-arithmetic costs in each range is measured and documented (README, *Speed*); on a device
-an integer is a code like every other constant, so its size costs nothing there. The
+a single query to 8.7 times one worker on sixteen. Integers are kept in a machine word
+while the value fits and in as many words as it needs beyond (since `0.1.6`); what
+arithmetic costs in each range is still to be measured and documented (README, *Speed*).
+On a device an integer is a code like every other constant, so its size costs nothing
+there. The
 classics are then timed and their speeds published: naive reverse, the queens on one to
 sixteen workers, the ring and the tree of tasks.
 
 **Proofs.** Theorem 1 without its hypothesis: typing is invariant under the renaming of a
 task, so that the theorem speaks about the identified tasks of the specification, and "a
 variant of a well-typed clause is well-typed" becomes a lemma. Then the search layer in
-full, first as it is and then with the schema for built-ins: Lemma 5(e2) and (e3), Lemma 6,
-and Lemma 8 (I2) and (I3).
+full, with the schema for built-ins, which the development has since `0.1.6`: Lemma 5(e2)
+and (e3), Lemma 6, and Lemma 8 (I2) and (I3).
 
 **Programs that must run.** The sieve of Eratosthenes as a chain of filter tasks; Hamming's
 problem (the numbers 2ⁱ3ʲ5ᵏ in order, from three streams); quicksort; the queens, all
@@ -631,7 +617,7 @@ runs, measured first. A run of several days. Fair work stealing, only if a profi
 the shared run queue as a limit again.
 
 **Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
-assignment, no orphaned promise), first for the calculus of v0.8, so that the proof shows
+assignment, no orphaned promise), first for the calculus of v0.9, so that the proof shows
 what failure and capabilities in transit change, then with them. That completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
@@ -757,6 +743,24 @@ On 2026-12-09, by the owner of the repository and author of the specification:
    takes.
 7. Knowledge that changes is passed to bulk queries as set values, with 0.3, and there is
    no store shared by all tasks. The author left this one to the implementation to decide.
+
+On 2026-12-10, the questions of the proposal for built-in predicates, answered as
+recommended and taken into specification v0.9:
+
+8. Built-ins are spelled `ns::name` (`int::add`), and the class of such names is reserved;
+   `member` keeps its name.
+9. Integer division is floored: the remainder has the sign of the divisor.
+10. A built-in without a completion fails its branch of the search, as a table without a
+    matching row does. There is no new error.
+11. Sets may be written in programs, as values only.
+12. Order tests are allowed in GPU-eligible predicates now; arithmetic there waits for 0.3.
+13. What large integers cost is not the specification's business: the implementation
+    measures it and says so.
+
+The author changed the proposal in four places: a built-in means the same at every type
+instance (condition B4); there is no built-in sum of a set, which waits for lists; sets
+written in a program are normalized; and strings are not Unicode-normalized, while
+`string::to_int` accepts leading zeros and `-0`.
 
 ## Standing work
 

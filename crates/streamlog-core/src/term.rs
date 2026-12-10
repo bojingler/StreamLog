@@ -1,5 +1,6 @@
 //! Types, terms, values and the canonical order `≺` (spec §1.2, §1.3).
 
+use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -60,7 +61,7 @@ pub struct Ctor {
 /// derived implementation would give, which is not `≺` (see [`canon_cmp`]).
 pub enum Term {
     Var(Var),
-    Int(i64),
+    Int(Integer),
     Str(Arc<str>),
     Ctor(Ctor, Vec<Term>),
     Name(Name),
@@ -72,6 +73,11 @@ pub enum Term {
 }
 
 impl Term {
+    /// The integer `n`.
+    pub fn int(n: impl Into<Integer>) -> Term {
+        Term::Int(n.into())
+    }
+
     /// Builds the canonical set value of the given elements (§1.3).
     pub fn set(mut elems: Vec<Term>) -> Term {
         elems.sort_by(canon_cmp);
@@ -189,7 +195,7 @@ impl Term {
     fn clone_atom(&self) -> Term {
         match self {
             Term::Var(x) => Term::Var(x.clone()),
-            Term::Int(n) => Term::Int(*n),
+            Term::Int(n) => Term::Int(n.clone()),
             Term::Str(s) => Term::Str(s.clone()),
             Term::Name(n) => Term::Name(n.clone()),
             Term::Set(elems) => Term::Set(elems.clone()),
@@ -241,7 +247,7 @@ impl Term {
                 }
             }
         }
-        built.pop().unwrap_or(Term::Int(0))
+        built.pop().unwrap_or(Term::Int(Integer::ZERO))
     }
 
     fn is_compound(&self) -> bool {
@@ -294,7 +300,7 @@ impl Drop for Term {
                 // A set value shared with another term is not dropped here.
                 Term::Set(elems) => {
                     if let Some(elems) = Arc::get_mut(elems) {
-                        into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(0))));
+                        into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(Integer::ZERO))));
                     }
                 }
                 Term::Var(_) | Term::Int(_) | Term::Str(_) | Term::Name(_) => {}
@@ -537,10 +543,10 @@ mod tests {
 
     #[test]
     fn sets_are_canonical() {
-        let s = Term::set(vec![Term::Int(2), Term::Int(1), Term::Int(2)]);
-        assert_eq!(s, Term::set(vec![Term::Int(1), Term::Int(2)]));
+        let s = Term::set(vec![Term::int(2), Term::int(1), Term::int(2)]);
+        assert_eq!(s, Term::set(vec![Term::int(1), Term::int(2)]));
         let Term::Set(e) = &s else { panic!() };
-        assert_eq!(e.as_ref(), &[Term::Int(1), Term::Int(2)]);
+        assert_eq!(e.as_ref(), &[Term::int(1), Term::int(2)]);
     }
 
     #[test]
@@ -552,9 +558,9 @@ mod tests {
 
     #[test]
     fn set_prefix_is_smaller() {
-        let s1 = Term::set(vec![Term::Int(1)]);
-        let s12 = Term::set(vec![Term::Int(1), Term::Int(2)]);
-        let s2 = Term::set(vec![Term::Int(2)]);
+        let s1 = Term::set(vec![Term::int(1)]);
+        let s12 = Term::set(vec![Term::int(1), Term::int(2)]);
+        let s2 = Term::set(vec![Term::int(2)]);
         assert_eq!(canon_cmp(&s1, &s12), Ordering::Less);
         assert_eq!(canon_cmp(&s12, &s2), Ordering::Less);
         assert_eq!(canon_cmp(&Term::set(vec![]), &s1), Ordering::Less);

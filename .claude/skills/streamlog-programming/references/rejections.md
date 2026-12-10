@@ -52,7 +52,12 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `q is not a declared pure predicate (query)` | the predicate is undeclared, or it is a `proc` used in `once`/`if`/`all` | declare it with `pred` or `table`; procedures cannot be queried |
 | `p takes 1 argument(s), 2 given (query)` | wrong arity | match the signature |
 | `p is not GPU-eligible … it has an input parameter (gpu, §3.6)` | `tabled all`/`@gpu all` over a predicate with a `+` parameter | make every parameter `−` and select with constants in the query |
-| `p is not GPU-eligible … the equation x = w(z) is not function-free` | a reachable clause builds or matches a constructor, a set or `member` | move term building into the template of the query; keep clauses to variables and constants |
+| `p is not GPU-eligible … the equation x = w(z) is not function-free` | a reachable clause builds or matches a constructor or a set | move term building into the template of the query; keep clauses to variables and constants |
+| `p is not GPU-eligible … it calls the built-in int::add, which has an output; of the built-ins only tests may occur (§3.6)` | arithmetic, `member` or another built-in with an output in a predicate that `tabled all` or `@gpu all` evaluates | keep only the `ord::` tests there; compute with `all` or in the process around the query |
+| `ord::less is not a built-in: the table of §1.8 has no such name (query)` | a misspelt or invented built-in | see the table in [syntax.md](syntax.md), *Built-ins* |
+| `set::card has no instance at these arguments: …` | an argument of the wrong shape: a non-set where the built-in wants a set, two arguments of different types where it wants one, or a channel where it wants a value | pass arguments of one type without channels or futures, and sets where the signature has `set(α)` |
+| `the input argument y of int::add is not known to be ground (query)` | a `+` argument of a built-in that nothing has bound yet | bind it first: built-ins compute forward, from inputs to outputs |
+| `int::add is a built-in pure predicate; use once, if or an all form (§0)` | a built-in called as an action of a process | `once int::add(x, 1, y)`, or `if ord::lt(x, y) then … else …` |
 | `t is declared by table: … cannot head a handwritten clause` | clauses for a table | declare a `pred` that calls the table |
 
 ## Declarations and syntax
@@ -60,7 +65,9 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | Message (abridged) | Cause | Fix |
 | --- | --- | --- |
 | `the payload type ch(int) of an environment channel must be external` | an `Ext` channel carries channels or futures, or an uninhabited type | only data, sets, `int`, `string` cross the boundary |
-| `set values are runtime values and cannot be written in a program` | a set literal `{…}` in the source | build the set with an `all` form |
+| `a set written in a program holds values only, and x is not one` | a variable or a name inside `{…}` | `set::insert(x, {}, s)`, or an `all` form |
+| `int::add is built in: a built-in cannot be declared and cannot head a clause (§1.6)` | a declaration or clause for a built-in | choose another name |
+| `x::y has the form ns::name, which is reserved for built-ins (§1.1); it is not built in, …` | a declared name or a variable spelled with `::` | use a name without `::` |
 | `a mailbox capacity κ must be at least 1` | `(νc:τ, 0)` | rendezvous channels do not exist; use capacity 1 |
 | `the type of Y cannot be inferred from the declarations; bind it with exists Y : τ` | a KL1 implicit variable with no typed position | write `exists Y : τ` |
 | `expected ., found main` | a KL1 directive without its final full stop | end every KL1 item with `.` |

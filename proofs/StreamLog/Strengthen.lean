@@ -1,5 +1,5 @@
 /-
-StreamLog v0.8: strengthening.
+StreamLog v0.9: strengthening.
 
 A typing judgment depends only on the variables that occur in its subject and
 in its obligation: the context may be restricted to any list that contains

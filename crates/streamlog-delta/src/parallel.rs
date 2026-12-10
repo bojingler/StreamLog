@@ -9,7 +9,7 @@
 //!
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
-use crate::device::{Device, NONE, Res};
+use crate::device::{Device, NONE, Res, TEST, check_tests};
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
 
@@ -229,6 +229,17 @@ impl<L: Launcher> Device for Parallel<L> {
     fn difference(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {
         let out = self.0.alloc(n)?;
         self.launch(Kernel::Difference, n, &[n, m, cols], &[a, b], &[&out])?;
+        Ok(out)
+    }
+    fn filter(&self, table: &L::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<L::Buffer> {
+        check_tests(tests, cols)?;
+        let out = self.0.alloc(rows)?;
+        if rows == 0 {
+            return Ok(out);
+        }
+        // The kernel needs a buffer even for no tests; then it flags every row.
+        let list = self.0.upload(if tests.is_empty() { &[0] } else { tests })?;
+        self.launch(Kernel::Filter, rows, &[rows, tests.len() / TEST], &[table, &list], &[&out])?;
         Ok(out)
     }
 }

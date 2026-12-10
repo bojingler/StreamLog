@@ -45,7 +45,7 @@ impl Environment for Inputs {
         }
         self.left -= 1;
         self.next += 1;
-        Some((receiving[0].clone(), Term::Int(self.next)))
+        Some((receiving[0].clone(), Term::int(self.next)))
     }
 }
 

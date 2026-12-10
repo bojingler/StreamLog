@@ -11,10 +11,11 @@
 //! the only `Π` under which it is typable is the set of capabilities it uses.
 
 use crate::eligible::gpu_eligible;
+use crate::name_free;
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, Goal, MEMBER, Mode, Name, ParamTy, Proc, Program, Query, Symbol, Term, Ty,
-    Var,
+    Action, Actual, AllKind, Builtin, Cap, Goal, Mode, Name, ParamTy, Proc, Program, Query, Slot, Symbol,
+    Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 /// `Γ`: value variables with their type and groundness mode (`true` is `ᵍ`).
@@ -238,25 +239,25 @@ impl<'a> Checker<'a> {
 
     // -- §2.3 query checking ------------------------------------------------------------
 
-    /// The signature of a pure predicate as moded parameter types; `member` is instantiated
-    /// at the element type found in its arguments.
+    /// The signature of a pure predicate as moded parameter types. A built-in is
+    /// instantiated at the type that its arguments give its type variable (query, §1.8).
     fn pred_sig(&self, g: &Gamma, d: &Delta, q: &Query) -> TResult<Vec<(Mode, Ty)>> {
-        if q.pred.as_str() == MEMBER {
-            if q.args.len() != 2 {
-                return Err("`member` takes two arguments: member : −τ × +set(τ) (query)".into());
-            }
-            let elem = match self.infer(g, d, &q.args[1])? {
-                Some(Ty::Set(elem)) => *elem,
-                Some(other) => {
-                    return Err(format!(
-                        "the second argument of `member` has type {other}, not a set (query)"
-                    ));
-                }
-                None => self.infer(g, d, &q.args[0])?.ok_or_else(|| {
-                    "cannot determine the element type of this `member` call (query)".to_string()
-                })?,
+        if is_builtin_symbol(q.pred.as_str()) {
+            let Some(b) = builtin(q.pred.as_str()) else {
+                return Err(format!(
+                    "`{}` is not a built-in: the table of §1.8 has no such name (query)",
+                    q.pred
+                ));
             };
-            return Ok(vec![(Mode::Out, elem.clone()), (Mode::In, Ty::set(elem))]);
+            if b.arity() != q.args.len() {
+                return Err(format!(
+                    "`{}` takes {} argument(s), {} given (query)",
+                    q.pred,
+                    b.arity(),
+                    q.args.len()
+                ));
+            }
+            return Ok(b.instance(&self.instance_of(g, d, b, &q.args)?));
         }
         match self.prog.preds.get(&q.pred) {
             Some(sig) if sig.params.len() == q.args.len() => Ok(sig.params.clone()),
@@ -268,6 +269,76 @@ impl<'a> Checker<'a> {
             )),
             None => Err(format!("`{}` is not a declared pure predicate (query)", q.pred)),
         }
+    }
+
+    /// The type for `α` under which the arguments of a call of `b` are typed by one instance
+    /// of its schema. `α` ranges over the name-free value types (B1), and every argument at
+    /// `α` or `set(α)` must give it the same type. An argument that fixes nothing (the empty
+    /// set value) leaves the choice free; then any instance will do, since by (B4) the
+    /// completions do not depend on it (§2.3, §4.5 R23), and a type is chosen that types
+    /// the arguments. The arguments themselves are checked against the instance afterwards.
+    fn instance_of(&self, g: &Gamma, d: &Delta, b: &Builtin, args: &[Term]) -> TResult<Ty> {
+        if !b.is_generic() {
+            return Ok(Ty::Int);
+        }
+        let mut alpha: Option<Ty> = None;
+        let mut free_set: Option<&Term> = None;
+        for ((_, slot), arg) in b.params.iter().zip(args) {
+            let found = match (slot, self.infer(g, d, arg)?) {
+                (Slot::Alpha, Some(t)) => t,
+                (Slot::SetOfAlpha, Some(Ty::Set(t))) => *t,
+                (Slot::SetOfAlpha, Some(other)) => {
+                    return Err(format!(
+                        "`{}` has no instance at these arguments: `{}` has type {other}, where the schema has a set (query, §1.8)",
+                        b.name,
+                        show(arg)
+                    ));
+                }
+                (Slot::Alpha, None) => {
+                    free_set.get_or_insert(arg);
+                    continue;
+                }
+                (_, None) => continue,
+                (Slot::Int | Slot::Str, Some(_)) => continue,
+            };
+            match &alpha {
+                Some(a) if *a != found => {
+                    return Err(format!(
+                        "`{}` has no instance at these arguments: its type variable would have to be both {a} and {found} (query, §1.8)",
+                        b.name
+                    ));
+                }
+                Some(_) => {}
+                None => alpha = Some(found),
+            }
+        }
+        let alpha = match (alpha, free_set) {
+            (Some(a), _) => a,
+            // A set value whose element type no argument fixes: some set type, nested as
+            // deep as the value's first elements are.
+            (None, Some(set)) => {
+                let mut ty = Ty::set(Ty::Int);
+                let mut t = set;
+                while let Term::Set(elems) = t {
+                    match elems.first() {
+                        Some(first @ Term::Set(_)) => {
+                            ty = Ty::set(ty);
+                            t = first;
+                        }
+                        _ => break,
+                    }
+                }
+                ty
+            }
+            (None, None) => Ty::Int,
+        };
+        if !name_free(self.prog, &alpha) {
+            return Err(format!(
+                "`{}` has no instance at these arguments: its type variable stands for a name-free type, and {alpha} is not one; channels and futures are not ordered (query, §1.8 B1)",
+                b.name
+            ));
+        }
+        Ok(alpha)
     }
 
     /// `Γ;Δ ⊢q p(ū) ⇒ Γ₁`: checks the arguments and the input modes, and returns the

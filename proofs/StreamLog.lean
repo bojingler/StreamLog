@@ -11,6 +11,7 @@ import StreamLog.Promise
 import StreamLog.Expand
 import StreamLog.Dynamic
 import StreamLog.ConfigTyping
+import StreamLog.Builtin
 import StreamLog.DynBasic
 import StreamLog.RegressionDyn
 import StreamLog.Strengthen

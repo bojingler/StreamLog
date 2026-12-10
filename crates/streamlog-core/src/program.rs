@@ -46,9 +46,6 @@ pub struct ProcClause {
     pub body: Proc,
 }
 
-/// The name of the only built-in pure predicate, `member : −τ × +set(τ)`.
-pub const MEMBER: &str = "member";
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Program {
     pub datas: Vec<DataDecl>,

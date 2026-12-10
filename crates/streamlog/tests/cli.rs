@@ -237,7 +237,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.8"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.9"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -331,10 +331,10 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 13 files. Examples: 3 in each syntax. B: 10. S: 7, and S7 per operator. C: 12. G: 45
+    // N: 22 files. Examples: 3 in each syntax. B: 18. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19.
-    let cases = 13 + 6 + 10 + (7 + 3) + 12 + (45 + 3 + 4 * 3 + 2 * 3 + 1);
+    let cases = 22 + 6 + 18 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1);
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {

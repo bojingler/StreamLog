@@ -10,8 +10,81 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.5` (2026-12-10), the fifth push after the release; `0.1.4`, `0.1.3`, `0.1.2`
-(all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.8.
+Version `0.1.6` (2026-12-10), the sixth push after the release; `0.1.5`, `0.1.4`, `0.1.3`,
+`0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification
+v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.6)
+
+- **Specification v0.9** in `spec/`, unchanged from its author's text. It adds built-in
+  predicates as one schema (§1.8), with one search rule, S-BUILTIN, in place of S-MEMBER
+  (§3.4). No erratum was found.
+- **The built-ins of §1.8**, all 24, on both machines: `member`; `int::add`, `int::sub`,
+  `int::mul`, and floored `int::div` and `int::mod`; the tests `ord::lt`, `ord::le`,
+  `ord::eq`, `ord::ne` in the canonical order; `string::length`, `concat`, `slice`, `code`,
+  `of_code`, `of_int`, `to_int`; `set::insert`, `union`, `inter`, `diff`, `card`, `min`,
+  `max` (`crates/streamlog-core/src/builtin.rs`, one table that both machines read). The
+  reference machine applies S-BUILTIN as written. The parallel runtime opens a choice
+  point only for `member`, the one built-in with several answers, and evaluates every
+  other one at once (§5, *Pure engine*). A call without an answer fails its branch.
+- **Integers without a size limit**: `streamlog_core::Integer`, a machine word while the
+  value fits and as many 64-bit words as it needs beyond, with exact arithmetic and floored
+  division. Integer literals of any size are read. A result too large for the memory limit
+  ends the run with a resource stop (status 5), as before for every other allocation.
+- **Concrete syntax**: qualified names `ns::name` in both syntaxes, with the class reserved
+  (a name of that form that is not built in cannot be declared, bound or called); set values
+  written in a program, normalized (`{2, 1, 2}` is `{1, 2}`), with values as elements only
+  (`docs/syntax.md`, *Built-ins*). The KL1-flavoured syntax infers the type of an implicit
+  variable from the signature of a built-in, as from a declared predicate.
+- **Type checking**: (query) admits an instance of a built-in's schema at name-free types.
+  A call that no instance types, an unknown qualified name, a built-in declared or given
+  clauses, a built-in with an output in a GPU-eligible predicate, and a built-in used as an
+  action are rejected with the reason.
+- **Tests in GPU-eligible predicates** (§3.6). A device primitive `filter` flags the rows
+  that pass a list of order tests on codes, which are numbered in the canonical order
+  (`docs/device-abi.md`). Its kernel `sl_filter` is the fourteenth of the C source, it is
+  on `cpu`, `host` and `cores`, and two injected faults that only it catches bring the
+  device faults to 18. `ext(p)` on a device applies each test as soon as the atoms that
+  bind its variables are joined, and the CPU evaluation of `tabled all` applies it in the
+  search.
+- **Conformance**: N13–N18 (22 files in `static/`), B10–B17, G20 and G21, and the fixture
+  additions of §5.1 and §5.3. All of them pass: 147 cases on the parallel runtime, 141 on
+  the reference machine, and 147 with bulk queries on each of `cpu`, `host`, `cores`,
+  `metal`, `opencl` and `xpu` here. `device check` passes on `metal`, `opencl`, `cores`,
+  `host` and `xpu` (300 rounds each).
+- **Generated programs** use the built-ins. Of the first 300 concurrent programs the generator
+  makes, 150 call integer
+  arithmetic, division by zero included, 168 choose a branch by a test, and 21 use the set
+  built-ins; 117 of 300 eligible programs have tests in their clauses, 152 tests in all.
+  They pass the theorems as properties on the reference machine, the differential tests of
+  the parallel runtime against it, and the generated-program tests of every device here.
+- **Proofs**: the Lean development follows v0.9. Built-in symbols are apart from declared
+  ones by construction; schemas, name-free types and instances are defined; S-BUILTIN
+  replaces the case for `member`; the conditions (B1)–(B4) are a hypothesis of every result
+  that assumes a well-formed program; `member` is proved to be an instance of the schema
+  and to satisfy them, and so is a fixture table with `set::card`, `ord::lt` and
+  `int::div`. No proof has a case for a particular built-in. R20 is restated with
+  S-BUILTIN, and R23 and R24 are checked examples. R25 is checked of the search (the branch
+  fails, without an answer and without an error); its statement about the least model is
+  not, because the development does not define the least model. `lake build` passes with
+  no warning, and no `sorry` or axiom of its own; an audit of 2848 constants finds only
+  `propext`, `Classical.choice` and `Quot.sound` (`proofs/README.md`).
+
+### Changed (0.1.6)
+
+- `Term::Int` holds an `Integer`, where it held an `i64`; `Term::int(n)` makes one from a
+  machine integer. A host that builds terms itself changes accordingly.
+- `streamlog --version` names specification v0.9.
+- The limit of 64 bits on integer literals is gone.
+
+### Not verified yet (0.1.6)
+
+- The kernel `sl_filter` has run on the Apple GPU through Metal and OpenCL only. On the
+  NVIDIA GPU of the Linux machine, through CUDA and OpenCL, it has not run yet, so `cuda` is
+  unverified for predicates with tests until it has. The Linux and Windows machines were not
+  available; continuous integration runs the CPU devices and the proofs on both.
+- What arithmetic on large integers costs is not measured yet. Multiplication and division
+  take time in the square of the length of their operands.
 
 ### Changed (0.1.5)
 

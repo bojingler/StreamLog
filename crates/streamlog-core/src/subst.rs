@@ -1,6 +1,7 @@
 //! Substitutions, most general unifiers with occurs check, and fresh variants
 //! (spec §1.7, §3.3, §3.4, §4.2).
 
+use crate::Integer;
 use crate::ids::{Name, Supply, Var};
 use crate::proc::{Cap, Goal, Mapper, Proc, Query};
 use crate::program::{ProcClause, PureClause};
@@ -269,7 +270,7 @@ fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
             }
         }
     }
-    built.pop().unwrap_or(Term::Int(0))
+    built.pop().unwrap_or(Term::Int(Integer::ZERO))
 }
 
 /// `mgu(t₁, t₂)`: an idempotent most general unifier whose variables are among those of
@@ -367,9 +368,9 @@ mod tests {
     fn mgu_is_idempotent() {
         // tup(x, y) = tup(y, 1) binds both to 1
         let a = Term::Tup(vec![v("x", 0), v("y", 1)]);
-        let b = Term::Tup(vec![v("y", 1), Term::Int(1)]);
+        let b = Term::Tup(vec![v("y", 1), Term::int(1)]);
         let s = mgu(&a, &b).unwrap();
-        assert_eq!(s.apply(&a), Term::Tup(vec![Term::Int(1), Term::Int(1)]));
+        assert_eq!(s.apply(&a), Term::Tup(vec![Term::int(1), Term::int(1)]));
         for t in s.0.values() {
             assert!(t.is_ground());
         }
@@ -377,9 +378,9 @@ mod tests {
 
     #[test]
     fn sets_unify_as_atoms() {
-        let s1 = Term::set(vec![Term::Int(1), Term::Int(2)]);
-        let s2 = Term::set(vec![Term::Int(2), Term::Int(1)]);
-        let s3 = Term::set(vec![Term::Int(1)]);
+        let s1 = Term::set(vec![Term::int(1), Term::int(2)]);
+        let s2 = Term::set(vec![Term::int(2), Term::int(1)]);
+        let s3 = Term::set(vec![Term::int(1)]);
         assert!(mgu(&s1, &s2).unwrap().is_empty());
         assert!(mgu(&s1, &s3).is_none());
     }
