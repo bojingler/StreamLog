@@ -170,6 +170,8 @@ type Case = Box<dyn Fn(&str) -> String>;
 fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
     let (mut compared, mut dfs_compared, mut failures, mut splits) = (0, 0, 0, 0);
     let (mut first_compared, mut first_splits) = (0, 0);
+    // The or-parallel runs, to repeat if none of them was split.
+    let mut again: Vec<(Arc<Code>, String, String, String, bool)> = Vec::new();
     for seed in 0..runs() {
         let fragment = eligible(&mut Rng::new(seed));
         let mut cases: Vec<Case> = Vec::new();
@@ -221,14 +223,13 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
                 // With turns of one step on four workers, a search pauses at every step,
                 // and idle workers take over parts of its tree (`orpar`).
                 if depth_first {
-                    let config = Config { workers: 4, quantum: 1, ..Config::default() };
-                    let ((trace, ending), split) = pim_run_counted(&code, config, 0, &what);
-                    assert_eq!(show(&trace, ending), expected, "{what}: or-parallel `{op}` differs\n{src}");
+                    let split = or_parallel(&code, &expected, &what, &src);
                     if op == "all" {
                         splits += split;
                     } else {
                         first_splits += split;
                     }
+                    again.push((code.clone(), expected.clone(), what.clone(), src.clone(), op == "all"));
                 }
 
                 // Under the controlled harness, with the default script. (Its fragment is the
@@ -251,7 +252,46 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
         compared > 0 && dfs_compared > 0 && first_compared > 0 && failures > 0,
         "the generated queries are not varied enough"
     );
-    assert!(splits > 0 && first_splits > 0, "no `all`, or no `once` or `if` search was split");
+
+    // Whether an idle worker takes over a part before a search ends depends on how the
+    // system schedules the workers: on a machine with few cores, among the other tests
+    // (GitHub's Windows runners have four), every search of the pass above may end first.
+    // Then the or-parallel runs are repeated, each result checked again, until a search of
+    // each kind is split or `TRIES` rounds have passed.
+    let mut repeated = 0;
+    for _ in 0..TRIES {
+        if splits > 0 && first_splits > 0 {
+            break;
+        }
+        for (code, expected, what, src, all) in &again {
+            let total = if *all { &mut splits } else { &mut first_splits };
+            if *total == 0 {
+                *total += or_parallel(code, expected, what, src);
+                repeated += 1;
+            }
+        }
+    }
+    if repeated > 0 {
+        println!(
+            "{repeated} or-parallel runs repeated; idle workers took over {splits} parts of `all` searches and {first_splits} of `once` and `if`"
+        );
+    }
+    assert!(
+        splits > 0 && first_splits > 0,
+        "no `all`, or no `once` or `if` search was split, in {TRIES} more rounds"
+    );
+}
+
+/// How many more rounds of the or-parallel runs may pass before a search is split.
+const TRIES: usize = 20;
+
+/// One run with turns of one step on four workers, which must give the events of the
+/// reference; returns the parts that idle workers took over.
+fn or_parallel(code: &Arc<Code>, expected: &str, what: &str, src: &str) -> u64 {
+    let config = Config { workers: 4, quantum: 1, ..Config::default() };
+    let ((trace, ending), split) = pim_run_counted(code, config, 0, what);
+    assert_eq!(show(&trace, ending), expected, "{what}: the or-parallel run differs\n{src}");
+    split
 }
 
 #[test]

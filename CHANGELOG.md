@@ -23,6 +23,16 @@ Version `0.1.5` (2026-12-10), the fifth push after the release; `0.1.4`, `0.1.3`
 - The example of `streamlog --version` in `docs/syntax.md` lists `cuda` among the devices
   built in, as every build has since `0.1.1`.
 
+### Fixed (0.1.5)
+
+- The first run of continuous integration on `next` failed on Windows, again by a test of
+  the kind `0.1.4` fixed: the differential test of generated queries compared all 5,394
+  runs with the reference without a difference, but required that some `all` search of
+  its one pass be split, and on the four processors of the runner none of 1,100 was.
+  If none of a kind is split, the or-parallel runs are now repeated, each result checked
+  again, for up to 20 more rounds until one is. (On the M4 Max the first pass splits 100
+  to 200 of them; with its counts set to zero, 284 repeated runs were enough.)
+
 ### Fixed (0.1.4)
 
 The first run of continuous integration, on `0.1.3`, failed on Linux and on Windows; the
