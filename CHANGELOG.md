@@ -10,12 +10,34 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.24` (2026-12-11), the twenty-fourth push after the release; `0.1.23`, `0.1.22`,
-`0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.25` (2026-12-11), the twenty-fifth push after the release; `0.1.24`, `0.1.23`,
+`0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.25)
+
+- Proofs: Lemma 6, search determinism up to variant equivalence
+  (`proofs/StreamLog/MguVariant.lean`, `Determinism.lean`).
+  - Mgus are unique up to renaming: for two mgus of one problem some renaming, which leaves
+    every variable outside the problem alone, relates them variable by variable
+    (`IsMgu.variant`). It rests on `Ren.extend`: an assignment injective on a finite set
+    extends to a renaming.
+  - Variant equivalence of branches and stacks as §3.4 defines it (`Stack.Variant`:
+    branch-wise, each pair by its own renaming).
+  - Lemma 6(a): two variant stacks step to variant stacks, and one head is an answer iff the
+    other is (`lemma6_a`); all successors of one stack are variants, whatever mgu
+    representative and fresh variables are chosen (`SStep.det`).
+  - The step-for-step part of Lemma 6(b): two traversals of a realized query of the same
+    length have variant stacks and the same answer substitutions (`lemma6_b`), so the
+    answer sequence of the reference traversal is determined uniquely.
+  - Hypotheses: S-CALL takes the variants of §1.7 (now renamings of variables only, since a
+    pure clause has no names), the built-ins satisfy (B1)–(B4) with interpretations of
+    values, and the branches are well-moded (the root, or for 6(a) the head of the second
+    stack, which enters only through the freshness of its goal's binders).
+  - `lake build` 70 jobs; 3,774 constants (1,661 theorems), only the three standard axioms.
 
 ### Added (0.1.24)
 

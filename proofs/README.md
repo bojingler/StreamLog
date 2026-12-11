@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (66 jobs)
+State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (70 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (3671 constants, among them 1618 theorems and 1595
+with `Lean.collectAxioms` (3774 constants, among them 1661 theorems and 1647
 definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -65,6 +65,8 @@ statement at present (see "Open").
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
+| `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
+| `Determinism` | Variant equivalence of branches and stacks (`Branch.Variant`, `Stack.Variant`, §3.4); Lemma 6(a) (`lemma6_a`, `SStep.det`) and the step-for-step part of 6(b) (`lemma6_b`, `DStep.det`) |
 | `Variants` | Fresh variants exist (§1.7): a renaming apart from any finite set (`Ren.apart`, from transpositions `Ren.swap`); `VariantsExist` for the variants of §1.7 (`variantsExist_of_clauses`); Lemma 5(b) without hypotheses for them (`lemma5_b_progress_clauses`) |
 | `RenameTask` | §3.1: the typing of a task is invariant under its renaming, its search status included (`TaskTyped.ren`, `WT.ren_task`, `theorem1_ren`); mgus and the reference traversal are equivariant (`IsMgu.ren`, `SStep.ren`, `DStep.ren`, `Trav.ren`); the variants of §1.7 as a relation (`clauseVariants`) satisfy the hypotheses this needs |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
@@ -120,8 +122,8 @@ section; **part** partly; **—** not formulated.
 | Lemma 5(e2), `O = ∅` and the history is variable-free and typed | `lemma5_e2` | `Search` | P |
 | Lemma 5(e2), final instances `↓` | | | — |
 | Lemma 5(e3) | | | — |
-| Lemma 6(a) | | | — |
-| Lemma 6(b) | `lemma6_b_answer` (the answer substitution at a ground `r` is unique as a substitution), `lemma6_b_ground` (`≐` is the identity on ground first components) | `Search` | part: the step-for-step agreement of two traversals rests on 6(a) |
+| Lemma 6(a) | `lemma6_a`: if `Ξ₁ ≐ Ξ₂` and both step, the successors are variants, and one head is an answer iff the other is; `SStep.det`: all successors of one stack are variants, whatever mgu and fresh variables are chosen. `≐` is `Stack.Variant` (branch-wise, each pair by its own renaming, §3.4). Mgus are unique up to a renaming that leaves the variables outside the problem alone (`IsMgu.variant`, from `Ren.extend`) | `Determinism`, `MguVariant` | P\* (S-CALL takes the variants of §1.7, `clauseVariants`; (B1)–(B4) and `InterpGround`; the head of the second stack has the binders of its goal apart from an equation at its head, `Branch.UnifyApart`, which every well-moded branch has, `WellModed.unifyApart`) |
+| Lemma 6(b) | `lemma6_b`: two traversals of a realized query of the same length have variant stacks and the same answer substitutions, step for step (`DStep.det` for one step); `lemma6_b_answer` (the answer substitution at a ground `r` is unique as a substitution), `lemma6_b_ground` (`≐` is the identity on ground first components) | `Determinism`, `Search` | P\* (`Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
 | Lemma 6(c) | | | — |
 | Lemma 7 | | | — (not in Stage 1-L) |
 | Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv'`, `lemma5_trav'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
@@ -259,7 +261,7 @@ well-formed judgments, identification of tasks up to renaming).
 | The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`), and so does the table of `RegressionTP` with `ord::lt`, `set::to_list` and `int::add` (`fixtureT_builtins_ok`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
 | Built-in symbols and declared symbols are two constructors of `PredSym` (`builtin b`, `user p`); the reservation of `member` and of the qualified names is this separation. S-CALL is stated for `user p` only, so dispatch is disjoint by the shape of the rules | `Syntax`, `Dynamic` | States (§1.1, §3.4 "Dispatch is disjoint") |
 | Schemas: types with numbered type variables (`STy`); an instance replaces every variable by a name-free type (`IsInstance`). Name-free is the complement of `Ty.HasNames`, the least fixpoint of "`ch`/`fut` reachable through set types and constructor signatures" | `Typing` | States (§1.2, §1.8) |
-| (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed, a Lean function being the representation. (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 6(a), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
+| (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed, a Lean function being the representation. (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
 | **Canonical order of completions.** S-BUILTIN enumerates the list `P.completions b v̄` in its order. `BuiltinOk.sorted` says the list ascends strictly in `≺` of tuples (`List.Pairwise (List.Lex P.lt)`; for a strict order this makes it duplicate-free) whenever the inputs are values in the sense of §1.3 (`Program.IsValue`: set values in canonical order). The proofs about typing and preservation use membership only. `≺` is the parameter `Program.lt`; `Program.canonical` (set values, R-ALL-DONE) is now defined from it, `vs.Pairwise P.lt`, instead of being a separate abstract predicate | `Dynamic`, `ConfigTyping` | States (`w̄₁ ≺ … ≺ w̄ₖ`, tuples ordered lexicographically, §1.2) |
 | "`v̄ = in(ū)` are values" in S-BUILTIN is `varsL (in(ū)) = []`. Terms of the development may list a set value in any order (typing does not ask for the canonical order, `Syntax`), so the order condition of `sorted` is stated for `IsValue` inputs and not made a premise of the rule; otherwise a typed, realized call with a set value listed out of order would have no step | `Dynamic` | States "values"; the mechanization does not identify a set value with its canonical listing |
 | `in(ū)` and `out(ū)` are `pick .inp` and `pick .out` of the modes of the schema, the same for every instance (`Schema.inst_modes`); `(out(ū) = w̄) . G` is `Goal.eqs`, one equation per `−` position in order, and `G` itself for a test | `Typing`, `Dynamic` | States (§2.1 Notation, §3.4 after S-BUILTIN) |
@@ -328,15 +330,15 @@ present. The two that stood there are proved: `mguTyped : MguTyped D`
 in `Unify`). The transfer of type preservation to an arbitrary `IsMgu` does
 not need uniqueness of mgus up to renaming (see the `MguTyped` row above).
 
-Not formulated: Lemma 5(e2) final instances and (e3), Lemma 6(a), the
-step-for-step part of 6(b), 6(c), Lemma 8 (I2), (I3) and its second part.
-They need variant equivalence `≐` on raw goals, uniqueness of mgus up to
-renaming, and the ordered search tree with paths and its left-to-right
-order, which the development does not have. What they build on is there
-since 2026-12-11 (`Rename`, `RenameTask`): renamings that rename binders
-too, with substitution commuting with them (`Goal.subst_ren`), mgus and the
-traversal equivariant under them (`IsMgu.ren`, `Trav.ren`), and the clause
-variants of §1.7 as a concrete relation (`clauseVariants`).
+Not formulated: Lemma 5(e2) final instances and (e3), Lemma 6(c), Lemma 8
+(I2), (I3) and its second part. They need the ordered search tree with paths
+and its left-to-right order, which the development does not have. What they
+build on is there since 2026-12-11: renamings that rename binders too, with
+substitution commuting with them (`Goal.subst_ren`), mgus and the traversal
+equivariant under them (`IsMgu.ren`, `Trav.ren`), mgus unique up to renaming
+(`IsMgu.variant`), variant equivalence of stacks with Lemma 6(a) and the
+step-for-step part of 6(b) (`Determinism`), and the clause variants of §1.7
+as a concrete relation (`clauseVariants`).
 
 Not formulated either (v0.10): Lemma 10(c), finitely many instances, and
 R28, which checks it. The development has no dependency graph of

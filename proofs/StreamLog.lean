@@ -29,3 +29,5 @@ import StreamLog.Observe
 import StreamLog.Rename
 import StreamLog.RenameTask
 import StreamLog.Variants
+import StreamLog.MguVariant
+import StreamLog.Determinism

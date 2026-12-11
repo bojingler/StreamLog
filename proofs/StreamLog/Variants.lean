@@ -94,7 +94,7 @@ theorem VariantList.of_ren (σ : Inst) (ρ : Ren) :
     ∀ cs₀ : List (List Var × Goal),
       VariantList σ (cs₀.map (fun c₀ => (c₀.1.map ρ.f, (c₀.2.ren ρ Ren.id).tsubst σ))) cs₀
   | [] => trivial
-  | _ :: cs₀ => ⟨⟨ρ, Ren.id, rfl⟩, VariantList.of_ren σ ρ cs₀⟩
+  | _ :: cs₀ => ⟨⟨ρ, rfl⟩, VariantList.of_ren σ ρ cs₀⟩
 
 /-- **Fresh variants exist** for the variants of §1.7: a declared predicate
 has variants of its clauses, at every instance of its signature, apart from

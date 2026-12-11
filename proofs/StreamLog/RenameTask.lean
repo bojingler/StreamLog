@@ -481,12 +481,15 @@ theorem Goal.tsubst_ren (σ : Inst) (ρ ν : Ren) :
     simp only [Goal.tsubst, Goal.ren]
     rw [Goal.tsubst_ren σ ρ ν G]
 
-/-- `cs` lists the clauses `cs₀` in their order, each renamed (variables by
-some `ρ`, names by some `ν`), at the instance `σ`. -/
+theorem Ren.id_comp_id : Ren.id.comp Ren.id = Ren.id := rfl
+
+/-- `cs` lists the clauses `cs₀` in their order, each with its variables renamed by some
+`ρ`, at the instance `σ`. (A pure clause is typed with no name in scope, so it has no
+name to rename.) -/
 def VariantList (σ : Inst) : List (List Var × Goal) → List (List Var × Goal) → Prop
   | [], [] => True
   | c :: cs, c₀ :: cs₀ =>
-    (∃ ρ ν : Ren, c = (c₀.1.map ρ.f, (c₀.2.ren ρ ν).tsubst σ)) ∧ VariantList σ cs cs₀
+    (∃ ρ : Ren, c = (c₀.1.map ρ.f, (c₀.2.ren ρ Ren.id).tsubst σ)) ∧ VariantList σ cs cs₀
   | _, _ => False
 
 /-- The variants that S-CALL takes for `p` (§1.7, §3.4): the clauses of the
@@ -503,7 +506,8 @@ theorem VariantList.mem {σ : Inst} :
   | _ :: _, [], h, _, _ => h.elim
   | c' :: cs, c₀ :: cs₀, h, c, hc => by
     rcases List.mem_cons.mp hc with rfl | hc
-    · exact ⟨c₀, List.mem_cons.mpr (Or.inl rfl), h.1⟩
+    · obtain ⟨ρ, e⟩ := h.1
+      exact ⟨c₀, List.mem_cons.mpr (Or.inl rfl), ρ, Ren.id, e⟩
     · obtain ⟨c₁, hc₁, hr⟩ := VariantList.mem h.2 c hc
       exact ⟨c₁, List.mem_cons.mpr (Or.inr hc₁), hr⟩
 
@@ -514,10 +518,10 @@ theorem VariantList.ren {σ : Inst} (ρ' : Ren) :
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
   | c :: cs, c₀ :: cs₀, h => by
-    obtain ⟨⟨ρ, ν, rfl⟩, hr⟩ := h
-    refine ⟨⟨ρ.comp ρ', ν.comp Ren.id, ?_⟩, VariantList.ren ρ' hr⟩
+    obtain ⟨⟨ρ, rfl⟩, hr⟩ := h
+    refine ⟨⟨ρ.comp ρ', ?_⟩, VariantList.ren ρ' hr⟩
     simp only [Clause.ren, List.map_map]
-    rw [Goal.tsubst_ren, Goal.ren_ren]
+    rw [Goal.tsubst_ren, Goal.ren_ren, Ren.id_comp_id]
     rfl
 
 /-- A program whose S-CALL takes exactly the variants of §1.7 satisfies
