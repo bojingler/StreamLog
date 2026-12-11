@@ -1,0 +1,88 @@
+# Release binaries: the `streamlog` command line built for Linux (x86-64 and ARM), macOS
+# (Apple silicon) and Windows (x86-64), each checked on an example and packed with the
+# license notices and a SHA-256 checksum (README, "Release binaries").
+#
+# It runs when a tag `v*` is pushed, and by hand (workflow_dispatch). It only builds: the
+# packages are kept as artifacts of the run. Making a GitHub release of them, and attaching
+# them to it, is a step of the person who publishes the release, not of this workflow.
+name: Release binaries
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The toolchain the project is developed with, as in ci.yml.
+  RUST_VERSION: "1.99.1"
+
+jobs:
+  build:
+    name: Build for ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "${{ matrix.target }}"
+          rustup default "$RUST_VERSION"
+          rustc --version
+      - name: Build
+        run: cargo build --release --locked -p streamlog --target "${{ matrix.target }}"
+      - name: Check the binary on an example
+        run: |
+          bin="target/${{ matrix.target }}/release/streamlog"
+          "$bin" --version
+          "$bin" check examples/sieve.kl1
+          echo "limit 30" | "$bin" run examples/sieve.kl1
+      - name: Package
+        id: package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          name="streamlog-$version-${{ matrix.target }}"
+          mkdir "$name"
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          cp "target/${{ matrix.target }}/release/streamlog$exe" "$name/"
+          cp LICENSE README.md THIRD-PARTY-NOTICES.txt "$name/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            pwsh -Command "Compress-Archive -Path '$name' -DestinationPath '$name.zip'"
+            archive="$name.zip"
+          else
+            tar -czf "$name.tar.gz" "$name"
+            archive="$name.tar.gz"
+          fi
+          if command -v sha256sum > /dev/null; then
+            sha256sum "$archive" > "$archive.sha256"
+          else
+            shasum -a 256 "$archive" > "$archive.sha256"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error

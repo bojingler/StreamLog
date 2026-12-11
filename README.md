@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.25`, the twenty-fifth push after the first alpha release `0.1.0`, implementing
+Version `0.1.26`, the twenty-sixth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -359,6 +359,13 @@ runs programs as deep as the parsers allow.
 The device tests run on every device the machine has and name the ones it has not. On
 Apple silicon a missing Metal device is a failure, not a skip, except on GitHub's runners,
 whose Macs are virtual machines.
+
+**Release binaries.** `.github/workflows/release.yml` builds the `streamlog` command line
+for Linux on x86-64 and on ARM, macOS on Apple silicon and Windows on x86-64, runs it on an
+example, and packs it with `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` and a
+SHA-256 checksum. It runs when a tag `v*` is pushed, and by hand from the Actions page; the
+packages are the artifacts of the run. It publishes nothing: a GitHub release, with the
+packages attached, is made by whoever publishes it.
 
 The wake protocol of the runtime is model-checked with [loom](https://github.com/tokio-rs/loom),
 the only external crate, and one that is fetched and built only for this check:
