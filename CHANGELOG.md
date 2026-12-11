@@ -10,12 +10,29 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.22` (2026-12-11), the twenty-second push after the release; `0.1.21`, `0.1.20`,
-`0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.23` (2026-12-11), the twenty-third push after the release; `0.1.22`, `0.1.21`,
+`0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Changed (0.1.23)
+
+- A message of the checker about one action or atom of a body now stands at it, line and
+  column, where it stood at the start of the clause before (`docs/syntax.md`,
+  *Diagnostics*). The lowering records where each node of each body was written
+  (`Sources::spans`, one entry per node in the order the checker visits them), and the
+  checker says which node a message is about (`CheckError::at`; `Sources::spot_at` gives
+  the position). A mistake in a clause of a clause set points into that clause, though the
+  checker sees the set as one chain of `if`s; a capability used twice points at the earlier
+  use; a message about the end of a body (an output left unbound) or about a declaration
+  still stands where the clause or declaration begins, and so does one about the expansion
+  of operator notation, whose nodes are not those of the source. The command line, `streamlog
+  mcp`'s `check` and the embedding API show it. `tests/positions.rs` in streamlog-check holds
+  the two counts together for every program of the repository (138) and checks six messages
+  at their columns; two injected faults (the lowering skipping `0`, the checker not counting
+  the nodes of a goal) are each caught.
 
 ### Added (0.1.22)
 

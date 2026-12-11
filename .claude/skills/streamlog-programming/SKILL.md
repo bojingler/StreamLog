@@ -128,7 +128,8 @@ reads it: KL1 implicit variables come out as explicit `exists`.
    where the design happens: decide for each argument who grounds it.
 2. Write pure predicates for decisions and searches, procedures for effects and tasks.
 3. Run `streamlog check <file>` after each change. A rejection names the clause, the
-   construct and the rule, and shows the line where it begins.
+   construct and the rule, and points at the action or atom it is about (or at the
+   start of the clause, when the problem is at its end).
    [references/rejections.md](references/rejections.md) gives the usual causes and fixes.
    Try a pure predicate on its own before building on it:
    `streamlog query <file> 'path(a, Y)'` prints its answers in search order, `no` if there

@@ -96,7 +96,7 @@ fn a_query_that_is_refused_says_why_and_where() {
     assert!(err.starts_with("<query>:1:14: "), "{err}");
     let (status, _, err) = query(&[p, "listkit::append(X, [1], [1, 2])"], None);
     assert_eq!(status, Some(65));
-    // A message of the checker stands at the place it names, here the query, with its line.
+    // A message of the checker stands at the atom it is about, here the first of the query.
     assert!(err.starts_with("<query>:1:1: clause 1 of query: "), "{err}");
     assert!(err.contains("not known to be ground"), "{err}");
     assert!(err.contains("\n  1 | listkit::append(X, [1], [1, 2])\n    | ^"), "{err}");
@@ -105,7 +105,8 @@ fn a_query_that_is_refused_says_why_and_where() {
 #[test]
 fn a_message_shows_the_line_of_the_source_it_is_about() {
     // A message of the reader, at its column; a warning of `check`; a message of the
-    // checker, at the line where the clause it names begins.
+    // checker, at the action it is about (a tab counts as one column, and the mark keeps
+    // it, so that it stands under the action whatever the tab width).
     let path = file(
         "lines.kl1",
         ":- data person = ann | bob.\n:- pred likes(-person, -person).\nlikes(ann, bob).\nlikes(X, Y) :- likes(Y, X), Z = 1.\n:- proc greet(+person).\ngreet(P) :-\n\tout ! P.\n:- ext out : ch(int).\nmain :- greet(ann).\n",
@@ -119,8 +120,8 @@ fn a_message_shows_the_line_of_the_source_it_is_about() {
         err.contains("\n  4 | likes(X, Y) :- likes(Y, X), Z = 1.\n    |                             ^\n"),
         "{err}"
     );
-    assert!(err.contains(&format!("{p}:6:1: clause of greet: `P` has type person, expected int")), "{err}");
-    assert!(err.contains("\n  6 | greet(P) :-\n    | ^"), "{err}");
+    assert!(err.contains(&format!("{p}:7:2: clause of greet: `P` has type person, expected int")), "{err}");
+    assert!(err.contains("\n  7 | \tout ! P.\n    | \t^"), "{err}");
     let path = file(
         "syntax.sl",
         "data person = ann | bob\npred likes : −person × −person\nlikes(x, y) :- (∃z:person) likes(y, z . 0\n",

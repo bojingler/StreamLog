@@ -109,13 +109,14 @@ pub(crate) fn assemble(
         let mut prog = files.pop().expect("the root").prog;
         finish(&mut prog, &[]).map_err(|d| vec![d])?;
         prog.spots = spots;
+        prog.names = names.clone();
         return Ok((prog, names, vars));
     }
     let rules = rules(&files);
     if !rules.is_empty() {
         return Err(rules.into_iter().map(|d| named(d, &names)).collect());
     }
-    let mut merged = SProgram { kl1: files[0].prog.kl1, spots, ..SProgram::default() };
+    let mut merged = SProgram { kl1: files[0].prog.kl1, spots, names: names.clone(), ..SProgram::default() };
     merged.includes = files[0].prog.includes.clone();
     for f in &files[1..] {
         let names = declared(&f.prog.items).into_iter().filter(|(name, _)| !name.starts_with("constructor "));

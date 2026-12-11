@@ -12,6 +12,7 @@ pub use typing::{
     mark_unify, sig_params,
 };
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use streamlog_core::{
@@ -24,6 +25,9 @@ use streamlog_core::{
 pub struct CheckError {
     pub place: String,
     pub msg: String,
+    /// The node of a body the message belongs to, if it belongs to one: the key of the
+    /// body in `streamlog_core::Sources::spans` and the number of the node there.
+    pub at: Option<(String, usize)>,
 }
 
 impl fmt::Display for CheckError {
@@ -423,7 +427,11 @@ fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
     };
     // The invariant: the core checker accepts the expansion. What it still rejects (a
     // generated predicate that is not GPU-eligible) is said with the source it stands for.
-    check(runnable.as_written(), false).map_err(|errors| elaborate::explain(errors, &generated))?;
+    // Its nodes are not those of the source, so its messages stand at their places.
+    check(runnable.as_written(), false).map_err(|errors| {
+        let errors = errors.into_iter().map(|e| CheckError { at: None, ..e }).collect();
+        elaborate::explain(errors, &generated)
+    })?;
     let mut original = std::mem::replace(prog, Program::empty());
     // Where the program comes from stays with it (docs/syntax.md, *Included files*).
     runnable.sources = original.sources.clone();
@@ -488,6 +496,56 @@ fn clause_set_branches(body: &Proc, k: usize) -> Vec<Proc> {
     }
 }
 
+/// Where each branch of `clause_set_branches` begins in the body: the number of its first
+/// node, in the order of `streamlog_core::Sources::spans`. A branch is its binders, its `if`
+/// and the `then` part of it, which follow one another in that order.
+fn clause_set_offsets(body: &Proc, k: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut node = 0;
+    let mut start = None;
+    let mut p = body;
+    loop {
+        match p {
+            Proc::Exists(_, _, rest) => {
+                start.get_or_insert(node);
+                node += 1;
+                p = rest;
+            }
+            Proc::If(_, then, rest) if out.len() + 1 < k => {
+                out.push(*start.get_or_insert(node));
+                start = None;
+                node += 1 + nodes(then);
+                p = rest;
+            }
+            _ => {
+                out.push(*start.get_or_insert(node));
+                return out;
+            }
+        }
+    }
+}
+
+/// The number of nodes of a process, `Proc` by `Proc`.
+fn nodes(p: &Proc) -> usize {
+    let mut count = 0;
+    let mut stack = vec![p];
+    while let Some(p) = stack.pop() {
+        count += 1;
+        match p {
+            Proc::Nil => {}
+            Proc::Act(_, rest)
+            | Proc::NewChan(_, _, _, rest)
+            | Proc::NewFut(_, _, rest)
+            | Proc::Exists(_, _, rest) => stack.push(rest),
+            Proc::If(_, a, b) | Proc::Par(a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+        }
+    }
+    count
+}
+
 /// The types written in the conditions a process refers to (`streamlog_core::notation`).
 fn types_in_conds(prog: &Program, p: &Proc, out: &mut Vec<Ty>) {
     struct Refs(Vec<usize>);
@@ -514,8 +572,14 @@ fn types_in_conds(prog: &Program, p: &Proc, out: &mut Vec<Ty>) {
 /// Checks a program; with `notation`, a program as written with operator notation, and
 /// returns what its elaboration needs.
 fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
-    let mut errors = Vec::new();
-    let mut fail = |place: String, msg: String| errors.push(CheckError { place, msg });
+    let errors = RefCell::new(Vec::new());
+    let fail = |place: String, msg: String| errors.borrow_mut().push(CheckError { place, msg, at: None });
+    // The last message belongs to node `node` of `body` (`Sources::spans`).
+    let at = |body: &str, node: Option<usize>| {
+        if let (Some(e), Some(n)) = (errors.borrow_mut().last_mut(), node) {
+            e.at = Some((body.to_string(), n));
+        }
+    };
     let mut checker = Checker::new(prog);
     checker.notation = notation;
     let inf = Infer::new(&prog.datas);
@@ -684,7 +748,10 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
             let checked = checker.unit_goal(&obligations, &gamma, &Delta::new(), &clause.body);
             checker.patterns.borrow_mut().clear();
             match checked {
-                Err(msg) => fail(place, msg),
+                Err(msg) => {
+                    fail(place.clone(), msg);
+                    at(&place, checker.failed_at());
+                }
                 Ok(calls) => {
                     if let Err(msg) = group_rule(p, &params, calls) {
                         fail(place, msg);
@@ -760,13 +827,25 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
             // is in, by checking each branch as a clause of its own (docs/syntax.md, *Clause
             // sets*).
             Err(msg) if prog.written_clauses.contains_key(q) => {
-                let branches = clause_set_branches(&clause.body, prog.written_clauses[q].len());
+                let k = prog.written_clauses[q].len();
+                let branches = clause_set_branches(&clause.body, k);
                 match branches.iter().enumerate().find_map(|(j, b)| check_body(b).err().map(|m| (j, m))) {
-                    Some((j, m)) => fail(format!("clause {} of {q}", j + 1), m),
-                    None => fail(place, msg),
+                    Some((j, m)) => {
+                        fail(format!("clause {} of {q}", j + 1), m);
+                        // The branch stands in the body from its first node on.
+                        let offset = clause_set_offsets(&clause.body, k)[j];
+                        at(&place, checker.failed_at().map(|n| offset + n));
+                    }
+                    None => {
+                        fail(place.clone(), msg);
+                        at(&place, checker.failed_at());
+                    }
                 }
             }
-            Err(msg) => fail(place, msg),
+            Err(msg) => {
+                fail(place.clone(), msg);
+                at(&place, checker.failed_at());
+            }
             Ok(calls) => {
                 if let Err(msg) = group_rule(q, &params, calls) {
                     fail(place.clone(), msg);
@@ -785,7 +864,10 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
         fail("main".into(), msg);
     } else {
         match checker.unit_proc(&Obligations::new(), &Gamma::new(), &delta0, &BTreeMap::new(), &prog.main) {
-            Err(msg) => fail("main".into(), msg),
+            Err(msg) => {
+                fail("main".into(), msg);
+                at("main", checker.failed_at());
+            }
             Ok((used, _)) if !used.is_empty() => {
                 let names: Vec<String> = used.keys().map(cap_name).collect();
                 fail(
@@ -800,5 +882,6 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
         }
     }
 
+    let errors = errors.into_inner();
     if errors.is_empty() { Ok(checker.notes.into_inner()) } else { Err(errors) }
 }

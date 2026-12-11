@@ -39,7 +39,9 @@ The steps are always the same:
    read from `path`. A diagnostic about an included file carries its name in `Diag::file`,
    and `d.located("prog.kl1")` prints it in front, as `streamlog check` does;
    `streamlog_syntax::excerpt(src, line, col)` gives the source line with a mark under the
-   column, and `prog.sources.spot(&e.place)` where the place of a checker error begins.
+   column, and `prog.sources.spot_at(&e.place, e.at.as_ref())` where a checker error
+   stands: at the action or atom it is about, else where its place
+   begins (`prog.sources.spot(&e.place)`).
 2. **Check and elaborate**: `streamlog_check::elaborate(&mut prog)`. It type-checks the
    program and expands its operator and list notation (`X + 1`, `if X > 0, … then`,
    `[H | T]`) in place into the calls of the built-ins that run; the diagnostics speak of

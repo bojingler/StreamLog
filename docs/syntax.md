@@ -1207,7 +1207,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.22 (alpha), commit 33fd833, specification v0.11
+streamlog 0.1.23 (alpha), commit 1e9da87, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
@@ -1224,8 +1224,19 @@ bad.kl1:4:29: warning: `Z` occurs only once in its clause; write `_` if nothing 
 
 The reader and the front end know the column of what they refuse. A message of the checker
 names a place, `clause 2 of p`, `signature of p`, `data t`, `table t`, `procedure q`, `ext c` or
-`main`, and stands at the line where that place begins: the clause, the declaration, the
-initial process. A message about an included file names that file, one about a module of
+`main`. When it is about one action or atom of a body, it stands at that action or atom,
+line and column; the message about the same mistake in the third clause of a clause set
+points into that clause:
+
+```text
+bad.kl1:5:18: clause 3 of p: the message `M` is not known to be ground (send)
+  5 | p(N) :- out ! 1, out ! M.
+    |                  ^
+```
+
+Otherwise it stands where the place begins: the clause (for an output still unbound when
+the body ends, say), the declaration, the initial process. A message about a capability
+that two actions use stands at the earlier one. A message about an included file names that file, one about a module of
 the library its name in angle brackets, `<listkit>`, and one about a query `<query>`.
 
 ### Embedding
@@ -1237,7 +1248,7 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `streamlog_syntax::load_file(path)` | Reads a program from its root file, with the files and library modules it includes, and its warnings (*Included files*); `load_formal` and `load_kl1` read text without a file |
 | `streamlog_syntax::load_query(src, syntax, path, query)` | The program asked a query (*Queries*), and the names of the query's variables; elaborate it, compile it with `streamlog_pim::load`, and give the code to `streamlog_pim::Answers::new` |
 | `Answers::next(steps)` | The next answer, as the values of the variables in order (`Next::Answer`), `Next::Exhausted`, or `Next::Paused` when the steps given ran out; `more()` says whether the search has an alternative left |
-| `streamlog_syntax::excerpt(src, line, col)` | The line of the source with a mark under the column, as the command line shows a message (*Diagnostics*); `program.sources.spot(place)` gives where the place of a checker message begins |
+| `streamlog_syntax::excerpt(src, line, col)` | The line of the source with a mark under the column, as the command line shows a message (*Diagnostics*); `program.sources.spot_at(&e.place, e.at.as_ref())` gives where a checker message stands (`e.at` names the node of a body it is about, if any), `program.sources.spot(place)` where a place begins |
 | `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
 | `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
 | `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |

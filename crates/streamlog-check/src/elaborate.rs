@@ -457,6 +457,7 @@ impl Expand<'_> {
                     atoms_to_string(goal),
                     streamlog_core::param_to_string(&a, nf)
                 ),
+                at: None,
             });
         }
         let name = self.name(form);

@@ -106,8 +106,9 @@ pub fn load(path: &str, query: Option<&str>, read: &mut Reader<'_>) -> Result<Lo
     if let Err(errors) = elaborate(&mut program) {
         let messages = errors
             .iter()
-            .map(|e| match sources.spot(&e.place) {
-                // The message stands at the place it names, with the line where it begins.
+            .map(|e| match sources.spot_at(&e.place, e.at.as_ref()) {
+                // The message stands at the action or atom it is about, or else at the place
+                // it names, with the line where that begins.
                 Some(spot) => {
                     let file = if spot.file.is_empty() { path.to_string() } else { spot.file.clone() };
                     let source = source_of(&spot.file, &src, query, read)

@@ -134,6 +134,13 @@ pub struct Sources {
     /// d`, `ext c`, `signature of p`, `table p`, `procedure q`, `clause 2 of p`, `clause of
     /// q`, `main` (docs/syntax.md, *Diagnostics*).
     pub spots: BTreeMap<String, Spot>,
+    /// Where each node of the body of a clause, or of the initial process, stands in the
+    /// source: one entry per node in the order in which the checker visits them, a node
+    /// before its continuation and its branches (`Proc` and `Goal` alike), `None` for a
+    /// node that was not written, such as `0`. Keyed as `spots` (`clause 2 of p`, `clause
+    /// of q`, `main`). A message of the checker that names a node stands there
+    /// ([`Sources::spot_at`]).
+    pub spans: BTreeMap<String, Vec<Option<Spot>>>,
 }
 
 impl PartialEq for Sources {
@@ -164,6 +171,12 @@ impl Sources {
     /// Where the place a message names begins, if the loader recorded it.
     pub fn spot(&self, place: &str) -> Option<&Spot> {
         self.spots.get(place)
+    }
+
+    /// Where a message stands: at node `node` of the body that `spans` keys by `body`,
+    /// when the message names one and the source wrote it, else where `place` begins.
+    pub fn spot_at(&self, place: &str, at: Option<&(String, usize)>) -> Option<&Spot> {
+        at.and_then(|(body, node)| self.spans.get(body)?.get(*node)?.as_ref()).or_else(|| self.spot(place))
     }
 }
 

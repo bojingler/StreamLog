@@ -154,8 +154,10 @@ bad.kl1:4:29: warning: `Z` occurs only once in its clause; write `_` if nothing 
 ```
 
 A type, mode or linearity error names a place (`clause 2 of p`, `clause of q`, `signature
-of p`, `main`) and points at the line where that clause or declaration begins; the message
-itself says which variable or argument is wrong. Messages about an included file name that
+of p`, `main`) and points at the action or atom it is about, line and column; an error
+about the end of a body (an output left unbound) or about a declaration points where the
+clause or declaration begins. The message itself says which variable or argument is
+wrong. Messages about an included file name that
 file, `<listkit>` a library module, and `<query>` the query of `streamlog query`.
 
 **Deadlock report** (status 2 or 3). It lists every remaining task and what it waits on:

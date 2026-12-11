@@ -93,6 +93,11 @@ struct Lower {
     scope: Vec<(String, Binding)>,
     /// The next number for an expression node of operator notation.
     exprs: Cell<u32>,
+    /// While a clause body or the initial process is lowered: the position of each node,
+    /// in the order the checker visits them (`Sources::spans`).
+    spans: Option<Vec<Option<Pos>>>,
+    /// The positions of the nodes of each body, keyed by the place of the checker.
+    bodies: BTreeMap<String, Vec<Option<Pos>>>,
 }
 
 type LResult<T> = Result<T, Diag>;
@@ -414,7 +419,20 @@ impl Lower {
             .collect()
     }
 
+    /// Records where a node of the body being lowered stands (`Sources::spans`).
+    fn node(&mut self, p: &SProc) {
+        if let Some(spans) = &mut self.spans {
+            spans.push(match p {
+                SProc::Nil | SProc::Par(..) => None,
+                SProc::Seq(act, _) => Some(act_pos(act)),
+                SProc::If(c, _, _) => Some(c.pos),
+                SProc::NewChan(.., pos) | SProc::NewFut(.., pos) | SProc::Exists(.., pos) => Some(*pos),
+            });
+        }
+    }
+
     fn goal(&mut self, p: &SProc) -> LResult<Goal> {
+        self.node(p);
         let effect = |pos: Pos, what: &str| {
             Err(Diag::at(
                 pos,
@@ -565,6 +583,7 @@ impl Lower {
     }
 
     fn process_inner(&mut self, p: &SProc) -> LResult<Proc> {
+        self.node(p);
         Ok(match p {
             SProc::Nil => Proc::Nil,
             SProc::Seq(act, rest) => {
@@ -642,14 +661,23 @@ impl Lower {
                     ));
                 }
                 let params = self.head(head, params, sig.params.len(), pos)?;
-                let body = self.goal(body)?;
-                self.prog.clauses.entry(sym).or_default().push(PureClause { params, body });
+                self.spans = Some(Vec::new());
+                let body = self.goal(body);
+                let spans = self.spans.take().unwrap_or_default();
+                let body = body?;
+                let clauses = self.prog.clauses.entry(sym).or_default();
+                clauses.push(PureClause { params, body });
+                self.bodies.insert(format!("clause {} of {head}", clauses.len()), spans);
             }
             Some(Global::Proc) => {
                 let arity = self.prog.procs[&sym].params.len();
                 let params = self.head(head, params, arity, pos)?;
-                let body = self.process(body)?;
+                self.spans = Some(Vec::new());
+                let body = self.process(body);
+                let spans = self.spans.take().unwrap_or_default();
+                let body = body?;
                 self.prog.proc_clauses.entry(sym).or_default().push(ProcClause { params, body });
+                self.bodies.insert(format!("clause of {head}"), spans);
             }
             _ if is_builtin_symbol(head) => {
                 return Err(Diag::at(pos, builtin_reserved(head)));
@@ -695,6 +723,8 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
         supply: Supply::default(),
         scope: Vec::new(),
         exprs: Cell::new(0),
+        spans: None,
+        bodies: BTreeMap::new(),
     };
     // The prelude (§1.9): its types and constructors are in every program.
     for decl in &lo.prog.datas {
@@ -854,7 +884,11 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                     continue;
                 }
                 lo.scope.clear();
-                match lo.process(body) {
+                lo.spans = Some(Vec::new());
+                let lowered = lo.process(body);
+                let spans = lo.spans.take().unwrap_or_default();
+                lo.bodies.insert("main".to_string(), spans);
+                match lowered {
                     Ok(p) => lo.prog.main = p,
                     Err(d) => diags.push(d),
                 }
@@ -900,11 +934,41 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     prog.sources.included =
         sp.included.iter().map(|(name, file)| (Symbol::new(name), file.clone())).collect();
     prog.sources.spots = sp.spots.clone();
+    let spot = |pos: Pos| streamlog_core::Spot {
+        file: if pos.file == 0 {
+            String::new()
+        } else {
+            sp.names.get(pos.file as usize).cloned().unwrap_or_default()
+        },
+        line: pos.line,
+        col: pos.col,
+    };
+    prog.sources.spans = lo
+        .bodies
+        .into_iter()
+        .map(|(place, spans)| (place, spans.into_iter().map(|p| p.map(spot)).collect()))
+        .collect();
     if let Some(mut stripped) = prog.stripped() {
         stripped.annotated = Some(Box::new(prog));
         prog = stripped;
     }
     Ok((prog, warnings))
+}
+
+/// Where an action, or an atom standing where an action stands, was written.
+fn act_pos(act: &SAct) -> Pos {
+    match act {
+        SAct::Send(.., pos)
+        | SAct::App(.., pos)
+        | SAct::Recv(.., pos)
+        | SAct::Unify(.., pos)
+        | SAct::Bind(.., pos)
+        | SAct::Wait(.., pos)
+        | SAct::Spawn(.., pos)
+        | SAct::All(.., pos)
+        | SAct::Cmp(.., pos) => *pos,
+        SAct::Once(c) => c.pos,
+    }
 }
 
 /// The value of a rational literal `n/d` (§1.2). A literal whose value is an integer is that

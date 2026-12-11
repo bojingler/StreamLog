@@ -21,7 +21,7 @@
 //! run, which have closed types; there any instance will do, as in §2.2 to §2.5.
 
 use crate::eligible::gpu_eligible;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
@@ -94,6 +94,11 @@ pub struct Checker<'a> {
     /// head as written, with the patterns (docs/syntax.md, *Patterns*): an output that is
     /// not ground at the end is reported as its pattern.
     pub patterns: RefCell<BTreeMap<Var, Term>>,
+    /// The number of nodes of the unit visited so far, in the order of
+    /// `streamlog_core::Sources::spans`.
+    node: Cell<usize>,
+    /// The node whose check failed, if the failure belongs to one.
+    at: Cell<Option<usize>>,
 }
 
 fn show(t: &Term) -> String {
@@ -191,12 +196,38 @@ impl<'a> Checker<'a> {
             notes: RefCell::new(Notes::default()),
             notation: false,
             patterns: RefCell::new(BTreeMap::new()),
+            node: Cell::new(0),
+            at: Cell::new(None),
         }
     }
 
-    /// Starts a unit: new unknowns, nothing recorded.
+    /// Starts a unit: new unknowns, nothing recorded, no node visited.
     fn begin(&self, record: bool) {
         *self.unit.borrow_mut() = Unit::new(&self.prog.datas, record);
+        self.node.set(0);
+        self.at.set(None);
+    }
+
+    /// The node of the last unit whose check failed, counted in the order of
+    /// `streamlog_core::Sources::spans`, if the failure belongs to one node.
+    pub fn failed_at(&self) -> Option<usize> {
+        self.at.get()
+    }
+
+    /// Visits the next node: a failure from here on belongs to it.
+    fn enter(&self) -> usize {
+        let n = self.node.get();
+        self.node.set(n + 1);
+        self.at.set(Some(n));
+        n
+    }
+
+    /// A check made after the nodes below `node` were visited belongs to `node` again.
+    fn after<T>(&self, node: usize, r: TResult<T>) -> TResult<T> {
+        if r.is_err() {
+            self.at.set(Some(node));
+        }
+        r
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Unit<'a>) -> R) -> R {
@@ -665,6 +696,7 @@ impl<'a> Checker<'a> {
 
     /// `O;Γ;Δ ⊢ₚ G`.
     pub fn goal(&self, o: &Obligations, g: &Gamma, d: &Delta, goal: &Goal) -> TResult<()> {
+        self.enter();
         match goal {
             Goal::True => self.end(o, g, "p-end"),
             Goal::Unify(t1, t2, rest) => {
@@ -849,6 +881,7 @@ impl<'a> Checker<'a> {
         pv: &BTreeMap<Var, Ty>,
         p: &Proc,
     ) -> TResult<Caps> {
+        let me = self.enter();
         match p {
             Proc::Nil => {
                 self.end(o, g, "end")?;
@@ -860,6 +893,7 @@ impl<'a> Checker<'a> {
                 let c1 = self.process(o, &g1, d, pv, p1)?;
                 let c2 = self.process(o, g, d, pv, p2)?;
                 if c1.keys().ne(c2.keys()) {
+                    self.at.set(Some(me));
                     let differ: Vec<String> = c1
                         .keys()
                         .filter(|k| !c2.contains_key(*k))
@@ -876,7 +910,7 @@ impl<'a> Checker<'a> {
             Proc::Par(p1, p2) => {
                 let c1 = self.process(o, g, d, pv, p1)?;
                 let c2 = self.process(o, g, d, pv, p2)?;
-                disjoint_union(c1, c2, "by both components of `|` (par)")
+                self.after(me, disjoint_union(c1, c2, "by both components of `|` (par)"))
             }
             Proc::NewChan(c, ty, capacity, rest) => {
                 if d.contains_key(c) {
@@ -900,6 +934,7 @@ impl<'a> Checker<'a> {
                 d1.insert(f.clone(), Ty::fut(ty.clone()));
                 let mut caps = self.process(o, g, &d1, pv, rest)?;
                 if caps.remove(&Cap::Fut(f.clone())).is_none() {
+                    self.at.set(Some(me));
                     return Err(format!(
                         "the write capability `{f}!` is never used: `Π` must be empty at `0`, and there is no weakening (newf, end)"
                     ));
@@ -924,6 +959,8 @@ impl<'a> Checker<'a> {
         act: &Action,
         rest: &Proc,
     ) -> TResult<Caps> {
+        // The node of the action, which `process` has just entered.
+        let me = self.node.get() - 1;
         match act {
             Action::Send(k, t) => {
                 let Ty::Ch(payload) = self.position(g, d, k, "send")? else {
@@ -959,7 +996,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 let caps = self.process(o, g, d, pv, rest)?;
-                disjoint_union(Caps::from([(w.clone(), ty)]), caps, "(bind)")
+                self.after(me, disjoint_union(Caps::from([(w.clone(), ty)]), caps, "(bind)"))
             }
             Action::Wait(k, x) => {
                 let Ty::Fut(payload) = self.position(g, d, k, "wait")? else {
@@ -973,13 +1010,13 @@ impl<'a> Checker<'a> {
             Action::Call(q, es) => {
                 let (args, outs) = self.call_args(g, d, pv, q, es, "proc")?;
                 let caps = self.process(o, &mark_ground(g, outs), d, pv, rest)?;
-                disjoint_union(args, caps, "(proc)")
+                self.after(me, disjoint_union(args, caps, "(proc)"))
             }
             Action::Spawn(q, es) => {
                 let (args, _) = self.call_args(g, d, pv, q, es, "spawn")?;
                 // The continuation is typed under the same Γ, without the moved capabilities.
                 let caps = self.process(o, g, d, pv, rest)?;
-                disjoint_union(args, caps, "after it was moved to a spawned task (spawn)")
+                self.after(me, disjoint_union(args, caps, "after it was moved to a spawned task (spawn)"))
             }
             Action::Once(q) => {
                 let g1 = self.form_query(g, d, q, "once")?;
@@ -1036,6 +1073,7 @@ impl<'a> Checker<'a> {
     ) -> TResult<Vec<CallInstance>> {
         self.begin(true);
         self.goal(o, g, d, goal)?;
+        self.at.set(None);
         self.finish()
     }
 
@@ -1050,6 +1088,7 @@ impl<'a> Checker<'a> {
     ) -> TResult<(Caps, Vec<CallInstance>)> {
         self.begin(true);
         let caps = self.process(o, g, d, pv, p)?;
+        self.at.set(None);
         Ok((caps, self.finish()?))
     }
 
