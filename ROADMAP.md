@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.19`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.20`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -471,9 +471,12 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 - Diagnostics show the line of the source since `0.1.15`, those of the checker at the line
   where the clause or declaration they name begins (`docs/syntax.md`, *Diagnostics*); a
   column within a clause needs positions in the core program, which it does not keep yet.
-- A grammar for editors; guides for people who come
-  from KL1, from Prolog, from actors and from Datalog, each idiom with its StreamLog form
-  or the reason why it has none.
+- A grammar for editors, and guides for people who come from KL1, from Prolog, from
+  actors and from Datalog, each idiom with its StreamLog form or the reason why it has
+  none, exist since `0.1.20` (`editors/vscode/`, `docs/guides/`). Every program in the
+  guides is held to its trace on both machines; the grammars are tested to know every
+  keyword and reserved namespace. Left of it: a grammar for tree-sitter, and the extension
+  in a marketplace, which is a publication.
 - Continuous integration on GitHub's runners for Linux, macOS and Windows runs since
   `0.1.3` (README, *Building and testing*), and since `0.1.5` a push to `main` lands only
   when it has passed. The runners have no GPU, so the device checks stay on machines that

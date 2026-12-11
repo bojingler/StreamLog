@@ -167,7 +167,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "streamlog"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-check"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-core",
  "streamlog-syntax",
@@ -190,11 +190,11 @@ dependencies = [
 
 [[package]]
 name = "streamlog-core"
-version = "0.1.19"
+version = "0.1.20"
 
 [[package]]
 name = "streamlog-delta"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-core",
  "streamlog-harness",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-devices"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -216,14 +216,14 @@ dependencies = [
 
 [[package]]
 name = "streamlog-gen"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-core",
 ]
 
 [[package]]
 name = "streamlog-harness"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-core",
  "streamlog-syntax",
@@ -231,11 +231,11 @@ dependencies = [
 
 [[package]]
 name = "streamlog-memory"
-version = "0.1.19"
+version = "0.1.20"
 
 [[package]]
 name = "streamlog-pim"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "loom",
  "streamlog-check",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-psi"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-syntax"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "streamlog-core",
 ]

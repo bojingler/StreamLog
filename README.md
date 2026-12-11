@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.19`, the nineteenth push after the first alpha release `0.1.0`, implementing
+Version `0.1.20`, the twentieth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -452,6 +452,18 @@ The proofs need Lean 4 (the version is pinned in `proofs/lean-toolchain`):
 cd proofs && lake build
 ```
 
+## Guides and editors
+
+[`docs/guides/`](docs/guides/README.md) takes programmers from a language they know to
+StreamLog: [Prolog](docs/guides/from-prolog.md), [KL1 and GHC](docs/guides/from-kl1.md),
+[actors](docs/guides/from-actors.md) and [Datalog](docs/guides/from-datalog.md). Each
+gives the idioms of that language with their StreamLog form, or the reason why there is
+none, and every program in them passes the test suite on both machines.
+
+[`editors/vscode/`](editors/vscode/README.md) colours `.sl` and `.kl1` files in Visual
+Studio Code, linked into its extensions directory; its TextMate grammars also serve other
+editors.
+
 ## Claude Code
 
 The repository carries [Claude Code](https://code.claude.com) skills for people who write
@@ -506,7 +518,8 @@ the same commit as what they describe.
 | `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
 | `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
-| `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
+| `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog |
+| `editors/` | Syntax highlighting: TextMate grammars of both syntaxes, as an extension that Visual Studio Code loads from the directory |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
 | `.claude-plugin/` | The plugin marketplace of this repository |
 | `.github/workflows/` | Continuous integration on Linux, macOS and Windows |

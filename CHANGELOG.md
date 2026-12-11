@@ -10,12 +10,34 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.19` (2026-12-11), the nineteenth push after the release; `0.1.18`, `0.1.17`,
-`0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.20` (2026-12-11), the twentieth push after the release; `0.1.19`, `0.1.18`,
+`0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.20)
+
+- Guides for programmers who come from a related language (`docs/guides/`): from
+  Prolog (modes and types, `findall` and `setof` against `all`, cut, negation, `is`,
+  assert, I/O), from KL1 and GHC (guards and `otherwise`, streams as channels, shared
+  variables as futures, merging, shoen, perpetual suspension as a deadlock, the search KL1
+  left out), from actors (mailboxes as channels, request and reply, futures, supervision,
+  stopping, the actor nobody stops), and from Datalog (tables and rules, bottom-up queries
+  on the CPU and on devices, left recursion, comparisons, aggregates and why sets need
+  care). Each starts with a table of idioms, with the StreamLog form or the reason there is
+  none. Their seventeen programs are held to their traces on both machines by the test
+  suite (`tests/skills.rs`), as the skills' programs are.
+- Syntax highlighting (`editors/vscode/`): TextMate grammars of the formal and the
+  KL1-flavoured syntax (declarations and the names they declare, clause heads, keywords,
+  the built-ins of the reserved namespaces, types and type parameters, numbers and
+  rationals, strings, comments, operators, and KL1's variables), with a language
+  configuration for comments and brackets, as an extension that Visual Studio Code loads
+  from the directory; JetBrains IDEs import it as a TextMate bundle. Its patterns compile
+  in Onigmo, the engine of the TextMate family. `tests/editors.rs` requires a pattern for
+  every keyword and reserved namespace, and the extension's version to follow the
+  workspace. It is not published anywhere.
 
 ### Added (0.1.19)
 

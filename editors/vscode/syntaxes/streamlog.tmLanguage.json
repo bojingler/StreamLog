@@ -1,0 +1,159 @@
+{
+  "name": "StreamLog",
+  "scopeName": "source.streamlog",
+  "fileTypes": [
+    "sl"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#clause-head"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#builtin"
+    },
+    {
+      "include": "#type"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#operator"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.percentage.streamlog",
+      "match": "%.*$"
+    },
+    "string": {
+      "name": "string.quoted.double.streamlog",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.streamlog",
+          "match": "\\\\[nt\\\\\\\"]"
+        }
+      ]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(?::-\\s*)?(pred|table|proc)\\s+([\\p{L}_][\\p{L}\\p{N}_']*(?:::[\\p{L}_][\\p{L}\\p{N}_']*)?)",
+          "captures": {
+            "1": {
+              "name": "storage.type.streamlog"
+            },
+            "2": {
+              "name": "entity.name.function.streamlog"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(?::-\\s*)?(data)\\s+([\\p{L}_][\\p{L}\\p{N}_']*(?:::[\\p{L}_][\\p{L}\\p{N}_']*)?)",
+          "captures": {
+            "1": {
+              "name": "storage.type.streamlog"
+            },
+            "2": {
+              "name": "entity.name.type.streamlog"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(?::-\\s*)?(ext|Ext|include)\\b",
+          "captures": {
+            "1": {
+              "name": "storage.type.streamlog"
+            }
+          }
+        }
+      ]
+    },
+    "clause-head": {
+      "match": "^([\\p{L}_][\\p{L}\\p{N}_']*(?:::[\\p{L}_][\\p{L}\\p{N}_']*)?)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.streamlog"
+        }
+      }
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "name": "keyword.control.streamlog",
+          "match": "\\b(if|then|else|once|all|tabled|spawn|wait|new|exists|true|main|rows|row|P0)\\b"
+        },
+        {
+          "name": "keyword.control.streamlog",
+          "match": "P₀|ν|∃"
+        },
+        {
+          "name": "keyword.other.annotation.streamlog",
+          "match": "@gpu\\b"
+        }
+      ]
+    },
+    "builtin": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.streamlog",
+          "match": "\\b(?:int|rat|string|ord|set|list|option|pair|ch|fut|prom|std)::[\\p{L}_][\\p{L}\\p{N}_']*"
+        },
+        {
+          "name": "support.function.builtin.streamlog",
+          "match": "\\bmember\\b"
+        }
+      ]
+    },
+    "type": {
+      "patterns": [
+        {
+          "name": "support.type.streamlog",
+          "match": "\\b(int|rat|string|ch|fut|set|list|option|pair|prom)\\b(?!::)"
+        },
+        {
+          "name": "storage.type.parameter.streamlog",
+          "match": "⋄?[α-ω][\\p{L}\\p{N}_']*|''?\\p{Ll}[\\p{L}\\p{N}_]*"
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.rational.streamlog",
+          "match": "(?<![\\p{L}\\p{N}_'])\\d+/0*[1-9]\\d*"
+        },
+        {
+          "name": "constant.numeric.integer.streamlog",
+          "match": "(?<![\\p{L}\\p{N}_'])\\d+"
+        }
+      ]
+    },
+    "operator": {
+      "patterns": [
+        {
+          "name": "keyword.operator.word.streamlog",
+          "match": "\\b(div|mod)\\b"
+        },
+        {
+          "name": "keyword.operator.streamlog",
+          "match": ":-|:=|=<|>=|\\\\==|==|≤|≥|≠|=|<|>|\\+|-|\\*|/|−|×|\\||!|\\?|⟨|⟩"
+        }
+      ]
+    }
+  }
+}

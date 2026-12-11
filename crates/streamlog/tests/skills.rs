@@ -1,5 +1,6 @@
 //! The Claude Code skills of this repository (`.claude/skills/`), which teach StreamLog
-//! to application developers, held against the implementation they describe.
+//! to application developers, and the guides for programmers of related languages
+//! (`docs/guides/`), held against the implementation they describe.
 //!
 //! - Every fenced block marked `sl` or `kl1` in a skill is a complete program. Fragments
 //!   are marked `text`.
@@ -113,6 +114,30 @@ fn every_program_in_the_skills_passes_the_checker_and_shows_its_events() {
     }
     // The skills hold more programs than this; fewer means the blocks were not found.
     assert!(programs >= 15, "only {programs} programs found in {}", skills().display());
+    let out = Command::new(BIN).arg("test").arg(&dir).args(["--runs", "2"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "streamlog test failed (status {:?}):\n{stdout}", out.status.code());
+    assert!(stdout.contains(&format!("{programs} of {programs} files passed")), "{stdout}");
+}
+
+#[test]
+fn every_program_in_the_guides_passes_the_checker_and_shows_its_events() {
+    // The guides for programmers of related languages (`docs/guides/`) hold their programs
+    // to the same rules as the skills.
+    let guides = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/guides");
+    let mut files = Vec::new();
+    markdown_files(&guides, &mut files);
+    files.sort();
+    let dir = scratch("guides");
+    let mut programs = 0;
+    for file in &files {
+        for block in blocks(file) {
+            programs += 1;
+            let name = format!("{}_{programs}", file.file_stem().unwrap().to_string_lossy());
+            fs::write(dir.join(format!("{name}.{}", block.syntax)), &block.src).unwrap();
+        }
+    }
+    assert!(programs >= 16, "only {programs} programs found in {}", guides.display());
     let out = Command::new(BIN).arg("test").arg(&dir).args(["--runs", "2"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "streamlog test failed (status {:?}):\n{stdout}", out.status.code());

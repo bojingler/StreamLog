@@ -1,0 +1,52 @@
+{
+  "name": "streamlog",
+  "displayName": "StreamLog",
+  "description": "Syntax highlighting for StreamLog programs, in the formal syntax (.sl) and the KL1-flavoured syntax (.kl1).",
+  "version": "0.1.20",
+  "publisher": "streamlog",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "streamlog",
+        "aliases": [
+          "StreamLog",
+          "streamlog"
+        ],
+        "extensions": [
+          ".sl"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "streamlog-kl1",
+        "aliases": [
+          "StreamLog (KL1-flavoured)",
+          "streamlog-kl1"
+        ],
+        "extensions": [
+          ".kl1"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "streamlog",
+        "scopeName": "source.streamlog",
+        "path": "./syntaxes/streamlog.tmLanguage.json"
+      },
+      {
+        "language": "streamlog-kl1",
+        "scopeName": "source.streamlog.kl1",
+        "path": "./syntaxes/streamlog-kl1.tmLanguage.json"
+      }
+    ]
+  }
+}
