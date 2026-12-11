@@ -389,8 +389,9 @@ fn the_server_reads_and_writes_only_inside_its_directory() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.join("secret.kl1"), root.join("link.kl1")).unwrap();
     let mut s = Server::start(&root, &[]);
-    let absolute = outside.join("secret.kl1").display().to_string();
-    let (data, text) = s.call("check", &format!(r#"{{"program":"{absolute}"}}"#));
+    // As a JSON string: a path on Windows holds backslashes.
+    let absolute = Json::str(outside.join("secret.kl1").display().to_string()).to_line();
+    let (data, text) = s.call("check", &format!(r#"{{"program":{absolute}}}"#));
     assert!(data.get("error").is_some() && text.contains("outside the directory"), "{text}");
     let (_, text) = s.call("check", r#"{"program":"includes.kl1"}"#);
     assert!(text.contains("outside the directory"), "{text}");
@@ -401,7 +402,7 @@ fn the_server_reads_and_writes_only_inside_its_directory() {
         let (_, text) = s.call("define", r#"{"program":"link.kl1","text":"main :- count(1)."}"#);
         assert!(text.contains("outside the directory"), "{text}");
     }
-    let test = s.request("tools/call", &format!(r#""name":"test","arguments":{{"files":["{absolute}"]}}"#));
+    let test = s.request("tools/call", &format!(r#""name":"test","arguments":{{"files":[{absolute}]}}"#));
     assert!(test.to_line().contains("outside the directory"), "{}", test.to_line());
     assert_eq!(std::fs::read_to_string(outside.join("secret.kl1")).unwrap(), COUNT);
 }
