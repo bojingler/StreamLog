@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamLog in the browser</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #8888; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 1rem 1.25rem 2rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  p.lead { margin: 0 0 1rem; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin: .5rem 0; }
+  label { white-space: nowrap; }
+  textarea, pre { font: 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; box-sizing: border-box; width: 100%; }
+  textarea { border: 1px solid var(--line); border-radius: 6px; padding: .6rem; resize: vertical; tab-size: 4; }
+  #source { height: 18rem; }
+  #input { height: 3.5rem; }
+  pre { border: 1px solid var(--line); border-radius: 6px; padding: .6rem; min-height: 6rem; white-space: pre-wrap; margin: .25rem 0 0; }
+  button { font: inherit; padding: .3rem .9rem; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.main { font-weight: 600; }
+  #status { color: var(--muted); }
+  input[type=number] { width: 6.5rem; font: inherit; }
+  footer { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>StreamLog in the browser</h1>
+<p class="lead">The front end, the checker and the reference machine, as WebAssembly: check a program, run it
+under a schedule, or explore every interleaving of a small one. The parallel runtime and the
+devices need the command line.</p>
+
+<div class="bar">
+  <label>Example <select id="example"></select></label>
+  <label>Syntax <select id="syntax"><option value="formal">formal (.sl)</option><option value="kl1">KL1-flavoured (.kl1)</option></select></label>
+</div>
+<textarea id="source" spellcheck="false" aria-label="Program"></textarea>
+
+<div class="bar">
+  <label for="input">Input lines (<code>c?v</code>, one per line), read when the program waits:</label>
+</div>
+<textarea id="input" spellcheck="false" aria-label="Input"></textarea>
+
+<div class="bar">
+  <button class="main" id="check">Check</button>
+  <button class="main" id="run">Run</button>
+  <button class="main" id="explore">Explore every interleaving</button>
+  <button id="stop" disabled>Stop</button>
+  <label><input type="checkbox" id="trace"> trace</label>
+  <label><input type="checkbox" id="random"> random schedule, seed <input type="number" id="seed" value="1" min="0"></label>
+  <label>at most <input type="number" id="limit" value="1000000" min="1"> steps or states</label>
+</div>
+<div id="status">Loading…</div>
+<pre id="output" aria-live="polite"></pre>
+
+<footer>
+  The language is described in <code>docs/syntax.md</code> of the repository, and
+  the guides in <code>docs/guides/</code> start from Prolog, KL1, actors and Datalog.
+  Status 0 means the run completed; 2 a deadlock; 4 it waited for input at the end of the
+  input; 5 a limit was reached; 65 the program was rejected.
+</footer>
+
+<script>
+"use strict";
+var EXAMPLES = [
+  { name: "Hello", syntax: "formal", input: "", src:
+"% Two outputs, the second computed by operator notation.\next out : ch(int)\nmain = out⟨1⟩ . out⟨1 + 1⟩ . 0\n" },
+  { name: "Producer and consumer", syntax: "kl1", input: "", src:
+"% A stream between two processes: a channel, and a message that ends it.\n:- data msg = item(int) | stop.\n:- ext out : ch(int).\n:- proc gen(+int, +int, +ch(msg)).\ngen(I, N, C) :- I =< N | C ! item(I), gen(I + 1, N, C).\ngen(_, _, C) :- C ! stop.\n:- proc sum(+ch(msg), +int).\nsum(C, S) :- C ? M, add(M, C, S).\n:- proc add(+msg, +ch(msg), +int).\nadd(item(X), C, S) :- sum(C, S + X).\nadd(stop, _, S) :- out ! S.\nmain :- new C : ch(msg, 2), (gen(1, 10, C) | sum(C, 0)).\n" },
+  { name: "Two producers, one channel", syntax: "kl1", input: "", src:
+"% Whatever the interleaving, the sum is the same: explore every one.\n:- data msg = item(int) | stop.\n:- ext out : ch(int).\n:- proc gen(+int, +int, +ch(msg)).\ngen(I, N, C) :- I =< N | C ! item(I), gen(I + 1, N, C).\ngen(_, _, C) :- C ! stop.\n:- proc sum(+ch(msg), +int, +int).\nsum(C, Open, S) :- C ? M, add(M, C, Open, S).\n:- proc add(+msg, +ch(msg), +int, +int).\nadd(item(X), C, Open, S) :- sum(C, Open, S + X).\nadd(stop, C, Open, S) :- Open > 1 | sum(C, Open - 1, S).\nadd(stop, _, _, S) :- out ! S.\nmain :- new C : ch(msg, 1), (gen(1, 2, C) | gen(10, 11, C) | sum(C, 2, 0)).\n" },
+  { name: "A race", syntax: "formal", input: "", src:
+"% Two tasks print: explore shows both orders.\next out : ch(int)\nmain = out⟨1⟩ . 0 | out⟨2⟩ . 0\n" },
+  { name: "Every ancestor", syntax: "kl1", input: "", src:
+"% Facts, a recursive rule, and every answer as a set.\n:- data person = ann | bob | cid | dot | eve.\n:- ext out : ch(set(person)).\n:- table parent(-person, -person) = {(ann, bob), (ann, cid), (bob, dot), (dot, eve)}.\n:- pred ancestor(+person, -person).\nancestor(X, Y) :- parent(X, Y).\nancestor(X, Z) :- parent(X, Y), ancestor(Y, Z).\nmain :- S = all(D : ancestor(ann, D)), out ! S.\n" },
+  { name: "A server with input", syntax: "kl1", input: "inp?3\ninp?4\ninp?0\n", src:
+"% Reads numbers until 0 and prints their squares.\n:- ext inp : ch(int), out : ch(int).\n:- proc serve(+int).\nserve(_) :- inp ? X, square(X).\n:- proc square(+int).\nsquare(0).\nsquare(X) :- out ! X * X, serve(0).\nmain :- serve(0).\n" },
+  { name: "A deadlock", syntax: "kl1", input: "", src:
+"% A receive nobody sends to: the run ends with a report of what each task waits on.\n:- ext out : ch(int).\nmain :- new C : ch(int, 1), out ! 1, C ? X, out ! X.\n" }
+];
+
+var $ = function (id) { return document.getElementById(id); };
+var worker = null, busy = false, next = 1;
+
+function start() {
+  worker = new Worker("worker.js");
+  worker.onmessage = function (e) {
+    var m = e.data;
+    if (m.ready === true) { $("status").textContent = "Ready."; enable(true); return; }
+    if (m.ready === false) { $("status").textContent = "The module did not load: " + m.text; return; }
+    busy = false;
+    $("output").textContent = m.text || "(nothing)";
+    $("status").textContent = "Exit status " + m.status + ".";
+    enable(true);
+  };
+}
+
+function enable(on) {
+  ["check", "run", "explore"].forEach(function (id) { $(id).disabled = !on; });
+  $("stop").disabled = on;
+}
+
+function call(op) {
+  if (busy) return;
+  busy = true;
+  enable(false);
+  $("status").textContent = op === "check" ? "Checking…" : op === "run" ? "Running…" : "Exploring…";
+  $("output").textContent = "";
+  var options = {
+    kl1: $("syntax").value === "kl1",
+    trace: $("trace").checked,
+    seed: $("random").checked ? Number($("seed").value) : null,
+    limit: Number($("limit").value) || 0
+  };
+  worker.postMessage({ id: next++, op: op, src: $("source").value, input: $("input").value, options: options });
+}
+
+$("check").onclick = function () { call("check"); };
+$("run").onclick = function () { call("run"); };
+$("explore").onclick = function () { call("explore"); };
+$("stop").onclick = function () {
+  worker.terminate();
+  busy = false;
+  $("status").textContent = "Stopped.";
+  enable(false);
+  $("stop").disabled = true;
+  start();
+};
+
+EXAMPLES.forEach(function (ex, i) {
+  var o = document.createElement("option");
+  o.value = i;
+  o.textContent = ex.name;
+  $("example").appendChild(o);
+});
+function load(i) {
+  var ex = EXAMPLES[i];
+  $("source").value = ex.src;
+  $("syntax").value = ex.syntax;
+  $("input").value = ex.input;
+  $("output").textContent = "";
+}
+$("example").onchange = function () { load(Number($("example").value)); };
+load(0);
+enable(false);
+$("stop").disabled = true;
+start();
+</script>
+</body>
+</html>

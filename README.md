@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.26`, the twenty-sixth push after the first alpha release `0.1.0`, implementing
+Version `0.1.27`, the twenty-seventh push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -326,8 +326,8 @@ among them, are untested.
 GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
 check, the lints, every test, the conformance cases on both machines and on the devices
 without a GPU (`cpu`, `rows`, `host`, `cores`), and the device checks of `host` and
-`cores`; on Linux also the Lean proofs, with the scan for `sorry`, and the loom model check
-below. The runners have no GPU, so the GPU devices are verified on machines that have one.
+`cores`; on Linux also the Lean proofs, with the scan for `sorry`, the loom model check
+below, and the browser page built for WebAssembly and tested under Node. The runners have no GPU, so the GPU devices are verified on machines that have one.
 Since `0.1.5` the five jobs are required: a push to `main` lands only when all of them have
 passed on its commit. A change therefore goes to the branch `next` first, and `main` moves
 to the same commit, as a fast-forward, once they are green there; since `0.1.16` that move
@@ -363,7 +363,8 @@ whose Macs are virtual machines.
 **Release binaries.** `.github/workflows/release.yml` builds the `streamlog` command line
 for Linux on x86-64 and on ARM, macOS on Apple silicon and Windows on x86-64, runs it on an
 example, and packs it with `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` and a
-SHA-256 checksum. It runs when a tag `v*` is pushed, and by hand from the Actions page; the
+SHA-256 checksum, and packs the browser page with its WebAssembly module (*In the
+browser*). It runs when a tag `v*` is pushed, and by hand from the Actions page; the
 packages are the artifacts of the run. It publishes nothing: a GitHub release, with the
 packages attached, is made by whoever publishes it.
 
@@ -374,7 +375,9 @@ the only external crate, and one that is fetched and built only for this check:
 RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
 ```
 
-Two crates contain `unsafe` code: `streamlog-devices`, for the calls into Metal, OpenCL
+Three crates contain `unsafe` code: `streamlog-web`, whose WebAssembly exports read and
+write the buffers the page hands them (only `src/wasm.rs`, which is built for WebAssembly
+alone), `streamlog-devices`, for the calls into Metal, OpenCL
 and CUDA and for the pool of threads of `cores`, which lends the data of a step to threads
 that outlive it, and `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
@@ -423,6 +426,31 @@ deadlock, and a fair run that never ends if there is one (§3.7), with its state
 to renaming (`docs/syntax.md`, *Tests* and *Every interleaving*). `query` asks a program pure queries, from the command line or at a prompt,
 and prints their answers (*Queries*). [`examples/`](examples/README.md) holds the classic programs, each with its
 trace.
+
+### In the browser
+
+[`web/`](web/) is a page that checks a program, runs it on the reference machine and
+explores its interleavings with nothing installed: the front end, the checker and the
+reference machine built for WebAssembly (`crates/streamlog-web`). It shows the text and the
+exit status that `check`, `ref run` and `ref explore` would, reads input lines as `run`
+does, and comes with a few examples. It runs in a worker, so a long run does not freeze
+the page, and *Stop* ends it. The parallel runtime and the devices are not in it, since
+they need threads and a GPU; a program may include the standard library but no other
+file. A browser's stack is smaller than the command line's, so a program nested more
+than about a thousand levels deep is refused there (status 70) and not on the command
+line.
+
+```
+rustup target add wasm32-unknown-unknown
+sh web/build.sh                              # web/streamlog.wasm, about 2 MB
+python3 -m http.server --directory web 8000  # then open http://localhost:8000
+```
+
+The page needs a server, even a local one: a browser starts no worker from a file.
+`node web/test.js` (or `jsc test.js` in `web/` on macOS) tests the module, and
+`sh web/selftest.sh` tests the page in a headless Chrome. CI builds and tests it on Linux,
+and the release workflow packs it. Putting it on the web, so that the first hour needs no
+installation at all, is a publication and has not been done.
 
 ### Devices
 
@@ -521,15 +549,17 @@ the same commit as what they describe.
 | `crates/streamlog-delta` | The bulk engine: batcher, device contract, the `cpu` and `cores` devices, kernels, `ext(p)` on a device, device conformance tests |
 | `crates/streamlog-devices` | The GPU devices (Metal, OpenCL, CUDA), `xpu`, and the pool of threads of `cores` |
 | `crates/streamlog` | The command line |
+| `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
 | `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
 | `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog |
+| `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |
 | `editors/` | Syntax highlighting: TextMate grammars of both syntaxes, as an extension that Visual Studio Code loads from the directory |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
 | `.claude-plugin/` | The plugin marketplace of this repository |
-| `.github/workflows/` | Continuous integration on Linux, macOS and Windows |
+| `.github/workflows/` | Continuous integration on Linux, macOS and Windows, and the build of release binaries |
 | `SECURITY.md` | How to report a security problem, and what counts as one |
 | `THIRD-PARTY-NOTICES.txt` | The software of others that StreamLog uses, and what of it is in a build |
 

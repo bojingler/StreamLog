@@ -1,0 +1,27 @@
+[package]
+name = "streamlog-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# StreamLog in the browser: the front end, the checker and the reference machine, built
+# for WebAssembly (`web/build.sh`), with no runtime and no device.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The WebAssembly entry points (`src/wasm.rs`) read and write the memory that JavaScript
+# hands them, which takes `unsafe`. So this crate does not take the workspace lints, which
+# forbid `unsafe`: it denies it, and only `wasm.rs` allows it, each block with its reason.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-syntax.workspace = true
+streamlog-check.workspace = true
+streamlog-psi.workspace = true

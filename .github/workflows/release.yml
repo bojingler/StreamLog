@@ -1,6 +1,7 @@
 # Release binaries: the `streamlog` command line built for Linux (x86-64 and ARM), macOS
 # (Apple silicon) and Windows (x86-64), each checked on an example and packed with the
-# license notices and a SHA-256 checksum (README, "Release binaries").
+# license notices and a SHA-256 checksum, and the browser page with its WebAssembly module
+# (README, "Release binaries" and "In the browser").
 #
 # It runs when a tag `v*` is pushed, and by hand (workflow_dispatch). It only builds: the
 # packages are kept as artifacts of the run. Making a GitHub release of them, and attaching
@@ -85,4 +86,37 @@ jobs:
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error
+
+  web:
+    name: Build the browser page
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+      - name: Build and test
+        run: |
+          sh web/build.sh
+          node web/test.js
+      - name: Package
+        id: package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          name="streamlog-$version-web"
+          mkdir "$name"
+          cp web/index.html web/worker.js web/streamlog.js web/streamlog.wasm "$name/"
+          cp LICENSE THIRD-PARTY-NOTICES.txt "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ steps.package.outputs.name }}.tar.gz
+            ${{ steps.package.outputs.name }}.tar.gz.sha256
           if-no-files-found: error

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StreamLog in the browser: self-test</title></head>
+<body>
+<!-- Runs a few calls through worker.js, as index.html does, and writes the verdict into
+     #result, "ok N cases" or the first failure. It also asks the server for
+     `report?<verdict>`, so that a headless browser's verdict shows in the server's log
+     (`web/selftest.sh`). -->
+<pre id="result">running</pre>
+<script>
+"use strict";
+var cases = [
+  ["check", "ext out : ch(int)\nmain = out⟨1⟩ . 0\n", "", {}, 0, "program.sl: well-formed and well-typed"],
+  ["run", "ext out : ch(int)\nmain = out⟨1⟩ . out⟨1 + 1⟩ . 0\n", "", { trace: true }, 0, "out!1\nout!2\n✓"],
+  ["run", "ext inp : ch(int), out : ch(int)\nmain = inp(x) . out⟨x⟩ . 0\n", "inp?7\n", {}, 0, "out!7"],
+  ["explore", "ext out : ch(int)\nmain = out⟨1⟩ . 0 | out⟨2⟩ . 0\n", "", {}, 0, "out!2 out!1 ✓"],
+  ["check", ":- ext out : ch(int).\n:- proc p(+int).\np(N) :- out ! N, out ! Y.\nmain :- p(1).\n", "", { kl1: true }, 65, "program.kl1:3:18"],
+  ["run", "ext out : ch(int)\nmain = " + "(".repeat(20000) + "out⟨1⟩ . 0" + ")".repeat(20000) + "\n", "", {}, null, ""],
+  ["run", "ext out : ch(int)\nmain = out⟨5⟩ . 0\n", "", {}, 0, "out!5"]
+];
+var result = document.getElementById("result");
+var out = {
+  set textContent(text) {
+    result.textContent = text;
+    fetch("report?" + encodeURIComponent(text)).catch(function () {});
+  }
+};
+var worker = new Worker("worker.js");
+var i = 0, passed = 0;
+function send() {
+  var c = cases[i];
+  worker.postMessage({ id: i, op: c[0], src: c[1], input: c[2], options: c[3] });
+}
+worker.onmessage = function (e) {
+  var m = e.data;
+  if (m.ready === false) { out.textContent = "FAILED to load: " + m.text; return; }
+  if (m.ready === true) { send(); return; }
+  var c = cases[i];
+  // Status null: anything but a crash of the worker will do (a program too deep for the
+  // stack of this browser is reported, or run, and the next case must still work).
+  if ((c[4] !== null && m.status !== c[4]) || m.text.indexOf(c[5]) < 0) {
+    out.textContent = "FAILED case " + i + ": status " + m.status + ", text:\n" + m.text;
+    return;
+  }
+  passed++;
+  i++;
+  if (i < cases.length) send(); else out.textContent = "ok " + passed + " cases";
+};
+worker.onerror = function (e) { out.textContent = "FAILED: worker error " + e.message; };
+</script>
+</body>
+</html>

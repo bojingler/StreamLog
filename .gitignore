@@ -1,3 +1,5 @@
 /target
 .DS_Store
 /proofs/.lake
+# Built by web/build.sh
+/web/streamlog.wasm

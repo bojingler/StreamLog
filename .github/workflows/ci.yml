@@ -68,6 +68,13 @@ jobs:
           for device in host cores; do
             "$bin" device check "$device"
           done
+      - name: The browser page, built for WebAssembly and tested under Node
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy --target wasm32-unknown-unknown -p streamlog-web -- -D warnings
+          sh web/build.sh
+          node web/test.js
 
   loom:
     name: Model check of the wake protocol

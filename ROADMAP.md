@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.26`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.27`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -486,9 +486,12 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   have one. Since `0.1.26` a workflow builds a binary per release for Linux (x86-64, ARM),
   macOS (Apple silicon) and Windows (x86-64), when a version is tagged or by hand, and keeps
   the packages for the person who publishes the release (README, *Building and testing*).
-  Still to come: a build of the checker and the reference machine for the browser, so
-  that the first hour needs no installation. The reference machine is sequential and uses
-  no device.
+  Since `0.1.27` the checker and the reference machine are built for the browser as well
+  (`web/`, README, *In the browser*): a page checks, runs and explores a program with
+  nothing installed, in a worker, with the texts and exit statuses of the command line.
+  The reference machine is sequential and uses no device, so nothing is lost but speed
+  and nesting deeper than a browser's stack. Left of it: putting the page on the web
+  (GitHub Pages, say), which is a publication.
 
 **Engines.** The costs the classics will show: reading the store (21 % of the latest
 profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds

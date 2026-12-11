@@ -10,12 +10,33 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.26` (2026-12-11), the twenty-sixth push after the release; `0.1.25`, `0.1.24`,
-`0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.27` (2026-12-11), the twenty-seventh push after the release; `0.1.26`, `0.1.25`,
+`0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.27)
+
+- StreamLog in the browser (`web/`, `crates/streamlog-web`; README, *In the browser*): the
+  front end, the checker and the reference machine built for WebAssembly, with a page
+  that checks a program, runs it and explores every interleaving, with the texts and exit
+  statuses of `check`, `ref run` and `ref explore`, input lines read as `run` reads them,
+  and a few examples. It runs in a worker, so a long run does not freeze the page and
+  *Stop* ends it. The module has no imports and is about 2 MB; the standard library is
+  in it. Not in it: the parallel runtime and the devices.
+  - A browser's stack is smaller than the command line's: a program nested more than
+    about a thousand levels deep is refused with status 70, and the module is renewed,
+    so the next call works.
+  - Tested natively (`cargo test -p streamlog-web`), through the glue under Node or
+    JavaScriptCore (`web/test.js`, 11 cases), and as a page in a headless Chrome
+    (`web/selftest.sh`, 7 cases, through the worker). CI builds it, lints it for
+    WebAssembly and runs `web/test.js` under Node on Linux; the release workflow packs the
+    page with its module.
+  - `streamlog-web` is the third crate with `unsafe` code, in its WebAssembly exports only
+    (`src/wasm.rs`), each block with its reason.
+  - Putting the page on the web is a publication and has not been done.
 
 ### Added (0.1.26)
 

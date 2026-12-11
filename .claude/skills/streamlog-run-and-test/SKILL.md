@@ -34,6 +34,13 @@ If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repos
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
 leaves it at `target/release/streamlog`. Rust 1.85 or later is the only requirement.
 
+Without the command line, `web/` in the repository is a page that does `check`, `ref run`
+and `ref explore` in the browser, with the same texts and exit statuses, input lines
+included (`sh web/build.sh`, then serve `web/` over HTTP, even locally: a browser starts
+no worker from a file). It has no parallel runtime and no devices, includes only the
+standard library, and refuses programs nested more than about a thousand levels deep
+(status 70), which the command line takes.
+
 ## What a run prints
 
 - **Standard output:** one line per output event `c!v` on an environment channel, values
