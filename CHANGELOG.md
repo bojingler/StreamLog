@@ -10,12 +10,42 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.27` (2026-12-11), the twenty-seventh push after the release; `0.1.26`, `0.1.25`,
-`0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.28` (2026-12-11), the twenty-eighth push after the release; `0.1.27`, `0.1.26`,
+`0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.28)
+
+- Proofs: the ordered search tree, Lemma 8 (I2) and (I3), and Lemma 6(c) for the traversal
+  (`proofs/StreamLog/Tree.lean`).
+  - Paths in left-to-right order (`PathLeft`, under which neither path is a prefix of the
+    other). Nodes stay what `Node` made them, any branch that S-steps put at a path; two
+    nodes at one path are variants (`Node.variant`, Lemma 6(a) along the path) and have as
+    many children (`Node.child_lt`).
+  - Every configuration of the traversal is a prefix of the tree (`Trav.prefix`): its
+    entries with their paths, the success leaves to its left with their answers, and a
+    finite list holding every node to its left. One more invariant carries the induction:
+    every node is to the left of the stack, a proper ancestor of an entry, or an entry or a
+    descendant of one.
+  - Lemma 8 (I2) (`lemma8_I2`): the entries are nodes, at paths pairwise in left-to-right
+    order, so distinct and none an ancestor of another. (I3) (`lemma8_I3`): the nodes to the
+    left of the stack are finitely many and closed under descendants, `Y` lists the answer
+    substitutions of the success leaves among them in left-to-right order, one per leaf,
+    and every other success leaf is an entry or below one. The exhausted case
+    (`lemma8_exhausted`): the whole tree is finite and `Y` lists all its success leaves.
+    "Completely visited" is read as this; that each such node once stood on a stack is not
+    stated.
+  - Lemma 6(c), the traversal (`lemma6_c`): two traversals that exhaust the tree end with
+    the same `Y`; two configurations with one answer yielded have the same answer, the first
+    answer substitution; exhaustion without an answer excludes any answer. So what `once`
+    and `if` see is a function of the query. The collection and action levels follow from
+    the rules of §3.5 and are not formulated.
+  - Hypotheses as for Lemma 6 (`TreeOk`): the program well-typed, S-CALL with the variants
+    of §1.7, the built-ins' interpretations of values, the root well-moded.
+  - `lake build` 72 jobs; 3,884 constants (1,732 theorems), only the three standard axioms.
 
 ### Added (0.1.27)
 

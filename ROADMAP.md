@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.27`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.28`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -514,10 +514,13 @@ renaming of a list of variants is a list of variants (proved for the variants of
 a relation), and the built-ins' interpretations consist of values. Since `0.1.22` fresh
 variants are proved to exist for the variants of §1.7, so Lemma 5(b) needs no hypothesis
 for them. Lemma 6, search determinism up to variant equivalence, is proved since `0.1.25`
-in its parts (a) and the step-for-step (b), with mgus unique up to renaming. Next, the rest
-of the search layer, with the schema for built-ins, which the development has since
-`0.1.6`: Lemma 5(e2) and (e3), Lemma 6(c), and Lemma 8 (I2) and (I3), which need the
-ordered search tree in the model. For the type parameters of v0.10, which the
+in its parts (a) and the step-for-step (b), with mgus unique up to renaming. Since `0.1.28`
+the ordered search tree is in the model, with Lemma 8 (I2) and (I3) (every configuration of
+the traversal a prefix of the tree, its answers those of the success leaves to the left, in
+order) and Lemma 6(c) for the traversal (the answer sequence, the first answer and
+exhaustion are functions of the query). Next, the rest of the search layer, with the
+schema for built-ins, which the development has since `0.1.6`: the second part of Lemma 8
+(a finite subtree is traversed, an infinite one never left), Lemma 5(e2) and (e3). For the type parameters of v0.10, which the
 development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely many
 instances) and R28, which need the dependency graph of the declarations in the model, and
 10(d) for the rules of §3.3–§3.6, beyond the pure search where it is proved.

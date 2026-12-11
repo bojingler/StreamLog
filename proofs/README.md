@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (70 jobs)
+State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (72 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (3774 constants, among them 1661 theorems and 1647
+with `Lean.collectAxioms` (3884 constants, among them 1732 theorems and 1680
 definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -67,6 +67,7 @@ statement at present (see "Open").
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
 | `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
 | `Determinism` | Variant equivalence of branches and stacks (`Branch.Variant`, `Stack.Variant`, §3.4); Lemma 6(a) (`lemma6_a`, `SStep.det`) and the step-for-step part of 6(b) (`lemma6_b`, `DStep.det`) |
+| `Tree` | The ordered search tree: paths in left-to-right order (`PathLeft`, a strict order under which neither path is a prefix of the other); two nodes at one path are variants (`Node.variant`) with as many children (`Node.child_lt`); every configuration of the traversal is a prefix of the tree (`Prefix`, `Trav.prefix`); Lemma 8 (I2), (I3) and the exhausted case; Lemma 6(c) for the traversal |
 | `Variants` | Fresh variants exist (§1.7): a renaming apart from any finite set (`Ren.apart`, from transpositions `Ren.swap`); `VariantsExist` for the variants of §1.7 (`variantsExist_of_clauses`); Lemma 5(b) without hypotheses for them (`lemma5_b_progress_clauses`) |
 | `RenameTask` | §3.1: the typing of a task is invariant under its renaming, its search status included (`TaskTyped.ren`, `WT.ren_task`, `theorem1_ren`); mgus and the reference traversal are equivariant (`IsMgu.ren`, `SStep.ren`, `DStep.ren`, `Trav.ren`); the variants of §1.7 as a relation (`clauseVariants`) satisfy the hypotheses this needs |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
@@ -124,10 +125,13 @@ section; **part** partly; **—** not formulated.
 | Lemma 5(e3) | | | — |
 | Lemma 6(a) | `lemma6_a`: if `Ξ₁ ≐ Ξ₂` and both step, the successors are variants, and one head is an answer iff the other is; `SStep.det`: all successors of one stack are variants, whatever mgu and fresh variables are chosen. `≐` is `Stack.Variant` (branch-wise, each pair by its own renaming, §3.4). Mgus are unique up to a renaming that leaves the variables outside the problem alone (`IsMgu.variant`, from `Ren.extend`) | `Determinism`, `MguVariant` | P\* (S-CALL takes the variants of §1.7, `clauseVariants`; (B1)–(B4) and `InterpGround`; the head of the second stack has the binders of its goal apart from an equation at its head, `Branch.UnifyApart`, which every well-moded branch has, `WellModed.unifyApart`) |
 | Lemma 6(b) | `lemma6_b`: two traversals of a realized query of the same length have variant stacks and the same answer substitutions, step for step (`DStep.det` for one step); `lemma6_b_answer` (the answer substitution at a ground `r` is unique as a substitution), `lemma6_b_ground` (`≐` is the identity on ground first components) | `Determinism`, `Search` | P\* (`Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
-| Lemma 6(c) | | | — |
+| Lemma 6(c), the traversal | `lemma6_c`: two traversals that exhaust the tree end with the same `Y`; two configurations with one answer yielded have yielded the same one; exhaustion without an answer excludes any answer. The tree's shape: nodes at one path are variants (`Node.variant`), a success leaf has one answer substitution (`AnswerAt.unique`) | `Tree` | P\* (`TreeOk`: `Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
+| Lemma 6(c), collection and action | | | — (read off the rules of §3.5 once `Y` is unique) |
 | Lemma 7 | | | — (not in Stage 1-L) |
 | Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv'`, `lemma5_trav'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
-| Lemma 8, (I2), (I3), second part | | | — |
+| Lemma 8, (I2) | `lemma8_I2`: the entries of every configuration are nodes of `𝒯`, at paths pairwise in left-to-right order (`PathLeft.not_prefix`: distinct, none an ancestor of another) | `Tree` | P\* (`TreeOk`) |
+| Lemma 8, (I3) | `lemma8_I3`: the nodes to the left of the stack are finitely many and closed under descendants; `Y` lists the answer substitutions of the success leaves to the left, in left-to-right order, one per leaf; every other success leaf is an entry or a descendant of one. `lemma8_exhausted`: with the stack empty, the whole tree is finite and `Y` lists every success leaf. "Completely visited" is read as this; that each node to the left once stood on a stack is not stated | `Tree` | P\* (`TreeOk`) |
+| Lemma 8, second part | | | — |
 | Lemma 9 | `lemma9_ch`, `lemma9_fut`, `lemma9_set` | `Weaken` | P |
 | Lemma 10(a), "if `τ` is name-free, so is `τσ`" | `Ty.NameFree.isubst` | `Instantiate` | P\* (`DataWF`) |
 | Lemma 10(a), terms, queries, pure goals, processes: `Γσ;Δσ ⊢ t : τσ`, `Γσ;Δσ ⊢q p(ū) ⇒ Γ₁σ`, `O;Γσ;Δσ ⊢ₚ Gσ`, `O;Γσ;Δσ;Πσ ⊢ Pσ`; modes and obligations unchanged | `HasTy.inst`, `Query.inst`, `PTyped.inst`, `Typed.inst`; a composite of instance substitutions is one, `InstSubst.comp` | `Instantiate` | P\* (`DataWF`) |
@@ -330,15 +334,16 @@ present. The two that stood there are proved: `mguTyped : MguTyped D`
 in `Unify`). The transfer of type preservation to an arbitrary `IsMgu` does
 not need uniqueness of mgus up to renaming (see the `MguTyped` row above).
 
-Not formulated: Lemma 5(e2) final instances and (e3), Lemma 6(c), Lemma 8
-(I2), (I3) and its second part. They need the ordered search tree with paths
-and its left-to-right order, which the development does not have. What they
-build on is there since 2026-12-11: renamings that rename binders too, with
-substitution commuting with them (`Goal.subst_ren`), mgus and the traversal
-equivariant under them (`IsMgu.ren`, `Trav.ren`), mgus unique up to renaming
-(`IsMgu.variant`), variant equivalence of stacks with Lemma 6(a) and the
-step-for-step part of 6(b) (`Determinism`), and the clause variants of §1.7
-as a concrete relation (`clauseVariants`).
+Not formulated: Lemma 5(e2) final instances and (e3), the second part of
+Lemma 8 (a finite subtree is traversed in finitely many steps, an infinite one
+never left), and the collection and action levels of Lemma 6(c). The ordered
+search tree they need is there since 2026-12-11 (`Tree`): nodes by their
+paths, unique up to variants, every configuration of the traversal a prefix of
+the tree with its answers in left-to-right order (Lemma 8 (I2), (I3)), and the
+traversal a function of the query (Lemma 6(c)). Under it: renamings that
+rename binders too (`Goal.subst_ren`), mgus and the traversal equivariant
+under them (`IsMgu.ren`, `Trav.ren`), mgus unique up to renaming
+(`IsMgu.variant`), and Lemma 6(a), (b) (`Determinism`).
 
 Not formulated either (v0.10): Lemma 10(c), finitely many instances, and
 R28, which checks it. The development has no dependency graph of

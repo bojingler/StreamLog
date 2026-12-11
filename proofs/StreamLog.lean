@@ -31,3 +31,4 @@ import StreamLog.RenameTask
 import StreamLog.Variants
 import StreamLog.MguVariant
 import StreamLog.Determinism
+import StreamLog.Tree
