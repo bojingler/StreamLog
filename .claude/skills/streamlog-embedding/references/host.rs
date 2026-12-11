@@ -75,6 +75,9 @@ fn main() -> ExitCode {
                     return ExitCode::from(4);
                 }
             },
+            // Only a run started with a budget of transitions (`Config::budget`) pauses:
+            // grant it more to go on.
+            Event::Paused => machine.resume(100_000),
             Event::Halt(Outcome::Completed) => return ExitCode::SUCCESS,
             Event::Halt(Outcome::Deadlocked) => {
                 eprint!("{}", machine.deadlock_report());

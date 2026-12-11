@@ -9,6 +9,7 @@
 //!                          [--trace] [--no-validate]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
 //! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
+//! streamlog mcp [--root <dir>] [--transcript <file> | none]
 //! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
@@ -72,19 +73,22 @@ mod bench;
 mod conform;
 mod expect;
 mod explore;
+mod json;
+mod loading;
+mod mcp;
 mod query;
 mod runs;
 
 use runs::{PimOptions, RunOptions, Stdio};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
-use streamlog_check::elaborate;
+
+use loading::Failure;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
-use streamlog_syntax::{
-    Diag, QUERY_FILE, Syntax, excerpt, expansion_to_kl1, load_in, load_query, module_source, program_to_kl1,
-};
+use streamlog_syntax::{expansion_to_kl1, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -94,6 +98,7 @@ const USAGE: &str = "usage:
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
+  streamlog mcp [--root <dir>] [--transcript <file> | none]
   streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
@@ -110,9 +115,11 @@ A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
 Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever the run is waiting.
 `ref explore` runs every interleaving on the reference machine, with the inputs of standard input offered to each,
-and prints the traces of all runs, a shortest schedule for each deadlock, and whether some run never ends.
+and prints the traces of all runs, a shortest schedule for each deadlock, and a fair run that never ends, if any.
 `query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
 without one it reads queries at a prompt, where `;` asks for the next answer.
+`mcp` serves the programs of a directory to an assistant over the Model Context Protocol on standard input and output:
+check, definitions, define and remove (written only if the program checks), query, run, explore, test, next.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
@@ -147,76 +154,36 @@ fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
 
 /// Loads, checks and elaborates a program, asked `query` if there is one (`streamlog
 /// query`): then also the variables of the query. With `warn`, prints the program's warnings
-/// first.
+/// first. Every message shows the line of the source it is about (`loading`).
 pub(crate) fn load_source(
     path: &str,
     query: Option<&str>,
     warn: bool,
 ) -> Result<(Program, Vec<String>), ExitCode> {
-    let src = std::fs::read_to_string(path).map_err(|e| {
-        eprintln!("streamlog: {path}: {e}");
-        ExitCode::from(EX_NOINPUT)
-    })?;
-    // The include lines of a file are relative to its directory (docs/syntax.md).
-    let (syntax, file) = (Syntax::of_path(path), Some(std::path::Path::new(path)));
-    let shown = |d: &Diag| match d.pos {
-        Some(pos) => {
-            with_line(d.located(path), d.file.as_deref().unwrap_or(""), pos.line, pos.col, &src, query)
-        }
-        None => d.located(path),
-    };
-    let loaded = match query {
-        None => load_in(&src, syntax, file).map(|(prog, warnings)| {
+    match loading::load(path, query, &mut loading::from_disk) {
+        Ok(loaded) => {
             if warn {
-                for w in warnings {
-                    eprintln!("{}", shown(&w));
+                for w in &loaded.warnings {
+                    eprintln!("{}", w.shown());
                 }
             }
-            (prog, Vec::new())
-        }),
-        Some(query) => load_query(&src, syntax, file, query),
-    };
-    let (mut prog, vars) = loaded.map_err(|diags| {
-        for d in diags {
-            eprintln!("{}", shown(&d));
+            Ok((loaded.program, loaded.vars))
         }
-        ExitCode::from(EX_REJECTED)
-    })?;
-    let sources = prog.sources.clone();
-    elaborate(&mut prog).map_err(|errors| {
-        for e in errors {
-            match sources.spot(&e.place) {
-                // The message stands at the place it names, with the line where it begins.
-                Some(spot) => {
-                    let file = if spot.file.is_empty() { path } else { spot.file.as_str() };
-                    let head = format!("{file}:{}:{}: {e}", spot.line, spot.col);
-                    eprintln!("{}", with_line(head, &spot.file, spot.line, spot.col, &src, query));
+        Err(Failure::Unreadable(why)) => {
+            eprintln!("streamlog: {why}");
+            Err(ExitCode::from(EX_NOINPUT))
+        }
+        Err(Failure::Rejected(messages, warnings)) => {
+            if warn {
+                for w in &warnings {
+                    eprintln!("{}", w.shown());
                 }
-                // A message about a declaration of an included file names that file.
-                None => eprintln!("{}: {e}", sources.file_of(&e.place).unwrap_or(path)),
             }
+            for m in messages {
+                eprintln!("{}", m.shown());
+            }
+            Err(ExitCode::from(EX_REJECTED))
         }
-        ExitCode::from(EX_REJECTED)
-    })?;
-    Ok((prog, vars))
-}
-
-/// A message with the line of the source it is about and a mark under its column, if the
-/// source can be found: `file` is the name of a file of the program as a diagnostic gives
-/// it (empty for the root, whose text is `root`).
-fn with_line(head: String, file: &str, line: u32, col: u32, root: &str, query: Option<&str>) -> String {
-    let source = if file.is_empty() {
-        Some(root.to_string())
-    } else if file == QUERY_FILE {
-        query.map(str::to_string)
-    } else if let Some(module) = file.strip_prefix('<').and_then(|f| f.strip_suffix('>')) {
-        module_source(module).map(str::to_string)
-    } else {
-        std::fs::read_to_string(file).ok()
-    };
-    match source.and_then(|src| excerpt(&src, line, col)) {
-        Some(lines) => format!("{head}\n{lines}"),
-        None => head,
     }
 }
 
@@ -431,6 +398,25 @@ fn parse_query_options(args: &[&str]) -> Result<query::Options, String> {
     Ok(options)
 }
 
+fn parse_mcp_options(args: &[&str]) -> Result<mcp::Options, String> {
+    let mut options = mcp::Options {
+        root: PathBuf::from("."),
+        transcript: Some(PathBuf::from(".streamlog/transcript.log")),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let value = args.get(i + 1).ok_or(format!("{} needs a value", args[i]))?;
+        match args[i] {
+            "--root" => options.root = PathBuf::from(value),
+            "--transcript" if *value == "none" => options.transcript = None,
+            "--transcript" => options.transcript = Some(PathBuf::from(value)),
+            other => return Err(format!("unknown option `{other}`")),
+        }
+        i += 2;
+    }
+    Ok(options)
+}
+
 fn parse_conform_options(args: &[&str]) -> Result<conform::Options, String> {
     let mut options = conform::Options::default();
     let mut i = 0;
@@ -587,10 +573,17 @@ static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;
 /// The memory limit without `--max-memory`, in MiB.
 const DEFAULT_MAX_MEMORY: usize = 8192;
 
+/// The limit of `streamlog mcp`, which an assistant starts without being asked: lower.
+const DEFAULT_MAX_MEMORY_SERVER: usize = 2048;
+
 /// Takes `--max-memory <MiB> | none` out of the arguments, wherever it is, and sets the
 /// limit of the process: the default, the number given, or none.
 fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
-    let mut mib = Some(DEFAULT_MAX_MEMORY);
+    let mut mib = Some(if args.first().map(String::as_str) == Some("mcp") {
+        DEFAULT_MAX_MEMORY_SERVER
+    } else {
+        DEFAULT_MAX_MEMORY
+    });
     if let Some(at) = args.iter().position(|a| a == "--max-memory") {
         let value = args.get(at + 1).ok_or("--max-memory needs a value")?.clone();
         mib = match value.as_str() {
@@ -680,6 +673,10 @@ fn command() -> ExitCode {
         },
         ["query", path, rest @ ..] => match parse_query_options(rest) {
             Ok(options) => query::query(path, &options),
+            Err(why) => usage(&why),
+        },
+        ["mcp", rest @ ..] => match parse_mcp_options(rest) {
+            Ok(options) => mcp::serve(options),
             Err(why) => usage(&why),
         },
         ["test", rest @ ..] => match parse_test_options(rest) {

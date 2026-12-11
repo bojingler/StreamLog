@@ -136,6 +136,8 @@ impl fmt::Display for Tok {
 pub struct Token {
     pub tok: Tok,
     pub pos: Pos,
+    /// Where the token ends: the position just after its last character.
+    pub end: Pos,
 }
 
 /// A diagnostic of the front-end: a syntax error or a well-formedness error (§1.6).
@@ -255,7 +257,7 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
                 "exists" => Tok::Exists,
                 _ => Tok::Ident(s),
             };
-            out.push(Token { tok, pos });
+            out.push(Token { tok, pos, end: Pos { line, col, file } });
             continue;
         }
         if c.is_ascii_digit() {
@@ -288,10 +290,10 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
                         ),
                     ));
                 }
-                out.push(Token { tok: Tok::Rat(n, d), pos });
+                out.push(Token { tok: Tok::Rat(n, d), pos, end: Pos { line, col, file } });
                 continue;
             }
-            out.push(Token { tok: Tok::Int(n), pos });
+            out.push(Token { tok: Tok::Int(n), pos, end: Pos { line, col, file } });
             continue;
         }
         // A type parameter: `'a`, `''a` or `⋄a` (§1.9).
@@ -312,7 +314,7 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             let name: String = chars[start..j].iter().collect();
             col += (j - i) as u32;
             i = j;
-            out.push(Token { tok: Tok::TyParam(name, marks == 2), pos });
+            out.push(Token { tok: Tok::TyParam(name, marks == 2), pos, end: Pos { line, col, file } });
             continue;
         }
         if c == '"' {
@@ -340,7 +342,7 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             }
             col += (j + 1 - i) as u32;
             i = j + 1;
-            out.push(Token { tok: Tok::Str(s), pos });
+            out.push(Token { tok: Tok::Str(s), pos, end: Pos { line, col, file } });
             continue;
         }
         let next = chars.get(i + 1).copied();
@@ -390,9 +392,9 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             _ => return Err(Diag::at(pos, format!("unexpected character `{c}`"))),
         };
         advance(len, &mut i, &mut col);
-        out.push(Token { tok, pos });
+        out.push(Token { tok, pos, end: Pos { line, col, file } });
     }
-    out.push(Token { tok: Tok::Eof, pos: Pos { line, col, file } });
+    out.push(Token { tok: Tok::Eof, pos: Pos { line, col, file }, end: Pos { line, col, file } });
     Ok(out)
 }
 

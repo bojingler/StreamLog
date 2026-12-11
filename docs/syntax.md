@@ -911,6 +911,121 @@ yes
 no
 ```
 
+## The workspace server
+
+`streamlog mcp` serves StreamLog to an assistant over the Model Context Protocol, on
+standard input and output, after Smalltalk's Workspace and Transcript (ROADMAP,
+*Decided*, item 32). It works on the files of one directory, which stay the source: every
+call reads them afresh, and nothing is kept in an image.
+
+```text
+streamlog mcp [--root <dir>] [--transcript <file> | --transcript none]
+```
+
+`--root` is the directory (default: the current one); the plugin `streamlog` starts the
+server with `--root ${CLAUDE_PROJECT_DIR}`. The memory limit is 2 GiB unless `--max-memory`
+says otherwise, since an assistant starts the server without being asked.
+
+### Tools
+
+A program is named by its **root file**, the one with `main`, relative to the directory.
+
+| Tool | What it does | Changes |
+| --- | --- | --- |
+| `check` | parses, checks and elaborates the program; `ok` and the warnings, or the messages with file, line, column and the source line | nothing |
+| `definitions` | without `name`, every name the program declares, with its kind, signature, file and line; with `name`, its declaration and clauses as written, and with `expand` what they expand to | nothing |
+| `define` | adds or replaces definitions in a file of the program (below) | the file |
+| `remove` | removes the declarations and clauses of names from a file, under the same rule | the file |
+| `query` | asks a query as `streamlog query` does (*Queries*); the first answers (10 by default, at most 50 a call), and a handle while the search has alternatives left | nothing |
+| `run` | runs the program on the parallel runtime (`machine: "pim"`, one worker by default) or on the reference machine (`"psi"`), with input lines given up front; the events as `--trace` prints them, and the state of the run (below) | nothing |
+| `explore` | every interleaving, as `ref explore` (*Every interleaving*): the traces, the deadlocks with their schedules, a fair run that never ends; `complete` is false when a bound cut it off | nothing |
+| `test` | `streamlog test` on files or directories; a file whose runs spent their budget is *not concluded* rather than failed | nothing |
+| `next` | goes on with an open query (more answers) or a paused run (a new budget), or ends it with `close: true` | nothing |
+
+The tools that change nothing carry the annotation `readOnlyHint`; `define` and `remove`
+carry `destructiveHint`. Every result is given as text, the lines the command line would
+print, and as structured data. Values in answers are written as the program writes them
+(`X = [1, 2]`, with the canonical value beside); events keep the canonical form of `--trace`
+(`out!cons(1,cons(2,nil))`), so that they compare with `% events:` lines.
+
+### Writing definitions
+
+`define` takes `program`, `text` (items in the syntax of the file) and `file` (the file to
+change, the root by default; one of the program's own files):
+
+- A name the file declares has its declaration and all its clauses replaced by those in the
+  text, where they stood. Clauses without a declaration replace the clauses and keep the
+  declaration. `main` replaces the initial process. A new name goes before the initial
+  process, or at the end of a file without one.
+- A name declared in another file, or whose items are interleaved with those of another
+  name, is refused.
+- The change is made on a copy of the text; the whole program is loaded from its root with
+  the copy, checked and elaborated, and only then is the file written, to a temporary file
+  renamed over it. Before the rename every file the check read is compared with what it
+  read; if one changed meanwhile, nothing is written. A message about the new text names
+  `<text>` and its line there.
+- The result says, for each name, whether its declaration was replaced, added or kept, how
+  many clauses were removed and added, and the lines where it now stands, with the
+  program's warnings.
+
+"The whole program" is the program read from the root given: another program that includes
+the same file is not checked. These writes bypass the client's own permissions for editing
+files and its change tracking (Claude Code shows no diff of them, and its rewind does not
+undo them); each is in the transcript, and the project belongs under version control.
+
+### Budgets and the states of a run
+
+Every evaluation is bounded by a **budget of steps** (`budget`), so that what it returns is
+reproducible: steps of the pure engine for `query` (10,000,000 by default), transitions for
+`run` and `next` (1,000,000) and `explore`, and for `test` the transitions of each run. A
+**backstop of time** (`seconds`, 60 by default) ends a call the steps have not ended, since
+a single step can be long; a call it ends is marked `reproducible: false`, and so is every
+later pause of that run. On the parallel runtime the budget is granted in slices of 4,096
+transitions; with one worker the point at which a run pauses is the same every time.
+
+A call leaves a run in one of five states:
+
+| State | Meaning | `status` |
+| --- | --- | --- |
+| `halted` | R-HALT, `✓` or `δ`, with the deadlock report for `δ` | 0 to 3, as `streamlog run` |
+| `stopped from outside` | the inputs given were used up while the run waited, as at the end of standard input; also a run closed by `close` or to make room | 4 |
+| `resource stop` | the limit on tasks or memory | 5 |
+| `paused` | the budget is spent, the backstop took, or 10,000 events wait to be taken: `next` goes on | none: a paused run has no outcome |
+
+A run that waits for the environment with inputs still to give takes the next one, as
+`streamlog run` reads standard input. A call returns at most 200 events and says how many
+more are kept.
+
+**Handles.** At most 16 queries and runs are open; opening another closes the oldest, and
+the result and the transcript say which and what became of it (a run is stopped from
+outside). **Cancellation**: a call the client cancels (`notifications/cancelled`) stops at
+its next slice and gets no response; the answers or events it found stay with its handle
+and come with the next `next`, and a first `query` or `run` that is cancelled is dropped.
+`explore` and `test` stop at their bounds and at the backstop, not at a cancellation.
+
+### Files and the transcript
+
+The directory and every path are resolved, symbolic links included, before the server
+reads or writes: a file outside the directory is refused, and so is an include line that
+leads outside it. The server runs no shell and opens no network connection.
+
+Every call appends one entry to `.streamlog/transcript.log` (the time in UTC, the tool, the
+program, a summary, and the first lines of answers, events or messages), in one write, to the
+file opened by its path for that entry, so that two servers in one directory never mix their
+lines. At 10 MiB it is renamed to `transcript.log.1`, under a lock file that names its owner
+and is taken over after ten seconds if a server died holding it. The directory gets a
+`.gitignore` of `*`. Watch it with `tail -f .streamlog/transcript.log`.
+
+### The protocol
+
+One JSON-RPC message per line. The server serves both eras of MCP on one process: the
+stateless revision 2026-07-28 (`server/discover`; the protocol version and client
+capabilities in the `_meta` of every request, checked on each, `-32022` for a version it
+does not serve; `resultType` and `serverInfo` in `_meta` on every result; `ttlMs` and
+`cacheScope` on `server/discover` and `tools/list`), and the `initialize` handshake of
+2025-11-25 and 2025-06-18 with `ping`. Tools are its only capability. It ends when standard
+input ends.
+
 ## Values
 
 Values appear in the output of a run, in inputs, and in test scripts. A value is an integer,
@@ -1073,7 +1188,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.16 (alpha), commit 291a8e2, specification v0.11
+streamlog 0.1.17 (alpha), commit 8c123b2, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
@@ -1117,6 +1232,9 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `interrupt()` | Ends the run from outside and says whether it was waiting |
 | `device_diagnostics()` | What a device failed on, if a batch had to be evaluated on `cpu` instead |
 | `test_log()` | Test mode: the batch record and the test event sequence of §5.1, if the configuration asked for them |
+| `resume(n)`, `set_budget(n)`, `hold()`, `budget_left()` | For a run with a budget (`Config::budget`): `Event::Paused` comes when the budget is spent, with every task held at a safe point; `resume` adds `n` transitions, `set_budget` sets the budget to exactly `n`, `hold` pauses the run at its next safe points whatever is left, and `budget_left` says what is |
+| `streamlog_syntax::load_with(src, syntax, path, query, read)` | As `load_in` (and `load_query` with a query), with every included file read by `read`, and the warnings |
+| `streamlog_syntax::item_spans(src, syntax)` | The items of one file: kind, name, and where each begins and ends |
 
 A host that wants the memory limit of the command line installs the allocator of
 `streamlog_memory` (`#[global_allocator] static MEMORY: streamlog_memory::Counting =
@@ -1140,8 +1258,12 @@ walked without recursion everywhere.
 that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
 `Policy` of size and timeout, or `None` for no batches: `@gpu all` is then evaluated at its
 own transition), `engine` (the evaluator of the batches, from
-`streamlog_devices::engine(name, &code.extensions())`; without one, the `cpu` device) and
-`record` (a log for the batch record of the test mode).
+`streamlog_devices::engine(name, &code.extensions())`; without one, the `cpu` device),
+`record` (a log for the batch record of the test mode), and `budget`: the transitions the
+run may take before it pauses (`Event::Paused`), steps of pure searches included. A worker
+takes the transitions of a turn from the budget before the turn and gives back what it did
+not use, so a run takes exactly its budget; with a budget no search hands parts to other
+workers, so that every step is counted in its own task's turn.
 
 The controlled harness of §5.1 is `streamlog_pim::ControlledRun`. Its `Batching` says how
 the requests of `@gpu all` are grouped: `Separate` (every request in a batch of its own),

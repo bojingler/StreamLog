@@ -34,14 +34,28 @@ const WORKERS: u64 = 2;
 /// in which a job handed a part of its own to its waiting owner, and in which a job
 /// handed over itself to its waiting owner.
 fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) -> [usize; 3] {
+    explore_within(src, quantum, None, 3, input, expected)
+}
+
+/// As [`explore`], for a run with a budget of transitions (`Config::budget`): the host
+/// grants as many again at every pause, and the pauses are not among the events compared.
+fn explore_within(
+    src: &str,
+    quantum: u32,
+    budget: Option<u64>,
+    preemptions: usize,
+    input: Option<(&str, i64)>,
+    expected: &'static str,
+) -> [usize; 3] {
     let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
     elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
     let input = input.map(|(c, v)| (Symbol::new(c), Term::int(v)));
 
     let mut builder = loom::model::Builder::new();
+    // `LOOM_MAX_PREEMPTIONS` overrides the bound of the model.
     if builder.preemption_bound.is_none() {
-        builder.preemption_bound = Some(3);
+        builder.preemption_bound = Some(preemptions);
     }
     builder.max_branches = 100_000;
     // The executions are counted outside the model, with a counter loom does not see.
@@ -58,6 +72,7 @@ fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'stat
             batch: None,
             engine: None,
             record: None,
+            budget,
         };
         // A plain `Arc`: the reference count is not part of the protocol under test.
         let rt: std::sync::Arc<Shared> = Shared::new(code.clone(), config);
@@ -86,6 +101,8 @@ fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'stat
                     break;
                 }
                 Event::Stopped(why) => panic!("the run was stopped: {why:?}"),
+                // Every worker holds at a safe point: grant the budget again.
+                Event::Paused => rt.resume(budget.expect("only a run with a budget pauses")),
             }
         }
         // The outcome ends the work of the workers: none waits for a task that cannot come.
@@ -255,4 +272,24 @@ fn a_parallel_once_takes_the_first_answer() {
     );
     println!("parts were handed over in {with_parts} executions");
     assert!(with_parts > 0, "no execution handed a part over");
+}
+
+/// The hold of a run with a budget (`Config::budget`) loses no wake-up: with a budget of
+/// two transitions the run pauses again and again, at every point of the wake protocol of
+/// a channel, and still shows exactly the events of the run without one.
+///
+/// At one preemption: 37,451 executions in about 4 s. At two (`LOOM_MAX_PREEMPTIONS=2`):
+/// 3,930,083 executions in about 6 minutes, passed on 2026-12-11; at three it did not end
+/// within 20 minutes.
+#[test]
+fn a_paused_run_loses_no_wake_up() {
+    explore_within(
+        "Ext: out : ch(int)\n\
+         main = (νc:int, 1) ( c⟨1⟩ . c⟨2⟩ . 0 | c(x) . c(y) . out⟨y⟩ . 0 )\n",
+        256,
+        Some(2),
+        1,
+        None,
+        "out!2 ✓",
+    );
 }

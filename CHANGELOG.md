@@ -10,12 +10,62 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.16` (2026-12-11), the sixteenth push after the release; `0.1.15`, `0.1.14`,
-`0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.17` (2026-12-11), the seventeenth push after the release; `0.1.16`, `0.1.15`,
+`0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.17)
+
+- `streamlog mcp`, the workspace server (docs/syntax.md, *The workspace server*; ROADMAP,
+  *Decided*, item 32), first step: StreamLog over the Model Context Protocol on standard
+  input and output, for an assistant, on the files of one directory, which stay the source.
+  Nine tools: `check`, `definitions` (every name with kind, signature, file and line, or one
+  name as written and expanded), `define` and `remove` (a file is written only when the
+  whole program from the given root checks with the change, atomically, and only if no file
+  the check read changed meanwhile; the result counts the clauses removed and added and
+  gives the warnings, a message about the new text at its line there), `query` and `next`
+  (answers in the order of the reference traversal, a handle while the search has
+  alternatives left), `run` (the parallel runtime with one worker by default, or the
+  reference machine; inputs up front), `explore`, `test`. Every evaluation is bounded by a
+  budget of steps, with a backstop of time marked as not reproducible; a run ends each call
+  halted (0 to 3), stopped from outside (4), in a resource stop (5), or paused, without a
+  status. Events keep the canonical form of `--trace`. At most 16 handles; one closed to
+  make room is reported, a run as stopped from outside. A cancelled call gets no response,
+  and what it found stays with its handle. Reads and writes stay inside the directory,
+  symbolic links resolved. Every call goes to `.streamlog/transcript.log`, one write per
+  entry, rotated at 10 MiB under a lock that a crashed server cannot hold for ever. The
+  protocol is MCP 2026-07-28 (`server/discover`, per-request versions, `resultType`,
+  `serverInfo`, cache fields) together with the handshake of 2025-11-25 and 2025-06-18 and
+  `ping`. The memory limit of the server is 2 GiB. JSON is read and written by a module of
+  the crate, without a dependency.
+- The plugin `streamlog` declares the server (`mcpServers` in its manifest, with
+  `--root ${CLAUDE_PROJECT_DIR}`).
+- A budget for the parallel runtime: `Config::budget`, the transitions a run may take;
+  `Event::Paused` when it is spent, with every task held at a safe point (a worker takes a
+  turn's transitions from the budget first and gives back what it did not use, so a run
+  takes exactly its budget); `Machine::resume`, `set_budget`, `hold` and `budget_left`.
+  With a budget no search hands parts to other workers. Tests in `tests/pause.rs` (a run
+  pauses and goes on with the same labels on one, two and four workers; on one worker it
+  pauses at the same point every time; a pause is neither quiescence nor a deadlock; a
+  budget of exactly the transitions of a run completes it; nothing moves while paused;
+  `hold`), and a loom model, `a_paused_run_loses_no_wake_up`: a channel's wake protocol
+  under a budget of two transitions, so that the run pauses at every point of it. It runs
+  at one preemption (37,451 executions); at two it passed once with 3,930,083 executions
+  in six minutes, and at three it did not end in twenty.
+- The parser records where every item ends; `streamlog_syntax::item_spans` gives the items
+  of a file with their kind, name and extent, and `load_with` loads a program with every
+  file read through a given function.
+
+### Changed (0.1.17)
+
+- Loading for the command line goes through one module (`loading.rs`) that returns the
+  messages as data, for the command line to print and the server to return. The output of
+  the command line is unchanged.
+- `streamlog test` keeps its results as data per file (passed, failed, skipped, and for
+  the server's runs with a budget, not concluded).
 
 ### Fixed (0.1.16)
 

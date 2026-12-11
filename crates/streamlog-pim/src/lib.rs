@@ -69,6 +69,14 @@ pub struct Config {
     pub engine: Option<Arc<dyn Engine>>,
     /// Test mode: the batch record and the test event sequence of §5.1 are written here.
     pub record: Option<SharedLog>,
+    /// The transitions the run may take before it pauses (`Event::Paused`); none: no
+    /// limit. `Machine::resume` grants more. A worker takes the transitions of a turn from
+    /// the budget before the turn and gives back what the turn did not use, so the run
+    /// takes exactly this many transitions, steps of pure searches included, and then
+    /// holds every task at a safe point (F1). With a budget no search splits (`orpar`),
+    /// so every step is a step of its own task's turn. On one worker the point at which
+    /// a run pauses is the same every time.
+    pub budget: Option<u64>,
 }
 
 impl Default for Config {
@@ -81,6 +89,7 @@ impl Default for Config {
             batch: Some(Policy::default()),
             engine: None,
             record: None,
+            budget: None,
         }
     }
 }
@@ -172,11 +181,24 @@ fn worker(rt: &Shared, index: u64) {
             }
         };
         next = match work {
-            Work::Task(task) => match task::run(task, rt, Mode::Quantum(turn)) {
-                // A task that is still runnable goes to the back of the queue (F2), or on,
-                // if no other task is waiting.
-                Ran::Yielded(task) => rt.requeue(task).map(Work::Task),
-                _ => rt.next_work(true),
+            Work::Task(task) => match rt.grant(turn) {
+                // The budget of the run is spent: the task goes back to where it was, and
+                // the worker waits for more.
+                0 => {
+                    rt.hold_back(Work::Task(task));
+                    rt.next_work(false)
+                }
+                granted => {
+                    let mut left = granted;
+                    let ran = task::run_within(task, rt, Mode::Quantum(granted), &mut left);
+                    rt.refund(left);
+                    match ran {
+                        // A task that is still runnable goes to the back of the queue (F2),
+                        // or on, if no other task is waiting.
+                        Ran::Yielded(task) => rt.requeue(task).map(Work::Task),
+                        _ => rt.next_work(true),
+                    }
+                }
             },
             // A part of the search of some task's `all` (`orpar`), for as many turns as
             // nothing else wants the worker.
@@ -226,6 +248,32 @@ impl Machine {
     /// a stop nothing more comes.
     pub fn wait_event(&self) -> Event {
         self.rt.wait_event()
+    }
+
+    /// Sets the budget of a run with a budget (`Config::budget`) to exactly `transitions`,
+    /// dropping what was left of it, and lets it go on: what a host that grants budgets in
+    /// slices uses after each `Event::Paused`.
+    pub fn set_budget(&self, transitions: u64) {
+        self.rt.set_budget(transitions);
+    }
+
+    /// Pauses a run with a budget (`Config::budget`) at its next safe points, whatever is
+    /// left of the budget: `Event::Paused` follows, and `resume` lets it go on (with what was
+    /// left, plus what it grants). Without a budget, nothing happens.
+    pub fn hold(&self) {
+        self.rt.hold();
+    }
+
+    /// The transitions a run with a budget (`Config::budget`) may still take; `None`
+    /// without one.
+    pub fn budget_left(&self) -> Option<u64> {
+        self.rt.budget_left()
+    }
+
+    /// More transitions for a run with a budget (`Config::budget`), after
+    /// `Event::Paused` or before: the run goes on until it has taken them too.
+    pub fn resume(&self, transitions: u64) {
+        self.rt.resume(transitions);
     }
 
     /// The input `c?v` (R-IN). Refused, with nothing changed, unless a task is at a
@@ -342,6 +390,8 @@ impl Uncontrolled for UncontrolledRun {
             }
             Some(Event::Stopped(Stop::Resource(why))) => Err(format!("resource stop: {why}")),
             Some(Event::Stopped(Stop::Fault(why))) => Err(format!("fault: {why}")),
+            // The harness runs without a budget, so nothing pauses.
+            Some(Event::Paused) => Err("the run paused, and the harness gives it no budget".into()),
             None => Err(format!(
                 "the watchdog expired: no observation within {:?} ({:?})",
                 self.watchdog,

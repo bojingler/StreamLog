@@ -101,6 +101,12 @@ Things to know:
 
 - `wait_event()` blocks without limit, because a StreamLog run has no time limit. Use
   `next_event(timeout)` when the host must stay responsive.
+- To bound a run by work rather than by time, give it `Config { budget: Some(n), .. }`: it
+  takes exactly `n` transitions, then `Event::Paused` comes with every task held at a safe
+  point. `resume(m)` grants `m` more, `set_budget(m)` sets the budget to exactly `m`,
+  `hold()` pauses it at once whatever is left, and `budget_left()` says what is. A pause is
+  no outcome: the run goes on when it gets more. With a budget no search is split across
+  workers, and on one worker the point of every pause is the same in every run.
 - A run that waits for input never ends by itself (that is the semantics, not a hang).
   Decide in the host when the environment is done, and call `interrupt()`.
 - Inputs can be offered only while a task is receiving. To queue inputs ahead, keep them

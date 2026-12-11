@@ -69,6 +69,7 @@ fn run_pim(code: &Arc<Code>, workers: usize, inputs: Vec<Term>) -> Vec<Term> {
                 return sent;
             }
             Some(Event::Stopped(why)) => panic!("stopped: {why:?}"),
+            Some(Event::Paused) => panic!("a run without a budget paused"),
             None => panic!("no event within two minutes"),
         }
     }

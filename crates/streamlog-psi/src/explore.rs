@@ -320,6 +320,9 @@ pub struct Exploration {
     /// fewer cycles but needs no renaming; the tests hold the two to the same answers where
     /// both are finite.
     pub up_to_renaming: bool,
+    /// A backstop of time: an exploration still running then stops, incomplete. Where it
+    /// stops depends on the clock, unlike the other bounds.
+    pub deadline: Option<std::time::Instant>,
 }
 
 impl Default for Exploration {
@@ -330,6 +333,7 @@ impl Default for Exploration {
             keep: 100,
             validating: true,
             up_to_renaming: true,
+            deadline: None,
         }
     }
 }
@@ -404,6 +408,11 @@ pub fn every_run(
     'explore: while let Some((state, tasks, pos, at)) = queue.pop_front() {
         if streamlog_memory::exceeded() {
             runs.incomplete = Some("the exploration filled the memory the process may use".into());
+            break;
+        }
+        if options.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            runs.incomplete =
+                Some("the exploration took its time (not reproducible: it depends on the clock)".into());
             break;
         }
         if options.validating {

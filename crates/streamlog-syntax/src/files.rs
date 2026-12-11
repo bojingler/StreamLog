@@ -71,6 +71,7 @@ pub(crate) fn assemble(
     syntax: Syntax,
     path: Option<&Path>,
     query: Option<&str>,
+    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
 ) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
     let dir = path.map(|p| p.parent().map(Path::to_path_buf).unwrap_or_default());
@@ -80,7 +81,7 @@ pub(crate) fn assemble(
     if let Some(canonical) = path.and_then(|p| std::fs::canonicalize(p).ok()) {
         seen.insert(canonical.display().to_string(), 0);
     }
-    let visited = visit(0, &mut files, &mut seen);
+    let visited = visit(0, &mut files, &mut seen, read_file);
     let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
     visited.map_err(|d| vec![named(d, &names)])?;
     let mut vars = Vec::new();
@@ -159,7 +160,12 @@ fn read(src: &str, syntax: Syntax, file: u32) -> Result<SProgram, Diag> {
 }
 
 /// Reads the files that file `i` includes, depth first, each once.
-fn visit(i: usize, files: &mut Vec<File>, seen: &mut BTreeMap<String, usize>) -> Result<(), Diag> {
+fn visit(
+    i: usize,
+    files: &mut Vec<File>,
+    seen: &mut BTreeMap<String, usize>,
+    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+) -> Result<(), Diag> {
     let includes = files[i].prog.includes.clone();
     for (target, pos) in includes {
         let module = matches!(target, SInclude::Module(_));
@@ -190,7 +196,7 @@ fn visit(i: usize, files: &mut Vec<File>, seen: &mut BTreeMap<String, usize>) ->
                 let canonical = std::fs::canonicalize(&full).map_err(|e| {
                     Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()))
                 })?;
-                let src = std::fs::read_to_string(&canonical).map_err(|e| {
+                let src = read_file(&full).map_err(|e| {
                     Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()))
                 })?;
                 let parent = full.parent().map(Path::to_path_buf);
@@ -212,7 +218,7 @@ fn visit(i: usize, files: &mut Vec<File>, seen: &mut BTreeMap<String, usize>) ->
         })?;
         seen.insert(key, index);
         files.push(File { name, module, dir, prog });
-        visit(index, files, seen)?;
+        visit(index, files, seen, read_file)?;
     }
     Ok(())
 }

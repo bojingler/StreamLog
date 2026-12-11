@@ -87,7 +87,8 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Dia
 /// but no files.
 pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     streamlog_core::deep(|| {
-        let (surface, names, _) = files::assemble(src, syntax, path, None)?;
+        let (surface, names, _) =
+            files::assemble(src, syntax, path, None, &mut |p| std::fs::read_to_string(p))?;
         lower_with_warnings(&surface).map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect())
     })
 }
@@ -105,11 +106,87 @@ pub fn load_query(
     query: &str,
 ) -> Result<(Program, Vec<String>), Vec<Diag>> {
     streamlog_core::deep(|| {
-        let (surface, names, vars) = files::assemble(src, syntax, path, Some(query))?;
+        let (surface, names, vars) =
+            files::assemble(src, syntax, path, Some(query), &mut |p| std::fs::read_to_string(p))?;
         let (prog, _) = lower_with_warnings(&surface)
             .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
         Ok((prog, vars))
     })
+}
+
+/// Reads, parses and lowers a program as [`load_in`] does, asked `query` if there is one
+/// (as [`load_query`]), with every file that an include line leads to read by `read`:
+/// what the workspace server uses to keep reads inside its directory and to check a
+/// program with a file it is editing. The program, the variables of the query (none
+/// without one), and the warnings.
+pub fn load_with(
+    src: &str,
+    syntax: Syntax,
+    path: Option<&Path>,
+    query: Option<&str>,
+    read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
+) -> LoadedWith {
+    streamlog_core::deep(|| {
+        let (surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
+        let (prog, warnings) = lower_with_warnings(&surface)
+            .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
+        let warnings = warnings.into_iter().map(|d| files::named(d, &names)).collect();
+        Ok((prog, vars, warnings))
+    })
+}
+
+/// What [`load_with`] gives: the program, the variables of the query and the warnings, or
+/// the diagnostics.
+pub type LoadedWith = Result<(Program, Vec<String>, Vec<Diag>), Vec<Diag>>;
+
+/// What an item of a file is ([`item_spans`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ItemKind {
+    Data,
+    Ext,
+    Pred,
+    Table,
+    Proc,
+    Clause,
+    Main,
+}
+
+/// An item of a file as written: its kind, the name it declares or gives a clause to
+/// (`main` for the initial process), and where it begins and ends (its first and its last
+/// token; the end is just after the last character).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemSpan {
+    pub kind: ItemKind,
+    pub name: String,
+    pub start: Pos,
+    pub end: Pos,
+}
+
+/// The items of the text of one file, in order, as the workspace server needs them to show
+/// and to replace definitions. Include lines are not items.
+pub fn item_spans(src: &str, syntax: Syntax) -> Result<Vec<ItemSpan>, Diag> {
+    use ast::SItem;
+    let read = match syntax {
+        Syntax::Formal => parser::read_formal(src, 0)?,
+        Syntax::Kl1 => kl1::read_kl1(src, 0)?,
+    };
+    Ok(read
+        .items
+        .iter()
+        .zip(&read.extents)
+        .map(|(item, &(start, end))| {
+            let (kind, name) = match item {
+                SItem::Data { name, .. } => (ItemKind::Data, name.clone()),
+                SItem::Ext { name, .. } => (ItemKind::Ext, name.clone()),
+                SItem::Pred { name, .. } => (ItemKind::Pred, name.clone()),
+                SItem::Table { name, .. } => (ItemKind::Table, name.clone()),
+                SItem::Proc { name, .. } => (ItemKind::Proc, name.clone()),
+                SItem::Clause { head, .. } => (ItemKind::Clause, head.clone()),
+                SItem::Main { .. } => (ItemKind::Main, "main".to_string()),
+            };
+            ItemSpan { kind, name, start, end }
+        })
+        .collect())
 }
 
 /// The line `line` of `src` with a mark under the column `col`, both counted from 1 in

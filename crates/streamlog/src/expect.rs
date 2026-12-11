@@ -35,12 +35,40 @@ pub struct Options {
     pub device: Option<String>,
     /// Whether the reference runs check configuration typing after every transition.
     pub validating: bool,
+    /// The transitions each run may take (the workspace server): a run that spends them
+    /// leaves its file not concluded, rather than failed. None on the command line.
+    pub budget: Option<u64>,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { paths: Vec::new(), runs: 3, max_steps: 100_000, device: None, validating: true }
+        Options {
+            paths: Vec::new(),
+            runs: 3,
+            max_steps: 100_000,
+            device: None,
+            validating: true,
+            budget: None,
+        }
     }
+}
+
+/// What the test of one file found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Passed,
+    Failed,
+    /// A file without an initial process: a file to include.
+    Skipped,
+    /// A run spent the budget it was given: nothing is concluded about the file.
+    Incomplete,
+}
+
+/// A file tested: its name, the verdict, and the lines that `streamlog test` prints for it.
+pub struct FileResult {
+    pub file: String,
+    pub verdict: Verdict,
+    pub lines: Vec<String>,
 }
 
 /// The program files under a path: the path itself if it is a file, and the `.sl` and
@@ -88,64 +116,82 @@ fn checked(name: &str, src: &str, syntax: Syntax) -> Result<Program, Vec<String>
 }
 
 pub fn test(options: &Options) -> ExitCode {
+    let results = match test_files(options, &mut |result| {
+        for line in &result.lines {
+            println!("{line}");
+        }
+    }) {
+        Ok(results) => results,
+        Err((status, why)) => {
+            eprintln!("streamlog: {why}");
+            return ExitCode::from(status);
+        }
+    };
+    let count = |v| results.iter().filter(|r| r.verdict == v).count();
+    let tested = results.len() - count(Verdict::Skipped);
+    println!("{} of {tested} files passed", count(Verdict::Passed));
+    ExitCode::from(if count(Verdict::Passed) == tested { 0 } else { 1 })
+}
+
+/// Tests the files of `options`, handing each result to `each` as soon as it is known, and
+/// gives them all; or the status and the reason why nothing could be tested.
+pub fn test_files(
+    options: &Options,
+    each: &mut dyn FnMut(&FileResult),
+) -> Result<Vec<FileResult>, (u8, String)> {
     let mut files = Vec::new();
     for path in &options.paths {
-        if let Err(why) = collect(Path::new(path), &mut files) {
-            eprintln!("streamlog: {why}");
-            return ExitCode::from(EX_NOINPUT);
-        }
+        collect(Path::new(path), &mut files).map_err(|why| (EX_NOINPUT, why))?;
     }
     if let Some(device) = &options.device {
         if let Err(why) = streamlog_devices::probe(device) {
-            eprintln!("streamlog: the device `{device}` cannot be used: {why}");
-            return ExitCode::from(EX_UNAVAILABLE);
+            return Err((EX_UNAVAILABLE, format!("the device `{device}` cannot be used: {why}")));
         }
     }
-    let (mut failed, mut skipped) = (0, 0);
+    let mut results = Vec::new();
     for file in &files {
-        match one(file, options) {
-            Some(true) => {}
-            Some(false) => failed += 1,
-            None => skipped += 1,
-        }
+        let result = one(file, options);
+        each(&result);
+        results.push(result);
     }
-    let tested = files.len() - skipped;
-    println!("{} of {tested} files passed", tested - failed);
-    ExitCode::from(if failed == 0 { 0 } else { 1 })
+    Ok(results)
 }
 
-/// Tests one file and says how it went: true if it passed, `None` if it is a file for others
-/// to include, without an initial process, which is checked as part of the files that
-/// include it.
-fn one(file: &Path, options: &Options) -> Option<bool> {
+/// Tests one file. A file without an initial process is a file for others to include, and
+/// is checked as part of the files that include it.
+fn one(file: &Path, options: &Options) -> FileResult {
     let name = file.display().to_string();
-    let src = match std::fs::read_to_string(file) {
-        Ok(src) => src,
+    let mut lines = Vec::new();
+    let verdict = match std::fs::read_to_string(file) {
         Err(e) => {
-            println!("FAIL {name}: {e}");
-            return Some(false);
+            lines.push(format!("FAIL {name}: {e}"));
+            Verdict::Failed
+        }
+        Ok(src) => {
+            let syntax = Syntax::of_path(&name);
+            if has_initial_process(&src, syntax) {
+                judge(&name, &src, syntax, options, &mut lines)
+            } else {
+                lines.push(format!("skip {name} (no initial process: a file to include)"));
+                Verdict::Skipped
+            }
         }
     };
-    let syntax = Syntax::of_path(&name);
-    if !has_initial_process(&src, syntax) {
-        println!("skip {name} (no initial process: a file to include)");
-        return None;
-    }
-    Some(judge(&name, &src, syntax, options))
+    FileResult { file: name, verdict, lines }
 }
 
 /// Tests the program of one file.
-fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
+fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut Vec<String>) -> Verdict {
     let expected_errors = directives(src, "expect-error");
     let prog = checked(name, src, syntax);
     if !expected_errors.is_empty() {
         return match prog {
             Ok(_) => {
-                println!(
+                report.push(format!(
                     "FAIL {name}: accepted, but it must be rejected with `{}`",
                     expected_errors.join("`, `")
-                );
-                false
+                ));
+                Verdict::Failed
             }
             Err(messages) => {
                 let missing: Vec<&String> = expected_errors
@@ -153,14 +199,14 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
                     .filter(|text| !messages.iter().any(|m| m.contains(text.as_str())))
                     .collect();
                 if missing.is_empty() {
-                    println!("ok   {name} (rejected as expected)");
-                    true
+                    report.push(format!("ok   {name} (rejected as expected)"));
+                    Verdict::Passed
                 } else {
-                    println!("FAIL {name}: rejected, but no message contains `{}`", missing[0]);
+                    report.push(format!("FAIL {name}: rejected, but no message contains `{}`", missing[0]));
                     for m in &messages {
-                        println!("  {m}");
+                        report.push(format!("  {m}"));
                     }
-                    false
+                    Verdict::Failed
                 }
             }
         };
@@ -168,17 +214,17 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
     let prog = match prog {
         Ok(prog) => prog,
         Err(messages) => {
-            println!("FAIL {name}: not accepted by `streamlog check`");
+            report.push(format!("FAIL {name}: not accepted by `streamlog check`"));
             for m in &messages {
-                println!("  {m}");
+                report.push(format!("  {m}"));
             }
-            return false;
+            return Verdict::Failed;
         }
     };
     let allowed = directives(src, "events");
     if allowed.is_empty() {
-        println!("ok   {name} (checked; it has no % events:)");
-        return true;
+        report.push(format!("ok   {name} (checked; it has no % events:)"));
+        return Verdict::Passed;
     }
     let input = directives(src, "input");
     let max_steps = match directives(src, "max-steps").first() {
@@ -186,14 +232,23 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
         Some(n) => match n.replace('_', "").parse() {
             Ok(n) => n,
             Err(_) => {
-                println!("FAIL {name}: `% max-steps: {n}` is not a number of steps");
-                return false;
+                report.push(format!("FAIL {name}: `% max-steps: {n}` is not a number of steps"));
+                return Verdict::Failed;
             }
         },
     };
     let lines = || -> runs::Input<'_> { Box::new(input.iter().cloned()) };
-    let (mut passed, mut bad) = (0, 0);
+    // A budget of the server bounds every run; a reference run that reaches it, below the
+    // file's own step limit, is cut off like a parallel run that pauses.
+    let max_steps =
+        options.budget.map_or(max_steps, |b| max_steps.min(usize::try_from(b).unwrap_or(usize::MAX)));
+    let budget_bounds = options.budget.is_some_and(|b| usize::try_from(b).is_ok_and(|b| b == max_steps));
+    let (mut passed, mut bad, mut cut) = (0, 0, 0);
     let mut judge = |label: &str, status: u8, out: Captured| {
+        if status == runs::PAUSED || (status == 5 && budget_bounds && label.starts_with("ref")) {
+            cut += 1;
+            return;
+        }
         let trace = out.lines.into_inner().join(" ");
         if status <= 4 && allowed.contains(&trace) {
             passed += 1;
@@ -202,13 +257,13 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
         bad += 1;
         // The first failing run of a file is shown in full; the others are counted.
         if bad == 1 {
-            println!("FAIL {name}: {label} (status {status})");
-            println!("  got:      {trace}");
+            report.push(format!("FAIL {name}: {label} (status {status})"));
+            report.push(format!("  got:      {trace}"));
             for a in &allowed {
-                println!("  allowed:  {a}");
+                report.push(format!("  allowed:  {a}"));
             }
             for line in out.diagnostics.into_inner().lines().take(20) {
-                println!("  stderr:   {line}");
+                report.push(format!("  stderr:   {line}"));
             }
         }
     };
@@ -227,6 +282,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
             config.quantum = quantum;
         }
         config.batch = Some(Policy::default());
+        config.budget = options.budget;
         let options = PimOptions { config, trace: true, device: options.device.clone() };
         let out = Captured::default();
         let status = runs::parallel(&prog, &options, lines(), &out);
@@ -246,11 +302,17 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
         let (status, out) = parallel(None, None);
         judge("run", status, out);
     }
-    if bad == 0 {
-        println!("ok   {name} ({passed} runs)");
-        true
+    if bad > 0 {
+        report.push(format!("     {bad} of {} runs of {name} failed", passed + bad + cut));
+        Verdict::Failed
+    } else if cut > 0 {
+        report.push(format!(
+            "cut  {name}: {cut} of {} runs spent their budget of transitions; nothing is concluded",
+            passed + cut
+        ));
+        Verdict::Incomplete
     } else {
-        println!("     {bad} of {} runs of {name} failed", passed + bad);
-        false
+        report.push(format!("ok   {name} ({passed} runs)"));
+        Verdict::Passed
     }
 }

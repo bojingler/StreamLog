@@ -411,12 +411,19 @@ pub fn split(mut task: Box<Task>, rt: &Shared) -> Result<(Box<Task>, Box<Task>),
 }
 
 /// Executes transitions of `task` until it yields.
-pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
-    let code: &Code = &rt.code;
+pub fn run(task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
     let mut budget = match mode {
         Mode::Quantum(n) | Mode::Release(n) | Mode::Commit(n) => n,
         Mode::Prefix => u32::MAX,
     };
+    run_within(task, rt, mode, &mut budget)
+}
+
+/// As [`run`], with the transitions the call may take in `budget`, which it counts down:
+/// what is left of it when the call returns says how many the call took (a run with a
+/// budget of its own, `Config::budget`, gives back what a turn did not use).
+pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32) -> Ran {
+    let code: &Code = &rt.code;
     loop {
         // The memory limit of the process, at every transition: a single one allocates
         // little, except for the terms it builds.
@@ -424,14 +431,14 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
             rt.memory_stop();
             return Ran::Stopped;
         }
-        if budget == 0 {
+        if *budget == 0 {
             return match mode {
                 // A safe point: every transition counts against the quantum (F1).
                 Mode::Quantum(_) | Mode::Prefix => Ran::Yielded(task),
                 Mode::Release(_) | Mode::Commit(_) => Ran::Budget(task),
             };
         }
-        budget -= 1;
+        *budget -= 1;
         let base = task.base;
         let node = code.node(task.node);
         if mode == Mode::Prefix && !matches!(node, CProc::NewFut { .. }) {
@@ -691,14 +698,14 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                 Err(same) => task = same,
             },
             // R-QUERY, R-SEARCH, then R-ONCE-YES or R-ONCE-NO
-            CProc::Once(query, next) => match task.first(rt, *query, &mut budget, mode) {
+            CProc::Once(query, next) => match task.first(rt, *query, budget, mode) {
                 None => {}
                 Some(Ok(true)) => task.node = *next,
                 Some(Ok(false)) => return raise(task, rt, ErrorValue::Fail),
                 Some(Err(why)) => return fault(task, rt, &why),
             },
             // R-QUERY, R-SEARCH, then R-IF-YES or R-IF-NO
-            CProc::If(query, then, otherwise) => match task.first(rt, *query, &mut budget, mode) {
+            CProc::If(query, then, otherwise) => match task.first(rt, *query, budget, mode) {
                 None => {}
                 Some(Ok(true)) => task.node = *then,
                 Some(Ok(false)) => task.node = *otherwise,
@@ -746,7 +753,7 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                     // the tree that it handed over (or-parallel `all`, `orpar`).
                     AllKind::Dfs if task.search.is_none() && task.record.is_some() => {
                         let record = task.record.clone().expect("a record");
-                        match orpar::finish(rt, &record, &mut budget) {
+                        match orpar::finish(rt, &record, budget) {
                             None => continue,
                             Some(Err(why)) => return fault(task, rt, &why),
                             Some(Ok(found)) => {
@@ -758,7 +765,7 @@ pub fn run(mut task: Box<Task>, rt: &Shared, mode: Mode) -> Ran {
                         }
                     }
                     // R-QUERY, R-SEARCH and R-ALL-ANS until the search is exhausted
-                    AllKind::Dfs => match task.seek(code, *query, &mut budget) {
+                    AllKind::Dfs => match task.seek(code, *query, budget) {
                         Found::Paused => {
                             // Workers that wait take over parts of the tree, on a turn of
                             // the machine's own scheduler.

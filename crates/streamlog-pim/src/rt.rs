@@ -140,6 +140,9 @@ pub enum Event {
     Label(Label),
     /// The state has become quiescent (§4.4): the run waits for the environment.
     Quiescent,
+    /// The budget of transitions of the run (`Config::budget`) is spent: no task moves
+    /// until `Machine::resume` grants more. Not an outcome; the run goes on after it.
+    Paused,
     /// The run has halted with this outcome.
     Halt(Outcome),
     Stopped(Stop),
@@ -212,6 +215,14 @@ pub struct Shared {
     pub answered: [std::sync::atomic::AtomicU64; 2],
     work: Condvar,
     stopping: AtomicBool,
+    /// The transitions the run may still take (`Config::budget`); `u64::MAX` without a
+    /// budget. Taken a turn at a time (`grant`), and what a turn did not use is given back.
+    remaining: AtomicU64,
+    /// The pause that the spent budget brought has been reported (`Event::Paused`).
+    paused: AtomicBool,
+    /// The host asked a run with a budget to pause now (`hold`): no transition is granted
+    /// until `resume`, as if the budget were spent.
+    held: AtomicBool,
     /// The futures that the initial task allocated before it split, by name (`inspect`).
     prefix: Mutex<BTreeMap<Symbol, u32>>,
     task_ids: AtomicU64,
@@ -222,6 +233,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(code: Arc<Code>, config: Config) -> Arc<Shared> {
         let ext = code.ext.iter().map(|_| Mutex::new(ExtChan::default())).collect();
+        let budget = config.budget.unwrap_or(u64::MAX);
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -257,6 +269,9 @@ impl Shared {
                 answered: Default::default(),
                 work: Condvar::new(),
                 stopping: AtomicBool::new(false),
+                remaining: AtomicU64::new(budget),
+                paused: AtomicBool::new(false),
+                held: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
                 task_ids: AtomicU64::new(0),
                 bulk,
@@ -443,6 +458,17 @@ impl Shared {
             if self.stopping.load(Ordering::SeqCst) {
                 return None;
             }
+            if self.remaining.load(Ordering::SeqCst) == 0 || self.held.load(Ordering::SeqCst) {
+                // The budget is spent: nothing is handed out until `resume`. The last
+                // worker to stop reports the pause, if work is left to do; with none left,
+                // the census decides whether the run waits or has halted, as without one.
+                let left = !queue.tasks.is_empty() || !queue.jobs.is_empty();
+                if queue.busy == 0 && left && !self.paused.swap(true, Ordering::SeqCst) {
+                    self.report(Event::Paused);
+                }
+                queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
             if let Some(task) = queue.tasks.pop_front() {
                 queue.busy += 1;
                 self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
@@ -478,8 +504,105 @@ impl Shared {
 
     /// Whether a worker waits for work that no job yet offered could give it: then a
     /// search splits off part of its tree (`orpar`).
+    /// With a budget (`Config::budget`) no search splits, so that every step it takes is
+    /// counted against the budget in the turns of its own task.
     pub fn wants_work(&self) -> bool {
-        self.config.workers > 1 && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
+        self.config.workers > 1
+            && self.config.budget.is_none()
+            && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
+    }
+
+    // -- the budget of transitions ------------------------------------------------------
+
+    /// Up to `want` transitions of the budget for one turn; all of them without a budget,
+    /// none when it is spent.
+    pub fn grant(&self, want: u32) -> u32 {
+        if self.config.budget.is_none() {
+            return want;
+        }
+        if self.held.load(Ordering::SeqCst) {
+            return 0;
+        }
+        let mut left = self.remaining.load(Ordering::SeqCst);
+        loop {
+            let take = left.min(u64::from(want));
+            match self.remaining.compare_exchange(left, left - take, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return take as u32,
+                Err(now) => left = now,
+            }
+        }
+    }
+
+    /// The transitions of a grant that a turn did not take.
+    pub fn refund(&self, unused: u32) {
+        if self.config.budget.is_some() && unused > 0 {
+            self.remaining.fetch_add(u64::from(unused), Ordering::SeqCst);
+        }
+    }
+
+    /// Work that a worker took but for which the budget had no transition left: back at the
+    /// head of the run queue, where it was (F2), and the worker no longer busy. It waits in
+    /// [`Shared::next_work`] until the budget grows.
+    pub fn hold_back(&self, work: Work) {
+        let mut queue = lock(&self.queue);
+        match work {
+            Work::Task(task) => {
+                queue.tasks.push_front(task);
+                self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+            }
+            Work::Job(job) => {
+                queue.jobs.push_front(job);
+                self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+            }
+        }
+        queue.busy -= 1;
+    }
+
+    /// The transitions a run with a budget may still take; `None` without a budget. While
+    /// the run is paused this is 0, and the transitions taken are the budget granted.
+    pub fn budget_left(&self) -> Option<u64> {
+        self.config.budget.map(|_| self.remaining.load(Ordering::SeqCst))
+    }
+
+    /// More transitions for a run with a budget: the workers that wait for them go on.
+    pub fn resume(&self, more: u64) {
+        let queue = lock(&self.queue);
+        if self.config.budget.is_some() {
+            let left = self.remaining.load(Ordering::SeqCst);
+            self.remaining.store(left.saturating_add(more), Ordering::SeqCst);
+            self.held.store(false, Ordering::SeqCst);
+            self.paused.store(false, Ordering::SeqCst);
+        }
+        drop(queue);
+        self.work.notify_all();
+    }
+
+    /// Sets the budget of a paused run with a budget to exactly `transitions`, whatever was
+    /// left of it, and lets the run go on. Without a budget, nothing happens.
+    pub fn set_budget(&self, transitions: u64) {
+        let queue = lock(&self.queue);
+        if self.config.budget.is_some() {
+            self.remaining.store(transitions, Ordering::SeqCst);
+            self.held.store(false, Ordering::SeqCst);
+            self.paused.store(false, Ordering::SeqCst);
+        }
+        drop(queue);
+        self.work.notify_all();
+    }
+
+    /// Pauses a run with a budget at its next safe points, whatever is left of the budget:
+    /// the workers finish their turns and wait, and `Event::Paused` follows as when the
+    /// budget is spent. `resume` lets it go on. Without a budget, nothing happens.
+    pub fn hold(&self) {
+        if self.config.budget.is_none() {
+            return;
+        }
+        let queue = lock(&self.queue);
+        self.held.store(true, Ordering::SeqCst);
+        // A worker that waits for work while some is queued is woken to see the hold and
+        // report the pause, if it is the last.
+        drop(queue);
+        self.work.notify_all();
     }
 
     /// Whether a job under a worker may go on for another turn rather than go back to the

@@ -418,6 +418,7 @@ fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
                 Some(Event::Stopped(Stop::Fault(why))) => {
                     return Err(format!("the runtime reached a state without a rule: {why}"));
                 }
+                Some(Event::Paused) => return Err("a run without a budget paused".into()),
                 None => {
                     let _ = machine.interrupt();
                     break Ending::Open;

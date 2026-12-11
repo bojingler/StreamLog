@@ -241,6 +241,10 @@ pub struct SProgram {
     pub included: BTreeMap<String, String>,
     /// Where the places that a message of the checker names begin (`Sources::spots`).
     pub spots: BTreeMap<String, streamlog_core::Spot>,
+    /// Where each item begins and ends in the text it was read from, one entry per item
+    /// as read (several items read from one declaration share it); empty once the items
+    /// have been translated.
+    pub extents: Vec<(Pos, Pos)>,
 }
 
 /// What an `include` line names (docs/syntax.md, *Included files*).

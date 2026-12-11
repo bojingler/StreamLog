@@ -97,10 +97,14 @@ What the language has:
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
   answers come in the order of the reference machine.
+- **A workspace for an assistant.** `streamlog mcp` serves the programs of a directory over
+  the Model Context Protocol: check, show, define and remove definitions (a file is written
+  only if the whole program still checks), queries and runs that pause at a budget of steps
+  and go on, every interleaving, tests, and a transcript you can watch.
 
 ## Status
 
-Version `0.1.16`, the sixteenth push after the first alpha release `0.1.0`, implementing
+Version `0.1.17`, the seventeenth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -141,6 +145,8 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 18 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
 | Command line (`streamlog check`, `fmt`, `run`, `ref run`, `ref explore`, `query`, `test`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works; a message about a program names its file, line and column and shows the line of the source. `ref explore` reports only fair runs as never ending and takes states up to renaming (since `0.1.16`; before, any cycle of states counted) |
 | Queries (`streamlog query`, `streamlog_pim::Answers`) | works; the answers of the pure engine, one at a time, are those of the reference traversal in order and multiplicity, on the queries of the tests |
+| Workspace server (`streamlog mcp`) | first step since `0.1.17`: nine tools over MCP 2026-07-28 and the handshake of 2025-11-25 and 2025-06-18, checked writes, budgets of steps with the five states of a run, handles, cancellation, the transcript; tested in conversation over pipes. Live runs and the reference machine one transition at a time come next (ROADMAP) |
+| Budgets of the parallel runtime (`Config::budget`, `Event::Paused`) | works; a run takes exactly its budget and pauses with every task at a safe point; model-checked with loom: a run paused every two transitions loses no wake-up (at one preemption in every run of the model check; at two, 3,930,083 executions, once) |
 | The programs of release 0.2 (`examples/`): the sieve, Hamming, quicksort, the queens, Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a derivative, a convex hull, a bank account, a ring and a tree of tasks | all fourteen show their traces on both machines (`streamlog test examples`); a tree of a million tasks, the queens of ten and the classic sudoku run on the parallel runtime in the tests |
 | Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal; R26, R27 and R29 are checked examples. The proof found one gap in §4.1, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), which v0.10.1 corrects; Theorem 1 is proved for the corrected definition, and R30 is a checked example. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3), Lemma 10(c) and R28. See [`proofs/README.md`](proofs/README.md) |
 
@@ -380,6 +386,7 @@ cargo run -p streamlog -- test examples --no-validate              # the classic
 cargo run -p streamlog -- test lib/tests                           # the standard library, held to its tests
 cargo run -p streamlog -- ref explore conformance/examples/ex1.sl  # every interleaving: traces, deadlocks, endless runs
 cargo run -p streamlog -- query examples/queens.kl1 'place(8, 8, [], Qs)' --answers 2   # the first two placements
+cargo run -p streamlog -- mcp --root examples           # the workspace server, on standard input and output
 ```
 
 `run` executes a program on the parallel runtime and `ref run` on the reference machine.
@@ -455,6 +462,15 @@ StreamLog programs, in `.claude/skills/`:
 | `streamlog-run-and-test` | The command line, exit statuses and diagnostics, debugging, and tests with `% events:` through `streamlog test` |
 | `streamlog-bulk-queries` | `all`, `tabled all` and `@gpu all`, GPU eligibility, devices and batching |
 | `streamlog-embedding` | Running programs from a Rust host, or from any program over pipes |
+
+The plugin also declares the workspace server, `streamlog mcp` (*docs/syntax.md*, *The
+workspace server*), with the project as its directory: its tools appear in Claude Code as
+`mcp__plugin_streamlog_streamlog__check` and so on, and `/mcp` lists it. It needs
+`streamlog` on the `PATH` (`cargo install --path crates/streamlog`); without it, `/mcp`
+shows the server as failed and the skills go on working through the command line. Its writes
+(`define`, `remove`) bypass Claude Code's own edit permissions and change tracking, so keep
+the project under version control. Watch what it does with `tail -f
+.streamlog/transcript.log`.
 
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
 your own, add the repository as a plugin marketplace and install the plugin `streamlog`:

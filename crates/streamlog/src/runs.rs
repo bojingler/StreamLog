@@ -22,6 +22,10 @@ pub fn stdin() -> Input<'static> {
     Box::new(io::stdin().lock().lines().map_while(Result::ok))
 }
 
+/// The status with which [`parallel`] ends a run that spent its budget of transitions
+/// (`Config::budget`): no status of a run, and not concluded.
+pub const PAUSED: u8 = 200;
+
 /// Where a run writes: its lines of standard output, and its diagnostics.
 pub trait Output {
     /// One line of standard output: an event, or the outcome.
@@ -62,10 +66,12 @@ impl Output for Captured {
 }
 
 /// The environment of a run: one input per line.
-struct Lines<'a> {
-    prog: &'a Program,
-    lines: Input<'a>,
-    out: &'a dyn Output,
+/// The environment of a run: input lines, read whenever the run waits (the reference
+/// machine reads them through [`Environment`], the runtime's loop through `next_input`).
+pub struct Lines<'a> {
+    pub prog: &'a Program,
+    pub lines: Input<'a>,
+    pub out: &'a dyn Output,
 }
 
 impl Environment for Lines<'_> {
@@ -77,7 +83,7 @@ impl Environment for Lines<'_> {
 impl Lines<'_> {
     /// The next well-formed input for a channel on which a task is receiving; `None` at
     /// the end of the input.
-    fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+    pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
         loop {
             // End of input: the environment has gone, and the run is ended from outside.
             let line = self.lines.next()?;
@@ -328,6 +334,15 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
             Event::Stopped(Stop::Fault(why)) => {
                 out.diagnostic(&format!("streamlog: internal error: {why}\n"));
                 return EX_INTERNAL;
+            }
+            // Only a run with a budget pauses (the workspace server's tests): it is not
+            // concluded. `streamlog run` gives none.
+            Event::Paused => {
+                out.diagnostic(&format!(
+                    "streamlog: the run spent its budget of transitions; {}",
+                    machine.interrupt()
+                ));
+                return PAUSED;
             }
         }
     }

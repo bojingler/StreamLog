@@ -72,6 +72,7 @@ fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) 
                 machine.offer(c, &Term::int(value)).unwrap_or_else(|e| panic!("{what}: {e}"));
             }
             Some(Event::Stopped(why)) => panic!("{what}: the run was stopped: {why:?}"),
+            Some(Event::Paused) => panic!("{what}: a run without a budget paused"),
             None => {
                 panic!("{what}: no event within {WATCHDOG:?}; {:?}; {:?}", machine.census(), machine.trace())
             }

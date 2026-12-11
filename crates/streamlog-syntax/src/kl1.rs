@@ -828,14 +828,19 @@ pub(crate) fn read_kl1(src: &str, file: u32) -> Result<SProgram, Diag> {
     let mut p = Parser::new(lex_file(src, file)?);
     let mut items = Vec::new();
     let mut includes = Vec::new();
+    let mut extents = Vec::new();
     while p.peek() != &Tok::Eof {
         if let Some(line) = include(&mut p)? {
             includes.push(line);
             continue;
         }
-        items.extend(item(&mut p)?);
+        let start = p.pos();
+        let read = item(&mut p)?;
+        let end = p.last_end();
+        extents.extend(read.iter().map(|_| (start, end)));
+        items.extend(read);
     }
-    Ok(SProgram { items, includes, kl1: true, ..SProgram::default() })
+    Ok(SProgram { items, includes, extents, kl1: true, ..SProgram::default() })
 }
 
 /// An include directive, if one begins here: `:- include("geo.kl1").` names a file,

@@ -90,6 +90,10 @@ impl Parser {
     pub(crate) fn pos(&self) -> Pos {
         self.toks[self.i].pos
     }
+    /// Where the token read last ends: the end of the item just parsed.
+    pub(crate) fn last_end(&self) -> Pos {
+        self.toks[self.i.saturating_sub(1)].end
+    }
     pub(crate) fn bump(&mut self) -> Tok {
         let t = self.toks[self.i].tok.clone();
         if self.i + 1 < self.toks.len() {
@@ -924,14 +928,19 @@ impl Parser {
     pub(crate) fn program(&mut self) -> PResult<SProgram> {
         let mut items = Vec::new();
         let mut includes = Vec::new();
+        let mut extents = Vec::new();
         while self.peek() != &Tok::Eof {
             if let Some(include) = self.include()? {
                 includes.push(include);
                 continue;
             }
-            items.extend(self.item()?);
+            let start = self.pos();
+            let read = self.item()?;
+            let end = self.last_end();
+            extents.extend(read.iter().map(|_| (start, end)));
+            items.extend(read);
         }
-        Ok(SProgram { items, includes, ..SProgram::default() })
+        Ok(SProgram { items, includes, extents, ..SProgram::default() })
     }
 
     /// An `include` line of the formal syntax, if one begins here: `include "geo.sl"` names

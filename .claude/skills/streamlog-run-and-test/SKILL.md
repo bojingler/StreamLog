@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -108,6 +108,30 @@ no
 - Without a query, `streamlog query <file>` reads queries from standard input, one per
   line, after `?- `. After an answer, type `;` for the next or Enter to stop (`yes`); `no`
   means no further answer. The file is read again for each query, so edit and ask again.
+
+## The workspace server: `streamlog mcp`
+
+When the plugin `streamlog` is installed and `streamlog` is on the `PATH`, the same work can
+be done through the server's tools (`mcp__plugin_streamlog_streamlog__…`), which keep state
+between calls and return data rather than text. Prefer them over the shell when:
+
+- answers of a query are wanted a few at a time (`query`, then `next` with the handle);
+- a run should be watched in parts: `run` with a `budget` of transitions pauses, `next`
+  goes on, and on one worker it pauses at the same point every time;
+- a definition is to be changed: `define` writes the file only if the whole program from
+  `program` (its root file) still checks, and says what it did (`declaration replaced`,
+  clauses removed and added, the lines); `remove` refuses to delete what is still called.
+  Read the file afterwards rather than assuming its layout; tell the user that these writes
+  bypass the editor's change tracking.
+
+Each call of `run` or `next` ends in one of five states: `halted` (status 0 to 3),
+`stopped from outside` (the inputs given ran out, 4), `resource stop` (5), or `paused` (no
+status: give `next` a new budget). A result with `reproducible: false` was ended by the
+backstop of time; rerun with a smaller budget to get a point that repeats. `explore` says
+`complete: false` when a bound cut it off: then its `none` proves nothing. Events come as
+`--trace` prints them, so they can be copied into `% events:` lines. Every call is written
+to `.streamlog/transcript.log`, which the user can follow with `tail -f`. Paths are relative
+to the project; files outside it are refused.
 
 ## Reading diagnostics
 
