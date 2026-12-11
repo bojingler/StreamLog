@@ -941,6 +941,21 @@ A program is named by its **root file**, the one with `main`, relative to the di
 | `explore` | every interleaving, as `ref explore` (*Every interleaving*): the traces, the deadlocks with their schedules, a fair run that never ends; `complete` is false when a bound cut it off | nothing |
 | `test` | `streamlog test` on files or directories; a file whose runs spent their budget is *not concluded* rather than failed | nothing |
 | `next` | goes on with an open query (more answers) or a paused run (a new budget), or ends it with `close: true` | nothing |
+| `start` | starts a **live run**: as `run`, but when it is quiescent with no input left it stays open, *waiting*, with the channels it receives on | nothing |
+| `offer` | gives a live run an input (`c?v` or `c v`, R-IN) and lets it go on until it halts, waits again or spends its budget; an input for a channel that no task of the waiting run receives on is refused | nothing |
+| `events` | the events a run has kept, and for a paused run more of them, with a new budget; a waiting run stays waiting | nothing |
+| `stop` | ends a run from outside (status 4), with the events it kept and what the machine says of the state it ended in | nothing |
+| `ref_start` | starts the reference machine on a program, to be stepped; gives its state (below) | nothing |
+| `ref_step` | takes transitions of the reference machine: of the task named (`0.L`, `0.s1`), of the rule named (`R-SEND`, or `send`), or with neither the next ready task in turn, `count` of them (default 1, at most 10,000); `input` takes R-IN with that value on a task receiving on its channel. Each transition is given as its task, its rule and its label; a series ends early at R-HALT, when only inputs are enabled, or when the task or rule named has nothing enabled | nothing |
+| `ref_state` | the state of a stepped reference machine | nothing |
+
+The state of the reference machine lists every task with its status (`run`, `srch`,
+`waitf(φ)`, `waitc(c)`, `blk(c)`), its process and the transition it has enabled, named by
+its rule (`R-RECV`; `R-IN on inp: needs an input`; `none (suspended)`), then the mailboxes
+with their messages and capacity, the futures, and whether the state is well-typed: the
+validator of §4.1 runs after every transition and on every state shown, and checks the
+search invariant of a searching task against the traversal witness it carries, never by
+searching for a prefix, which can hang (R19).
 
 The tools that change nothing carry the annotation `readOnlyHint`; `define` and `remove`
 carry `destructiveHint`. Every result is given as text, the lines the command line would
@@ -983,14 +998,15 @@ a single step can be long; a call it ends is marked `reproducible: false`, and s
 later pause of that run. On the parallel runtime the budget is granted in slices of 4,096
 transitions; with one worker the point at which a run pauses is the same every time.
 
-A call leaves a run in one of five states:
+A call leaves a run in one of these states:
 
 | State | Meaning | `status` |
 | --- | --- | --- |
 | `halted` | R-HALT, `✓` or `δ`, with the deadlock report for `δ` | 0 to 3, as `streamlog run` |
 | `stopped from outside` | the inputs given were used up while the run waited, as at the end of standard input; also a run closed by `close` or to make room | 4 |
 | `resource stop` | the limit on tasks or memory | 5 |
-| `paused` | the budget is spent, the backstop took, or 10,000 events wait to be taken: `next` goes on | none: a paused run has no outcome |
+| `paused` | the budget is spent, the backstop took, or 10,000 events wait to be taken: `next` or `events` goes on | none: a paused run has no outcome |
+| `waiting` | a live run (`start`) is quiescent and has no input left: tasks receive on the channels named, and `offer` gives one an input | none: the run has not ended |
 
 A run that waits for the environment with inputs still to give takes the next one, as
 `streamlog run` reads standard input. A call returns at most 200 events and says how many
@@ -1000,8 +1016,9 @@ more are kept.
 the result and the transcript say which and what became of it (a run is stopped from
 outside). **Cancellation**: a call the client cancels (`notifications/cancelled`) stops at
 its next slice and gets no response; the answers or events it found stay with its handle
-and come with the next `next`, and a first `query` or `run` that is cancelled is dropped.
-`explore` and `test` stop at their bounds and at the backstop, not at a cancellation.
+and come with the next `next`, and a first `query`, `run` or `start` that is cancelled is
+dropped. A cancelled `explore` stops within 256 states, a cancelled `test` after the file
+it is testing; neither keeps anything to go on from.
 
 ### Files and the transcript
 
@@ -1188,7 +1205,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.17 (alpha), commit 8c123b2, specification v0.11
+streamlog 0.1.18 (alpha), commit 35f2044, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

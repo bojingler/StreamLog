@@ -18,7 +18,8 @@ pub mod validate;
 
 pub use controlled::ControlledRun;
 pub use explore::{
-    Coverage, Ending, Endless, Exploration, Move, RunEnd, Runs, admits, check_script, every_run, inspect,
+    Coverage, Ending, Endless, Exploration, Move, RunEnd, Runs, admits, check_script, every_run,
+    every_run_with, inspect,
 };
 pub use machine::{Enabled, Fired, Machine, Mailbox, Rule, State, Status, Task};
 pub use report::{deadlock_report, interruption_report};

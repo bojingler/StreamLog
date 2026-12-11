@@ -156,7 +156,24 @@ fn both_eras_of_the_protocol_are_served() {
     let names: Vec<&str> = tools.iter().map(|t| str_of(t, "name")).collect();
     assert_eq!(
         names,
-        ["check", "definitions", "define", "remove", "query", "run", "explore", "test", "next"]
+        [
+            "check",
+            "definitions",
+            "define",
+            "remove",
+            "query",
+            "run",
+            "explore",
+            "test",
+            "next",
+            "start",
+            "offer",
+            "events",
+            "stop",
+            "ref_start",
+            "ref_step",
+            "ref_state"
+        ]
     );
     for t in tools {
         let notes = t.get("annotations").unwrap();
@@ -464,4 +481,115 @@ fn definitions_show_every_name_and_one_name_as_written() {
         ":- pred ancestor(+person, -person).\nancestor(X, Y) :- parent(X, Y).\nancestor(X, Z) :- parent(X, Y), ancestor(Y, Z)."
     );
     assert!(str_of(&data, "expanded").contains("(∃Y:person) parent(X, Y)"));
+}
+
+const ECHO: &str = ":- ext inp : ch(int).
+:- ext out : ch(int).
+:- proc echo(+int).
+echo(N) :- inp ? X, if X > 0 then out ! X * 2, echo(N + 1) else out ! N.
+main :- echo(0).
+";
+
+#[test]
+fn a_live_run_waits_for_the_inputs_it_is_offered() {
+    let root = workspace("live", &[("echo.kl1", ECHO)]);
+    let mut s = Server::start(&root, &[]);
+    for machine in ["pim", "psi"] {
+        let (data, text) = s.call("start", &format!(r#"{{"program":"echo.kl1","machine":"{machine}"}}"#));
+        assert_eq!(str_of(&data, "state"), "waiting", "{text}");
+        assert_eq!(data.get("waiting_on").unwrap().to_line(), r#"["inp"]"#);
+        assert_eq!(data.get("status"), Some(&Json::Null));
+        let handle = str_of(&data, "handle").to_string();
+        // An input for a channel nothing receives on is refused, and the run stays as it was.
+        let refused = s.request(
+            "tools/call",
+            &format!(r#""name":"offer","arguments":{{"handle":"{handle}","input":"out?5"}}"#),
+        );
+        assert!(refused.to_line().contains("no task receives on `out`"), "{}", refused.to_line());
+        let (data, _) = s.call("offer", &format!(r#"{{"handle":"{handle}","input":"inp?5"}}"#));
+        assert_eq!(events(&data), ["inp?5", "out!10"], "{machine}");
+        assert_eq!(str_of(&data, "state"), "waiting");
+        // A waiting run does not move: `events` has nothing new.
+        let (data, _) = s.call("events", &format!(r#"{{"handle":"{handle}"}}"#));
+        assert!(events(&data).is_empty() && str_of(&data, "state") == "waiting");
+        let (data, _) = s.call("offer", &format!(r#"{{"handle":"{handle}","input":"inp 0"}}"#));
+        assert_eq!(events(&data), ["inp?0", "out!1", "✓"], "{machine}");
+        assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("halted", 0));
+        assert_eq!(data.get("handle"), Some(&Json::Null));
+        // Stopped from outside while it waits.
+        let (data, _) =
+            s.call("start", &format!(r#"{{"program":"echo.kl1","machine":"{machine}","inputs":["inp?1"]}}"#));
+        assert_eq!(events(&data), ["inp?1", "out!2"]);
+        let handle = str_of(&data, "handle").to_string();
+        let (data, _) = s.call("stop", &format!(r#"{{"handle":"{handle}"}}"#));
+        assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("stopped from outside", 4));
+        assert!(str_of(&data, "what").contains("waiting"), "{}", data.to_line());
+    }
+    // `run`, unlike `start`, ends a run whose inputs are used up.
+    let (data, _) = s.call("run", r#"{"program":"echo.kl1","inputs":["inp?1"]}"#);
+    assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("stopped from outside", 4));
+}
+
+#[test]
+fn the_reference_machine_takes_one_named_transition_at_a_time() {
+    let pass = ":- data msg = ball.\n:- ext out : ch(msg).\nmain :- new C : ch(msg, 1), (C ! ball | C ? M, out ! M).\n";
+    let search = ":- ext out : ch(int).\n:- pred p(-int).\np(X) :- X = 1.\np(X) :- X = 2.\nmain :- once p(Y), out ! Y.\n";
+    let root = workspace("step", &[("pass.kl1", pass), ("search.kl1", search), ("echo.kl1", ECHO)]);
+    let mut s = Server::start(&root, &[]);
+    let (data, _) = s.call("ref_start", r#"{"program":"pass.kl1"}"#);
+    assert_eq!(data.get("well_typed").and_then(Json::as_bool), Some(true));
+    let h = str_of(&data, "handle").to_string();
+    let rules = |d: &Json| match d.get("taken") {
+        Some(Json::Arr(t)) => {
+            t.iter().map(|m| format!("{} {}", str_of(m, "task"), str_of(m, "rule"))).collect::<Vec<_>>()
+        }
+        _ => panic!("{}", d.to_line()),
+    };
+    let (data, _) = s.call("ref_step", &format!(r#"{{"handle":"{h}","count":3}}"#));
+    assert_eq!(rules(&data), ["0 R-NEWC", "0 R-PAR", "0.L R-SEND"]);
+    // By rule, and by task.
+    let (data, _) = s.call("ref_step", &format!(r#"{{"handle":"{h}","rule":"recv"}}"#));
+    assert_eq!(rules(&data), ["0.R R-RECV"]);
+    let (data, _) = s.call("ref_step", &format!(r#"{{"handle":"{h}","task":"0.L"}}"#));
+    assert_eq!(rules(&data), ["0.L R-END"]);
+    let (data, text) = s.call("ref_step", &format!(r#"{{"handle":"{h}","task":"0.L"}}"#));
+    assert!(str_of(&data, "ended").contains("there is no task 0.L"), "{text}");
+    let (data, text) = s.call("ref_step", &format!(r#"{{"handle":"{h}","count":100}}"#));
+    assert_eq!(rules(&data), ["0.R R-OUT", "0.R R-END", "- R-HALT"], "{text}");
+    assert!(text.contains("R-OUT out!ball") && text.contains("R-HALT ✓"), "{text}");
+    assert_eq!(str_of(&data, "halted"), "✓");
+    // R-IN needs the value: the stepper waits for it, then takes it.
+    let (data, _) = s.call("ref_start", r#"{"program":"echo.kl1"}"#);
+    let h = str_of(&data, "handle").to_string();
+    let (data, _) = s.call("ref_step", &format!(r#"{{"handle":"{h}","count":10}}"#));
+    assert!(str_of(&data, "ended").starts_with("waiting: only inputs"), "{}", data.to_line());
+    let (data, text) = s.call("ref_step", &format!(r#"{{"handle":"{h}","input":"inp?3"}}"#));
+    assert!(text.starts_with("task 0 R-IN inp?3"), "{text}");
+    assert_eq!(rules(&data), ["0 R-IN"]);
+    // A searching task's state is validated by its traversal witness.
+    let (data, _) = s.call("ref_start", r#"{"program":"search.kl1"}"#);
+    let h = str_of(&data, "handle").to_string();
+    let (data, text) = s.call("ref_step", &format!(r#"{{"handle":"{h}","count":3}}"#));
+    assert!(text.contains("srch ("), "{text}");
+    assert_eq!(data.get("well_typed").and_then(Json::as_bool), Some(true));
+    let (data, _) = s.call("ref_state", &format!(r#"{{"handle":"{h}"}}"#));
+    assert_eq!(data.get("well_typed").and_then(Json::as_bool), Some(true));
+    // A handle of another kind is refused.
+    let wrong = s.request("tools/call", &format!(r#""name":"next","arguments":{{"handle":"{h}"}}"#));
+    assert!(wrong.to_line().contains("ref_step"), "{}", wrong.to_line());
+}
+
+#[test]
+fn a_cancelled_exploration_gets_no_response() {
+    let root = workspace("cancel-explore", &[("count.kl1", COUNT)]);
+    let mut s = Server::start(&root, &[]);
+    // Every state of a counter is new: the exploration would run to its bound.
+    s.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":"long","method":"tools/call","params":{{{META},"name":"explore","arguments":{{"program":"count.kl1","max_states":1000000000,"seconds":600}}}}}}"#
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"long"}}"#);
+    s.send(&format!(r#"{{"jsonrpc":"2.0","id":"after","method":"ping","params":{{{META}}}}}"#));
+    let reply = s.recv();
+    assert_eq!(reply.get("id").and_then(Json::as_str), Some("after"), "{}", reply.to_line());
 }

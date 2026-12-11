@@ -17,6 +17,7 @@
 
 mod define;
 mod run;
+mod step;
 mod tools;
 mod workspace;
 

@@ -1,6 +1,8 @@
-//! The tool `run` and its continuation by `next`: a run on the parallel runtime or on the
-//! reference machine, bounded by a budget of transitions and a backstop of time, which
-//! ends each call in one of five states (docs/syntax.md, *The workspace server*).
+//! The tools `run` and `start` and their continuations (`next`, `events`, `offer`, `stop`):
+//! a run on the parallel runtime or on the reference machine, bounded by a budget of
+//! transitions and a backstop of time. A call leaves a run halted, stopped from outside,
+//! in a resource stop or paused; a live run (`start`) can also be left waiting for an input
+//! (docs/syntax.md, *The workspace server*).
 
 use crate::runs::{Captured, Lines, Output};
 use std::collections::VecDeque;
@@ -23,6 +25,9 @@ pub enum RunState {
     /// The budget is spent, or the backstop of time took (then not reproducible), or the
     /// call was cancelled: `next` goes on. No exit status.
     Paused { reproducible: bool },
+    /// A live run is quiescent: tasks receive on these environment channels and nothing else
+    /// can move; `offer` gives one an input. No exit status: the run has not ended.
+    Waiting { channels: Vec<String> },
 }
 
 impl RunState {
@@ -32,6 +37,7 @@ impl RunState {
             RunState::StoppedFromOutside => "stopped from outside",
             RunState::ResourceStop(_) => "resource stop",
             RunState::Paused { .. } => "paused",
+            RunState::Waiting { .. } => "waiting",
         }
     }
 
@@ -40,7 +46,7 @@ impl RunState {
             RunState::Halted { status, .. } => Some(*status),
             RunState::StoppedFromOutside => Some(4),
             RunState::ResourceStop(_) => Some(5),
-            RunState::Paused { .. } => None,
+            RunState::Paused { .. } | RunState::Waiting { .. } => None,
         }
     }
 }
@@ -82,6 +88,9 @@ pub struct OpenRun {
     /// The backstop of time or a cancellation has stopped the run once: every later point
     /// at which it pauses depends on that, so it is not reproducible either.
     clocked: bool,
+    /// A live run waits when it is quiescent and has no input left; another run is then
+    /// stopped from outside, as at the end of standard input.
+    live: bool,
 }
 
 /// The most events a call returns.
@@ -107,7 +116,13 @@ pub struct Report {
 }
 
 impl OpenRun {
-    pub fn start(program: String, prog: Program, inputs: Vec<String>, kind: Kind) -> Result<OpenRun, String> {
+    pub fn start(
+        program: String,
+        prog: Program,
+        inputs: Vec<String>,
+        kind: Kind,
+        live: bool,
+    ) -> Result<OpenRun, String> {
         let prog = Arc::new(prog);
         let engine = match kind {
             Kind::Pim { workers } => {
@@ -127,12 +142,37 @@ impl OpenRun {
             last: None,
             steps: 0,
             clocked: false,
+            live,
         })
     }
 
-    /// Whether the run still has something to give: events kept, or a pause to go on from.
+    /// Whether the run still has something to give: events kept, a pause to go on from, or
+    /// a wait for an input.
     pub fn open(&self) -> bool {
-        !self.pending.is_empty() || matches!(self.last, Some(RunState::Paused { .. }) | None)
+        !self.pending.is_empty() || self.moves()
+    }
+
+    /// Whether a call may move the run: it has not ended.
+    fn moves(&self) -> bool {
+        matches!(self.last, Some(RunState::Paused { .. } | RunState::Waiting { .. }) | None)
+    }
+
+    /// The program the run was started with: the snapshot.
+    pub fn program(&self) -> &Program {
+        &self.prog
+    }
+
+    /// The channels a waiting run receives on; none if it is not waiting.
+    pub fn waiting_on(&self) -> Option<&[String]> {
+        match &self.last {
+            Some(RunState::Waiting { channels }) => Some(channels),
+            _ => None,
+        }
+    }
+
+    /// Queues an input line, offered when the run next waits (at once, if it waits now).
+    pub fn offer(&mut self, line: String) {
+        self.inputs.push_back(line);
     }
 
     /// Lets the run go on for at most `budget` transitions, until `deadline`, or until
@@ -141,7 +181,7 @@ impl OpenRun {
         let captured = Captured::default();
         // Events kept from before are returned first; a run that has ended, or that keeps
         // enough events already, is not moved.
-        if matches!(self.last, Some(RunState::Paused { .. }) | None) && self.pending.len() < KEEP {
+        if self.moves() && self.pending.len() < KEEP {
             let mut state = match &mut self.engine {
                 Engine::Pim { .. } => self.go_pim(budget, deadline, cancelled, &captured),
                 Engine::Psi { .. } => self.go_psi(budget, deadline, cancelled, &captured),
@@ -151,7 +191,7 @@ impl OpenRun {
                 self.clocked |= !*reproducible;
                 *reproducible = !self.clocked;
             }
-            if !matches!(state, RunState::Paused { .. }) {
+            if !matches!(state, RunState::Paused { .. } | RunState::Waiting { .. }) {
                 if let Engine::Pim { machine: Some(machine), .. } = &mut self.engine {
                     machine.interrupt();
                 }
@@ -206,6 +246,21 @@ impl OpenRun {
         let inputs = &mut self.inputs;
         let mut lines =
             Lines { prog: &prog, lines: Box::new(std::iter::from_fn(|| inputs.pop_front())), out };
+        let live = self.live;
+        // A run left waiting is quiescent, and its notice has been taken: the next input, if
+        // there is one, is offered now.
+        if let Some(RunState::Waiting { .. }) = &self.last {
+            match lines.next_input(&machine.receiving()) {
+                Some((c, v)) => match machine.offer(&c, &v) {
+                    Ok(()) => pending.push_back(Label::In(c, v).to_string()),
+                    Err(why) => out.diagnostic(&format!("input ignored: {why}\n")),
+                },
+                None => {
+                    let channels = machine.receiving().iter().map(ToString::to_string).collect();
+                    return RunState::Waiting { channels };
+                }
+            }
+        }
         let state = loop {
             // Within a slice, the backstop and a cancellation are looked at every 50 ms.
             if !held && Instant::now() >= next_check {
@@ -224,6 +279,11 @@ impl OpenRun {
                         } else {
                             pending.push_back(Label::In(c, v).to_string());
                         }
+                    }
+                    None if live => {
+                        break RunState::Waiting {
+                            channels: machine.receiving().iter().map(ToString::to_string).collect(),
+                        };
                     }
                     None => break RunState::StoppedFromOutside,
                 },
@@ -325,6 +385,19 @@ impl OpenRun {
                 let report = (outcome == Outcome::Deadlocked).then(|| deadlock_report(state));
                 RunState::Halted { outcome, status, report }
             }
+            Ok((_, End::Waiting)) if self.live => {
+                let channels = machine
+                    .enabled_all(state)
+                    .into_iter()
+                    .filter_map(|(_, e)| match e {
+                        streamlog_psi::Enabled::Input(c) => Some(c.to_string()),
+                        _ => None,
+                    })
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                RunState::Waiting { channels }
+            }
             Ok((_, End::Waiting)) => RunState::StoppedFromOutside,
             Ok((_, End::Budget)) => RunState::Paused { reproducible: true },
             Ok((_, End::Deep)) => RunState::ResourceStop("a task nests too deeply".into()),
@@ -340,13 +413,24 @@ impl OpenRun {
         }
     }
 
-    /// Ends the run from outside; what it was, in words.
+    /// Ends the run from outside; what it was, in words, with what the machine says of
+    /// the state it ended in (the tasks left, and whether it was waiting).
     pub fn stop(&mut self) -> String {
-        if let Engine::Pim { machine: Some(machine), .. } = &mut self.engine {
-            machine.interrupt();
-        }
+        let report = match &mut self.engine {
+            Engine::Pim { machine: Some(machine), .. } => machine.interrupt(),
+            Engine::Psi { state, errors } => match streamlog_psi::Machine::new(&self.prog) {
+                Ok(machine) => streamlog_psi::interruption_report(&machine, state, *errors),
+                Err(_) => String::new(),
+            },
+            _ => String::new(),
+        };
         self.engine = Engine::Over;
         self.last = Some(RunState::StoppedFromOutside);
-        format!("the run of {}", self.program)
+        let report = report.trim_end();
+        if report.is_empty() {
+            format!("the run of {}", self.program)
+        } else {
+            format!("the run of {}: {report}", self.program)
+        }
     }
 }

@@ -120,6 +120,7 @@ pub fn test(options: &Options) -> ExitCode {
         for line in &result.lines {
             println!("{line}");
         }
+        true
     }) {
         Ok(results) => results,
         Err((status, why)) => {
@@ -137,7 +138,7 @@ pub fn test(options: &Options) -> ExitCode {
 /// gives them all; or the status and the reason why nothing could be tested.
 pub fn test_files(
     options: &Options,
-    each: &mut dyn FnMut(&FileResult),
+    each: &mut dyn FnMut(&FileResult) -> bool,
 ) -> Result<Vec<FileResult>, (u8, String)> {
     let mut files = Vec::new();
     for path in &options.paths {
@@ -151,8 +152,11 @@ pub fn test_files(
     let mut results = Vec::new();
     for file in &files {
         let result = one(file, options);
-        each(&result);
+        let go_on = each(&result);
         results.push(result);
+        if !go_on {
+            break;
+        }
     }
     Ok(results)
 }

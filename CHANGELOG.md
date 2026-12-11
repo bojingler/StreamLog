@@ -10,12 +10,36 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.17` (2026-12-11), the seventeenth push after the release; `0.1.16`, `0.1.15`,
-`0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.18` (2026-12-11), the eighteenth push after the release; `0.1.17`, `0.1.16`,
+`0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.18)
+
+- `streamlog mcp`, its second step (ROADMAP, *Decided*, item 32), which completes it as
+  decided. **Live runs**: `start` runs a program as `run` does, but leaves it open,
+  *waiting*, when it is quiescent with no input left, with the channels it receives on;
+  `offer` gives it an input (R-IN) and lets it go on, refusing one for a channel that no task
+  of the waiting run receives on; `events` returns what it kept and lets a paused run go on;
+  `stop` ends it from outside (status 4), with what the machine says of its last state. On
+  both machines. **The reference machine one transition at a time**: `ref_start`, `ref_step`
+  (by task, by rule, or the next ready task in turn; `input` takes R-IN with its value; up to
+  10,000 at a time, ending early at R-HALT, when only inputs are enabled, or when what was
+  named has nothing enabled) and `ref_state` (every task with its status, process and the
+  rule of the transition it has enabled; mailboxes; futures; and the validator's verdict,
+  the search invariant checked by the traversal witness, never by searching for a prefix,
+  R19). Every state the stepper reaches is validated.
+- Cancellation of every evaluation: a cancelled `explore` stops within 256 states
+  (`streamlog_psi::every_run_with`, which asks whether to stop), a cancelled `test` after
+  the file under way (`test_files` asks after each file); neither gets a response.
+- Tests in conversation: a live run on both machines (waiting, a refused input, offers, a
+  waiting run that does not move, the halt, a stop while waiting, and `run` ending where
+  `start` waits); the stepper (rules in order, by rule and by task, a task that is gone,
+  R-HALT, R-IN with its value, a searching task validated by its witness, a handle of
+  another kind refused); a cancelled exploration that gets no response.
 
 ### Added (0.1.17)
 

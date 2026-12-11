@@ -382,6 +382,18 @@ pub fn every_run(
     inputs: &[(Symbol, Term)],
     options: &Exploration,
 ) -> Result<Runs, String> {
+    every_run_with(machine, start, inputs, options, &mut || false)
+}
+
+/// As [`every_run`], asking `stop` every 256 states whether to stop: an exploration it
+/// stops is incomplete, as one cut off by its bounds is (the server's cancellation).
+pub fn every_run_with(
+    machine: &Machine<'_>,
+    start: State,
+    inputs: &[(Symbol, Term)],
+    options: &Exploration,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Runs, String> {
     use std::collections::HashMap;
     use std::collections::VecDeque;
     let mut runs = Runs::default();
@@ -413,6 +425,10 @@ pub fn every_run(
         if options.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             runs.incomplete =
                 Some("the exploration took its time (not reproducible: it depends on the clock)".into());
+            break;
+        }
+        if at % 256 == 255 && stop() {
+            runs.incomplete = Some("the exploration was stopped".into());
             break;
         }
         if options.validating {

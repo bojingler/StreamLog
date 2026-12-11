@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next, live runs with start/offer/events/stop, and the reference machine stepped by ref_start/ref_step/ref_state), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -124,9 +124,18 @@ between calls and return data rather than text. Prefer them over the shell when:
   Read the file afterwards rather than assuming its layout; tell the user that these writes
   bypass the editor's change tracking.
 
-Each call of `run` or `next` ends in one of five states: `halted` (status 0 to 3),
-`stopped from outside` (the inputs given ran out, 4), `resource stop` (5), or `paused` (no
-status: give `next` a new budget). A result with `reproducible: false` was ended by the
+- a program talks with its environment: `start` runs it and leaves it *waiting* on its
+  input channels; `offer` gives it one input at a time (`inp?5`) and returns what it sent
+  back; `stop` ends it. This is the way to try a server or an interactive program.
+- a deadlock or a strange interleaving needs explaining: `ref_start`, then `ref_step` by
+  task (`0.R`), by rule (`R-RECV`) or in turn, shows each transition with the rule of the
+  specification that took it, and the state after it (every task, what it waits on, the
+  mailboxes and futures, and whether the state is well-typed). `input` gives R-IN its value.
+
+Each call of `run`, `start`, `offer`, `events` or `next` ends in one of these states:
+`halted` (status 0 to 3), `stopped from outside` (the inputs given ran out, 4),
+`resource stop` (5), `paused` (no status: give `next` or `events` a new budget), or, for a
+live run, `waiting` (no status: `offer` an input). A result with `reproducible: false` was ended by the
 backstop of time; rerun with a smaller budget to get a point that repeats. `explore` says
 `complete: false` when a bound cut it off: then its `none` proves nothing. Events come as
 `--trace` prints them, so they can be copied into `% events:` lines. Every call is written

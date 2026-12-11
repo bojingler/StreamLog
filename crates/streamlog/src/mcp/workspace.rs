@@ -30,6 +30,8 @@ pub struct OpenQuery {
 pub enum Open {
     Query(Box<OpenQuery>),
     Run(Box<OpenRun>),
+    /// The reference machine, stepped by `ref_step`.
+    Step(Box<super::step::Stepper>),
 }
 
 pub struct Workspace {
@@ -203,6 +205,9 @@ impl Workspace {
 pub fn close(open: Open) -> String {
     match open {
         Open::Query(open) => format!("the query `{}` was closed", open.query),
+        Open::Step(stepper) => {
+            format!("the stepping of {} was closed after {} transitions", stepper.program, stepper.steps)
+        }
         Open::Run(mut run) => format!("{}: stopped from outside (status 4)", run.stop()),
     }
 }

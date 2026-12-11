@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.17`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.18`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -464,9 +464,8 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   server*); `0.1.18`, live runs (`start`, `offer`, `events`, `stop`) and the reference
   machine one transition at a time (`ref_start`, `ref_step` with the value of an input for
   R-IN, `ref_state` with the validator's verdict, the search invariant checked by the
-  traversal witness). Not yet: `explore` and `test` stop at their bounds and the backstop
-  of time but not at a cancellation; a cancelled first `query` or `run` is dropped, since
-  its client never learns a handle.
+  traversal witness), and the cancellation of `explore` and `test`, done. A cancelled first
+  `query`, `run` or `start` is dropped, since its client never learns a handle.
 - Diagnostics show the line of the source since `0.1.15`, those of the checker at the line
   where the clause or declaration they name begins (`docs/syntax.md`, *Diagnostics*); a
   column within a clause needs positions in the core program, which it does not keep yet.

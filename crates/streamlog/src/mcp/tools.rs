@@ -2,6 +2,7 @@
 
 use super::define::{self, Outcome};
 use super::run::{Kind, OpenRun, Report, RunState};
+use super::step::{Ended, Stepper, Taken};
 use super::workspace::{Open, OpenQuery, Workspace};
 use crate::expect;
 use crate::json::Json;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use streamlog_core::{Printer, Program, Style, Term, expansion_to_string};
 use streamlog_pim::{Answers, Next};
-use streamlog_psi::{Exploration, Machine as Reference, Move, every_run};
+use streamlog_psi::{Exploration, Machine as Reference, Move, every_run_with};
 use streamlog_syntax::{Syntax, item_spans, module_source};
 
 /// What a tool returns: text for a reader, the same as data, and whether it is an error of
@@ -237,10 +238,95 @@ pub fn list() -> Json {
             vec![
                 ("handle", s("The handle a query or run returned.")),
                 ("answers", n("For a query: how many more answers (default 10).")),
-                ("budget", budget),
-                ("seconds", seconds),
+                ("budget", budget.clone()),
+                ("seconds", seconds.clone()),
                 ("close", b("End the query or run instead.")),
             ],
+            &["handle"],
+            false,
+        ),
+        tool(
+            "start",
+            "Start a live run",
+            "Start a run that stays open: it runs until it halts, waits for an input on an environment channel, or spends its budget, and the handle keeps it. `offer` gives it an input, `events` lets it go on, `stop` ends it. States: halted, waiting (the channels it receives on), paused, resource stop.",
+            vec![
+                ("program", program.clone()),
+                ("inputs", strings("Input lines to offer first, in order, whenever the run waits.")),
+                (
+                    "machine",
+                    Json::obj([
+                        ("type", Json::str("string")),
+                        ("enum", Json::Arr(vec![Json::str("pim"), Json::str("psi")])),
+                    ]),
+                ),
+                ("workers", n("Workers of the parallel runtime (default 1).")),
+                ("budget", budget.clone()),
+                ("seconds", seconds.clone()),
+            ],
+            &["program"],
+            false,
+        ),
+        tool(
+            "offer",
+            "Offer an input",
+            "Give a live run an input (`c?v` or `c v`, R-IN) and let it go on until it halts, waits again or spends its budget. An input for a channel no task receives on is refused.",
+            vec![
+                ("handle", s("The handle of a live run.")),
+                ("input", s("The input, e.g. `inp?5` or `inp 5`.")),
+                ("budget", budget.clone()),
+                ("seconds", seconds.clone()),
+            ],
+            &["handle", "input"],
+            false,
+        ),
+        tool(
+            "events",
+            "Events of a run",
+            "The events a run has kept, and for a paused run more of them: it goes on with a new budget. A waiting run stays waiting.",
+            vec![
+                ("handle", s("The handle of a run.")),
+                ("budget", budget.clone()),
+                ("seconds", seconds.clone()),
+            ],
+            &["handle"],
+            false,
+        ),
+        tool(
+            "stop",
+            "Stop a run",
+            "End a run from outside (status 4), with the events it had kept and what the machine says of the state it ended in.",
+            vec![("handle", s("The handle of a run."))],
+            &["handle"],
+            false,
+        ),
+        tool(
+            "ref_start",
+            "Step the reference machine",
+            "Start the reference machine on a program, to take its transitions one at a time with `ref_step`. Returns the initial state: every task with its status, its process and the transition it has enabled (named by its rule), the mailboxes, the futures, and whether the state is well-typed.",
+            vec![("program", program.clone())],
+            &["program"],
+            false,
+        ),
+        tool(
+            "ref_step",
+            "Take transitions",
+            "Take transitions of the reference machine: of the task named (`0.L`, `0.s1`), of the rule named (`R-SEND` or `SEND`), or with neither the next ready task in turn; `input` (`c?v`) takes R-IN on a task receiving on `c`. Every state is validated. Returns each transition (task, rule, label) and the state after them.",
+            vec![
+                ("handle", s("The handle `ref_start` returned.")),
+                ("task", s("A task, as the state names it.")),
+                ("rule", s("A rule of §3, e.g. `R-RECV`.")),
+                ("input", s("An environment input for R-IN, e.g. `inp?5`.")),
+                ("count", n("How many transitions (default 1, at most 10000).")),
+                ("seconds", seconds.clone()),
+            ],
+            &["handle"],
+            false,
+        ),
+        tool(
+            "ref_state",
+            "State of the reference machine",
+            "The state of a stepped reference machine: tasks, mailboxes, futures, the transitions enabled, and whether it is well-typed (the validator of §4.1, the search invariant checked by the traversal witness).",
+            vec![("handle", s("The handle `ref_start` returned."))],
             &["handle"],
             false,
         ),
@@ -339,10 +425,17 @@ pub fn call(
         "define" => change(ws, &a, true),
         "remove" => change(ws, &a, false),
         "query" => query(ws, &a, cancelled),
-        "run" => run(ws, &a, cancelled),
+        "run" => run(ws, &a, cancelled, false),
         "explore" => explore(ws, &a, cancelled),
-        "test" => test(ws, &a),
+        "test" => test(ws, &a, cancelled),
         "next" => next(ws, &a, cancelled),
+        "start" => run(ws, &a, cancelled, true),
+        "offer" => go_on(ws, &a, cancelled, "offer"),
+        "events" => go_on(ws, &a, cancelled, "events"),
+        "stop" => stop(ws, &a),
+        "ref_start" => ref_start(ws, &a),
+        "ref_step" => ref_step(ws, &a, cancelled),
+        "ref_state" => ref_state(ws, &a),
         other => return Err(format!("Unknown tool: {other}")),
     };
     Ok(result.unwrap_or_else(failed))
@@ -756,6 +849,9 @@ fn run_result(handle: Option<&str>, r: &Report, closed: Option<(String, String)>
             "stopped from outside: the inputs were used up while the run waited (status 4)".into()
         }
         RunState::ResourceStop(why) => format!("resource stop: {why} (status 5)"),
+        RunState::Waiting { channels } => {
+            format!("waiting for an input on {}: `offer` gives one", channels.join(", "))
+        }
         RunState::Paused { reproducible } => {
             format!(
                 "paused after {} transitions{}",
@@ -770,7 +866,12 @@ fn run_result(handle: Option<&str>, r: &Report, closed: Option<(String, String)>
     };
     text.push(format!("[{state}]"));
     if let Some(h) = handle {
-        text.push(format!("(`next` with handle {h} goes on)"));
+        text.push(match &r.state {
+            RunState::Waiting { .. } => {
+                format!("(`offer` with handle {h} gives it an input; `stop` ends it)")
+            }
+            _ => format!("(`next` with handle {h} goes on)"),
+        });
     }
     for d in &r.diagnostics {
         text.push(d.clone());
@@ -787,6 +888,9 @@ fn run_result(handle: Option<&str>, r: &Report, closed: Option<(String, String)>
     if let RunState::Halted { report: Some(report), .. } = &r.state {
         data.set("deadlock_report", Json::str(report.clone()));
     }
+    if let RunState::Waiting { channels } = &r.state {
+        data.set("waiting_on", Json::Arr(channels.iter().map(|c| Json::str(c.clone())).collect()));
+    }
     if let Some((h, what)) = closed {
         text.push(format!("(handle {h} was closed to make room: {what})"));
         data.set("closed", Json::obj([("handle", Json::str(h)), ("what", Json::str(what))]));
@@ -794,7 +898,13 @@ fn run_result(handle: Option<&str>, r: &Report, closed: Option<(String, String)>
     done(text.join("\n"), data)
 }
 
-fn run(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Result<Reply, String> {
+fn run(
+    ws: &mut Workspace,
+    a: &Args,
+    cancelled: &mut dyn FnMut() -> bool,
+    live: bool,
+) -> Result<Reply, String> {
+    let tool = if live { "start" } else { "run" };
     let program = a.need("program")?;
     let (name, loaded) = match load(ws, program, None) {
         Ok(l) => l,
@@ -805,14 +915,14 @@ fn run(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Res
         Some("psi") => Kind::Psi,
         Some(other) => return Err(format!("there is no machine `{other}`; `pim` or `psi`")),
     };
-    let mut open = OpenRun::start(name.clone(), loaded.program, a.strings("inputs")?, kind)?;
+    let mut open = OpenRun::start(name.clone(), loaded.program, a.strings("inputs")?, kind, live)?;
     let deadline = Instant::now() + Duration::from_secs(a.num("seconds")?.unwrap_or(SECONDS));
     let mut watch = Watch { ask: cancelled, seen: false };
     let report = open.go(a.num("budget")?.unwrap_or(RUN_STEPS), deadline, &mut || watch.check());
     // Cancelled: the client never learns a handle, so the run is stopped.
     if watch.seen {
         open.stop();
-        ws.transcribe("run", &name, "cancelled: stopped from outside", &report.events);
+        ws.transcribe(tool, &name, "cancelled: stopped from outside", &report.events);
         return Ok(dropped());
     }
     let (handle, closed) = if open.open() {
@@ -822,7 +932,7 @@ fn run(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Res
         (None, None)
     };
     ws.transcribe(
-        "run",
+        tool,
         &name,
         &format!("{} ({} transitions)", report.state.name(), report.steps),
         &report.events,
@@ -846,7 +956,6 @@ fn explore(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) ->
             inputs.push(input);
         }
     }
-    let _ = cancelled;
     let machine = Reference::new(&prog)?;
     let options = Exploration {
         max_states: a.num("max_states")?.unwrap_or(EXPLORE_STATES) as usize,
@@ -856,7 +965,13 @@ fn explore(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) ->
         up_to_renaming: true,
         deadline: Some(Instant::now() + Duration::from_secs(a.num("seconds")?.unwrap_or(SECONDS))),
     };
-    let runs = every_run(&machine, machine.initial(), &inputs, &options)?;
+    let mut watch = Watch { ask: cancelled, seen: false };
+    let runs = every_run_with(&machine, machine.initial(), &inputs, &options, &mut || watch.check())?;
+    // Cancelled: no response; an exploration keeps nothing to go on from.
+    if watch.seen {
+        ws.transcribe("explore", &name, "cancelled", &[]);
+        return Ok(dropped());
+    }
     let show = |t: &[streamlog_core::Label]| {
         if t.is_empty() {
             "(no event)".to_string()
@@ -930,7 +1045,7 @@ fn explore(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) ->
     Ok(done(text.join("\n"), data))
 }
 
-fn test(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
+fn test(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Result<Reply, String> {
     let files = a.strings("files")?;
     if files.is_empty() {
         return Err("`files` names no file".into());
@@ -946,7 +1061,13 @@ fn test(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
         budget: Some(a.num("budget")?.unwrap_or(RUN_STEPS)),
         ..expect::Options::default()
     };
-    let results = expect::test_files(&options, &mut |_| {}).map_err(|(_, why)| why)?;
+    let mut watch = Watch { ask: cancelled, seen: false };
+    let results = expect::test_files(&options, &mut |_| !watch.check()).map_err(|(_, why)| why)?;
+    // Cancelled between two files: no response.
+    if watch.seen {
+        ws.transcribe("test", &files.join(" "), "cancelled", &[]);
+        return Ok(dropped());
+    }
     let verdict = |v: expect::Verdict| match v {
         expect::Verdict::Passed => "passed",
         expect::Verdict::Failed => "failed",
@@ -1028,32 +1149,206 @@ fn next(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Re
             }
             Ok(query_result(keep.then_some(handle), &found, state, reproducible, steps, None))
         }
-        Open::Run(mut run) => {
-            let deadline = Instant::now() + Duration::from_secs(seconds);
-            let mut watch = Watch { ask: cancelled, seen: false };
-            let report = run.go(a.num("budget")?.unwrap_or(RUN_STEPS), deadline, &mut || watch.check());
-            if watch.seen {
-                ws.transcribe(
-                    "next",
-                    &run.program.clone(),
-                    "cancelled; the events stay with the handle",
-                    &[],
-                );
-                run.unread(report.events);
-                ws.reopen(handle.to_string(), Open::Run(run));
-                return Ok(dropped());
-            }
-            ws.transcribe(
-                "next",
-                &run.program.clone(),
-                &format!("{} ({} transitions)", report.state.name(), report.steps),
-                &report.events,
-            );
-            let keep = run.open();
-            if keep {
-                ws.reopen(handle.to_string(), Open::Run(run));
-            }
-            Ok(run_result(keep.then_some(handle), &report, None))
+        Open::Run(run) => continue_run(ws, handle, run, a, cancelled, "next", None),
+        Open::Step(stepper) => {
+            ws.reopen(handle.to_string(), Open::Step(stepper));
+            Err(format!("`{handle}` is a stepped reference machine: `ref_step` takes its transitions"))
         }
     }
+}
+
+/// Lets an open run go on, after an input is queued if there is one: `next`, `events` and
+/// `offer`.
+fn continue_run(
+    ws: &mut Workspace,
+    handle: &str,
+    mut run: Box<OpenRun>,
+    a: &Args,
+    cancelled: &mut dyn FnMut() -> bool,
+    tool: &str,
+    input: Option<String>,
+) -> Result<Reply, String> {
+    let seconds = a.num("seconds")?.unwrap_or(SECONDS);
+    if let Some(line) = input {
+        run.offer(line);
+    }
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut watch = Watch { ask: cancelled, seen: false };
+    let report = run.go(a.num("budget")?.unwrap_or(RUN_STEPS), deadline, &mut || watch.check());
+    if watch.seen {
+        ws.transcribe(tool, &run.program.clone(), "cancelled; the events stay with the handle", &[]);
+        run.unread(report.events);
+        ws.reopen(handle.to_string(), Open::Run(run));
+        return Ok(dropped());
+    }
+    ws.transcribe(
+        tool,
+        &run.program.clone(),
+        &format!("{} ({} transitions)", report.state.name(), report.steps),
+        &report.events,
+    );
+    let keep = run.open();
+    if keep {
+        ws.reopen(handle.to_string(), Open::Run(run));
+    }
+    Ok(run_result(keep.then_some(handle), &report, None))
+}
+
+/// The open run of a handle, or why there is none.
+fn take_run(ws: &mut Workspace, handle: &str) -> Result<Box<OpenRun>, String> {
+    match ws.take(handle) {
+        Some(Open::Run(run)) => Ok(run),
+        Some(other) => {
+            ws.reopen(handle.to_string(), other);
+            Err(format!("`{handle}` is not a run"))
+        }
+        None => Err(format!(
+            "there is no open run with the handle `{handle}`; open ones: {}",
+            ws.handle_names().join(", ")
+        )),
+    }
+}
+
+fn go_on(
+    ws: &mut Workspace,
+    a: &Args,
+    cancelled: &mut dyn FnMut() -> bool,
+    tool: &str,
+) -> Result<Reply, String> {
+    let handle = a.need("handle")?;
+    let run = take_run(ws, handle)?;
+    let input = if tool == "offer" {
+        let line = a.need("input")?.to_string();
+        // An input is a value of an environment channel's type, for a channel a task of a
+        // waiting run receives on.
+        let parsed = crate::runs::input_line(run.program(), &line);
+        let refused = match (&parsed, run.waiting_on()) {
+            (Err(why), _) => Some(why.clone()),
+            (Ok(None), _) => Some(format!("`{line}` is no input: write `c?v` or `c v`")),
+            (Ok(Some((c, _))), Some(channels)) if !channels.contains(&c.to_string()) => {
+                Some(format!("no task receives on `{c}`; the run waits on {}", channels.join(", ")))
+            }
+            _ => None,
+        };
+        if let Some(why) = refused {
+            ws.reopen(handle.to_string(), Open::Run(run));
+            return Err(why);
+        }
+        Some(line)
+    } else {
+        None
+    };
+    continue_run(ws, handle, run, a, cancelled, tool, input)
+}
+
+fn stop(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
+    let handle = a.need("handle")?;
+    let mut run = take_run(ws, handle)?;
+    let kept = run.go(0, Instant::now(), &mut || false);
+    let what = run.stop();
+    let mut text = kept.events.clone();
+    text.push(format!("[stopped from outside (status 4)] {what}"));
+    ws.transcribe("stop", &run.program.clone(), "stopped from outside", &kept.events);
+    Ok(done(
+        text.join("\n"),
+        Json::obj([
+            ("events", Json::Arr(kept.events.iter().map(|e| Json::str(e.clone())).collect())),
+            ("state", Json::str("stopped from outside")),
+            ("status", Json::int(4)),
+            ("steps", Json::int(kept.steps as i64)),
+            ("what", Json::str(what)),
+        ]),
+    ))
+}
+
+fn ref_start(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
+    let program = a.need("program")?;
+    let (name, loaded) = match load(ws, program, None) {
+        Ok(l) => l,
+        Err(out) => return Ok(out),
+    };
+    let stepper = Stepper::start(name.clone(), loaded.program)?;
+    let (text, mut data) = stepper.describe();
+    let (h, closed) = ws.open("s", Open::Step(Box::new(stepper)));
+    data.set("handle", Json::str(h.clone()));
+    ws.transcribe("ref_start", &name, &format!("stepping as {h}"), &[]);
+    let mut text = format!("{text}\n(`ref_step` with handle {h} takes transitions)");
+    if let Some((old, what)) = closed {
+        ws.transcribe("close", &old, &what, &[]);
+        text.push_str(&format!("\n(handle {old} was closed to make room: {what})"));
+        data.set("closed", Json::obj([("handle", Json::str(old)), ("what", Json::str(what))]));
+    }
+    Ok(done(text, data))
+}
+
+/// The stepped reference machine of a handle, or why there is none.
+fn take_stepper(ws: &mut Workspace, handle: &str) -> Result<Box<Stepper>, String> {
+    match ws.take(handle) {
+        Some(Open::Step(stepper)) => Ok(stepper),
+        Some(other) => {
+            ws.reopen(handle.to_string(), other);
+            Err(format!("`{handle}` is not a stepped reference machine"))
+        }
+        None => Err(format!(
+            "there is no open stepper with the handle `{handle}`; open ones: {}",
+            ws.handle_names().join(", ")
+        )),
+    }
+}
+
+fn ref_step(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Result<Reply, String> {
+    let handle = a.need("handle")?;
+    let mut stepper = take_stepper(ws, handle)?;
+    let count = a.num("count")?.unwrap_or(1).min(10_000);
+    let deadline = Instant::now() + Duration::from_secs(a.num("seconds")?.unwrap_or(SECONDS));
+    let result = stepper.step(a.str("task")?, a.str("rule")?, a.str("input")?, count, deadline, cancelled);
+    let program = stepper.program.clone();
+    let (taken, ended) = match result {
+        Ok(r) => r,
+        Err(why) => {
+            ws.reopen(handle.to_string(), Open::Step(stepper));
+            return Err(why);
+        }
+    };
+    let moves: Vec<String> = taken.iter().map(Taken::shown).collect();
+    let why = match &ended {
+        Ended::Count => "done".to_string(),
+        Ended::Halted(outcome) => format!("halted: {}", streamlog_core::Label::Halt(*outcome)),
+        Ended::Waiting(channels) => {
+            format!("waiting: only inputs are enabled, on {}; give one with `input`", channels.join(", "))
+        }
+        Ended::NotEnabled(what) => what.clone(),
+        Ended::Interrupted => "stopped by the backstop of time or a cancellation".into(),
+    };
+    let (state, mut data) = stepper.describe();
+    data.set(
+        "taken",
+        Json::Arr(
+            taken
+                .iter()
+                .map(|t| {
+                    Json::obj([
+                        ("task", Json::str(t.actor.clone())),
+                        ("rule", Json::str(t.rule.clone())),
+                        ("label", t.label.clone().map_or(Json::Null, Json::Str)),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    data.set("ended", Json::str(why.clone()));
+    ws.transcribe("ref_step", &program, &format!("{} transitions; {why}", taken.len()), &moves);
+    ws.reopen(handle.to_string(), Open::Step(stepper));
+    let mut text = moves;
+    text.push(format!("[{why}]"));
+    text.push(state);
+    Ok(done(text.join("\n"), data))
+}
+
+fn ref_state(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
+    let handle = a.need("handle")?;
+    let stepper = take_stepper(ws, handle)?;
+    let (text, data) = stepper.describe();
+    ws.reopen(handle.to_string(), Open::Step(stepper));
+    Ok(done(text, data))
 }
