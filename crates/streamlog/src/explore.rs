@@ -1,19 +1,21 @@
 //! `streamlog ref explore`: every interleaving of a small program on the reference
-//! machine, with the traces of all its runs, a shortest schedule for each deadlock, and
-//! whether some run never ends.
+//! machine, with the traces of all its runs, a shortest schedule for each deadlock, and a
+//! fair run that never ends if there is one (§3.7), as a schedule into a cycle and the
+//! cycle. States are taken up to renaming (`streamlog_psi::canon`).
 //!
 //! Inputs come from standard input, one per line as for `run`, unless it is a terminal:
 //! each run reads the next line whenever it is waiting, so the same lines are offered to
 //! every interleaving. The status is 0 if every run ends with `✓` or waits at the end of
 //! the input, without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5
-//! if the program has more states than `--max-states`.
+//! if the exploration stopped at `--max-states` or filled the memory, after printing what
+//! it found.
 
 use crate::runs::input_line;
 use crate::{EX_INTERNAL, load_program};
 use std::io::{BufRead, IsTerminal};
 use std::process::ExitCode;
 use streamlog_core::{Label, Outcome};
-use streamlog_psi::{Machine, Move, every_run};
+use streamlog_psi::{Exploration, Machine, Move, every_run};
 
 pub struct Options {
     pub max_states: usize,
@@ -69,26 +71,28 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
             return ExitCode::from(EX_INTERNAL);
         }
     };
-    let runs = match every_run(
-        &machine,
-        machine.initial(),
-        &inputs,
-        options.max_states,
-        options.traces,
-        options.validating,
-    ) {
+    let exploration = Exploration {
+        max_states: options.max_states,
+        keep: options.traces,
+        validating: options.validating,
+        ..Exploration::default()
+    };
+    let runs = match every_run(&machine, machine.initial(), &inputs, &exploration) {
         Ok(runs) => runs,
-        Err(why) if why.contains("exceeds") || why.contains("memory") => {
-            eprintln!("streamlog: resource stop: {why}");
-            return ExitCode::from(5);
-        }
         Err(why) => {
             eprintln!("streamlog: internal error: {why}");
             return ExitCode::from(EX_INTERNAL);
         }
     };
     let c = runs.coverage;
-    println!("{path}: every run explored: {} states, {} transitions", c.states, c.transitions);
+    match &runs.incomplete {
+        None => println!("{path}: every run explored: {} states, {} transitions", c.states, c.transitions),
+        Some(why) => println!(
+            "{path}: exploration incomplete: {why} ({} states, {} transitions); what follows was found and is real, but \
+             a list that says `none` is not concluded",
+            c.states, c.transitions
+        ),
+    }
     let more = if runs.more { format!(" (the first {})", runs.traces.len()) } else { String::new() };
     println!("traces of the runs that end{more}:");
     for trace in &runs.traces {
@@ -108,10 +112,18 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
     }
     match &runs.endless {
         None => println!("runs that never end: none"),
-        Some(moves) => {
-            println!("runs that never end: some; a schedule into a cycle of states:");
-            print_schedule(moves);
+        Some(endless) => {
+            println!(
+                "runs that never end: some; a fair one (§3.7), as a schedule into a cycle and the cycle:"
+            );
+            print_schedule(&endless.into);
+            println!("  then, repeated without end (each time back in the same state up to a renaming):");
+            print_schedule(&endless.cycle);
         }
+    }
+    if runs.incomplete.is_some() {
+        eprintln!("streamlog: resource stop: the exploration is incomplete (--max-states)");
+        return ExitCode::from(5);
     }
     ExitCode::from(if failing || !runs.deadlocks.is_empty() || runs.endless.is_some() { 1 } else { 0 })
 }

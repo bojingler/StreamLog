@@ -7,7 +7,8 @@ use streamlog_check::elaborate;
 use streamlog_core::{Label, Outcome};
 use streamlog_harness::parse_script;
 use streamlog_psi::{
-    End, Ending, Machine, Schedule, Silent, admits, check_script, every_run, run, show_trace, validate,
+    End, Ending, Exploration, Machine, Schedule, Silent, admits, check_script, every_run, run, show_trace,
+    validate,
 };
 use streamlog_syntax::{Syntax, load};
 
@@ -65,7 +66,7 @@ fn every_interleaving_of_the_examples_shows_the_trace_of_the_specification() {
         let mut prog = load(&src, Syntax::of_path(name)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
         elaborate(&mut prog).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let machine = Machine::new(&prog).unwrap();
-        let runs = every_run(&machine, machine.initial(), &[], 1_000_000, 100, true).unwrap();
+        let runs = every_run(&machine, machine.initial(), &[], &Exploration::default()).unwrap();
         let shown: Vec<String> = runs.traces.iter().map(|t| show_trace(t)).collect();
         assert_eq!(shown, [events], "{name}");
         assert!(runs.endless.is_none() && !runs.more, "{name}: {runs:?}");

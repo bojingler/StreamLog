@@ -1012,17 +1012,43 @@ configuration typing (§4.1) after every transition.
 
 **Every interleaving.** `streamlog ref explore <file>` runs a small program on the
 reference machine under every schedule and reports what it found: the traces of all runs
-that end, one per line as `--trace` would print them joined by spaces; for each trace that
-ends in `δ`, a shortest schedule that produces it, as numbered moves `task <id> <rule>
-<label>`; and whether some run never ends, with a schedule into a cycle of states. States
-reached by different interleavings are explored once. Inputs come from standard input, one
-per line as for `run` (unless standard input is a terminal), and every run reads the next
-line whenever it is waiting, so they are offered to every interleaving at the same point;
-a run that is waiting when they are used up ends there, without an outcome. Options:
-`--max-states <n>` (default 1,000,000), `--traces <n>`, the most traces printed (default
-100), and `--no-validate`. Status: 0 if every run ends with `✓` or waits at the end of the
-input, without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
-program has more states than the limit, or the exploration fills the memory.
+that end, one per line as `--trace` would print them joined by spaces; for each state that
+ends in `δ`, a shortest schedule that leads to it, as numbered moves `task <id> <rule>
+<label>`; and whether a run never ends. Inputs come from standard input, one per line as
+for `run` (unless standard input is a terminal), and every run reads the next line whenever
+it is waiting, so they are offered to every interleaving at the same point; a run that is
+waiting when they are used up ends there, without an outcome.
+
+- **States up to renaming** (§3.1). Two states that differ only in the identities of their
+  tasks, the names allocated, their variables, and in mailboxes and futures that no task can
+  reach any more, have the same future, so they are explored once. A server that answers on
+  a fresh reply channel every round, or a search `p(x) :- p(x)` that takes a fresh variant at
+  every call, comes back to the same state up to renaming, where the states themselves grow
+  without end (the specification never deallocates a mailbox or a future). Tasks are numbered
+  by age, so two independent spawns made in different orders are kept apart.
+- **Runs that never end are fair ones** (§3.7). A cycle of states is a run only if no task
+  stays in `run` or `srch` with a step of its own enabled throughout it without ever taking
+  one, and no task stays suspended throughout it while R-WAKE for it is enabled somewhere in
+  it. So two tasks that pass a ball forever while a third could stop them are not a run that
+  never ends: a fair scheduler lets the third act. A receiver that is woken every round and
+  loses the message every time is one, since fairness gives waking, not service. The report
+  gives a schedule into the cycle and the cycle itself, which repeated is a fair run; its
+  moves name each task as it is in the states the cycle passes, which come back up to a
+  renaming. (Before `0.1.16`, every cycle of states counted, fair or not, and states were
+  compared as they are.)
+- **Incomplete explorations.** An exploration that reaches `--max-states` (default
+  1,000,000) or fills the memory stops, prints what it found, says that it is incomplete,
+  and ends with status 5: a trace, a deadlock or a run that never ends that it found is real,
+  but `none` is not concluded. A program in which a task ends in every round, a server that
+  spawns a handler per request say, always has infinitely many states: a task that has done
+  its work can wait for its R-END while the others go on, so finished tasks pile up in some
+  interleavings. Its exploration is incomplete; breadth first, it meets the rounds
+  themselves early, and a run that never ends among them is found.
+
+Options: `--max-states <n>`, `--traces <n>`, the most traces printed (default 100), and
+`--no-validate`. Status: 0 if every run ends with `✓` or waits at the end of the input,
+without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
+exploration is incomplete.
 
 **Tests.** `streamlog test <file or directory>…` holds program files to what is written in
 them, in comment lines: `% events: <trace>` is an allowed trace, the lines of `--trace`
@@ -1047,7 +1073,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.15 (alpha), commit 6cbd349, specification v0.11
+streamlog 0.1.16 (alpha), commit 291a8e2, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

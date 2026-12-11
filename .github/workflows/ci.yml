@@ -4,12 +4,14 @@
 #
 # The five jobs are required checks of `main`: a push to `main` lands only when they have
 # passed on its commit. A change is pushed to `next` first, and `main` moves to the same
-# commit once they are green there (README, "Continuous integration").
+# commit once they are green there (README, "Continuous integration"). So they run on
+# pushes to `next` only: the checks belong to the commit, and a second run when `main`
+# reaches it would test the same tree again.
 name: CI
 
 on:
   push:
-    branches: [main, next]
+    branches: [next]
   pull_request:
   workflow_dispatch:
 

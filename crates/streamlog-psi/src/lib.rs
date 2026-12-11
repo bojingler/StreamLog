@@ -3,9 +3,11 @@
 //! (§4.1) after every transition. It is the executable semantics of §6 item 8 and the
 //! reference evaluator of §5.1; it is built to be obviously right, not to be fast.
 
+pub mod canon;
 pub mod controlled;
 pub mod explore;
 pub mod ext;
+pub mod fair;
 pub mod instance;
 pub mod machine;
 pub mod report;
@@ -15,7 +17,9 @@ pub mod uncontrolled;
 pub mod validate;
 
 pub use controlled::ControlledRun;
-pub use explore::{Coverage, Ending, Move, RunEnd, Runs, admits, check_script, every_run, inspect};
+pub use explore::{
+    Coverage, Ending, Endless, Exploration, Move, RunEnd, Runs, admits, check_script, every_run, inspect,
+};
 pub use machine::{Enabled, Fired, Machine, Mailbox, Rule, State, Status, Task};
 pub use report::{deadlock_report, interruption_report};
 pub use run::{End, Environment, MAX_TASK_NESTING, Schedule, Silent, run, show_trace};

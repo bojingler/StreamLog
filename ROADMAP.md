@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.15`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.16`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -456,7 +456,12 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   whole program checks with it. Every evaluation (check, run, a query with its answers one
   at a time, explore, a step-by-step run on the reference machine) works on a snapshot of
   the files, and its events go to a transcript that a person can watch while the assistant
-  works. The plugin `streamlog` declares the server.
+  works. The plugin `streamlog` declares the server. Decided on 2026-12-11 (*Decided*, item
+  32); it comes in three rounds: `0.1.16`, the correction of `ref explore` that its
+  `explore` tool needs (fair runs, states up to renaming, incomplete results), done;
+  `0.1.17`, the server with its first nine tools, with what they need of the rest: a pause
+  of the parallel runtime at a budget, and the ends of items from the parser; `0.1.18`,
+  live runs and the reference machine one transition at a time.
 - Diagnostics show the line of the source since `0.1.15`, those of the checker at the line
   where the clause or declaration they name begins (`docs/syntax.md`, *Diagnostics*); a
   column within a clause needs positions in the core program, which it does not keep yet.
@@ -871,6 +876,22 @@ user and, where it reached the language, by specification v0.11:
     only once gets a warning: in the formal syntax a misspelt constant in a pure head would
     otherwise match everything silently, and exhaustiveness catches that only for
     procedures. Implemented in `0.1.13`; `streamlog check` prints the warnings.
+32. **`streamlog mcp`**, decided by the user on 2026-12-11 from a proposal outside the
+    repository, with its nine questions answered (a) and three rounds of corrections. The
+    server works on the files of one directory, which stay the source; every evaluation is
+    bounded by a budget of steps, so its result is reproducible, with a backstop of time
+    marked as not reproducible; a run has five states (halted, waiting, stopped from outside,
+    resource stop, and paused, which never carries an exit status). `define` and `remove`
+    write a file only when the whole program from a given root checks with the change, and
+    these writes bypass the client's own permissions and change tracking. The tools that
+    change nothing are marked read-only; reads and writes stay inside the root after symbolic
+    links are resolved; the transcript is a file, capped, one write per entry, and no network
+    connection is opened. The protocol is MCP 2026-07-28 together with the handshake of
+    earlier versions. The exploration of every interleaving reports as never ending only fair
+    runs (§3.7), compares states up to renaming, and says when it is incomplete: a correction
+    of `streamlog ref explore` itself, made in `0.1.16`. The server comes in two steps: its
+    nine tools (`check`, `definitions`, `define`, `remove`, `query`, `run`, `explore`, `test`,
+    `next`), then live runs and the reference machine one transition at a time.
 
 ## Standing work
 

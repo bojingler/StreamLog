@@ -5,7 +5,9 @@
 //! interleavings of independent steps reach the same state and the exploration closes
 //! diamonds by memoization on (state, script position).
 
-use crate::machine::{Enabled, Machine, Rule, State};
+use crate::canon::{Canonical, canonical};
+use crate::fair::{Edge, TaskFacts, cycle_through, fair_component};
+use crate::machine::{Enabled, Machine, Rule, State, Status};
 use crate::validate::validate;
 use std::collections::{BTreeSet, HashSet};
 use streamlog_core::{FutState, Label, Name, Outcome, Symbol, TaskId, Term};
@@ -273,6 +275,16 @@ pub enum RunEnd {
     Waiting,
 }
 
+/// A run that never ends (§3.7): a shortest schedule into a strongly connected part of the
+/// states that holds a fair run, and a cycle through that part which, repeated, is one. The
+/// moves of the cycle name each task as it is in the state where the cycle passes; going
+/// round once leads back to that state up to a renaming of identities and names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endless {
+    pub into: Vec<Move>,
+    pub cycle: Vec<Move>,
+}
+
 /// Every run of a program: what [`every_run`] found.
 #[derive(Debug, Default)]
 pub struct Runs {
@@ -284,51 +296,124 @@ pub struct Runs {
     pub more: bool,
     /// For each trace that ends in `δ`, a shortest schedule that produces it.
     pub deadlocks: Vec<(Vec<Label>, Vec<Move>)>,
-    /// A schedule into a cycle of states, if there is one: runs that never end. Their
-    /// traces are not among `traces`.
-    pub endless: Option<Vec<Move>>,
+    /// A fair run that never ends, if there is one. Its trace is not among `traces`.
+    pub endless: Option<Endless>,
+    /// Why the exploration stopped before it had seen every state, if it did. What it
+    /// found is then real, but "no deadlock" and "no run that never ends" are not
+    /// concluded, and runs that end may be missing from `traces`.
+    pub incomplete: Option<String>,
+}
+
+/// How [`every_run`] explores.
+#[derive(Clone, Copy, Debug)]
+pub struct Exploration {
+    /// The most states it visits, taken up to renaming.
+    pub max_states: usize,
+    /// The most transitions it takes.
+    pub max_transitions: usize,
+    /// The most traces it keeps.
+    pub keep: usize,
+    /// Validate every state when it is first reached (§4.1).
+    pub validating: bool,
+    /// Take states up to renaming (`crate::canon`), with the tasks numbered by age. Without
+    /// it, states are compared as they are and tasks are numbered by identity, which closes
+    /// fewer cycles but needs no renaming; the tests hold the two to the same answers where
+    /// both are finite.
+    pub up_to_renaming: bool,
+}
+
+impl Default for Exploration {
+    fn default() -> Exploration {
+        Exploration {
+            max_states: 1_000_000,
+            max_transitions: usize::MAX,
+            keep: 100,
+            validating: true,
+            up_to_renaming: true,
+        }
+    }
 }
 
 struct Node {
-    edges: Vec<(usize, Move)>,
+    /// Indices into the edges of the graph.
+    edges: Vec<usize>,
     end: Option<RunEnd>,
     /// The edge by which the breadth-first search first reached the node.
     parent: Option<(usize, Move)>,
 }
 
+/// The key of a state in the exploration: the state up to renaming, or as it is, with the
+/// position in the input script.
+#[derive(PartialEq, Eq, Hash)]
+enum Key {
+    UpToRenaming(Canonical, usize),
+    AsItIs(State, usize),
+}
+
+/// What fairness needs to know of the tasks of a state, by number.
+fn task_facts(state: &State, tasks: &[TaskId], all: &[(TaskId, Enabled)]) -> Vec<TaskFacts> {
+    tasks
+        .iter()
+        .map(|id| {
+            let enabled = all.iter().find(|(t, _)| t == id).map(|(_, e)| e);
+            let status = &state.tasks[id].status;
+            TaskFacts {
+                running: matches!(status, Status::Run | Status::Srch(..)),
+                stepping: matches!(enabled, Some(Enabled::Step(rule)) if *rule != Rule::Wake),
+                suspended: matches!(status, Status::WaitF(_) | Status::WaitC(_) | Status::Blk(_)),
+                wake: matches!(enabled, Some(Enabled::Step(Rule::Wake))),
+            }
+        })
+        .collect()
+}
+
 /// Every interleaving of the program from `start`, with `inputs` offered in order whenever
-/// the run is waiting, as the line protocol offers them: the traces of all runs, a
-/// schedule for each deadlock, and whether some run never ends. States are validated
-/// (§4.1) when `validating` is set. More than `limit` states is an error, not a result.
+/// the run is waiting, as the line protocol offers them: the traces of all runs, a schedule
+/// for each deadlock, and a fair run that never ends if there is one (§3.7). States are
+/// taken up to renaming and validated (§4.1) when the options say so. An exploration that
+/// reaches its bounds, or fills the memory, stops and says so in `incomplete`.
 pub fn every_run(
     machine: &Machine<'_>,
     start: State,
     inputs: &[(Symbol, Term)],
-    limit: usize,
-    keep: usize,
-    validating: bool,
+    options: &Exploration,
 ) -> Result<Runs, String> {
     use std::collections::HashMap;
     use std::collections::VecDeque;
     let mut runs = Runs::default();
-    let mut index: HashMap<(State, usize), usize> = HashMap::new();
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut queue: VecDeque<(State, usize, usize)> = VecDeque::new();
-    index.insert((start.clone(), 0), 0);
-    nodes.push(Node { edges: Vec::new(), end: None, parent: None });
-    queue.push_back((start, 0, 0));
-    // Breadth first, so that the first path to a state is a shortest schedule.
-    while let Some((state, pos, at)) = queue.pop_front() {
-        if streamlog_memory::exceeded() {
-            return Err("the exploration filled the memory the process may use".into());
+    let key = |state: &State, tasks: &[TaskId], pos: usize| {
+        if options.up_to_renaming {
+            Key::UpToRenaming(canonical(state, tasks), pos)
+        } else {
+            Key::AsItIs(state.clone(), pos)
         }
-        if validating {
+    };
+    // The tasks of a state in the order of their numbers: by age, or by identity.
+    let first: Vec<TaskId> = start.tasks.keys().cloned().collect();
+    let mut index: HashMap<Key, usize> = HashMap::new();
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut facts: Vec<Option<Vec<TaskFacts>>> = Vec::new();
+    let mut graph: Vec<Edge> = Vec::new();
+    let mut moves: Vec<Move> = Vec::new();
+    let mut queue: VecDeque<(State, Vec<TaskId>, usize, usize)> = VecDeque::new();
+    index.insert(key(&start, &first, 0), 0);
+    nodes.push(Node { edges: Vec::new(), end: None, parent: None });
+    facts.push(None);
+    queue.push_back((start, first, 0, 0));
+    // Breadth first, so that the first path to a state is a shortest schedule.
+    'explore: while let Some((state, tasks, pos, at)) = queue.pop_front() {
+        if streamlog_memory::exceeded() {
+            runs.incomplete = Some("the exploration filled the memory the process may use".into());
+            break;
+        }
+        if options.validating {
             validate(machine, &state).map_err(|why| format!("ill-typed state: {why}"))?;
         }
         let all = machine.enabled_all(&state);
         if let Some((id, Enabled::Stuck(why))) = all.iter().find(|(_, e)| matches!(e, Enabled::Stuck(_))) {
             return Err(format!("task {id} is stuck (progress fails): {why}"));
         }
+        facts[at] = Some(task_facts(&state, &tasks, &all));
         let mut next_states: Vec<(State, usize, Move)> = Vec::new();
         let ready: Vec<&TaskId> =
             all.iter().filter(|(_, e)| matches!(e, Enabled::Step(_))).map(|(id, _)| id).collect();
@@ -376,22 +461,47 @@ pub fn every_run(
             nodes[at].end = Some(RunEnd::Halted(outcome));
         }
         for (next, next_pos, step) in next_states {
+            if runs.coverage.transitions >= options.max_transitions {
+                runs.incomplete =
+                    Some(format!("the exploration took its {} transitions", options.max_transitions));
+                break 'explore;
+            }
             runs.coverage.transitions += 1;
-            let key = (next, next_pos);
-            let target = match index.get(&key) {
+            // The numbers of the target: the survivors in their order, then the new tasks.
+            let next_tasks: Vec<TaskId> = if options.up_to_renaming {
+                let mut kept: Vec<TaskId> =
+                    tasks.iter().filter(|id| next.tasks.contains_key(*id)).cloned().collect();
+                kept.extend(next.tasks.keys().filter(|id| !tasks.contains(id)).cloned());
+                kept
+            } else {
+                next.tasks.keys().cloned().collect()
+            };
+            let number = |id: &TaskId| tasks.iter().position(|t| t == id);
+            let (actor, wake) = match &step {
+                Move::Step { actor, rule, .. } => (number(actor), *rule == Rule::Wake),
+                Move::Skipped(..) => (None, false),
+            };
+            let ended = tasks.iter().position(|id| !next.tasks.contains_key(id));
+            let k = key(&next, &next_tasks, next_pos);
+            let target = match index.get(&k) {
                 Some(&target) => target,
                 None => {
-                    if nodes.len() >= limit {
-                        return Err(format!("the exploration exceeds {limit} states"));
+                    if nodes.len() >= options.max_states {
+                        runs.incomplete =
+                            Some(format!("the exploration reached its {} states", options.max_states));
+                        break 'explore;
                     }
                     let target = nodes.len();
                     nodes.push(Node { edges: Vec::new(), end: None, parent: Some((at, step.clone())) });
-                    queue.push_back((key.0.clone(), key.1, target));
-                    index.insert(key, target);
+                    facts.push(None);
+                    queue.push_back((next, next_tasks, next_pos, target));
+                    index.insert(k, target);
                     target
                 }
             };
-            nodes[at].edges.push((target, step));
+            nodes[at].edges.push(graph.len());
+            graph.push(Edge { from: at, to: target, actor, wake, ended });
+            moves.push(step);
         }
     }
     drop(index);
@@ -400,18 +510,18 @@ pub fn every_run(
 
     // The schedule by which the search first reached a node.
     let schedule = |mut at: usize| {
-        let mut moves = Vec::new();
+        let mut path = Vec::new();
         while let Some((from, step)) = &nodes[at].parent {
-            moves.push(step.clone());
+            path.push(step.clone());
             at = *from;
         }
-        moves.reverse();
-        moves
+        path.reverse();
+        path
     };
     for (at, node) in nodes.iter().enumerate() {
         if node.end == Some(RunEnd::Halted(Outcome::Deadlocked)) {
-            let moves = schedule(at);
-            let mut trace: Vec<Label> = moves
+            let path = schedule(at);
+            let mut trace: Vec<Label> = path
                 .iter()
                 .filter_map(|m| match m {
                     Move::Step { label, .. } if label.is_visible() => Some(label.clone()),
@@ -420,27 +530,33 @@ pub fn every_run(
                 .collect();
             trace.push(Label::Halt(Outcome::Deadlocked));
             if !runs.deadlocks.iter().any(|(t, _)| t == &trace) {
-                runs.deadlocks.push((trace, moves));
+                runs.deadlocks.push((trace, path));
             }
         }
     }
 
+    // A fair run that never ends: a component that holds one, entered by its state that
+    // the search reached first, and a cycle through it checked by the single-cycle rule.
+    if let Some(part) = fair_component(&facts, &graph) {
+        let entry = *part.first().expect("a component has a state");
+        let cycle = cycle_through(&facts, &graph, &part, entry)?;
+        runs.endless =
+            Some(Endless { into: schedule(entry), cycle: cycle.iter().map(|&e| moves[e].clone()).collect() });
+    }
+
     // The traces from each node to the end of its runs, depth first, children before their
-    // parents; an edge back to a node still open closes a cycle.
+    // parents; an edge back to a node still open closes a cycle, which has no trace.
     let mut suffixes: Vec<Option<BTreeSet<Vec<Label>>>> = vec![None; nodes.len()];
     let mut open = vec![false; nodes.len()];
     let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
     open[0] = true;
     while let Some(&(at, edge)) = stack.last() {
-        if let Some(&(target, _)) = nodes[at].edges.get(edge) {
+        if let Some(&e) = nodes[at].edges.get(edge) {
             if let Some(top) = stack.last_mut() {
                 top.1 += 1;
             }
-            if open[target] {
-                if runs.endless.is_none() {
-                    runs.endless = Some(schedule(target));
-                }
-            } else if suffixes[target].is_none() {
+            let target = graph[e].to;
+            if !open[target] && suffixes[target].is_none() {
                 open[target] = true;
                 stack.push((target, 0));
             }
@@ -458,15 +574,15 @@ pub fn every_run(
             }
             None => {}
         }
-        for (target, step) in &nodes[at].edges {
-            let Some(after) = &suffixes[*target] else { continue };
+        for &e in &nodes[at].edges {
+            let Some(after) = &suffixes[graph[e].to] else { continue };
             for suffix in after {
-                if set.len() >= keep {
+                if set.len() >= options.keep {
                     runs.more = true;
                     break;
                 }
                 let mut trace = Vec::with_capacity(suffix.len() + 1);
-                match step {
+                match &moves[e] {
                     Move::Step { label, .. } if label.is_visible() => trace.push(label.clone()),
                     _ => {}
                 }

@@ -10,12 +10,70 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.15` (2026-12-11), the fifteenth push after the release; `0.1.14`, `0.1.13`,
-`0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.16` (2026-12-11), the sixteenth push after the release; `0.1.15`, `0.1.14`,
+`0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Fixed (0.1.16)
+
+- `streamlog ref explore` reported "some run never ends" for every cycle of states, fair
+  or not. Under §3.7 a run that never ends is a fair infinite execution, judged per task:
+  two tasks that pass a ball forever while a third could stop them are not one, since a
+  fair scheduler lets the third act. Only fair runs are reported now, as a shortest schedule
+  into a cycle and the cycle, which repeated is a fair run.
+- It compared states as they are, so a server that answers on a fresh reply channel every
+  round, or a search `p(x) :- p(x)` that takes a fresh variant at every call, never came
+  back to a state it had seen and ran into `--max-states`. States are now taken up to
+  renaming (§3.1): task identities, allocated names and variables (a search stack branch by
+  branch) are numbered canonically, mailboxes and futures that nothing can reach any more are
+  dropped (the specification never deallocates them), and bookkeeping that no rule reads is
+  left out (the traversal witness, the types of a search, the counters of fresh names).
+- An exploration cut off by `--max-states` or by the memory limit was an error without a
+  result. It now prints what it found and says that it is incomplete (status 5 as before):
+  what it found is real, but a `none` is not concluded.
+
+### Added (0.1.16)
+
+- `streamlog_psi::fair`: fair runs in a graph of states taken up to renaming. Tasks are
+  numbered by age, so a surviving task keeps its number, and every edge records the task
+  that acted, whether it was R-WAKE, and the task that ended. In a strongly connected
+  component, every task numbered at or above the least number `m` at which a task ends in
+  it disappears after finitely many rounds and owes nothing; for those below `m`, (i) a
+  task enabled and idle throughout rules the component out, and (ii) a task suspended
+  throughout while R-WAKE for it is enabled somewhere has those states removed and the rest
+  asked again, with `m` computed again. The cycle reported is built through every edge and
+  state an obligation needs and checked by the rule for a single cycle first. Unit tests on
+  hand-made graphs, among them a refinement that raises `m` and so gives a task an
+  obligation it did not have.
+- `streamlog_psi::canon`: the canonical form of a state, and `Exploration`, the options of
+  `every_run` (`max_states`, `max_transitions`, `keep`, `validating`, `up_to_renaming`).
+- `tests/explore.rs` in streamlog-psi: a ping-pong with a stopper (no fair run never ends;
+  the old exploration said one did), a spinning task and two identical ones (both act in
+  the cycle reported), starvation (a receiver woken every round and never served is a fair
+  run that never ends, and is reported), a fresh reply channel and an endless search (cycles
+  only up to renaming), the search of R21 (§4.5: the witness gains a copy of the answer at
+  every yield, so it must stay out of the state), a server whose handlers end every round
+  with an older task that is idle (none never ends) or acting (one does), explored to a
+  bound since such a program has infinitely many states (a finished handler can wait for
+  its R-END while the server goes on), and a cross-check: on the examples of the
+  specification, the programs of the file and generated programs, the exploration up to
+  renaming and the one without it agree on every trace, on deadlocks and on runs that never
+  end wherever both are complete. Seven injected faults are each caught: no fairness at all,
+  edges merged across the tasks that acted, variables not renamed, unreachable mailboxes
+  kept, the witness kept in the state, `m` not computed again after a refinement, and the
+  refinement for (ii) left out.
+
+### Changed (0.1.16)
+
+- Continuous integration runs on pushes to `next` (and pull requests) only. A round goes to
+  `next` first and `main` moves to the same commit once the checks are green there; the
+  checks belong to the commit, so the run that the move to `main` started tested the same
+  tree a second time.
+- ROADMAP, *Decided*, item 32: `streamlog mcp`, as the user decided it, and the three rounds
+  it comes in.
 
 ### Added (0.1.15)
 
