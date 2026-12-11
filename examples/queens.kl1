@@ -16,17 +16,18 @@
 :- ext solutions : ch(int).
 
 :- pred between(+int, +int, -int).
-between(L, H, X) :- L =< H, X = L.
+between(L, H, L) :- L =< H.
 between(L, H, X) :- L < H, between(L + 1, H, X).
 
-% A queen in row Q is safe from the queens in L, which stand D, D + 1, ... columns away.
+% A queen in row Q is safe from the queens in the list, which stand D, D + 1, ... columns
+% away.
 :- pred safe(+int, +list(int), +int).
-safe(Q, L, D) :- L = [].
-safe(Q, L, D) :- L = [R | T], Q \== R, Q - R \== D, R - Q \== D, safe(Q, T, D + 1).
+safe(_, [], _).
+safe(Q, [R | T], D) :- Q \== R, Q - R \== D, R - Q \== D, safe(Q, T, D + 1).
 
 % R places K more queens on a board of N rows, next to those in Qs.
 :- pred place(+int, +int, +list(int), -list(int)).
-place(N, K, Qs, R) :- K == 0, R = Qs.
+place(_, 0, Qs, Qs).
 place(N, K, Qs, R) :- K > 0, between(1, N, Q), safe(Q, Qs, 1), place(N, K - 1, [Q | Qs], R).
 
 :- proc serve(+int).

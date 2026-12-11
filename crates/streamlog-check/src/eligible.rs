@@ -34,6 +34,14 @@ fn goal_function_free(g: &Goal) -> Result<(), String> {
         Goal::True => Ok(()),
         Goal::Unify(a, b, rest) => {
             if !function_free(a) || !function_free(b) {
+                // The equation of a pattern in the head (docs/syntax.md, *Patterns*).
+                if let Term::Var(y) = a {
+                    if y.base.as_str().starts_with('#') {
+                        let mut p = streamlog_core::Printer::new(streamlog_core::Style::Unicode);
+                        p.lists = true;
+                        return Err(format!("the pattern `{}` of its head is not function-free", p.term(b)));
+                    }
+                }
                 return Err(format!("the equation `{a} = {b}` is not function-free"));
             }
             goal_function_free(rest)

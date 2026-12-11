@@ -2,8 +2,9 @@
 % same time and hand their results back through futures.
 %
 % The pure `qsort` searches and could backtrack; here each call has one answer, and
-% `once` takes it. The procedure `psort` has no search: it partitions with `once`,
-% spawns one task per partition, waits for both futures and binds its own.
+% `once` takes it. The procedure `psort` has no search: its two clauses take a list apart,
+% and for a list that is not empty it partitions with `once`, spawns one task per
+% partition, waits for both futures and binds its own.
 %
 % events: sorted!cons(1,cons(1,cons(2,cons(3,cons(3,cons(4,cons(5,cons(5,cons(5,cons(6,cons(9,nil))))))))))) agree!yes ✓
 
@@ -13,27 +14,26 @@
 
 % Small holds the elements of L below P, Big the others.
 :- pred partition(+int, +list(int), -list(int), -list(int)).
-partition(P, L, Small, Big) :- L = [], Small = [], Big = [].
-partition(P, L, Small, Big) :- L = [X | T], X < P, partition(P, T, S, Big), Small = [X | S].
-partition(P, L, Small, Big) :- L = [X | T], X >= P, partition(P, T, Small, B), Big = [X | B].
+partition(_, [], [], []).
+partition(P, [X | T], [X | S], Big) :- X < P, partition(P, T, S, Big).
+partition(P, [X | T], Small, [X | B]) :- X >= P, partition(P, T, Small, B).
 
 :- pred append(+list('a), +list('a), -list('a)).
-append(L, M, R) :- L = [], R = M.
-append(L, M, R) :- L = [H | T], append(T, M, U), R = [H | U].
+append([], M, M).
+append([H | T], M, [H | U]) :- append(T, M, U).
 
 :- pred qsort(+list(int), -list(int)).
-qsort(L, S) :- L = [], S = [].
-qsort(L, S) :- L = [P | T], partition(P, T, Small, Big), qsort(Small, S1), qsort(Big, S2), append(S1, [P | S2], S).
+qsort([], []).
+qsort([P | T], S) :- partition(P, T, Small, Big), qsort(Small, S1), qsort(Big, S2), append(S1, [P | S2], S).
 
 :- proc psort(+list(int), prom(list(int))).
-psort(L, U) :-
-    if L = [P | T] then
-        once partition(P, T, Small, Big),
-        new F1 : fut(list(int)), new F2 : fut(list(int)),
-        spawn psort(Small, F1!), spawn psort(Big, F2!),
-        wait(F1, S1), wait(F2, S2),
-        once append(S1, [P | S2], S), U := S
-    else U := [].
+psort([P | T], U) :-
+    once partition(P, T, Small, Big),
+    new F1 : fut(list(int)), new F2 : fut(list(int)),
+    spawn psort(Small, F1!), spawn psort(Big, F2!),
+    wait(F1, S1), wait(F2, S2),
+    once append(S1, [P | S2], S), U := S.
+psort([], U) :- U := [].
 
 main :- L = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5],
     once qsort(L, S), sorted ! S,

@@ -44,13 +44,15 @@ solve(English, Spanish, Ukrainian, Norwegian, Japanese, Water, Zebra) :-
     houses(Dog, Snails, Fox, Horse, Zebra),
     Spanish == Dog, OldGold == Snails, next_to(Chesterfield, Fox), next_to(Kools, Horse).
 
-% N is the nation of the owner of house H.
+% The nation of the owner of house H, given the houses of the five nations. A variable
+% twice in a head tests that both are equal: the first clause applies when H is the house
+% of the Englishman.
 :- pred nation_of(+int, +int, +int, +int, +int, +int, -nation).
-nation_of(H, En, Sp, Uk, No, Ja, N) :- H == En, N = english.
-nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Sp, N = spanish.
-nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Uk, N = ukrainian.
-nation_of(H, En, Sp, Uk, No, Ja, N) :- H == No, N = norwegian.
-nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Ja, N = japanese.
+nation_of(H, H, _, _, _, _, english).
+nation_of(H, _, H, _, _, _, spanish).
+nation_of(H, _, _, H, _, _, ukrainian).
+nation_of(H, _, _, _, H, _, norwegian).
+nation_of(H, _, _, _, _, H, japanese).
 
 main :- S = all(pair(Drinker, Owner) :
             solve(En, Sp, Uk, No, Ja, Water, Zebra),

@@ -14,12 +14,16 @@
 :- ext statement : ch(reply).
 
 :- proc account(+ch(request), +int).
-account(In, B) :- In ? R,
-    if R = deposit(N) then account(In, B + N)
-    else if R = withdraw(N, C), N =< B then C ! paid(B - N), account(In, B - N)
-    else if R = withdraw(N, C) then C ! refused(B), account(In, B)
-    else if R = balance(C) then C ! paid(B), account(In, B)
-    else true.
+account(In, B) :- In ? R, serve(R, In, B).
+
+% One clause per kind of request, tried in order: the first whose pattern matches and
+% whose guard holds is taken.
+:- proc serve(+request, +ch(request), +int).
+serve(deposit(N), In, B) :- account(In, B + N).
+serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), account(In, B - N).
+serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+serve(balance(C), In, B) :- C ! paid(B), account(In, B).
+serve(close, _, _).
 
 % K deposits of A each; then Done is bound.
 :- proc client(+ch(request), +int, +int, prom(int)).
@@ -30,7 +34,7 @@ client(Bank, K, A, Done) :-
 main :- new Bank : ch(request, 8), spawn account(Bank, 0),
     new D1 : fut(int), new D2 : fut(int), new D3 : fut(int),
     spawn client(Bank, 10, 5, D1!), spawn client(Bank, 20, 2, D2!), spawn client(Bank, 5, 30, D3!),
-    wait(D1, X1), wait(D2, X2), wait(D3, X3),
+    wait(D1, _), wait(D2, _), wait(D3, _),
     new Reply : ch(reply, 1),
     Bank ! withdraw(500, Reply), Reply ? R1, statement ! R1,
     Bank ! withdraw(120, Reply), Reply ? R2, statement ! R2,

@@ -1,8 +1,8 @@
 % A derivative with simplification: d/dx of expressions in x, then the result
 % simplified bottom-up by rules such as 0 + e = e, 1 * e = e and the folding of numbers.
 %
-% The rules of a simplification are clauses in order of preference, and `once` takes the
-% first answer: each predicate always has one, so the first answer of the whole search
+% The rules are clauses whose heads are patterns, in order of preference, and `once` takes
+% the first answer: each predicate always has one, so the first answer of the whole search
 % applies the first rule that fits at every node.
 %
 % events: derivative!add(mul(num(3),pow(x,2)),num(2)) derivative!mul(num(2),x) ✓
@@ -11,39 +11,40 @@
 :- ext derivative : ch(expr).
 
 :- pred d(+expr, -expr).
-d(E, D) :- E = num(_N), D = num(0).
-d(E, D) :- E = x, D = num(1).
-d(E, D) :- E = add(A, B), d(A, DA), d(B, DB), D = add(DA, DB).
-d(E, D) :- E = mul(A, B), d(A, DA), d(B, DB), D = add(mul(DA, B), mul(A, DB)).
-d(E, D) :- E = pow(A, N), d(A, DA), D = mul(mul(num(N), pow(A, N - 1)), DA).
+d(num(_), num(0)).
+d(x, num(1)).
+d(add(A, B), add(DA, DB)) :- d(A, DA), d(B, DB).
+d(mul(A, B), add(mul(DA, B), mul(A, DB))) :- d(A, DA), d(B, DB).
+d(pow(A, N), D) :- d(A, DA), D = mul(mul(num(N), pow(A, N - 1)), DA).
 
 :- pred simp(+expr, -expr).
-simp(E, S) :- E = add(A, B), simp(A, SA), simp(B, SB), sum(SA, SB, S).
-simp(E, S) :- E = mul(A, B), simp(A, SA), simp(B, SB), product(SA, SB, S).
-simp(E, S) :- E = pow(A, N), simp(A, SA), power(SA, N, S).
-simp(E, S) :- E = num(_N), S = E.
-simp(E, S) :- E = x, S = E.
+simp(add(A, B), S) :- simp(A, SA), simp(B, SB), sum(SA, SB, S).
+simp(mul(A, B), S) :- simp(A, SA), simp(B, SB), product(SA, SB, S).
+simp(pow(A, N), S) :- simp(A, SA), power(SA, N, S).
+simp(num(N), num(N)).
+simp(x, x).
 
+% A variable twice in a head tests that both are equal: `sum(A, A, …)`.
 :- pred sum(+expr, +expr, -expr).
-sum(A, B, S) :- A = num(0), S = B.
-sum(A, B, S) :- B = num(0), S = A.
-sum(A, B, S) :- A = num(M), B = num(N), S = num(M + N).
-sum(A, B, S) :- A == B, S = mul(num(2), A).
-sum(A, B, S) :- S = add(A, B).
+sum(num(0), B, B).
+sum(A, num(0), A).
+sum(num(M), num(N), S) :- S = num(M + N).
+sum(A, A, mul(num(2), A)).
+sum(A, B, add(A, B)).
 
 :- pred product(+expr, +expr, -expr).
-product(A, B, P) :- A = num(0), P = num(0).
-product(A, B, P) :- B = num(0), P = num(0).
-product(A, B, P) :- A = num(1), P = B.
-product(A, B, P) :- B = num(1), P = A.
-product(A, B, P) :- A = num(M), B = num(N), P = num(M * N).
-product(A, B, P) :- B = num(_N), P = mul(B, A).
-product(A, B, P) :- P = mul(A, B).
+product(num(0), _, num(0)).
+product(_, num(0), num(0)).
+product(num(1), B, B).
+product(A, num(1), A).
+product(num(M), num(N), P) :- P = num(M * N).
+product(A, num(N), mul(num(N), A)).
+product(A, B, mul(A, B)).
 
 :- pred power(+expr, +int, -expr).
-power(A, N, P) :- N == 0, P = num(1).
-power(A, N, P) :- N == 1, P = A.
-power(A, N, P) :- P = pow(A, N).
+power(_, 0, num(1)).
+power(A, 1, A).
+power(A, N, pow(A, N)).
 
 % x^3 + 2x + 5, and x * x.
 main :- F = add(add(pow(x, 3), mul(num(2), x)), num(5)),

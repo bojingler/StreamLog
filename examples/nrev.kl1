@@ -11,17 +11,17 @@
 :- ext reversed : ch(list(int)).
 
 :- pred app(+list('a), +list('a), -list('a)).
-app(L, M, R) :- L = [], R = M.
-app(L, M, R) :- L = [H | T], app(T, M, U), R = [H | U].
+app([], M, M).
+app([H | T], M, [H | U]) :- app(T, M, U).
 
 :- pred nrev(+list('a), -list('a)).
-nrev(L, R) :- L = [], R = [].
-nrev(L, R) :- L = [H | T], nrev(T, RT), app(RT, [H], R).
+nrev([], []).
+nrev([H | T], R) :- nrev(T, RT), app(RT, [H], R).
 
 % The list I, I + 1, ..., N.
 :- pred range(+int, +int, -list(int)).
-range(I, N, L) :- I > N, L = [].
-range(I, N, L) :- I =< N, range(I + 1, N, T), L = [I | T].
+range(I, N, []) :- I > N.
+range(I, N, [I | T]) :- I =< N, range(I + 1, N, T).
 
 :- proc serve(+int).
 serve(Z) :- size ? N, once range(1, N, L), once nrev(L, R), reversed ! R, serve(Z).

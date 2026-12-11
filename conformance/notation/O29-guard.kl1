@@ -1,0 +1,8 @@
+% case: O29-guard
+% Rejected: a guard in a pure clause. A pure goal has no `if`, and backtracking needs no
+% commit: a test at the front of the body does what a guard would.
+% expect: reject
+% reason: has no guard
+:- pred pos(+int, -int).
+pos(X, Y) :- X > 0 | Y = X.
+main :- true.

@@ -1,0 +1,11 @@
+% case: O33
+% Rejected: a clause set that does not cover every value. A clause with a guard covers
+% nothing, so `ping` is uncovered as well as `other(_)`; the message names a call that no
+% clause applies to.
+% expect: reject
+% reason: no clause applies to `q(ping, _)`
+:- data msg = ping | stop | other(int).
+:- proc q(+msg, +int).
+q(ping, N) :- N > 0 | true.
+q(stop, _).
+main :- q(stop, 1).

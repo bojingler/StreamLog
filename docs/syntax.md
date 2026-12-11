@@ -75,7 +75,7 @@ item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'pred'  name ':' sig
           | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
           | 'proc'  name ':' sig
-          | name '(' ident (',' ident)* ')' ':-' proc          clause
+          | name '(' pattern (',' pattern)* ')' ':-' [ guard '|' ] proc   clause
           | ('main' | 'P₀' | 'P0') '=' proc                    initial process
 
 alt     ::= name [ '(' type (',' type)* ')' ]
@@ -86,6 +86,8 @@ type    ::= 'int' | 'rat' | 'string' | tparam
           | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
 tparam  ::= greek | '⋄' greek | ''' ident | ''' ''' ident      α, ⋄α, 'a, ''a
 row     ::= '(' term (',' term)* ')'
+pattern ::= a term without operators                          (*Patterns and clause sets*)
+guard   ::= ( '(' '∃' ident ':' type ')' )* cond              in a procedure's clauses only
 
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
@@ -126,7 +128,9 @@ Notes.
 - **How identifiers are resolved.** The formal syntax does not mark variables. An identifier
   denotes the innermost binder of that spelling: a clause parameter, `∃`, `ν`, or the variable
   of a receive or a `wait`. Otherwise it denotes a constant, a constructor or an environment
-  channel. Binding a spelling again shadows the outer binder, which is α-renaming (§2.1);
+  channel. In a clause head the rule is the same: an identifier is a constant if one of that
+  spelling is declared, and otherwise a variable of the clause, so a misspelt constant is a
+  variable that matches everything (*Patterns and clause sets*). Binding a spelling again shadows the outer binder, which is α-renaming (§2.1);
   when a program is printed, the inner binder appears with a numeric suffix (`x_1`).
 - **`f(e, …)` as an action** is a receive `c(x)` if `f` is a channel (a bound name, a variable
   or an environment channel), a procedure call if `f` is declared by `proc`, and a pure call
@@ -191,7 +195,7 @@ are separated by commas, and every item ends with a full stop.
 program ::= item*
 
 item    ::= ':-' decl '.'
-          | name '(' Var (',' Var)* ')' [ ':-' body ] '.'      clause
+          | name '(' pattern (',' pattern)* ')' [ ':-' [ guard '|' ] body ] '.'   clause
           | 'main' ':-' body '.'                               initial process
 
 decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
@@ -220,10 +224,11 @@ goal    ::= chan '!' term                                      send
           | term cmp term                                      a comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
 cond    ::= atom (',' atom)*
+guard   ::= cond                                               in a procedure's clauses only
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query` and `term` are as in the
-formal syntax, with `-` for the output mode.
+`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term` and `pattern` are as
+in the formal syntax, with `-` for the output mode.
 
 ### Desugaring
 
@@ -367,7 +372,8 @@ Arithmetic, comparisons and lists have a notation in both syntaxes. It is syntax
 nothing more: the checker **elaborates** it into calls of the built-ins above before
 anything runs, both machines run the program that results, and `streamlog fmt --expand`
 prints that program. The specification does not mention the notation (§6, item 15;
-Appendix C); the conformance cases O1–O24 (`conformance/notation/`) pin it down.
+Appendix C); the conformance cases O1–O24 (`conformance/notation/`) pin it down, and O25–O37
+those of *Patterns and clause sets*.
 
 ### Arithmetic
 
@@ -505,10 +511,167 @@ the notation (`inl?[1,2,3]`); outputs and traces keep the constructor form,
 
 ### Printing
 
-`streamlog fmt` prints the program as written, with its operators, conditions and lists;
-what it prints reads back to the same program. `streamlog fmt --expand`, with `--formal`,
-`--ascii` or `--kl1`, prints the program that runs: the built-in calls, the generated
-predicates, and lists as `cons` and `nil`.
+`streamlog fmt` prints the program as written, with its operators, conditions, lists,
+patterns and clause sets; what it prints reads back to the same program. `streamlog fmt
+--expand`, with `--formal`, `--ascii` or `--kl1`, prints the program that runs: the built-in
+calls, the generated predicates, lists as `cons` and `nil`, and the equations and chains of
+`if` that patterns and clause sets stand for (*Patterns and clause sets*).
+
+## Patterns and clause sets
+
+Clause heads may take their arguments apart, and a procedure may have several clauses, tried
+in order. Like the operators, this is notation: the front end translates it into the
+language of the specification before anything is checked, `streamlog fmt` prints the clauses
+as written, and `streamlog fmt --expand` prints what they mean. The specification leaves it
+to the concrete syntax (§6, item 15) and records in Appendix C what the translation has to
+respect; the conformance cases O25–O37 (`conformance/notation/`) pin it down.
+
+### Patterns
+
+An argument of a clause head is a **pattern**: a term without operators, made of variables,
+`_`, literals, constants, constructors, lists and set values.
+
+```kl1
+:- ext out : ch(list(int)).
+:- pred app(+list(int), +list(int), -list(int)).
+app([], M, M).
+app([H | T], M, [H | U]) :- app(T, M, U).
+main :- once app([1, 2], [3], R), out ! R.
+```
+
+A pattern stands for an equation at the front of the body. A position that holds a
+variable which occurs nowhere else in the head keeps it as the parameter; every other
+position gets a parameter of its own, printed `y1`, `y2`, … after its position (`Y1` in the
+KL1-flavoured syntax), and the equation `yᵢ = π`. The second clause above is
+
+```text
+app(y1, m, y3) :- (∃h:int) (∃t:list(int)) (∃u:list(int))
+    (y1 = cons(h,t)) . (y3 = cons(h,u)) . app(t, m, u) . (y3 = cons(h,u)) . 0
+```
+
+- **Inputs first.** The equations of the `+` positions come first, then those of the `−`
+  positions, each in the order of the positions. An input that does not match fails the
+  clause at once, before anything else is tried.
+- **An output equation is repeated at the end** when the input equations leave some of its
+  variables unbound, as `u` above. It changes no answer, since it holds once the first one
+  has; it is there because an output must be ground where the body ends (§2), and the mode
+  rules do not follow a variable through an earlier equation. When every variable of an
+  output pattern occurs in an input pattern, as in `app([], M, M)`, the pattern is ground
+  at its equation and is not repeated. The first equation is what makes a bound output fail
+  at once: `if gen([2]) then … else …` takes *else* without running `gen`'s search (O26).
+- **A variable twice in a head** is a test of equality: `same(x, x)` holds when its two
+  arguments are equal, and `sum(A, A, mul(num(2), A))` applies when both are the same term.
+- **Literals are compared by value**: integers with a sign (`-1`), rationals (`1/2`, and
+  `2/2`, which is `1`), strings.
+- **Set values** may be patterns when they are values: `{1, 2}` matches the set `{1, 2}`. A
+  set with a variable in it is refused: a set has no order to take it apart by (§1.3).
+- **No operators**: `p([x + 1 | t])` is refused (O22, O29); write a variable and compute
+  the value in the body.
+- **Answers keep their order.** The clauses of a pure predicate are tried in textual order,
+  with or without patterns.
+- **GPU eligibility** (§3.6) judges the equations like any others: a constant or a variable
+  in the head keeps a predicate function-free, a constructor does not, and the message
+  names the pattern of the head (O30).
+
+A pure clause has no guard: a pure goal has no `if` and needs no commit, so a test goes at
+the front of its body.
+
+### The anonymous variable
+
+`_` is a variable that nothing else can name: each occurrence is a variable of its own,
+bound by `∃` at the front of its clause, with its type inferred as for the implicit
+variables of the KL1-flavoured syntax. It stands where any value will do: in a head
+(`len([_ | T], N)`), in a guard, as an argument (`wait(F, _)`, `inp(_)`). It cannot be
+bound by `∃` or `exists`, and a `_` at an output or promise parameter is refused, since
+nothing could bind it (O28). The printers print it as `_`; `fmt --expand` gives each
+occurrence a number of its own, `_4`, with its binder.
+
+A name that starts with `_`, such as `_Rest`, is an ordinary variable.
+
+### Clause sets
+
+A procedure may have several clauses: a **clause set**. The first clause, in textual order,
+whose patterns match the arguments and whose guard has an answer is taken; the guard's
+first answer binds its variables for the body, and nothing is tried after that (the clause
+commits, as the branches of `if` do).
+
+```kl1
+:- data reply = paid(int) | refused(int).
+:- data request = deposit(int) | withdraw(int, ch(reply)) | close.
+:- ext out : ch(reply).
+:- proc account(+ch(request), +int).
+account(In, B) :- In ? R, serve(R, In, B).
+:- proc serve(+request, +ch(request), +int).
+serve(deposit(N), In, B) :- account(In, B + N).
+serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), account(In, B - N).
+serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+serve(close, _, _).
+main :- new Bank : ch(request, 2), spawn account(Bank, 50), new R : ch(reply, 1),
+    Bank ! withdraw(30, R), R ? A, out ! A, Bank ! withdraw(30, R), R ? B, out ! B,
+    Bank ! close.
+```
+
+- **Patterns** stand only at the `+` value parameters of a procedure; its outputs and
+  promises are bound by its body (O35).
+- **A guard** is a condition, as after `if`: calls of pure predicates and built-ins,
+  comparisons and equations, separated by `.` in the formal syntax and by `,` in the
+  KL1-flavoured one, and ended by `|`. In the formal syntax its new variables are bound by
+  `(∃x:τ)` before it, `show(rect(w, h)) :- (∃d:int) bigger(w, h, d) | out⟨d⟩ . 0`; in the
+  KL1-flavoured syntax they are implicit.
+- **The translation** is one clause whose body is a chain of `if`s, with the parameters
+  shared by all clauses: `if <equations and guard of clause 1> then <body 1> else if … else
+  <equations of the last clause> . <body n>`. Each condition is a query, and becomes a
+  generated predicate `q_if1`, `q_if2`, … as in *Where the calls go*. The last clause has no
+  `if`: its equations are actions, and its body follows them.
+- **Every value is covered.** The last branch has no *else*, and could not have one: a
+  branch that fails would still have to type-check, using every promise and grounding every
+  output, which no body can do at a parameter of type `α` (N42). So the checker proves that
+  the clauses cover every value of the parameters, and refuses a clause set that does not,
+  naming a call that no clause applies to: `q(ping, _)` (O33). A clause with a guard, or
+  with a variable twice in its head, covers nothing in this proof, since whether it applies
+  depends on more than the form of the arguments; so the last clause has no guard, and a
+  clause set over numbers or strings ends with a clause that takes every value.
+- **Every clause can apply.** A clause whose values the earlier clauses all take is refused
+  (O34). The values are compared, not their spellings: at `rat`, `q(2/2)` after `q(1)` can
+  never apply. In the formal syntax an identifier in a head is a variable unless a constant
+  of that spelling is declared, so a misspelt constant matches everything; the message then
+  says so: `` `png` in clause 1 is a variable, since no constant of that spelling is
+  declared ``.
+- **The clauses of a procedure stand together**, one after another, since their order is
+  their meaning (O37).
+- **Each clause is typed on its own**, as each branch of an `if` is, and an error in one is
+  reported against the clause as written: `clause 2 of q: the promise parameter R is never
+  bound or passed on` (O36). Heads are linear where linearity matters: a variable twice in
+  a head is refused when one of its positions is a promise parameter, or, in a procedure,
+  an output parameter.
+
+### The guard bar
+
+At the start of a procedure body, a guard and an action can begin alike: in the formal
+syntax `x < y | …` is a guard, and `x<y> . …` the ASCII spelling of a send. The parser
+therefore looks ahead, before it reads a clause body, for a `|` at bracket depth zero
+(outside `( )`, `[ ]`, `{ }` and `⟨ ⟩`) before the clause ends: at the next `.` in the
+KL1-flavoured syntax, and in the formal syntax, whose conditions use `.` between atoms, at
+the next `:-` or the start of the next declaration or initial process. If it finds one, and
+what comes before it reads as a condition, that is the guard (O31-bar). A body never has a
+`|` of its own, since a procedure body is sequential (§1.6); one that has is read as a body,
+and the checker says so.
+
+### Warnings
+
+`streamlog check` warns about a named variable that occurs only once in its clause, in
+either syntax:
+
+```text
+prog.kl1:7:14: warning: `Z` occurs only once in its clause; write `_` if nothing else needs it, or check its spelling
+```
+
+A variable used once is usually a misspelling of one used elsewhere, or a value nobody
+needs; `_` says the second, and a name that starts with `_` is not warned about. In the
+formal syntax the same count catches a misspelt constant in a pure head, which the
+coverage proof catches only for procedures. Warnings go to standard error and do not change
+the status: a program with warnings is accepted. Only `check` prints them; `run`, `ref run`
+and `test` do not.
 
 ## Values
 
@@ -645,7 +808,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.12 (alpha), commit f6a535b, specification v0.11
+streamlog 0.1.13 (alpha), commit 00d9e17, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

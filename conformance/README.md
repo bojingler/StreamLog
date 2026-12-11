@@ -17,7 +17,7 @@ notation (see below).
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
 | `bulk/` | §5.1 | G1–G21: backend conformance, under the controlled harness |
 | `contract/` | none | C1–C12: cases of this implementation on the contract of §5; see below |
-| `notation/` | none | O1–O24: the operator and list notation of the front end, 40 cases, and the expansions they must give (`*.core.sl`); see below |
+| `notation/` | none | O1–O37: the operator and list notation, patterns and clause sets of the front end, 61 cases, and the expansions they must give (`*.core.sl`); see below |
 
 ## File formats
 
@@ -87,7 +87,8 @@ show starvation only when a runtime has one worker; with more workers they pass 
 
 Operator and list notation is concrete syntax, which the checker expands into calls of the
 built-ins before anything runs ([`docs/syntax.md`](../docs/syntax.md), *Operators and
-lists*). The cases of §5 are written without it and test no front end, so `notation/` adds
+lists*); so are patterns and clause sets, which the front end translates into equations and
+chains of `if` (*Patterns and clause sets*). The cases of §5 are written without it and test no front end, so `notation/` adds
 the family O. A case file is in either syntax and is one of:
 
 - an **expansion** (`% expands-to: O1.core.sl`): the program it elaborates to must be the
@@ -116,6 +117,12 @@ have a KL1-flavoured twin.
 | O17, O20 | Partial operators stay in the query; the two provisos of the exception; eligibility of generated predicates for `tabled all` and `@gpu all` |
 | O18 | `==` against `=` |
 | O23, O24 | The two rejections with messages of their own |
+| O25, O26, O27 | Patterns in pure heads: the equations, inputs first, an output repeated at the end only when its variables are not ground by the inputs, the answer order; a bound output that fails at the head; repeated variables, `_`, and literals compared by value |
+| O28, O29 | Rejections: an output pattern the body leaves unbound, `_` at an output, an operator in a pattern, a set pattern with a variable, a guard in a pure clause |
+| O30 | GPU eligibility: a constant in the head keeps a predicate eligible, a constructor does not, and the message names the pattern |
+| O31, O32 | Clause sets: the first clause that applies, guard bindings in the body, a guard calling a declared predicate, a channel taken out of a message; the guard bar against a send (`O31-bar`) |
+| O33, O34 | Rejections: clauses that do not cover every value, a guarded last clause; a clause that can never apply, by value (`2/2` after `1`) and through a misspelt constant |
+| O35, O36, O37 | Rejections: a pattern at a promise or output of a procedure; a clause that drops a promise, reported against the clause as written; clauses that do not stand together |
 
 Like the contract cases, they are not normative: the notation is not part of the
 specification, and the reference machine establishes their traces.

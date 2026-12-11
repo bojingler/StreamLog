@@ -422,15 +422,17 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 - Operator and list notation is implemented since `0.1.10` (*Decided*, item 22;
   `docs/syntax.md`, *Operators and lists*). Left of it: the program generators of the
   property tests write no expressions yet, so the differential tests and the theorems as
-  properties run programs without notation; the conformance cases O1–O24 and the random
+  properties run programs without notation; the conformance cases O1–O37 and the random
   edits of the fuzz test are what exercise the elaboration so far.
-- Patterns in the heads of pure clauses; clause sets with patterns and guards for
-  procedures, a chain of `if`s in textual order; included files, and a standard library
-  written in StreamLog over the prelude: lists, finite maps as sets of pairs, numeric
-  functions. Decided on 2026-12-11 (*Decided*, items 24 to 31), within what Appendix C of
-  v0.11 asks of these translations, and next to be implemented. This gives KL1 its notation
-  back without its suspension: an input is ground when a procedure is called, so a match
-  never waits, and waiting stays where it is written, at a receive or a `wait`.
+- Patterns in the heads of pure clauses, clause sets with patterns and guards for
+  procedures (a chain of `if`s in textual order, proved exhaustive and without unreachable
+  clauses), `_` and the warning for a variable used once are implemented since `0.1.13`
+  (*Decided*, items 24 to 27 and 31; `docs/syntax.md`, *Patterns and clause sets*). This
+  gives KL1 its notation back without its suspension: an input is ground when a procedure
+  is called, so a match never waits, and waiting stays where it is written, at a receive or
+  a `wait`. Next: included files, and a standard library written in StreamLog over the
+  prelude, with lists, finite maps as sets of pairs and numeric functions (*Decided*, items
+  28 to 30); the even naming of its modules is to be settled first.
 
 **Tools.**
 
@@ -816,18 +818,21 @@ user and, where it reached the language, by specification v0.11:
     an output pattern with variables not ground at that point is written once more at the
     end of the body, for the mode analysis, which tracks no aliasing. The repetition is
     invisible in the answers, not in the cost: a naive machine compares the whole output
-    again at every level.
+    again at every level. Implemented in `0.1.13`.
 25. **The guard bar** (Q2). `|` in both syntaxes. At the start of a procedure body
     `x < y | …` and the send `x<y> . …` begin the same way, so the parser first scans the
     clause for a `|` at bracket depth zero: deterministic, not a bounded look-ahead, and
-    with a test case of its own.
+    with a test case of its own (O31-bar). Implemented in `0.1.13`; a body with a `|` of its
+    own is read as a body, so that the checker refuses it under §1.6 as before.
 26. **No clause applies** (Q3). Not a run-time failure, which v0.11 shows impossible
     (N42): a failing branch would have to use every promise parameter and ground every
     output, which cannot be done at a parameter of type `α`. The chain of `if`s has no
     final branch, the last clause becomes plain actions or a `once`, and a clause set is
     rejected unless it is exhaustive by its patterns and every clause can apply.
     Reachability compares values, not spellings: at `rat`, `2/2` after `1` never applies.
-27. **Procedures** take patterns at `+` value parameters only (Q4).
+    Implemented in `0.1.13` (O33, O34).
+27. **Procedures** take patterns at `+` value parameters only (Q4). Implemented in
+    `0.1.13` (O35).
 28. **Included files** (Q5). Every symbol is declared once, in one file; the clauses of a
     predicate or procedure and the rows of a table stand with its declaration; the initial
     process stands in the root file. `fmt --expand` prints the files in a fixed order, so
@@ -846,7 +851,7 @@ user and, where it reached the language, by specification v0.11:
 31. **`_` is anonymous** everywhere, in both syntaxes (Q8), and a named variable that occurs
     only once gets a warning: in the formal syntax a misspelt constant in a pure head would
     otherwise match everything silently, and exhaustiveness catches that only for
-    procedures.
+    procedures. Implemented in `0.1.13`; `streamlog check` prints the warnings.
 
 ## Standing work
 

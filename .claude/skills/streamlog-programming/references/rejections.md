@@ -2,7 +2,8 @@
 
 A rejected program makes the tool exit with status 65. Parse errors are reported as
 `file:line:col: message`, type errors as `file: <where>: message (rule)`. `<where>` is
-`main`, `clause of q` for a procedure, or `clause n of p` for a pure predicate. The rule in
+`main`, `clause of q` for a procedure, `clause n of p` for a pure predicate, and
+`clause n of q` for a clause of a procedure's clause set. The rule in
 parentheses is the typing rule of the specification that failed (`send`, `bind`, `spawn`,
 `end`, `p-end`, `query`, `gpu`, …).
 
@@ -14,6 +15,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Queries and predicates
 - Type parameters, the prelude and rationals
 - Operators, comparisons and conditions
+- Patterns, clause sets and `_`
 - Declarations and syntax
 - Examples the test suite keeps honest
 
@@ -96,10 +98,33 @@ shows it.
 | `comparisons do not chain: a < b < c is not a test; write two atoms` | `a < b < c` | `a < b . b < c` (KL1: `A < B, B < C`) in a condition |
 | `` `x / 3/4` would read as `x / (3/4)`, … `` | a division by a rational literal | `x / (3/4)` or `x / 3 / 4` |
 | `an expression has no place for its calls in a set value / a table row / the template / the destination of an all form` | `{x + 1}`, `rows (1 + 1)`, `all(x + 1 : p(x))`, `x + 1 = all(…)` | compute the value first into a variable; in a template, compute it in the query (`all(y : p(x) . y = x + 1)`) |
-| `a clause head has variables only, so an expression has no place for its calls there` | `p(x + 1) :- …` | write `p(y)` and compute in the body |
 | `` the condition `x = y` binds neither `x` nor `y` to a value; … `` | `if x = y` with both unbound: a condition leaves ground what it binds | link them with `x = y` as an action before the `if` |
 | `` the condition `…` mentions the type parameter `α` only in an ascription … `` | `if p(([] : list(α)))` inside a generic clause, in a condition that becomes a generated predicate | bind a variable of that type before the `if` and use it there |
 | `` p_all1 is not GPU-eligible … p_all1 is the predicate generated for the query … `` | a `tabled all` or `@gpu all` query with `/`, `div` or `mod` in it, or with an input the predicate needs | keep only `+ - *` on values bound before the form and comparisons in such a query; compute the rest after |
+
+## Patterns, clause sets and `_`
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `a pattern has no operators: an expression would need calls, and a clause head has no place for them` | `p(x + 1) :- …`, `p([x + 1 \| t])` | write a variable in the head and compute the value in the body |
+| `` the clauses of `q` do not cover every value: no clause applies to `q(ping, _)` `` | a clause set without a clause for some value; a guarded clause, or one with a variable twice in its head, covers nothing in this check | add a clause for the value named, usually a last clause of variables |
+| `` clause 3 of `q` can never apply: clause 1 takes every value it matches `` | a clause after one that takes all its values, compared as values (`q(2/2)` after `q(1)`) | remove it, or move it before the clause that takes its values |
+| `` …; `png` in clause 1 is a variable, since no constant of that spelling is declared `` | (formal syntax) a misspelt constant in a head, which is a variable and matches everything | fix the spelling |
+| `` a pattern stands only at a `+` value parameter of a procedure: parameter 2 of `q` is a promise / an output `` | a pattern at a promise or `−` parameter of a `proc` | write a variable there and bind it in the body |
+| `` the last clause of `q` has a guard `` / `do not cover every value` | a guard on the last clause of a clause set | end with a clause without a guard |
+| `` the clauses of `q` do not stand together `` | another declaration or clause between two clauses of one procedure | move them next to each other |
+| `` a clause of the pure predicate `p` has no guard `` | `p(X) :- X > 0 \| …` for a `pred` | write the test first in the body: `p(X) :- X > 0, …` |
+| `` `_` stands at the output parameter 2 of `p` … it would never be bound `` | `_` at a `−` or promise parameter | write a variable and bind it |
+| `a set in a pattern is a value and has no variables` | `p({1, x}, …)` | take a variable and test the set in the body (`member`, `set::` built-ins) |
+| `` clause 1 of p: the output pattern `pair(x,z)` leaves `z` unbound: an output must be ground when the body finishes (p-end) `` | a variable of an output pattern that neither the inputs nor the body ground | bind it in the body, or drop it from the pattern |
+| `` clause 2 of q: the promise parameter `R` is never bound or passed on (end) `` | one clause of a clause set leaves a promise unused | bind or pass on the promise in every clause |
+| `` clause heads are linear: parameter `x` occurs twice in the head of `q` (§1.6) `` | a variable twice in a head where one position is a promise, or a procedure's output | use two names and compare them in a guard |
+| `` `_` is the anonymous variable and cannot be bound by `∃` or `exists` `` | `(∃_:int)`, `exists _ : int` | write a name |
+
+`streamlog check` also **warns**, without rejecting, about a named variable that occurs
+only once in its clause: `warning: X occurs only once in its clause; write _ if nothing
+else needs it, or check its spelling`. Fix the spelling, or write `_` (a name starting
+with `_` is not warned about either).
 
 ## Declarations and syntax
 
@@ -123,6 +148,25 @@ shows it.
 Each block below must be rejected with a message that contains the text after
 `% expect-error:`. If the implementation changes a message, the repository's test
 fails and this page is updated with it.
+
+```kl1
+% expect-error: no clause applies to `take(stop, _)`
+:- data msg = item(int) | stop.
+:- ext out : ch(int).
+:- proc take(+msg, +int).
+take(item(N), M) :- N > M | out ! N.
+take(item(_), _) :- out ! 0.
+main :- take(item(3), 1).
+```
+
+```sl
+% expect-error: can never apply
+proc q : +rat
+q(1) :- 0
+q(2/2) :- 0
+q(_) :- 0
+P₀ = q(1/2) . 0
+```
 
 ```sl
 % expect-error: is never used

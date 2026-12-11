@@ -1,7 +1,8 @@
 //! Surface syntax tree: what a parser produces before names are resolved. Both front-ends
 //! build this tree; `lower` turns it into the core language.
 
-use crate::lexer::Pos;
+use crate::lexer::{Diag, Pos};
+use std::collections::BTreeMap;
 use streamlog_core::{AllKind, Integer};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -156,16 +157,79 @@ pub enum SParam {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SItem {
-    Data { name: String, params: Vec<(String, bool, Pos)>, alts: Vec<(String, Vec<STy>)>, pos: Pos },
-    Ext { name: String, ty: STy, pos: Pos },
-    Pred { name: String, params: Vec<SParam>, pos: Pos },
-    Table { name: String, params: Vec<SParam>, rows: Vec<Vec<STerm>>, pos: Pos },
-    Proc { name: String, params: Vec<SParam>, pos: Pos },
-    Clause { head: String, params: Vec<(String, Pos)>, body: SProc, pos: Pos },
-    Main { body: SProc, pos: Pos },
+    Data {
+        name: String,
+        params: Vec<(String, bool, Pos)>,
+        alts: Vec<(String, Vec<STy>)>,
+        pos: Pos,
+    },
+    Ext {
+        name: String,
+        ty: STy,
+        pos: Pos,
+    },
+    Pred {
+        name: String,
+        params: Vec<SParam>,
+        pos: Pos,
+    },
+    Table {
+        name: String,
+        params: Vec<SParam>,
+        rows: Vec<Vec<STerm>>,
+        pos: Pos,
+    },
+    Proc {
+        name: String,
+        params: Vec<SParam>,
+        pos: Pos,
+    },
+    /// A clause. Its head has patterns (docs/syntax.md, *Patterns*) and, for a procedure,
+    /// it may have a guard (*Clause sets*); after `crate::clauses` the head has variables
+    /// only and there is no guard.
+    Clause {
+        head: String,
+        params: Vec<STerm>,
+        guard: Option<SGuard>,
+        body: SProc,
+        pos: Pos,
+    },
+    Main {
+        body: SProc,
+        pos: Pos,
+    },
+}
+
+/// The guard of a clause, `guard | body`: a condition, in the formal syntax with binders
+/// `(∃x:τ)` for its variables before it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SGuard {
+    pub binders: Vec<(String, STy, Pos)>,
+    pub cond: SCond,
+    pub pos: Pos,
+}
+
+/// A clause as its source wrote it, kept for the printers when `crate::clauses` translates
+/// it: its head, its guard, its body, and binders for every variable the source leaves
+/// implicit (the head's, the guard's, and in the KL1-flavoured syntax all of them).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SWritten {
+    pub binders: Vec<(String, STy, Pos)>,
+    pub head: Vec<STerm>,
+    pub guard: Option<SCond>,
+    pub body: SProc,
+    pub pos: Pos,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct SProgram {
     pub items: Vec<SItem>,
+    /// Written in the KL1-flavoured syntax, whose variables are spelled as such.
+    pub kl1: bool,
+    /// Warnings the parser found: variables that occur only once (`crate::singletons`).
+    pub warnings: Vec<Diag>,
+    /// The clauses as written of each predicate or procedure whose clauses `crate::clauses`
+    /// translated: one entry per clause of a predicate (`None` for a clause it left as it
+    /// was), one per clause of a procedure's clause set.
+    pub written: BTreeMap<String, Vec<Option<SWritten>>>,
 }

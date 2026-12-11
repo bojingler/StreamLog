@@ -2,7 +2,10 @@
 //! syntax of specification §1 one to one, so the programs of the specification can be
 //! pasted as they stand, in Unicode or with the ASCII spellings.
 
+use crate::anon::anonymize;
 use crate::ast::*;
+use crate::clauses::translate;
+use crate::kl1::close_all;
 use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex};
 use streamlog_core::AllKind;
 
@@ -795,38 +798,126 @@ impl Parser {
                 }]);
             }
         }
-        // A clause: head(params) :- body
+        // A clause: head(patterns) :- [guard |] body
         let (head, _) = self.ident()?;
-        self.expect(&Tok::LParen)?;
-        let mut params = vec![self.head_param()?];
-        while self.eat(&Tok::Comma) {
-            params.push(self.head_param()?);
-        }
-        self.expect(&Tok::RParen)?;
+        let params = self.head_patterns()?;
         self.expect(&Tok::ColonDash)?;
         self.pure = self.is_pred(&head);
-        let body = self.proc();
+        let parts = self.guard_and_body(false, &Tok::Dot, |p| p.proc());
         self.pure = false;
-        Ok(vec![SItem::Clause { head, params, body: body?, pos }])
+        let (guard, body) = parts?;
+        Ok(vec![SItem::Clause { head, params, guard, body, pos }])
     }
 
-    /// A parameter of a clause head: a variable, never an expression.
-    pub(crate) fn head_param(&mut self) -> PResult<(String, Pos)> {
-        let param = self.ident()?;
-        self.no_head_expression(&param.0)?;
-        Ok(param)
+    /// The patterns of a clause head, in parentheses (docs/syntax.md, *Patterns*): terms
+    /// without operators.
+    pub(crate) fn head_patterns(&mut self) -> PResult<Vec<STerm>> {
+        self.expect(&Tok::LParen)?;
+        let mut params = Vec::new();
+        loop {
+            let pattern = self.term()?;
+            no_operator(&pattern)?;
+            params.push(pattern);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(&Tok::RParen)?;
+        Ok(params)
     }
 
-    /// Refuses an operator after the parameter `name` of a clause head.
-    pub(crate) fn no_head_expression(&self, name: &str) -> PResult<()> {
-        let op = matches!(self.peek(), Tok::Plus | Tok::Minus | Tok::Times | Tok::Slash)
-            || matches!(self.peek(), Tok::Ident(w) if w == "div" || w == "mod");
-        if op {
+    /// The guard and the body of a clause, after its `:-` (docs/syntax.md, *Clause sets*).
+    /// A guard begins the body if a `|` stands at bracket depth zero before the clause ends
+    /// and what comes before it reads as a guard. A guard and a sequence can begin alike
+    /// (`x < y | …` and the send `x<y> . …`), which is why the parser looks that far ahead.
+    /// A body with a `|` of its own is refused by the checker, since a procedure body is
+    /// sequential and a pure goal has no parallel composition (§1.6): its sequence ends in
+    /// `0` or `)`, never reads as a condition, and is read as a body so that the checker
+    /// can say so. Where neither reading works, the error that came further is reported.
+    pub(crate) fn guard_and_body(
+        &mut self,
+        kl1: bool,
+        sep: &Tok,
+        body: impl Fn(&mut Self) -> PResult<SProc>,
+    ) -> PResult<(Option<SGuard>, SProc)> {
+        if !self.guard_follows(kl1) {
+            return Ok((None, body(self)?));
+        }
+        let (start, depth) = (self.i, self.depth);
+        let guard_err = match self.guard(sep) {
+            Ok(guard) => return Ok((Some(guard), body(self)?)),
+            Err(e) => e,
+        };
+        self.i = start;
+        self.depth = depth;
+        match body(self) {
+            Ok(b) => Ok((None, b)),
+            Err(body_err) => {
+                let key = |d: &Diag| d.pos.map(|p| (p.line, p.col));
+                Err(if key(&body_err) > key(&guard_err) { body_err } else { guard_err })
+            }
+        }
+    }
+
+    /// Whether a `|` stands at bracket depth zero before the clause that starts here ends.
+    /// A clause ends with `.` in the KL1-flavoured syntax (`kl1`); in the formal syntax,
+    /// whose conditions separate their atoms with `.`, it ends where the next item begins.
+    fn guard_follows(&self, kl1: bool) -> bool {
+        let mut depth = 0usize;
+        let mut i = 0;
+        loop {
+            match self.peek_at(i) {
+                Tok::Eof => return false,
+                Tok::LParen | Tok::LBracket | Tok::LBrace | Tok::LAngle => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace | Tok::RAngle => depth = depth.saturating_sub(1),
+                Tok::Bar if depth == 0 => return true,
+                Tok::Dot if depth == 0 && kl1 => return false,
+                Tok::ColonDash if depth == 0 => return false,
+                Tok::Ident(_) if depth == 0 && !kl1 && self.item_starts_at(i) => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// Whether a declaration or the initial process of the formal syntax begins at the
+    /// token `i` ahead.
+    fn item_starts_at(&self, i: usize) -> bool {
+        let Tok::Ident(w) = self.peek_at(i) else { return false };
+        let next = self.peek_at(i + 1);
+        match w.as_str() {
+            "main" | "P₀" | "P0" => next == &Tok::Eq,
+            "Ext" => next == &Tok::Colon,
+            "data" => matches!(next, Tok::Ident(_)) && matches!(self.peek_at(i + 2), Tok::Eq | Tok::LParen),
+            "ext" | "pred" | "table" | "proc" => {
+                matches!(next, Tok::Ident(_)) && self.peek_at(i + 2) == &Tok::Colon
+            }
+            _ => false,
+        }
+    }
+
+    /// A guard and its bar: a condition, as after `if` (`sep` separates its atoms), in the
+    /// formal syntax with binders `(∃x:τ)` for its variables before it.
+    pub(crate) fn guard(&mut self, sep: &Tok) -> PResult<SGuard> {
+        let pos = self.pos();
+        let mut binders = Vec::new();
+        while sep == &Tok::Dot && self.peek() == &Tok::LParen && self.peek_at(1) == &Tok::Exists {
+            self.bump();
+            self.bump();
+            let (name, npos) = self.ident()?;
+            self.expect(&Tok::Colon)?;
+            let ty = self.ty()?;
+            self.expect(&Tok::RParen)?;
+            binders.push((name, ty, npos));
+        }
+        let cond = self.cond(sep)?;
+        if !self.eat(&Tok::Bar) {
             return Err(self.error(format!(
-                "a clause head has variables only, so an expression has no place for its calls there; write `{name}` and compute the value in the body"
+                "expected `|` after the guard, found {}: a guard is a condition, as after `if`",
+                self.peek()
             )));
         }
-        Ok(())
+        Ok(SGuard { binders, cond, pos })
     }
 
     pub(crate) fn program(&mut self) -> PResult<SProgram> {
@@ -834,13 +925,39 @@ impl Parser {
         while self.peek() != &Tok::Eof {
             items.extend(self.item()?);
         }
-        Ok(SProgram { items })
+        Ok(SProgram { items, ..SProgram::default() })
     }
 }
 
-/// Parses a program in the formal syntax into a surface tree.
+/// Refuses an operator in a pattern: an expression would need calls of the built-ins, and a
+/// clause head has no place for them (docs/syntax.md, *Patterns*). A negative numeral is a
+/// literal, not an operator.
+pub(crate) fn no_operator(t: &STerm) -> PResult<()> {
+    match t {
+        STerm::Arith(_, _, _, pos) | STerm::Neg(_, pos) => Err(Diag::at(
+            *pos,
+            "a pattern has no operators: an expression would need calls, and a clause head has no place for them; write a variable and compute the value in the body",
+        )),
+        STerm::Ident(..) | STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => Ok(()),
+        STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter().try_for_each(no_operator),
+        STerm::Asc(t, _, _) => no_operator(t),
+        STerm::List(elems, tail, _) => {
+            elems.iter().try_for_each(no_operator)?;
+            tail.as_deref().map_or(Ok(()), no_operator)
+        }
+    }
+}
+
+/// Parses a program in the formal syntax into a surface tree, with every anonymous
+/// variable `_` renamed apart and bound (`crate::anon`).
 pub fn parse_formal(src: &str) -> Result<SProgram, Diag> {
-    Parser::new(lex(src)?).program()
+    let mut prog = Parser::new(lex(src)?).program()?;
+    let mut seen = anonymize(&mut prog)?;
+    translate(&mut prog, &mut seen)?;
+    if seen.contains(&true) {
+        close_all(&mut prog, Some(&seen))?;
+    }
+    Ok(prog)
 }
 
 /// Parses a single term (used for values in scripts and expected events).

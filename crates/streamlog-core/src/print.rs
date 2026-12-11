@@ -3,9 +3,9 @@
 use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
 use crate::proc::{Action, Actual, AllKind, Cap, Goal, Proc, Query};
-use crate::program::{PredKind, Program};
+use crate::program::{PredKind, Program, WrittenBody, WrittenClause};
 use crate::term::{Mode, ParamTy, Term, Ty};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
 /// Spelling of the formal syntax.
@@ -60,6 +60,23 @@ impl Printer {
             });
             return format!("v{}", n + 1);
         }
+        // The anonymous variable (docs/syntax.md): `_` in a program as written, where each
+        // occurrence is a variable of its own and its binder is not written; elsewhere a
+        // name of its own, so that the binder and the occurrences can be told apart.
+        let anonymous;
+        let base = if base.as_str() == ANONYMOUS {
+            if self.lists {
+                return ANONYMOUS.to_string();
+            }
+            anonymous = Symbol::new(&format!("_{id}"));
+            &anonymous
+        } else if let Some(generated) = base.as_str().strip_prefix('#') {
+            // A parameter the front end generated for a pattern (docs/syntax.md, *Patterns*).
+            anonymous = Symbol::new(generated);
+            &anonymous
+        } else {
+            base
+        };
         let ids = self.seen.entry(base.clone()).or_default();
         if !ids.contains(&id) {
             ids.push(id);
@@ -332,6 +349,7 @@ impl Printer {
             Goal::True => "0".into(),
             Goal::Unify(a, b, g) => format!("({} = {}) . {}", self.term(a), self.term(b), self.goal(g)),
             Goal::Call(q, g) => format!("{} . {}", self.query(q), self.goal(g)),
+            Goal::Exists(x, _, g) if self.hides(x) => self.goal(g),
             Goal::Exists(x, ty, g) => format!("{} {}", self.exists(x, ty), self.goal(g)),
         }
     }
@@ -374,10 +392,45 @@ impl Printer {
                 let kw = if self.style == Style::Unicode { "ν" } else { "new " };
                 format!("({kw}{}:{}) {}", self.name(f), self.ty(ty), self.proc(p))
             }
+            Proc::Exists(x, _, p) if self.hides(x) => self.proc(p),
             Proc::Exists(x, ty, p) => format!("{} {}", self.exists(x, ty), self.proc(p)),
         }
     }
+
+    /// A clause as its source wrote it: its patterns, the binders of its variables that the
+    /// head does not bind, its guard and its body (docs/syntax.md, *Patterns* and *Clause
+    /// sets*).
+    pub fn written(&mut self, sym: &Symbol, w: &WrittenClause) -> String {
+        let head: Vec<String> = w.head.iter().map(|t| self.term(t)).collect();
+        let mut bound = BTreeSet::new();
+        w.head.iter().for_each(|t| t.collect_vars(&mut bound));
+        let mut text = format!("{sym}({}) :- ", head.join(", "));
+        for (x, ty) in &w.binders {
+            if !bound.contains(x) && x.base.as_str() != ANONYMOUS {
+                text.push_str(&self.exists(x, ty));
+                text.push(' ');
+            }
+        }
+        if let Some(g) = &w.guard {
+            text.push_str(&self.atoms(g).0);
+            text.push_str(" | ");
+        }
+        text.push_str(&match &w.body {
+            WrittenBody::Goal(g) => self.goal(g),
+            WrittenBody::Proc(p) => self.proc(p),
+        });
+        text
+    }
+
+    /// Whether the binder of `x` is left out: an anonymous variable in a program as written
+    /// is bound where it stands.
+    fn hides(&self, x: &Var) -> bool {
+        self.lists && !self.canonical && x.base.as_str() == ANONYMOUS
+    }
 }
+
+/// The name of every anonymous variable `_` (docs/syntax.md, *The anonymous variable*).
+pub const ANONYMOUS: &str = "_";
 
 /// A type parameter as written: `α` and `⋄α` for a Greek name, `'a` and `''a` otherwise
 /// (docs/syntax.md).
@@ -454,8 +507,13 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
                 }
             }
             out.push('\n');
-            for clause in prog.clauses.get(sym).into_iter().flatten() {
+            let written = prog.written_clauses.get(sym).filter(|_| lists);
+            for (i, clause) in prog.clauses.get(sym).into_iter().flatten().enumerate() {
                 let mut p = Printer::for_clauses(style, prog, lists, canonical);
+                if let Some(Some(w)) = written.and_then(|ws| ws.get(i)) {
+                    let _ = writeln!(out, "{}", p.written(sym, w));
+                    continue;
+                }
                 let params: Vec<String> = clause.params.iter().map(|y| p.var(y)).collect();
                 let _ = writeln!(out, "{sym}({}) :- {}", params.join(", "), p.goal(&clause.body));
             }
@@ -469,6 +527,13 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
                 })
                 .collect();
             let _ = writeln!(out, "proc {sym} : {}", params.join(pr.times()));
+            if let Some(ws) = prog.written_clauses.get(sym).filter(|_| lists) {
+                for w in ws.iter().flatten() {
+                    let mut p = Printer::for_clauses(style, prog, lists, canonical);
+                    let _ = writeln!(out, "{}", p.written(sym, w));
+                }
+                continue;
+            }
             for clause in prog.proc_clauses.get(sym).into_iter().flatten() {
                 let mut p = Printer::for_clauses(style, prog, lists, canonical);
                 let params: Vec<String> = clause.params.iter().map(|y| p.var(y)).collect();

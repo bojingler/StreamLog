@@ -7,7 +7,9 @@
 //! end with a full stop, and a variable that no binder introduces is bound by `∃` at the
 //! front of its clause, with its type inferred from the declarations.
 
+use crate::anon::{anonymize, is_anonymous};
 use crate::ast::*;
+use crate::clauses::translate;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex};
 use crate::parser::{MAX_NESTING, Parser, starts_operand};
 use std::collections::BTreeMap;
@@ -332,17 +334,11 @@ fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
         p.expect(&Tok::Dot)?;
         return Ok(vec![SItem::Main { body: main, pos }]);
     }
-    p.expect(&Tok::LParen)?;
-    let mut params = vec![variable(p, "the parameter")?];
-    p.no_head_expression(&params[0].0)?;
-    while p.eat(&Tok::Comma) {
-        params.push(variable(p, "the parameter")?);
-        p.no_head_expression(&params[params.len() - 1].0)?;
-    }
-    p.expect(&Tok::RParen)?;
-    let clause_body = if p.eat(&Tok::ColonDash) { body(p)? } else { SProc::Nil };
+    let params = p.head_patterns()?;
+    let (guard, clause_body) =
+        if p.eat(&Tok::ColonDash) { p.guard_and_body(true, &Tok::Comma, body)? } else { (None, SProc::Nil) };
     p.expect(&Tok::Dot)?;
-    Ok(vec![SItem::Clause { head, params, body: clause_body, pos }])
+    Ok(vec![SItem::Clause { head, params, guard, body: clause_body, pos }])
 }
 
 // ---------------------------------------------------------------------------------------
@@ -351,21 +347,21 @@ fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
 /// The declarations, in the types of the core language, for the inference of implicit
 /// variables. The inference only proposes binder types; the lowering and the checker judge
 /// the program that results, so a declaration with an error does no harm here.
-struct Decls {
-    datas: Vec<DataDecl>,
+pub(crate) struct Decls {
+    pub(crate) datas: Vec<DataDecl>,
     /// Constructor ↦ its declaration (an index into `datas`) and argument types.
-    ctors: BTreeMap<String, (usize, Vec<Ty>)>,
+    pub(crate) ctors: BTreeMap<String, (usize, Vec<Ty>)>,
     /// Pure predicates and tables ↦ parameter types.
-    preds: BTreeMap<String, Vec<Ty>>,
+    pub(crate) preds: BTreeMap<String, Vec<Ty>>,
     /// Procedures ↦ parameter types; a promise parameter `prom(τ)` is recorded as `fut(τ)`,
     /// which is all the inference needs: the payload type of a bind.
-    procs: BTreeMap<String, Vec<Ty>>,
-    ext: BTreeMap<String, Ty>,
+    pub(crate) procs: BTreeMap<String, Vec<Ty>>,
+    pub(crate) ext: BTreeMap<String, Ty>,
 }
 
 /// A surface type as a core type, without resolving names: a name that is not a base type
 /// is taken for a data type.
-fn core_ty(t: &STy) -> Ty {
+pub(crate) fn core_ty(t: &STy) -> Ty {
     match t {
         STy::Named(n, args, _) => match (n.as_str(), args.is_empty()) {
             ("int", true) => Ty::Int,
@@ -412,7 +408,7 @@ fn params_of(tys: &[Ty]) -> Vec<(Symbol, bool)> {
 }
 
 impl Decls {
-    fn of(prog: &SProgram) -> Decls {
+    pub(crate) fn of(prog: &SProgram) -> Decls {
         let mut d = Decls {
             datas: prelude(),
             ctors: BTreeMap::new(),
@@ -458,9 +454,16 @@ struct Inference<'d> {
     decls: &'d Decls,
     inf: Infer<'d>,
     implicit: Vec<(String, Ty, Pos)>,
+    /// The formal syntax, where only the anonymous variable `_` and the names in `extra`
+    /// are implicit, and an identifier denotes its innermost binder before a constant of
+    /// the same spelling.
+    formal: bool,
+    /// Names that are implicit in the formal syntax: the variables of the patterns of a
+    /// clause head (`crate::clauses`).
+    extra: &'d [String],
 }
 
-type Scope = Vec<(String, Ty)>;
+pub(crate) type Scope = Vec<(String, Ty)>;
 
 impl Inference<'_> {
     /// Relates two types. A clash is left to the checker, which reports it at the term that
@@ -482,7 +485,7 @@ impl Inference<'_> {
             return ty.clone();
         }
         let ty = self.inf.fresh(false, false);
-        if is_variable(name) {
+        if is_anonymous(name) || (!self.formal && is_variable(name)) || self.extra.iter().any(|n| n == name) {
             self.implicit.push((name.to_string(), ty.clone(), pos));
         }
         ty
@@ -551,7 +554,8 @@ impl Inference<'_> {
                 ty
             }
             STerm::Ident(name, pos) => {
-                if !is_variable(name) {
+                let bound = self.formal && scope.iter().any(|(n, _)| n == name);
+                if !is_variable(name) && !bound {
                     if let Some((own, tys)) = self.ctor(name) {
                         if tys.is_empty() {
                             return own;
@@ -660,6 +664,11 @@ impl Inference<'_> {
         }
     }
 
+    /// Whether `f` names a channel: a bound name or an environment channel.
+    fn is_channel(&self, scope: &Scope, f: &str) -> bool {
+        scope.iter().any(|(n, _)| n == f) || self.decls.ext.contains_key(f)
+    }
+
     /// The payload type of a channel (`ch`) or future (`fut`) written as an identifier.
     fn payload(&mut self, scope: &Scope, name: &str, pos: Pos, channel: bool) -> Ty {
         let k = self.ident_ty(scope, name, pos);
@@ -707,6 +716,15 @@ impl Inference<'_> {
                     }
                     SAct::Recv(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, true))),
                     SAct::Wait(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, false))),
+                    // In the formal syntax `c(x)` is a receive when `c` is a channel.
+                    SAct::App(f, es, pos) if self.formal && self.is_channel(scope, f) => {
+                        match es.as_slice() {
+                            [SActual::Term(STerm::Ident(x, _))] => {
+                                binds = Some((x.clone(), self.payload(scope, f, *pos, true)));
+                            }
+                            _ => self.call(scope, f, es),
+                        }
+                    }
                     SAct::App(f, es, _) | SAct::Spawn(f, es, _) => self.call(scope, f, es),
                     SAct::Unify(a, b, _) | SAct::Cmp(_, a, b, _) => {
                         let (a, b) = (self.term(scope, a), self.term(scope, b));
@@ -742,10 +760,28 @@ impl Inference<'_> {
     }
 }
 
-/// Binds the implicit variables of a clause body by `∃` at its front.
-fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
-    let mut infer = Inference { decls, inf: Infer::new(&decls.datas), implicit: Vec::new() };
-    infer.proc(scope, &body);
+/// Binds the implicit variables of a clause body by `∃` at its front: in the KL1-flavoured
+/// syntax every variable that no binder introduces, in the formal syntax (`formal`) the
+/// anonymous variables `_` only.
+fn close(decls: &Decls, scope: &mut Scope, body: SProc, formal: bool) -> PResult<SProc> {
+    let mut closed = body;
+    for (name, ty, pos) in close_binders(decls, scope, &closed, formal, &[])?.into_iter().rev() {
+        closed = SProc::Exists(name, ty, Box::new(closed), pos);
+    }
+    Ok(closed)
+}
+
+/// The binders that [`close`] puts in front of a body, in order: the implicit variables,
+/// with their types. In the formal syntax the names in `extra` are implicit as well.
+pub(crate) fn close_binders(
+    decls: &Decls,
+    scope: &mut Scope,
+    body: &SProc,
+    formal: bool,
+    extra: &[String],
+) -> PResult<Vec<(String, STy, Pos)>> {
+    let mut infer = Inference { decls, inf: Infer::new(&decls.datas), implicit: Vec::new(), formal, extra };
+    infer.proc(scope, body);
     infer.inf.read_literals();
     // Each implicit variable adds a binder around the body: they count like nesting.
     if let Some((name, _, pos)) = infer.implicit.get(MAX_NESTING as usize) {
@@ -756,9 +792,15 @@ fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
             ),
         ));
     }
-    let mut closed = body;
-    for (name, ty, pos) in infer.implicit.iter().rev() {
+    let mut binders = Vec::new();
+    for (name, ty, pos) in &infer.implicit {
         let ty = infer.inf.resolve(ty);
+        if infer.inf.is_open(&ty) && is_anonymous(name) {
+            return Err(Diag::at(
+                *pos,
+                "the type of this `_` cannot be inferred from the declarations; write a variable in its place and bind it with its type",
+            ));
+        }
         if infer.inf.is_open(&ty) {
             return Err(Diag::at(
                 *pos,
@@ -767,9 +809,9 @@ fn close(decls: &Decls, scope: &mut Scope, body: SProc) -> PResult<SProc> {
                 ),
             ));
         }
-        closed = SProc::Exists(name.clone(), surface_ty(&ty, *pos), Box::new(closed), *pos);
+        binders.push((name.clone(), surface_ty(&ty, *pos), *pos));
     }
-    Ok(closed)
+    Ok(binders)
 }
 
 /// Parses a program in the KL1-flavoured syntax into a surface tree of the formal syntax,
@@ -780,26 +822,45 @@ pub fn parse_kl1(src: &str) -> Result<SProgram, Diag> {
     while p.peek() != &Tok::Eof {
         items.extend(item(&mut p)?);
     }
-    let mut prog = SProgram { items };
-    let decls = Decls::of(&prog);
-    for item in &mut prog.items {
+    let mut prog = SProgram { items, kl1: true, ..SProgram::default() };
+    let mut seen = anonymize(&mut prog)?;
+    translate(&mut prog, &mut seen)?;
+    close_all(&mut prog, None)?;
+    Ok(prog)
+}
+
+/// Binds the implicit variables of every clause and of the initial process (`close`). In
+/// the formal syntax, `formal` says which items have an anonymous variable in their body
+/// ([`anonymize`]); only those are looked at, for their anonymous variables.
+pub(crate) fn close_all(prog: &mut SProgram, formal: Option<&[bool]>) -> PResult<()> {
+    let decls = Decls::of(prog);
+    for (i, item) in prog.items.iter_mut().enumerate() {
+        if formal.is_some_and(|f| !f[i]) {
+            continue;
+        }
+        let formal = formal.is_some();
         match item {
             SItem::Clause { head, params, body, .. } => {
                 let tys = decls.procs.get(head.as_str()).or_else(|| decls.preds.get(head.as_str()));
+                // After `crate::clauses` a head has variables only, but for a symbol that is
+                // not declared, which the lowering reports.
                 let mut scope: Scope = params
                     .iter()
                     .enumerate()
-                    .map(|(i, (name, _))| {
-                        (name.clone(), tys.and_then(|t| t.get(i)).cloned().unwrap_or(Ty::Int))
+                    .filter_map(|(i, t)| match t {
+                        STerm::Ident(name, _) => {
+                            Some((name.clone(), tys.and_then(|t| t.get(i)).cloned().unwrap_or(Ty::Int)))
+                        }
+                        _ => None,
                     })
                     .collect();
-                *body = close(&decls, &mut scope, std::mem::replace(body, SProc::Nil))?;
+                *body = close(&decls, &mut scope, std::mem::replace(body, SProc::Nil), formal)?;
             }
             SItem::Main { body, .. } => {
-                *body = close(&decls, &mut Vec::new(), std::mem::replace(body, SProc::Nil))?;
+                *body = close(&decls, &mut Vec::new(), std::mem::replace(body, SProc::Nil), formal)?;
             }
             _ => {}
         }
     }
-    Ok(prog)
+    Ok(())
 }

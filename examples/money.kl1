@@ -13,13 +13,13 @@
 :- ext solutions : ch(int).
 
 :- pred between(+int, +int, -int).
-between(L, H, X) :- L =< H, X = L.
+between(L, H, L) :- L =< H.
 between(L, H, X) :- L < H, between(L + 1, H, X).
 
-% X is none of the digits in L.
+% X is none of the digits in the list.
 :- pred unused(+int, +list(int)).
-unused(X, L) :- L = [].
-unused(X, L) :- L = [H | T], X \== H, unused(X, T).
+unused(_, []).
+unused(X, [H | T]) :- X \== H, unused(X, T).
 
 % A digit that is none of Used.
 :- pred digit(+list(int), -int).

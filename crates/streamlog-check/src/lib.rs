@@ -15,7 +15,7 @@ pub use typing::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use streamlog_core::{
-    Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty,
+    Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty, Var,
     is_builtin_symbol, notation,
 };
 
@@ -435,6 +435,54 @@ fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
     Ok(())
 }
 
+/// The output parameters of a pure clause that the front end generated for patterns of its
+/// head, with the patterns: the equations at the front of the body that bind them
+/// (docs/syntax.md, *Patterns*).
+fn output_patterns(params: &[Var], body: &Goal) -> BTreeMap<Var, Term> {
+    let mut out = BTreeMap::new();
+    let mut g = body;
+    loop {
+        match g {
+            Goal::Exists(_, _, rest) => g = rest,
+            Goal::Unify(Term::Var(y), pattern, rest)
+                if params.contains(y) && y.base.as_str().starts_with('#') =>
+            {
+                out.insert(y.clone(), pattern.clone());
+                g = rest;
+            }
+            _ => return out,
+        }
+    }
+}
+
+/// The branches of the translation of a clause set of `k` clauses, each as a clause body of
+/// its own: the binders of the branch, then its condition as a `once` and its body. The last
+/// branch is as it stands.
+fn clause_set_branches(body: &Proc, k: usize) -> Vec<Proc> {
+    let mut out = Vec::new();
+    let mut binders = Vec::new();
+    let mut p = body;
+    loop {
+        match p {
+            Proc::Exists(x, ty, rest) => {
+                binders.push((x.clone(), ty.clone()));
+                p = rest;
+            }
+            Proc::If(q, then, rest) if out.len() + 1 < k => {
+                let branch = Proc::Act(Action::Once(q.clone()), then.clone());
+                out.push(binders.drain(..).rev().fold(branch, |b, (x, ty)| Proc::Exists(x, ty, Box::new(b))));
+                p = rest;
+            }
+            last => {
+                out.push(
+                    binders.drain(..).rev().fold(last.clone(), |b, (x, ty)| Proc::Exists(x, ty, Box::new(b))),
+                );
+                return out;
+            }
+        }
+    }
+}
+
 /// The types written in the conditions a process refers to (`streamlog_core::notation`).
 fn types_in_conds(prog: &Program, p: &Proc, out: &mut Vec<Ty>) {
     struct Refs(Vec<usize>);
@@ -627,7 +675,10 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
                     obligations.insert(y.clone());
                 }
             }
-            match checker.unit_goal(&obligations, &gamma, &Delta::new(), &clause.body) {
+            *checker.patterns.borrow_mut() = output_patterns(&clause.params, &clause.body);
+            let checked = checker.unit_goal(&obligations, &gamma, &Delta::new(), &clause.body);
+            checker.patterns.borrow_mut().clear();
+            match checked {
                 Err(msg) => fail(place, msg),
                 Ok(calls) => {
                     if let Err(msg) = group_rule(p, &params, calls) {
@@ -689,20 +740,29 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
                 }
             }
         }
-        match checker.unit_proc(&obligations, &gamma, &delta0, &pv, &clause.body) {
-            Err(msg) => fail(place, msg),
-            Ok((used, calls)) => {
-                // Π₀ is exactly the promise parameters: none may be left over.
-                for y in pv.keys() {
-                    if !used.contains_key(&Cap::Var(y.clone())) {
-                        fail(
-                            place.clone(),
-                            format!(
-                                "the promise parameter `{y}` is never bound or passed on: `Π` must be empty at `0` (end)"
-                            ),
-                        );
-                    }
+        let check_body = |body: &Proc| {
+            let (used, calls) = checker.unit_proc(&obligations, &gamma, &delta0, &pv, body)?;
+            // Π₀ is exactly the promise parameters: none may be left over.
+            match pv.keys().find(|y| !used.contains_key(&Cap::Var((*y).clone()))) {
+                Some(y) => Err(format!(
+                    "the promise parameter `{y}` is never bound or passed on: `Π` must be empty at `0` (end)"
+                )),
+                None => Ok(calls),
+            }
+        };
+        match check_body(&clause.body) {
+            // A clause set as written is a chain of `if`s here: say which clause the error
+            // is in, by checking each branch as a clause of its own (docs/syntax.md, *Clause
+            // sets*).
+            Err(msg) if prog.written_clauses.contains_key(q) => {
+                let branches = clause_set_branches(&clause.body, prog.written_clauses[q].len());
+                match branches.iter().enumerate().find_map(|(j, b)| check_body(b).err().map(|m| (j, m))) {
+                    Some((j, m)) => fail(format!("clause {} of {q}", j + 1), m),
+                    None => fail(place, msg),
                 }
+            }
+            Err(msg) => fail(place, msg),
+            Ok(calls) => {
                 if let Err(msg) = group_rule(q, &params, calls) {
                     fail(place.clone(), msg);
                 }

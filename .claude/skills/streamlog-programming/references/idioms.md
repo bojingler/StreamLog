@@ -16,6 +16,7 @@ correct as the implementation changes.
 7. Consuming a set with `member`
 8. Counting with integers: operators and conditions
 9. Generic predicates, folds over a set, and rationals
+10. Clause sets with guards: an account
 
 ## 1. A result through a future
 
@@ -37,23 +38,25 @@ P₀ = (νφ:color) spawn pick(φ!) . wait φ(c) . out⟨c⟩ . 0
 ## 2. Producer and consumer with a stop message
 
 There is no channel closing; the data type carries the end of the stream. The consumer
-branches with a pure predicate in an `if`, because an equation such as `M = item(N)` in a
-procedure would make the task fail on `stop`. One producer and one consumer on a FIFO
-mailbox give a fixed order.
+receives a message and hands it to a clause set with one clause per form of the message.
+A clause whose pattern does not match is simply not taken, whereas an equation such as
+`M = item(N)` in a procedure body would make the task fail on `stop`. One producer and
+one consumer on a FIFO mailbox give a fixed order.
 
 ```kl1
 % events: out!1 out!2 out!3 ✓
 :- data msg = item(int) | stop.
 :- ext out : ch(int).
 
-:- pred item_of(+msg, -int).
-item_of(M, N) :- M = item(N).
-
 :- proc producer(+ch(msg)).
 producer(C) :- C ! item(1), C ! item(2), C ! item(3), C ! stop.
 
 :- proc consumer(+ch(msg)).
-consumer(C) :- C ? M, if item_of(M, N) then out ! N, consumer(C) else true.
+consumer(C) :- C ? M, take(M, C).
+
+:- proc take(+msg, +ch(msg)).
+take(item(N), C) :- out ! N, consumer(C).
+take(stop, _).
 
 main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 ```
@@ -69,15 +72,15 @@ would wait on its empty inbox for ever and the run would end deadlocked (status 
 :- data req = get(ch(int)) | quit.
 :- ext out : ch(int).
 
-:- pred reply_to(+req, -ch(int)).
-reply_to(M, R) :- M = get(R).
-
 :- proc handle(+ch(int), +int).
 handle(R, N) :- R ! N.
 
 :- proc server(+ch(req), +int).
-server(Inbox, N) :- Inbox ? M,
-    if reply_to(M, R) then spawn handle(R, N), server(Inbox, N) else true.
+server(Inbox, N) :- Inbox ? M, serve(M, Inbox, N).
+
+:- proc serve(+req, +ch(req), +int).
+serve(get(R), Inbox, N) :- spawn handle(R, N), server(Inbox, N).
+serve(quit, _, _).
 
 :- proc client(+ch(req), prom(int)).
 client(Inbox, Done) :- new Reply : ch(int, 1), Inbox ! get(Reply), Reply ? V, out ! V, Done := V.
@@ -85,7 +88,7 @@ client(Inbox, Done) :- new Reply : ch(int, 1), Inbox ! get(Reply), Reply ? V, ou
 main :- new Inbox : ch(req, 4), spawn server(Inbox, 7),
         new D1 : fut(int), new D2 : fut(int),
         spawn client(Inbox, D1!), spawn client(Inbox, D2!),
-        wait(D1, X1), wait(D2, X2), Inbox ! quit.
+        wait(D1, _), wait(D2, _), Inbox ! quit.
 ```
 
 ## 4. Searching: `once` and `all`
@@ -194,7 +197,7 @@ the even ones. Operands must be ground where their calls stand, so bind them fir
 :- ext evens : ch(set(int)).
 :- ext large : ch(answer).
 :- pred between(+int, +int, -int).
-between(L, H, X) :- L =< H, X = L.
+between(L, H, L) :- L =< H.
 between(L, H, X) :- L < H, between(L + 1, H, X).
 main :- S = all(X : between(1, 5, X)), range ! S,
         E = all(Y : between(1, 5, Y), Y mod 2 == 0), evens ! E,
@@ -214,8 +217,9 @@ only, so `{X}` is rejected; `set::insert(X, {}, S)` builds it.
 A predicate whose signature mentions a type parameter is checked once and used at every
 type: `len` below counts a list of integers and a list of strings. The prelude gives
 `list`, `option` and `pair`. `set::to_list` lists a set in canonical order, and every fold
-(a sum, a product, a mean) is a recursion over that list, written with list notation:
-`[]` is `nil` and `[H | T]` is `cons(H, T)`. Rationals are exact; `/` divides rationals,
+(a sum, a product, a mean) is a recursion over that list, with list notation in the
+clause heads: `[]` is `nil` and `[H | T]` is `cons(H, T)`, and `_` is an element nothing
+else needs. Rationals are exact; `/` divides rationals,
 so `1 / 2` reads its literals at `rat`. To divide two integers into a rational, use
 `rat::make(S, N, Q)`: `S / N` with `S, N : int` is rejected, since `int` and `rat` never
 mix without a built-in.
@@ -227,11 +231,11 @@ mix without a built-in.
 :- ext mean : ch(rat).
 :- ext half : ch(rat).
 :- pred len(+list('a), -int).
-len(L, N) :- L = [], N = 0.
-len(L, N) :- L = [_H | T], len(T, M), N = M + 1.
+len([], 0).
+len([_ | T], N) :- len(T, M), N = M + 1.
 :- pred sum(+list(int), -int).
-sum(L, S) :- L = [], S = 0.
-sum(L, S) :- L = [H | T], sum(T, U), S = H + U.
+sum([], 0).
+sum([H | T], S) :- sum(T, U), S = H + U.
 main :- once set::to_list({3, 1, 2}, L), once len(L, N), count ! N,
         once len(["a", "b"], M), count ! M,
         once sum(L, S), total ! S,
@@ -244,3 +248,37 @@ Where nothing says which type a term has, write it: `len([], N)` alone is reject
 `'a` is a type of its own: `len` cannot compare its elements. A predicate that does
 compare or collect them marks its parameter name-free, `''a` (or `⋄α`), as the built-ins
 do: `pred same(+''a, +''a)` may call `ord::eq`.
+
+## 10. Clause sets with guards: an account
+
+A procedure with several clauses takes the first one whose patterns match and whose
+guard holds; the guard is a condition, as after `if`, before `|`. Here a withdrawal is
+paid if the balance covers it and refused otherwise, and `close` ends the account.
+
+```kl1
+% events: out!paid(20) out!refused(20) out!paid(0) ✓
+:- data reply = paid(int) | refused(int).
+:- data request = deposit(int) | withdraw(int, ch(reply)) | close.
+:- ext out : ch(reply).
+:- proc account(+ch(request), +int).
+account(In, B) :- In ? R, serve(R, In, B).
+:- proc serve(+request, +ch(request), +int).
+serve(deposit(N), In, B) :- account(In, B + N).
+serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), account(In, B - N).
+serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+serve(close, _, _).
+main :- new Bank : ch(request, 4), spawn account(Bank, 50), new R : ch(reply, 1),
+    Bank ! withdraw(30, R), R ? A, out ! A,
+    Bank ! withdraw(30, R), R ? B, out ! B,
+    Bank ! deposit(10), Bank ! withdraw(30, R), R ? C, out ! C, Bank ! close.
+```
+
+The checker proves that the clauses cover every request: drop the third clause and it
+answers *no clause applies to `serve(withdraw(_, _), _, _)`*, because a clause with a guard
+covers nothing in that proof. So the last clause never has a guard. It also refuses a
+clause that can never apply, such as a second `serve(close, _, _)`. In the formal syntax
+the guard's new variables are bound before it, `show(rect(w, h)) :- (∃d:int) bigger(w, h,
+d) | out⟨d⟩ . 0`, and an identifier in a head that names no declared constant is a
+variable: a misspelt `clse` would match every request. The clauses after it are then
+refused as unreachable, with a note on the spelling, and `streamlog check` warns that
+`clse` occurs only once in its clause.

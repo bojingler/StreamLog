@@ -1,0 +1,8 @@
+% case: O35-out
+% Rejected: a pattern at a `−` value parameter of a procedure.
+% expect: reject
+% reason: a pattern stands only at a `+` value parameter of a procedure
+:- proc q(+int, -list(int)).
+q(0, []).
+q(N, L) :- L = [N].
+main :- true.

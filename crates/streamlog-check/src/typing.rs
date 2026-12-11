@@ -90,10 +90,18 @@ pub struct Checker<'a> {
     /// elaboration: GPU eligibility is then judged on the expansion, where the generated
     /// predicates exist.
     pub notation: bool,
+    /// The output parameters of the clause being checked that stand for patterns of its
+    /// head as written, with the patterns (docs/syntax.md, *Patterns*): an output that is
+    /// not ground at the end is reported as its pattern.
+    pub patterns: RefCell<BTreeMap<Var, Term>>,
 }
 
 fn show(t: &Term) -> String {
-    t.to_string()
+    match t {
+        // The anonymous variable, as the program spells it (docs/syntax.md).
+        Term::Var(v) if v.base.as_str() == streamlog_core::ANONYMOUS => streamlog_core::ANONYMOUS.to_string(),
+        _ => t.to_string(),
+    }
 }
 
 /// Why a literal cannot have a type parameter's type, if the type is one (§1.9).
@@ -182,6 +190,7 @@ impl<'a> Checker<'a> {
             unit: RefCell::new(Unit::new(&prog.datas, false)),
             notes: RefCell::new(Notes::default()),
             notation: false,
+            patterns: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -685,6 +694,21 @@ impl<'a> Checker<'a> {
             match g.get(x) {
                 Some((_, true)) => {}
                 Some((_, false)) => {
+                    if let Some(pattern) = self.patterns.borrow().get(x) {
+                        let open: Vec<String> = pattern
+                            .vars()
+                            .into_iter()
+                            .filter(|v| !matches!(g.get(v), Some((_, true))))
+                            .map(|v| format!("`{v}`"))
+                            .collect();
+                        let mut p = streamlog_core::Printer::new(streamlog_core::Style::Unicode);
+                        p.lists = true;
+                        return Err(format!(
+                            "the output pattern `{}` leaves {} unbound: an output must be ground when the body finishes ({rule})",
+                            p.term(pattern),
+                            open.join(", ")
+                        ));
+                    }
                     return Err(format!(
                         "`{x}` must be ground when the body finishes and is not known to be ({rule})"
                     ));

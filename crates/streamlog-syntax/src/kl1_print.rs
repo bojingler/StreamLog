@@ -4,10 +4,12 @@
 
 use crate::kl1::is_variable;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use streamlog_core::notation::{self, Cmp};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, Goal, Mode, Name, ParamTy, PredKind, Proc, Program, Query, Symbol, Term, Ty,
+    ANONYMOUS, Action, Actual, AllKind, Cap, Goal, Mode, Name, ParamTy, PredKind, Proc, Program, Query,
+    Symbol, Term, Ty, WrittenBody, WrittenClause,
 };
 
 /// A printer for one clause. Variables and bound names are capitalised; a second binder
@@ -52,7 +54,18 @@ impl Printer {
     }
 
     fn spelled(&mut self, base: &Symbol, id: u32) -> String {
-        let spelling = capitalised(base);
+        // The anonymous variable: `_` as written, a name of its own in an expansion.
+        let spelling = if base.as_str() == ANONYMOUS {
+            if self.lists {
+                return ANONYMOUS.to_string();
+            }
+            format!("_{id}")
+        } else if let Some(generated) = base.as_str().strip_prefix('#') {
+            // A parameter the front end generated for a pattern (docs/syntax.md, *Patterns*).
+            capitalised(&Symbol::new(generated))
+        } else {
+            capitalised(base)
+        };
         let ids = self.seen.entry(spelling.clone()).or_default();
         if !ids.contains(&id) {
             ids.push(id);
@@ -196,11 +209,52 @@ impl Printer {
                 out.push(format!("new {} : fut({})", self.name(f), ty(t)));
                 self.goals(rest, out);
             }
+            Proc::Exists(x, _, rest) if self.hides(x) => self.goals(rest, out),
             Proc::Exists(x, t, rest) => {
                 out.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
                 self.goals(rest, out);
             }
         }
+    }
+
+    /// A clause as its source wrote it: its patterns, and its body with the guard and the
+    /// binders of the variables that neither the head nor the guard binds (docs/syntax.md,
+    /// *Patterns* and *Clause sets*).
+    fn written(&mut self, w: &WrittenClause) -> (Vec<String>, String) {
+        let params: Vec<String> = w.head.iter().map(|t| self.term(t)).collect();
+        let mut bound = BTreeSet::new();
+        w.head.iter().for_each(|t| t.collect_vars(&mut bound));
+        let guard = w.guard.as_ref().map(|g| {
+            g.collect_vars(&mut bound);
+            self.goal(g)
+        });
+        let mut parts = Vec::new();
+        for (x, t) in &w.binders {
+            if !bound.contains(x) && x.base.as_str() != ANONYMOUS {
+                parts.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
+            }
+        }
+        let body = match &w.body {
+            WrittenBody::Goal(g) => self.goal(g),
+            WrittenBody::Proc(p) => self.proc(p),
+        };
+        if body != "true" || parts.is_empty() {
+            parts.push(body);
+        }
+        let body = parts.join(", ");
+        (
+            params,
+            match guard {
+                Some(g) => format!("{g} | {body}"),
+                None => body,
+            },
+        )
+    }
+
+    /// Whether the binder of `x` is left out: an anonymous variable in a program as written
+    /// is bound where it stands.
+    fn hides(&self, x: &streamlog_core::Var) -> bool {
+        self.lists && x.base.as_str() == ANONYMOUS
     }
 
     fn proc(&mut self, p: &Proc) -> String {
@@ -223,6 +277,7 @@ impl Printer {
                     out.push(self.query(q));
                     g = rest;
                 }
+                Goal::Exists(x, _, rest) if self.hides(x) => g = rest,
                 Goal::Exists(x, t, rest) => {
                     out.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
                     g = rest;
@@ -321,8 +376,14 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
             } else {
                 let _ = writeln!(out, ":- pred {sym}({}).", params.join(", "));
             }
-            for c in prog.clauses.get(sym).into_iter().flatten() {
+            let written = prog.written_clauses.get(sym).filter(|_| lists);
+            for (i, c) in prog.clauses.get(sym).into_iter().flatten().enumerate() {
                 let mut p = Printer::new(prog, lists);
+                if let Some(Some(w)) = written.and_then(|ws| ws.get(i)) {
+                    let (params, body) = p.written(w);
+                    clause(&mut out, sym, params, body);
+                    continue;
+                }
                 let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
                 let body = p.goal(&c.body);
                 clause(&mut out, sym, params, body);
@@ -338,6 +399,14 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
                 })
                 .collect();
             let _ = writeln!(out, ":- proc {sym}({}).", params.join(", "));
+            if let Some(ws) = prog.written_clauses.get(sym).filter(|_| lists) {
+                for w in ws.iter().flatten() {
+                    let mut p = Printer::new(prog, lists);
+                    let (params, body) = p.written(w);
+                    clause(&mut out, sym, params, body);
+                }
+                continue;
+            }
             for c in prog.proc_clauses.get(sym).into_iter().flatten() {
                 let mut p = Printer::new(prog, lists);
                 let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();

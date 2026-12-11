@@ -11,6 +11,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Desugaring table
 - Implicit variables (KL1)
 - Operators, comparisons, conditions, lists
+- Patterns, clause sets and `_`
 - Built-ins
 - Restrictions
 - Values in output, input and tests
@@ -57,7 +58,7 @@ item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'pred'  name ':' sig
           | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
           | 'proc'  name ':' sig
-          | name '(' ident (',' ident)* ')' ':-' proc          clause
+          | name '(' pattern (',' pattern)* ')' ':-' [ guard '|' ] proc   clause
           | ('main' | 'P₀' | 'P0') '=' proc                    initial process
 
 alt     ::= name [ '(' type (',' type)* ')' ]
@@ -67,6 +68,8 @@ type    ::= 'int' | 'rat' | 'string' | tparam | name [ '(' type (',' type)* ')' 
           | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
 tparam  ::= α | ⋄α | 'a | ''a
 row     ::= '(' term (',' term)* ')'
+pattern ::= a term without operators
+guard   ::= ( '(' '∃' ident ':' type ')' )* cond              procedure clauses only
 
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
@@ -106,7 +109,9 @@ Notes:
 
 - Variables are not marked. An identifier denotes the innermost binder of that spelling
   (a clause parameter, `∃`, `ν`, the variable of a receive or of a `wait`); otherwise a
-  constant, constructor or environment channel. Rebinding a spelling shadows it.
+  constant, constructor or environment channel. Rebinding a spelling shadows it. In a
+  clause head, an identifier is a constant only if one of that spelling is declared: a
+  misspelt constant there is a variable and matches everything.
 - `f(e, …)` as an action is a receive if `f` is a channel, a procedure call if `f` is a
   `proc`, and a pure call inside a pure clause.
 - `φ! := t` binds a future of the scope. Inside a procedure, a promise parameter `u` is
@@ -145,7 +150,7 @@ Declarations are directives; every item ends with a full stop.
 program ::= item*
 
 item    ::= ':-' decl '.'
-          | name '(' Var (',' Var)* ')' [ ':-' body ] '.'      clause
+          | name '(' pattern (',' pattern)* ')' [ ':-' [ cond '|' ] body ] '.'   clause
           | 'main' ':-' body '.'                               initial process
 
 decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
@@ -253,6 +258,45 @@ runs, and `streamlog fmt <file> --expand` prints the expansion.
   Exception: `+ - *` on operands ground before the form are computed before it.
 - **Not allowed** in a clause head, a set value `{…}`, a table row, the template or
   destination of an all form: compute the value first, into a variable.
+
+## Patterns, clause sets and `_`
+
+Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it stands for.
+
+- **Patterns.** A head argument may be any term without operators: `len([_ | T], N)`,
+  `app([H | T], M, [H | U])`, `code(1/2, "half", -1)`, `d(num(_), num(0))`. Each becomes
+  an equation at the front of the body, inputs first, so a call whose input does not match
+  fails at once. An output pattern whose variables the inputs do not ground is equated
+  once more at the end (the mode rules need it; no answer changes). A variable twice in a
+  head tests equality: `nation_of(H, H, _, _, _, _, english)`. Literals compare by value
+  (`2/2` is `1`). A set in a head must be a value, `{1, 2}`; one with a variable is
+  rejected. Answer order is the textual order of the clauses, as always.
+- **Clause sets.** A `proc` may have several clauses, standing together. The first whose
+  patterns match and whose guard holds is taken, and commits:
+
+  ```text
+  serve(deposit(N), In, B) :- account(In, B + N).
+  serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), account(In, B - N).
+  serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+  serve(close, _, _).
+  ```
+
+  Patterns only at `+` value parameters. A guard is a condition as after `if`, ended by
+  `|`; in the formal syntax its new variables get binders first:
+  `show(rect(w, h)) :- (∃d:int) bigger(w, h, d) | out⟨d⟩ . 0`. Its first answer binds its
+  variables for the body. The clauses must **cover every value** (the checker names a
+  missing case, `q(ping, _)`), the **last clause has no guard**, and **every clause must be
+  reachable** (`q(2/2)` after `q(1)` at `rat` is not). A guarded clause, or one with a
+  variable twice in its head, covers nothing in the coverage check, so end a clause set
+  with a clause of variables. Pure clauses have no guards: put the test first in the body.
+- **The guard bar.** In the formal syntax `x < y | …` is a guard and `x<y> . …` a send;
+  the parser decides by looking for a `|` outside brackets before the clause ends.
+- **`_`** is a fresh variable at each occurrence, for a value nothing else needs:
+  `wait(F, _)`, `inp(_)`, `[_ | T]`. Not at an output or promise parameter, and never after
+  `∃`/`exists`. A name starting with `_` (`_Rest`) is an ordinary variable.
+- **Warnings.** `streamlog check` warns, on standard error, about a named variable that
+  occurs once in its clause: write `_`, or fix the spelling. The program is still accepted
+  (status 0). Names starting with `_` are not warned about.
 - **Lists.** Input lines may use list notation (`inl?[1,2]`); outputs write constructors,
   `cons(1,cons(2,nil))`. `([] : list(int))` is an ascription like `(nil : list(int))`.
 

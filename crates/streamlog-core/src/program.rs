@@ -95,6 +95,29 @@ pub struct ProcClause {
     pub body: Proc,
 }
 
+/// A clause as its source wrote it, with patterns in its head and, for a procedure, a guard
+/// (docs/syntax.md, *Patterns* and *Clause sets*). The front end translates such clauses into
+/// those of §1.6, which are what the checker and the machines read; the printers print
+/// these, and the checker names them in its messages.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WrittenClause {
+    /// The variables the source leaves implicit, with their types: those of the head and of
+    /// the guard, and in the KL1-flavoured syntax every implicit one.
+    pub binders: Vec<(Var, Ty)>,
+    /// The patterns of the head.
+    pub head: Vec<Term>,
+    /// The atoms of the guard, if there is one (procedures only).
+    pub guard: Option<Goal>,
+    pub body: WrittenBody,
+}
+
+/// The body of a [`WrittenClause`]: a goal for a predicate, a process for a procedure.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum WrittenBody {
+    Goal(Goal),
+    Proc(Proc),
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Program {
     pub datas: Vec<DataDecl>,
@@ -125,6 +148,12 @@ pub struct Program {
     /// The program as its source wrote it, operator notation included, once it has been
     /// elaborated: the printers keep the notation. `None` if the source used none.
     pub written: Option<Box<Program>>,
+    /// The clauses as written of the predicates and procedures whose clauses have patterns
+    /// or guards (docs/syntax.md, *Patterns* and *Clause sets*): for a predicate one entry
+    /// per clause of `clauses`, `None` where that clause is written as it stands; for a
+    /// procedure one entry per clause of its clause set, which `proc_clauses` holds as one
+    /// clause.
+    pub written_clauses: BTreeMap<Symbol, Vec<Option<WrittenClause>>>,
 }
 
 impl Drop for Program {
@@ -137,6 +166,12 @@ impl Drop for Program {
         }
         for clause in self.clauses.values_mut().flatten() {
             clause.body.dismantle();
+        }
+        for clause in self.written_clauses.values_mut().flatten().flatten() {
+            match &mut clause.body {
+                WrittenBody::Goal(g) => g.dismantle(),
+                WrittenBody::Proc(p) => p.dismantle(),
+            }
         }
     }
 }
@@ -157,6 +192,7 @@ impl Program {
             annotated: None,
             conds: Vec::new(),
             written: None,
+            written_clauses: BTreeMap::new(),
         }
     }
 

@@ -28,13 +28,13 @@ pub use ids::{Name, Supply, Symbol, TaskId, Var};
 pub use infer::{Clash, Infer, name_free_decls};
 pub use int::Integer;
 pub use print::{
-    Printer, Style, atoms_to_string, canonical_to_string, expansion_to_string, param_to_string,
+    ANONYMOUS, Printer, Style, atoms_to_string, canonical_to_string, expansion_to_string, param_to_string,
     program_to_string, value_to_string,
 };
 pub use proc::{Action, Actual, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip};
 pub use program::{
     DataDecl, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program, PureClause,
-    prelude,
+    WrittenBody, WrittenClause, prelude,
 };
 pub use rat::{Number, Rational, gcd};
 pub use semantics::{ErrorValue, FutState, Label, Outcome};

@@ -44,9 +44,11 @@ printf 'given %s\n' 530070000 600195000 098000060 800060003 400803001 \
   700020006 060000280 000419005 000080079 | streamlog run examples/sudoku.kl1
 ```
 
-What they show about the language as it is, before patterns and clause sets (ROADMAP,
-0.2, *In the concrete syntax*): a procedure branches on the shape of a message with an
-equation in the condition of an `if` (`if R = deposit(N) then …`), and a predicate takes
-a list apart with an equation in its body (`L = [H | T]`), since a clause head has
-variables only. A procedure has one clause, so a choice among several messages is a
-chain of `else if`.
+Since `0.1.13` they use patterns and clause sets ([`docs/syntax.md`](../docs/syntax.md),
+*Patterns and clause sets*): a predicate takes a list apart in its head
+(`app([H | T], M, [H | U])`), a variable twice in a head tests equality
+(`nation_of(H, H, _, _, _, _, english)` in the zebra puzzle), and a procedure has one
+clause per kind of message, with a guard where the kind alone does not decide
+(`serve(withdraw(N, C), In, B) :- N =< B | …` in the bank). `streamlog fmt <file> --expand`
+shows the equations and the chain of `if`s they stand for. No example has a warning from
+`streamlog check`.

@@ -10,11 +10,63 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.12` (2026-12-11), the twelfth push after the release; `0.1.11` (2026-12-11),
-`0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all
-2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.11; `0.1.9`
+Version `0.1.13` (2026-12-11), the thirteenth push after the release; `0.1.12` and
+`0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+`0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
+specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.13)
+
+- **Patterns in clause heads** (docs/syntax.md, *Patterns and clause sets*; ROADMAP,
+  *Decided*, items 23 to 26). A head argument may be any term without operators:
+  `app([H | T], M, [H | U]) :- app(T, M, U).`, `d(num(_), num(0)).`, `code(1/2, "half",
+  -1)`. Each pattern becomes an equation at the front of the body, the inputs first; an
+  output pattern whose variables the inputs leave unbound is equated once more at the end,
+  for the mode rules (Appendix C). A variable twice in a head is a test of equality,
+  literals compare by value (`2/2` is `1`), and a set pattern must be a value.
+- **Clause sets for procedures.** A `proc` may have several clauses, standing together,
+  with patterns at its `+` value parameters and a guard before `|`, written like a
+  condition after `if` (with `(∃x:τ)` binders before it in the formal syntax). The first
+  clause that matches and whose guard holds is taken. They translate to one clause whose
+  body is a chain of `if`s over generated predicates, and the last clause becomes plain
+  actions, with no failing branch: N42 shows that none could be typed. So the front end
+  proves that the clauses cover every value (a Maranget usefulness check, with a missing
+  call such as `q(ping, _)` in the message; a clause with a guard or a repeated variable
+  covers nothing) and that every clause can apply, comparing values, not spellings. In the
+  formal syntax a misspelt constant in a head is a variable, and the message on the clause
+  it hides says so.
+- **The anonymous variable `_`**, in both syntaxes: a variable of its own at each
+  occurrence, bound at the front of its clause. Printers keep `_`; `fmt --expand` numbers
+  each occurrence.
+- **A warning for a named variable that occurs only once in its clause**, from `streamlog
+  check`, on standard error and with status 0, in both syntaxes. Names that start with `_`
+  are exempt.
+- **The guard bar.** In the formal syntax `x < y | …` begins a guard and `x<y> . …` a
+  send; the parser looks for a `|` at bracket depth zero before the clause ends, and reads
+  a body with a `|` of its own as a body, so that the checker still refuses it with §1.6.
+- **Notation cases O25 to O37**, in 21 files and two expansions: patterns, their
+  expansion and answer order (O25), a bound output that fails at the head (O26), repeated
+  variables and literals (O27), the rejections of unbound output patterns, `_` at an
+  output, operators, set patterns with variables and guards in pure clauses (O28, O29), GPU
+  eligibility with a constant and with a constructor in the head (O30), clause sets with
+  guards and the bar (O31, O32), non-exhaustive sets and a guarded last clause (O33), an
+  unreachable clause and a misspelt constant (O34), patterns at a promise or output (O35),
+  an error reported against the clause as written (O36), and clauses apart (O37).
+  `streamlog conform` runs 255 cases on the parallel runtime.
+
+### Changed (0.1.13)
+
+- The examples bank, derivative, nrev, quicksort, queens, sudoku, money and zebra use
+  patterns, clause sets and `_`, with their traces unchanged; no example has a warning.
+  So do the idioms of the streamlog-programming skill, which gains an idiom of a clause set
+  with a guard, rejections for patterns and clause sets, and a sixteenth rule.
+- Checker messages name what was written: an output pattern that the body leaves unbound
+  (`the output pattern pair(x,z) leaves z unbound`), the clause of a clause set that fails
+  to type (`clause 2 of q: …`), the head pattern that keeps a predicate from GPU
+  eligibility, and `_` as `_`.
+- A clause head with an operator is refused with *a pattern has no operators* (O22).
 
 ### Added (0.1.12)
 

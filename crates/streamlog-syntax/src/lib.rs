@@ -5,18 +5,22 @@
 //! the *formal* syntax, which mirrors the specification's notation, and the *KL1-flavoured*
 //! syntax, which is sugar over it.
 
+mod anon;
 mod ast;
+mod clauses;
+mod coverage;
 mod kl1;
 mod kl1_print;
 mod lexer;
 mod lower;
 mod parser;
+mod singletons;
 
 pub use ast::{SProgram, STerm};
 pub use kl1::parse_kl1;
 pub use kl1_print::{expansion_to_kl1, program_to_kl1};
 pub use lexer::{Diag, Pos};
-pub use lower::{lower, lower_value};
+pub use lower::{lower, lower_value, lower_with_warnings};
 pub use parser::{MAX_NESTING, parse_formal, parse_term};
 
 use streamlog_core::{Program, Term};
@@ -58,10 +62,20 @@ pub fn load_kl1(src: &str) -> Result<Program, Vec<Diag>> {
 
 /// Parses and lowers a program in the given syntax.
 pub fn load(src: &str, syntax: Syntax) -> Result<Program, Vec<Diag>> {
-    match syntax {
-        Syntax::Formal => load_formal(src),
-        Syntax::Kl1 => load_kl1(src),
-    }
+    load_with_warnings(src, syntax).map(|(prog, _)| prog)
+}
+
+/// Parses and lowers a program in the given syntax, with its warnings: each named variable
+/// that occurs only once in its clause (docs/syntax.md, *The anonymous variable*).
+pub fn load_with_warnings(src: &str, syntax: Syntax) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    streamlog_core::deep(|| {
+        let surface = match syntax {
+            Syntax::Formal => parse_formal(src),
+            Syntax::Kl1 => parse_kl1(src),
+        }
+        .map_err(|d| vec![d])?;
+        lower_with_warnings(&surface)
+    })
 }
 
 /// Parses a name-free value of `prog`, such as `{b,c,d}`, `pair(42,done)` or `-1/2`.
@@ -236,5 +250,96 @@ mod tests {
         let prog = load_formal(EX2).unwrap();
         let v = parse_value(&prog, "{d, b, c, b}").unwrap();
         assert_eq!(v.to_string(), "{b,c,d}");
+    }
+
+    fn warnings(src: &str, syntax: Syntax) -> Vec<String> {
+        let (_, ws) = load_with_warnings(src, syntax).unwrap();
+        ws.iter().map(|d| d.msg.clone()).collect()
+    }
+
+    fn refused(src: &str, syntax: Syntax) -> String {
+        load(src, syntax).unwrap_err().iter().map(|d| d.msg.clone()).collect::<Vec<_>>().join("; ")
+    }
+
+    #[test]
+    fn each_anonymous_variable_is_a_variable_of_its_own() {
+        // `p(_, _)` takes two arguments that may differ, and prints back as written.
+        let src = "pred p : +int × +int\np(_, _) :- 0\nmain = if p(1, 2) then 0 else 0";
+        let prog = load_formal(src).unwrap();
+        assert!(program_to_string(&prog, Style::Unicode).contains("p(_, _) :- 0"));
+        // `_` cannot be bound by `∃`, in either syntax.
+        assert!(refused("main = (∃_:int) 0", Syntax::Formal).contains("anonymous variable"));
+        assert!(refused("main :- exists _ : int.", Syntax::Kl1).contains("anonymous variable"));
+        // Nor stand where nothing could bind it.
+        let src = ":- pred first(+list(int), -list(int)).\nfirst([H | _], [H | _]).\nmain :- true.";
+        assert!(refused(src, Syntax::Kl1).contains("`_` stands at the output parameter 2"));
+    }
+
+    #[test]
+    fn a_variable_that_occurs_once_is_warned_about() {
+        let src = ":- pred p(+int, -int).\np(X, Y) :- Y = 1.\np(_X, Y) :- Y = 2.\nmain :- true.";
+        let ws = warnings(src, Syntax::Kl1);
+        assert_eq!(ws.len(), 1, "{ws:?}");
+        assert!(ws[0].contains("`X` occurs only once in its clause"), "{ws:?}");
+        // In the formal syntax a misspelt constant is a variable, and is warned about.
+        let src = "data msg = ping | stop\nproc q : +msg\nq(png) :- 0\nmain = q(stop) . 0";
+        let ws = warnings(src, Syntax::Formal);
+        assert!(ws.iter().any(|w| w.contains("`png` occurs only once")), "{ws:?}");
+        // A declared constant, a channel or a callee is not a variable.
+        let src = "ext out : ch(int)\nproc q : +int\nq(x) :- out⟨x⟩ . 0\nmain = q(1) . 0";
+        assert!(warnings(src, Syntax::Formal).is_empty());
+    }
+
+    #[test]
+    fn a_clause_set_covers_every_value() {
+        // The witness is the least natural number no clause takes.
+        let src = "proc q : +int\nq(0) :- 0\nq(1) :- 0\nmain = q(0) . 0";
+        assert!(refused(src, Syntax::Formal).contains("no clause applies to `q(2)`"));
+        // Nested constructors, in list notation.
+        let src = "proc q : +list(option(int))\nq([]) :- 0\nq([none | _]) :- 0\nmain = q([]) . 0";
+        assert!(refused(src, Syntax::Formal).contains("no clause applies to `q([some(_) | _])`"));
+        // A guarded clause covers nothing, so a guard on the last clause leaves a gap.
+        let src = "proc q : +int\nq(n) :- n > 0 | 0\nmain = q(1) . 0";
+        assert!(refused(src, Syntax::Formal).contains("do not cover every value"));
+        // So does a clause with a variable twice in its head.
+        let src = "proc q : +int × +int\nq(x, x) :- 0\nmain = q(1, 1) . 0";
+        assert!(refused(src, Syntax::Formal).contains("no clause applies to `q(_, _)`"));
+    }
+
+    #[test]
+    fn every_clause_of_a_clause_set_can_apply() {
+        // Values are compared, not spellings: at `rat`, `2/2` is `1`.
+        let src = "proc q : +rat\nq(1) :- 0\nq(2/2) :- 0\nq(_) :- 0\nmain = q(1) . 0";
+        assert!(refused(src, Syntax::Formal).contains("clause 2 of `q` can never apply"));
+        let src = "proc q : +string\nq(\"a\") :- 0\nq(\"a\") :- 0\nq(_) :- 0\nmain = q(\"b\") . 0";
+        assert!(refused(src, Syntax::Formal).contains("clause 2 of `q` can never apply"));
+        // A misspelt constant takes every value, and the message says why.
+        let src = "data msg = ping | stop\nproc q : +msg\nq(png) :- 0\nq(stop) :- 0\nmain = q(stop) . 0";
+        assert!(refused(src, Syntax::Formal).contains("`png` in clause 1 is a variable"));
+    }
+
+    #[test]
+    fn a_guard_and_a_send_are_told_apart_by_the_bar() {
+        let guard = "ext out : ch(int)\nproc q : +int × +int\nq(x, y) :- x < y | out<x> . 0\nq(_, y) :- out<y> . 0\nmain = q(1, 2) . 0";
+        let prog = load_formal(guard).unwrap();
+        assert!(prog.written_clauses.values().any(|cs| cs.iter().flatten().any(|c| c.guard.is_some())));
+        let send = "ext out : ch(int)\nproc q : +ch(int) × +int\nq(x, y) :- x<y> . 0\nmain = q(out, 2) . 0";
+        load_formal(send).unwrap();
+        // A body with a `|` of its own is read as a body, for the checker to refuse (§1.6).
+        let par = "ext out : ch(int)\nproc q : +int\nq(x) :- out<x> . 0 | out<2> . 0\nmain = q(1) . 0";
+        load_formal(par).unwrap();
+        let par = ":- ext out : ch(int).\n:- proc q(+int).\nq(X) :- out ! X | out ! 2.\nmain :- q(1).";
+        load_kl1(par).unwrap();
+    }
+
+    #[test]
+    fn the_outputs_of_a_procedure_are_linear_in_its_head() {
+        for sig in ["+int × −int", "−int × +int"] {
+            let src = format!("proc q : {sig}\nq(x, x) :- 0\nmain = 0");
+            assert!(refused(&src, Syntax::Formal).contains("clause heads are linear"), "{sig}");
+        }
+        // In a pure predicate the same head is a test, or an output equal to an input.
+        let src = "pred p : +int × −int\np(x, x) :- 0\nmain = 0";
+        load_formal(src).unwrap();
     }
 }

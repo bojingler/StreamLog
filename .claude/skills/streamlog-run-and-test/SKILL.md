@@ -12,13 +12,13 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 
 | Command | What it does |
 | --- | --- |
-| `streamlog check <file>` | parse and type-check; status 0 or 65 |
+| `streamlog check <file>` | parse and type-check; status 0 or 65. Also warns, on standard error, about a named variable that occurs only once in its clause (`file:line:col: warning: …`); warnings leave the status at 0 |
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and whether some run never ends |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
-| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`; combine with `--kl1`, `--formal` or `--ascii` |
+| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`; combine with `--kl1`, `--formal` or `--ascii` |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
@@ -99,7 +99,9 @@ waiting or still running, and how many tasks remained.
 ## Debugging workflow
 
 1. `streamlog check` first. A program that runs has passed the checker, so types, modes and
-   linearity are not the problem; look at the logic and the communication.
+   linearity are not the problem; look at the logic and the communication. Read its
+   warnings too: a variable that occurs only once is often a misspelling, and in the formal
+   syntax a misspelt constant in a clause head is a variable that matches everything.
 2. Reproduce with `--trace` to see inputs, errors and the outcome in order.
 3. Compare the machines. PIM schedules by itself, so vary it: `--workers 1`, `--workers 4`,
    `--quantum 1`. PSI is deterministic per schedule: `ref run --schedule random:1`, `random:2`, …

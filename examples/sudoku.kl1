@@ -26,18 +26,18 @@
 
 % X is the digit at index I.
 :- pred cell(+list(int), +int, -int).
-cell(G, I, X) :- I == 0, G = [X | _T].
-cell(G, I, X) :- I > 0, G = [_H | T], cell(T, I - 1, X).
+cell([X | _], 0, X).
+cell([_ | T], I, X) :- I > 0, cell(T, I - 1, X).
 
 % R is G with the digit D at index I.
 :- pred put(+list(int), +int, +int, -list(int)).
-put(G, I, D, R) :- I == 0, G = [_X | T], R = [D | T].
-put(G, I, D, R) :- I > 0, G = [X | T], put(T, I - 1, D, U), R = [X | U].
+put([_ | T], 0, D, [D | T]).
+put([X | T], I, D, [X | U]) :- I > 0, put(T, I - 1, D, U).
 
 % S is S0 with the digits seen from cell I: the K-th of its row, of its column and of
 % its box, for K from K0 to 8.
 :- pred seen(+list(int), +int, +int, +set(int), -set(int)).
-seen(G, I, K, S0, S) :- K == 9, S = S0.
+seen(_, _, 9, S, S).
 seen(G, I, K, S0, S) :- K < 9,
     R = I div 9, C = I mod 9, B = R div 3 * 27 + C div 3 * 3,
     cell(G, R * 9 + K, X1), cell(G, K * 9 + C, X2), cell(G, B + K div 3 * 9 + K mod 3, X3),
@@ -51,41 +51,41 @@ free(G, I, F) :- seen(G, I, 0, {}, S), set::diff({1, 2, 3, 4, 5, 6, 7, 8, 9}, S,
 % R is the empty cell with the fewest candidates among those from index K on, or B, with
 % N candidates, if none has fewer; L is the grid from index K on.
 :- pred best(+list(int), +list(int), +int, +int, +int, -int).
-best(G, L, K, B, N, R) :- L = [], R = B.
-best(G, L, K, B, N, R) :- L = [X | T], X > 0, best(G, T, K + 1, B, N, R).
-best(G, L, K, B, N, R) :- L = [X | T], X == 0, free(G, K, F), set::card(F, M),
+best(_, [], _, B, _, B).
+best(G, [X | T], K, B, N, R) :- X > 0, best(G, T, K + 1, B, N, R).
+best(G, [0 | T], K, B, N, R) :- free(G, K, F), set::card(F, M),
     better(K, M, B, N, B1, N1), best(G, T, K + 1, B1, N1, R).
 
 % Cell K with M candidates against the best so far, B with N.
 :- pred better(+int, +int, +int, +int, -int, -int).
-better(K, M, B, N, B1, N1) :- M < N, B1 = K, N1 = M.
-better(K, M, B, N, B1, N1) :- M >= N, B1 = B, N1 = N.
+better(K, M, _, N, K, M) :- M < N.
+better(_, M, B, N, B, N) :- M >= N.
 
 :- pred solve(+list(int), -list(int)).
 solve(G, S) :- best(G, G, 0, -1, 10, I), fill(G, I, S).
 
 % With no empty cell (I = -1) the grid is solved; otherwise each candidate of cell I.
 :- pred fill(+list(int), +int, -list(int)).
-fill(G, I, S) :- I < 0, S = G.
+fill(G, I, G) :- I < 0.
 fill(G, I, S) :- I >= 0, free(G, I, F), member(D, F), put(G, I, D, G1), solve(G1, S).
 
 % V is the number written by the first K digits of L after the digits of N; Rest is the rest of L.
 :- pred digits(+list(int), +int, +int, -int, -list(int)).
-digits(L, K, N, V, Rest) :- K == 0, V = N, Rest = L.
-digits(L, K, N, V, Rest) :- K > 0, L = [X | T], digits(T, K - 1, 10 * N + X, V, Rest).
+digits(L, 0, N, N, L).
+digits([X | T], K, N, V, Rest) :- K > 0, digits(T, K - 1, 10 * N + X, V, Rest).
 
 :- proc report(+list(int)).
 report(L) :- if L = [] then true else once digits(L, 9, 0, V, Rest), line ! V, report(Rest).
 
 % L is the last K digits of N, in order, followed by T.
 :- pred split(+int, +int, +list(int), -list(int)).
-split(N, K, T, L) :- K == 0, L = T.
+split(_, 0, T, T).
 split(N, K, T, L) :- K > 0, split(N div 10, K - 1, [N mod 10 | T], L).
 
 % G is the digits of the rows Rs, given last row first, followed by T.
 :- pred grid(+list(int), +list(int), -list(int)).
-grid(Rs, T, G) :- Rs = [], G = T.
-grid(Rs, T, G) :- Rs = [R | Rest], split(R, 9, T, T1), grid(Rest, T1, G).
+grid([], T, T).
+grid([R | Rest], T, G) :- split(R, 9, T, T1), grid(Rest, T1, G).
 
 % K rows have been read, the last first in Rs.
 :- proc load(+int, +list(int)).

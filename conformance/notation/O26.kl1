@@ -1,0 +1,11 @@
+% case: O26
+% A pattern at a `−` position whose actual is bound fails at the head. `gen` enumerates the
+% lists of ones without end; `gen([2])` matches neither clause, so the condition has no
+% answer and `else` is taken. With the equation of the output only at the end of the body,
+% the search would run forever.
+% events: out!0 out!1 ✓
+:- ext out : ch(int).
+:- pred gen(-list(int)).
+gen([]).
+gen([1 | T]) :- gen(T).
+main :- if gen([2]) then out ! 1 else out ! 0, if gen([1, 1]) then out ! 1 else out ! 0.

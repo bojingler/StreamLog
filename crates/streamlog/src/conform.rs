@@ -437,9 +437,9 @@ impl Suite<'_> {
         Ok(())
     }
 
-    /// O1–O24: the operator and list notation of the front end (§6, item 15). A case is
-    /// judged in its own syntax, and, if the front end reads it, printed in the other
-    /// syntax with its notation, read back and judged again. A case expects a rejection
+    /// O1–O37: the operator and list notation, patterns and clause sets of the front end
+    /// (§6, item 15). A case is judged in its own syntax, and, if the front end reads it,
+    /// printed in the other syntax with its notation, read back and judged again. A case expects a rejection
     /// with its reason, or an expansion (`% expands-to:`, a program of §1 compared up to
     /// the names of variables) and runs (`% events:`); `fmt` must read back to itself.
     fn notation(&mut self) -> Result<(), String> {

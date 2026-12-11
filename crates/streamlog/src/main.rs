@@ -78,7 +78,7 @@ use streamlog_check::elaborate;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
-use streamlog_syntax::{Syntax, expansion_to_kl1, load, program_to_kl1};
+use streamlog_syntax::{Syntax, expansion_to_kl1, load_with_warnings, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -127,11 +127,25 @@ fn usage(why: &str) -> ExitCode {
 /// Reads, parses, elaborates and checks a program: what runs is the program of §1, with the
 /// operator notation of the source expanded. On failure the diagnostics have been printed.
 fn load_program(path: &str) -> Result<Program, ExitCode> {
+    load_checked(path, false)
+}
+
+/// Loads, checks and elaborates a program; with `warn`, prints its warnings first
+/// (`streamlog check`).
+fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
     let src = std::fs::read_to_string(path).map_err(|e| {
         eprintln!("streamlog: {path}: {e}");
         ExitCode::from(EX_NOINPUT)
     })?;
-    let mut prog = load(&src, Syntax::of_path(path)).map_err(|diags| {
+    let loaded = load_with_warnings(&src, Syntax::of_path(path)).map(|(prog, warnings)| {
+        if warn {
+            for w in warnings {
+                eprintln!("{path}:{w}");
+            }
+        }
+        prog
+    });
+    let mut prog = loaded.map_err(|diags| {
         for d in diags {
             eprintln!("{path}:{d}");
         }
@@ -519,7 +533,7 @@ fn command() -> ExitCode {
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["check", path] => match load_program(path) {
+        ["check", path] => match load_checked(path, true) {
             Ok(_) => {
                 println!("{path}: well-formed and well-typed");
                 ExitCode::SUCCESS

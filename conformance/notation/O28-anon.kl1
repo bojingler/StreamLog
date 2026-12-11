@@ -1,0 +1,8 @@
+% case: O28-anon
+% Rejected: `_` at an output position. Nothing else can refer to it, so no body could ground
+% it.
+% expect: reject
+% reason: `_` stands at the output parameter 2 of `first`
+:- pred first(+list(int), -list(int)).
+first([H | _], [H | _]).
+main :- true.

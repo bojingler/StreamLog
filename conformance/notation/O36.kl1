@@ -1,0 +1,11 @@
+% case: O36
+% Rejected: a clause of a clause set that does not use a promise parameter. Each clause is
+% typed on its own, as each branch of an `if` is, and the error is reported against the
+% clause as written.
+% expect: reject
+% reason: clause 2 of q: the promise parameter `R` is never bound or passed on
+:- data msg = ping | stop.
+:- proc q(+msg, prom(int)).
+q(ping, R) :- R := 1.
+q(stop, R) :- true.
+main :- new F : fut(int), q(ping, F!), wait(F, _).

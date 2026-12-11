@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, and operator and list notation over the built-ins. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, and patterns in clause heads with clause sets and guards for procedures. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -12,12 +12,12 @@ type, mode and linearity checker before it runs, and the checker is right more o
 intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
 before you go on.
 
-## The model in fifteen rules
+## The model in sixteen rules
 
 1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
    effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
-   declares a *procedure*: it is deterministic, has exactly one clause, and does all the
-   effects. Failure inside a search means backtracking. Failure in a procedure, for example
+   declares a *procedure*: it is deterministic, commits to the first of its clauses that
+   applies (rule 16), and does all the effects. Failure inside a search means backtracking. Failure in a procedure, for example
    an equation that does not unify, is an error, `err(fail)`.
 2. **Effectful code reaches pure code only through a query form.** These are `once p(…)`
    (first answer, an error if none), `if p(…) then … else …`, `D = all(T : p(…))`,
@@ -89,6 +89,15 @@ before you go on.
     binds nothing; `=` unifies. No expressions in clause heads, set values, table rows, or
     the template and destination of an all form. `streamlog fmt <file> --expand` prints
     what the notation expands to.
+16. **Patterns and clause sets.** Clause heads take their arguments apart:
+    `app([H | T], M, [H | U]) :- app(T, M, U).`, `d(num(_), num(0)).` A procedure may have
+    several clauses, standing together, with patterns at its `+` value parameters and an
+    optional guard before `|`: `serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), …`.
+    The first clause that matches and whose guard holds is taken, for good. The clauses
+    must cover every value and each must be reachable; a guarded clause covers nothing in
+    that check, so the last clause has no guard, and is usually one of variables. `_` is a
+    fresh variable at each occurrence; `streamlog check` warns about a named variable used
+    only once.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -117,7 +126,7 @@ reads it: KL1 implicit variables come out as explicit `exists`.
    For queries over larger relations, see **streamlog-bulk-queries**. To drive a program
    from Rust, see **streamlog-embedding**.
 
-## Patterns
+## Idioms
 
 [references/idioms.md](references/idioms.md) holds complete programs that pass the
 checker and give the stated traces on both machines:
@@ -131,12 +140,12 @@ checker and give the stated traces on both machines:
 - consuming a set with `member`;
 - counting with integers: a range of numbers by recursion with operators, a filtered
   `all`, and a test that chooses a branch;
-- a generic predicate at two types, a fold over a set with `set::to_list`, and rationals.
+- a generic predicate at two types, a fold over a set with `set::to_list`, and rationals;
+- patterns in pure clauses, and a server whose requests are a clause set with a guard.
 
-Branching on the shape of a value is done with a pure predicate in an `if`: write
-`pred item_of : +msg × −int` with the clause `item_of(m, n) :- (m = item(n)) . 0`, then
-`if item_of(m, n) then … else …`. An equation in a procedure is not a test: if it fails,
-the task fails.
+Branching on the shape of a value is done with a clause set (rule 16): one clause per
+form of the value, each with its own pattern. Within one body, an equation is not a test:
+in a procedure, an equation that fails makes the task fail; ask with `if` instead.
 
 ## What the language does not have
 

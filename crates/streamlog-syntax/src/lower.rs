@@ -3,6 +3,7 @@
 //! are directed by signatures (§1.3), and the well-formedness conditions of §1.1 and §1.6
 //! that concern symbols and clause heads are enforced.
 
+use crate::anon::{ANON, is_anonymous};
 use crate::ast::*;
 use crate::lexer::{Diag, Pos};
 use std::cell::Cell;
@@ -10,8 +11,8 @@ use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
     Action, Actual, Cap, DataDecl, Goal, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, PredKind,
-    PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var, builtin,
-    cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
+    PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
+    WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -184,7 +185,9 @@ impl Lower {
 
     fn bind_var(&mut self, name: &str, pos: Pos) -> LResult<Var> {
         self.check_binder(name, pos)?;
-        let x = Var { base: Symbol::new(name), id: self.supply.fresh() };
+        // Each `_` was renamed apart (`crate::anon`); its variable is called `_` again.
+        let base = if is_anonymous(name) { ANON } else { name };
+        let x = Var { base: Symbol::new(base), id: self.supply.fresh() };
         self.scope.push((name.to_string(), Binding::Var(x.clone())));
         Ok(x)
     }
@@ -299,6 +302,13 @@ impl Lower {
                 return Ok(q);
             }
         }
+        let goal = self.atoms(c, ctx)?;
+        self.prog.conds.push(goal);
+        Ok(notation::cond_query(self.prog.conds.len() - 1))
+    }
+
+    /// The atoms of a condition as a goal.
+    fn atoms(&mut self, c: &SCond, ctx: Ctx) -> LResult<Goal> {
         let mut atoms = Vec::new();
         for a in &c.atoms {
             atoms.push(match a {
@@ -311,13 +321,31 @@ impl Lower {
                 }
             });
         }
-        let goal = atoms.into_iter().rev().fold(Goal::True, |rest, a| match a {
+        Ok(atoms.into_iter().rev().fold(Goal::True, |rest, a| match a {
             Goal::Call(q, _) => Goal::Call(q, Box::new(rest)),
             Goal::Unify(a, b, _) => Goal::Unify(a, b, Box::new(rest)),
             other => other,
-        });
-        self.prog.conds.push(goal);
-        Ok(notation::cond_query(self.prog.conds.len() - 1))
+        }))
+    }
+
+    /// A clause as its source wrote it (`SProgram::written`), for the printers: its
+    /// binders, its patterns, its guard and its body.
+    fn written(&mut self, w: &SWritten, pure: bool) -> LResult<WrittenClause> {
+        self.scope.clear();
+        let mut binders = Vec::new();
+        for (name, ty, pos) in &w.binders {
+            let ty = self.ty(ty)?;
+            binders.push((self.bind_var(name, *pos)?, ty));
+        }
+        let ctx = if pure { Ctx::Pure } else { Ctx::Process };
+        let head = w.head.iter().map(|t| self.term(t, ctx)).collect::<LResult<Vec<_>>>()?;
+        let guard = w.guard.as_ref().map(|c| self.atoms(c, ctx)).transpose()?;
+        let body = if pure {
+            WrittenBody::Goal(self.goal(&w.body)?)
+        } else {
+            WrittenBody::Proc(self.process(&w.body)?)
+        };
+        Ok(WrittenClause { binders, head, guard, body })
     }
 
     fn query(&self, q: &SQuery, ctx: Ctx) -> LResult<Query> {
@@ -566,13 +594,24 @@ impl Lower {
         })
     }
 
-    fn head(&mut self, head: &str, params: &[(String, Pos)], arity: usize, pos: Pos) -> LResult<Vec<Var>> {
+    fn head(&mut self, head: &str, params: &[STerm], arity: usize, pos: Pos) -> LResult<Vec<Var>> {
         if params.len() != arity {
             return Err(Diag::at(
                 pos,
                 format!("`{head}` has {arity} parameter(s), the clause head has {}", params.len()),
             ));
         }
+        // `crate::clauses` has turned every pattern into an equation.
+        let params = params
+            .iter()
+            .map(|t| match t {
+                STerm::Ident(name, p) => Ok((name.clone(), *p)),
+                other => Err(Diag::at(
+                    other.pos(),
+                    "a pattern stands only in a clause head of a declared predicate or procedure",
+                )),
+            })
+            .collect::<LResult<Vec<_>>>()?;
         let mut vars = Vec::new();
         for (i, (name, ppos)) in params.iter().enumerate() {
             if params[..i].iter().any(|(n, _)| n == name) {
@@ -588,7 +627,7 @@ impl Lower {
         Ok(vars)
     }
 
-    fn clause(&mut self, head: &str, params: &[(String, Pos)], body: &SProc, pos: Pos) -> LResult<()> {
+    fn clause(&mut self, head: &str, params: &[STerm], body: &SProc, pos: Pos) -> LResult<()> {
         let sym = Symbol::new(head);
         self.scope.clear();
         match self.globals.get(head) {
@@ -643,6 +682,12 @@ fn params(lo: &Lower, ps: &[SParam], what: &str, pos: Pos) -> LResult<Vec<ParamT
 
 /// Lowers a surface program to the core language, reporting every error found.
 pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
+    lower_with_warnings(sp).map(|(prog, _)| prog)
+}
+
+/// Lowers a surface program, with the warnings about it besides the program: variables that
+/// occur only once (`crate::singletons`), in the order of the text.
+pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut lo = Lower {
         prog: Program::empty(),
         data_arity: BTreeMap::new(),
@@ -801,7 +846,7 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
     let mut mains = 0;
     for item in &sp.items {
         match item {
-            SItem::Clause { head, params, body, pos } => attempt!(lo.clause(head, params, body, *pos)),
+            SItem::Clause { head, params, body, pos, .. } => attempt!(lo.clause(head, params, body, *pos)),
             SItem::Main { body, pos } => {
                 mains += 1;
                 if mains > 1 {
@@ -820,24 +865,40 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
     if mains == 0 {
         diags.push(Diag::new("the program has no initial process (`main = …`)"));
     }
+    // The clauses as written, for the printers. Their errors are those of the clauses that
+    // run, reported above.
+    if diags.is_empty() {
+        for (head, ws) in &sp.written {
+            let pure = lo.prog.preds.contains_key(&Symbol::new(head));
+            let mut lowered = Vec::with_capacity(ws.len());
+            for w in ws {
+                lowered.push(match w {
+                    Some(w) => Some(lo.written(w, pure).map_err(|d| vec![d])?),
+                    None => None,
+                });
+            }
+            lo.prog.written_clauses.insert(Symbol::new(head), lowered);
+        }
+    }
     lo.prog.next_id = lo.supply.0;
     if !diags.is_empty() {
         return Err(diags);
     }
     // Ascriptions are removed before the program runs (§1.3); the program as written is
     // kept beside it, for the checker and the printers.
+    let warnings = sp.warnings.clone();
     let mut prog = lo.prog;
     if let Some(mut stripped) = prog.stripped() {
         stripped.annotated = Some(Box::new(prog));
         prog = stripped;
     }
-    Ok(prog)
+    Ok((prog, warnings))
 }
 
 /// The value of a rational literal `n/d` (§1.2). A literal whose value is an integer is that
 /// integer, ascribed `rat`: it has the type `rat` only, and `(x = 4/2)` is rejected for an
 /// `x : int` (§2.6, N31).
-fn rational(n: &streamlog_core::Integer, d: &streamlog_core::Integer) -> Term {
+pub(crate) fn rational(n: &streamlog_core::Integer, d: &streamlog_core::Integer) -> Term {
     match Number::make(n, d) {
         Some(Number::Int(v)) => Term::asc(Term::Int(v), Ty::Rat),
         Some(q) => Term::number(q),
