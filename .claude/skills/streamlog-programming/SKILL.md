@@ -128,8 +128,11 @@ reads it: KL1 implicit variables come out as explicit `exists`.
    where the design happens: decide for each argument who grounds it.
 2. Write pure predicates for decisions and searches, procedures for effects and tasks.
 3. Run `streamlog check <file>` after each change. A rejection names the clause, the
-   construct and the rule. [references/rejections.md](references/rejections.md) gives
-   the usual causes and fixes.
+   construct and the rule, and shows the line where it begins.
+   [references/rejections.md](references/rejections.md) gives the usual causes and fixes.
+   Try a pure predicate on its own before building on it:
+   `streamlog query <file> 'path(a, Y)'` prints its answers in search order, `no` if there
+   are none (see **streamlog-run-and-test**).
 4. Run it and pin down its behaviour as described in the **streamlog-run-and-test** skill.
    For queries over larger relations, see **streamlog-bulk-queries**. To drive a program
    from Rust, see **streamlog-embedding**.

@@ -899,6 +899,7 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
         .collect();
     prog.sources.included =
         sp.included.iter().map(|(name, file)| (Symbol::new(name), file.clone())).collect();
+    prog.sources.spots = sp.spots.clone();
     if let Some(mut stripped) = prog.stripped() {
         stripped.annotated = Some(Box::new(prog));
         prog = stripped;

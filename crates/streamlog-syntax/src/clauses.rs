@@ -400,6 +400,24 @@ impl Clause {
 /// warnings) and checks that the clauses of a procedure stand together. `anon` says for each
 /// item whether its body has an anonymous variable still to bind; it is kept in step with
 /// the items, and a translated clause has none left.
+/// The variables of a query asked of a program, in order of first occurrence
+/// (docs/syntax.md, *Queries*): in the KL1-flavoured syntax by their spelling, in the formal
+/// syntax the identifiers that name nothing that `context` declares, as in a clause head.
+pub(crate) fn query_vars(context: &SProgram, cond: &SCond) -> Vec<String> {
+    let env = Env::of(context);
+    let mut out = Vec::new();
+    for atom in &cond.atoms {
+        match atom {
+            SAtom::Call(q) => q.args.iter().for_each(|a| env.vars(a, &mut out)),
+            SAtom::Cmp(_, a, b, _) | SAtom::Eq(a, b, _) => {
+                env.vars(a, &mut out);
+                env.vars(b, &mut out);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn translate(prog: &mut SProgram, anon: &mut Vec<bool>) -> PResult<()> {
     let env = Env::of(prog);
     prog.warnings = singletons(&prog.items, &|n| env.is_var(n));

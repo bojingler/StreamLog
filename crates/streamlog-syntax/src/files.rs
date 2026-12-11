@@ -18,8 +18,10 @@ use crate::ast::{SInclude, SItem, SProgram};
 use crate::kl1::read_kl1;
 use crate::lexer::{Diag, Pos};
 use crate::parser::{finish, read_formal};
+use crate::query::ask;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use streamlog_core::Spot;
 
 /// The modules of the standard library, written in StreamLog (`lib/` in the repository):
 /// their names, the namespace of everything they declare, and their sources.
@@ -53,15 +55,23 @@ struct File {
     prog: SProgram,
 }
 
+/// The name under which diagnostics about a query stand (`streamlog query`).
+pub const QUERY_FILE: &str = "<query>";
+
 /// Puts a program together from its root file, given as text in `syntax`, with `path` the
 /// file it was read from, which its include lines are relative to; also the names of its
 /// files, in the loader's order, the root's empty. Diagnostics about another file carry that
 /// file's name (`Diag::file`); those about the root carry none.
+///
+/// With a `query`, the program is asked it (`crate::query`): the query is read as the last
+/// file, [`QUERY_FILE`], and its initial process takes the place of the root's. The third
+/// result is then the variables whose values an answer gives.
 pub(crate) fn assemble(
     src: &str,
     syntax: Syntax,
     path: Option<&Path>,
-) -> Result<(SProgram, Vec<String>), Vec<Diag>> {
+    query: Option<&str>,
+) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
     let dir = path.map(|p| p.parent().map(Path::to_path_buf).unwrap_or_default());
     let mut files = vec![File { name: String::new(), module: false, dir, prog: root }];
@@ -73,16 +83,38 @@ pub(crate) fn assemble(
     let visited = visit(0, &mut files, &mut seen);
     let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
     visited.map_err(|d| vec![named(d, &names)])?;
+    let mut vars = Vec::new();
+    if let Some(text) = query {
+        let context: Vec<SItem> = files
+            .iter()
+            .flat_map(|f| f.prog.items.iter().filter(|item| is_declaration(item)).cloned())
+            .collect();
+        let index = u32::try_from(files.len())
+            .map_err(|_| vec![Diag::new("a program is read from at most 2³² files")])?;
+        let asked = ask(text, syntax, index, &context).map_err(|mut d| {
+            d.file = Some(QUERY_FILE.to_string());
+            vec![d]
+        })?;
+        // The query's initial process stands in the root, where the rules want it.
+        files[0].prog.items.retain(|item| !matches!(item, SItem::Main { .. }));
+        files[0].prog.items.push(asked.main);
+        let prog = SProgram { items: asked.items, kl1: syntax == Syntax::Kl1, ..SProgram::default() };
+        files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog });
+        vars = asked.vars;
+    }
+    let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let spots = spots(&files);
     if files.len() == 1 {
         let mut prog = files.pop().expect("the root").prog;
         finish(&mut prog, &[]).map_err(|d| vec![d])?;
-        return Ok((prog, names));
+        prog.spots = spots;
+        return Ok((prog, names, vars));
     }
     let rules = rules(&files);
     if !rules.is_empty() {
         return Err(rules.into_iter().map(|d| named(d, &names)).collect());
     }
-    let mut merged = SProgram { kl1: files[0].prog.kl1, ..SProgram::default() };
+    let mut merged = SProgram { kl1: files[0].prog.kl1, spots, ..SProgram::default() };
     merged.includes = files[0].prog.includes.clone();
     for f in &files[1..] {
         let names = declared(&f.prog.items).into_iter().filter(|(name, _)| !name.starts_with("constructor "));
@@ -105,7 +137,7 @@ pub(crate) fn assemble(
         merged.warnings.extend(prog.warnings.into_iter().map(|d| named(d, &names)));
         merged.written.extend(prog.written);
     }
-    Ok((merged, names))
+    Ok((merged, names, vars))
 }
 
 /// The diagnostic with the name of its file, if that is not the root: `names` are the files
@@ -212,6 +244,46 @@ fn declared(items: &[SItem]) -> Vec<(String, Pos)> {
             | SItem::Table { name, pos, .. }
             | SItem::Proc { name, pos, .. } => out.push((name.clone(), *pos)),
             _ => {}
+        }
+    }
+    out
+}
+
+/// Where the places that a message of the checker names begin, in the items as the files
+/// wrote them (`streamlog_core::Sources::spots`). The clauses of a predicate are numbered
+/// as the checker numbers them, in the order written, and so are those of a procedure's
+/// clause set; `clause of q` is the first clause of `q`.
+fn spots(files: &[File]) -> BTreeMap<String, Spot> {
+    let mut out = BTreeMap::new();
+    let mut clauses: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in files {
+        let spot = |pos: &Pos| Spot { file: f.name.clone(), line: pos.line, col: pos.col };
+        for item in &f.prog.items {
+            let mut at = |place: String, pos: &Pos| {
+                out.entry(place).or_insert_with(|| spot(pos));
+            };
+            match item {
+                SItem::Data { name, pos, .. } => at(format!("data {name}"), pos),
+                SItem::Ext { name, pos, .. } => at(format!("ext {name}"), pos),
+                SItem::Pred { name, pos, .. } => at(format!("signature of {name}"), pos),
+                SItem::Table { name, pos, .. } => {
+                    at(format!("signature of {name}"), pos);
+                    at(format!("table {name}"), pos);
+                }
+                SItem::Proc { name, pos, .. } => {
+                    at(format!("signature of {name}"), pos);
+                    at(format!("procedure {name}"), pos);
+                }
+                SItem::Clause { head, pos, .. } => {
+                    let n = clauses.entry(head.as_str()).or_insert(0);
+                    *n += 1;
+                    if *n == 1 {
+                        at(format!("clause of {head}"), pos);
+                    }
+                    at(format!("clause {n} of {head}"), pos);
+                }
+                SItem::Main { pos, .. } => at("main".to_string(), pos),
+            }
         }
     }
     out

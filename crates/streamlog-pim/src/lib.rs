@@ -17,6 +17,7 @@ pub mod code;
 pub mod controlled;
 pub mod engine;
 pub mod orpar;
+pub mod query;
 pub mod report;
 pub mod rt;
 pub mod store;
@@ -28,6 +29,7 @@ pub mod task;
 mod model;
 
 pub use controlled::{Batching, ControlledRun};
+pub use query::{Answers, Next};
 pub use rt::{Census, Event, Stop};
 pub use streamlog_delta::{Engine, Policy};
 pub use streamlog_harness::{SharedLog, TestLog};

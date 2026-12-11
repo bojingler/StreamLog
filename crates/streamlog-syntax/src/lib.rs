@@ -15,10 +15,11 @@ mod kl1_print;
 mod lexer;
 mod lower;
 mod parser;
+mod query;
 mod singletons;
 
 pub use ast::{SProgram, STerm};
-pub use files::{MODULES, has_initial_process, module_source};
+pub use files::{MODULES, QUERY_FILE, has_initial_process, module_source};
 pub use kl1::parse_kl1;
 pub use kl1_print::{expansion_to_kl1, program_to_kl1};
 pub use lexer::{Diag, Pos};
@@ -86,9 +87,50 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Dia
 /// but no files.
 pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     streamlog_core::deep(|| {
-        let (surface, names) = files::assemble(src, syntax, path)?;
+        let (surface, names, _) = files::assemble(src, syntax, path, None)?;
         lower_with_warnings(&surface).map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect())
     })
+}
+
+/// A program asked a query (docs/syntax.md, *Queries*): the program of [`load_in`], with a
+/// generated predicate whose clause is the query and an initial process that asks it in
+/// place of its own, `(∃x₁:τ₁) … (∃xₙ:τₙ) once query(x₁, …, xₙ) . 0`; and the names of the
+/// variables `x₁, …, xₙ` of the query, in order of first occurrence. The query is written
+/// in the syntax of the root file; a diagnostic about it names the file [`QUERY_FILE`].
+/// `streamlog_pim::Answers` gives its answers one at a time.
+pub fn load_query(
+    src: &str,
+    syntax: Syntax,
+    path: Option<&Path>,
+    query: &str,
+) -> Result<(Program, Vec<String>), Vec<Diag>> {
+    streamlog_core::deep(|| {
+        let (surface, names, vars) = files::assemble(src, syntax, path, Some(query))?;
+        let (prog, _) = lower_with_warnings(&surface)
+            .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
+        Ok((prog, vars))
+    })
+}
+
+/// The line `line` of `src` with a mark under the column `col`, both counted from 1 in
+/// characters, as a diagnostic shows its place (docs/syntax.md, *Diagnostics*):
+///
+/// ```text
+///   3 | path(X, Y) :- edge(X, Z), path(Z, Y, W).
+///     |                           ^
+/// ```
+///
+/// `None` if `src` has no such line.
+pub fn excerpt(src: &str, line: u32, col: u32) -> Option<String> {
+    let text = src.lines().nth(usize::try_from(line).ok()?.checked_sub(1)?)?;
+    let number = line.to_string();
+    // A tab stays a tab under the line, so that the mark stands where the column is.
+    let lead: String = text
+        .chars()
+        .take(col.saturating_sub(1) as usize)
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    Some(format!("  {number} | {text}\n  {} | {lead}^", " ".repeat(number.len())))
 }
 
 /// Parses a name-free value of `prog`, such as `{b,c,d}`, `pair(42,done)` or `-1/2`.
@@ -460,6 +502,28 @@ mod tests {
         assert!(why.contains("resolved by the loader"), "{why}");
         let why = refused("include lists\nmain = 0", Syntax::Formal);
         assert!(why.contains("no module `lists`; its modules are listkit, mapkit, numkit"), "{why}");
+    }
+
+    #[test]
+    fn an_excerpt_marks_the_column_under_the_line() {
+        let src = "first\n\tx :- ∃y, z\r\nlast";
+        assert_eq!(excerpt(src, 2, 7).unwrap(), "  2 | \tx :- ∃y, z\n    | \t     ^");
+        assert_eq!(excerpt(src, 3, 1).unwrap(), "  3 | last\n    | ^");
+        assert_eq!(excerpt(src, 4, 1), None);
+        assert_eq!(excerpt(src, 0, 1), None);
+        // The places of a checker's messages, where they begin.
+        let (prog, _) = load_in(
+            ":- pred p(-int).\np(1).\np(2).\n:- proc q(+int).\nq(_) :- true.\nmain :- q(1).\n",
+            Syntax::Kl1,
+            None,
+        )
+        .unwrap();
+        let at = |place: &str| prog.sources.spot(place).map(|s| (s.line, s.col));
+        assert_eq!(at("signature of p"), Some((1, 1)));
+        assert_eq!(at("clause 2 of p"), Some((3, 1)));
+        assert_eq!(at("clause of q"), Some((5, 1)));
+        assert_eq!(at("procedure q"), Some((4, 1)));
+        assert_eq!(at("main"), Some((6, 1)));
     }
 
     #[test]

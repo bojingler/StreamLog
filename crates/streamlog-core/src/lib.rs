@@ -34,7 +34,7 @@ pub use print::{
 pub use proc::{Action, Actual, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip};
 pub use program::{
     DataDecl, Include, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program,
-    PureClause, Sources, WrittenBody, WrittenClause, prelude,
+    PureClause, Sources, Spot, WrittenBody, WrittenClause, prelude,
 };
 pub use rat::{Number, Rational, gcd};
 pub use semantics::{ErrorValue, FutState, Label, Outcome};

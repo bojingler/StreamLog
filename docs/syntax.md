@@ -18,7 +18,8 @@ checking is done on the core.
 Both syntaxes also have a notation for arithmetic, comparisons and lists, which the checker
 expands into calls of the built-ins (*Operators and lists* below); `fmt` keeps it, and
 `fmt --expand` prints the expansion. A program may be written in several files, and may
-include modules of a standard library (*Included files*, *The standard library*).
+include modules of a standard library (*Included files*, *The standard library*). `streamlog
+query` asks a program pure queries and prints their answers (*Queries*).
 
 ## Lexical rules (both syntaxes)
 
@@ -827,6 +828,89 @@ built-in, which is the specification's matter.
 | `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
 | `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
 
+## Queries
+
+`streamlog query <file> <query>` asks a program a pure query and prints its answers, as a
+Prolog system answers at its prompt. The tool drives the search; the language gets no new
+form.
+
+```text
+$ streamlog query family.kl1 'ancestor(ann, Y)'
+Y = bob
+Y = cid
+Y = dot
+$ streamlog query family.kl1 'listkit::split(X, Y, [1, 2])'
+X = [], Y = [1, 2]
+X = [1], Y = [2]
+X = [1, 2], Y = []
+$ streamlog query family.kl1 'ancestor(cid, _)'
+no
+```
+
+**What a query is.** A query is a condition, as after `once`: atoms (calls of predicates,
+tables and built-ins, comparisons and equations) separated by `,` in the KL1-flavoured
+syntax and by `.` in the formal one, in the syntax of the program's root file, with operator
+and list notation. A full stop may end it in the KL1-flavoured syntax. Its variables are
+found as those of a clause head are: in the KL1-flavoured syntax every capitalised
+identifier, in the formal syntax every identifier that names nothing declared; each `_` is a
+variable of its own that no answer shows. Their types are inferred as those of implicit
+variables are (*Implicit variables*); where nothing fixes a type, write the variable with
+an ascription, `(X : list(int))`.
+
+The query becomes a pure clause of a generated predicate whose parameters are its variables,
+all of mode `−`, and the initial process asks it in place of the program's own:
+
+```text
+pred query : −τ₁ × … × −τₙ
+query(x₁, …, xₙ) :- <the query> . 0
+P₀ = (∃x₁:τ₁) … (∃xₙ:τₙ) once query(x₁, …, xₙ) . 0
+```
+
+So a query is checked like any clause: it is well-typed, its instances are determined, and
+it is well-moded, which here means that every answer gives each variable a ground value. A
+query that leaves a variable unbound, or passes one where a predicate wants an input, is
+refused with the message of the checker. The predicate is called `query`, or `query_1`, … if
+the program declares that name; a query without variables gets a parameter that no answer
+shows. A predicate of a library module that the program does not include is refused with
+the include line that would bring it in. Messages about the query stand under the file name
+`<query>`.
+
+**Answers.** Each answer is a line, `X = [1, 2], Y = []`: the values of the variables in
+the order in which they first occur, written as a program writes them, lists in list
+notation. A query without variables answers `yes`. When there is no answer at all, `no`.
+The answers come from the pure engine of the parallel runtime, one at a time as they are
+found, in the order of the reference traversal (§3.4, Lemma 6) and as often as the
+traversal yields them; the tests hold the engine to the reference machine on this. A search
+without end gives its answers as it finds them and goes on.
+
+| Option | Meaning |
+| --- | --- |
+| `--answers <n>` | stop after `n` answers |
+| `--max-steps <n>` | stop with status 5 when the search has taken `n` steps of the engine without finding the next answer, or in all |
+
+Status: 0 if there was an answer, 1 if there was none, 5 at the step limit, 65 if the
+program or the query is refused, 66 if the file cannot be read.
+
+**At the prompt.** Without a query, `streamlog query <file>` reads queries from standard
+input, one per line, after the prompt `?- ` (shown when the input is a terminal). After an
+answer it waits for a line: `;` asks for the next answer, and any other line stops the
+query with `yes`. When the search has no alternative left, the answer is the last and
+`yes` follows at once; when `;` finds no further answer, `no`. The program file is read
+again for every query, so it may be edited between them. A refused query prints its
+messages and the prompt goes on. The status is 0 at the end of the input.
+
+```text
+?- ancestor(ann, Y).
+Y = bob ;
+Y = cid
+yes
+?- listkit::append([1], [2], X).
+X = [1, 2]
+yes
+?- ancestor(cid, X).
+no
+```
+
 ## Values
 
 Values appear in the output of a run, in inputs, and in test scripts. A value is an integer,
@@ -963,9 +1047,26 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.14 (alpha), commit ff06e97, specification v0.11
+streamlog 0.1.15 (alpha), commit 6cbd349, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
+
+### Diagnostics
+
+A message about a program names its file, line and column, `file.kl1:4:29: …`, and shows the
+line of the source with a mark under the column:
+
+```text
+bad.kl1:4:29: warning: `Z` occurs only once in its clause; write `_` if nothing else needs it, or check its spelling
+  4 | likes(X, Y) :- likes(Y, X), Z = 1.
+    |                             ^
+```
+
+The reader and the front end know the column of what they refuse. A message of the checker
+names a place, `clause 2 of p`, `signature of p`, `data t`, `table t`, `procedure q`, `ext c` or
+`main`, and stands at the line where that place begins: the clause, the declaration, the
+initial process. A message about an included file names that file, one about a module of
+the library its name in angle brackets, `<listkit>`, and one about a query `<query>`.
 
 ### Embedding
 
@@ -974,6 +1075,9 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | Call | Meaning |
 | --- | --- |
 | `streamlog_syntax::load_file(path)` | Reads a program from its root file, with the files and library modules it includes, and its warnings (*Included files*); `load_formal` and `load_kl1` read text without a file |
+| `streamlog_syntax::load_query(src, syntax, path, query)` | The program asked a query (*Queries*), and the names of the query's variables; elaborate it, compile it with `streamlog_pim::load`, and give the code to `streamlog_pim::Answers::new` |
+| `Answers::next(steps)` | The next answer, as the values of the variables in order (`Next::Answer`), `Next::Exhausted`, or `Next::Paused` when the steps given ran out; `more()` says whether the search has an alternative left |
+| `streamlog_syntax::excerpt(src, line, col)` | The line of the source with a mark under the column, as the command line shows a message (*Diagnostics*); `program.sources.spot(place)` gives where the place of a checker message begins |
 | `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
 | `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
 | `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |

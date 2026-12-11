@@ -10,12 +10,53 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.14` (2026-12-11), the fourteenth push after the release; `0.1.13`, `0.1.12`
-and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.15` (2026-12-11), the fifteenth push after the release; `0.1.14`, `0.1.13`,
+`0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.15)
+
+- `streamlog query <file> <query>`: a pure query asked of a program, with its answers
+  printed one per line, `X = [1, 2], Y = []`, `yes` for a query without variables, `no`
+  when there is none (status 0 with an answer, 1 without). `--answers <n>` stops after `n`,
+  `--max-steps <n>` stops a search without end with status 5. Without a query, a prompt
+  `?- ` reads queries from standard input and gives the answers one at a time: `;` asks for
+  the next one, any other line stops with `yes`, and `no` says there is no further answer;
+  an answer after which the search has no alternative left is followed by `yes` at once.
+  The file is read again for every query (ROADMAP, 0.2, *Tools*; docs/syntax.md, *Queries*).
+- A query is a condition as after `once`, in the syntax of the program, with notation. It
+  becomes the clause of a generated predicate `query` whose parameters are its variables,
+  all of mode `−`, and the initial process asks it: so it is checked as a clause is
+  (well-typed, determined, well-moded, which means ground answers), and elaborated as a
+  clause body. Its variables are found as those of a clause head are, and their types are
+  inferred as those of implicit variables are. A call of a library predicate that the
+  program does not include is refused with the include line it needs. Messages about the
+  query stand under the file name `<query>`.
+- The answers come from the pure engine, one at a time (`streamlog_pim::Answers`, with
+  `next(steps)` and `more()`), in the order of the reference traversal: a test holds them
+  to `Traversal` of the reference machine, in order and multiplicity, on thirteen queries
+  over tables, recursion, enumerating library predicates and both syntaxes, and an injected
+  fault (the values of an answer reversed) is caught. `Search::has_alternatives` says
+  whether a choice point is left after an answer.
+- `streamlog_syntax::load_query(src, syntax, path, query)` gives the program asked a query
+  and the names of its variables.
+- Messages about a program show the line of the source with a mark under the column
+  (docs/syntax.md, *Diagnostics*): those of the reader and the front end at their column, a
+  warning of `check` at the variable, and a message of the checker, which names a place
+  such as `clause 2 of p`, at the line where that place begins, now also with its line and
+  column (`file.kl1:6:1: clause of greet: …`). The loader records where every place begins
+  (`Sources::spots`, `Sources::spot`); `streamlog_syntax::excerpt(src, line, col)` draws the
+  lines. A message about an included file shows that file's line, one about a module of
+  the library the module's.
+
+### Changed (0.1.15)
+
+- Two `Sources` that differ only in where their places stand are equal: a position is no
+  part of a program's meaning.
+- ROADMAP said the version was `0.1.12` since `0.1.13`.
 
 ### Added (0.1.14)
 

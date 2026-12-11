@@ -239,6 +239,8 @@ pub struct SProgram {
     /// files other than the root declare, with the name of the file. The printers of the
     /// program as written leave them out, since they print the root file.
     pub included: BTreeMap<String, String>,
+    /// Where the places that a message of the checker names begin (`Sources::spots`).
+    pub spots: BTreeMap<String, streamlog_core::Spot>,
 }
 
 /// What an `include` line names (docs/syntax.md, *Included files*).

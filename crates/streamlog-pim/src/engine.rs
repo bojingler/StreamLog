@@ -174,6 +174,13 @@ impl Search {
         self.cells
     }
 
+    /// Whether a choice point is left: after an answer, whether the search may find another.
+    /// A choice point ends when no alternative after the one taken may match, so a search
+    /// that is deterministic by the first equations of its clauses leaves none.
+    pub fn has_alternatives(&self) -> bool {
+        !self.choices.is_empty()
+    }
+
     fn pop_choice(&mut self, store: &mut Store) {
         self.choices.pop_back();
         store.trail_limit = self.choices.back().map_or(self.cells, |c| c.cells);

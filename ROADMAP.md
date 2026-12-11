@@ -94,9 +94,10 @@ suites.
 - **Works today.** Search over declared data and tables, for the first answer or for all of
   them, spread over idle workers; unification with the occurs check; symbolic work on
   terms. Map colouring finds its first colouring and all six; naive reverse runs at
-  7.95 M LIPS on one worker; the derivative of a polynomial is four clauses.
-- **Missing.** Numbers; "not equal"; lists of any element type; patterns in clause heads;
-  an interactive query; negation; constraints; a complete search strategy.
+  7.95 M LIPS on one worker; the derivative of a polynomial is four clauses. Exact
+  integers and rationals, comparisons, lists of any element type, patterns in clause
+  heads, a standard library, and queries asked at a prompt (`streamlog query`).
+- **Missing.** Negation; constraints; a complete search strategy.
 
 ### Coordinating
 
@@ -333,7 +334,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Patterns, clause sets, a library, an interactive query | Writing more than a page | 0.2 |
+| Patterns, clause sets, a library, an interactive query (all four there since `0.1.15`) | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
 | The GPU devices on Windows; `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | People with an NVIDIA GPU under Windows; anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; continuous integration on Linux, macOS and Windows runs since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
@@ -354,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.12`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.15`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -439,9 +440,11 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 
 **Tools.**
 
-- `streamlog query`: a pure query asked of a program, from the command line or at a prompt,
-  with its answers one at a time. The tool drives the search; the language gets no new
-  form.
+- `streamlog query`, a pure query asked of a program from the command line or at a prompt
+  with its answers one at a time, exists since `0.1.15` (`docs/syntax.md`, *Queries*). The
+  query is the clause of a generated predicate, so it is checked as a clause is; the
+  answers come from the pure engine in the order of the reference traversal. The tool
+  drives the search; the language gets no new form.
 - `streamlog test` and `streamlog ref explore` exist since `0.1.11`
   (`docs/syntax.md`, *Tests* and *Every interleaving*). `test` holds programs to the
   `% events:` lines written in them, on both machines, and replaced the shell script of the
@@ -454,7 +457,10 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   at a time, explore, a step-by-step run on the reference machine) works on a snapshot of
   the files, and its events go to a transcript that a person can watch while the assistant
   works. The plugin `streamlog` declares the server.
-- Diagnostics that show the source line; a grammar for editors; guides for people who come
+- Diagnostics show the line of the source since `0.1.15`, those of the checker at the line
+  where the clause or declaration they name begins (`docs/syntax.md`, *Diagnostics*); a
+  column within a clause needs positions in the core program, which it does not keep yet.
+- A grammar for editors; guides for people who come
   from KL1, from Prolog, from actors and from Datalog, each idiom with its StreamLog form
   or the reason why it has none.
 - Continuous integration on GitHub's runners for Linux, macOS and Windows runs since

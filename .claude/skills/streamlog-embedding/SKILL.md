@@ -37,7 +37,9 @@ The steps are always the same:
    returns the program and its warnings, and resolves each include line relative to the
    including file; `load_in(src, syntax, Some(path))` does the same for text you already
    read from `path`. A diagnostic about an included file carries its name in `Diag::file`,
-   and `d.located("prog.kl1")` prints it in front, as `streamlog check` does.
+   and `d.located("prog.kl1")` prints it in front, as `streamlog check` does;
+   `streamlog_syntax::excerpt(src, line, col)` gives the source line with a mark under the
+   column, and `prog.sources.spot(&e.place)` where the place of a checker error begins.
 2. **Check and elaborate**: `streamlog_check::elaborate(&mut prog)`. It type-checks the
    program and expands its operator and list notation (`X + 1`, `if X > 0, … then`,
    `[H | T]`) in place into the calls of the built-ins that run; the diagnostics speak of
@@ -115,6 +117,31 @@ Things to know:
 - `load_formal`, `load_kl1`, `check_program`, `elaborate` and `load` run on a large stack of their own,
   so any thread may call them. `load_with` does not: for a program near the nesting limit
   (10,000 levels), call it inside `streamlog_core::deep(|| …)`.
+
+## Asking a pure query from Rust
+
+To ask a program's predicates a question without a `main` of your own, as `streamlog query`
+does, load it with the query and drive the answers one at a time:
+
+```text
+let (mut prog, vars) = streamlog_syntax::load_query(&src, Syntax::Kl1, Some(path), "ancestor(ann, Y)")?;
+streamlog_check::elaborate(&mut prog)?;              // the query is checked like a clause
+let mut answers = streamlog_pim::Answers::new(streamlog_pim::load(&prog)?)?;
+loop {
+    match answers.next(1 << 16) {                     // at most this many engine steps
+        Next::Answer(values) => { /* values[i] is the value of vars[i] */ }
+        Next::Exhausted => break,
+        Next::Paused => {}                            // not found yet: decide whether to go on
+    }
+}
+```
+
+The query is written as after `once`, in the program's syntax; `vars` are its variables in
+order of first occurrence (`_` excluded). Answers are ground values, in the order of the
+reference machine's search, with duplicates. `answers.more()` after an answer says whether
+the search has an alternative left. A search without end only ever returns `Paused` or
+answers: bound it by the steps you give. Diagnostics about the query carry the file name
+`<query>` (`streamlog_syntax::QUERY_FILE`).
 
 ## From any other language: `streamlog run` over pipes
 

@@ -8,6 +8,7 @@
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
 //!                          [--trace] [--no-validate]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+//! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
 //! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
@@ -52,6 +53,8 @@
 //! reports the traces of its runs, a shortest schedule for each deadlock, and whether some
 //! run never ends (see [`explore`]).
 //!
+//! `query` asks a program pure queries and prints their answers (see [`query`]).
+//!
 //! `test` holds program files to the `% events:` and `% expect-error:` lines written in
 //! them, on both machines (see [`expect`]); its status is 0 if every file passed and 1
 //! otherwise.
@@ -69,6 +72,7 @@ mod bench;
 mod conform;
 mod expect;
 mod explore;
+mod query;
 mod runs;
 
 use runs::{PimOptions, RunOptions, Stdio};
@@ -78,7 +82,9 @@ use streamlog_check::elaborate;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
-use streamlog_syntax::{Syntax, expansion_to_kl1, load_in, program_to_kl1};
+use streamlog_syntax::{
+    Diag, QUERY_FILE, Syntax, excerpt, expansion_to_kl1, load_in, load_query, module_source, program_to_kl1,
+};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -87,6 +93,7 @@ const USAGE: &str = "usage:
                        [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+  streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
   streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
@@ -104,6 +111,8 @@ A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the
 Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever the run is waiting.
 `ref explore` runs every interleaving on the reference machine, with the inputs of standard input offered to each,
 and prints the traces of all runs, a shortest schedule for each deadlock, and whether some run never ends.
+`query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
+without one it reads queries at a prompt, where `;` asks for the next answer.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
@@ -114,10 +123,10 @@ must be rejected with that message.
 ext(p) bottom-up on each device; and batches of bulk requests, several at a time, on each device.";
 
 const EX_USAGE: u8 = 64;
-const EX_REJECTED: u8 = 65;
+pub(crate) const EX_REJECTED: u8 = 65;
 const EX_NOINPUT: u8 = 66;
 const EX_UNAVAILABLE: u8 = 69;
-const EX_INTERNAL: u8 = 70;
+pub(crate) const EX_INTERNAL: u8 = 70;
 
 fn usage(why: &str) -> ExitCode {
     eprintln!("streamlog: {why}\n{USAGE}");
@@ -133,35 +142,82 @@ fn load_program(path: &str) -> Result<Program, ExitCode> {
 /// Loads, checks and elaborates a program; with `warn`, prints its warnings first
 /// (`streamlog check`).
 fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
+    load_source(path, None, warn).map(|(prog, _)| prog)
+}
+
+/// Loads, checks and elaborates a program, asked `query` if there is one (`streamlog
+/// query`): then also the variables of the query. With `warn`, prints the program's warnings
+/// first.
+pub(crate) fn load_source(
+    path: &str,
+    query: Option<&str>,
+    warn: bool,
+) -> Result<(Program, Vec<String>), ExitCode> {
     let src = std::fs::read_to_string(path).map_err(|e| {
         eprintln!("streamlog: {path}: {e}");
         ExitCode::from(EX_NOINPUT)
     })?;
     // The include lines of a file are relative to its directory (docs/syntax.md).
-    let loaded =
-        load_in(&src, Syntax::of_path(path), Some(std::path::Path::new(path))).map(|(prog, warnings)| {
+    let (syntax, file) = (Syntax::of_path(path), Some(std::path::Path::new(path)));
+    let shown = |d: &Diag| match d.pos {
+        Some(pos) => {
+            with_line(d.located(path), d.file.as_deref().unwrap_or(""), pos.line, pos.col, &src, query)
+        }
+        None => d.located(path),
+    };
+    let loaded = match query {
+        None => load_in(&src, syntax, file).map(|(prog, warnings)| {
             if warn {
                 for w in warnings {
-                    eprintln!("{}", w.located(path));
+                    eprintln!("{}", shown(&w));
                 }
             }
-            prog
-        });
-    let mut prog = loaded.map_err(|diags| {
+            (prog, Vec::new())
+        }),
+        Some(query) => load_query(&src, syntax, file, query),
+    };
+    let (mut prog, vars) = loaded.map_err(|diags| {
         for d in diags {
-            eprintln!("{}", d.located(path));
+            eprintln!("{}", shown(&d));
         }
         ExitCode::from(EX_REJECTED)
     })?;
     let sources = prog.sources.clone();
     elaborate(&mut prog).map_err(|errors| {
         for e in errors {
-            // A message about a declaration of an included file names that file.
-            eprintln!("{}: {e}", sources.file_of(&e.place).unwrap_or(path));
+            match sources.spot(&e.place) {
+                // The message stands at the place it names, with the line where it begins.
+                Some(spot) => {
+                    let file = if spot.file.is_empty() { path } else { spot.file.as_str() };
+                    let head = format!("{file}:{}:{}: {e}", spot.line, spot.col);
+                    eprintln!("{}", with_line(head, &spot.file, spot.line, spot.col, &src, query));
+                }
+                // A message about a declaration of an included file names that file.
+                None => eprintln!("{}: {e}", sources.file_of(&e.place).unwrap_or(path)),
+            }
         }
         ExitCode::from(EX_REJECTED)
     })?;
-    Ok(prog)
+    Ok((prog, vars))
+}
+
+/// A message with the line of the source it is about and a mark under its column, if the
+/// source can be found: `file` is the name of a file of the program as a diagnostic gives
+/// it (empty for the root, whose text is `root`).
+fn with_line(head: String, file: &str, line: u32, col: u32, root: &str, query: Option<&str>) -> String {
+    let source = if file.is_empty() {
+        Some(root.to_string())
+    } else if file == QUERY_FILE {
+        query.map(str::to_string)
+    } else if let Some(module) = file.strip_prefix('<').and_then(|f| f.strip_suffix('>')) {
+        module_source(module).map(str::to_string)
+    } else {
+        std::fs::read_to_string(file).ok()
+    };
+    match source.and_then(|src| excerpt(&src, line, col)) {
+        Some(lines) => format!("{head}\n{lines}"),
+        None => head,
+    }
 }
 
 fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
@@ -335,6 +391,42 @@ fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
     }
     if options.paths.is_empty() {
         return Err("`test` needs a file or a directory".into());
+    }
+    Ok(options)
+}
+
+fn parse_query_options(args: &[&str]) -> Result<query::Options, String> {
+    let mut options = query::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        let option = args[i];
+        let number = |at: usize| -> Result<u64, String> {
+            let value = args.get(at).ok_or(format!("{option} needs a value"))?;
+            match value.parse::<u64>() {
+                Ok(n) if n > 0 => Ok(n),
+                _ => Err(format!("`{value}` is not a positive number")),
+            }
+        };
+        match option {
+            "--answers" => {
+                i += 1;
+                options.answers = Some(number(i)? as usize);
+            }
+            "--max-steps" => {
+                i += 1;
+                options.max_steps = Some(number(i)?);
+            }
+            option if option.starts_with("--") => return Err(format!("unknown option `{option}`")),
+            query if options.query.is_none() => options.query = Some(query.to_string()),
+            _ => return Err("`query` takes one query; put it in quotes".into()),
+        }
+        i += 1;
+    }
+    if options.answers.is_some() && options.query.is_none() {
+        return Err(
+            "--answers goes with a query on the command line; at the prompt, `;` asks for the next answer"
+                .into(),
+        );
     }
     Ok(options)
 }
@@ -584,6 +676,10 @@ fn command() -> ExitCode {
         }
         ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
             Ok(options) => explore::explore(path, &options),
+            Err(why) => usage(&why),
+        },
+        ["query", path, rest @ ..] => match parse_query_options(rest) {
+            Ok(options) => query::query(path, &options),
             Err(why) => usage(&why),
         },
         ["test", rest @ ..] => match parse_test_options(rest) {

@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -16,6 +16,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and whether some run never ends |
+| `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
 | `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines |
@@ -72,7 +73,57 @@ A run that never halts and never waits has no status; it goes on until it is kil
 `run` has no step or time limit. To bound a suspect program, use
 `ref run <file> --max-steps 1000`.
 
+## Asking queries
+
+`streamlog query` tries out the predicates of a program without writing a `main` for them,
+as a Prolog prompt does:
+
+```text
+$ streamlog query family.kl1 'ancestor(ann, Y)'
+Y = bob
+Y = cid
+Y = dot
+$ streamlog query family.kl1 'listkit::split(X, Y, [1, 2])' --answers 2
+X = [], Y = [1, 2]
+X = [1], Y = [2]
+$ streamlog query family.kl1 'ancestor(cid, _)'
+no
+```
+
+- A query is what follows `once`: atoms separated by `,` (KL1-flavoured) or `.` (formal),
+  in the syntax of the file, with operators and list notation; a final `.` is allowed in
+  KL1. Its variables are those a clause head would have: capitalised in KL1, undeclared
+  identifiers in the formal syntax. `_` is not shown.
+- It is checked like a clause whose head lists the variables, all outputs. So every answer
+  must ground every variable, and inputs must be given: `listkit::append(X, [1], [1, 2])`
+  is refused (`append` wants its first two arguments), while `listkit::split(X, Y, [1,2])`
+  enumerates. Where nothing fixes a type, ascribe it: `listkit::length(([] : list(int)), N)`.
+- A library predicate needs its module included in the program; the message says which
+  include line.
+- Answers come one at a time, in depth-first order with duplicates, exactly as the
+  reference machine's search yields them. `yes` answers a query without variables; `no`
+  says there is none. Status 0 with an answer, 1 without, 65 refused.
+- A search without end keeps printing (or keeps searching): bound it with `--answers <n>`
+  or `--max-steps <n>` (status 5).
+- Without a query, `streamlog query <file>` reads queries from standard input, one per
+  line, after `?- `. After an answer, type `;` for the next or Enter to stop (`yes`); `no`
+  means no further answer. The file is read again for each query, so edit and ask again.
+
 ## Reading diagnostics
+
+A message about a program names the file, line and column and shows the line, with a mark
+under the column:
+
+```text
+bad.kl1:4:29: warning: `Z` occurs only once in its clause; write `_` if nothing else needs it, or check its spelling
+  4 | likes(X, Y) :- likes(Y, X), Z = 1.
+    |                             ^
+```
+
+A type, mode or linearity error names a place (`clause 2 of p`, `clause of q`, `signature
+of p`, `main`) and points at the line where that clause or declaration begins; the message
+itself says which variable or argument is wrong. Messages about an included file name that
+file, `<listkit>` a library module, and `<query>` the query of `streamlog query`.
 
 **Deadlock report** (status 2 or 3). It lists every remaining task and what it waits on:
 
@@ -102,6 +153,7 @@ waiting or still running, and how many tasks remained.
    linearity are not the problem; look at the logic and the communication. Read its
    warnings too: a variable that occurs only once is often a misspelling, and in the formal
    syntax a misspelt constant in a clause head is a variable that matches everything.
+   A predicate that answers wrongly is quickest to test on its own with `streamlog query`.
 2. Reproduce with `--trace` to see inputs, errors and the outcome in order.
 3. Compare the machines. PIM schedules by itself, so vary it: `--workers 1`, `--workers 4`,
    `--quantum 1`. PSI is deterministic per schedule: `ref run --schedule random:1`, `random:2`, …

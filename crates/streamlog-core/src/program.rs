@@ -120,14 +120,37 @@ pub enum WrittenBody {
 
 /// Where a program read from several files comes from (docs/syntax.md, *Included files*).
 /// The program is one; this only tells the printers of the program as written what the root
-/// file holds, since `fmt` prints that file and not the files it includes.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+/// file holds, since `fmt` prints that file and not the files it includes, and the messages
+/// where the places they name stand ([`Spot`]). Two programs that differ only in where
+/// their places stand are equal: a position is no part of a program's meaning.
+#[derive(Clone, Debug, Default)]
 pub struct Sources {
     /// The `include` lines of the root file, in order.
     pub includes: Vec<Include>,
     /// The data types, environment channels, tables, predicates and procedures that the
     /// files other than the root declare, each with the name of its file.
     pub included: BTreeMap<Symbol, String>,
+    /// Where each place that a message of the checker can name begins in the source: `data
+    /// d`, `ext c`, `signature of p`, `table p`, `procedure q`, `clause 2 of p`, `clause of
+    /// q`, `main` (docs/syntax.md, *Diagnostics*).
+    pub spots: BTreeMap<String, Spot>,
+}
+
+impl PartialEq for Sources {
+    fn eq(&self, other: &Sources) -> bool {
+        self.includes == other.includes && self.included == other.included
+    }
+}
+
+impl Eq for Sources {}
+
+/// Where a place of a program begins: the name of its file (empty for the root file, as
+/// `Diag::file` has it), and its line and column, counted from 1 in characters.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Spot {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
 }
 
 impl Sources {
@@ -136,6 +159,11 @@ impl Sources {
     pub fn file_of(&self, place: &str) -> Option<&str> {
         let words = place.split(|c: char| c.is_whitespace() || c == '`' || c == ',');
         words.filter_map(|w| self.included.get(&Symbol::new(w))).map(String::as_str).next()
+    }
+
+    /// Where the place a message names begins, if the loader recorded it.
+    pub fn spot(&self, place: &str) -> Option<&Spot> {
+        self.spots.get(place)
     }
 }
 
