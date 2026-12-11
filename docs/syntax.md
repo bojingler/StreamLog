@@ -483,7 +483,9 @@ A generated predicate is an ordinary `pred`, named `<clause>_if<n>`, `<clause>_o
 `<clause>_all<n>` after the procedure it comes from (`main` for the initial process),
 numbered in textual order, with a suffix `_1`, `_2`, … where the program already uses the
 name. Its parameters are the free variables of the sequence, in the order they first
-appear: `+` for a variable that is ground before the form, `−` for any other. For `tabled
+appear: `+` for a variable that is ground before the form, `−` for any other. A sequence
+without variables, such as `if 1 div 0 > 0`, gets one input of type `int` that it does not
+use, and is called with `0`, since a predicate has at least one parameter (§1.6; O41). For `tabled
 all` and `@gpu all` every parameter is first tried as `−`, and the `+` modes are used only
 if the clause is ill-moded that way: with `path : −int × −int`,
 `tabled all(y : path(x, y) . y > 3)` generates `−int × −int`, which is eligible, and the
@@ -1205,7 +1207,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.18 (alpha), commit 35f2044, specification v0.11
+streamlog 0.1.19 (alpha), commit e05756a, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

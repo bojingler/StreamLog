@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.18`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.19`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -421,10 +421,12 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 **In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
 
 - Operator and list notation is implemented since `0.1.10` (*Decided*, item 22;
-  `docs/syntax.md`, *Operators and lists*). Left of it: the program generators of the
-  property tests write no expressions yet, so the differential tests and the theorems as
-  properties run programs without notation; the conformance cases O1–O40 and the random
-  edits of the fuzz test are what exercise the elaboration so far.
+  `docs/syntax.md`, *Operators and lists*). Since `0.1.19` the generators write it, with
+  patterns and clause sets: each generated program with notation is held, under every
+  interleaving, to its meaning written out by the generator without the elaboration, and
+  the differential tests and the theorems as properties run such programs on both
+  machines. Left of it: rationals in the generated expressions, and the KL1-flavoured
+  syntax, which the generators do not write.
 - Patterns in the heads of pure clauses, clause sets with patterns and guards for
   procedures (a chain of `if`s in textual order, proved exhaustive and without unreachable
   clauses), `_` and the warning for a variable used once are implemented since `0.1.13`

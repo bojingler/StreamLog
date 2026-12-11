@@ -374,7 +374,7 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19. O: 70 files, besides the expected expansions and the
     // files that the cases include (`notation/include/`).
-    let cases = 59 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 70;
+    let cases = 59 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {

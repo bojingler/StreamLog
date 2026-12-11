@@ -85,6 +85,45 @@ pass(u, w, n) :- spawn fill(w, n) . (u := n) . 0
 
 const COLORS: [&str; 3] = ["red", "green", "blue"];
 
+/// Predicates and procedures written with patterns and clause sets, for the programs with
+/// notation (`concurrent_pair`). [`CORE_PRELUDE`] says the same in the language of the
+/// specification, written out by hand: the elaboration of the front end is not consulted.
+const NOTATION_PRELUDE: &str = "\
+pred total : +list(int) × −int
+total([], 0) :- 0
+total([h | t], s) :- (∃r:int) total(t, r) . (s = r + h) . 0
+
+pred second : +list(color) × −color
+second([_, x | _], x) :- 0
+second([x], x) :- 0
+
+proc paint : +color × +int
+paint(red, n) :- out⟨n * 2⟩ . 0
+paint(c, n) :- n > 1 | outc⟨c⟩ . 0
+paint(_, n) :- out⟨-n⟩ . 0
+
+proc count : +int
+count(0) :- outc⟨blue⟩ . 0
+count(n) :- out⟨n mod 3⟩ . 0
+";
+
+/// [`NOTATION_PRELUDE`] in the language of the specification.
+const CORE_PRELUDE: &str = "\
+pred total : +list(int) × −int
+total(l, s) :- (l = nil) . (s = 0) . 0
+total(l, s) :- (∃h:int) (∃t:list(int)) (l = cons(h, t)) . (∃r:int) total(t, r) . int::add(r, h, s) . 0
+
+pred second : +list(color) × −color
+second(l, y) :- (∃a:color) (∃x:color) (∃r:list(color)) (l = cons(a, cons(x, r))) . (y = x) . 0
+second(l, y) :- (∃x:color) (l = cons(x, nil)) . (y = x) . 0
+
+proc paint : +color × +int
+paint(c, n) :- if ord::eq(c, red) then (∃t:int) once int::mul(n, 2, t) . out⟨t⟩ . 0 else if ord::lt(1, n) then outc⟨c⟩ . 0 else (∃t:int) once int::sub(0, n, t) . out⟨t⟩ . 0
+
+proc count : +int
+count(n) :- if ord::eq(n, 0) then outc⟨blue⟩ . 0 else (∃t:int) once int::mod(n, 3, t) . out⟨t⟩ . 0
+";
+
 /// What a process under construction may use.
 #[derive(Clone, Default)]
 struct Env {
@@ -97,11 +136,72 @@ struct Env {
     futs: Vec<String>,
 }
 
+/// A process written twice: with notation, and in the language of the specification. The
+/// two are one text wherever the generator writes no notation.
+type Pair = (String, String);
+
+/// The same text in both forms.
+fn same(s: String) -> Pair {
+    (s.clone(), s)
+}
+
+/// `p` in front of both forms of `rest`.
+fn pre(p: &str, rest: Pair) -> Pair {
+    (format!("{p}{}", rest.0), format!("{p}{}", rest.1))
+}
+
+/// `n` in front of the form with notation, `c` in front of the other.
+fn pre2(n: &str, c: &str, rest: Pair) -> Pair {
+    (format!("{n}{}", rest.0), format!("{c}{}", rest.1))
+}
+
+/// An integer expression of the notation (docs/syntax.md, *Arithmetic*).
+#[derive(Clone)]
+enum Expr {
+    Atom(String),
+    Neg(Box<Expr>),
+    Bin(&'static str, Box<Expr>, Box<Expr>),
+}
+
+impl Expr {
+    /// As the notation writes it, every operation in parentheses.
+    fn written(&self) -> String {
+        match self {
+            Expr::Atom(a) => a.clone(),
+            Expr::Neg(e) => match &**e {
+                Expr::Atom(a) => format!("-{a}"),
+                e => format!("-({})", e.written()),
+            },
+            Expr::Bin(op, a, b) => format!("({} {op} {})", a.written(), b.written()),
+        }
+    }
+
+    fn vars(&self, out: &mut Vec<String>) {
+        match self {
+            Expr::Atom(a) if a.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+                if !out.contains(a) {
+                    out.push(a.clone());
+                }
+            }
+            Expr::Atom(_) => {}
+            Expr::Neg(e) => e.vars(out),
+            Expr::Bin(_, a, b) => {
+                a.vars(out);
+                b.vars(out);
+            }
+        }
+    }
+}
+
 struct Gen<'r> {
     rng: &'r mut Rng,
     fresh: usize,
     /// Actions still to be generated in the whole program.
     budget: usize,
+    /// Whether to write notation: then each production gives both forms.
+    notation: bool,
+    /// The predicates the core form needs for the conditions it spells out.
+    extra: Vec<String>,
 }
 
 impl Gen<'_> {
@@ -126,6 +226,84 @@ impl Gen<'_> {
         }
     }
 
+    /// An integer expression over the ground integers of `env`, at most `depth` deep.
+    fn expr(&mut self, env: &Env, depth: usize) -> Expr {
+        if depth == 0 || self.rng.chance(1, 3) {
+            return Expr::Atom(self.int(env));
+        }
+        if self.rng.chance(1, 6) {
+            return Expr::Neg(Box::new(self.expr(env, depth - 1)));
+        }
+        let op = *self.rng.pick(&["+", "-", "*", "+", "-", "*", "div", "mod"]);
+        let a = self.expr(env, depth - 1);
+        let b = self.expr(env, depth - 1);
+        Expr::Bin(op, Box::new(a), Box::new(b))
+    }
+
+    /// An expression with an operator at its top.
+    fn operation(&mut self, env: &Env, depth: usize) -> Expr {
+        if self.rng.chance(1, 6) {
+            return Expr::Neg(Box::new(self.expr(env, depth - 1)));
+        }
+        let op = *self.rng.pick(&["+", "-", "*", "+", "-", "*", "div", "mod"]);
+        let a = self.expr(env, depth - 1);
+        let b = self.expr(env, depth - 1);
+        Expr::Bin(op, Box::new(a), Box::new(b))
+    }
+
+    /// The calls that compute `e`, innermost first and left to right, each with a fresh
+    /// local, in `once`s for a process or as atoms for a pure goal; and the term that holds
+    /// its value.
+    fn spelled(&mut self, e: &Expr, in_once: bool, calls: &mut String) -> String {
+        let call = |g: &mut Self, f: &str, a: String, b: String, calls: &mut String| {
+            let t = g.fresh("t");
+            let once = if in_once { "once " } else { "" };
+            calls.push_str(&format!("(∃{t}:int) {once}int::{f}({a}, {b}, {t}) . "));
+            t
+        };
+        match e {
+            Expr::Atom(a) => a.clone(),
+            Expr::Neg(x) => {
+                let a = self.spelled(x, in_once, calls);
+                call(self, "sub", "0".into(), a, calls)
+            }
+            Expr::Bin(op, x, y) => {
+                let a = self.spelled(x, in_once, calls);
+                let b = self.spelled(y, in_once, calls);
+                let f = match *op {
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    "div" => "div",
+                    _ => "mod",
+                };
+                call(self, f, a, b, calls)
+            }
+        }
+    }
+
+    /// A predicate for the core form: its name, given the parameters (name, mode and type)
+    /// and the body of its one clause. A predicate has at least one parameter, so one
+    /// without any gets an input it does not use, and is called with `0`.
+    fn predicate(&mut self, params: &[(String, &str, &str)], body: &str) -> (String, Vec<String>) {
+        let name = self.fresh("g");
+        let mut params = params.to_vec();
+        let mut args: Vec<String> = params.iter().map(|(x, _, _)| x.clone()).collect();
+        if params.is_empty() {
+            params.push(("d".into(), "+", "int"));
+            args.push("0".into());
+        }
+        let sig = params.iter().map(|(_, m, t)| format!("{m}{t}")).collect::<Vec<_>>().join(" × ");
+        let head = params.iter().map(|(x, _, _)| x.clone()).collect::<Vec<_>>().join(", ");
+        self.extra.push(format!("pred {name} : {sig}\n{name}({head}) :- {body}0\n"));
+        (name, args)
+    }
+
+    /// The type of a ground variable of `env`.
+    fn type_of(env: &Env, x: &str) -> &'static str {
+        if env.colors.iter().any(|c| c == x) { "color" } else { "int" }
+    }
+
     /// Ends a process: every capability it still owns is bound, then `0`.
     fn finish(&mut self, env: &Env, caps: &[String]) -> String {
         let mut out = String::new();
@@ -137,95 +315,108 @@ impl Gen<'_> {
     }
 
     /// A sequential-or-parallel process that uses each capability in `caps` exactly once
-    /// on every path.
-    fn proc(&mut self, mut env: Env, mut caps: Vec<String>, depth: usize) -> String {
+    /// on every path, in both forms.
+    fn proc(&mut self, mut env: Env, mut caps: Vec<String>, depth: usize) -> Pair {
         if self.budget == 0 || depth == 0 {
-            return self.finish(&env, &caps);
+            return same(self.finish(&env, &caps));
         }
         self.budget -= 1;
         let rest = |g: &mut Self, env: Env, caps: Vec<String>| g.proc(env, caps, depth - 1);
-        match self.rng.below(32) {
+        // With notation, every other action is one of the productions that write it; without,
+        // the draws are those the generator made before the notation was added.
+        let choice =
+            if self.notation && self.rng.chance(1, 2) { 32 + self.rng.below(8) } else { self.rng.below(32) };
+        match choice {
             0 | 1 => {
                 let f = self.fresh("f");
                 env.futs.push(f.clone());
                 caps.push(f.clone());
-                format!("(ν{f}:int) {}", rest(self, env, caps))
+                pre(&format!("(ν{f}:int) "), rest(self, env, caps))
             }
             2 => {
                 let c = self.fresh("c");
                 let capacity = 1 + self.rng.below(3);
                 env.chans.push(c.clone());
-                format!("(ν{c}:int, {capacity}) {}", rest(self, env, caps))
+                pre(&format!("(ν{c}:int, {capacity}) "), rest(self, env, caps))
             }
             3 => {
                 let x = self.fresh("x");
                 let value = self.int(&env);
                 env.ints.push(x.clone());
-                format!("(∃{x}:int) ({x} = {value}) . {}", rest(self, env, caps))
+                pre(&format!("(∃{x}:int) ({x} = {value}) . "), rest(self, env, caps))
             }
-            4 => format!("out⟨{}⟩ . {}", self.int(&env), rest(self, env, caps)),
+            4 => {
+                let v = self.int(&env);
+                pre(&format!("out⟨{v}⟩ . "), rest(self, env, caps))
+            }
             5 => {
                 // An input from the environment.
                 let x = self.fresh("x");
                 env.ints.push(x.clone());
-                format!("inp({x}) . {}", rest(self, env, caps))
+                pre(&format!("inp({x}) . "), rest(self, env, caps))
             }
             6 if !env.chans.is_empty() => {
                 let c = self.rng.pick(&env.chans).clone();
-                format!("{c}⟨{}⟩ . {}", self.int(&env), rest(self, env, caps))
+                let v = self.int(&env);
+                pre(&format!("{c}⟨{v}⟩ . "), rest(self, env, caps))
             }
             7 if !env.chans.is_empty() => {
                 let c = self.rng.pick(&env.chans).clone();
                 let x = self.fresh("x");
                 env.ints.push(x.clone());
-                format!("{c}({x}) . {}", rest(self, env, caps))
+                pre(&format!("{c}({x}) . "), rest(self, env, caps))
             }
             8 | 9 if !env.futs.is_empty() => {
                 let f = self.rng.pick(&env.futs).clone();
                 let x = self.fresh("x");
                 env.ints.push(x.clone());
-                format!("wait {f}({x}) . {}", rest(self, env, caps))
+                pre(&format!("wait {f}({x}) . "), rest(self, env, caps))
             }
             10 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
-                format!("({f}! := {}) . {}", self.int(&env), rest(self, env, caps))
+                let v = self.int(&env);
+                pre(&format!("({f}! := {v}) . "), rest(self, env, caps))
             }
             11 | 12 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let n = self.int(&env);
                 let how = if self.rng.chance(2, 3) { "spawn " } else { "" };
-                format!("{how}fill({f}!, {n}) . {}", rest(self, env, caps))
+                pre(&format!("{how}fill({f}!, {n}) . "), rest(self, env, caps))
             }
             13 if !caps.is_empty() && env.futs.len() >= 2 => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let others: Vec<String> = env.futs.iter().filter(|g| **g != f).cloned().collect();
                 let g = self.rng.pick(&others).clone();
-                format!("spawn relay({g}, {f}!) . {}", rest(self, env, caps))
+                pre(&format!("spawn relay({g}, {f}!) . "), rest(self, env, caps))
             }
             14 if caps.len() >= 2 => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let g = caps.remove(self.rng.below(caps.len()));
                 let n = self.int(&env);
                 let how = if self.rng.chance(1, 2) { "spawn " } else { "" };
-                format!("{how}pass({f}!, {g}!, {n}) . {}", rest(self, env, caps))
+                pre(&format!("{how}pass({f}!, {g}!, {n}) . "), rest(self, env, caps))
             }
             15 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
-                format!("spawn failing({f}!) . {}", rest(self, env, caps))
+                pre(&format!("spawn failing({f}!) . "), rest(self, env, caps))
             }
-            16 => format!("spawn emit({}) . {}", self.int(&env), rest(self, env, caps)),
+            16 => {
+                let v = self.int(&env);
+                pre(&format!("spawn emit({v}) . "), rest(self, env, caps))
+            }
             17 if !env.chans.is_empty() => {
                 let c = self.rng.pick(&env.chans).clone();
                 if self.rng.chance(1, 2) {
-                    format!("spawn produce({c}, {}) . {}", self.int(&env), rest(self, env, caps))
+                    let v = self.int(&env);
+                    pre(&format!("spawn produce({c}, {v}) . "), rest(self, env, caps))
                 } else {
-                    format!("spawn consume({c}) . {}", rest(self, env, caps))
+                    pre(&format!("spawn consume({c}) . "), rest(self, env, caps))
                 }
             }
             18 => {
                 let x = self.fresh("x");
                 env.ints.push(x.clone());
-                format!("(∃{x}:int) make({x}) . {}", rest(self, env, caps))
+                pre(&format!("(∃{x}:int) make({x}) . "), rest(self, env, caps))
             }
             19 | 20 => {
                 // `|` ends the sequence: the capabilities are split between the two sides.
@@ -236,7 +427,7 @@ impl Gen<'_> {
                 }
                 let p = self.proc(env.clone(), left, depth - 1);
                 let q = self.proc(env, right, depth - 1);
-                format!("( {p} | {q} )")
+                (format!("( {} | {} )", p.0, q.0), format!("( {} | {} )", p.1, q.1))
             }
             21 => {
                 // `if` ends the sequence: both branches use the same capabilities, and only
@@ -251,7 +442,8 @@ impl Gen<'_> {
                 then_env.colors.push(x.clone());
                 let p = self.proc(then_env, caps.clone(), depth - 1);
                 let q = self.proc(env, caps, depth - 1);
-                format!("(∃{x}:color) if {query} then {p} else {q}")
+                let head = format!("(∃{x}:color) if {query} then ");
+                (format!("{head}{} else {}", p.0, q.0), format!("{head}{} else {}", p.1, q.1))
             }
             22 => {
                 let x = self.fresh("x");
@@ -261,7 +453,7 @@ impl Gen<'_> {
                     _ => format!("link({x}, {})", self.color(&env)),
                 };
                 env.colors.push(x.clone());
-                format!("(∃{x}:color) once {query} . outc⟨{x}⟩ . {}", rest(self, env, caps))
+                pre(&format!("(∃{x}:color) once {query} . outc⟨{x}⟩ . "), rest(self, env, caps))
             }
             23 => {
                 let s = self.fresh("s");
@@ -276,21 +468,26 @@ impl Gen<'_> {
                     _ => ("tabled all", "orbit"),
                 };
                 env.sets.push(s.clone());
-                format!(
-                    "(∃{s}:set(color)) (∃{y}:color) ({s} = {op}({y} : {pred}({from}, {y}))) . outs⟨{s}⟩ . {}",
-                    rest(self, env, caps)
+                pre(
+                    &format!(
+                        "(∃{s}:set(color)) (∃{y}:color) ({s} = {op}({y} : {pred}({from}, {y}))) . outs⟨{s}⟩ . "
+                    ),
+                    rest(self, env, caps),
                 )
             }
             24 if !env.sets.is_empty() => {
                 let s = self.rng.pick(&env.sets).clone();
                 let x = self.fresh("x");
                 env.colors.push(x.clone());
-                format!("(∃{x}:color) once pick({s}, {x}) . outc⟨{x}⟩ . {}", rest(self, env, caps))
+                pre(&format!("(∃{x}:color) once pick({s}, {x}) . outc⟨{x}⟩ . "), rest(self, env, caps))
             }
             25 => match self.rng.below(3) {
                 // A failing equation: the task fails and poisons what it owns.
-                0 => format!("(1 = 2) . {}", rest(self, env, caps)),
-                _ => format!("outc⟨{}⟩ . {}", self.color(&env), rest(self, env, caps)),
+                0 => pre("(1 = 2) . ", rest(self, env, caps)),
+                _ => {
+                    let c = self.color(&env);
+                    pre(&format!("outc⟨{c}⟩ . "), rest(self, env, caps))
+                }
             },
             26 => {
                 // Arithmetic (§1.8). A division by zero has no completion: the query
@@ -299,7 +496,7 @@ impl Gen<'_> {
                 let (a, b) = (self.int(&env), self.int(&env));
                 let f = *self.rng.pick(&["add", "sub", "mul", "div", "mod"]);
                 env.ints.push(y.clone());
-                format!("(∃{y}:int) once int::{f}({a}, {b}, {y}) . out⟨{y}⟩ . {}", rest(self, env, caps))
+                pre(&format!("(∃{y}:int) once int::{f}({a}, {b}, {y}) . out⟨{y}⟩ . "), rest(self, env, caps))
             }
             27 => {
                 // A test chooses the branch; as with every `if`, both use the capabilities.
@@ -311,7 +508,8 @@ impl Gen<'_> {
                 let t = *self.rng.pick(&["lt", "le", "eq", "ne"]);
                 let p = self.proc(env.clone(), caps.clone(), depth - 1);
                 let q = self.proc(env, caps, depth - 1);
-                format!("if ord::{t}({a}, {b}) then {p} else {q}")
+                let head = format!("if ord::{t}({a}, {b}) then ");
+                (format!("{head}{} else {}", p.0, q.0), format!("{head}{} else {}", p.1, q.1))
             }
             28 if !env.sets.is_empty() => {
                 // The set built-ins on a set the program computed: min and max fail on the
@@ -321,15 +519,18 @@ impl Gen<'_> {
                     0 => {
                         let n = self.fresh("n");
                         env.ints.push(n.clone());
-                        format!("(∃{n}:int) once set::card({s}, {n}) . out⟨{n}⟩ . {}", rest(self, env, caps))
+                        pre(
+                            &format!("(∃{n}:int) once set::card({s}, {n}) . out⟨{n}⟩ . "),
+                            rest(self, env, caps),
+                        )
                     }
                     1 => {
                         let x = self.fresh("x");
                         let f = *self.rng.pick(&["min", "max"]);
                         env.colors.push(x.clone());
-                        format!(
-                            "(∃{x}:color) once set::{f}({s}, {x}) . outc⟨{x}⟩ . {}",
-                            rest(self, env, caps)
+                        pre(
+                            &format!("(∃{x}:color) once set::{f}({s}, {x}) . outc⟨{x}⟩ . "),
+                            rest(self, env, caps),
                         )
                     }
                     _ => {
@@ -338,9 +539,9 @@ impl Gen<'_> {
                         let f = *self.rng.pick(&["insert", "union", "inter", "diff"]);
                         let other = if f == "insert" { c } else { self.rng.pick(&env.sets).clone() };
                         env.sets.push(t.clone());
-                        format!(
-                            "(∃{t}:set(color)) once set::{f}({other}, {s}, {t}) . outs⟨{t}⟩ . {}",
-                            rest(self, env, caps)
+                        pre(
+                            &format!("(∃{t}:set(color)) once set::{f}({other}, {s}, {t}) . outs⟨{t}⟩ . "),
+                            rest(self, env, caps),
                         )
                     }
                 }
@@ -351,9 +552,11 @@ impl Gen<'_> {
                 let s = self.rng.pick(&env.sets).clone();
                 let (l, n) = (self.fresh("l"), self.fresh("n"));
                 env.ints.push(n.clone());
-                format!(
-                    "(∃{l}:list(color)) once set::to_list({s}, {l}) . outl⟨{l}⟩ . (∃{n}:int) once len({l}, {n}) . out⟨{n}⟩ . {}",
-                    rest(self, env, caps)
+                pre(
+                    &format!(
+                        "(∃{l}:list(color)) once set::to_list({s}, {l}) . outl⟨{l}⟩ . (∃{n}:int) once len({l}, {n}) . out⟨{n}⟩ . "
+                    ),
+                    rest(self, env, caps),
                 )
             }
             30 => {
@@ -365,7 +568,7 @@ impl Gen<'_> {
                     format!("cons({}, nil)", self.color(&env))
                 };
                 env.ints.push(n.clone());
-                format!("(∃{n}:int) once len({list}, {n}) . out⟨{n}⟩ . {}", rest(self, env, caps))
+                pre(&format!("(∃{n}:int) once len({list}, {n}) . out⟨{n}⟩ . "), rest(self, env, caps))
             }
             31 => {
                 // Exact rationals (§1.2, §1.8). A division by zero has no completion.
@@ -379,10 +582,196 @@ impl Gen<'_> {
                     3 => format!("rat::div({a}, {b}, {q})"),
                     _ => format!("rat::make({}, {}, {q})", self.int(&env), self.int(&env)),
                 };
-                format!("(∃{q}:rat) once {call} . outq⟨{q}⟩ . {}", rest(self, env, caps))
+                pre(&format!("(∃{q}:rat) once {call} . outq⟨{q}⟩ . "), rest(self, env, caps))
+            }
+            // From here on, only with notation (docs/syntax.md, *Operators and lists*,
+            // *Patterns and clause sets*): each production writes the construct, and the
+            // core form spells out what it means, without the front end's elaboration.
+            32 | 33 => {
+                // An expression in an action: its calls in `once`s before it, so that a
+                // division by zero fails the task.
+                let e = self.operation(&env, 2);
+                let mut calls = String::new();
+                let t = self.spelled(&e, true, &mut calls);
+                if self.rng.chance(1, 2) {
+                    pre2(
+                        &format!("out⟨{}⟩ . ", e.written()),
+                        &format!("{calls}out⟨{t}⟩ . "),
+                        rest(self, env, caps),
+                    )
+                } else {
+                    let y = self.fresh("y");
+                    env.ints.push(y.clone());
+                    pre2(
+                        &format!("(∃{y}:int) ({y} = {}) . ", e.written()),
+                        &format!("(∃{y}:int) {calls}({y} = {t}) . "),
+                        rest(self, env, caps),
+                    )
+                }
+            }
+            34 => {
+                // A comparison of expressions chooses the branch. If it has no answer (a
+                // division by zero), the else-branch is taken: the core form puts the test
+                // in a predicate of its own, where a failure is a failure of the condition.
+                let ints = self.rng.chance(2, 3);
+                let (a, b, mut calls, ta, tb, vars) = if ints {
+                    let (x, y) = (self.operation(&env, 2), self.expr(&env, 1));
+                    let mut calls = String::new();
+                    let ta = self.spelled(&x, false, &mut calls);
+                    let tb = self.spelled(&y, false, &mut calls);
+                    let mut vars = Vec::new();
+                    x.vars(&mut vars);
+                    y.vars(&mut vars);
+                    (x.written(), y.written(), calls, ta, tb, vars)
+                } else {
+                    let (x, y) = (self.color(&env), self.color(&env));
+                    let vars = [&x, &y]
+                        .iter()
+                        .filter(|v| env.colors.contains(v))
+                        .map(|v| (*v).clone())
+                        .collect::<Vec<_>>();
+                    let mut unique = Vec::new();
+                    for v in vars {
+                        if !unique.contains(&v) {
+                            unique.push(v);
+                        }
+                    }
+                    (x.clone(), y.clone(), String::new(), x, y, unique)
+                };
+                let (op, test) = *self.rng.pick(&[
+                    ("<", ("lt", false)),
+                    ("=<", ("le", false)),
+                    ("≤", ("le", false)),
+                    (">", ("lt", true)),
+                    (">=", ("le", true)),
+                    ("==", ("eq", false)),
+                    ("\\==", ("ne", false)),
+                    ("≠", ("ne", false)),
+                ]);
+                let (f, swap) = test;
+                let (l, r) = if swap { (tb, ta) } else { (ta, tb) };
+                calls.push_str(&format!("ord::{f}({l}, {r}) . "));
+                let params: Vec<(String, &str, &str)> =
+                    vars.iter().map(|v| (v.clone(), "+", Self::type_of(&env, v))).collect();
+                let (g, args) = self.predicate(&params, &calls);
+                let p = self.proc(env.clone(), caps.clone(), depth - 1);
+                let q = self.proc(env, caps, depth - 1);
+                (
+                    format!("if {a} {op} {b} then {} else {}", p.0, q.0),
+                    format!("if {g}({}) then {} else {}", args.join(", "), p.1, q.1),
+                )
+            }
+            35 | 36 => {
+                // A condition of several atoms, as the condition of `if` or the query of
+                // `once`: its binding reaches the then-branch, or what follows.
+                let x = self.fresh("x");
+                let (c, d) = (self.color(&env), self.color(&env));
+                let linked = self.rng.chance(1, 2);
+                let first = if linked { format!("link({c}, {x})") } else { format!("hue({x})") };
+                let test = *self.rng.pick(&["\\==", "<", ">=", "=="]);
+                let ord = match test {
+                    "\\==" => format!("ord::ne({x}, {d})"),
+                    "<" => format!("ord::lt({x}, {d})"),
+                    ">=" => format!("ord::le({d}, {x})"),
+                    _ => format!("ord::eq({x}, {d})"),
+                };
+                // The parameters: `x`, bound by the condition, and the ground variables it uses.
+                let mut params: Vec<(String, &str, &str)> = vec![(x.clone(), "−", "color")];
+                for (v, used) in [(&c, linked), (&d, true)] {
+                    if used && env.colors.contains(v) && !params.iter().any(|(p, _, _)| p == v) {
+                        params.push((v.clone(), "+", "color"));
+                    }
+                }
+                let (g, args) = self.predicate(&params, &format!("{first} . {ord} . "));
+                let call = format!("{g}({})", args.join(", "));
+                let condition = format!("{first} . {x} {test} {d}");
+                if self.rng.chance(1, 2) {
+                    let mut then_env = env.clone();
+                    then_env.colors.push(x.clone());
+                    let p = self.proc(then_env, caps.clone(), depth - 1);
+                    let q = self.proc(env, caps, depth - 1);
+                    (
+                        format!("(∃{x}:color) if {condition} then {} else {}", p.0, q.0),
+                        format!("(∃{x}:color) if {call} then {} else {}", p.1, q.1),
+                    )
+                } else {
+                    env.colors.push(x.clone());
+                    pre2(
+                        &format!("(∃{x}:color) once ({condition}) . outc⟨{x}⟩ . "),
+                        &format!("(∃{x}:color) once {call} . outc⟨{x}⟩ . "),
+                        rest(self, env, caps),
+                    )
+                }
+            }
+            37 => {
+                // Lists: the notation and `cons`/`nil`.
+                let n = self.rng.below(4);
+                let items: Vec<String> = (0..n).map(|_| self.color(&env)).collect();
+                let cons = items.iter().rev().fold("nil".to_string(), |t, h| format!("cons({h}, {t})"));
+                let written = if n >= 2 && self.rng.chance(1, 2) {
+                    format!("[{} | [{}]]", items[0], items[1..].join(", "))
+                } else {
+                    format!("[{}]", items.join(", "))
+                };
+                pre2(&format!("outl⟨{written}⟩ . "), &format!("outl⟨{cons}⟩ . "), rest(self, env, caps))
+            }
+            38 => {
+                // Predicates with patterns in their heads, called with lists.
+                if self.rng.chance(1, 2) {
+                    let s = self.fresh("s");
+                    let n = self.rng.below(4);
+                    let elements: Vec<Expr> = (0..n).map(|_| self.expr(&env, 1)).collect();
+                    let mut calls = String::new();
+                    let terms: Vec<String> =
+                        elements.iter().map(|e| self.spelled(e, true, &mut calls)).collect();
+                    let cons = terms.iter().rev().fold("nil".to_string(), |t, h| format!("cons({h}, {t})"));
+                    let written =
+                        format!("[{}]", elements.iter().map(Expr::written).collect::<Vec<_>>().join(", "));
+                    env.ints.push(s.clone());
+                    pre2(
+                        &format!("(∃{s}:int) once total({written}, {s}) . out⟨{s}⟩ . "),
+                        &format!("{calls}(∃{s}:int) once total({cons}, {s}) . out⟨{s}⟩ . "),
+                        rest(self, env, caps),
+                    )
+                } else {
+                    let x = self.fresh("x");
+                    let n = self.rng.below(4);
+                    let items: Vec<String> = (0..n).map(|_| self.color(&env)).collect();
+                    let cons = items.iter().rev().fold("nil".to_string(), |t, h| format!("cons({h}, {t})"));
+                    env.colors.push(x.clone());
+                    pre2(
+                        &format!("(∃{x}:color) once second([{}], {x}) . outc⟨{x}⟩ . ", items.join(", ")),
+                        &format!("(∃{x}:color) once second({cons}, {x}) . outc⟨{x}⟩ . "),
+                        rest(self, env, caps),
+                    )
+                }
+            }
+            39 => {
+                // Procedures written as clause sets, called or spawned with an expression.
+                let e = self.operation(&env, 1);
+                let mut calls = String::new();
+                let t = self.spelled(&e, true, &mut calls);
+                let how = if self.rng.chance(1, 2) { "spawn " } else { "" };
+                if self.rng.chance(1, 2) {
+                    let c = self.color(&env);
+                    pre2(
+                        &format!("{how}paint({c}, {}) . ", e.written()),
+                        &format!("{calls}{how}paint({c}, {t}) . "),
+                        rest(self, env, caps),
+                    )
+                } else {
+                    pre2(
+                        &format!("{how}count({}) . ", e.written()),
+                        &format!("{calls}{how}count({t}) . "),
+                        rest(self, env, caps),
+                    )
+                }
             }
             // The production drawn does not apply here: fall back to an output.
-            _ => format!("out⟨{}⟩ . {}", self.int(&env), rest(self, env, caps)),
+            _ => {
+                let v = self.int(&env);
+                pre(&format!("out⟨{v}⟩ . "), rest(self, env, caps))
+            }
         }
     }
 }
@@ -391,9 +780,29 @@ impl Gen<'_> {
 /// of all forms, failing tasks and environment input. `size` bounds the number of actions
 /// of the initial process.
 pub fn concurrent_program(rng: &mut Rng, size: usize) -> String {
-    let mut generator = Gen { rng, fresh: 0, budget: size };
-    let main = generator.proc(Env::default(), Vec::new(), 12);
+    let mut generator = Gen { rng, fresh: 0, budget: size, notation: false, extra: Vec::new() };
+    let main = generator.proc(Env::default(), Vec::new(), 12).1;
     format!("{PRELUDE}\nmain = {main}\n")
+}
+
+/// A program of [`concurrent_program`]'s kind written twice: with the notation of the
+/// concrete syntax (expressions, comparisons, conditions of several atoms, lists,
+/// patterns and clause sets), and in the language of the specification, spelled out by
+/// the generator itself. The two must have the same behaviour; the second does not go
+/// through the front end's elaboration at all.
+pub struct Twin {
+    pub notation: String,
+    pub core: String,
+}
+
+pub fn concurrent_twin(rng: &mut Rng, size: usize) -> Twin {
+    let mut generator = Gen { rng, fresh: 0, budget: size, notation: true, extra: Vec::new() };
+    let (notation, core) = generator.proc(Env::default(), Vec::new(), 12);
+    let extra = generator.extra.join("\n");
+    Twin {
+        notation: format!("{PRELUDE}\n{NOTATION_PRELUDE}\nmain = {notation}\n"),
+        core: format!("{PRELUDE}\n{CORE_PRELUDE}\n{extra}\nmain = {core}\n"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------

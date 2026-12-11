@@ -10,12 +10,40 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.18` (2026-12-11), the eighteenth push after the release; `0.1.17`, `0.1.16`,
-`0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.19` (2026-12-11), the nineteenth push after the release; `0.1.18`, `0.1.17`,
+`0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.19)
+
+- Generated programs with notation. `streamlog_gen::concurrent_twin` writes a program
+  twice from one sequence of draws: with the notation of the concrete syntax (integer
+  expressions with `+`, `-`, `*`, `div`, `mod` and negation in actions and equations;
+  comparisons of expressions and of constants as conditions, in ASCII and Unicode; conditions
+  of several atoms after `if` and `once`; lists, with `[h | t]`; predicates with patterns in
+  their heads; procedures written as clause sets with guards), and in the language of the
+  specification, spelled out by the generator itself, so that the front end's elaboration
+  is not consulted. `tests/notation.rs` in streamlog-psi explores both forms under every
+  interleaving and requires the same traces, deadlocks and runs that never end: 150
+  programs by default, 1,999 of 2,000 with `STREAMLOG_PROPERTY_RUNS=2000` (one too large
+  to explore). The differential test of the parallel runtime against the model and the
+  theorems as properties now take every other program with notation. Five faults injected
+  into the elaboration are each caught: `>` and `>=` with their operands not swapped,
+  negation as `a - 0`, `-` as addition, a clause's guard dropped. `concurrent_program` draws
+  as before, so the older tests keep their programs.
+- Conformance case O41 (below).
+
+### Fixed (0.1.19)
+
+- A condition without variables that needs a generated predicate, such as
+  `if 1 div 0 > 0 then … else …` (a `div` stays in the condition, since it has no answer for
+  some values), was refused: the predicate generated for it had no parameter, and a
+  predicate has at least one (§1.6). It now gets an input of type `int` that it does not
+  use, called with `0` (docs/syntax.md, *Where the calls go*; O41). Found by the first
+  generated programs with notation.
 
 ### Added (0.1.18)
 

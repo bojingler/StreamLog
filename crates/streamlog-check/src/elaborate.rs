@@ -460,8 +460,18 @@ impl Expand<'_> {
             });
         }
         let name = self.name(form);
+        let mut args: Vec<Term> = params.iter().cloned().map(Term::Var).collect();
+        let (mut params, mut modes, mut types) = (params, modes, types);
+        // A predicate has at least one parameter (§1.6). A sequence without variables, such
+        // as `1 div 0 > 0`, gets an input it does not use, and is called with 0.
+        if params.is_empty() {
+            params.push(self.fresh());
+            modes.push(Mode::In);
+            types.push(Ty::Int);
+            args.push(Term::int(0));
+        }
         let sig = PredSig { kind: PredKind::Pred, params: modes.into_iter().zip(types).collect() };
-        let query = Query { pred: name.clone(), args: params.iter().cloned().map(Term::Var).collect() };
+        let query = Query { pred: name.clone(), args };
         self.pending.push((name.clone(), sig, PureClause { params, body }));
         self.generated.push(Generated { name, source: atoms_to_string(goal), form });
         (calls, query)

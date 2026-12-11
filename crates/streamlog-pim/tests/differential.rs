@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, eligible};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible};
 use streamlog_harness::run_default;
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, ControlledRun, Event, Machine as Pim};
@@ -105,7 +105,7 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
     let (mut conclusive, mut open, mut completed, mut deadlocked, mut waiting, mut with_errors, mut rejected) =
         (0, 0, 0, 0, 0, 0, 0);
     for seed in 0..runs() {
-        let src = concurrent_program(&mut Rng::new(seed), 6 + (seed % 30) as usize);
+        let src = program(seed);
         let what = format!("seed {seed}");
         let (prog, code) = load(&src, &what);
         let reference = Psi::new(&prog).unwrap();
@@ -327,4 +327,15 @@ fn ext_is_the_relation_the_reference_computes() {
         assert_eq!(from_rules, extensions, "seed {seed}\n{src}");
     }
     assert!(nonempty > 0);
+}
+
+/// The generated program of a seed: every other one written with notation (operators,
+/// conditions, lists, patterns and clause sets), which the front end elaborates first.
+fn program(seed: u64) -> String {
+    let size = 6 + (seed % 30) as usize;
+    if seed % 2 == 1 {
+        concurrent_twin(&mut Rng::new(seed), size).notation
+    } else {
+        concurrent_program(&mut Rng::new(seed), size)
+    }
 }

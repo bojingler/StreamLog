@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Name, Outcome, Proc, Program, Query, Supply, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, eligible};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible};
 use streamlog_harness::run_default;
 use streamlog_psi::ext::{ext, ext_literal};
 use streamlog_psi::search::{Traversal, stack_variant};
@@ -54,7 +54,7 @@ fn theorems_1_2_3_preservation_progress_and_ownership() {
     let (mut completed, mut deadlocked, mut waiting, mut with_errors, mut steps, mut inputs) =
         (0, 0, 0, 0, 0usize, 0usize);
     for seed in 0..runs() {
-        let src = concurrent_program(&mut Rng::new(seed), 6 + (seed % 30) as usize);
+        let src = program(seed);
         let what = format!("seed {seed}");
         let prog = load(&src, &what);
         let machine = Machine::new(&prog).unwrap();
@@ -265,4 +265,15 @@ fn lemma_6_the_traversal_is_deterministic_up_to_variants() {
         }
     }
     assert!(compared > 0);
+}
+
+/// The generated program of a seed: every other one written with notation (operators,
+/// conditions, lists, patterns and clause sets), which the front end elaborates first.
+fn program(seed: u64) -> String {
+    let size = 6 + (seed % 30) as usize;
+    if seed % 2 == 1 {
+        concurrent_twin(&mut Rng::new(seed), size).notation
+    } else {
+        concurrent_program(&mut Rng::new(seed), size)
+    }
 }

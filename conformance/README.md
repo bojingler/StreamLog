@@ -17,7 +17,7 @@ notation (see below).
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
 | `bulk/` | §5.1 | G1–G21: backend conformance, under the controlled harness |
 | `contract/` | none | C1–C12: cases of this implementation on the contract of §5; see below |
-| `notation/` | none | O1–O40: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 70 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
+| `notation/` | none | O1–O41: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 71 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
 
 ## File formats
 
@@ -128,6 +128,7 @@ have a KL1-flavoured twin.
 | O38 | Included files: three files in both syntaxes, one included twice and a cycle, each read once; printed, the root file with its include lines |
 | O39 | Rejections: a name declared in two files, with both places; a clause apart from its declaration (`O39-clauses`); an initial process in an included file (`O39-main`); a missing file, at its include line (`O39-missing`) |
 | O40 | The standard library: `listkit` and `mapkit`; a program's own `append` beside `listkit::append` (`O40-own`); rejections of a clash with a module (`O40-clash`) and of an unknown module (`O40-module`) |
+| O41 | A condition without variables that needs a generated predicate: the predicate gets an input it does not use, called with 0 (found by the generated programs with notation) |
 
 Like the contract cases, they are not normative: the notation is not part of the
 specification, and the reference machine establishes their traces.
