@@ -134,6 +134,8 @@ struct Env {
     /// Channels of integers and futures of integers in scope.
     chans: Vec<String>,
     futs: Vec<String>,
+    /// Ground variables of type `rat` (only programs with notation have them).
+    rats: Vec<String>,
 }
 
 /// A process written twice: with notation, and in the language of the specification. The
@@ -172,6 +174,11 @@ impl Expr {
                 Expr::Atom(a) => format!("-{a}"),
                 e => format!("-({})", e.written()),
             },
+            // A rational literal is one token, so `x / 3/4` would read against the left
+            // associativity of `/`, and the reader refuses it: it is written `x / (3/4)`.
+            Expr::Bin("/", a, b) if matches!(&**b, Expr::Atom(x) if x.contains('/')) => {
+                format!("({} / ({}))", a.written(), b.written())
+            }
             Expr::Bin(op, a, b) => format!("({} {op} {})", a.written(), b.written()),
         }
     }
@@ -251,30 +258,65 @@ impl Gen<'_> {
         Expr::Bin(op, Box::new(a), Box::new(b))
     }
 
+    /// A rational atom: a variable of type `rat`, an integer (of type `rat` here, §1.2) or
+    /// a rational literal such as `3/4` or `2/2`.
+    fn rat_atom(&mut self, env: &Env) -> String {
+        if !env.rats.is_empty() && self.rng.chance(1, 3) {
+            self.rng.pick(&env.rats).clone()
+        } else if self.rng.chance(1, 3) {
+            self.rng.below(4).to_string()
+        } else {
+            format!("{}/{}", self.rng.below(5), 1 + self.rng.below(4))
+        }
+    }
+
+    /// A rational expression with an operator at its top: `+`, `-`, `*`, `/` and negation.
+    fn rat_operation(&mut self, env: &Env, depth: usize) -> Expr {
+        if depth > 1 && self.rng.chance(1, 6) {
+            return Expr::Neg(Box::new(self.rat_operation(env, depth - 1)));
+        }
+        let op = *self.rng.pick(&["+", "-", "*", "/"]);
+        let operand = |g: &mut Self| {
+            if depth > 1 && g.rng.chance(1, 3) {
+                g.rat_operation(env, depth - 1)
+            } else {
+                Expr::Atom(g.rat_atom(env))
+            }
+        };
+        let a = operand(self);
+        let b = operand(self);
+        Expr::Bin(op, Box::new(a), Box::new(b))
+    }
+
     /// The calls that compute `e`, innermost first and left to right, each with a fresh
     /// local, in `once`s for a process or as atoms for a pure goal; and the term that holds
     /// its value.
     fn spelled(&mut self, e: &Expr, in_once: bool, calls: &mut String) -> String {
+        self.spelled_as(e, in_once, "int", calls)
+    }
+
+    /// The same at the type `ty`, `int` or `rat`: the built-ins of that namespace (§1.8).
+    fn spelled_as(&mut self, e: &Expr, in_once: bool, ty: &str, calls: &mut String) -> String {
         let call = |g: &mut Self, f: &str, a: String, b: String, calls: &mut String| {
             let t = g.fresh("t");
             let once = if in_once { "once " } else { "" };
-            calls.push_str(&format!("(∃{t}:int) {once}int::{f}({a}, {b}, {t}) . "));
+            calls.push_str(&format!("(∃{t}:{ty}) {once}{ty}::{f}({a}, {b}, {t}) . "));
             t
         };
         match e {
             Expr::Atom(a) => a.clone(),
             Expr::Neg(x) => {
-                let a = self.spelled(x, in_once, calls);
+                let a = self.spelled_as(x, in_once, ty, calls);
                 call(self, "sub", "0".into(), a, calls)
             }
             Expr::Bin(op, x, y) => {
-                let a = self.spelled(x, in_once, calls);
-                let b = self.spelled(y, in_once, calls);
+                let a = self.spelled_as(x, in_once, ty, calls);
+                let b = self.spelled_as(y, in_once, ty, calls);
                 let f = match *op {
                     "+" => "add",
                     "-" => "sub",
                     "*" => "mul",
-                    "div" => "div",
+                    "div" | "/" => "div",
                     _ => "mod",
                 };
                 call(self, f, a, b, calls)
@@ -325,7 +367,7 @@ impl Gen<'_> {
         // With notation, every other action is one of the productions that write it; without,
         // the draws are those the generator made before the notation was added.
         let choice =
-            if self.notation && self.rng.chance(1, 2) { 32 + self.rng.below(8) } else { self.rng.below(32) };
+            if self.notation && self.rng.chance(1, 2) { 32 + self.rng.below(9) } else { self.rng.below(32) };
         match choice {
             0 | 1 => {
                 let f = self.fresh("f");
@@ -765,6 +807,28 @@ impl Gen<'_> {
                         &format!("{calls}{how}count({t}) . "),
                         rest(self, env, caps),
                     )
+                }
+            }
+            40 => {
+                // A rational expression (§1.2, *Operators and lists*): exact, with a
+                // division by zero failing the task, in both forms.
+                let e = self.rat_operation(&env, 3);
+                let mut calls = String::new();
+                let t = self.spelled_as(&e, true, "rat", &mut calls);
+                if self.rng.chance(1, 2) {
+                    pre2(
+                        &format!("outq⟨{}⟩ . ", e.written()),
+                        &format!("{calls}outq⟨{t}⟩ . "),
+                        rest(self, env, caps),
+                    )
+                } else {
+                    let r = self.fresh("r");
+                    let (written, core) = (
+                        format!("(∃{r}:rat) ({r} = {}) . ", e.written()),
+                        format!("(∃{r}:rat) {calls}({r} = {t}) . "),
+                    );
+                    env.rats.push(r);
+                    pre2(&written, &core, rest(self, env, caps))
                 }
             }
             // The production drawn does not apply here: fall back to an output.

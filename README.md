@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.23`, the twenty-third push after the first alpha release `0.1.0`, implementing
+Version `0.1.24`, the twenty-fourth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -131,7 +131,7 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program. Both read operator and list notation, and print it back |
 | Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N42 of §2.6 pass, with the determined instances of §2.7, the rule on recursive groups of §1.9, and the qualified names that a program declares outside the reserved namespaces (§1.1) |
-| Elaboration of operator notation (`streamlog-check`), patterns and clause sets (`streamlog-syntax`) | works; the notation cases O1–O41 (71 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion. Since `0.1.19` generated programs with notation are held, under every interleaving, to their meaning written out by the generator without the elaboration, and run on both machines in the differential and property tests. Clause sets are proved exhaustive and free of unreachable clauses before they are translated |
+| Elaboration of operator notation (`streamlog-check`), patterns and clause sets (`streamlog-syntax`) | works; the notation cases O1–O41 (71 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion. Since `0.1.19` generated programs with notation are held, under every interleaving, to their meaning written out by the generator without the elaboration, and run on both machines in the differential and property tests; since `0.1.24` with rational expressions, and also printed in the KL1-flavoured syntax and read back. Clause sets are proved exhaustive and free of unreachable clauses before they are translated |
 | Included files and the standard library (`streamlog-syntax`, `lib/`) | works; O38–O40 pass: files in both syntaxes, read once each, the rules on where names and clauses stand, and the library. The modules `listkit`, `mapkit` and `numkit` pass their tests in `lib/tests` on both machines |
 | **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
 | Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |

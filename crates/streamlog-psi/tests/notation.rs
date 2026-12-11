@@ -3,22 +3,37 @@
 //! in the language of the specification, the second spelled out by the generator without
 //! the front end's elaboration (`streamlog_gen::concurrent_twin`). Under every interleaving
 //! the two must show the same traces, the same deadlocks and the same runs that never end.
+//! So must the program with notation printed in the KL1-flavoured syntax and read back by
+//! that front end, which the generator does not write itself.
 
 use std::collections::BTreeSet;
 use streamlog_core::{Label, Program};
 use streamlog_gen::{Rng, concurrent_program, concurrent_twin};
 use streamlog_psi::{Exploration, Machine, Runs, every_run};
-use streamlog_syntax::load_formal;
+use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 fn runs() -> u64 {
     std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(150)
 }
 
 fn load(src: &str, what: &str) -> (Program, bool) {
-    let mut prog = load_formal(src).unwrap_or_else(|d| panic!("{what}: {d:?}\n{src}"));
+    let prog = load_formal(src).unwrap_or_else(|d| panic!("{what}: {d:?}\n{src}"));
+    elaborated(prog, src, what)
+}
+
+fn elaborated(mut prog: Program, src: &str, what: &str) -> (Program, bool) {
     let notation = prog.has_notation();
     streamlog_check::elaborate(&mut prog).unwrap_or_else(|e| panic!("{what}: {e:?}\n{src}"));
     (prog, notation)
+}
+
+/// The program with notation printed in the KL1-flavoured syntax, with its notation, and
+/// read back by that front end.
+fn in_kl1(src: &str, what: &str) -> (Program, String) {
+    let parsed = load_formal(src).unwrap_or_else(|d| panic!("{what}: {d:?}\n{src}"));
+    let text = program_to_kl1(&parsed).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+    let prog = load_kl1(&text).unwrap_or_else(|d| panic!("{what}, in KL1: {d:?}\n{text}"));
+    (elaborated(prog, &text, &format!("{what}, in KL1")).0, text)
 }
 
 fn explore(prog: &Program) -> Runs {
@@ -43,11 +58,18 @@ fn a_program_with_notation_behaves_as_its_meaning_written_out() {
         let (core, core_has_notation) = load(&twin.core, &format!("{what}, written out"));
         assert!(has_notation, "{what}: the program with notation has none");
         assert!(!core_has_notation, "{what}: the core form has notation\n{}", twin.core);
-        let (a, b) = (explore(&written), explore(&core));
-        if a.incomplete.is_some() || b.incomplete.is_some() {
+        let (kl1, kl1_text) = in_kl1(&twin.notation, &what);
+        let (a, b, c) = (explore(&written), explore(&core), explore(&kl1));
+        if a.incomplete.is_some() || b.incomplete.is_some() || c.incomplete.is_some() {
             incomplete += 1;
             continue;
         }
+        assert_eq!(
+            findings(&c),
+            findings(&b),
+            "{what}: the notation in KL1 and its meaning differ\n--- in KL1:\n{kl1_text}\n--- written out:\n{}",
+            twin.core
+        );
         assert_eq!(
             findings(&a),
             findings(&b),

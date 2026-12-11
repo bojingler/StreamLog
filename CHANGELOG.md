@@ -10,12 +10,27 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.23` (2026-12-11), the twenty-third push after the release; `0.1.22`, `0.1.21`,
-`0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.24` (2026-12-11), the twenty-fourth push after the release; `0.1.23`, `0.1.22`,
+`0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.24)
+
+- The generated programs with notation (`streamlog_gen::concurrent_twin`) now write
+  rational expressions too: rational literals such as `3/4`, integers at type `rat`,
+  `+`, `-`, `*`, `/` and negation, and variables of type `rat` bound by an equation, with
+  the calls of `rat::add`, `rat::sub`, `rat::mul` and `rat::div` as their meaning written
+  out. A literal on the right of `/` is written in parentheses, `x / (3/4)`, as the reader
+  requires.
+- The twin test (`streamlog-psi/tests/notation.rs`) also prints each program with notation in
+  the KL1-flavoured syntax, reads it back with that front end and requires the same traces,
+  deadlocks and runs that never end as the meaning written out: 150 programs by default,
+  1,998 of 2,000 at `STREAMLOG_PROPERTY_RUNS=2000` (two too large to explore). Two more
+  injected faults are caught: rational division elaborated as multiplication, and the KL1
+  printer leaving out the parentheses around a right operand.
 
 ### Changed (0.1.23)
 
