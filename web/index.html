@@ -134,6 +134,8 @@ EXAMPLES.forEach(function (ex, i) {
 });
 function load(i) {
   var ex = EXAMPLES[i];
+  // The menu too: a browser may restore it on a reload, and it must name what is shown.
+  $("example").value = String(i);
   $("source").value = ex.src;
   $("syntax").value = ex.syntax;
   $("input").value = ex.input;
