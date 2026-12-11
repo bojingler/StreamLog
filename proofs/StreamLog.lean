@@ -26,3 +26,5 @@ import StreamLog.Preservation
 import StreamLog.Realize
 import StreamLog.Closed
 import StreamLog.Observe
+import StreamLog.Rename
+import StreamLog.RenameTask

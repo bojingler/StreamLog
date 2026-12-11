@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.10.1, 2026-12-10): `lake build` succeeds (60 jobs)
+State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (64 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (3351 constants, among them 1449 theorems and 1456
+with `Lean.collectAxioms` (3618 constants, among them 1591 theorems and 1569
 definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -64,6 +64,8 @@ statement at present (see "Open").
 | `Instantiate` | Lemma 10(a); R26 derived from it |
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
+| `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
+| `RenameTask` | §3.1: the typing of a task is invariant under its renaming, its search status included (`TaskTyped.ren`, `WT.ren_task`, `theorem1_ren`); mgus and the reference traversal are equivariant (`IsMgu.ren`, `SStep.ren`, `DStep.ren`, `Trav.ren`); the variants of §1.7 as a relation (`clauseVariants`) satisfy the hypotheses this needs |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
 ## Map of §4
@@ -143,6 +145,8 @@ section; **part** partly; **—** not formulated.
 | `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` | `initial_wt` | `Preservation` | P |
 | Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`). `WT` does not ask for closed types | `Preservation` | P\* (`Program.Ok`) |
 | Theorem 1 for `Δ ⊢ S` of v0.10.1 (§4.1 with E1: closed types in the world, in the contexts of the tasks and in the types written in their processes) | `theorem1_closed`, `theorem1_closed_star`; initial state `initial_wtc` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
+| Theorem 1 on the clauses as written: a variant of a well-typed clause is well-typed (§1.7, §2.1) | `theorem1_clauses`, `theorem1_closed_clauses`; `Program.OkC.ok` (`Program.OkC` gives `Program.Ok`), `PureClauseOk.ren`, `ProcClauseOk.ren`, `Typed.ren`; `VariantsClosed` from `Program.VariantsOf.closed` | `Rename` | P\* (`Program.OkC`: the clauses as written are well-typed, the variants the rules take are variants of them, `DataWF`, `ExtClosed`, (B1)–(B4)) |
+| Theorem 1 for tasks identified up to renaming (§3.1): a renamed task, its search status included, is typed when the task is | `theorem1_ren`; `WT.ren_task`, `TaskTyped.ren`; `Trav.ren`, `SStep.ren`, `IsMgu.ren` | `RenameTask` | P\* (`Program.Ok`, `VariantsRen`, `InterpGround`; both hold for the variants of §1.7, `clauseVariants_ren`, and for interpretations that are sets of values) |
 | Corollary 1.1, Theorems 2–5 | | | — (not in Stage 1-L) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
@@ -234,8 +238,8 @@ well-formed judgments, identification of tasks up to renaming).
 | `MguTyped D`: the mgu of terms typed at the same types is type-preserving, (A3). A premise of the unprimed statements of Lemma 5, of the unifier instances of Lemma 4(iii) and of Theorem 1, and **proved**: `mguTyped` (`Unify`); each of those statements has a primed form without it. Together with the mgu convention (`IsMgu.dom`, `IsMgu.rng`) it gives admissibility, `IsMgu.admissible'`. Proof: a Martelli–Montanari induction constructs one mgu whose bindings are made between terms of one type, and `TyPres.of_mgu` transfers type preservation to every `IsMgu` of the problem (the two mgus are instances of each other, and `θ` sends each residual variable of the constructed mgu to a variable of the same type) | `ConfigTyping`, `Unify` | States, by reference to "the standard argument for many-sorted unification" (§4.2, after (A3)). The term language is not literally many-sorted (the empty set value has every set type). The proof never needs the type of a term to be unique: its invariant (`TyEq`) gives each equation *some* common type, and the only uniqueness used is that of a variable's type in `Γ`, so the empty set value needs no special case |
 | `MguExists`: unifiable terms have an mgu. **Proved**: `mguExists` (`SearchProgress`), from `exists_mgu` (`Unify`) for lists of terms. Set values are decomposed like constructor terms of their length; the occurs check is a size argument (`Term.occurs_no_unifier`) | `SearchProgress`, `Unify` | Convention (the mgu convention before Lemma 1; §1.7, occurs-check unification) |
 | `IsMgu θ t̄ ū`: unifier; `θσ = σ` for every unifier `σ`; domain and range variables among those of the problem; range apart from the domain | `Dynamic` | States (convention before Lemma 1) |
-| `Program.Ok`: environment names are channels and finitely many; every clause *variant* is well-typed; `ext(p)` consists of typed tuples of constants; the table of built-ins satisfies (B1)–(B4) (`BuiltinsOk`, see "Built-ins" below). Clause variants are parameters of `Program` (`predVariants`, `procVariant`), so "a variant of a well-typed clause is well-typed" is assumed and not derived | `ConfigTyping` | Standing hypotheses of §4; invariance of typing under renaming is a convention (§2.1, used in the proof of Lemma 4(i)); (B1)–(B4) are conditions that §1.8 states for its table |
-| Tasks are raw representatives. R-NEWC and R-NEWF allocate the binder's own name and require it unallocated and not `ν`-bound in another task; R-EXISTS and S-EXISTS rename the binder to a variable that does not occur in the task or branch; R-PROC and S-CALL take a variant apart from the task or branch, with bound names unallocated. Theorem 1 is about this step relation; that every step of the specification has such a representative (α-renaming of a task preserves its typing) is not mechanized | `LStep`, `SStep` | Convention (§3.1: tasks are identified up to renaming; "the binder can be α-renamed") |
+| `Program.Ok`: environment names are channels and finitely many; every clause *variant* is well-typed; `ext(p)` consists of typed tuples of constants; the table of built-ins satisfies (B1)–(B4) (`BuiltinsOk`, see "Built-ins" below). Clause variants are parameters of `Program` (`predVariants`, `procVariant`). Since 2026-12-11 "a variant of a well-typed clause is well-typed" is **derived**: `Program.OkC` states the hypotheses on the clauses as written, with the variants that the rules take being those clauses renamed by bijections of the variables and of the names (the names of `Ext` left alone) at an instance substitution (`Program.VariantsOf`), and `Program.OkC.ok` gives `Program.Ok` by the renaming lemma (`Typed.ren`) and Lemma 10(a) | `ConfigTyping`, `Rename` | Standing hypotheses of §4; invariance of typing under renaming is a convention (§2.1, used in the proof of Lemma 4(i)), proved here; (B1)–(B4) are conditions that §1.8 states for its table |
+| Tasks are raw representatives. R-NEWC and R-NEWF allocate the binder's own name and require it unallocated and not `ν`-bound in another task; R-EXISTS and S-EXISTS rename the binder to a variable that does not occur in the task or branch; R-PROC and S-CALL take a variant apart from the task or branch, with bound names unallocated. Theorem 1 is about this step relation. Since 2026-12-11 the choice of representative is shown not to matter: renaming a task's variables by a bijection, in its process and its status together, and the names bound in its process by a bijection that fixes the world, keeps `Δ ⊢ S` (`WT.ren_task`), so Theorem 1 holds for every representative (`theorem1_ren`). For a search status this needs the traversal to be equivariant (`Trav.ren`), and with it two facts about the parameters of `Program`: a renaming of a list of variants is a list of variants (`VariantsRen`), and the interpretations of the built-ins consist of values (`InterpGround`). The variants of §1.7 as a relation satisfy the first (`clauseVariants_ren`) | `LStep`, `SStep`, `RenameTask` | Convention (§3.1: tasks are identified up to renaming; "the binder can be α-renamed"), proved |
 | The search invariant is exact reachability, `Trav P p ū (Ξ, Y)`, not agreement "up to `≐`". R-QUERY, R-SEARCH and R-ALL-ANS move the status along the traversal itself, so Theorem 1 needs neither Lemma 6(a) nor Lemma 8 | `SearchInv` | States it up to `≐`; without the quotient the exact form is the one that the rules preserve |
 | Theorem 1 does not use Lemma 4(iii). A task is typed under some all-`ᵘ` context (§4.1), so the proof uses Lemma 1 with (U2)/(U3) directly. The case R1 (a variable fresh for the task but not for the context) is handled by restricting the context to the variables of the task (`Typed.restrictL`) instead of choosing another representative | `PresAux` | The sketch cites Lemma 4(iii); a different proof of the same statement |
 | The signature of a query is taken from the typing derivation, because a built-in has a signature for every instance of its schema (`lemma5_a_sig`) | `PresAux` | States ((query) admits any instance, §2.3); no effect on any statement |
@@ -325,11 +329,13 @@ not need uniqueness of mgus up to renaming (see the `MguTyped` row above).
 
 Not formulated: Lemma 5(e2) final instances and (e3), Lemma 6(a), the
 step-for-step part of 6(b), 6(c), Lemma 8 (I2), (I3) and its second part.
-They need, and the development does not have: variant equivalence `≐` on
-raw goals (a renaming that also renames binders, and that raw substitution
-commutes with it), concrete clause variants in place of the abstract
-`predVariants`, uniqueness of mgus up to renaming, and the ordered search
-tree with paths and its left-to-right order.
+They need variant equivalence `≐` on raw goals, uniqueness of mgus up to
+renaming, and the ordered search tree with paths and its left-to-right
+order, which the development does not have. What they build on is there
+since 2026-12-11 (`Rename`, `RenameTask`): renamings that rename binders
+too, with substitution commuting with them (`Goal.subst_ren`), mgus and the
+traversal equivariant under them (`IsMgu.ren`, `Trav.ren`), and the clause
+variants of §1.7 as a concrete relation (`clauseVariants`).
 
 Not formulated either (v0.10): Lemma 10(c), finitely many instances, and
 R28, which checks it. The development has no dependency graph of

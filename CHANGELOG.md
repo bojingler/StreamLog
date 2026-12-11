@@ -10,12 +10,37 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.20` (2026-12-11), the twentieth push after the release; `0.1.19`, `0.1.18`,
-`0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.21` (2026-12-11), the twenty-first push after the release; `0.1.20`, `0.1.19`,
+`0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.21)
+
+- Proofs: typing is invariant under renaming (`proofs/StreamLog/Rename.lean`,
+  `RenameTask.lean`), the first item of the proofs that release 0.2 names.
+  - Renamings are bijections of the variables and of the names, applied to every
+    occurrence, binders included. They preserve every judgment: terms, queries, pure goals
+    and processes (`Typed.ren`).
+  - A variant of a well-typed clause is well-typed (`PureClauseOk.ren`,
+    `ProcClauseOk.ren`; for a procedure, the names of `Ext` are left alone). Until now
+    this was part of the hypothesis `Program.Ok`. `Program.OkC` states the standing
+    hypotheses on the clauses as written, with the variants that R-PROC and S-CALL take
+    being those clauses renamed at an instance substitution; it implies `Program.Ok` and
+    the hypothesis `VariantsClosed` of Theorem 1 for v0.10.1, so Theorem 1 holds under it
+    (`theorem1_clauses`, `theorem1_closed_clauses`).
+  - The typing of a task is invariant under its renaming, its search status included
+    (`TaskTyped.ren`, `WT.ren_task`): Theorem 1 holds for every representative of a task
+    identified up to renaming, as §3.1 identifies them (`theorem1_ren`). For a searching
+    task this rests on the reference traversal being equivariant (`Trav.ren`, with
+    `SStep.ren` and `IsMgu.ren`) and on two facts about the program as a parameter,
+    which stay hypotheses: a renaming of a list of variants is a list of variants
+    (`VariantsRen`; proved for the variants of §1.7 as a relation, `clauseVariants_ren`),
+    and the interpretations of the built-ins consist of values (`InterpGround`).
+  - `lake build` 64 jobs; every one of the 3,618 constants of the development (1,591
+    theorems) depends only on `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Added (0.1.20)
 
