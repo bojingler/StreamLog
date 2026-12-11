@@ -1,0 +1,29 @@
+% Naive reverse, the classic measure of logic programming systems: reversing a list by
+% appending each head to the reversed tail. A list of n elements takes
+% (n + 1)(n + 2) / 2 calls, 496 for the customary 30.
+%
+%   echo "size 30" | streamlog run examples/nrev.kl1
+%
+% input: size?8
+% events: size?8 reversed!cons(8,cons(7,cons(6,cons(5,cons(4,cons(3,cons(2,cons(1,nil))))))))
+
+:- ext size : ch(int).
+:- ext reversed : ch(list(int)).
+
+:- pred app(+list('a), +list('a), -list('a)).
+app(L, M, R) :- L = [], R = M.
+app(L, M, R) :- L = [H | T], app(T, M, U), R = [H | U].
+
+:- pred nrev(+list('a), -list('a)).
+nrev(L, R) :- L = [], R = [].
+nrev(L, R) :- L = [H | T], nrev(T, RT), app(RT, [H], R).
+
+% The list I, I + 1, ..., N.
+:- pred range(+int, +int, -list(int)).
+range(I, N, L) :- I > N, L = [].
+range(I, N, L) :- I =< N, range(I + 1, N, T), L = [I | T].
+
+:- proc serve(+int).
+serve(Z) :- size ? N, once range(1, N, L), once nrev(L, R), reversed ! R, serve(Z).
+
+main :- serve(0).

@@ -1,0 +1,59 @@
+% The zebra puzzle. Five houses in a row, each of a different colour, with an owner of a
+% different nation, a different drink, brand of cigarettes and pet:
+%
+%  1. The Englishman lives in the red house.        8. Milk is drunk in the middle house.
+%  2. The Spaniard owns the dog.                    9. The Norwegian lives in the first house.
+%  3. Coffee is drunk in the green house.          10. The man who smokes Chesterfields lives
+%  4. The Ukrainian drinks tea.                        next to the man with the fox.
+%  5. The green house is just right of the ivory.  11. Kools are smoked next to the horse.
+%  6. The Old Gold smoker owns snails.             12. The Lucky Strike smoker drinks juice.
+%  7. Kools are smoked in the yellow house.        13. The Japanese smokes Parliaments.
+%                                                  14. The Norwegian lives next to the blue house.
+%
+% Who drinks water, and who owns the zebra? Each attribute is a house number, 1 to 5,
+% and each kind of attribute a permutation of them, chosen one kind at a time with its
+% clues checked at once. The answers are collected with `all`: there is one.
+%
+% events: answer!{pair(norwegian,japanese)} ✓
+% max-steps: 5_000_000
+
+:- data nation = english | spanish | ukrainian | norwegian | japanese.
+:- ext answer : ch(set(pair(nation, nation))).
+
+:- pred select(+list(int), -int, -list(int)).
+select(L, X, R) :- L = [X | R].
+select(L, X, R) :- L = [H | T], select(T, X, U), R = [H | U].
+
+% Five different houses.
+:- pred houses(-int, -int, -int, -int, -int).
+houses(A, B, C, D, E) :-
+    select([1, 2, 3, 4, 5], A, L1), select(L1, B, L2), select(L2, C, L3), select(L3, D, L4), L4 = [E].
+
+:- pred next_to(+int, +int).
+next_to(A, B) :- A == B + 1.
+next_to(A, B) :- B == A + 1.
+
+:- pred solve(-int, -int, -int, -int, -int, -int, -int).
+solve(English, Spanish, Ukrainian, Norwegian, Japanese, Water, Zebra) :-
+    houses(Red, Green, Ivory, Yellow, Blue), Green == Ivory + 1,
+    houses(English, Spanish, Ukrainian, Norwegian, Japanese),
+    English == Red, Norwegian == 1, next_to(Norwegian, Blue),
+    houses(Coffee, Tea, Milk, Juice, Water), Coffee == Green, Ukrainian == Tea, Milk == 3,
+    houses(OldGold, Kools, Chesterfield, Lucky, Parliament),
+    Kools == Yellow, Lucky == Juice, Japanese == Parliament,
+    houses(Dog, Snails, Fox, Horse, Zebra),
+    Spanish == Dog, OldGold == Snails, next_to(Chesterfield, Fox), next_to(Kools, Horse).
+
+% N is the nation of the owner of house H.
+:- pred nation_of(+int, +int, +int, +int, +int, +int, -nation).
+nation_of(H, En, Sp, Uk, No, Ja, N) :- H == En, N = english.
+nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Sp, N = spanish.
+nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Uk, N = ukrainian.
+nation_of(H, En, Sp, Uk, No, Ja, N) :- H == No, N = norwegian.
+nation_of(H, En, Sp, Uk, No, Ja, N) :- H == Ja, N = japanese.
+
+main :- S = all(pair(Drinker, Owner) :
+            solve(En, Sp, Uk, No, Ja, Water, Zebra),
+            nation_of(Water, En, Sp, Uk, No, Ja, Drinker),
+            nation_of(Zebra, En, Sp, Uk, No, Ja, Owner)),
+    answer ! S.

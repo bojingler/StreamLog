@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line. Covers check, run (the parallel runtime), ref run (the reference machine), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through the bundled sl-expect script. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -15,7 +15,9 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog check <file>` | parse and type-check; status 0 or 65 |
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
+| `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and whether some run never ends |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
+| `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
 | `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`; combine with `--kl1`, `--formal` or `--ascii` |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
@@ -104,7 +106,15 @@ waiting or still running, and how many tasks remained.
    If the traces differ between schedules, the program is nondeterministic. That is
    legitimate (two tasks writing to `out`, two receivers on one channel), but then a test
    has to allow every outcome.
-4. If PIM and PSI disagree on a deterministic program, or a run ends with status 70, that is
+4. Explore every schedule of a small version: `streamlog ref explore <file>` lists the
+   traces of all runs, so a test can allow each of them, and prints a shortest schedule for
+   every deadlock, move by move (`task 0.s1 R-RECV-EMPTY`: which task did what, by which
+   rule of the specification). It also says whether some run never ends. Inputs come from
+   standard input as for `run` and are offered to every run in the same order. Status 0
+   means every run ends with `✓` or waits for input; 1 means some run deadlocks, emits an
+   `err` or never ends; 5 means more states than `--max-states` (default 1,000,000). Keep the
+   program small: the number of states grows with every task that can move independently.
+5. If PIM and PSI disagree on a deterministic program, or a run ends with status 70, that is
    a StreamLog bug. Keep the smallest program that shows it.
 
 PSI is a reference interpreter, not a fast one. It slows down sharply as a search grows
@@ -124,8 +134,8 @@ and validates every state. Keep it to small inputs, use `--max-steps` to bound i
 
 ## Testing programs
 
-State the expected trace inside the program and check it on both machines with the
-bundled script `scripts/sl-expect`:
+State the expected trace inside the program and check it on both machines with
+`streamlog test`:
 
 ```kl1
 % events: out!1 out!2 out!3 ✓
@@ -144,22 +154,27 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
   several `% events:` lines if the program may legitimately produce several traces.
 - `% input:` lines are the standard input, in order. A run that ends at the end of input
   has no outcome, so its events end without `✓`.
-- A file without `% events:` is only type-checked.
+- `% expect-error: <text>`: the program must be rejected, with a message containing the
+  text. Use it to pin down what must not compile.
+- `% max-steps: <n>`: the step limit of the reference runs of this file (default 100000);
+  raise it for a long search.
+- A file without any of these lines is only type-checked.
 
 ```sh
-sl-expect tests/*.sl tests/*.kl1           # check, then run every file on both machines
-sl-expect --runs 10 tests/server.kl1       # more random schedules
-STREAMLOG=/path/to/streamlog sl-expect …   # a binary that is not on the PATH
+streamlog test tests/                      # every .sl and .kl1 file below tests/
+streamlog test tests/server.kl1 --runs 10  # more random schedules
+streamlog test tests/ --device cores       # the parallel runs with bulk queries on a device
+streamlog test tests/ --no-validate        # faster reference runs, without the check of every state
 ```
 
-The script is at `scripts/sl-expect` next to this file; run it with `sh`. On Windows, use
-the `sh` that Git for Windows brings (`& "$env:ProgramFiles\Git\bin\sh.exe" sl-expect …`
-in PowerShell), or WSL. For each file
-it runs `ref run` round-robin and with N random schedules, and `run` with 1 and 4 workers,
-quantum 1 and the default, N times each (N = 3 unless `--runs` says otherwise). Every
-trace must be one of the allowed ones, and every run must end with status 0–4. Exit
-status: 0 all passed, 1 something failed, 64 usage. Reference runs are bounded by
-`SL_MAX_STEPS` (default 100000) steps.
+For each file it runs `ref run` round-robin and with N random schedules, and `run` with 1
+and 4 workers, quantum 1 and the default, N times each (N = 3 unless `--runs` says
+otherwise). The reference runs check the typing of the state after every transition; on
+a long search that is most of their time, and `--no-validate` leaves it out. Every trace
+must be one of the allowed ones, and every run must end with status 0–4. It prints `ok`
+or `FAIL` per file, a failing file with its first wrong trace, the allowed ones and the
+diagnostics, and a count at the end. Exit status: 0 all passed, 1 something failed, 64
+usage, 66 a path that does not exist, 69 a device this machine does not have.
 
 Keep test programs small. A program whose behaviour depends on input is best tested with
 several files that differ only in their `% input:` lines.

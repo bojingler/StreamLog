@@ -23,6 +23,7 @@
 
 use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
 use crate::store::{Cell, Store, Tm, View};
+use std::collections::VecDeque;
 use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
@@ -30,6 +31,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use streamlog_core::{Builtin, Kind, MEMBER, Mode, Term};
 
 const NO_KONT: u32 = u32::MAX;
+
+/// The largest part of a search, in cells, trail entries and continuations copied, that is
+/// handed over without being paid for by steps ([`Search::split`]).
+pub const SMALL_PART: u64 = 256;
 
 /// What remains to be done after the current clause body: a goal, its frame, and the rest.
 #[derive(Clone, Copy, Debug)]
@@ -83,12 +88,15 @@ pub struct Search {
     base: u32,
     kont: u32,
     konts: Vec<Kont>,
-    choices: Vec<Choice>,
+    /// The choice points, oldest first: the newest is retried, the oldest handed over.
+    choices: VecDeque<Choice>,
     /// The sizes of the store and of the trail when the search began.
     cells: u32,
     trail: u32,
     /// The next move is to take the next alternative of the newest choice point.
     backtrack: bool,
+    /// The steps taken and not yet paid for by the copy of a part handed over ([`Search::split`]).
+    credit: u64,
 }
 
 /// Whether the clause may match the call with these arguments, read in the frame at
@@ -153,10 +161,11 @@ impl Search {
             base,
             kont: NO_KONT,
             konts: Vec::new(),
-            choices: Vec::new(),
+            choices: VecDeque::new(),
             cells,
             trail,
             backtrack: false,
+            credit: 0,
         }
     }
 
@@ -166,15 +175,15 @@ impl Search {
     }
 
     fn pop_choice(&mut self, store: &mut Store) {
-        self.choices.pop();
-        store.trail_limit = self.choices.last().map_or(self.cells, |c| c.cells);
+        self.choices.pop_back();
+        store.trail_limit = self.choices.back().map_or(self.cells, |c| c.cells);
     }
 
     /// The alternative is taken; it was the last one if `last`.
     fn taken(&mut self, store: &mut Store, next: u32, last: bool) {
         if last {
             self.pop_choice(store);
-        } else if let Some(top) = self.choices.last_mut() {
+        } else if let Some(top) = self.choices.back_mut() {
             top.next = next;
         }
     }
@@ -183,7 +192,7 @@ impl Search {
     /// is none: the search is exhausted, and the store is as it was before the search.
     fn retry(&mut self, code: &Code, store: &mut Store) -> bool {
         loop {
-            let Some(top) = self.choices.last().copied() else {
+            let Some(top) = self.choices.back().copied() else {
                 store.undo_to(self.trail as usize);
                 store.cells.truncate(self.cells as usize);
                 return false;
@@ -292,7 +301,9 @@ impl Search {
     /// steps have been taken. After an answer, running again looks for the next one.
     pub fn run(&mut self, code: &Code, store: &mut Store, budget: &mut u32) -> Found {
         let mut calls = 0;
+        let before = *budget;
         let found = self.steps(code, store, budget, &mut calls);
+        self.credit += u64::from(before - *budget);
         CALLS.fetch_add(calls, Ordering::Relaxed);
         found
     }
@@ -349,7 +360,7 @@ impl Search {
                 CGoal::Call(..) | CGoal::Builtin(..) => {
                     *calls += 1;
                     let cells = store.cells.len() as u32;
-                    self.choices.push(Choice {
+                    self.choices.push_back(Choice {
                         call: self.goal,
                         base: self.base,
                         kont: self.kont,
@@ -398,6 +409,14 @@ impl Search {
     /// The two searches together traverse the subtrees that this one would have
     /// traversed, each exactly once, so the answers are the same and an infinite subtree
     /// is still traversed forever. Only their order differs, and `all` collects a set.
+    ///
+    /// A part larger than [`SMALL_PART`] is paid for by the steps of the search: `None`
+    /// also if the search has taken fewer steps since its last paid part than the part
+    /// would copy (cells, trail entries and continuations). A smaller part is free, since
+    /// copying it costs about as much as a few steps. A part needs a choice point, and a
+    /// step makes at most one, so the copies of a search are bounded by `SMALL_PART + 1`
+    /// times its steps, and a long search whose store grows, or one that leaves a choice
+    /// point at every step, is not made quadratic by handing parts over at every pause.
     pub fn split(&mut self, store: &Store) -> Option<(Search, Store)> {
         // While a backtrack is pending, the next move takes an alternative of the newest
         // choice point: handing that one over would leave this search nothing to do.
@@ -405,7 +424,17 @@ impl Search {
         if usable == 0 {
             return None;
         }
-        let choice = self.choices.remove(0);
+        let oldest = self.choices.front()?;
+        let cost = u64::from(oldest.cells)
+            + (store.trail.len() as u64).saturating_sub(u64::from(oldest.trail))
+            + u64::from(oldest.konts);
+        if cost > SMALL_PART {
+            if self.credit < cost {
+                return None;
+            }
+            self.credit -= cost;
+        }
+        let choice = self.choices.pop_front()?;
         // The store at the choice point: the cells that existed then, with the bindings
         // made since undone. The bindings made before it are final for the new search,
         // which never backtracks past the choice point, so its trail starts empty.
@@ -421,10 +450,11 @@ impl Search {
             base: choice.base,
             kont: choice.kont,
             konts: self.konts[..choice.konts as usize].to_vec(),
-            choices: vec![Choice { trail: 0, ..choice }],
+            choices: VecDeque::from([Choice { trail: 0, ..choice }]),
             cells: choice.cells,
             trail: 0,
             backtrack: true,
+            credit: 0,
         };
         Some((search, copy))
     }

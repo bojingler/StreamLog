@@ -4,8 +4,11 @@
 use std::fs;
 use std::path::PathBuf;
 use streamlog_check::elaborate;
+use streamlog_core::{Label, Outcome};
 use streamlog_harness::parse_script;
-use streamlog_psi::{End, Machine, Schedule, Silent, check_script, run, show_trace, validate};
+use streamlog_psi::{
+    End, Ending, Machine, Schedule, Silent, admits, check_script, every_run, run, show_trace, validate,
+};
 use streamlog_syntax::{Syntax, load};
 
 const EXAMPLES: [&str; 6] = ["ex1.sl", "ex2.sl", "ex3.sl", "ex1.kl1", "ex2.kl1", "ex3.kl1"];
@@ -50,5 +53,33 @@ fn examples_have_one_trace_under_every_interleaving() {
         let coverage = check_script(&machine, machine.initial(), &script, 2_000_000, true)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         println!("{name}: {coverage:?}");
+    }
+}
+
+#[test]
+fn every_interleaving_of_the_examples_shows_the_trace_of_the_specification() {
+    // `every_run` (what `streamlog ref explore` prints) finds exactly the one trace of each
+    // example, and the explorer that judges other machines admits it.
+    for name in EXAMPLES {
+        let (src, events) = example(name);
+        let mut prog = load(&src, Syntax::of_path(name)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+        elaborate(&mut prog).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let machine = Machine::new(&prog).unwrap();
+        let runs = every_run(&machine, machine.initial(), &[], 1_000_000, 100, true).unwrap();
+        let shown: Vec<String> = runs.traces.iter().map(|t| show_trace(t)).collect();
+        assert_eq!(shown, [events], "{name}");
+        assert!(runs.endless.is_none() && !runs.more, "{name}: {runs:?}");
+        // Example 3 is a server that ends deadlocked: a deadlock is a trace that ends in δ.
+        let deadlocked: Vec<_> =
+            runs.traces.iter().filter(|t| t.last() == Some(&Label::Halt(Outcome::Deadlocked))).collect();
+        assert_eq!(runs.deadlocks.iter().map(|(t, _)| t).collect::<Vec<_>>(), deadlocked, "{name}");
+        assert!(runs.coverage.states > 1 && runs.coverage.ends >= 1, "{name}: {:?}", runs.coverage);
+        for trace in &runs.traces {
+            let Some((Label::Halt(outcome), visible)) = trace.split_last() else {
+                panic!("{name}: {trace:?}")
+            };
+            let admitted = admits(&machine, machine.initial(), visible, Ending::Halted(*outcome), 1_000_000);
+            assert_eq!(admitted, Ok(Some(true)), "{name}");
+        }
     }
 }

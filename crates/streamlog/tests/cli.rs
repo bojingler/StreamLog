@@ -690,3 +690,45 @@ fn inputs_are_read_at_the_payload_type_rationals_included() {
         );
     }
 }
+
+#[test]
+fn ref_explore_lists_every_trace_and_a_schedule_for_each_deadlock() {
+    // Two tasks write to `out`: both orders are runs of the program.
+    let either = program(
+        "explore-either.kl1",
+        ":- ext out : ch(int).\n:- proc say(+int).\nsay(N) :- out ! N.\nmain :- spawn say(1), spawn say(2).\n",
+    );
+    let ran = streamlog(&["ref", "explore", &either], "");
+    assert_eq!(ran.status, 0, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("\n  out!1 out!2 ✓\n  out!2 out!1 ✓\n"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("deadlocks: none"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("runs that never end: none"), "{}", ran.stdout);
+
+    // Two tasks wait for one message: whichever takes it, the other waits for ever, and the
+    // explorer shows how it comes to that.
+    let racy = program(
+        "explore-racy.kl1",
+        ":- ext out : ch(int).\n:- proc take(+ch(int)).\ntake(C) :- C ? X, out ! X.\n\
+         main :- new C : ch(int, 1), spawn take(C), spawn take(C), C ! 7.\n",
+    );
+    let ran = streamlog(&["ref", "explore", &racy], "");
+    assert_eq!(ran.status, 1, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("  out!7 δ\n"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("deadlocks, each with a shortest schedule:"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("R-SEND"), "{}", ran.stdout);
+
+    // Inputs are offered to every run in order; the runs end waiting for more.
+    let echo = program(
+        "explore-echo.kl1",
+        ":- ext inp : ch(int).\n:- ext out : ch(int).\n:- proc echo(+int).\necho(N) :- inp ? X, out ! X, echo(N).\nmain :- echo(0).\n",
+    );
+    let ran = streamlog(&["ref", "explore", &echo], "inp 5\ninp?6\n");
+    assert_eq!(ran.status, 0, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("\n  inp?5 out!5 inp?6 out!6\n"), "{}", ran.stdout);
+
+    // A limit on the states is a resource stop.
+    let ran = streamlog(&["ref", "explore", &either, "--max-states", "3"], "");
+    assert_eq!(ran.status, 5, "{}{}", ran.stdout, ran.stderr);
+    let ran = streamlog(&["ref", "explore", &either, "--max-states", "0"], "");
+    assert_eq!(ran.status, 64);
+}

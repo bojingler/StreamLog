@@ -354,7 +354,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.10`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.11`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10.1 (v0.10 with erratum E1 corrected, and revised once more by its author on
 2026-12-10 without a new number: §1.9 completed, N38 and N39 added, Appendix C tightened). The
 path below would take it through more versions to a closed one; how they are cut is
@@ -432,10 +432,11 @@ specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in 
 - `streamlog query`: a pure query asked of a program, from the command line or at a prompt,
   with its answers one at a time. The tool drives the search; the language gets no new
   form.
-- `streamlog test`: the `% events:` lines of the skills' programs, as a command.
-- `streamlog ref explore`: every interleaving of a small program, with the set of its
-  traces and outcomes and a schedule for each deadlock. The explorer exists: the reference
-  machine checks the conformance cases on every interleaving with it.
+- `streamlog test` and `streamlog ref explore` exist since `0.1.11`
+  (`docs/syntax.md`, *Tests* and *Every interleaving*). `test` holds programs to the
+  `% events:` lines written in them, on both machines, and replaced the shell script of the
+  skills; `ref explore` gives the traces of every interleaving of a small program, a
+  shortest schedule for each deadlock, and whether some run never ends.
 - `streamlog mcp`: StreamLog as a live environment for an assistant, after Smalltalk's
   Workspace and Transcript, served over the Model Context Protocol on standard input and
   output. The files stay the source: a definition is written into its file only when the
@@ -455,13 +456,15 @@ specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in 
 
 **Engines.** The costs the classics will show: reading the store (21 % of the latest
 profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
-a single query to 8.7 times one worker on sixteen. Integers are kept in a machine word
-while the value fits and in as many words as it needs beyond (since `0.1.6`); what
-arithmetic costs in each range is still to be measured and documented (README, *Speed*).
-On a device an integer is a code like every other constant, so its size costs nothing
-there. The
-classics are then timed and their speeds published: naive reverse, the queens on one to
-sixteen workers, the ring and the tree of tasks.
+a single query to 8.7 times one worker on sixteen. Since `0.1.11` a large part is paid for
+by the steps of the search that hands it over, which ended a cost that grew with the square
+of a long search (CHANGELOG, *Fixed*); the timed classics will show what the hand-over still
+costs. Integers are kept in a machine word while the value fits and in as many words as it
+needs beyond (since `0.1.6`); what arithmetic costs in each range is still to be measured
+and documented (README, *Speed*). On a device an integer is a code like every other
+constant, so its size costs nothing there. The classics are then timed and their speeds
+published: naive reverse, the queens on one to sixteen workers, the ring and the tree of
+tasks.
 
 **Proofs.** Theorem 1 without its hypothesis: typing is invariant under the renaming of a
 task, so that the theorem speaks about the identified tasks of the specification, and "a
@@ -472,7 +475,9 @@ development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely ma
 instances) and R28, which need the dependency graph of the declarations in the model, and
 10(d) for the rules of §3.3–§3.6, beyond the pure search where it is proved.
 
-**Programs that must run.** The sieve of Eratosthenes as a chain of filter tasks; Hamming's
+**Programs that must run** (in `examples/` since `0.1.11`, each held to its trace on both
+machines by `streamlog test`, and run at larger sizes on the parallel runtime by the tests).
+The sieve of Eratosthenes as a chain of filter tasks; Hamming's
 problem (the numbers 2ⁱ3ʲ5ᵏ in order, from three streams); quicksort; the queens, all
 solutions (92 for eight); the Towers of Hanoi; naive reverse; SEND+MORE=MONEY; the zebra
 puzzle; sudoku; a derivative with simplification; the convex hull of integer points; a bank

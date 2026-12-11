@@ -602,12 +602,43 @@ Options of `ref run`: `--schedule round-robin` (the default; every execution it 
 fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of
 configuration typing (§4.1) after every transition.
 
+**Every interleaving.** `streamlog ref explore <file>` runs a small program on the
+reference machine under every schedule and reports what it found: the traces of all runs
+that end, one per line as `--trace` would print them joined by spaces; for each trace that
+ends in `δ`, a shortest schedule that produces it, as numbered moves `task <id> <rule>
+<label>`; and whether some run never ends, with a schedule into a cycle of states. States
+reached by different interleavings are explored once. Inputs come from standard input, one
+per line as for `run` (unless standard input is a terminal), and every run reads the next
+line whenever it is waiting, so they are offered to every interleaving at the same point;
+a run that is waiting when they are used up ends there, without an outcome. Options:
+`--max-states <n>` (default 1,000,000), `--traces <n>`, the most traces printed (default
+100), and `--no-validate`. Status: 0 if every run ends with `✓` or waits at the end of the
+input, without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
+program has more states than the limit, or the exploration fills the memory.
+
+**Tests.** `streamlog test <file or directory>…` holds program files to what is written in
+them, in comment lines: `% events: <trace>` is an allowed trace, the lines of `--trace`
+joined by spaces (several lines allow several traces); `% input: <line>` is a line of
+standard input, in order; `% expect-error: <text>` says that the program must be rejected
+with a message containing the text; `% max-steps: <n>` is the step limit of its reference
+runs (default 100,000, or `--max-steps`). A file with `% events:` runs on the reference
+machine round-robin and with `--runs` random schedules (default 3), and on the parallel
+runtime `--runs` times each with one worker, four workers, four workers with a quantum of
+one, and the default; every run must end with a status from 0 to 4 and show one of the
+allowed traces. A file with none of these lines is only checked. A directory stands for
+the `.sl` and `.kl1` files below it. `--device <name>` evaluates the batches of the
+parallel runs on a device, and `--no-validate` turns off the check of configuration typing
+in the reference runs, which takes most of their time on a long search. It prints `ok` or
+`FAIL` per file, with the first wrong trace, the allowed ones and the diagnostics, and a
+count at the end. Status: 0 every file passed, 1 some did not, 64 usage, 66 a path that
+does not exist, 69 a device this machine does not have.
+
 `streamlog --version` prints the version of the build, its stage (alpha while the major
 version is 0), the commit it was built from, the specification it implements, and the
 devices built in, for example:
 
 ```text
-streamlog 0.1.10 (alpha), commit 95d84b0, specification v0.10.1
+streamlog 0.1.11 (alpha), commit 95d84b0, specification v0.10.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

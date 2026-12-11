@@ -1,4 +1,3 @@
 # A POSIX shell does not accept CR LF line ends: scripts keep LF in every checkout,
 # also where Git turns line ends into CR LF (core.autocrlf on Windows).
-.claude/skills/streamlog-run-and-test/scripts/sl-expect text eol=lf
 *.sh text eol=lf

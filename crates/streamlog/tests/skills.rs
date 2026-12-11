@@ -3,12 +3,13 @@
 //!
 //! - Every fenced block marked `sl` or `kl1` in a skill is a complete program. Fragments
 //!   are marked `text`.
-//! - A block with a line `% expect-error: <text>` must be rejected by `streamlog check`
-//!   with a message that contains `<text>`.
+//! - A block with a line `% expect-error: <text>` must be rejected with a message that
+//!   contains `<text>`.
 //! - Every other block must be accepted, and if it has `% events:` lines, every run on
-//!   both machines must show one of those traces. The script `sl-expect` that the skill
-//!   streamlog-run-and-test gives to developers does this check, so the script is tested
-//!   along with the programs.
+//!   both machines must show one of those traces.
+//!
+//!   `streamlog test`, which the skill streamlog-run-and-test teaches, checks both, so the
+//!   command is tested along with the programs.
 //! - Every skill has a `name` that is its directory's name and a `description`.
 //!
 //! The host program of the skill streamlog-embedding is built and linted with the
@@ -22,34 +23,6 @@ const BIN: &str = env!("CARGO_BIN_EXE_streamlog");
 
 fn skills() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills")
-}
-
-fn sl_expect() -> PathBuf {
-    skills().join("streamlog-run-and-test/scripts/sl-expect")
-}
-
-/// A POSIX shell to run `sl-expect` with: `sh` from the path or, on Windows, the one that Git
-/// for Windows installs. `None` only on Windows without either, where the script cannot run
-/// (the skill says so); anywhere else a missing shell is a failure.
-fn sh() -> Option<Command> {
-    let works = |program: &Path| {
-        Command::new(program).args(["-c", "true"]).output().is_ok_and(|out| out.status.success())
-    };
-    if works(Path::new("sh")) {
-        return Some(Command::new("sh"));
-    }
-    if !cfg!(windows) {
-        panic!("sl-expect needs `sh`, and there is none on the path");
-    }
-    let git =
-        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("Git").join("bin").join("sh.exe"));
-    match git.filter(|git| works(git)) {
-        Some(git) => Some(Command::new(git)),
-        None => {
-            eprintln!("sl-expect needs a POSIX shell (Git for Windows brings one); its runs were skipped");
-            None
-        }
-    }
 }
 
 /// A scratch directory of its own for each test.
@@ -123,83 +96,32 @@ fn blocks(path: &Path) -> Vec<Block> {
     found
 }
 
-/// The value of the first line `% key: value` of a program.
-fn directive(src: &str, key: &str) -> Option<String> {
-    src.lines().find_map(|l| l.strip_prefix(&format!("% {key}:")).map(|v| v.trim().to_string()))
-}
-
 #[test]
 fn every_program_in_the_skills_passes_the_checker_and_shows_its_events() {
     let mut files = Vec::new();
     markdown_files(&skills(), &mut files);
     files.sort();
     let dir = scratch("skills");
-    let mut accepted = Vec::new();
-    let mut problems = Vec::new();
     let mut programs = 0;
     for file in &files {
         for block in blocks(file) {
             programs += 1;
-            // The file name says where the program comes from, for the messages of sl-expect.
+            // The file name says where the program comes from, for the messages of the test.
             let name = block.origin.replace(['/', '\\', ':'], "_");
-            let path = dir.join(format!("{name}.{}", block.syntax));
-            fs::write(&path, &block.src).unwrap();
-            match directive(&block.src, "expect-error") {
-                Some(expected) => {
-                    let out = Command::new(BIN).arg("check").arg(&path).output().unwrap();
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    if out.status.code() != Some(65) || !stderr.contains(&expected) {
-                        problems.push(format!(
-                            "{}: expected a rejection containing `{expected}`, got status {:?}: {stderr}",
-                            block.origin,
-                            out.status.code()
-                        ));
-                    }
-                }
-                None => accepted.push(path),
-            }
+            fs::write(dir.join(format!("{name}.{}", block.syntax)), &block.src).unwrap();
         }
     }
     // The skills hold more programs than this; fewer means the blocks were not found.
     assert!(programs >= 15, "only {programs} programs found in {}", skills().display());
-    match sh() {
-        Some(mut sh) => {
-            let out = sh
-                .arg(sl_expect())
-                .args(["--runs", "2"])
-                .args(&accepted)
-                .env("STREAMLOG", BIN)
-                .output()
-                .unwrap();
-            if !out.status.success() {
-                problems.push(format!(
-                    "sl-expect failed (status {:?}):\n{}{}",
-                    out.status.code(),
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
-        }
-        // Without a shell the traces go unchecked, but every program must still be accepted.
-        None => {
-            for path in &accepted {
-                let out = Command::new(BIN).arg("check").arg(path).output().unwrap();
-                if !out.status.success() {
-                    problems.push(format!(
-                        "{}: not accepted: {}",
-                        path.display(),
-                        String::from_utf8_lossy(&out.stderr)
-                    ));
-                }
-            }
-        }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    let out = Command::new(BIN).arg("test").arg(&dir).args(["--runs", "2"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "streamlog test failed (status {:?}):\n{stdout}", out.status.code());
+    assert!(stdout.contains(&format!("{programs} of {programs} files passed")), "{stdout}");
 }
 
 #[test]
-fn sl_expect_fails_on_a_wrong_expectation_and_on_a_rejected_program() {
-    let dir = scratch("sl-expect");
+fn streamlog_test_fails_on_a_wrong_expectation_and_on_a_rejected_program() {
+    let dir = scratch("streamlog-test");
     let program = "\
 :- ext out : ch(int).
 main :- out ! 1, out ! 2.
@@ -208,29 +130,46 @@ main :- out ! 1, out ! 2.
     let wrong = dir.join("wrong.kl1");
     let either = dir.join("either.kl1");
     let rejected = dir.join("rejected.kl1");
+    let refused = dir.join("refused.kl1");
+    let mistaken = dir.join("mistaken.kl1");
+    let input = dir.join("input.kl1");
     fs::write(&right, format!("% events: out!1 out!2 ✓\n{program}")).unwrap();
     fs::write(&wrong, format!("% events: out!2 out!1 ✓\n{program}")).unwrap();
     fs::write(&either, format!("% events: out!2 out!1 ✓\n% events: out!1 out!2 ✓\n{program}")).unwrap();
     fs::write(&rejected, ":- ext out : ch(int).\nmain :- out ! X.\n").unwrap();
-    if sh().is_none() {
-        return;
-    }
-    let run = |files: &[&PathBuf]| {
-        let out =
-            sh().unwrap().arg(sl_expect()).args(["--runs", "1"]).args(files).env("STREAMLOG", BIN).output();
-        let out = out.unwrap();
+    fs::write(
+        &refused,
+        "% expect-error: is not known to be ground\n:- ext out : ch(int).\nmain :- out ! X.\n",
+    )
+    .unwrap();
+    fs::write(&mistaken, "% expect-error: is never used\n:- ext out : ch(int).\nmain :- out ! X.\n").unwrap();
+    fs::write(
+        &input,
+        "% input: inp?5\n% input: inp 6\n% events: inp?5 out!5 inp?6 out!6\n\
+         :- ext inp : ch(int).\n:- ext out : ch(int).\n:- proc loop(+int).\n\
+         loop(N) :- inp ? X, out ! X, loop(N).\nmain :- loop(0).\n",
+    )
+    .unwrap();
+    let run = |args: &[&Path]| {
+        let out = Command::new(BIN).arg("test").args(args).args(["--runs", "1"]).output().unwrap();
         (out.status.code(), String::from_utf8_lossy(&out.stdout).to_string())
     };
-    let (status, stdout) = run(&[&right, &either]);
+    let (status, stdout) = run(&[&right, &either, &refused, &input]);
     assert_eq!(status, Some(0), "{stdout}");
+    assert!(stdout.contains("4 of 4 files passed"), "{stdout}");
     let (status, stdout) = run(&[&right, &wrong]);
     assert_eq!(status, Some(1), "{stdout}");
     assert!(stdout.contains("FAIL") && stdout.contains("wrong.kl1"), "{stdout}");
     let (status, stdout) = run(&[&rejected]);
     assert_eq!(status, Some(1), "{stdout}");
     assert!(stdout.contains("not accepted"), "{stdout}");
+    let (status, stdout) = run(&[&mistaken]);
+    assert_eq!(status, Some(1), "{stdout}");
+    assert!(stdout.contains("no message contains `is never used`"), "{stdout}");
     let (status, _) = run(&[]);
     assert_eq!(status, Some(64));
+    let (status, _) = run(&[&dir.join("missing.kl1")]);
+    assert_eq!(status, Some(66));
 }
 
 #[test]

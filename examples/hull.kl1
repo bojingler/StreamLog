@@ -1,0 +1,47 @@
+% The convex hull of a set of points with rational coordinates, exactly: Andrew's
+% monotone chain.
+%
+% A set is kept in the canonical order, which for `pt(x, y)` is by x and then by y: the
+% order the algorithm sorts by, so `set::to_list` sorts. The lower chain is built from
+% left to right, the upper one from right to left; a point that would not make a left
+% turn is dropped, and the hull is the union of the two chains. The cross product
+% decides the turn, with no rounding: pt(2, 4) lies on an edge and is not a corner.
+%
+% events: hull!{pt(0,0),pt(0,4),pt(4,0),pt(4,4),pt(9/2,2)} ✓
+
+:- data pt = pt(rat, rat).
+:- ext hull : ch(set(pt)).
+
+% C is the cross product of OA and OB: positive if O, A, B turn left.
+:- pred cross(+pt, +pt, +pt, -rat).
+cross(O, A, B, C) :- O = pt(Ox, Oy), A = pt(Ax, Ay), B = pt(Bx, By),
+    C = (Ax - Ox) * (By - Oy) - (Ay - Oy) * (Bx - Ox).
+
+% R is the chain St, whose last point comes first, with P added: the points that P
+% would leave without a left turn are dropped first.
+:- pred push(+list(pt), +pt, -list(pt)).
+push(St, P, R) :- St = [B, A | T], cross(A, B, P, C), C =< 0, push([A | T], P, R).
+push(St, P, R) :- St = [B, A | _T], cross(A, B, P, C), C > 0, R = [P | St].
+push(St, P, R) :- St = [_B], R = [P | St].
+push(St, P, R) :- St = [], R = [P].
+
+:- pred chain(+list(pt), +list(pt), -list(pt)).
+chain(Ps, St, H) :- Ps = [], H = St.
+chain(Ps, St, H) :- Ps = [P | Rest], push(St, P, St1), chain(Rest, St1, H).
+
+:- pred reverse(+list('a), +list('a), -list('a)).
+reverse(L, Acc, R) :- L = [], R = Acc.
+reverse(L, Acc, R) :- L = [H | T], reverse(T, [H | Acc], R).
+
+% P is a point of the list L, once for each.
+:- pred element(+list(pt), -pt).
+element(L, P) :- L = [P | _T].
+element(L, P) :- L = [_H | T], element(T, P).
+
+main :- Points = {pt(0, 0), pt(1, 1), pt(2, 2), pt(4, 0), pt(0, 4), pt(4, 4),
+                  pt(2, 1), pt(3, 3), pt(1, 3), pt(2, 4), pt(1/2, 1/2), pt(9/2, 2)},
+    once set::to_list(Points, Sorted),
+    once chain(Sorted, [], Lower),
+    once reverse(Sorted, [], Backwards), once chain(Backwards, [], Upper),
+    L = all(P : element(Lower, P)), U = all(Q : element(Upper, Q)),
+    once set::union(L, U, H), hull ! H.

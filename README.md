@@ -80,7 +80,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.10`, the tenth push after the first alpha release `0.1.0`, implementing
+Version `0.1.11`, the eleventh push after the first alpha release `0.1.0`, implementing
 specification v0.10.1 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -118,7 +118,8 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
 | Devices (`streamlog-devices`) | `cpu`, `cores`, `metal`, `opencl` and `cuda` are **conforming**: each passed the device tests on real hardware, `metal` on the M4 Max, `opencl` on the M4 Max and on an RTX 4090 under Linux, `cuda` on the RTX 4090. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: as fast as `cores` on the M4 Max, where the GPUs are much slower; on the Linux machine slower than CUDA alone, which it misjudges (see *Speed*) |
 | Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 18 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
-| Command line (`streamlog check`, `fmt`, `run`, `ref run`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
+| Command line (`streamlog check`, `fmt`, `run`, `ref run`, `ref explore`, `test`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works |
+| The programs of release 0.2 (`examples/`): the sieve, Hamming, quicksort, the queens, Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a derivative, a convex hull, a bank account, a ring and a tree of tasks | all fourteen show their traces on both machines (`streamlog test examples`); a tree of a million tasks, the queens of ten and the classic sudoku run on the parallel runtime in the tests |
 | Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Theorem 1 is about tasks as written, not up to renaming: that renaming a task keeps its typing is not mechanized. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal; R26, R27 and R29 are checked examples. The proof found one gap in §4.1, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), which v0.10.1 corrects; Theorem 1 is proved for the corrected definition, and R30 is a checked example. No `sorry` and no axiom of its own in what the root imports. Not formulated: Lemma 6(a) and (c), most of 6(b), Lemma 8 (I2) and (I3), Lemma 5(e3), Lemma 10(c) and R28. See [`proofs/README.md`](proofs/README.md) |
 
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
@@ -179,7 +180,10 @@ their answers is cheap next to the search. A single query gains less from the wo
 than a program of many tasks: its steps are cheap and its hand-over is not, so the gain
 flattens past the performance cores (on the Linux machine below it stops at 32 workers).
 The changes that made the hand-over cheaper (clause guards that leave no choice point,
-fewer locks, larger parts) are in the CHANGELOG with their timings.
+fewer locks, larger parts) are in the CHANGELOG with their timings. Since 0.1.11 a search
+hands a large part over only after taking as many steps as the part copies, which ended a
+cost that grew with the square of a long search's length; this table was measured before
+that change and is to be measured again in a timed run.
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows
@@ -286,9 +290,8 @@ machine without a device says so.
 **Platforms.** StreamLog is verified on macOS on Apple silicon (an M4 Max), on Linux on
 x86-64 (Ubuntu 26.04) and on Windows 11 on x86-64: on each, the whole verification passes,
 the Lean proofs included, with every GPU device the machine has. On Windows the GPU devices
-are not built yet (OpenCL and CUDA are loaded the Unix way), and the script `sl-expect` of
-the skills needs a POSIX shell, such as the one Git for Windows brings. Other systems,
-Linux on arm64 among them, are untested.
+are not built yet (OpenCL and CUDA are loaded the Unix way). Other systems, Linux on arm64
+among them, are untested.
 
 **Continuous integration.** Every push to `main` or `next` and every pull request runs on
 GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
@@ -350,6 +353,8 @@ cargo run -p streamlog -- fmt conformance/examples/ex2.sl --kl1    # the program
 cargo run -p streamlog -- fmt conformance/notation/O4.sl --expand   # what its operators expand to
 cargo run -p streamlog -- run conformance/examples/ex2.sl --device metal   # the bulk query on the GPU
 cargo run -p streamlog -- conform --machine pim                    # every case of the specification, and O1–O24
+cargo run -p streamlog -- test examples --no-validate              # the classics, held to their traces on both machines
+cargo run -p streamlog -- ref explore conformance/examples/ex1.sl  # every interleaving: traces, deadlocks, endless runs
 ```
 
 `run` executes a program on the parallel runtime and `ref run` on the reference machine.
@@ -370,6 +375,13 @@ streamlog: deadlock: 1 task remains, and none can move
 (`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C12 and
 notation cases O1–O24, and prints one line per case. Its exit status is 0 if every case
 passed.
+
+`test` holds program files to the `% events:` lines written in them, on both machines and
+under several schedules, and `ref explore` runs a small program under every schedule on
+the reference machine and prints the traces of all its runs, a shortest schedule for each
+deadlock, and whether some run never ends (`docs/syntax.md`, *Tests* and *Every
+interleaving*). [`examples/`](examples/README.md) holds the classic programs, each with its
+trace.
 
 ### Devices
 
@@ -414,7 +426,7 @@ StreamLog programs, in `.claude/skills/`:
 | Skill | What it teaches |
 | --- | --- |
 | `streamlog-programming` | The language in both syntaxes, with its operators, tested idioms, and why the checker rejects a program |
-| `streamlog-run-and-test` | The command line, exit statuses and diagnostics, debugging, and tests with `% events:` through the bundled `sl-expect` script |
+| `streamlog-run-and-test` | The command line, exit statuses and diagnostics, debugging, and tests with `% events:` through `streamlog test` |
 | `streamlog-bulk-queries` | `all`, `tabled all` and `@gpu all`, GPU eligibility, devices and batching |
 | `streamlog-embedding` | Running programs from a Rust host, or from any program over pipes |
 
@@ -448,6 +460,7 @@ the same commit as what they describe.
 | `crates/streamlog-devices` | The GPU devices (Metal, OpenCL, CUDA), `xpu`, and the pool of threads of `cores` |
 | `crates/streamlog` | The command line |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
+| `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |

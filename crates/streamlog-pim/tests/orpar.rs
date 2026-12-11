@@ -332,3 +332,32 @@ P₀ = (∃w:list(bit)) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else 
         }
     }
 }
+
+#[test]
+fn a_long_search_is_not_made_quadratic_by_handing_parts_over() {
+    // One `once` of many steps, with sixteen workers that want work. With the second clause
+    // first, every step leaves a choice point, and every one used to be handed over, each
+    // hand-over taking time in the number of choice points: minutes for 100,000 steps.
+    // With the first clause first, the only choice point is the newest, and its part used
+    // to copy the whole store at every pause: time that grew with the square of the length.
+    // Parts are now paid for by the steps of the search (`Search::split`).
+    for (first, second, n) in [
+        ("k > 0 . down(k - 1, a + 1, r)", "k == 0 . r = a", 400_000),
+        ("k == 0 . r = a", "k > 0 . down(k - 1, a + 1, r)", 1_600_000),
+    ] {
+        let code = load(&format!(
+            "Ext: out : ch(int)
+
+pred down : +int × +int × −int
+down(k, a, r) :- {first} . 0
+down(k, a, r) :- {second} . 0
+
+P₀ = (∃r:int) once down({n}, 0, r) . out⟨r⟩ . 0
+"
+        ));
+        let started = std::time::Instant::now();
+        let (sent, outcome, _) = run(&code, Config { workers: 16, ..Config::default() });
+        assert_eq!((sent.to_string(), outcome), (n.to_string(), Outcome::Completed));
+        assert!(started.elapsed() < Duration::from_secs(30), "{n} steps took {:?}", started.elapsed());
+    }
+}

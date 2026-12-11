@@ -1,0 +1,38 @@
+% A bank account as a server: a task that owns the balance and serves requests from its
+% inbox, one at a time, so that no two requests ever see the balance at the same moment.
+%
+% Three clients make their deposits at the same time, in whatever interleaving the
+% machine chooses, and each binds a future when it has made the last one. The initial
+% task waits for the three futures, so every deposit is in the inbox before its own
+% requests: whatever the interleaving, the withdrawal of 500 is refused, the one of 120
+% is paid, and the balance is 120.
+%
+% events: statement!refused(240) statement!paid(120) statement!paid(120) ✓
+
+:- data request = deposit(int) | withdraw(int, ch(reply)) | balance(ch(reply)) | close.
+:- data reply = paid(int) | refused(int).
+:- ext statement : ch(reply).
+
+:- proc account(+ch(request), +int).
+account(In, B) :- In ? R,
+    if R = deposit(N) then account(In, B + N)
+    else if R = withdraw(N, C), N =< B then C ! paid(B - N), account(In, B - N)
+    else if R = withdraw(N, C) then C ! refused(B), account(In, B)
+    else if R = balance(C) then C ! paid(B), account(In, B)
+    else true.
+
+% K deposits of A each; then Done is bound.
+:- proc client(+ch(request), +int, +int, prom(int)).
+client(Bank, K, A, Done) :-
+    if K > 0 then Bank ! deposit(A), client(Bank, K - 1, A, Done)
+    else Done := 0.
+
+main :- new Bank : ch(request, 8), spawn account(Bank, 0),
+    new D1 : fut(int), new D2 : fut(int), new D3 : fut(int),
+    spawn client(Bank, 10, 5, D1!), spawn client(Bank, 20, 2, D2!), spawn client(Bank, 5, 30, D3!),
+    wait(D1, X1), wait(D2, X2), wait(D3, X3),
+    new Reply : ch(reply, 1),
+    Bank ! withdraw(500, Reply), Reply ? R1, statement ! R1,
+    Bank ! withdraw(120, Reply), Reply ? R2, statement ! R2,
+    Bank ! balance(Reply), Reply ? R3, statement ! R3,
+    Bank ! close.

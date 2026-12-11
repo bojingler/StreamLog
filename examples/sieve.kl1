@@ -1,0 +1,37 @@
+% The sieve of Eratosthenes as a chain of filter tasks.
+%
+% A generator sends the numbers 2, 3, ... up to the limit read from `limit`, then `stop`.
+% Each filter task takes the first number it receives as its prime, reports it, starts
+% the next filter, and passes on the numbers its prime does not divide. The chain grows
+% by one task per prime, and the primes come out in order, because each filter reports
+% its prime before it passes anything on.
+%
+%   echo "limit 1000" | streamlog run examples/sieve.kl1
+%
+% input: limit?30
+% events: limit?30 primes!2 primes!3 primes!5 primes!7 primes!11 primes!13 primes!17 primes!19 primes!23 primes!29 ✓
+
+:- data msg = num(int) | stop.
+:- ext limit : ch(int).
+:- ext primes : ch(int).
+
+:- pred num_of(+msg, -int).
+num_of(M, N) :- M = num(N).
+
+:- proc generate(+int, +int, +ch(msg)).
+generate(I, N, Out) :-
+    if I =< N then Out ! num(I), generate(I + 1, N, Out)
+    else Out ! stop.
+
+:- proc filter(+ch(msg)).
+filter(In) :- In ? M,
+    if num_of(M, P) then primes ! P, new Out : ch(msg, 16), spawn filter(Out), sift(P, In, Out)
+    else true.
+
+:- proc sift(+int, +ch(msg), +ch(msg)).
+sift(P, In, Out) :- In ? M,
+    if num_of(M, N), N mod P == 0 then sift(P, In, Out)
+    else if num_of(M, N) then Out ! num(N), sift(P, In, Out)
+    else Out ! stop.
+
+main :- limit ? N, new C : ch(msg, 16), spawn generate(2, N, C), filter(C).

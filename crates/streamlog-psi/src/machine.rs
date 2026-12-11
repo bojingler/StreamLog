@@ -95,6 +95,47 @@ pub enum Rule {
     TabFail,
 }
 
+impl std::fmt::Display for Rule {
+    /// The name the specification gives the rule.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Rule::End => "R-END",
+            Rule::Par => "R-PAR",
+            Rule::NewC => "R-NEWC",
+            Rule::NewF => "R-NEWF",
+            Rule::Exists => "R-EXISTS",
+            Rule::Unify => "R-UNIFY",
+            Rule::UnifyFail => "R-UNIFY-FAIL",
+            Rule::Send => "R-SEND",
+            Rule::SendBlk => "R-SEND-BLK",
+            Rule::Out => "R-OUT",
+            Rule::Recv => "R-RECV",
+            Rule::RecvEmpty => "R-RECV-EMPTY",
+            Rule::In => "R-IN",
+            Rule::Bind => "R-BIND",
+            Rule::WaitReady => "R-WAIT-READY",
+            Rule::WaitErr => "R-WAIT-ERR",
+            Rule::WaitSusp => "R-WAIT-SUSP",
+            Rule::Wake => "R-WAKE",
+            Rule::Proc => "R-PROC",
+            Rule::Spawn => "R-SPAWN",
+            Rule::Query => "R-QUERY",
+            Rule::Search => "R-SEARCH",
+            Rule::OnceYes => "R-ONCE-YES",
+            Rule::OnceNo => "R-ONCE-NO",
+            Rule::IfYes => "R-IF-YES",
+            Rule::IfNo => "R-IF-NO",
+            Rule::AllAns => "R-ALL-ANS",
+            Rule::AllDone => "R-ALL-DONE",
+            Rule::AllFail => "R-ALL-FAIL",
+            Rule::GpuAll => "R-GPU-ALL",
+            Rule::GpuFail => "R-GPU-FAIL",
+            Rule::TabAll => "R-TAB-ALL",
+            Rule::TabFail => "R-TAB-FAIL",
+        })
+    }
+}
+
 /// What a task can do in a state.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Enabled {

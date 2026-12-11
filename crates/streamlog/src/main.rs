@@ -7,6 +7,8 @@
 //!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
 //!                          [--trace] [--no-validate]
+//! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+//! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
@@ -46,6 +48,14 @@
 //! 66 the file could not be read, 69 the device cannot be used on this machine, 70 an
 //! internal check failed.
 //!
+//! `ref explore` runs every interleaving of a small program on the reference machine and
+//! reports the traces of its runs, a shortest schedule for each deadlock, and whether some
+//! run never ends (see [`explore`]).
+//!
+//! `test` holds program files to the `% events:` and `% expect-error:` lines written in
+//! them, on both machines (see [`expect`]); its status is 0 if every file passed and 1
+//! otherwise.
+//!
 //! `conform` runs the normative cases of the specification (see [`conform`]); its status
 //! is 0 if every case passed and 1 otherwise. `devices` lists the devices and says which
 //! of them this machine has. `device check` runs the device conformance tests of
@@ -57,17 +67,18 @@
 
 mod bench;
 mod conform;
+mod expect;
+mod explore;
+mod runs;
 
-use std::io::{self, BufRead, Write};
+use runs::{PimOptions, RunOptions, Stdio};
 use std::process::ExitCode;
 use std::time::Duration;
-use streamlog_check::{Checker, Delta, Gamma, elaborate};
-use streamlog_core::{Label, Outcome, Program, Style, Symbol, Term, expansion_to_string, program_to_string};
-use streamlog_pim::{Config, Event, Policy, Stop};
-use streamlog_psi::{
-    End, Environment, Fired, Machine, Schedule, State, deadlock_report, interruption_report, run, validate,
-};
-use streamlog_syntax::{Syntax, expansion_to_kl1, load, parse_written_value, program_to_kl1};
+use streamlog_check::elaborate;
+use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
+use streamlog_pim::{Config, Policy};
+use streamlog_psi::Schedule;
+use streamlog_syntax::{Syntax, expansion_to_kl1, load, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -75,6 +86,8 @@ const USAGE: &str = "usage:
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
                        [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
+  streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+  streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
@@ -89,7 +102,12 @@ that reaches the limit itself.
 A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the formal syntax.
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
 Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever the run is waiting.
+`ref explore` runs every interleaving on the reference machine, with the inputs of standard input offered to each,
+and prints the traces of all runs, a shortest schedule for each deadlock, and whether some run never ends.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
+`test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
+every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
+must be rejected with that message.
 `conform` runs the cases of the specification in a conformance directory (default: ./conformance) on a machine.
 `device check` runs the device conformance tests on one device.
 `bench` measures inference rates (LIPS): the pure engine top-down, one `all` and one `once` searched by all workers, and
@@ -128,71 +146,6 @@ fn load_program(path: &str) -> Result<Program, ExitCode> {
     Ok(prog)
 }
 
-/// The environment of a run: one input per line of standard input.
-struct Lines<'p> {
-    prog: &'p Program,
-    lines: io::Lines<io::StdinLock<'static>>,
-}
-
-impl Environment for Lines<'_> {
-    fn input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
-        self.next_input(receiving)
-    }
-}
-
-impl Lines<'_> {
-    /// The next well-formed input for a channel on which a task is receiving; `None` at
-    /// the end of standard input.
-    fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
-        loop {
-            // End of input: the environment has gone, and the run is ended from outside.
-            let line = self.lines.next()?.ok()?;
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('%') {
-                continue;
-            }
-            let Some((c, v)) = line.split_once('?').or_else(|| line.split_once(char::is_whitespace)) else {
-                eprintln!("streamlog: input `{line}` ignored: expected `c?v` or `c v`");
-                continue;
-            };
-            let c = Symbol::new(c.trim());
-            let Some(payload) = self.prog.ext_payload(&c) else {
-                eprintln!("streamlog: input `{line}` ignored: `{c}` is not an environment channel");
-                continue;
-            };
-            if !receiving.contains(&c) {
-                eprintln!("streamlog: input `{line}` ignored: no task is receiving on `{c}`");
-                continue;
-            }
-            // R-IN: the environment may supply only values of the payload type (§3.2), read
-            // at that type (§1.2): `4/2` is an input for a `rat` channel and not for an `int`
-            // one.
-            let value = match parse_written_value(self.prog, v.trim()) {
-                Ok(value) => value,
-                Err(d) => {
-                    eprintln!("streamlog: input `{line}` ignored: {d}");
-                    continue;
-                }
-            };
-            if let Err(why) = Checker::new(self.prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
-                eprintln!(
-                    "streamlog: input `{line}` ignored: `{c}` carries {payload}, and `{}` is not a value of that type (§1.2, §3.2): {why}",
-                    v.trim()
-                );
-                continue;
-            }
-            return Some((c, value.strip()));
-        }
-    }
-}
-
-struct RunOptions {
-    schedule: Schedule,
-    max_steps: usize,
-    trace: bool,
-    validating: bool,
-}
-
 fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut options =
         RunOptions { schedule: Schedule::RoundRobin, max_steps: usize::MAX, trace: false, validating: true };
@@ -226,108 +179,10 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
 }
 
 fn ref_run(path: &str, options: &RunOptions) -> ExitCode {
-    let prog = match load_program(path) {
-        Ok(prog) => prog,
-        Err(code) => return code,
-    };
-    let machine = match Machine::new(&prog) {
-        Ok(machine) => machine,
-        Err(why) => {
-            eprintln!("streamlog: {why}");
-            return ExitCode::from(EX_INTERNAL);
-        }
-    };
-    let mut state = machine.initial();
-    let mut errors = false;
-    let trace = options.trace;
-    let validating = options.validating;
-    let mut observe = |s: &State, fired: &Fired| -> Result<(), String> {
-        match &fired.label {
-            Label::Out(..) => {
-                println!("{}", fired.label);
-                let _ = io::stdout().flush();
-            }
-            Label::Err(_) => {
-                errors = true;
-                if trace {
-                    println!("{}", fired.label);
-                } else {
-                    eprintln!("{}", fired.label);
-                }
-            }
-            Label::In(..) if trace => println!("{}", fired.label),
-            _ => {}
-        }
-        if validating {
-            validate(&machine, s).map_err(|why| {
-                format!("configuration typing fails after {:?} of task {}: {why}", fired.rule, fired.actor)
-            })?;
-        }
-        Ok(())
-    };
-    let mut env = Lines { prog: &prog, lines: io::stdin().lock().lines() };
-    let result = run(&machine, &mut state, &options.schedule, &mut env, options.max_steps, &mut observe);
-    let _ = io::stdout().flush();
-    match result {
-        Err(why) => {
-            eprintln!("streamlog: internal error: {why}");
-            ExitCode::from(EX_INTERNAL)
-        }
-        Ok((_, End::Halted(outcome))) => {
-            if trace {
-                println!("{}", Label::Halt(outcome));
-            }
-            match (outcome, errors) {
-                (Outcome::Completed, false) => ExitCode::from(0),
-                (Outcome::Completed, true) => {
-                    eprintln!("streamlog: completed with errors");
-                    ExitCode::from(1)
-                }
-                (Outcome::Deadlocked, _) => {
-                    eprint!("streamlog: {}", deadlock_report(&state));
-                    ExitCode::from(if errors { 3 } else { 2 })
-                }
-            }
-        }
-        Ok((_, End::Waiting)) => {
-            eprint!(
-                "streamlog: terminated at the end of input; {}",
-                interruption_report(&machine, &state, errors)
-            );
-            ExitCode::from(4)
-        }
-        Ok((_, End::Budget)) => {
-            eprint!(
-                "streamlog: resource stop: the limit of {} steps was reached; {}",
-                options.max_steps,
-                interruption_report(&machine, &state, errors)
-            );
-            ExitCode::from(5)
-        }
-        Ok((_, End::Deep)) => {
-            eprint!(
-                "streamlog: resource stop: the process of a task, or a goal of its search, nests more than {} levels; {}",
-                streamlog_psi::MAX_TASK_NESTING,
-                interruption_report(&machine, &state, errors)
-            );
-            ExitCode::from(5)
-        }
-        Ok((_, End::Memory)) => {
-            eprint!(
-                "streamlog: resource stop: the memory in use passed seven eighths of the limit of {} MiB (--max-memory); {}",
-                streamlog_memory::limit().unwrap_or(0) >> 20,
-                interruption_report(&machine, &state, errors)
-            );
-            ExitCode::from(5)
-        }
+    match load_program(path) {
+        Ok(prog) => ExitCode::from(runs::reference(&prog, options, runs::stdin(), &Stdio)),
+        Err(code) => code,
     }
-}
-
-struct PimOptions {
-    config: Config,
-    trace: bool,
-    /// The device of the batches, if one was named.
-    device: Option<String>,
 }
 
 fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
@@ -390,109 +245,80 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
 }
 
 fn pim_run(path: &str, options: &PimOptions) -> ExitCode {
-    let prog = match load_program(path) {
-        Ok(prog) => prog,
-        Err(code) => return code,
-    };
-    // A device that was asked for and cannot be used ends the run before it starts. A
-    // device that fails later is made up for on the CPU, with a diagnostic: when it
-    // computes the extensions here, and for a batch it fails on during the run.
-    let loaded = match &options.device {
-        None => streamlog_pim::load(&prog),
-        Some(device) => {
-            if let Err(why) = streamlog_devices::probe(device) {
-                eprintln!("streamlog: the device `{device}` cannot be used: {why}");
-                return ExitCode::from(EX_UNAVAILABLE);
-            }
-            let on_device = streamlog_pim::load_with(&prog, &|rules| {
-                streamlog_devices::extensions(device, rules).map(|evaluation| evaluation.ext)
-            });
-            on_device.or_else(|why| {
-                eprintln!(
-                    "streamlog: the device `{device}` did not compute the extensions ({why}); they were \
-                     computed on the CPU"
-                );
-                streamlog_pim::load(&prog)
-            })
-        }
-    };
-    let code = match loaded {
-        Ok(code) => code,
-        Err(why) => {
-            eprintln!("streamlog: {why}");
-            return ExitCode::from(EX_INTERNAL);
-        }
-    };
-    let mut config = options.config.clone();
-    if let Some(device) = &options.device {
-        match streamlog_devices::engine(device, &code.extensions()) {
-            Ok(engine) => config.engine = Some(engine),
-            Err(why) => {
-                eprintln!("streamlog: the device `{device}` cannot be used: {why}");
-                return ExitCode::from(EX_UNAVAILABLE);
-            }
-        }
+    match load_program(path) {
+        Ok(prog) => ExitCode::from(runs::parallel(&prog, options, runs::stdin(), &Stdio)),
+        Err(code) => code,
     }
-    let mut env = Lines { prog: &prog, lines: io::stdin().lock().lines() };
-    let mut machine = streamlog_pim::Machine::start(code, config);
-    let trace = options.trace;
-    let mut told = 0;
-    loop {
-        // What a device failed on, once each, as it happens.
-        let diagnostics = machine.device_diagnostics();
-        for diagnostic in &diagnostics[told.min(diagnostics.len())..] {
-            eprintln!("streamlog: {diagnostic}");
+}
+
+fn parse_explore_options(args: &[&str]) -> Result<explore::Options, String> {
+    let mut options = explore::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        let option = args[i];
+        let number = |at: usize| -> Result<usize, String> {
+            let value = args.get(at).ok_or(format!("{option} needs a value"))?;
+            match value.parse::<usize>() {
+                Ok(n) if n > 0 => Ok(n),
+                _ => Err(format!("`{value}` is not a positive number")),
+            }
+        };
+        match option {
+            "--max-states" => {
+                i += 1;
+                options.max_states = number(i)?;
+            }
+            "--traces" => {
+                i += 1;
+                options.traces = number(i)?;
+            }
+            "--no-validate" => options.validating = false,
+            other => return Err(format!("unknown option `{other}`")),
         }
-        told = diagnostics.len();
-        // The run is not timed: the host waits for the next event as long as it takes.
-        match machine.wait_event() {
-            Event::Label(label) => match &label {
-                Label::Err(_) if !trace => eprintln!("{label}"),
-                _ => {
-                    println!("{label}");
-                    let _ = io::stdout().flush();
-                }
-            },
-            // Quiescent: only the environment can move the program on.
-            Event::Quiescent => match env.next_input(&machine.receiving()) {
-                Some((c, v)) => match machine.offer(&c, &v) {
-                    Ok(()) if trace => println!("{}", Label::In(c, v)),
-                    Ok(()) => {}
-                    Err(why) => eprintln!("streamlog: input ignored: {why}"),
-                },
-                // End of input: the environment has gone, and the run is ended from outside.
-                None => {
-                    eprint!("streamlog: terminated at the end of input; {}", machine.interrupt());
-                    return ExitCode::from(4);
-                }
-            },
-            Event::Halt(outcome) => {
-                let errors = machine.census().errors;
-                if trace {
-                    println!("{}", Label::Halt(outcome));
-                }
-                return match (outcome, errors) {
-                    (Outcome::Completed, false) => ExitCode::from(0),
-                    (Outcome::Completed, true) => {
-                        eprintln!("streamlog: completed with errors");
-                        ExitCode::from(1)
-                    }
-                    (Outcome::Deadlocked, _) => {
-                        eprint!("streamlog: {}", machine.deadlock_report());
-                        ExitCode::from(if errors { 3 } else { 2 })
-                    }
-                };
-            }
-            Event::Stopped(Stop::Resource(why)) => {
-                eprint!("streamlog: resource stop: {why}; {}", machine.interrupt());
-                return ExitCode::from(5);
-            }
-            Event::Stopped(Stop::Fault(why)) => {
-                eprintln!("streamlog: internal error: {why}");
-                return ExitCode::from(EX_INTERNAL);
-            }
-        }
+        i += 1;
     }
+    Ok(options)
+}
+
+fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
+    let mut options = expect::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        let option = args[i];
+        let number = |at: usize| -> Result<usize, String> {
+            let value = args.get(at).ok_or(format!("{option} needs a value"))?;
+            value.parse::<usize>().map_err(|_| format!("`{value}` is not a number"))
+        };
+        match option {
+            "--runs" => {
+                i += 1;
+                options.runs = number(i)?;
+            }
+            "--max-steps" => {
+                i += 1;
+                options.max_steps = number(i)?;
+            }
+            "--device" => {
+                i += 1;
+                let name = args.get(i).ok_or("--device needs a name")?;
+                if !streamlog_devices::NAMES.contains(name) {
+                    return Err(format!(
+                        "there is no device `{name}`; the devices are {}",
+                        streamlog_devices::NAMES.join(", ")
+                    ));
+                }
+                options.device = Some(name.to_string());
+            }
+            "--no-validate" => options.validating = false,
+            option if option.starts_with("--") => return Err(format!("unknown option `{option}`")),
+            path => options.paths.push(path.to_string()),
+        }
+        i += 1;
+    }
+    if options.paths.is_empty() {
+        return Err("`test` needs a file or a directory".into());
+    }
+    Ok(options)
 }
 
 fn parse_conform_options(args: &[&str]) -> Result<conform::Options, String> {
@@ -738,6 +564,14 @@ fn command() -> ExitCode {
                 Err(why) => usage(&why),
             }
         }
+        ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
+            Ok(options) => explore::explore(path, &options),
+            Err(why) => usage(&why),
+        },
+        ["test", rest @ ..] => match parse_test_options(rest) {
+            Ok(options) => expect::test(&options),
+            Err(why) => usage(&why),
+        },
         ["conform", rest @ ..] => match parse_conform_options(rest) {
             Ok(options) => conform::conform(&options),
             Err(why) => usage(&why),

@@ -1,0 +1,46 @@
+% SEND + MORE = MONEY: different digits for different letters, no leading zero.
+%
+% The search goes column by column from the right, with the carries, so a choice of
+% digits is dropped as soon as a column fails, rather than after all eight are chosen.
+% `all` finds every solution: there is one.
+%
+% events: send!9567 more!1085 money!10652 solutions!1 ✓
+% max-steps: 5_000_000
+
+:- ext send : ch(int).
+:- ext more : ch(int).
+:- ext money : ch(int).
+:- ext solutions : ch(int).
+
+:- pred between(+int, +int, -int).
+between(L, H, X) :- L =< H, X = L.
+between(L, H, X) :- L < H, between(L + 1, H, X).
+
+% X is none of the digits in L.
+:- pred unused(+int, +list(int)).
+unused(X, L) :- L = [].
+unused(X, L) :- L = [H | T], X \== H, unused(X, T).
+
+% A digit that is none of Used.
+:- pred digit(+list(int), -int).
+digit(Used, X) :- between(0, 9, X), unused(X, Used).
+
+% L is [S, E, N, D, M, O, R, Y].
+:- pred solve(-list(int)).
+solve(L) :-
+    digit([], D), digit([D], E),
+    Y = (D + E) mod 10, unused(Y, [D, E]), C1 = (D + E) div 10,
+    digit([D, E, Y], N), digit([D, E, Y, N], R),
+    E == (N + R + C1) mod 10, C2 = (N + R + C1) div 10,
+    digit([D, E, Y, N, R], O),
+    N == (E + O + C2) mod 10, C3 = (E + O + C2) div 10,
+    digit([D, E, Y, N, R, O], S), S > 0,
+    digit([D, E, Y, N, R, O, S], M), M > 0,
+    S + M + C3 == O + 10 * M,
+    L = [S, E, N, D, M, O, R, Y].
+
+main :- once solve(L), L = [S, E, N, D, M, O, R, Y],
+    send ! 1000 * S + 100 * E + 10 * N + D,
+    more ! 1000 * M + 100 * O + 10 * R + E,
+    money ! 10000 * M + 1000 * O + 100 * N + 10 * E + Y,
+    A = all(K : solve(K)), once set::card(A, C), solutions ! C.

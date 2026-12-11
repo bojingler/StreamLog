@@ -10,10 +10,80 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.10` (2026-12-10), the tenth push after the release; `0.1.9`, `0.1.8`, `0.1.7`,
-`0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came
-before. Implements specification v0.10.1 as its author revised it on 2026-12-10; `0.1.8`,
-the first text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+Version `0.1.11` (2026-12-11), the eleventh push after the release; `0.1.10`, `0.1.9`,
+`0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1`
+(2026-12-09) came before. Implements specification v0.10.1 as its author revised it on
+2026-12-10; `0.1.8`, the first text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to
+`0.1.5`, v0.8.
+
+### Added (0.1.11)
+
+- **The programs that release 0.2 names**, in a new top-level `examples/`: the sieve of
+  Eratosthenes as a chain of filter tasks, Hamming's problem from three streams, quicksort
+  (pure, and with a task per partition), the N queens with all solutions, the Towers of
+  Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a symbolic derivative
+  with simplification, the convex hull of points with rational coordinates, a bank account
+  as a server, a ring of tasks, and a tree of tasks that sums its leaves. Each states its
+  trace in `% events:` lines and is held to it on both machines;
+  `crates/streamlog/tests/examples.rs` also runs the sizes the reference machine is too
+  slow for, on the parallel runtime: a tree of a million tasks, the queens of ten, a ring of
+  ten thousand tasks, the primes to 2000, the first thousand Hamming numbers, and the
+  classic sudoku with 51 empty cells. `examples/README.md` says what each shows.
+- **`streamlog test <file or directory>…`**, which holds programs to the lines written in
+  them: `% events:` (allowed traces), `% input:` (standard input), `% expect-error:` (the
+  program must be rejected with that message) and, new, `% max-steps:` (the step limit of
+  its reference runs). Each file with `% events:` runs on the reference machine round-robin
+  and under `--runs` random schedules, and on the parallel runtime `--runs` times each with
+  one worker, four, four with a quantum of one, and the default. `--device` evaluates the
+  batches of the parallel runs on a device, and `--no-validate` leaves out the check of
+  configuration typing after every transition of the reference runs, which takes most of
+  their time on a search (about 90 % on SEND+MORE=MONEY). It replaces the shell script
+  `sl-expect` of the skill streamlog-run-and-test, which needed a POSIX shell (on Windows,
+  the one of Git).
+- **`streamlog ref explore <file>`**: every interleaving of a small program on the
+  reference machine, with the inputs of standard input offered to each run in order. It
+  prints the traces of all runs that end, a shortest schedule for each deadlock as numbered
+  moves (`task 0.s1 R-RECV-EMPTY`, with the rule names of the specification), and whether some
+  run never ends, with a schedule into a cycle of states. Options `--max-states`, `--traces`
+  and `--no-validate`; status 0, 1 (a deadlock, an `err` or a run that never ends) or 5.
+  Underneath, `streamlog_psi::every_run`, beside the explorer the suites use.
+
+### Changed (0.1.11)
+
+- The running of a program by the command line moved into `crates/streamlog/src/runs.rs`,
+  with its input and output passed in, so that `streamlog test` runs programs in its own
+  process. The line protocol is unchanged; reading an input line is one function
+  (`input_line`) that `run`, `ref run` and `ref explore` share.
+- The skills test runs `streamlog test` on the programs of the skills instead of
+  `sl-expect`, and needs no shell on any system. The rule names of the reference machine
+  print as the specification writes them (`R-SEND`, `R-ALL-ANS`).
+
+### Fixed (0.1.11)
+
+- **A long pure search on the parallel runtime took time that grew with the square of its
+  length, or worse, when workers were idle.** Or-parallel search hands the alternatives at
+  the oldest choice point of a search to a waiting worker, with a copy of the store as it
+  was there. Two things made that quadratic. With a choice point left at every step (a
+  clause guarded by a comparison, such as `k > 0`, before the clause for `k == 0`), the
+  choice points were handed over one after the other, each hand-over taking time in their
+  number: one `once` of 100,000 steps did not end within a minute on four workers. With
+  only the newest choice point open, its part copied the whole store, which holds every
+  frame since the search began, at every pause of the search: 800,000 steps took 16 s on
+  sixteen workers and 0.56 s on one. Now the choice points are a double-ended queue, and a
+  part that copies more than 256 cells, trail entries and continuations is handed over
+  only when the search has taken, since its last such part, at least as many steps as the
+  part copies; a smaller part is free, as it costs about a few steps. A part needs a
+  choice point, which takes a step, so the copies of a search stay within a constant
+  times its steps. Both searches now take as long on sixteen workers as on
+  one, and so does sudoku from `examples/` (30 empty cells: 79 s before, 1.2 s now, on the
+  M4 Max, untimed). The wide search trees that or-parallel search is for still use the
+  workers: the queens of ten take 1.4 s on one worker and 0.20 s on sixteen, before and
+  after. A new test in `crates/streamlog-pim/tests/orpar.rs` fails on the old engine.
+  Small parts are free so that short searches still use idle workers: with every part
+  paid for, the model check no longer reached the hand-over to a waiting owner, and the
+  differential test of generated queries found a split only now and then. Found by the
+  classics; the speeds of or-parallel search in README, *Speed*, are still to
+  be measured again in a timed run.
 
 ### Added (0.1.10)
 

@@ -5,10 +5,10 @@
 //! interleavings of independent steps reach the same state and the exploration closes
 //! diamonds by memoization on (state, script position).
 
-use crate::machine::{Enabled, Machine, State};
+use crate::machine::{Enabled, Machine, Rule, State};
 use crate::validate::validate;
-use std::collections::HashSet;
-use streamlog_core::{FutState, Label, Name, Outcome, Symbol, TaskId};
+use std::collections::{BTreeSet, HashSet};
+use streamlog_core::{FutState, Label, Name, Outcome, Symbol, TaskId, Term};
 use streamlog_harness::Item;
 
 /// What an exploration covered.
@@ -242,4 +242,240 @@ pub fn check_script(
         seen.insert((state, pos));
     }
     Ok(coverage)
+}
+
+/// One transition of a schedule: the task that moved, by which rule, and the label it
+/// produced; or an input line that no task could take where the run was waiting.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Move {
+    Step { actor: TaskId, rule: Rule, label: Label },
+    Skipped(Symbol, Term),
+}
+
+impl std::fmt::Display for Move {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Move::Step { actor, rule, label } if label.is_visible() => {
+                write!(f, "task {actor} {rule} {label}")
+            }
+            Move::Step { actor, rule, .. } => write!(f, "task {actor} {rule}"),
+            Move::Skipped(c, v) => write!(f, "input {c}?{v} skipped: no task receives on {c}"),
+        }
+    }
+}
+
+/// How a run of a program ends.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum RunEnd {
+    /// R-HALT: `✓` or `δ`.
+    Halted(Outcome),
+    /// Waiting at the end of the input: terminated from outside, without an outcome.
+    Waiting,
+}
+
+/// Every run of a program: what [`every_run`] found.
+#[derive(Debug, Default)]
+pub struct Runs {
+    pub coverage: Coverage,
+    /// The visible traces of the runs that end, each with its last label `✓` or `δ` if the
+    /// run halts; at most the number asked for.
+    pub traces: BTreeSet<Vec<Label>>,
+    /// True if there are more traces than those kept.
+    pub more: bool,
+    /// For each trace that ends in `δ`, a shortest schedule that produces it.
+    pub deadlocks: Vec<(Vec<Label>, Vec<Move>)>,
+    /// A schedule into a cycle of states, if there is one: runs that never end. Their
+    /// traces are not among `traces`.
+    pub endless: Option<Vec<Move>>,
+}
+
+struct Node {
+    edges: Vec<(usize, Move)>,
+    end: Option<RunEnd>,
+    /// The edge by which the breadth-first search first reached the node.
+    parent: Option<(usize, Move)>,
+}
+
+/// Every interleaving of the program from `start`, with `inputs` offered in order whenever
+/// the run is waiting, as the line protocol offers them: the traces of all runs, a
+/// schedule for each deadlock, and whether some run never ends. States are validated
+/// (§4.1) when `validating` is set. More than `limit` states is an error, not a result.
+pub fn every_run(
+    machine: &Machine<'_>,
+    start: State,
+    inputs: &[(Symbol, Term)],
+    limit: usize,
+    keep: usize,
+    validating: bool,
+) -> Result<Runs, String> {
+    use std::collections::HashMap;
+    use std::collections::VecDeque;
+    let mut runs = Runs::default();
+    let mut index: HashMap<(State, usize), usize> = HashMap::new();
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut queue: VecDeque<(State, usize, usize)> = VecDeque::new();
+    index.insert((start.clone(), 0), 0);
+    nodes.push(Node { edges: Vec::new(), end: None, parent: None });
+    queue.push_back((start, 0, 0));
+    // Breadth first, so that the first path to a state is a shortest schedule.
+    while let Some((state, pos, at)) = queue.pop_front() {
+        if streamlog_memory::exceeded() {
+            return Err("the exploration filled the memory the process may use".into());
+        }
+        if validating {
+            validate(machine, &state).map_err(|why| format!("ill-typed state: {why}"))?;
+        }
+        let all = machine.enabled_all(&state);
+        if let Some((id, Enabled::Stuck(why))) = all.iter().find(|(_, e)| matches!(e, Enabled::Stuck(_))) {
+            return Err(format!("task {id} is stuck (progress fails): {why}"));
+        }
+        let mut next_states: Vec<(State, usize, Move)> = Vec::new();
+        let ready: Vec<&TaskId> =
+            all.iter().filter(|(_, e)| matches!(e, Enabled::Step(_))).map(|(id, _)| id).collect();
+        let receiving: Vec<(&TaskId, &Symbol)> = all
+            .iter()
+            .filter_map(|(id, e)| match e {
+                Enabled::Input(c) => Some((id, c)),
+                _ => None,
+            })
+            .collect();
+        if !ready.is_empty() {
+            for id in ready {
+                let mut next = state.clone();
+                let fired = machine.step(&mut next, id, None)?;
+                next_states.push((
+                    next,
+                    pos,
+                    Move::Step { actor: fired.actor, rule: fired.rule, label: fired.label },
+                ));
+            }
+        } else if !receiving.is_empty() {
+            // Waiting: the next input line, if there is one, as the line protocol reads it.
+            match inputs.get(pos) {
+                None => nodes[at].end = Some(RunEnd::Waiting),
+                Some((c, v)) => {
+                    let takers: Vec<&TaskId> =
+                        receiving.iter().filter(|(_, rc)| *rc == c).map(|(id, _)| *id).collect();
+                    if takers.is_empty() {
+                        next_states.push((state.clone(), pos + 1, Move::Skipped(c.clone(), v.clone())));
+                    }
+                    for id in takers {
+                        let mut next = state.clone();
+                        let fired = machine.step(&mut next, id, Some(v))?;
+                        next_states.push((
+                            next,
+                            pos + 1,
+                            Move::Step { actor: fired.actor, rule: fired.rule, label: fired.label },
+                        ));
+                    }
+                }
+            }
+        } else {
+            // Terminal: exactly R-HALT applies.
+            let outcome = machine.halt(&state).ok_or("a state without transitions is not terminal")?;
+            nodes[at].end = Some(RunEnd::Halted(outcome));
+        }
+        for (next, next_pos, step) in next_states {
+            runs.coverage.transitions += 1;
+            let key = (next, next_pos);
+            let target = match index.get(&key) {
+                Some(&target) => target,
+                None => {
+                    if nodes.len() >= limit {
+                        return Err(format!("the exploration exceeds {limit} states"));
+                    }
+                    let target = nodes.len();
+                    nodes.push(Node { edges: Vec::new(), end: None, parent: Some((at, step.clone())) });
+                    queue.push_back((key.0.clone(), key.1, target));
+                    index.insert(key, target);
+                    target
+                }
+            };
+            nodes[at].edges.push((target, step));
+        }
+    }
+    drop(index);
+    runs.coverage.states = nodes.len();
+    runs.coverage.ends = nodes.iter().filter(|n| n.end.is_some()).count();
+
+    // The schedule by which the search first reached a node.
+    let schedule = |mut at: usize| {
+        let mut moves = Vec::new();
+        while let Some((from, step)) = &nodes[at].parent {
+            moves.push(step.clone());
+            at = *from;
+        }
+        moves.reverse();
+        moves
+    };
+    for (at, node) in nodes.iter().enumerate() {
+        if node.end == Some(RunEnd::Halted(Outcome::Deadlocked)) {
+            let moves = schedule(at);
+            let mut trace: Vec<Label> = moves
+                .iter()
+                .filter_map(|m| match m {
+                    Move::Step { label, .. } if label.is_visible() => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            trace.push(Label::Halt(Outcome::Deadlocked));
+            if !runs.deadlocks.iter().any(|(t, _)| t == &trace) {
+                runs.deadlocks.push((trace, moves));
+            }
+        }
+    }
+
+    // The traces from each node to the end of its runs, depth first, children before their
+    // parents; an edge back to a node still open closes a cycle.
+    let mut suffixes: Vec<Option<BTreeSet<Vec<Label>>>> = vec![None; nodes.len()];
+    let mut open = vec![false; nodes.len()];
+    let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
+    open[0] = true;
+    while let Some(&(at, edge)) = stack.last() {
+        if let Some(&(target, _)) = nodes[at].edges.get(edge) {
+            if let Some(top) = stack.last_mut() {
+                top.1 += 1;
+            }
+            if open[target] {
+                if runs.endless.is_none() {
+                    runs.endless = Some(schedule(target));
+                }
+            } else if suffixes[target].is_none() {
+                open[target] = true;
+                stack.push((target, 0));
+            }
+            continue;
+        }
+        stack.pop();
+        open[at] = false;
+        let mut set = BTreeSet::new();
+        match nodes[at].end {
+            Some(RunEnd::Halted(outcome)) => {
+                set.insert(vec![Label::Halt(outcome)]);
+            }
+            Some(RunEnd::Waiting) => {
+                set.insert(Vec::new());
+            }
+            None => {}
+        }
+        for (target, step) in &nodes[at].edges {
+            let Some(after) = &suffixes[*target] else { continue };
+            for suffix in after {
+                if set.len() >= keep {
+                    runs.more = true;
+                    break;
+                }
+                let mut trace = Vec::with_capacity(suffix.len() + 1);
+                match step {
+                    Move::Step { label, .. } if label.is_visible() => trace.push(label.clone()),
+                    _ => {}
+                }
+                trace.extend(suffix.iter().cloned());
+                set.insert(trace);
+            }
+        }
+        suffixes[at] = Some(set);
+    }
+    runs.traces = suffixes[0].take().unwrap_or_default();
+    Ok(runs)
 }
