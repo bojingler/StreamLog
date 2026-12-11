@@ -237,7 +237,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.10.1"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.11"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -370,10 +370,10 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 53 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
+    // N: 59 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19. O: 40 files, besides the expected expansions.
-    let cases = 53 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 40;
+    let cases = 59 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 40;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {
@@ -658,6 +658,47 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
         assert_eq!(ran.status, 69, "{}", ran.stderr);
         assert_eq!(ran.stdout, "");
     }
+}
+
+#[test]
+fn qualified_names_are_declared_and_run_on_every_machine_device_and_syntax() {
+    // §1.1 of v0.11: outside the reserved namespaces a program declares qualified names for
+    // data types, constants, constructors, tables, predicates and procedures. Such a name is
+    // one name: `geo::path` and `path` are two predicates. Values print and read as written.
+    let src = "data geo::node = geo::a | b | geo::c | geo::wrap(geo::node)\n\
+               Ext: inq : ch(geo::node), out : ch(set(geo::node)), outw : ch(geo::node)\n\
+               table geo::edge : −geo::node × −geo::node rows (geo::a, b), (b, geo::c)\n\
+               pred geo::path : −geo::node × −geo::node\n\
+               geo::path(x, y) :- geo::edge(x, y) . 0\n\
+               geo::path(x, y) :- (∃z:geo::node) geo::edge(x, z) . geo::path(z, y) . 0\n\
+               pred path : −geo::node × −geo::node\n\
+               path(x, y) :- geo::edge(y, x) . 0\n\
+               proc geo::serve : +geo::node\n\
+               geo::serve(n) :- (∃s:set(geo::node)) (∃y:geo::node) (s = @gpu all(y : geo::path(n, y))) . out⟨s⟩ . \
+               outw⟨geo::wrap(n)⟩ . (∃t:set(geo::node)) (∃x:geo::node) (t = @gpu all(x : path(b, x))) . out⟨t⟩ . 0\n\
+               main = (∃n:geo::node) inq(n) . geo::serve(n) . 0\n";
+    let formal = program("qualified.sl", src);
+    let printed = streamlog(&["fmt", &formal, "--kl1"], "");
+    assert_eq!(printed.status, 0, "{}", printed.stderr);
+    let kl1 = program("qualified.kl1", &printed.stdout);
+    let expected = "out!{b,geo::c}\noutw!geo::wrap(geo::a)\nout!{geo::a}\n";
+    for file in [&formal, &kl1] {
+        let ran = run(&["ref", "run"], file, &[], "inq?geo::a\n");
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{file}: {}", ran.stderr);
+        for device in available() {
+            let ran = run(&["run"], file, &["--device", &device], "inq?geo::a\n");
+            assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{file} {device}: {}", ran.stderr);
+        }
+    }
+    // The reserved namespaces stay closed, and a variable is never qualified.
+    let reserved = program("reserved-namespace.sl", "pred std::now : −int\nmain = 0\n");
+    let ran = streamlog(&["check", &reserved], "");
+    assert_eq!(ran.status, 65, "{}", ran.stderr);
+    assert!(ran.stderr.contains("reserved namespace `std`"), "{}", ran.stderr);
+    let bound = program("qualified-variable.sl", "main = (∃geo::x:int) (geo::x = 1) . 0\n");
+    let ran = streamlog(&["check", &bound], "");
+    assert_eq!(ran.status, 65, "{}", ran.stderr);
+    assert!(ran.stderr.contains("never qualified"), "{}", ran.stderr);
 }
 
 #[test]

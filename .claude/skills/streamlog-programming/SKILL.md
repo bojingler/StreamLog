@@ -153,6 +153,7 @@ Don't invent these. Each has a usual workaround:
 | aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
 | floating point | `rat`, exact; there is no conversion to or from strings yet |
 | rendezvous channels | capacity 1 and a reply channel |
+| modules, imports, private names | one file per program; a qualified name of your own (`geo::area`) keeps a family of names apart, but it is spelling only and opens no scope |
 
 A server that waits on its inbox after its last client has gone is *deadlocked* in the
 sense of the language (exit status 2), not idle. Stop servers with a message.

@@ -10,11 +10,41 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.11` (2026-12-11), the eleventh push after the release; `0.1.10`, `0.1.9`,
-`0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1`
-(2026-12-09) came before. Implements specification v0.10.1 as its author revised it on
-2026-12-10; `0.1.8`, the first text of v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to
-`0.1.5`, v0.8.
+Version `0.1.12` (2026-12-11), the twelfth push after the release; `0.1.11` (2026-12-11),
+`0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`, `0.1.3`, `0.1.2` (all
+2026-12-10) and `0.1.1` (2026-12-09) came before. Implements specification v0.11; `0.1.9`
+to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
+v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.12)
+
+- **Qualified names that a program declares** (specification v0.11, §1.1). In every
+  namespace but the twelve reserved ones (`int`, `rat`, `string`, `ord`, `set`, `list`,
+  `option`, `pair`, `ch`, `fut`, `prom`, `std`), a program declares `ns::name` for data
+  types, constants, constructors, tables, predicates and procedures, in both syntaxes. The
+  namespace is spelling only: `lists::len` and `len` are two predicates. Values with
+  qualified constructors print and are read on input lines as written, and a predicate with
+  a qualified name runs under `@gpu all` on every device. Nothing can be declared in a
+  reserved namespace, and a name there that is not built in is not a predicate. Variables,
+  type parameters, channel names and future names are never qualified, and a name with two
+  `::` is refused.
+- **The cases N40 to N42 of §2.6**, in six files: N40 and a second program that declares
+  `len` beside `lists::len` (accepted), N41 with its three programs (`pred int::twice`,
+  `data set::bag = set::empty`, a call of `std::now`), and N42, a procedure whose only
+  branch fails and which still has to use its promise parameter. `static/` has 59 files,
+  and `streamlog conform` runs 234 cases on the parallel runtime.
+
+### Changed (0.1.12)
+
+- **Specification v0.11**, copied verbatim to `spec/foundation_specification.md`. Besides
+  qualified names, it states which orders in a program carry meaning (§1.6: the
+  constructors within a data declaration and the clauses of one predicate, nothing else),
+  folds in the corrections of v0.10.1, and adds to Appendix C a note on patterns, clause
+  sets and included files. No typing rule and no rule of §3 changed, so the proofs, the
+  machines and the devices are untouched; `streamlog --version` names v0.11.
+- The messages about reserved names say which namespace is reserved, and the decisions on
+  patterns, clause sets and included files are recorded in ROADMAP, *Decided*, items 23 to
+  31, for the next round.
 
 ### Added (0.1.11)
 

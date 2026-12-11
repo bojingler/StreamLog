@@ -36,4 +36,5 @@ Theorem 1 without any closedness condition (`theorem1'`).
 that a variant taken in a state is at a closed instance, and R30 of §4.5 is this
 counterexample (Appendix A, item 9). Implemented in `0.1.8`: the reference machine takes the
 variants of R-PROC and S-CALL at closed instances, and its validator rejects a state whose
-world, task contexts or written types are not closed, R30 included.
+world, task contexts or written types are not closed, R30 included. v0.11 keeps the
+correction (its Appendix A, item 3).

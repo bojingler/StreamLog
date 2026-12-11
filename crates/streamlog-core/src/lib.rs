@@ -19,7 +19,10 @@ mod semantics;
 mod subst;
 mod term;
 
-pub use builtin::{BUILTINS, Builtin, Kind, MEMBER, Slot, builtin, cons, is_builtin_symbol, list, nil};
+pub use builtin::{
+    BUILTINS, Builtin, Kind, MEMBER, RESERVED_NAMESPACES, Slot, builtin, cons, in_reserved_namespace,
+    is_builtin_symbol, list, namespace, nil,
+};
 pub use deep::{DEEP_STACK, deep};
 pub use ids::{Name, Supply, Symbol, TaskId, Var};
 pub use infer::{Clash, Infer, name_free_decls};

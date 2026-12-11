@@ -1,7 +1,11 @@
 # StreamLog proofs (Lean 4)
 
 Machine-checked proofs for §4 of `spec/foundation_specification.md`
-(v0.10.1).
+(v0.10.1, and so v0.11). v0.11 changes nothing that the development
+formalizes: names are natural numbers here, so a qualified name is a name like
+any other, and no typing rule, rule of §3 or statement of §4 changed
+(Appendix A of v0.11). The module headers keep naming v0.10.1, the text the
+statements were checked against.
 This file is the map from the specification to the development: where each
 fact, lemma and theorem of §4 lives, whether it is proved, and which
 hypotheses and readings the mechanization had to make explicit.

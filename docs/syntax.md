@@ -25,8 +25,15 @@ expands into calls of the built-ins (*Operators and lists* below); `fmt` keeps i
   Letters are Unicode letters, so `φ`, `ψ` and `r'` are identifiers. The letter `ν` is the
   binder keyword and is never part of an identifier, so `(νc:int, 1)` reads as written.
 - A **qualified name** `ns::name` is two identifiers joined by `::`, without spaces, and is
-  one token. It names a built-in (§1.1, §1.8): `int::add`, `ord::lt`, `set::card`. The class
-  is reserved: a qualified name that is not built in cannot be declared, bound or called.
+  one token; `a::b::c` is refused. The built-ins have qualified names in the **reserved
+  namespaces** `int`, `rat`, `string`, `ord`, `set`, `list`, `option`, `pair`, `ch`, `fut`,
+  `prom` and `std` (§1.1, §1.8): `int::add`, `ord::lt`, `set::card`. Nothing can be declared
+  in a reserved namespace, and a name there that is not built in is not a predicate. In every
+  other namespace a program declares qualified names like plain ones, for data types,
+  constants, constructors, tables, predicates and procedures (since specification v0.11):
+  `pred lists::len : +list(α) × −int`. The namespace is part of the spelling and nothing
+  more: it opens no scope, and `lists::len` and `len` are two predicates. Variables, type
+  parameters, channel names (those of `Ext` included) and future names are never qualified.
 - An **integer** literal is a sequence of digits. Where a term may begin, a sign `-` before
   it is part of the literal, even with a space: `-3` and `- 3` are the same literal
   (*Operators and lists*). Integers have no size limit (§1.2): `18446744073709551616` is a
@@ -638,7 +645,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.11 (alpha), commit 95d84b0, specification v0.10.1
+streamlog 0.1.12 (alpha), commit f6a535b, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

@@ -210,15 +210,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             while i < chars.len() && is_ident_continue(chars[i]) {
                 i += 1;
             }
-            // A qualified name `ns::name` is one token: the built-ins are named so (§1.1).
-            while i + 2 < chars.len()
-                && chars[i] == ':'
-                && chars[i + 1] == ':'
-                && is_ident_start(chars[i + 2])
-            {
+            // A qualified name `ns::name` is one token: a namespace and a name (§1.1).
+            let qualified = |i: usize| {
+                i + 2 < chars.len() && chars[i] == ':' && chars[i + 1] == ':' && is_ident_start(chars[i + 2])
+            };
+            if qualified(i) {
                 i += 2;
                 while i < chars.len() && is_ident_continue(chars[i]) {
                     i += 1;
+                }
+                if qualified(i) {
+                    return Err(Diag::at(
+                        pos,
+                        "a qualified name is a namespace and a name, `ns::name`, with one `::` (§1.1)",
+                    ));
                 }
             }
             let s: String = chars[start..i].iter().collect();
@@ -401,6 +406,8 @@ mod tests {
             lex("int::add(18446744073709551616, x, y)").unwrap().into_iter().map(|t| t.tok).collect();
         assert_eq!(toks[0], Tok::Ident("int::add".into()));
         assert_eq!(toks[2], Tok::Int(Integer::parse("18446744073709551616").unwrap()));
+        // A qualified name has one namespace (§1.1).
+        assert!(lex("a::b::c").unwrap_err().to_string().contains("one `::`"));
         // A type annotation and a clause arrow are not qualified names.
         let toks: Vec<Tok> = lex("(∃x:int) p :- 0").unwrap().into_iter().map(|t| t.tok).collect();
         assert_eq!(toks[3], Tok::Colon);

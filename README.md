@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.10.1). That document is normative. Everything else in this
+(StreamLog Formal Specification v0.11). That document is normative. Everything else in this
 repository implements it, tests it, or proves things about it.
 
 ## A taste
@@ -77,11 +77,15 @@ What the language has:
   built-ins, `int::` or `rat::` by the types of the operands, and a condition may be a
   sequence such as `if edge(x, y) . y > 3 then …`, which becomes a call of a generated
   predicate. `streamlog fmt --expand` prints what runs.
+- **Qualified names.** A program may give its own names a namespace: `geo::area`,
+  `lists::len`. The namespace is spelling only and opens no scope, so `lists::len` and
+  `len` are two predicates. The namespaces of the built-ins (`int`, `rat`, `string`, `ord`,
+  `set`, `std` and six more) are reserved.
 
 ## Status
 
-Version `0.1.11`, the eleventh push after the first alpha release `0.1.0`, implementing
-specification v0.10.1 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
+Version `0.1.12`, the twelfth push after the first alpha release `0.1.0`, implementing
+specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
 similar, will mean that the language is closed and sound: a program that is accepted keeps
@@ -105,7 +109,7 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | --- | --- |
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program. Both read operator and list notation, and print it back |
-| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N39 of §2.6 pass, with the determined instances of §2.7 and the rule on recursive groups of §1.9 |
+| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N42 of §2.6 pass, with the determined instances of §2.7, the rule on recursive groups of §1.9, and the qualified names that a program declares outside the reserved namespaces (§1.1) |
 | Elaboration of operator notation (`streamlog-check`) | works; the notation cases O1–O24 (40 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion |
 | **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
 | Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
@@ -306,7 +310,7 @@ to the same commit, as a fast-forward, once they are green there.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N39 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N42 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults

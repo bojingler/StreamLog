@@ -9,9 +9,9 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, Cap, DataDecl, Goal, MEMBER, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
-    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
-    builtin, cons, is_builtin_symbol, nil,
+    Action, Actual, Cap, DataDecl, Goal, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, PredKind,
+    PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var, builtin,
+    cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -126,6 +126,9 @@ impl Lower {
                 }
                 Ty::Data(Symbol::new(n), args.iter().map(|a| self.ty(a)).collect::<LResult<Vec<_>>>()?)
             }
+            STy::Param(a, _, pos) if namespace(a).is_some() => {
+                return Err(Diag::at(*pos, format!("type parameter `{a}`: {NEVER_QUALIFIED}")));
+            }
             STy::Param(a, nf, _) => Ty::Param(Symbol::new(a), *nf),
             STy::Ch(t) => Ty::ch(self.ty(t)?),
             STy::Fut(t) => Ty::fut(self.ty(t)?),
@@ -161,8 +164,8 @@ impl Lower {
     }
 
     fn check_binder(&self, name: &str, pos: Pos) -> LResult<()> {
-        if is_builtin_symbol(name) && name != MEMBER {
-            return Err(Diag::at(pos, builtin_reserved(name)));
+        if namespace(name).is_some() {
+            return Err(Diag::at(pos, format!("`{name}` cannot be bound: {NEVER_QUALIFIED}")));
         }
         if RESERVED.contains(&name) {
             return Err(Diag::at(pos, format!("`{name}` is a reserved word and cannot be bound (§1.1)")));
@@ -670,6 +673,8 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
         if let SItem::Data { name, params, pos, .. } = item {
             if PRELUDE_TYPES.contains(&name.as_str()) {
                 diags.push(Diag::at(*pos, prelude_reserved(name)));
+            } else if in_reserved_namespace(name) {
+                diags.push(Diag::at(*pos, format!("data type `{name}` {}", in_reserved(name))));
             } else if RESERVED.contains(&name.as_str()) || is_builtin_symbol(name) {
                 diags.push(Diag::at(*pos, format!("data type `{name}` is reserved (§1.1)")));
             } else if lo.data_arity.contains_key(name) {
@@ -709,6 +714,9 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
                         format!("environment channel `{name}` must have a type `ch(τ)` (§1.6)"),
                     ));
                 };
+                if namespace(name).is_some() {
+                    return Err(Diag::at(*pos, format!("environment channel `{name}`: {NEVER_QUALIFIED}")));
+                }
                 lo.declare(name, Global::Ext, *pos)?;
                 lo.prog.ext.push((Symbol::new(name), *payload));
                 Ok(())
@@ -888,11 +896,21 @@ fn builtin_reserved(name: &str) -> String {
     if builtin(name).is_some() {
         format!("`{name}` is built in: a built-in cannot be declared and cannot head a clause (§1.6)")
     } else {
-        format!(
-            "`{name}` has the form `ns::name`, which is reserved for built-ins (§1.1); it is not built in, and it cannot be declared, bound or given clauses"
-        )
+        format!("`{name}` is not built in, and it {}", in_reserved(name))
     }
 }
+
+/// Why a qualified name in a reserved namespace that is not built in cannot be declared.
+fn in_reserved(name: &str) -> String {
+    let ns = namespace(name).unwrap_or(name);
+    format!(
+        "is in the reserved namespace `{ns}`, where nothing can be declared, bound or given clauses (§1.1)"
+    )
+}
+
+/// Only symbols may be qualified (§1.1).
+const NEVER_QUALIFIED: &str =
+    "variables, type parameters, channel names and future names are never qualified names `ns::name` (§1.1)";
 
 /// A constructor whose data declaration was refused: its name is declared, but its type is
 /// not. The declaration's own diagnostic says why.

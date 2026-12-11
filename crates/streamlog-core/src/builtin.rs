@@ -101,8 +101,8 @@ const fn row(name: &'static str, params: &'static [(Mode, Slot)], kind: Kind, op
     Builtin { name, params, kind, op }
 }
 
-/// The built-ins of v0.10, in the order of the table of §1.8. The table is closed: a
-/// qualified name that is not in it is not a predicate.
+/// The built-ins of v0.11, in the order of the table of §1.8. The table is closed: a
+/// qualified name in a reserved namespace that is not in it is not a predicate.
 pub const BUILTINS: &[Builtin] = &[
     row(MEMBER, &[(Out, Alpha), (In, SetOfAlpha)], Kind::Several, Op::Member),
     row("int::add", &[(In, Int), (In, Int), (Out, Int)], Kind::Functional, Op::Add),
@@ -145,11 +145,27 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.name == name)
 }
 
-/// Whether a symbol belongs to the class of built-in symbols (§1.1): `member` or a qualified
-/// name `ns::name`, whether or not the table holds it. No declared symbol, variable,
-/// constant or constructor may be one.
+/// The reserved namespaces of §1.1: the built-ins have qualified names in them, later
+/// additions to the prelude will, and nothing can be declared in them.
+pub const RESERVED_NAMESPACES: &[&str] =
+    &["int", "rat", "string", "ord", "set", "list", "option", "pair", "ch", "fut", "prom", "std"];
+
+/// The namespace of a qualified name `ns::name` (§1.1), or `None` for a plain name.
+pub fn namespace(name: &str) -> Option<&str> {
+    name.split_once("::").map(|(ns, _)| ns)
+}
+
+/// Whether a qualified name is in a reserved namespace (§1.1).
+pub fn in_reserved_namespace(name: &str) -> bool {
+    namespace(name).is_some_and(|ns| RESERVED_NAMESPACES.contains(&ns))
+}
+
+/// Whether a symbol belongs to the class of built-in symbols (§1.1): `member`, or a
+/// qualified name in a reserved namespace, whether or not the table holds it. Such a name
+/// cannot be declared, bound or given clauses. A qualified name in any other namespace is a
+/// name like any other, which a program may declare (since v0.11).
 pub fn is_builtin_symbol(name: &str) -> bool {
-    name == MEMBER || name.contains("::")
+    name == MEMBER || in_reserved_namespace(name)
 }
 
 impl Builtin {
@@ -387,6 +403,19 @@ mod tests {
         }
         assert!(builtin("set::sum").is_none(), "no fold over a set is a built-in; folds use set::to_list");
         assert!(is_builtin_symbol("set::sum") && !is_builtin_symbol("member2"));
+    }
+
+    #[test]
+    fn qualified_names_outside_the_reserved_namespaces_are_not_built_in() {
+        // §1.1 of v0.11: every namespace but the reserved ones is open to declarations.
+        for ns in RESERVED_NAMESPACES {
+            assert!(is_builtin_symbol(&format!("{ns}::x")), "{ns}");
+        }
+        assert!(is_builtin_symbol("std::now") && is_builtin_symbol(MEMBER));
+        assert!(!is_builtin_symbol("lists::len") && !is_builtin_symbol("len"));
+        assert!(!is_builtin_symbol("ints::add") && !is_builtin_symbol("Int::add"));
+        assert_eq!(namespace("lists::len"), Some("lists"));
+        assert_eq!(namespace("len"), None);
     }
 
     #[test]

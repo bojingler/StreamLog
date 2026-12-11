@@ -354,9 +354,10 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.11`, and each
-push raises the last number until `0.2.0`. The specification has versions of its own and is at v0.10.1 (v0.10 with erratum E1 corrected, and revised once more by its author on
-2026-12-10 without a new number: §1.9 completed, N38 and N39 added, Appendix C tightened). The
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.12`, and each
+push raises the last number until `0.2.0`. The specification has versions of its own and is
+at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
+the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -401,12 +402,16 @@ GPU-eligible predicates are in specification v0.9 and implemented since `0.1.6`.
 parameters for data types, predicates and procedures, with the prelude `list(α)`,
 `option(α)`, `pair(α, β)` and the built-in `set::to_list`; the rule that every instance is
 determined, with the ascription `(t : τ)`; and the base type `rat` with nine built-ins are in
-specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in its §6:
+specification v0.10 and implemented since `0.1.7`. Qualified names `ns::name` that a program
+declares, in every namespace but the twelve reserved ones, are in specification v0.11 and
+implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 
 - **Type parameters, what is left out** (item 13): nested data types and polymorphic
   recursion, parameters on tables and GPU-eligible predicates (the two belong together,
   since both give up or use the finite set of instances), further prelude types under
-  qualified names, and a way from a list to a set other than a fold with `set::insert`.
+  qualified names in reserved namespaces, whether a namespace should mean more than a
+  spelling (scopes, export lists), and a way from a list to a set other than a fold with
+  `set::insert`.
 - **Rationals, what is left out** (item 14): conversion between `rat` and `string`, other
   rounding modes and powers, decimal literals.
 - Arithmetic in GPU-eligible predicates needs a criterion under which `ext(p)` stays finite
@@ -419,13 +424,13 @@ specification v0.10 and implemented since `0.1.7`. What v0.10 leaves open is in 
   property tests write no expressions yet, so the differential tests and the theorems as
   properties run programs without notation; the conformance cases O1–O24 and the random
   edits of the fuzz test are what exercise the elaboration so far.
-- Patterns in the heads of pure clauses.
-- Clause sets with patterns and guards for procedures, read as a decision tree. This gives
-  KL1 its notation back without its suspension: an input is ground when a procedure is
-  called, so a match never waits, and waiting stays where it is written, at a receive or a
-  `wait`.
-- Included files, and a standard library written in StreamLog over the prelude: lists,
-  finite maps as sets of pairs, numeric functions.
+- Patterns in the heads of pure clauses; clause sets with patterns and guards for
+  procedures, a chain of `if`s in textual order; included files, and a standard library
+  written in StreamLog over the prelude: lists, finite maps as sets of pairs, numeric
+  functions. Decided on 2026-12-11 (*Decided*, items 24 to 31), within what Appendix C of
+  v0.11 asks of these translations, and next to be implemented. This gives KL1 its notation
+  back without its suspension: an input is ground when a procedure is called, so a match
+  never waits, and waiting stays where it is written, at a receive or a `wait`.
 
 **Tools.**
 
@@ -797,6 +802,51 @@ its author went beyond or against the proposal:
     Input lines accept list notation, and traces keep `cons(…)`. `streamlog fmt --expand`
     prints the expansion. Not now: operators on strings and sets, powers, and operators
     that a program declares. Implemented in `0.1.10`.
+
+On 2026-12-11, the proposal for patterns, clause sets and included files, answered by the
+user and, where it reached the language, by specification v0.11:
+
+23. **Qualified names now.** v0.11 lets a program declare `ns::name` in every namespace but
+    the twelve reserved ones (`int`, `rat`, `string`, `ord`, `set`, `list`, `option`,
+    `pair`, `ch`, `fut`, `prom`, `std`). A namespace is spelling only: it opens no scope and
+    is not related to a file. Implemented in `0.1.12`.
+24. **Patterns in pure heads** (Q1). Allowed at every position. The equations stand at the
+    front of the body, those of `+` positions first; an output pattern whose variables all
+    occur in input patterns is then ground at its first equation and is not repeated. Only
+    an output pattern with variables not ground at that point is written once more at the
+    end of the body, for the mode analysis, which tracks no aliasing. The repetition is
+    invisible in the answers, not in the cost: a naive machine compares the whole output
+    again at every level.
+25. **The guard bar** (Q2). `|` in both syntaxes. At the start of a procedure body
+    `x < y | …` and the send `x<y> . …` begin the same way, so the parser first scans the
+    clause for a `|` at bracket depth zero: deterministic, not a bounded look-ahead, and
+    with a test case of its own.
+26. **No clause applies** (Q3). Not a run-time failure, which v0.11 shows impossible
+    (N42): a failing branch would have to use every promise parameter and ground every
+    output, which cannot be done at a parameter of type `α`. The chain of `if`s has no
+    final branch, the last clause becomes plain actions or a `once`, and a clause set is
+    rejected unless it is exhaustive by its patterns and every clause can apply.
+    Reachability compares values, not spellings: at `rat`, `2/2` after `1` never applies.
+27. **Procedures** take patterns at `+` value parameters only (Q4).
+28. **Included files** (Q5). Every symbol is declared once, in one file; the clauses of a
+    predicate or procedure and the rows of a table stand with its declaration; the initial
+    process stands in the root file. `fmt --expand` prints the files in a fixed order, so
+    that its output is reproducible, and `docs/syntax.md` says what happens to a name that
+    one syntax cannot spell in the other.
+29. **The names of the library** (Q6). One namespace and plain names in 0.2. A loader may
+    rename a module's private predicates apart, since their names occur in no trace
+    (Appendix C), so only the documented names can clash; constructors cannot be renamed.
+    The names are to be even across the modules, where the proposal gave `maps` a prefix
+    and `lists` and `numbers` common names such as `sum`, `min` and `max`.
+30. **The modules** (Q7): `lists`, `maps` and `numbers`, with these pinned down first:
+    `zip` on lists of unequal length; `map_get` when a set holds two pairs for one key;
+    `pow(0, 0)`, `gcd(0, 0)` and the argument order of `divides`; `abs` beside `rat_abs`
+    and `sum` at `int` only, which are inconsistent. The documentation says which
+    predicates enumerate.
+31. **`_` is anonymous** everywhere, in both syntaxes (Q8), and a named variable that occurs
+    only once gets a warning: in the formal syntax a misspelt constant in a pure head would
+    otherwise match everything silently, and exhaustiveness catches that only for
+    procedures.
 
 ## Standing work
 

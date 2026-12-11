@@ -461,7 +461,7 @@ impl<'a> Checker<'a> {
         if is_builtin_symbol(q.pred.as_str()) {
             let Some(b) = builtin(q.pred.as_str()) else {
                 return Err(format!(
-                    "`{}` is not a built-in: the table of §1.8 has no such name (query)",
+                    "`{}` is in a reserved namespace and is not a built-in: the table of §1.8 has no such name, and nothing can be declared there (§1.1; query)",
                     q.pred
                 ));
             };

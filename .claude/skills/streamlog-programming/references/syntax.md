@@ -19,8 +19,13 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 
 - Identifiers: a letter or `_`, then letters, digits, `_`, `'`. Unicode letters count
   (`φ`, `r'`), except `ν`, which is the binder keyword.
-- Qualified names `ns::name` (no spaces) name built-ins: `int::add`, `ord::lt`. That form is
-  reserved: you cannot declare, bind or call one that is not built in.
+- Qualified names `ns::name` (no spaces, one `::`). The built-ins live in the reserved
+  namespaces `int`, `rat`, `string`, `ord`, `set`, `list`, `option`, `pair`, `ch`, `fut`,
+  `prom`, `std`: `int::add`, `ord::lt`; nothing can be declared there. Any other namespace
+  is yours: `data geo::shape = geo::dot | geo::line(int)`, `pred lists::len : …`,
+  `proc geo::serve : …`. The namespace is spelling only (no scope, no import), so
+  `lists::len` and `len` are two predicates. Variables, type parameters, channels and
+  futures are never qualified.
 - Integers: any size, `18446744073709551616` included. A `-` where a term may begin is a
   sign, and before a numeral it is part of the literal, even with a space: `- 5` is `-5`.
 - Rationals: `n/d` as one token, no spaces, `d` not zero: `1/2`, `-7/2`, `4/2` (which is
