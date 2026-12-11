@@ -46,7 +46,10 @@ v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
 - A budget for the parallel runtime: `Config::budget`, the transitions a run may take;
   `Event::Paused` when it is spent, with every task held at a safe point (a worker takes a
   turn's transitions from the budget first and gives back what it did not use, so a run
-  takes exactly its budget); `Machine::resume`, `set_budget`, `hold` and `budget_left`.
+  takes exactly its budget); `Machine::resume`, `set_budget`, `hold` and `budget_left`,
+  which, once no task can move, waits for the turns still under way, so that the count is
+  exact after any event (the first CI run on Linux showed the refund of a turn arriving
+  after the outcome was read).
   With a budget no search hands parts to other workers. Tests in `tests/pause.rs` (a run
   pauses and goes on with the same labels on one, two and four workers; on one worker it
   pauses at the same point every time; a pause is neither quiescence nor a deadlock; a

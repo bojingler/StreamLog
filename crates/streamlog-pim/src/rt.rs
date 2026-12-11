@@ -560,8 +560,26 @@ impl Shared {
 
     /// The transitions a run with a budget may still take; `None` without a budget. While
     /// the run is paused this is 0, and the transitions taken are the budget granted.
+    ///
+    /// A worker gives back what its turn did not use when the turn ends, and an outcome,
+    /// a stop or quiescence is reported during the turn. So once no task can move, this
+    /// waits for the turns still under way, which end at once: the count is exact after
+    /// any event. While tasks run, it is the count at the moment.
     pub fn budget_left(&self) -> Option<u64> {
-        self.config.budget.map(|_| self.remaining.load(Ordering::SeqCst))
+        self.config.budget?;
+        // A turn that has ended its task ends in microseconds; the bound only guards
+        // against waiting for ever on a worker that does something else.
+        let until = Instant::now() + Duration::from_secs(1);
+        loop {
+            let settled = {
+                let census = lock(&self.census);
+                census.active == 0 || census.halted.is_some() || census.stopped.is_some()
+            };
+            if !settled || lock(&self.queue).busy == 0 || Instant::now() >= until {
+                return Some(self.remaining.load(Ordering::SeqCst));
+            }
+            std::thread::yield_now();
+        }
     }
 
     /// More transitions for a run with a budget: the workers that wait for them go on.

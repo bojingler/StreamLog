@@ -129,6 +129,12 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : two(x))) . out⟨r⟩ . 0
     let code = load(src);
     for workers in [2, 16] {
         let mut machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+        // A slow runner may take a while to start the idle worker that asks for a part
+        // (CI, Windows, 2026-12-11): wait for the hand-over, then require exactly one.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while machine.splits() == 0 && std::time::Instant::now() < deadline {
+            assert_eq!(machine.next_event(Duration::from_millis(50)), None, "{workers} workers");
+        }
         assert_eq!(machine.next_event(Duration::from_millis(200)), None, "{workers} workers");
         assert_eq!(machine.splits(), 1, "{workers} workers: one part is handed over");
         let (done, stopped) = std::sync::mpsc::channel();
