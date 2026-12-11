@@ -1,0 +1,10 @@
+% case: O40-clash
+% Rejected: a program that includes `listkit` and declares a name the module declares. The
+% message stands at the program's declaration and names the module.
+% expect: reject
+% reason: `listkit::sum` is declared in two files: in `<listkit>` at
+:- include(listkit).
+:- ext out : ch(int).
+:- pred listkit::sum(+list(int), -int).
+listkit::sum(_, 0).
+main :- once listkit::sum([1], S), out ! S.

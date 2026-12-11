@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, Cap, DataDecl, Goal, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, PredKind,
-    PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
+    Action, Actual, Cap, DataDecl, Goal, Include, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
+    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
     WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
 };
 
@@ -49,7 +49,7 @@ const FIRST: &str = "compute the value first and use a variable";
 const RESERVED: &[&str] = &[
     "member", "tup", "all", "tabled", "once", "if", "then", "else", "wait", "spawn", "new", "exists", "data",
     "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "rat", "string", "ch", "fut", "set",
-    "prom",
+    "prom", "include",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -888,6 +888,17 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     // kept beside it, for the checker and the printers.
     let warnings = sp.warnings.clone();
     let mut prog = lo.prog;
+    // Where a program from several files comes from, for the printers (*Included files*).
+    prog.sources.includes = sp
+        .includes
+        .iter()
+        .map(|(target, _)| match target {
+            SInclude::File(path) => Include::File(path.clone()),
+            SInclude::Module(module) => Include::Module(Symbol::new(module)),
+        })
+        .collect();
+    prog.sources.included =
+        sp.included.iter().map(|(name, file)| (Symbol::new(name), file.clone())).collect();
     if let Some(mut stripped) = prog.stripped() {
         stripped.annotated = Some(Box::new(prog));
         prog = stripped;

@@ -6,7 +6,7 @@ use crate::anon::anonymize;
 use crate::ast::*;
 use crate::clauses::translate;
 use crate::kl1::close_all;
-use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex};
+use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex, lex_file};
 use streamlog_core::AllKind;
 
 pub(crate) struct Parser {
@@ -887,6 +887,7 @@ impl Parser {
         let next = self.peek_at(i + 1);
         match w.as_str() {
             "main" | "P₀" | "P0" => next == &Tok::Eq,
+            "include" => matches!(next, Tok::Str(_) | Tok::Ident(_)),
             "Ext" => next == &Tok::Colon,
             "data" => matches!(next, Tok::Ident(_)) && matches!(self.peek_at(i + 2), Tok::Eq | Tok::LParen),
             "ext" | "pred" | "table" | "proc" => {
@@ -922,10 +923,31 @@ impl Parser {
 
     pub(crate) fn program(&mut self) -> PResult<SProgram> {
         let mut items = Vec::new();
+        let mut includes = Vec::new();
         while self.peek() != &Tok::Eof {
+            if let Some(include) = self.include()? {
+                includes.push(include);
+                continue;
+            }
             items.extend(self.item()?);
         }
-        Ok(SProgram { items, ..SProgram::default() })
+        Ok(SProgram { items, includes, ..SProgram::default() })
+    }
+
+    /// An `include` line of the formal syntax, if one begins here: `include "geo.sl"` names
+    /// a file, `include listkit` a module of the library (docs/syntax.md, *Included files*).
+    fn include(&mut self) -> PResult<Option<(SInclude, Pos)>> {
+        if !self.is_kw("include") || !matches!(self.peek_at(1), Tok::Str(_) | Tok::Ident(_)) {
+            return Ok(None);
+        }
+        let pos = self.pos();
+        self.bump();
+        let target = match self.bump() {
+            Tok::Str(path) => SInclude::File(path),
+            Tok::Ident(module) => SInclude::Module(module),
+            _ => unreachable!("checked above"),
+        };
+        Ok(Some((target, pos)))
     }
 }
 
@@ -949,15 +971,50 @@ pub(crate) fn no_operator(t: &STerm) -> PResult<()> {
 }
 
 /// Parses a program in the formal syntax into a surface tree, with every anonymous
-/// variable `_` renamed apart and bound (`crate::anon`).
+/// variable `_` renamed apart and bound (`crate::anon`), its patterns and clause sets
+/// translated (`crate::clauses`). A program with `include` lines is read by the loader
+/// (`crate::load`, `crate::load_file`), which puts its files together.
 pub fn parse_formal(src: &str) -> Result<SProgram, Diag> {
-    let mut prog = Parser::new(lex(src)?).program()?;
-    let mut seen = anonymize(&mut prog)?;
-    translate(&mut prog, &mut seen)?;
-    if seen.contains(&true) {
-        close_all(&mut prog, Some(&seen))?;
-    }
+    let mut prog = read_formal(src, 0)?;
+    no_includes(&prog)?;
+    finish(&mut prog, &[])?;
     Ok(prog)
+}
+
+/// Reads the text of one file of the formal syntax: its items and its include lines, before
+/// anything is translated. `file` is its index in the program (see [`Pos::file`]).
+pub(crate) fn read_formal(src: &str, file: u32) -> Result<SProgram, Diag> {
+    Parser::new(lex_file(src, file)?).program()
+}
+
+/// Refuses include lines where no loader resolves them.
+pub(crate) fn no_includes(prog: &SProgram) -> Result<(), Diag> {
+    match prog.includes.first() {
+        Some((_, pos)) => Err(Diag::at(
+            *pos,
+            "an `include` line is resolved by the loader: read the program with `streamlog_syntax::load` or `load_file` (docs/syntax.md, *Included files*)",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The steps after reading, for one file (docs/syntax.md, *Patterns and clause sets*): `_`
+/// renamed apart, patterns and clause sets translated, implicit binders closed. `context`
+/// holds the declarations of the other files of the program, which the translation and the
+/// inference of binder types read as if they stood in this file.
+pub(crate) fn finish(prog: &mut SProgram, context: &[SItem]) -> Result<(), Diag> {
+    let k = context.len();
+    let own = std::mem::take(&mut prog.items);
+    prog.items = context.iter().cloned().chain(own).collect();
+    let mut seen = anonymize(prog)?;
+    translate(prog, &mut seen)?;
+    if prog.kl1 {
+        close_all(prog, None)?;
+    } else if seen.contains(&true) {
+        close_all(prog, Some(&seen))?;
+    }
+    prog.items.drain(..k);
+    Ok(())
 }
 
 /// Parses a single term (used for values in scripts and expected events).

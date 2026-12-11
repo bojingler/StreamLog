@@ -1,0 +1,9 @@
+% case: O39-clauses
+% Rejected: a clause in a file other than the one that declares its predicate. The order of
+% clauses is their meaning, and the order of files has none.
+% expect: reject
+% reason: a clause of `area` stands apart from its declaration
+:- include("include/O38-shapes.kl1").
+:- ext out : ch(int).
+area(square(0), 0).
+main :- once area(square(2), A), out ! A.

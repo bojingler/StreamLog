@@ -1,0 +1,22 @@
+% Shared by the tests of the standard library, which include it. It has no initial process,
+% so `streamlog test` skips it as a file of its own.
+%
+% A check compares answers as values of `val`: `answers` the set of all answers of a query
+% (an `all`) with the set it should be, `first` the first answer (a `once`) with the one it
+% should be. `report` sends each check that fails on `bad`, with what came and what should
+% have come, and then the name of the module on `done`.
+
+:- data val = i(int) | r(rat) | str(string) | yes
+            | l(list(int)) | s(set(int)) | two(list(int), list(int)) | sel(int, list(int))
+            | z(list(pair(int, string))) | m(set(pair(string, int))) | ks(set(string)).
+
+:- data check = answers(string, set(val), set(val)) | first(string, val, val).
+
+:- ext bad : ch(check).
+:- ext done : ch(string).
+
+:- proc report(+string, +list(check)).
+report(Module, []) :- done ! Module.
+report(Module, [answers(_, Got, Want) | T]) :- Got == Want | report(Module, T).
+report(Module, [first(_, Got, Want) | T]) :- Got == Want | report(Module, T).
+report(Module, [C | T]) :- bad ! C, report(Module, T).

@@ -17,7 +17,7 @@ notation (see below).
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
 | `bulk/` | §5.1 | G1–G21: backend conformance, under the controlled harness |
 | `contract/` | none | C1–C12: cases of this implementation on the contract of §5; see below |
-| `notation/` | none | O1–O37: the operator and list notation, patterns and clause sets of the front end, 61 cases, and the expansions they must give (`*.core.sl`); see below |
+| `notation/` | none | O1–O40: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 70 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
 
 ## File formats
 
@@ -88,8 +88,10 @@ show starvation only when a runtime has one worker; with more workers they pass 
 Operator and list notation is concrete syntax, which the checker expands into calls of the
 built-ins before anything runs ([`docs/syntax.md`](../docs/syntax.md), *Operators and
 lists*); so are patterns and clause sets, which the front end translates into equations and
-chains of `if` (*Patterns and clause sets*). The cases of §5 are written without it and test no front end, so `notation/` adds
-the family O. A case file is in either syntax and is one of:
+chains of `if` (*Patterns and clause sets*), and included files, which it puts together
+into one program (*Included files*). The cases of §5 are written without it and test no front end, so `notation/` adds
+the family O. The files that O38 and O39 include are in `notation/include/`; they are not
+cases of their own. A case file is in either syntax and is one of:
 
 - an **expansion** (`% expands-to: O1.core.sl`): the program it elaborates to must be the
   one in the named file, written without notation, up to the names of variables. Generated
@@ -123,6 +125,9 @@ have a KL1-flavoured twin.
 | O31, O32 | Clause sets: the first clause that applies, guard bindings in the body, a guard calling a declared predicate, a channel taken out of a message; the guard bar against a send (`O31-bar`) |
 | O33, O34 | Rejections: clauses that do not cover every value, a guarded last clause; a clause that can never apply, by value (`2/2` after `1`) and through a misspelt constant |
 | O35, O36, O37 | Rejections: a pattern at a promise or output of a procedure; a clause that drops a promise, reported against the clause as written; clauses that do not stand together |
+| O38 | Included files: three files in both syntaxes, one included twice and a cycle, each read once; printed, the root file with its include lines |
+| O39 | Rejections: a name declared in two files, with both places; a clause apart from its declaration (`O39-clauses`); an initial process in an included file (`O39-main`); a missing file, at its include line (`O39-missing`) |
+| O40 | The standard library: `listkit` and `mapkit`; a program's own `append` beside `listkit::append` (`O40-own`); rejections of a clash with a module (`O40-clash`) and of an unknown module (`O40-module`) |
 
 Like the contract cases, they are not normative: the notation is not part of the
 specification, and the reference machine establishes their traces.

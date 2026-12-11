@@ -17,7 +17,8 @@ checking is done on the core.
 `streamlog fmt <file> --formal`, `--ascii` or `--kl1` prints a program in either syntax.
 Both syntaxes also have a notation for arithmetic, comparisons and lists, which the checker
 expands into calls of the built-ins (*Operators and lists* below); `fmt` keeps it, and
-`fmt --expand` prints the expansion.
+`fmt --expand` prints the expansion. A program may be written in several files, and may
+include modules of a standard library (*Included files*, *The standard library*).
 
 ## Lexical rules (both syntaxes)
 
@@ -77,6 +78,8 @@ item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'proc'  name ':' sig
           | name '(' pattern (',' pattern)* ')' ':-' [ guard '|' ] proc   clause
           | ('main' | 'P₀' | 'P0') '=' proc                    initial process
+          | 'include' string                                   a file (*Included files*)
+          | 'include' name                                     a module of the library
 
 alt     ::= name [ '(' type (',' type)* ')' ]
 sig     ::= param ('×' param)*
@@ -197,6 +200,8 @@ program ::= item*
 item    ::= ':-' decl '.'
           | name '(' pattern (',' pattern)* ')' [ ':-' [ guard '|' ] body ] '.'   clause
           | 'main' ':-' body '.'                               initial process
+          | ':-' 'include' '(' string ')' '.'                  a file (*Included files*)
+          | ':-' 'include' '(' name ')' '.'                    a module of the library
 
 decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'ext' name ':' type (',' name ':' type)*
@@ -673,6 +678,155 @@ coverage proof catches only for procedures. Warnings go to standard error and do
 the status: a program with warnings is accepted. Only `check` prints them; `run`, `ref run`
 and `test` do not.
 
+## Included files
+
+A program may be written in several files. An `include` line names another file, or a
+module of the standard library (next section):
+
+| KL1-flavoured | Formal | Means |
+| --- | --- | --- |
+| `:- include("shapes.kl1").` | `include "shapes.kl1"` | a file, relative to the directory of the file that includes it |
+| `:- include(listkit).` | `include listkit` | a module of the standard library |
+
+**The program** is the items of the file the command is given, the *root*, and of every
+file it includes, transitively. Each file is read once, by its canonical path: a file
+included twice, or a cycle of includes, is read once, and an include line that leads back
+to the root reads nothing. Each file is in the syntax its name says, so a `.kl1` file may
+include a `.sl` file and the other way round. Include lines may stand anywhere between
+items. `include` is a reserved word.
+
+**Rules.** The checker refuses a program that breaks one, with the file and line:
+
+- every name is declared once, in one file: a data type, constructor, environment channel,
+  table, predicate or procedure declared in two files is refused at the second
+  declaration, and the message names the first (O39). A clash with a module of the library
+  is reported at the program's own declaration;
+- the clauses of a predicate or procedure stand in the file that declares it, since their
+  order is their meaning and the order of files has none (O39-clauses). The rows of a
+  table stand with its declaration anyway, in both syntaxes;
+- the initial process stands in the root file (O39-main);
+- a file that cannot be read is reported at its include line (O39-missing).
+
+A declaration may use the names of any file of the program, wherever they are declared:
+types, constructors and predicates are resolved over the whole program, so the files may
+refer to each other in both directions (O38).
+
+The conformance cases O38–O40 (`conformance/notation/`, with the files they include in
+`notation/include/`) pin this section and the next down.
+
+**Messages** name the file: `shapes.kl1:4:1: …` for a parse error or a broken rule,
+`shapes.kl1: clause 1 of area: …` for the checker's messages about a declaration of an
+included file, `<listkit>:…` for a module of the library.
+
+**The commands.** Every command takes the root file. `streamlog fmt` prints that file, with
+its include lines and only what it declares itself. `fmt --expand` prints the whole program
+as one file, expanded, in a fixed order: the files in the order they were read (the root
+first, then each file the first time an include line reaches it, depth first), and within
+that, the printer's order (data types, environment channels, then tables, predicates and
+procedures, then the initial process). Its output is therefore the same on every run.
+`streamlog test` reads its `% events:` and `% input:` lines from the root file, and a file
+without an initial process, which can only be included, is skipped (`skip … (no initial
+process: a file to include)`) and checked as part of the files that include it.
+
+**Names one syntax cannot spell.** A file is printed in the other syntax by `fmt --kl1` or
+`--formal`. The KL1-flavoured syntax reads a name that starts with an upper-case letter or
+`_` as a variable, so a symbol named so in a formal file (`Red`) cannot be written in it.
+`fmt --kl1` refuses a program in which any file declares such a name, with the name and the
+reason, even when it prints only the root, since the root may use the name. The formal
+syntax spells every KL1 name, and keeps the capitalised names of KL1 variables. Including
+needs no printing: each file is read in its own syntax, so a KL1 file may include a formal
+file that declares `Red`; it cannot name `Red` itself, since there `Red` is a variable.
+
+**Embedding.** `streamlog_syntax::load_file(path)` reads a program from its root file and
+resolves its includes; `load_in(text, syntax, Some(path))` does the same for text that
+comes from that file. `load_formal`, `load_kl1` and `load_in(…, None)` take text without a
+file: they resolve modules of the library, and refuse a file's include line with a pointer
+to `load_file`. `parse_formal` and `parse_kl1` resolve nothing and refuse every include line.
+A diagnostic about an included file carries its name in `Diag::file`; `Diag::located(root)`
+prints it with the file in front.
+
+## The standard library
+
+Three modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
+`lib/` of the repository and compiled into the binary, so `include listkit` needs no
+installation. Each declares its names in a namespace of its own, `listkit::`, `mapkit::`
+and `numkit::`, so a program that includes a module keeps its own names: its own `append`
+does not clash with `listkit::append` (O40-own). A program that declares a name of a module
+it includes is refused (O40-clash), and an unknown module is refused with the list of
+modules (O40-module). The tests in `lib/tests` hold each module to the answers below on
+both machines (`streamlog test lib/tests`).
+
+StreamLog has no higher-order predicates, so there is no `map`, `filter` or `fold`: each
+fold is a predicate of its own, as `sum` is. A mode is fixed per predicate (§1.6), so a
+predicate that Prolog runs both ways is two here (`append` and `split`). Names are for
+integers; their versions for rationals begin with `rat_`. `''a` is a name-free type
+(§1.9): those predicates compare in the canonical order `≺` (§1.2).
+
+**Which predicates enumerate.** `listkit::elem`, `listkit::select`,
+`listkit::permutation`, `listkit::split`, `numkit::between`, and `mapkit::get` on a set
+with two pairs for one key: each has one answer per solution, in the order given, so
+`once` takes the first, `if` tries them in turn and `all` collects them. Every other
+predicate has at most one answer for given inputs, and fails where the table says.
+
+**listkit**: lists. Indices count from 0, as in `string::code`.
+
+| Predicate | Answer |
+| --- | --- |
+| `length(+list('a), −int)` | the number of elements |
+| `append(+list('a), +list('a), −list('a))` | the first list followed by the second |
+| `reverse(+list('a), −list('a))`, `reverse_onto(L, A, R)` | `L` reversed; `L` reversed followed by `A` |
+| `nth(+int, +list('a), −'a)` | the element at that index; fails past the end and for a negative index |
+| `last(+list('a), −'a)` | the last element; fails on `[]` |
+| `take(+int, +list('a), −list('a))` | the first `n` elements: all of them when `n` is at least the length, none when `n ≤ 0` |
+| `drop(+int, +list('a), −list('a))` | the list without its first `n` elements: `[]` when `n` is at least the length, the list when `n ≤ 0` |
+| `elem(−'a, +list('a))` | enumerates the elements, from the first (`member` is the built-in for sets) |
+| `select(−'a, +list('a), −list('a))` | enumerates each element with the rest of the list, from the first |
+| `permutation(+list('a), −list('a))` | enumerates the permutations, the list itself first |
+| `split(−list('a), −list('a), +list('a))` | enumerates the ways to split the list into a prefix and a suffix, the empty prefix first |
+| `zip(+list('a), +list('b), −list(pair('a, 'b)))` | the pairs of corresponding elements; **fails** when the lengths differ |
+| `concat(+list(list('a)), −list('a))` | the lists one after the other |
+| `sum(+list(int), −int)`, `rat_sum(+list(rat), −rat)` | the sum; `0` for `[]` |
+| `msort(+list(''a), −list(''a))` | sorted in the order `≺`, duplicates kept (merge sort); `deal` and `merge` are its halves |
+| `deal(+list('a), −list('a), −list('a))` | the elements at even indices, and those at odd ones |
+| `merge(+list(''a), +list(''a), −list(''a))` | two sorted lists merged into one |
+| `to_set(+list(''a), −set(''a))` | the set of the elements |
+| `max(+list(''a), −''a)`, `min` | the greatest, least element in the order `≺`; fail on `[]` |
+| `max_from(L, M0, M)`, `min_from` | the greatest, least of `M0` and the elements of `L` |
+
+**mapkit**: finite maps. A map is a set of pairs, `set(pair(''k, ''v))`, with one pair per
+key; `{}` is the empty map, and every predicate that builds a map keeps one pair per key.
+A lookup walks the set, so it costs the size of the map; an indexed lookup would be a
+built-in, which is the specification's matter.
+
+| Predicate | Answer |
+| --- | --- |
+| `get(+''k, +map, −''v)` | the value of the key; fails when it is absent. For a set with two pairs for one key, which no predicate here builds, it enumerates both values, the least first, so `once` takes the least |
+| `has(+''k, +map)` | the key has a value |
+| `put(+''k, +''v, +map, −map)` | the map with that value for the key: **replaces** the key's pairs |
+| `del(+''k, +map, −map)` | the map without the key's pairs; the map itself when the key is absent |
+| `keys(+map, −set(''k))` | the set of keys |
+| `values(+map, −list(''v))` | the values in the order `≺` of their keys; a value of two keys is there twice |
+| `of_list(+list(pair(''k, ''v)), −map)` | the map of the pairs; a **later** pair of a key replaces an earlier one |
+| `put_all(+list(pair(''k, ''v)), +map, −map)` | the map with each pair put in, from the first |
+| `with_key`, `firsts`, `seconds` | over a list of pairs: those of one key as a set, the set of first components, the list of second components |
+
+**numkit**: numbers.
+
+| Predicate | Answer |
+| --- | --- |
+| `between(+int, +int, −int)` | enumerates the integers from the first to the second, ascending; none when the first is greater |
+| `numlist(+int, +int, −list(int))` | the list of those integers; `[]` when the first is greater |
+| `abs(+int, −int)`, `rat_abs(+rat, −rat)` | the absolute value |
+| `sign(+int, −int)`, `rat_sign(+rat, −int)` | `-1`, `0` or `1` |
+| `min(+''a, +''a, −''a)`, `max` | the lesser, greater of two values in the order `≺`, at any name-free type |
+| `gcd(+int, +int, −int)` | the greatest common divisor, never negative: `gcd(-12, 18)` is `6`, **`gcd(0, 0)` is `0`**; `gcd_nat` is Euclid's algorithm for arguments that are not negative |
+| `lcm(+int, +int, −int)` | the least common multiple, never negative; `0` when an argument is `0` |
+| `pow(+int, +int, −int)` | `b` to the power `e` by repeated squaring; **`pow(0, 0)` is `1`**; **fails** for a negative exponent |
+| `isqrt(+int, −int)` | the greatest `r` with `r · r ≤ n` (Newton's method, `isqrt_from`); fails for a negative `n` |
+| `divides(+int, +int)` | **`divides(d, n)`**: `d` divides `n`, that is `n` is `d` times an integer; `divides(0, n)` holds only for `n = 0` |
+| `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
+| `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
+
 ## Values
 
 Values appear in the output of a run, in inputs, and in test scripts. A value is an integer,
@@ -795,12 +949,13 @@ runs (default 100,000, or `--max-steps`). A file with `% events:` runs on the re
 machine round-robin and with `--runs` random schedules (default 3), and on the parallel
 runtime `--runs` times each with one worker, four workers, four workers with a quantum of
 one, and the default; every run must end with a status from 0 to 4 and show one of the
-allowed traces. A file with none of these lines is only checked. A directory stands for
-the `.sl` and `.kl1` files below it. `--device <name>` evaluates the batches of the
+allowed traces. A file with none of these lines is only checked. A file without an
+initial process is a file to include and is skipped (`skip`), since the files that include
+it check it. A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` evaluates the batches of the
 parallel runs on a device, and `--no-validate` turns off the check of configuration typing
 in the reference runs, which takes most of their time on a long search. It prints `ok` or
 `FAIL` per file, with the first wrong trace, the allowed ones and the diagnostics, and a
-count at the end. Status: 0 every file passed, 1 some did not, 64 usage, 66 a path that
+count of the files tested at the end. Status: 0 every file passed, 1 some did not, 64 usage, 66 a path that
 does not exist, 69 a device this machine does not have.
 
 `streamlog --version` prints the version of the build, its stage (alpha while the major
@@ -808,7 +963,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.13 (alpha), commit 00d9e17, specification v0.11
+streamlog 0.1.14 (alpha), commit ff06e97, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
@@ -818,6 +973,7 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 
 | Call | Meaning |
 | --- | --- |
+| `streamlog_syntax::load_file(path)` | Reads a program from its root file, with the files and library modules it includes, and its warnings (*Included files*); `load_formal` and `load_kl1` read text without a file |
 | `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
 | `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
 | `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |

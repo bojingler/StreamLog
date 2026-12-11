@@ -10,12 +10,58 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.13` (2026-12-11), the thirteenth push after the release; `0.1.12` and
-`0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.14` (2026-12-11), the fourteenth push after the release; `0.1.13`, `0.1.12`
+and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.14)
+
+- **Included files** (docs/syntax.md, *Included files*; ROADMAP, *Decided*, items 28 and
+  29). `:- include("shapes.kl1").` in the KL1-flavoured syntax, `include "shapes.sl"` in
+  the formal one, relative to the including file. A program is its root file and every file
+  it includes, transitively, each read once by its canonical path, so a double include and
+  a cycle are harmless; each file is read in the syntax its name says. Every name is
+  declared once, in one file, and the clauses of a predicate or procedure stand in the file
+  that declares it; the initial process stands in the root. Messages name the file and the
+  line: `shapes.kl1:4:1: …`, and for the checker's messages about an included declaration,
+  `shapes.kl1: clause 1 of area: …`. `include` is a reserved word.
+- **The standard library** (docs/syntax.md, *The standard library*): `listkit` (lists:
+  `length`, `append`, `reverse`, `nth`, `last`, `take`, `drop`, `elem`, `select`,
+  `permutation`, `split`, `zip`, `concat`, `sum`, `rat_sum`, `msort`, `to_set`, `max`,
+  `min`, and their helpers), `mapkit` (finite maps as `set(pair(k, v))`: `get`, `has`,
+  `put`, `del`, `keys`, `values`, `of_list`, `put_all`) and `numkit` (`between`, `numlist`,
+  `abs`, `sign`, `min`, `max`, `gcd`, `lcm`, `pow`, `isqrt`, `divides`, `even`, `odd`,
+  `rat_ceiling`, `rat_abs`, `rat_sign`). Written in StreamLog in `lib/`, built into the
+  binary, included with `include listkit`. Every name is qualified with its module,
+  `listkit::append`, so a program keeps its own `append`. The documentation says which
+  predicates enumerate and pins the edge cases: `zip` of unequal lengths fails, `get` of a
+  key with two pairs gives both values, the least first, `pow(0, 0)` is 1 and a negative
+  exponent fails, `gcd(0, 0)` is 0, `divides(d, n)` says that `d` divides `n`. The tests
+  in `lib/tests` hold each module to these answers on both machines, in both syntaxes.
+- **`streamlog_syntax::load_file(path)`** and `load_in(text, syntax, path)` for hosts.
+  `load_formal` and `load_kl1` include modules of the library and refuse an included
+  file with a pointer to `load_file`; `Diag::file` and `Diag::located` name the file of a
+  diagnostic.
+- **Notation cases O38 to O40**, in 9 files and three included ones
+  (`conformance/notation/include/`): three files in both syntaxes with a double include and
+  a cycle (O38); a name declared in two files, a clause apart from its declaration, an
+  initial process in an included file, a missing file (O39); the library, a program's own
+  `append` beside `listkit::append`, a clash with a module, an unknown module (O40).
+  `streamlog conform` runs 264 cases on the parallel runtime.
+
+### Changed (0.1.14)
+
+- `streamlog fmt` prints the file it is given, with its include lines; `fmt --expand`
+  prints the whole program in the order the files were read. `fmt --kl1` refuses a program
+  in which any file declares a name the KL1-flavoured syntax cannot spell.
+- `streamlog test` skips a file without an initial process, a file to include, and counts
+  only the files it tests.
+- The examples hull and sudoku use `listkit`; hull's heads are patterns now. Their traces
+  are unchanged.
+- A diagnostic without a position is printed with a space after the file name.
 
 ### Added (0.1.13)
 

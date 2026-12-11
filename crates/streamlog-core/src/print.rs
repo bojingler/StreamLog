@@ -3,7 +3,7 @@
 use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
 use crate::proc::{Action, Actual, AllKind, Cap, Goal, Proc, Query};
-use crate::program::{PredKind, Program, WrittenBody, WrittenClause};
+use crate::program::{Include, PredKind, Program, WrittenBody, WrittenClause};
 use crate::term::{Mode, ParamTy, Term, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
@@ -468,8 +468,19 @@ pub fn canonical_to_string(prog: &Program) -> String {
 fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> String {
     let mut out = String::new();
     let pr = Printer::new(style);
+    // As written, a program read from several files is its root file: its include lines,
+    // and what it declares itself (docs/syntax.md, *Included files*).
+    let own = |sym: &Symbol| !lists || !prog.sources.included.contains_key(sym);
+    if lists {
+        for include in &prog.sources.includes {
+            let _ = match include {
+                Include::File(path) => writeln!(out, "include {path:?}"),
+                Include::Module(module) => writeln!(out, "include {module}"),
+            };
+        }
+    }
     // The prelude is part of every program and is not written (§1.9).
-    for d in prog.datas.iter().filter(|d| !d.is_prelude()) {
+    for d in prog.datas.iter().filter(|d| !d.is_prelude() && own(&d.name)) {
         let alts: Vec<String> = d
             .alts
             .iter()
@@ -489,10 +500,10 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
         };
         let _ = writeln!(out, "data {}{params} = {}", d.name, alts.join(" | "));
     }
-    for (c, ty) in &prog.ext {
+    for (c, ty) in prog.ext.iter().filter(|(c, _)| own(c)) {
         let _ = writeln!(out, "ext {c} : ch({})", pr.ty(ty));
     }
-    for sym in &prog.decl_order {
+    for sym in prog.decl_order.iter().filter(|s| own(s)) {
         if let Some(sig) = prog.preds.get(sym) {
             let params: Vec<String> =
                 sig.params.iter().map(|(m, t)| format!("{}{}", pr.mode(*m), pr.ty(t))).collect();

@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use streamlog_core::notation::{self, Cmp};
 use streamlog_core::{
-    ANONYMOUS, Action, Actual, AllKind, Cap, Goal, Mode, Name, ParamTy, PredKind, Proc, Program, Query,
-    Symbol, Term, Ty, WrittenBody, WrittenClause,
+    ANONYMOUS, Action, Actual, AllKind, Cap, Goal, Include, Mode, Name, ParamTy, PredKind, Proc, Program,
+    Query, Symbol, Term, Ty, WrittenBody, WrittenClause,
 };
 
 /// A printer for one clause. Variables and bound names are capitalised; a second binder
@@ -338,7 +338,32 @@ fn conj_atoms(g: &Goal) -> usize {
 
 fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
     let mut out = String::new();
-    for d in prog.datas.iter().filter(|d| !d.is_prelude()) {
+    // As written, a program read from several files is its root file: its include lines,
+    // and what it declares itself (docs/syntax.md, *Included files*).
+    let own = |sym: &Symbol| !lists || !prog.sources.included.contains_key(sym);
+    // The names that other files declare are not printed, but the root may use them: each
+    // must be one this syntax can spell.
+    for d in prog.datas.iter().filter(|d| !d.is_prelude() && !own(&d.name)) {
+        symbol(&d.name, "the data type")?;
+        for (name, _) in &d.alts {
+            symbol(name, "the constructor")?;
+        }
+    }
+    for (c, _) in prog.ext.iter().filter(|(c, _)| !own(c)) {
+        symbol(c, "the environment channel")?;
+    }
+    for sym in prog.decl_order.iter().filter(|s| !own(s)) {
+        symbol(sym, if prog.procs.contains_key(sym) { "the procedure" } else { "the predicate" })?;
+    }
+    if lists {
+        for include in &prog.sources.includes {
+            let _ = match include {
+                Include::File(path) => writeln!(out, ":- include({path:?})."),
+                Include::Module(module) => writeln!(out, ":- include({module})."),
+            };
+        }
+    }
+    for d in prog.datas.iter().filter(|d| !d.is_prelude() && own(&d.name)) {
         symbol(&d.name, "the data type")?;
         let mut alts = Vec::new();
         for (name, tys) in &d.alts {
@@ -358,12 +383,12 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
         };
         let _ = writeln!(out, ":- data {}{params} = {}.", d.name, alts.join(" | "));
     }
-    for (c, payload) in &prog.ext {
+    for (c, payload) in prog.ext.iter().filter(|(c, _)| own(c)) {
         symbol(c, "the environment channel")?;
         let _ = writeln!(out, ":- ext {c} : ch({}).", ty(payload));
     }
     let mode = |m: &Mode| if *m == Mode::In { "+" } else { "-" };
-    for sym in &prog.decl_order {
+    for sym in prog.decl_order.iter().filter(|s| own(s)) {
         if let Some(sig) = prog.preds.get(sym) {
             symbol(sym, "the predicate")?;
             let params: Vec<String> =

@@ -1,0 +1,97 @@
+% numkit: predicates over numbers, a module of StreamLog's standard library.
+%
+%   :- include(numkit).           KL1-flavoured syntax
+%   include numkit                formal syntax
+%
+% Names are for integers; those for rationals begin with `rat_`. `min` and `max` take any
+% name-free type and compare in the canonical order. `between` enumerates; the others have
+% at most one answer. docs/syntax.md, *The standard library*, is the reference.
+
+% Enumerates the integers from L to H, ascending; none when L > H.
+:- pred numkit::between(+int, +int, -int).
+numkit::between(L, H, L) :- L =< H.
+numkit::between(L, H, X) :- L < H, numkit::between(L + 1, H, X).
+
+% The list of the integers from L to H, ascending; [] when L > H.
+:- pred numkit::numlist(+int, +int, -list(int)).
+numkit::numlist(L, H, []) :- L > H.
+numkit::numlist(L, H, [L | T]) :- L =< H, numkit::numlist(L + 1, H, T).
+
+% The absolute value.
+:- pred numkit::abs(+int, -int).
+numkit::abs(X, X) :- X >= 0.
+numkit::abs(X, Y) :- X < 0, Y = -X.
+
+% The absolute value of a rational.
+:- pred numkit::rat_abs(+rat, -rat).
+numkit::rat_abs(X, X) :- X >= 0.
+numkit::rat_abs(X, Y) :- X < 0, Y = -X.
+
+% -1, 0 or 1, as X is negative, zero or positive.
+:- pred numkit::sign(+int, -int).
+numkit::sign(X, -1) :- X < 0.
+numkit::sign(0, 0).
+numkit::sign(X, 1) :- X > 0.
+
+% -1, 0 or 1, as the rational X is negative, zero or positive.
+:- pred numkit::rat_sign(+rat, -int).
+numkit::rat_sign(X, -1) :- X < 0.
+numkit::rat_sign(0, 0).
+numkit::rat_sign(X, 1) :- X > 0.
+
+% The lesser of X and Y in the canonical order.
+:- pred numkit::min(+''a, +''a, -''a).
+numkit::min(X, Y, X) :- X =< Y.
+numkit::min(X, Y, Y) :- Y < X.
+
+% The greater of X and Y in the canonical order.
+:- pred numkit::max(+''a, +''a, -''a).
+numkit::max(X, Y, Y) :- X =< Y.
+numkit::max(X, Y, X) :- Y < X.
+
+% The greatest common divisor, never negative; gcd(0, 0) is 0.
+:- pred numkit::gcd(+int, +int, -int).
+numkit::gcd(A, B, G) :- numkit::abs(A, X), numkit::abs(B, Y), numkit::gcd_nat(X, Y, G).
+
+% The greatest common divisor of two integers that are not negative (Euclid).
+:- pred numkit::gcd_nat(+int, +int, -int).
+numkit::gcd_nat(X, 0, X).
+numkit::gcd_nat(X, Y, G) :- Y > 0, numkit::gcd_nat(Y, X mod Y, G).
+
+% The least common multiple, never negative; 0 when A or B is 0.
+:- pred numkit::lcm(+int, +int, -int).
+numkit::lcm(A, B, 0) :- A * B == 0.
+numkit::lcm(A, B, L) :- A * B \== 0, numkit::gcd(A, B, G), numkit::abs(A * B, P), L = P div G.
+
+% B to the power E, for E >= 0, by repeated squaring; pow(0, 0) is 1. Fails when E < 0.
+:- pred numkit::pow(+int, +int, -int).
+numkit::pow(_, 0, 1).
+numkit::pow(B, E, R) :- E > 0, E mod 2 == 0, numkit::pow(B * B, E div 2, R).
+numkit::pow(B, E, R) :- E > 0, E mod 2 == 1, numkit::pow(B * B, E div 2, R0), R = B * R0.
+
+% The integer square root: the greatest R with R * R =< N. Fails when N < 0.
+:- pred numkit::isqrt(+int, -int).
+numkit::isqrt(0, 0).
+numkit::isqrt(N, R) :- N > 0, numkit::isqrt_from(N, N, R).
+
+% Newton's method for the integer square root of N > 0, from a guess X >= isqrt(N).
+:- pred numkit::isqrt_from(+int, +int, -int).
+numkit::isqrt_from(N, X, X) :- (X + N div X) div 2 >= X.
+numkit::isqrt_from(N, X, R) :- (X + N div X) div 2 < X, numkit::isqrt_from(N, (X + N div X) div 2, R).
+
+% Whether D divides N: N is D times some integer. divides(0, N) holds only for N = 0.
+:- pred numkit::divides(+int, +int).
+numkit::divides(0, 0).
+numkit::divides(D, N) :- D \== 0, N mod D == 0.
+
+% Whether N is even.
+:- pred numkit::even(+int).
+numkit::even(N) :- N mod 2 == 0.
+
+% Whether N is odd.
+:- pred numkit::odd(+int).
+numkit::odd(N) :- N mod 2 == 1.
+
+% The least integer >= Q.
+:- pred numkit::rat_ceiling(+rat, -int).
+numkit::rat_ceiling(Q, N) :- rat::floor(-Q, M), N = -M.

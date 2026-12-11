@@ -1,0 +1,59 @@
+% mapkit: finite maps, a module of StreamLog's standard library.
+%
+%   :- include(mapkit).           KL1-flavoured syntax
+%   include mapkit                formal syntax
+%
+% A map is a set of pairs, set(pair(K, V)), with one pair per key; {} is the empty map. The
+% predicates that build maps keep one pair per key. A set with two pairs for one key is
+% still read: `get` gives each of its values. A lookup walks the set, so it costs the size
+% of the map. docs/syntax.md, *The standard library*, is the reference.
+
+% Enumerates the values paired with K, in the canonical order: one for a map, none when
+% K is absent. `once mapkit::get(K, M, V)` takes the least.
+:- pred mapkit::get(+''k, +set(pair(''k, ''v)), -''v).
+mapkit::get(K, M, V) :- member(pair(K, V), M).
+
+% Whether K has a value in M.
+:- pred mapkit::has(+''k, +set(pair(''k, ''v))).
+mapkit::has(K, M) :- set::to_list(M, L), mapkit::with_key(K, L, D), set::card(D, N), N > 0.
+
+% M with V for K: the pairs of K are replaced.
+:- pred mapkit::put(+''k, +''v, +set(pair(''k, ''v)), -set(pair(''k, ''v))).
+mapkit::put(K, V, M, N) :- mapkit::del(K, M, M1), set::insert(pair(K, V), M1, N).
+
+% M without the pairs of K; M when K is absent.
+:- pred mapkit::del(+''k, +set(pair(''k, ''v)), -set(pair(''k, ''v))).
+mapkit::del(K, M, N) :- set::to_list(M, L), mapkit::with_key(K, L, D), set::diff(M, D, N).
+
+% The pairs of a list of pairs whose key is K, as a set.
+:- pred mapkit::with_key(+''k, +list(pair(''k, ''v)), -set(pair(''k, ''v))).
+mapkit::with_key(_, [], {}).
+mapkit::with_key(K, [pair(K, V) | T], D) :- mapkit::with_key(K, T, D0), set::insert(pair(K, V), D0, D).
+mapkit::with_key(K, [pair(J, _) | T], D) :- J \== K, mapkit::with_key(K, T, D).
+
+% The set of the keys of M.
+:- pred mapkit::keys(+set(pair(''k, ''v)), -set(''k)).
+mapkit::keys(M, S) :- set::to_list(M, L), mapkit::firsts(L, S).
+
+% The set of the first components of a list of pairs.
+:- pred mapkit::firsts(+list(pair(''k, ''v)), -set(''k)).
+mapkit::firsts([], {}).
+mapkit::firsts([pair(K, _) | T], S) :- mapkit::firsts(T, S0), set::insert(K, S0, S).
+
+% The values of M, in the canonical order of their keys; a value of two keys is there twice.
+:- pred mapkit::values(+set(pair(''k, ''v)), -list(''v)).
+mapkit::values(M, Vs) :- set::to_list(M, L), mapkit::seconds(L, Vs).
+
+% The second components of a list of pairs, in order.
+:- pred mapkit::seconds(+list(pair(''k, ''v)), -list(''v)).
+mapkit::seconds([], []).
+mapkit::seconds([pair(_, V) | T], [V | Vs]) :- mapkit::seconds(T, Vs).
+
+% The map of a list of pairs: a later pair of a key replaces an earlier one.
+:- pred mapkit::of_list(+list(pair(''k, ''v)), -set(pair(''k, ''v))).
+mapkit::of_list(L, M) :- mapkit::put_all(L, {}, M).
+
+% M0 with each pair of L put in, from the first.
+:- pred mapkit::put_all(+list(pair(''k, ''v)), +set(pair(''k, ''v)), -set(pair(''k, ''v))).
+mapkit::put_all([], M, M).
+mapkit::put_all([pair(K, V) | T], M0, M) :- mapkit::put(K, V, M0, M1), mapkit::put_all(T, M1, M).

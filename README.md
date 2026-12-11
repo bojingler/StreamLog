@@ -87,10 +87,16 @@ What the language has:
   `lists::len`. The namespace is spelling only and opens no scope, so `lists::len` and
   `len` are two predicates. The namespaces of the built-ins (`int`, `rat`, `string`, `ord`,
   `set`, `std` and six more) are reserved.
+- **Included files and a standard library.** `:- include("shapes.kl1").` or
+  `include "shapes.sl"` makes a program of several files, in either syntax, each read once;
+  every name is declared in one file, with its clauses. `include listkit` brings in a
+  module of the standard library, written in StreamLog and built into the binary:
+  `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
+  as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …).
 
 ## Status
 
-Version `0.1.13`, the thirteenth push after the first alpha release `0.1.0`, implementing
+Version `0.1.14`, the fourteenth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -116,7 +122,8 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
 | Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program. Both read operator and list notation, and print it back |
 | Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N42 of §2.6 pass, with the determined instances of §2.7, the rule on recursive groups of §1.9, and the qualified names that a program declares outside the reserved namespaces (§1.1) |
-| Elaboration of operator notation (`streamlog-check`), patterns and clause sets (`streamlog-syntax`) | works; the notation cases O1–O37 (61 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion. Clause sets are proved exhaustive and free of unreachable clauses before they are translated |
+| Elaboration of operator notation (`streamlog-check`), patterns and clause sets (`streamlog-syntax`) | works; the notation cases O1–O40 (70 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion. Clause sets are proved exhaustive and free of unreachable clauses before they are translated |
+| Included files and the standard library (`streamlog-syntax`, `lib/`) | works; O38–O40 pass: files in both syntaxes, read once each, the rules on where names and clauses stand, and the library. The modules `listkit`, `mapkit` and `numkit` pass their tests in `lib/tests` on both machines |
 | **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
 | Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
 | Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
@@ -362,8 +369,9 @@ cargo run -p streamlog -- ref run conformance/examples/ex1.sl      # the same on
 cargo run -p streamlog -- fmt conformance/examples/ex2.sl --kl1    # the program in the other syntax
 cargo run -p streamlog -- fmt conformance/notation/O4.sl --expand   # what its operators expand to
 cargo run -p streamlog -- run conformance/examples/ex2.sl --device metal   # the bulk query on the GPU
-cargo run -p streamlog -- conform --machine pim                    # every case of the specification, and O1–O37
+cargo run -p streamlog -- conform --machine pim                    # every case of the specification, and O1–O40
 cargo run -p streamlog -- test examples --no-validate              # the classics, held to their traces on both machines
+cargo run -p streamlog -- test lib/tests                           # the standard library, held to its tests
 cargo run -p streamlog -- ref explore conformance/examples/ex1.sl  # every interleaving: traces, deadlocks, endless runs
 ```
 
@@ -383,7 +391,7 @@ streamlog: deadlock: 1 task remains, and none can move
 
 `conform` runs the normative cases of the specification from `conformance/` on a machine
 (`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C12 and
-notation cases O1–O37, and prints one line per case. Its exit status is 0 if every case
+notation cases O1–O40, and prints one line per case. Its exit status is 0 if every case
 passed.
 
 `test` holds program files to the `% events:` lines written in them, on both machines and
@@ -460,7 +468,7 @@ the same commit as what they describe.
 | `spec/` | The specification. Normative; not edited by implementation work |
 | `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution |
 | `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use |
-| `crates/streamlog-syntax` | Parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value |
+| `crates/streamlog-syntax` | Parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value; the loader of included files |
 | `crates/streamlog-check` | Well-formedness and the static semantics of §2; the elaboration of operator notation into the program that runs |
 | `crates/streamlog-psi` | The reference machine, its validator, exhaustive exploration, test mode |
 | `crates/streamlog-harness` | The controlled and the uncontrolled harness of §5, independent of the machine |
@@ -471,6 +479,7 @@ the same commit as what they describe.
 | `crates/streamlog` | The command line |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
 | `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
+| `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`) |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |

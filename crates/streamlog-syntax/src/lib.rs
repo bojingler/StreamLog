@@ -9,6 +9,7 @@ mod anon;
 mod ast;
 mod clauses;
 mod coverage;
+mod files;
 mod kl1;
 mod kl1_print;
 mod lexer;
@@ -17,12 +18,14 @@ mod parser;
 mod singletons;
 
 pub use ast::{SProgram, STerm};
+pub use files::{MODULES, has_initial_process, module_source};
 pub use kl1::parse_kl1;
 pub use kl1_print::{expansion_to_kl1, program_to_kl1};
 pub use lexer::{Diag, Pos};
 pub use lower::{lower, lower_value, lower_with_warnings};
 pub use parser::{MAX_NESTING, parse_formal, parse_term};
 
+use std::path::Path;
 use streamlog_core::{Program, Term};
 
 /// The two concrete syntaxes.
@@ -44,20 +47,15 @@ impl Syntax {
 
 /// Parses and lowers a program written in the formal syntax. Runs on a stack that holds
 /// the deepest program the parser accepts ([`MAX_NESTING`], `streamlog_core::deep`), as do
-/// [`load_kl1`] and [`parse_value`].
+/// [`load_kl1`] and [`parse_value`]. It may include modules of the standard library; to
+/// include files, read it with [`load_file`] or [`load_in`].
 pub fn load_formal(src: &str) -> Result<Program, Vec<Diag>> {
-    streamlog_core::deep(|| {
-        let surface = parse_formal(src).map_err(|d| vec![d])?;
-        lower(&surface)
-    })
+    load_in(src, Syntax::Formal, None).map(|(prog, _)| prog)
 }
 
 /// Parses and lowers a program written in the KL1-flavoured syntax.
 pub fn load_kl1(src: &str) -> Result<Program, Vec<Diag>> {
-    streamlog_core::deep(|| {
-        let surface = parse_kl1(src).map_err(|d| vec![d])?;
-        lower(&surface)
-    })
+    load_in(src, Syntax::Kl1, None).map(|(prog, _)| prog)
 }
 
 /// Parses and lowers a program in the given syntax.
@@ -68,13 +66,28 @@ pub fn load(src: &str, syntax: Syntax) -> Result<Program, Vec<Diag>> {
 /// Parses and lowers a program in the given syntax, with its warnings: each named variable
 /// that occurs only once in its clause (docs/syntax.md, *The anonymous variable*).
 pub fn load_with_warnings(src: &str, syntax: Syntax) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    load_in(src, syntax, None)
+}
+
+/// Reads a program from its root file, with the files and library modules it includes
+/// (docs/syntax.md, *Included files*), and its warnings. The syntax of each file is the one
+/// its name says. A diagnostic about an included file names it ([`Diag::file`];
+/// [`Diag::located`] prints it in front).
+pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    let path = path.as_ref();
+    let src = std::fs::read_to_string(path)
+        .map_err(|e| vec![Diag::new(format!("cannot read `{}`: {e}", path.display()))])?;
+    load_in(&src, Syntax::of_path(&path.to_string_lossy()), Some(path))
+}
+
+/// Reads a program given as text in `syntax`, with `path` the file the text comes from:
+/// its include lines are relative to that file's directory, and one that leads back to it
+/// reads nothing. Without a path, the program may include modules of the standard library
+/// but no files.
+pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     streamlog_core::deep(|| {
-        let surface = match syntax {
-            Syntax::Formal => parse_formal(src),
-            Syntax::Kl1 => parse_kl1(src),
-        }
-        .map_err(|d| vec![d])?;
-        lower_with_warnings(&surface)
+        let (surface, names) = files::assemble(src, syntax, path)?;
+        lower_with_warnings(&surface).map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect())
     })
 }
 
@@ -341,5 +354,125 @@ mod tests {
         // In a pure predicate the same head is a test, or an output equal to an input.
         let src = "pred p : +int × −int\np(x, x) :- 0\nmain = 0";
         load_formal(src).unwrap();
+    }
+
+    /// A fresh directory with the given files in it.
+    fn files(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("streamlog-files-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// The messages that reject the program of a root file.
+    fn rejected(dir: &std::path::Path, root: &str) -> Vec<String> {
+        match load_file(dir.join(root)) {
+            Ok(_) => panic!("{root} is accepted"),
+            Err(ds) => ds.iter().map(|d| d.located(root)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_program_is_read_from_its_files_each_once() {
+        let dir = files(
+            "once",
+            &[
+                ("main.sl", "include \"sub/a.kl1\"\ninclude \"sub/a.kl1\"\nmain = (∃x:int) once p(x) . 0\n"),
+                (
+                    "sub/a.kl1",
+                    ":- include(\"b.sl\").\n:- include(\"../main.sl\").\n:- pred p(-int).\np(X) :- q(X).\n",
+                ),
+                ("sub/b.sl", "include \"a.kl1\"\npred q : −int\nq(1) :- 0\n"),
+            ],
+        );
+        let (prog, warnings) = load_file(dir.join("main.sl")).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // The root's include lines are kept as written, and what the others declare is
+        // marked as theirs: the printers of the program as written print the root.
+        assert_eq!(prog.sources.includes.len(), 2);
+        let included: Vec<&str> = prog.sources.included.keys().map(|s| s.as_str()).collect();
+        assert_eq!(included, ["p", "q"]);
+        let printed = program_to_string(&prog, Style::Unicode);
+        assert!(printed.starts_with("include \"sub/a.kl1\"\ninclude \"sub/a.kl1\"\nmain = "), "{printed}");
+        let kl1 = program_to_kl1(&prog).unwrap();
+        assert!(kl1.starts_with(":- include(\"sub/a.kl1\").\n"), "{kl1}");
+        assert!(!kl1.contains(":- pred"), "{kl1}");
+        // The whole program, in the order the files were read.
+        let all = streamlog_core::expansion_to_string(&prog, Style::Unicode);
+        let (p, q) = (all.find("pred p").unwrap(), all.find("pred q").unwrap());
+        assert!(p < q, "{all}");
+    }
+
+    #[test]
+    fn the_rules_of_included_files_are_kept() {
+        let dir = files(
+            "rules",
+            &[
+                ("two.sl", "pred q : −int\nq(1) :- 0\ninclude \"lib.sl\"\nmain = 0\n"),
+                ("apart.kl1", ":- include(\"lib.sl\").\nq(2).\nmain :- true.\n"),
+                ("main.sl", "include \"other.sl\"\nmain = 0\n"),
+                ("other.sl", "main = 0\n"),
+                ("missing.sl", "\ninclude \"none.sl\"\nmain = 0\n"),
+                ("lib.sl", "pred q : −int\nq(0) :- 0\n"),
+            ],
+        );
+        let two = rejected(&dir, "two.sl");
+        assert!(
+            two[0].contains("lib.sl:1:1: `q` is declared in two files: in the root file at 1:1"),
+            "{two:?}"
+        );
+        let apart = rejected(&dir, "apart.kl1");
+        assert!(apart[0].starts_with("apart.kl1:2:1: a clause of `q` stands apart"), "{apart:?}");
+        let main = rejected(&dir, "main.sl");
+        assert!(main[0].contains("other.sl:1:1: the initial process stands in the root file"), "{main:?}");
+        let missing = rejected(&dir, "missing.sl");
+        assert!(missing[0].starts_with("missing.sl:2:1: cannot read the included file"), "{missing:?}");
+    }
+
+    #[test]
+    fn a_name_of_an_included_file_that_kl1_cannot_spell_is_refused_in_print() {
+        let dir = files(
+            "spell",
+            &[
+                ("colors.sl", "data color = Red | Green\next out : ch(color)\n"),
+                ("r.sl", "include \"colors.sl\"\nmain = out⟨Red⟩ . 0\n"),
+            ],
+        );
+        let (prog, _) = load_file(dir.join("r.sl")).unwrap();
+        // The root alone is printed, and it uses `Red`, which KL1 reads as a variable.
+        let why = program_to_kl1(&prog).unwrap_err();
+        assert!(why.contains("the constructor `Red`"), "{why}");
+        assert!(program_to_string(&prog, Style::Unicode).contains("out⟨Red⟩"));
+    }
+
+    #[test]
+    fn text_without_a_file_may_include_modules_but_no_files() {
+        load_kl1(":- include(numkit).\n:- ext out : ch(int).\nmain :- once numkit::gcd(4, 6, G), out ! G.\n")
+            .unwrap();
+        let why = refused("include \"a.sl\"\nmain = 0", Syntax::Formal);
+        assert!(why.contains("given without a directory") && why.contains("load_file"), "{why}");
+        // The parsers alone resolve nothing.
+        let why = parse_formal("include listkit\nmain = 0").unwrap_err().msg;
+        assert!(why.contains("resolved by the loader"), "{why}");
+        let why = refused("include lists\nmain = 0", Syntax::Formal);
+        assert!(why.contains("no module `lists`; its modules are listkit, mapkit, numkit"), "{why}");
+    }
+
+    #[test]
+    fn every_name_of_a_module_is_in_its_namespace() {
+        for (module, _) in MODULES {
+            let (prog, warnings) =
+                load_with_warnings(&format!(":- include({module}).\nmain :- true.\n"), Syntax::Kl1).unwrap();
+            assert!(warnings.is_empty(), "{module}: {warnings:?}");
+            assert!(!prog.sources.included.is_empty(), "{module}");
+            for (name, file) in &prog.sources.included {
+                assert!(name.as_str().starts_with(&format!("{module}::")), "{module} declares `{name}`");
+                assert_eq!(file, &format!("<{module}>"));
+            }
+        }
     }
 }

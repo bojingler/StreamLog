@@ -232,4 +232,20 @@ pub struct SProgram {
     /// translated: one entry per clause of a predicate (`None` for a clause it left as it
     /// was), one per clause of a procedure's clause set.
     pub written: BTreeMap<String, Vec<Option<SWritten>>>,
+    /// The `include` lines of the file, in order (docs/syntax.md, *Included files*). In a
+    /// program the loader has put together, those of the root file.
+    pub includes: Vec<(SInclude, Pos)>,
+    /// In a program the loader has put together from several files: the symbols that the
+    /// files other than the root declare, with the name of the file. The printers of the
+    /// program as written leave them out, since they print the root file.
+    pub included: BTreeMap<String, String>,
+}
+
+/// What an `include` line names (docs/syntax.md, *Included files*).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SInclude {
+    /// A file, relative to the directory of the file that includes it.
+    File(String),
+    /// A module of the standard library, such as `listkit`.
+    Module(String),
 }

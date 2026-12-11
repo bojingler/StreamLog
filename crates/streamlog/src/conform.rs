@@ -40,7 +40,7 @@ use streamlog_harness::{
 };
 use streamlog_pim::Batching;
 use streamlog_pim::code::Code;
-use streamlog_syntax::{Syntax, load, program_to_kl1};
+use streamlog_syntax::{Diag, Syntax, load_in, program_to_kl1};
 
 /// The machine the cases are run on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,11 +125,18 @@ fn operators(name: &str, program: &str) -> Vec<&'static str> {
     }
 }
 
-/// Parses, elaborates and checks a program; `Err` carries every diagnostic.
-fn checked(src: &str, syntax: Syntax) -> Result<Program, Vec<String>> {
-    let mut prog = load(src, syntax).map_err(|ds| ds.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+/// Parses, elaborates and checks a program; `Err` carries every diagnostic. `file` is the
+/// file it comes from, which its include lines are relative to, if it may include files.
+fn checked(src: &str, syntax: Syntax, file: Option<&Path>) -> Result<Program, Vec<String>> {
+    let mut prog = read(src, syntax, file)?;
     elaborate(&mut prog).map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     Ok(prog)
+}
+
+/// Parses and lowers a program; a diagnostic about an included file names it.
+fn read(src: &str, syntax: Syntax, file: Option<&Path>) -> Result<Program, Vec<String>> {
+    let shown = |d: &Diag| if d.file.is_some() { d.located("") } else { d.to_string() };
+    load_in(src, syntax, file).map(|(prog, _)| prog).map_err(|ds| ds.iter().map(shown).collect())
 }
 
 /// A program of a case, ready to run on the target.
@@ -165,9 +172,14 @@ impl Batches {
 }
 
 impl<'o> Subject<'o> {
-    fn new(options: &'o Options, src: &str, syntax: Syntax) -> Result<Subject<'o>, String> {
+    fn new(
+        options: &'o Options,
+        src: &str,
+        syntax: Syntax,
+        file: Option<&Path>,
+    ) -> Result<Subject<'o>, String> {
         let prog =
-            checked(src, syntax).map_err(|ds| format!("the program is rejected: {}", ds.join("; ")))?;
+            checked(src, syntax, file).map_err(|ds| format!("the program is rejected: {}", ds.join("; ")))?;
         let code = match options.target {
             Target::Psi => None,
             Target::Pim if options.device_extensions => Some(
@@ -409,7 +421,7 @@ impl Suite<'_> {
     }
 
     fn subject(&self, src: &str) -> Result<Subject<'_>, String> {
-        Subject::new(self.options, src, Syntax::Formal)
+        Subject::new(self.options, src, Syntax::Formal, None)
     }
 
     /// N1–N18 (§2.6): the verdict of the checker, and the reason of a rejection.
@@ -417,7 +429,7 @@ impl Suite<'_> {
         for path in self.files("static")? {
             let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = directive(&src, "case").unwrap_or_else(|| file_name(&path));
-            let result = match (directive(&src, "expect").as_deref(), checked(&src, Syntax::Formal)) {
+            let result = match (directive(&src, "expect").as_deref(), checked(&src, Syntax::Formal, None)) {
                 (Some("accept"), Ok(_)) => Ok("accepted".to_string()),
                 (Some("accept"), Err(ds)) => Err(format!("rejected: {}", ds.join("; "))),
                 (Some("reject"), Ok(_)) => Err("accepted, but the specification rejects it".to_string()),
@@ -449,13 +461,17 @@ impl Suite<'_> {
             }
             let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = directive(&src, "case").unwrap_or_else(|| file_name(&path));
-            let result = self.notation_case(&src, Syntax::of_path(&path.to_string_lossy()));
+            let result = self.notation_case(&src, &path);
             self.report.case(&name, result);
         }
         Ok(())
     }
 
-    fn notation_case(&self, src: &str, syntax: Syntax) -> Result<String, String> {
+    fn notation_case(&self, src: &str, path: &Path) -> Result<String, String> {
+        // A case may include files, from `notation/include/` (O38-O40); the case printed in
+        // the other syntax reads them from the same place.
+        let syntax = Syntax::of_path(&path.to_string_lossy());
+        let dir = Some(path);
         let print = |prog: &Program, syntax: Syntax| match syntax {
             Syntax::Formal => Ok(program_to_string(prog, Style::Unicode)),
             Syntax::Kl1 => program_to_kl1(prog),
@@ -465,14 +481,14 @@ impl Suite<'_> {
             Syntax::Kl1 => Syntax::Formal,
         };
         let mut variants = vec![(src.to_string(), syntax)];
-        if let Ok(prog) = load(src, syntax) {
+        if let Ok(prog) = read(src, syntax, dir) {
             variants.push((print(&prog, other)?, other));
         }
         let both = if variants.len() == 2 { "in both syntaxes" } else { "in its syntax" };
         if directive(src, "expect").as_deref() == Some("reject") {
             let reason = directive(src, "reason").ok_or("the case file gives no reason")?;
             for (text, syntax) in &variants {
-                match checked(text, *syntax) {
+                match checked(text, *syntax, dir) {
                     Ok(_) => {
                         return Err(format!(
                             "accepted in the {} syntax, but the case rejects it",
@@ -496,7 +512,7 @@ impl Suite<'_> {
             Some(file) => {
                 let core = self.read(&format!("notation/{file}"))?;
                 let prog =
-                    checked(&core, Syntax::Formal).map_err(|ds| format!("{file}: {}", ds.join("; ")))?;
+                    checked(&core, Syntax::Formal, dir).map_err(|ds| format!("{file}: {}", ds.join("; ")))?;
                 Some(canonical_to_string(&prog))
             }
             None => None,
@@ -506,11 +522,11 @@ impl Suite<'_> {
             return Err("the case file has no `% expands-to:`, `% events:` or `% expect: reject`".into());
         }
         for (text, syntax) in &variants {
-            let prog = checked(text, *syntax)
+            let prog = checked(text, *syntax, dir)
                 .map_err(|ds| format!("rejected in the {} syntax: {}", spelled(*syntax), ds.join("; ")))?;
             // `fmt` prints the notation, and what it prints reads back to itself.
             let printed = print(&prog, *syntax)?;
-            let again = load(&printed, *syntax).map_err(|ds| {
+            let again = read(&printed, *syntax, dir).map_err(|ds| {
                 format!("`fmt` in the {} syntax does not read back: {ds:?}\n{printed}", spelled(*syntax))
             })?;
             if print(&again, *syntax)? != printed {
@@ -529,7 +545,7 @@ impl Suite<'_> {
                 }
             }
             if let Some(events) = &events {
-                Subject::new(self.options, text, *syntax)?.uncontrolled(events)?;
+                Subject::new(self.options, text, *syntax, dir)?.uncontrolled(events)?;
             }
         }
         let what = match (&expected, &events) {
@@ -547,9 +563,8 @@ impl Suite<'_> {
             let syntax = Syntax::of_path(&path.to_string_lossy());
             let result = match directive(&src, "events") {
                 None => Err("the file has no `% events:` directive".to_string()),
-                Some(events) => {
-                    Subject::new(self.options, &src, syntax).and_then(|subject| subject.uncontrolled(&events))
-                }
+                Some(events) => Subject::new(self.options, &src, syntax, Some(&path))
+                    .and_then(|subject| subject.uncontrolled(&events)),
             };
             self.report.case(&file_name(&path), result);
         }

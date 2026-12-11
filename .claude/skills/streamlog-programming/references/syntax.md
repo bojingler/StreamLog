@@ -12,6 +12,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Implicit variables (KL1)
 - Operators, comparisons, conditions, lists
 - Patterns, clause sets and `_`
+- Included files and the standard library
 - Built-ins
 - Restrictions
 - Values in output, input and tests
@@ -299,6 +300,37 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
   (status 0). Names starting with `_` are not warned about.
 - **Lists.** Input lines may use list notation (`inl?[1,2]`); outputs write constructors,
   `cons(1,cons(2,nil))`. `([] : list(int))` is an ascription like `(nil : list(int))`.
+
+## Included files and the standard library
+
+| KL1-flavoured | Formal | Means |
+| --- | --- | --- |
+| `:- include("shapes.kl1").` | `include "shapes.sl"` | a file, relative to the directory of the including file |
+| `:- include(listkit).` | `include listkit` | a module of the standard library |
+
+- The program is the file you give the command and every file it includes, transitively;
+  each file is read once, so including a file twice, or two files including each other, is
+  fine. Each file keeps its own syntax: a `.kl1` file may include a `.sl` file.
+- Every data type, constructor, channel, table, predicate and procedure is declared in one
+  file; its clauses stand in that file; `main` stands in the file you run. Names are shared
+  across all files, in both directions.
+- A file without `main` is a file to include: `streamlog test` skips it, and `streamlog
+  check` refuses it on its own (`the program has no initial process`).
+- `streamlog fmt` prints the file you give it, with its include lines; `fmt --expand`
+  prints the whole program.
+- `include` is a reserved word.
+
+The library, in brief (docs/syntax.md, *The standard library*, has every signature and edge
+case). Every name carries its module's namespace:
+
+| Module | Predicates |
+| --- | --- |
+| `listkit` | `length`, `append`, `reverse`, `reverse_onto`, `nth` (from 0), `last`, `take`, `drop` (both total), `elem`*, `select`*, `permutation`*, `split(−, −, +)`*, `zip` (fails on unequal lengths), `concat`, `sum`, `rat_sum`, `msort` (canonical order, duplicates kept), `deal`, `merge`, `to_set`, `max`, `min` (fail on `[]`), `max_from`, `min_from` |
+| `mapkit` | maps are `set(pair(k, v))`, `{}` empty: `get(+k, +m, −v)`, `has`, `put` (replaces), `del`, `keys` (a set), `values` (a list, in key order), `of_list` (a later pair wins), `put_all`, `with_key`, `firsts`, `seconds` |
+| `numkit` | `between`*, `numlist`, `abs`, `rat_abs`, `sign`, `rat_sign`, `min`, `max` (any name-free type), `gcd` (`gcd(0, 0)` is 0), `gcd_nat`, `lcm`, `pow` (`pow(0, 0)` is 1, fails for a negative exponent), `isqrt`, `isqrt_from`, `divides(d, n)` (`d` divides `n`), `even`, `odd`, `rat_ceiling` |
+
+`*` marks the predicates that **enumerate**: one answer per solution, in order, so `once`
+takes the first and `all` collects them. The others have at most one answer.
 
 ## Built-ins
 

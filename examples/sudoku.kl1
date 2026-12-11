@@ -24,10 +24,8 @@
 :- ext given : ch(int).
 :- ext line : ch(int).
 
-% X is the digit at index I.
-:- pred cell(+list(int), +int, -int).
-cell([X | _], 0, X).
-cell([_ | T], I, X) :- I > 0, cell(T, I - 1, X).
+% The digit at index I of the grid is `listkit::nth(I, G, X)`, from the standard library.
+:- include(listkit).
 
 % R is G with the digit D at index I.
 :- pred put(+list(int), +int, +int, -list(int)).
@@ -40,7 +38,8 @@ put([X | T], I, D, [X | U]) :- I > 0, put(T, I - 1, D, U).
 seen(_, _, 9, S, S).
 seen(G, I, K, S0, S) :- K < 9,
     R = I div 9, C = I mod 9, B = R div 3 * 27 + C div 3 * 3,
-    cell(G, R * 9 + K, X1), cell(G, K * 9 + C, X2), cell(G, B + K div 3 * 9 + K mod 3, X3),
+    listkit::nth(R * 9 + K, G, X1), listkit::nth(K * 9 + C, G, X2),
+    listkit::nth(B + K div 3 * 9 + K mod 3, G, X3),
     set::insert(X1, S0, S1), set::insert(X2, S1, S2), set::insert(X3, S2, S3),
     seen(G, I, K + 1, S3, S).
 

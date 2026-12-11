@@ -118,6 +118,36 @@ pub enum WrittenBody {
     Proc(Proc),
 }
 
+/// Where a program read from several files comes from (docs/syntax.md, *Included files*).
+/// The program is one; this only tells the printers of the program as written what the root
+/// file holds, since `fmt` prints that file and not the files it includes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Sources {
+    /// The `include` lines of the root file, in order.
+    pub includes: Vec<Include>,
+    /// The data types, environment channels, tables, predicates and procedures that the
+    /// files other than the root declare, each with the name of its file.
+    pub included: BTreeMap<Symbol, String>,
+}
+
+impl Sources {
+    /// The file that declares the symbol a message names in `place` (such as `clause 2 of
+    /// mid` or `data point`), if that is a file other than the root.
+    pub fn file_of(&self, place: &str) -> Option<&str> {
+        let words = place.split(|c: char| c.is_whitespace() || c == '`' || c == ',');
+        words.filter_map(|w| self.included.get(&Symbol::new(w))).map(String::as_str).next()
+    }
+}
+
+/// What an `include` line names.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Include {
+    /// A file, as written: relative to the directory of the file that includes it.
+    File(String),
+    /// A module of the standard library, such as `listkit`.
+    Module(Symbol),
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Program {
     pub datas: Vec<DataDecl>,
@@ -154,6 +184,9 @@ pub struct Program {
     /// procedure one entry per clause of its clause set, which `proc_clauses` holds as one
     /// clause.
     pub written_clauses: BTreeMap<Symbol, Vec<Option<WrittenClause>>>,
+    /// The include lines of the root file and what the other files declare, for a program
+    /// read from several files; empty otherwise.
+    pub sources: Sources,
 }
 
 impl Drop for Program {
@@ -193,6 +226,7 @@ impl Program {
             conds: Vec::new(),
             written: None,
             written_clauses: BTreeMap::new(),
+            sources: Sources::default(),
         }
     }
 
@@ -266,6 +300,7 @@ impl Program {
         out.procs = self.procs.clone();
         out.decl_order = self.decl_order.clone();
         out.next_id = self.next_id;
+        out.sources = self.sources.clone();
         out.main = self.main.map(&mut Strip);
         out.clauses = self
             .clauses

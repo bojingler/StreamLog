@@ -425,6 +425,11 @@ fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
     // generated predicate that is not GPU-eligible) is said with the source it stands for.
     check(runnable.as_written(), false).map_err(|errors| elaborate::explain(errors, &generated))?;
     let mut original = std::mem::replace(prog, Program::empty());
+    // Where the program comes from stays with it (docs/syntax.md, *Included files*).
+    runnable.sources = original.sources.clone();
+    if let Some(annotated) = runnable.annotated.as_deref_mut() {
+        annotated.sources = original.sources.clone();
+    }
     let annotated = original.annotated.take();
     let written = match annotated {
         Some(a) => *a,

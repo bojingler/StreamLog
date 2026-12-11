@@ -1,0 +1,8 @@
+% case: O39-missing
+% Rejected: an included file that does not exist. The message stands at the include line.
+% expect: reject
+% reason: 7:1: cannot read the included file
+:- ext out : ch(int).
+
+:- include("include/O39-none.kl1").
+main :- out ! 1.

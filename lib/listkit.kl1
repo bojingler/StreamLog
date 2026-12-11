@@ -1,0 +1,135 @@
+% listkit: predicates over lists, a module of StreamLog's standard library.
+%
+%   :- include(listkit).          KL1-flavoured syntax
+%   include listkit               formal syntax
+%
+% Every name is qualified with `listkit::`. Indices count from 0. The predicates marked
+% "enumerates" have one answer per solution, in the order given; the others have at most
+% one answer for given inputs. docs/syntax.md, *The standard library*, is the reference.
+
+% The number of elements of L.
+:- pred listkit::length(+list('a), -int).
+listkit::length([], 0).
+listkit::length([_ | T], N) :- listkit::length(T, M), N = M + 1.
+
+% L followed by M.
+:- pred listkit::append(+list('a), +list('a), -list('a)).
+listkit::append([], M, M).
+listkit::append([H | T], M, [H | U]) :- listkit::append(T, M, U).
+
+% L in reverse order.
+:- pred listkit::reverse(+list('a), -list('a)).
+listkit::reverse(L, R) :- listkit::reverse_onto(L, [], R).
+
+% L in reverse order, followed by A.
+:- pred listkit::reverse_onto(+list('a), +list('a), -list('a)).
+listkit::reverse_onto([], A, A).
+listkit::reverse_onto([H | T], A, R) :- listkit::reverse_onto(T, [H | A], R).
+
+% The element at index I; fails when there is none.
+:- pred listkit::nth(+int, +list('a), -'a).
+listkit::nth(0, [H | _], H).
+listkit::nth(I, [_ | T], X) :- I > 0, listkit::nth(I - 1, T, X).
+
+% The last element; fails on [].
+:- pred listkit::last(+list('a), -'a).
+listkit::last([X], X).
+listkit::last([_, Y | T], X) :- listkit::last([Y | T], X).
+
+% The first N elements: all of them when N is at least the length, none when N =< 0.
+:- pred listkit::take(+int, +list('a), -list('a)).
+listkit::take(N, _, []) :- N =< 0.
+listkit::take(N, [], []) :- N > 0.
+listkit::take(N, [H | T], [H | R]) :- N > 0, listkit::take(N - 1, T, R).
+
+% L without its first N elements: [] when N is at least the length, L when N =< 0.
+:- pred listkit::drop(+int, +list('a), -list('a)).
+listkit::drop(N, L, L) :- N =< 0.
+listkit::drop(N, [], []) :- N > 0.
+listkit::drop(N, [_ | T], R) :- N > 0, listkit::drop(N - 1, T, R).
+
+% Enumerates the elements of L, from the first. (`member` is the built-in for sets.)
+:- pred listkit::elem(-'a, +list('a)).
+listkit::elem(X, [X | _]).
+listkit::elem(X, [_ | T]) :- listkit::elem(X, T).
+
+% Enumerates each element X of L with the rest R of L, from the first.
+:- pred listkit::select(-'a, +list('a), -list('a)).
+listkit::select(X, [X | T], T).
+listkit::select(X, [H | T], [H | R]) :- listkit::select(X, T, R).
+
+% Enumerates the permutations of L, those that keep the first elements first.
+:- pred listkit::permutation(+list('a), -list('a)).
+listkit::permutation([], []).
+listkit::permutation(L, [X | P]) :- listkit::select(X, L, R), listkit::permutation(R, P).
+
+% Enumerates the ways to split L into a prefix A and a suffix B, shortest prefix first.
+:- pred listkit::split(-list('a), -list('a), +list('a)).
+listkit::split([], L, L).
+listkit::split([H | A], B, [H | T]) :- listkit::split(A, B, T).
+
+% The pairs of the elements of two lists of the same length; fails when the lengths differ.
+:- pred listkit::zip(+list('a), +list('b), -list(pair('a, 'b))).
+listkit::zip([], [], []).
+listkit::zip([X | S], [Y | T], [pair(X, Y) | R]) :- listkit::zip(S, T, R).
+
+% The lists of L, one after the other.
+:- pred listkit::concat(+list(list('a)), -list('a)).
+listkit::concat([], []).
+listkit::concat([L | Ls], R) :- listkit::concat(Ls, R0), listkit::append(L, R0, R).
+
+% The sum of a list of integers; 0 for [].
+:- pred listkit::sum(+list(int), -int).
+listkit::sum([], 0).
+listkit::sum([X | T], S) :- listkit::sum(T, S0), S = X + S0.
+
+% The sum of a list of rationals; 0 for [].
+:- pred listkit::rat_sum(+list(rat), -rat).
+listkit::rat_sum([], 0).
+listkit::rat_sum([X | T], S) :- listkit::rat_sum(T, S0), S = X + S0.
+
+% L sorted in the canonical order, duplicates kept (merge sort).
+:- pred listkit::msort(+list(''a), -list(''a)).
+listkit::msort([], []).
+listkit::msort([X], [X]).
+listkit::msort([X, Y | T], S) :-
+    listkit::deal([X, Y | T], A, B),
+    listkit::msort(A, SA), listkit::msort(B, SB),
+    listkit::merge(SA, SB, S).
+
+% Deals L into two lists, as cards: A takes the elements at even indices, B those at odd ones.
+:- pred listkit::deal(+list('a), -list('a), -list('a)).
+listkit::deal([], [], []).
+listkit::deal([X | T], [X | B], A) :- listkit::deal(T, A, B).
+
+% Merges two lists sorted in the canonical order into one.
+:- pred listkit::merge(+list(''a), +list(''a), -list(''a)).
+listkit::merge([], L, L).
+listkit::merge([X | S], [], [X | S]).
+listkit::merge([X | S], [Y | T], [X | R]) :- X =< Y, listkit::merge(S, [Y | T], R).
+listkit::merge([X | S], [Y | T], [Y | R]) :- Y < X, listkit::merge([X | S], T, R).
+
+% The set of the elements of L.
+:- pred listkit::to_set(+list(''a), -set(''a)).
+listkit::to_set([], {}).
+listkit::to_set([X | T], S) :- listkit::to_set(T, S0), set::insert(X, S0, S).
+
+% The greatest element in the canonical order; fails on [].
+:- pred listkit::max(+list(''a), -''a).
+listkit::max([X | T], M) :- listkit::max_from(T, X, M).
+
+% The greatest of M0 and the elements of L.
+:- pred listkit::max_from(+list(''a), +''a, -''a).
+listkit::max_from([], M, M).
+listkit::max_from([X | T], M0, M) :- X =< M0, listkit::max_from(T, M0, M).
+listkit::max_from([X | T], M0, M) :- M0 < X, listkit::max_from(T, X, M).
+
+% The least element in the canonical order; fails on [].
+:- pred listkit::min(+list(''a), -''a).
+listkit::min([X | T], M) :- listkit::min_from(T, X, M).
+
+% The least of M0 and the elements of L.
+:- pred listkit::min_from(+list(''a), +''a, -''a).
+listkit::min_from([], M, M).
+listkit::min_from([X | T], M0, M) :- M0 =< X, listkit::min_from(T, M0, M).
+listkit::min_from([X | T], M0, M) :- X < M0, listkit::min_from(T, X, M).

@@ -7,6 +7,10 @@ use streamlog_core::Integer;
 pub struct Pos {
     pub line: u32,
     pub col: u32,
+    /// The file of a program read from several (docs/syntax.md, *Included files*): an index
+    /// into the names the loader returns, 0 for the root file. Displaying a position shows
+    /// the line and column only; the caller names the file.
+    pub file: u32,
 }
 
 impl fmt::Display for Pos {
@@ -139,14 +143,27 @@ pub struct Token {
 pub struct Diag {
     pub pos: Option<Pos>,
     pub msg: String,
+    /// The file it is about, if that is not the root file of the program: a file that the
+    /// root includes (docs/syntax.md, *Included files*).
+    pub file: Option<String>,
 }
 
 impl Diag {
     pub fn at(pos: Pos, msg: impl Into<String>) -> Diag {
-        Diag { pos: Some(pos), msg: msg.into() }
+        Diag { pos: Some(pos), msg: msg.into(), file: None }
     }
     pub fn new(msg: impl Into<String>) -> Diag {
-        Diag { pos: None, msg: msg.into() }
+        Diag { pos: None, msg: msg.into(), file: None }
+    }
+
+    /// The diagnostic with the name of its file in front, `root` if it is about the root
+    /// file: `prog.kl1:3:5: …`, or `lib/geo.kl1:7:1: …` for an included file.
+    pub fn located(&self, root: &str) -> String {
+        let file = self.file.as_deref().unwrap_or(root);
+        match self.pos {
+            Some(_) => format!("{file}:{self}"),
+            None => format!("{file}: {self}"),
+        }
     }
 }
 
@@ -179,12 +196,17 @@ fn is_ident_continue(c: char) -> bool {
 
 /// Splits source text into tokens. `%` starts a comment that runs to the end of the line.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
+    lex_file(src, 0)
+}
+
+/// Splits the text of the file with the given index into tokens (see [`Pos::file`]).
+pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
     while i < chars.len() {
         let c = chars[i];
-        let pos = Pos { line, col };
+        let pos = Pos { line, col, file };
         let advance = |n: usize, i: &mut usize, col: &mut u32| {
             *i += n;
             *col += n as u32;
@@ -370,7 +392,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         advance(len, &mut i, &mut col);
         out.push(Token { tok, pos });
     }
-    out.push(Token { tok: Tok::Eof, pos: Pos { line, col } });
+    out.push(Token { tok: Tok::Eof, pos: Pos { line, col, file } });
     Ok(out)
 }
 

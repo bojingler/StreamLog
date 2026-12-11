@@ -7,11 +7,10 @@
 //! end with a full stop, and a variable that no binder introduces is bound by `∃` at the
 //! front of its clause, with its type inferred from the declarations.
 
-use crate::anon::{anonymize, is_anonymous};
+use crate::anon::is_anonymous;
 use crate::ast::*;
-use crate::clauses::translate;
-use crate::lexer::{Diag, Pos, Tok, capacity, lex};
-use crate::parser::{MAX_NESTING, Parser, starts_operand};
+use crate::lexer::{Diag, Pos, Tok, capacity, lex_file};
+use crate::parser::{MAX_NESTING, Parser, finish, no_includes, starts_operand};
 use std::collections::BTreeMap;
 use streamlog_core::{DataDecl, Infer, Symbol, Ty, builtin, prelude};
 
@@ -817,21 +816,61 @@ pub(crate) fn close_binders(
 /// Parses a program in the KL1-flavoured syntax into a surface tree of the formal syntax,
 /// with every implicit variable bound.
 pub fn parse_kl1(src: &str) -> Result<SProgram, Diag> {
-    let mut p = Parser::new(lex(src)?);
+    let mut prog = read_kl1(src, 0)?;
+    no_includes(&prog)?;
+    finish(&mut prog, &[])?;
+    Ok(prog)
+}
+
+/// Reads the text of one file of the KL1-flavoured syntax: its items and its include lines,
+/// before anything is translated. `file` is its index in the program (see [`Pos::file`]).
+pub(crate) fn read_kl1(src: &str, file: u32) -> Result<SProgram, Diag> {
+    let mut p = Parser::new(lex_file(src, file)?);
     let mut items = Vec::new();
+    let mut includes = Vec::new();
     while p.peek() != &Tok::Eof {
+        if let Some(line) = include(&mut p)? {
+            includes.push(line);
+            continue;
+        }
         items.extend(item(&mut p)?);
     }
-    let mut prog = SProgram { items, kl1: true, ..SProgram::default() };
-    let mut seen = anonymize(&mut prog)?;
-    translate(&mut prog, &mut seen)?;
-    close_all(&mut prog, None)?;
-    Ok(prog)
+    Ok(SProgram { items, includes, kl1: true, ..SProgram::default() })
+}
+
+/// An include directive, if one begins here: `:- include("geo.kl1").` names a file,
+/// `:- include(listkit).` a module of the library (docs/syntax.md, *Included files*).
+fn include(p: &mut Parser) -> PResult<Option<(SInclude, Pos)>> {
+    let directive = p.peek() == &Tok::ColonDash
+        && matches!(p.peek_at(1), Tok::Ident(w) if w == "include")
+        && p.peek_at(2) == &Tok::LParen;
+    if !directive {
+        return Ok(None);
+    }
+    let pos = p.pos();
+    p.bump();
+    p.bump();
+    p.bump();
+    let target = match p.bump() {
+        Tok::Str(path) => SInclude::File(path),
+        Tok::Ident(module) => SInclude::Module(module),
+        other => {
+            return Err(Diag::at(
+                pos,
+                format!(
+                    "expected a file name in quotes or the name of a module after `include(`, found {other}"
+                ),
+            ));
+        }
+    };
+    p.expect(&Tok::RParen)?;
+    p.expect(&Tok::Dot)?;
+    Ok(Some((target, pos)))
 }
 
 /// Binds the implicit variables of every clause and of the initial process (`close`). In
 /// the formal syntax, `formal` says which items have an anonymous variable in their body
-/// ([`anonymize`]); only those are looked at, for their anonymous variables.
+/// (`crate::anon::anonymize`); only those are looked at, for their anonymous variables.
 pub(crate) fn close_all(prog: &mut SProgram, formal: Option<&[bool]>) -> PResult<()> {
     let decls = Decls::of(prog);
     for (i, item) in prog.items.iter_mut().enumerate() {

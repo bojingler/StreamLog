@@ -17,6 +17,7 @@ correct as the implementation changes.
 8. Counting with integers: operators and conditions
 9. Generic predicates, folds over a set, and rationals
 10. Clause sets with guards: an account
+11. The standard library
 
 ## 1. A result through a future
 
@@ -282,3 +283,44 @@ d) | out⟨d⟩ . 0`, and an identifier in a head that names no declared constan
 variable: a misspelt `clse` would match every request. The clauses after it are then
 refused as unreachable, with a note on the spelling, and `streamlog check` warns that
 `clse` occurs only once in its clause.
+
+## 11. The standard library
+
+`:- include(listkit).` and its siblings bring in predicates written in StreamLog and built
+into the binary, each name qualified with its module. Here a list of words is sorted,
+counted in a map, and summed. `listkit::msort` keeps duplicates. A map is a set of pairs:
+`mapkit::of_list` of the words paired with 0 gives every word the count 0, and
+`mapkit::put` replaces the pair of its key, so a count is read with `mapkit::get`, raised
+and put back. `listkit::elem` and `numkit::between` enumerate: `once` takes the first
+answer, `all` collects them.
+
+```kl1
+% events: sorted!cons("a",cons("a",cons("b",nil))) counts!cons(2,cons(1,nil)) total!3 first!"b" range!{2,3,4} ✓
+:- include(listkit).
+:- include(mapkit).
+:- include(numkit).
+:- ext sorted : ch(list(string)).
+:- ext counts : ch(list(int)).
+:- ext total : ch(int).
+:- ext first : ch(string).
+:- ext range : ch(set(int)).
+
+% The counts M0 with the count of each word of the list raised by one.
+:- pred tally(+list(string), +set(pair(string, int)), -set(pair(string, int))).
+tally([], M, M).
+tally([W | Ws], M0, M) :- mapkit::get(W, M0, N), mapkit::put(W, N + 1, M0, M1), tally(Ws, M1, M).
+
+main :- Words = ["b", "a", "a"],
+    once listkit::msort(Words, S), sorted ! S,
+    once listkit::zip(S, [0, 0, 0], Z), once mapkit::of_list(Z, Zero),
+    once tally(S, Zero, M), once mapkit::values(M, V), counts ! V,
+    once listkit::sum(V, T), total ! T,
+    once listkit::elem(F, Words), first ! F,
+    R = all(X : numkit::between(2, 4, X)), range ! R.
+```
+
+Which predicates enumerate, and the edge cases (`zip` of unequal lengths fails, `pow(0,
+0)` is 1, `gcd(0, 0)` is 0, `divides(d, n)` reads "d divides n"), are listed in
+[syntax.md](syntax.md), *Included files and the standard library*. A program of your own
+in several files works the same way: `:- include("shapes.kl1").`, each file read once,
+each name declared in one of them.

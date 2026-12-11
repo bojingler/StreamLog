@@ -422,7 +422,7 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
 - Operator and list notation is implemented since `0.1.10` (*Decided*, item 22;
   `docs/syntax.md`, *Operators and lists*). Left of it: the program generators of the
   property tests write no expressions yet, so the differential tests and the theorems as
-  properties run programs without notation; the conformance cases O1–O37 and the random
+  properties run programs without notation; the conformance cases O1–O40 and the random
   edits of the fuzz test are what exercise the elaboration so far.
 - Patterns in the heads of pure clauses, clause sets with patterns and guards for
   procedures (a chain of `if`s in textual order, proved exhaustive and without unreachable
@@ -430,9 +430,12 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   (*Decided*, items 24 to 27 and 31; `docs/syntax.md`, *Patterns and clause sets*). This
   gives KL1 its notation back without its suspension: an input is ground when a procedure
   is called, so a match never waits, and waiting stays where it is written, at a receive or
-  a `wait`. Next: included files, and a standard library written in StreamLog over the
-  prelude, with lists, finite maps as sets of pairs and numeric functions (*Decided*, items
-  28 to 30); the even naming of its modules is to be settled first.
+  a `wait`.
+- Included files and the standard library, `listkit`, `mapkit` and `numkit`, written in
+  StreamLog over the prelude and built into the binary, are implemented since `0.1.14`
+  (*Decided*, items 28 to 30; `docs/syntax.md`, *Included files*, *The standard
+  library*). Left of it: modules that hide their helpers (export lists), which would need
+  scopes; a library of the host side (files, a clock), which is 0.4's.
 
 **Tools.**
 
@@ -837,17 +840,27 @@ user and, where it reached the language, by specification v0.11:
     predicate or procedure and the rows of a table stand with its declaration; the initial
     process stands in the root file. `fmt --expand` prints the files in a fixed order, so
     that its output is reproducible, and `docs/syntax.md` says what happens to a name that
-    one syntax cannot spell in the other.
+    one syntax cannot spell in the other. Implemented in `0.1.14` (O38, O39).
 29. **The names of the library** (Q6). One namespace and plain names in 0.2. A loader may
     rename a module's private predicates apart, since their names occur in no trace
     (Appendix C), so only the documented names can clash; constructors cannot be renamed.
     The names are to be even across the modules, where the proposal gave `maps` a prefix
-    and `lists` and `numbers` common names such as `sum`, `min` and `max`.
+    and `lists` and `numbers` common names such as `sum`, `min` and `max`. Settled by the
+    user on 2026-12-11, after v0.11 opened qualified names: the modules use them, and a
+    module is not named close to a built-in namespace, so `listkit`, not `lists` beside
+    `list::`. The modules are `listkit`, `mapkit` and `numkit`, and every name a module
+    declares is in its namespace, helpers included, so nothing is renamed and nothing is
+    hidden: `listkit::append`, `mapkit::get`, `numkit::gcd`. A name for integers is plain,
+    its version for rationals begins with `rat_`. Implemented in `0.1.14` (O40).
 30. **The modules** (Q7): `lists`, `maps` and `numbers`, with these pinned down first:
     `zip` on lists of unequal length; `map_get` when a set holds two pairs for one key;
     `pow(0, 0)`, `gcd(0, 0)` and the argument order of `divides`; `abs` beside `rat_abs`
     and `sum` at `int` only, which are inconsistent. The documentation says which
-    predicates enumerate.
+    predicates enumerate. Implemented in `0.1.14` as `listkit`, `mapkit` and `numkit`
+    (item 29): `zip` fails on unequal lengths; `get` gives every value of a key, the least
+    first; `pow(0, 0)` is 1, a negative exponent fails; `gcd(0, 0)` is 0; `divides(d, n)`
+    says that `d` divides `n`; `sum` and `rat_sum`, `abs` and `rat_abs` (docs/syntax.md,
+    *The standard library*).
 31. **`_` is anonymous** everywhere, in both syntaxes (Q8), and a named variable that occurs
     only once gets a warning: in the formal syntax a misspelt constant in a pure head would
     otherwise match everything silently, and exhaustiveness catches that only for

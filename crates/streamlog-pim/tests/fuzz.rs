@@ -90,9 +90,15 @@ fn conformance(root: &Path, out: &mut Vec<(String, String)>) {
             continue;
         }
         let suite = dir.file_name().unwrap().to_string_lossy().to_string();
-        for path in files(&dir) {
+        // Files that cases include (`notation/include/`) are parts of programs, not programs.
+        for path in files(&dir).into_iter().filter(|p| p.is_file()) {
             let file = format!("{suite}/{}", path.file_name().unwrap().to_string_lossy());
             let text = std::fs::read_to_string(&path).unwrap();
+            // A case that includes files is read from its file; the edits work on text
+            // alone. (Including a module of the library needs no file.)
+            if text.contains("include \"") || text.contains("include(\"") {
+                continue;
+            }
             match path.extension().and_then(|e| e.to_str()) {
                 Some("sl" | "kl1") => {
                     let over = text

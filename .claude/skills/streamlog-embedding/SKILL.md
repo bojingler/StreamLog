@@ -32,7 +32,12 @@ The steps are always the same:
 
 1. **Parse**: `streamlog_syntax::load(src, Syntax::Kl1 | Syntax::Formal)` returns a
    `Program` or diagnostics (`Display`). `Syntax::of_path(path)` picks the syntax by file
-   extension.
+   extension. Text may include modules of the standard library (`:- include(listkit).`).
+   A program that includes files is read from its file: `streamlog_syntax::load_file(path)`
+   returns the program and its warnings, and resolves each include line relative to the
+   including file; `load_in(src, syntax, Some(path))` does the same for text you already
+   read from `path`. A diagnostic about an included file carries its name in `Diag::file`,
+   and `d.located("prog.kl1")` prints it in front, as `streamlog check` does.
 2. **Check and elaborate**: `streamlog_check::elaborate(&mut prog)`. It type-checks the
    program and expands its operator and list notation (`X + 1`, `if X > 0, … then`,
    `[H | T]`) in place into the calls of the built-ins that run; the diagnostics speak of

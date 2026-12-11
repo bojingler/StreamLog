@@ -78,7 +78,7 @@ use streamlog_check::elaborate;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
-use streamlog_syntax::{Syntax, expansion_to_kl1, load_with_warnings, program_to_kl1};
+use streamlog_syntax::{Syntax, expansion_to_kl1, load_in, program_to_kl1};
 
 const USAGE: &str = "usage:
   streamlog check <file>
@@ -137,23 +137,27 @@ fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
         eprintln!("streamlog: {path}: {e}");
         ExitCode::from(EX_NOINPUT)
     })?;
-    let loaded = load_with_warnings(&src, Syntax::of_path(path)).map(|(prog, warnings)| {
-        if warn {
-            for w in warnings {
-                eprintln!("{path}:{w}");
+    // The include lines of a file are relative to its directory (docs/syntax.md).
+    let loaded =
+        load_in(&src, Syntax::of_path(path), Some(std::path::Path::new(path))).map(|(prog, warnings)| {
+            if warn {
+                for w in warnings {
+                    eprintln!("{}", w.located(path));
+                }
             }
-        }
-        prog
-    });
+            prog
+        });
     let mut prog = loaded.map_err(|diags| {
         for d in diags {
-            eprintln!("{path}:{d}");
+            eprintln!("{}", d.located(path));
         }
         ExitCode::from(EX_REJECTED)
     })?;
+    let sources = prog.sources.clone();
     elaborate(&mut prog).map_err(|errors| {
         for e in errors {
-            eprintln!("{path}: {e}");
+            // A message about a declaration of an included file names that file.
+            eprintln!("{}: {e}", sources.file_of(&e.place).unwrap_or(path));
         }
         ExitCode::from(EX_REJECTED)
     })?;

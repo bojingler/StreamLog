@@ -16,6 +16,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Type parameters, the prelude and rationals
 - Operators, comparisons and conditions
 - Patterns, clause sets and `_`
+- Included files and the library
 - Declarations and syntax
 - Examples the test suite keeps honest
 
@@ -126,6 +127,21 @@ only once in its clause: `warning: X occurs only once in its clause; write _ if 
 else needs it, or check its spelling`. Fix the spelling, or write `_` (a name starting
 with `_` is not warned about either).
 
+## Included files and the library
+
+A message about an included file starts with its name: `shapes.kl1:4:1: …`, or
+`<listkit>:…` for a module of the library.
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `` `area` is declared in two files: in the root file at 7:1, and here `` | a name declared in two files of one program | keep one declaration; a clash with a module is reported at your declaration |
+| `` a clause of `area` stands apart from its declaration, which is in `shapes.sl` `` | clauses of a predicate or procedure in a file other than its declaration's | move the clauses next to the declaration |
+| `the initial process stands in the root file, and this file is included` | `main` in an included file | keep `main` in the file you run; a file to include has none |
+| `cannot read the included file` | a wrong path; it is relative to the including file | fix the path |
+| `` the standard library has no module `lists`; its modules are listkit, mapkit, numkit `` | a misspelt module | `listkit`, `mapkit` or `numkit` |
+| `` would be read relative to the file that includes it, and this text was given without a directory `` | a host read text with `load_formal`/`load_kl1` | read it with `streamlog_syntax::load_file(path)` |
+| `the program has no initial process` | `streamlog check` on a file meant to be included | check the file that includes it |
+
 ## Declarations and syntax
 
 | Message (abridged) | Cause | Fix |
@@ -186,6 +202,22 @@ Ext: out : ch(int)
 proc make : −int
 make(y) :- (y = 7) . 0
 P₀ = (∃x:int) spawn make(x) . out⟨x⟩ . 0
+```
+
+```kl1
+% expect-error: `listkit::sum` is declared in two files
+:- include(listkit).
+:- ext out : ch(int).
+:- pred listkit::sum(+list(int), -int).
+listkit::sum(_, 0).
+main :- once listkit::sum([1], S), out ! S.
+```
+
+```sl
+% expect-error: the standard library has no module `lists`
+include lists
+Ext: out : ch(int)
+P₀ = out⟨1⟩ . 0
 ```
 
 ```kl1

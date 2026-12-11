@@ -12,13 +12,13 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 
 | Command | What it does |
 | --- | --- |
-| `streamlog check <file>` | parse and type-check; status 0 or 65. Also warns, on standard error, about a named variable that occurs only once in its clause (`file:line:col: warning: …`); warnings leave the status at 0 |
+| `streamlog check <file>` | parse and type-check; status 0 or 65. Also warns, on standard error, about a named variable that occurs only once in its clause (`file:line:col: warning: …`); warnings leave the status at 0. A program of several files is checked from the file with `main`; a message about another file starts with its name |
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and whether some run never ends |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
-| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`; combine with `--kl1`, `--formal` or `--ascii` |
+| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
@@ -161,6 +161,9 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 - `% max-steps: <n>`: the step limit of the reference runs of this file (default 100000);
   raise it for a long search.
 - A file without any of these lines is only type-checked.
+- A file without `main` is a file for others to include: `test` skips it (`skip …`) and
+  checks it through the files that include it. So a test directory may hold shared
+  declarations, `:- include("common.kl1").`, next to the tests.
 
 ```sh
 streamlog test tests/                      # every .sl and .kl1 file below tests/
@@ -175,7 +178,7 @@ otherwise). The reference runs check the typing of the state after every transit
 a long search that is most of their time, and `--no-validate` leaves it out. Every trace
 must be one of the allowed ones, and every run must end with status 0–4. It prints `ok`
 or `FAIL` per file, a failing file with its first wrong trace, the allowed ones and the
-diagnostics, and a count at the end. Exit status: 0 all passed, 1 something failed, 64
+diagnostics, and a count of the files tested at the end. Exit status: 0 all passed, 1 something failed, 64
 usage, 66 a path that does not exist, 69 a device this machine does not have.
 
 Keep test programs small. A program whose behaviour depends on input is best tested with

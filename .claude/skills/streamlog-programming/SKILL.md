@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, and patterns in clause heads with clause sets and guards for procedures. Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -12,7 +12,7 @@ type, mode and linearity checker before it runs, and the checker is right more o
 intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
 before you go on.
 
-## The model in sixteen rules
+## The model in seventeen rules
 
 1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
    effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
@@ -98,6 +98,14 @@ before you go on.
     that check, so the last clause has no guard, and is usually one of variables. `_` is a
     fresh variable at each occurrence; `streamlog check` warns about a named variable used
     only once.
+17. **Files and the standard library.** `:- include("shapes.kl1").` or `include
+    "shapes.sl"` adds a file, relative to the including one, in either syntax; each file is
+    read once. Every name is declared in one file, its clauses with it, and `main` stands
+    in the file you run. `:- include(listkit).` brings in a module of the library, built
+    into the binary: `listkit` (lists), `mapkit` (maps as `set(pair(k, v))`), `numkit`
+    (numbers). Their names are qualified, `listkit::append`, so yours never clash. Before
+    writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
+    map lookup, use the library's.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -141,7 +149,9 @@ checker and give the stated traces on both machines:
 - counting with integers: a range of numbers by recursion with operators, a filtered
   `all`, and a test that chooses a branch;
 - a generic predicate at two types, a fold over a set with `set::to_list`, and rationals;
-- patterns in pure clauses, and a server whose requests are a clause set with a guard.
+- patterns in pure clauses, and a server whose requests are a clause set with a guard;
+- the standard library: sorting, counting and looking up with `listkit`, `mapkit` and
+  `numkit`, and which of their predicates enumerate.
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -154,15 +164,16 @@ Don't invent these. Each has a usual workaround:
 | Missing | Instead |
 | --- | --- |
 | operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
-| a fold over a set (sum, product) | `set::to_list`, then recursion over the list |
+| a fold over a set (sum, product) | `set::to_list`, then `listkit::sum` or a recursion over the list |
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
 | negation, cut, assert | `if … then … else …`; tables are fixed at load time |
 | aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
+| `map`, `filter`, `fold` over a list | no higher-order predicates: one recursive predicate per fold, as `listkit::sum` is |
 | floating point | `rat`, exact; there is no conversion to or from strings yet |
 | rendezvous channels | capacity 1 and a reply channel |
-| modules, imports, private names | one file per program; a qualified name of your own (`geo::area`) keeps a family of names apart, but it is spelling only and opens no scope |
+| private names, export lists | every name of every file of a program is visible to all of them; a namespace of your own (`geo::area`) keeps a family of names apart, but it is spelling only and opens no scope |
 
 A server that waits on its inbox after its last client has gone is *deadlocked* in the
 sense of the language (exit status 2), not idle. Stop servers with a message.

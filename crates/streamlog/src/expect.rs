@@ -23,7 +23,7 @@ use streamlog_check::elaborate;
 use streamlog_core::Program;
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
-use streamlog_syntax::{Syntax, load};
+use streamlog_syntax::{Syntax, has_initial_process, load_in};
 
 pub struct Options {
     pub paths: Vec<String>,
@@ -72,12 +72,18 @@ fn directives(src: &str, key: &str) -> Vec<String> {
     src.lines().filter_map(|line| line.strip_prefix(&prefix).map(|rest| rest.trim().to_string())).collect()
 }
 
-/// A program read, elaborated and checked, or the messages that reject it.
+/// A program read, elaborated and checked, or the messages that reject it. Its include
+/// lines are relative to its file.
 fn checked(name: &str, src: &str, syntax: Syntax) -> Result<Program, Vec<String>> {
-    let mut prog =
-        load(src, syntax).map_err(|diags| diags.iter().map(|d| format!("{name}:{d}")).collect::<Vec<_>>())?;
-    elaborate(&mut prog)
-        .map_err(|errors| errors.iter().map(|e| format!("{name}: {e}")).collect::<Vec<_>>())?;
+    let (mut prog, _) = load_in(src, syntax, Some(Path::new(name)))
+        .map_err(|diags| diags.iter().map(|d| d.located(name)).collect::<Vec<_>>())?;
+    let sources = prog.sources.clone();
+    elaborate(&mut prog).map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| format!("{}: {e}", sources.file_of(&e.place).unwrap_or(name)))
+            .collect::<Vec<_>>()
+    })?;
     Ok(prog)
 }
 
@@ -95,29 +101,43 @@ pub fn test(options: &Options) -> ExitCode {
             return ExitCode::from(EX_UNAVAILABLE);
         }
     }
-    let mut failed = 0;
+    let (mut failed, mut skipped) = (0, 0);
     for file in &files {
-        if !one(file, options) {
-            failed += 1;
+        match one(file, options) {
+            Some(true) => {}
+            Some(false) => failed += 1,
+            None => skipped += 1,
         }
     }
-    println!("{} of {} files passed", files.len() - failed, files.len());
+    let tested = files.len() - skipped;
+    println!("{} of {tested} files passed", tested - failed);
     ExitCode::from(if failed == 0 { 0 } else { 1 })
 }
 
-/// Tests one file and says how it went. True if it passed.
-fn one(file: &Path, options: &Options) -> bool {
+/// Tests one file and says how it went: true if it passed, `None` if it is a file for others
+/// to include, without an initial process, which is checked as part of the files that
+/// include it.
+fn one(file: &Path, options: &Options) -> Option<bool> {
     let name = file.display().to_string();
     let src = match std::fs::read_to_string(file) {
         Ok(src) => src,
         Err(e) => {
             println!("FAIL {name}: {e}");
-            return false;
+            return Some(false);
         }
     };
     let syntax = Syntax::of_path(&name);
-    let expected_errors = directives(&src, "expect-error");
-    let prog = checked(&name, &src, syntax);
+    if !has_initial_process(&src, syntax) {
+        println!("skip {name} (no initial process: a file to include)");
+        return None;
+    }
+    Some(judge(&name, &src, syntax, options))
+}
+
+/// Tests the program of one file.
+fn judge(name: &str, src: &str, syntax: Syntax, options: &Options) -> bool {
+    let expected_errors = directives(src, "expect-error");
+    let prog = checked(name, src, syntax);
     if !expected_errors.is_empty() {
         return match prog {
             Ok(_) => {
@@ -155,13 +175,13 @@ fn one(file: &Path, options: &Options) -> bool {
             return false;
         }
     };
-    let allowed = directives(&src, "events");
+    let allowed = directives(src, "events");
     if allowed.is_empty() {
         println!("ok   {name} (checked; it has no % events:)");
         return true;
     }
-    let input = directives(&src, "input");
-    let max_steps = match directives(&src, "max-steps").first() {
+    let input = directives(src, "input");
+    let max_steps = match directives(src, "max-steps").first() {
         None => options.max_steps,
         Some(n) => match n.replace('_', "").parse() {
             Ok(n) => n,
