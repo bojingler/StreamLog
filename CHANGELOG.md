@@ -10,12 +10,23 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.21` (2026-12-11), the twenty-first push after the release; `0.1.20`, `0.1.19`,
-`0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
+Version `0.1.22` (2026-12-11), the twenty-second push after the release; `0.1.21`, `0.1.20`,
+`0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.22)
+
+- Proofs: fresh variants exist (`proofs/StreamLog/Variants.lean`). That S-CALL can always
+  take variants of the clauses apart from a branch was the hypothesis `VariantsExist` of
+  Lemma 5(b). For the variants of §1.7 as a relation it is now a lemma: one renaming, built
+  from transpositions, moves every variable of the clauses of a predicate outside any
+  finite set (`Ren.apart`), and the clauses renamed by it are variants
+  (`variantsExist_of_clauses`). Lemma 5(b), "an S-rule applies", holds without hypotheses
+  for such a program (`lemma5_b_progress_clauses`). `lake build` 66 jobs; 3,671 constants
+  (1,618 theorems), only the three standard axioms.
 
 ### Added (0.1.21)
 

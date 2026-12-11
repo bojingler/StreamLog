@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (64 jobs)
+State of the build (v0.10.1, 2026-12-11): `lake build` succeeds (66 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (3618 constants, among them 1591 theorems and 1569
+with `Lean.collectAxioms` (3671 constants, among them 1618 theorems and 1595
 definitions, auxiliary ones included) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -65,6 +65,7 @@ statement at present (see "Open").
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
+| `Variants` | Fresh variants exist (§1.7): a renaming apart from any finite set (`Ren.apart`, from transpositions `Ren.swap`); `VariantsExist` for the variants of §1.7 (`variantsExist_of_clauses`); Lemma 5(b) without hypotheses for them (`lemma5_b_progress_clauses`) |
 | `RenameTask` | §3.1: the typing of a task is invariant under its renaming, its search status included (`TaskTyped.ren`, `WT.ren_task`, `theorem1_ren`); mgus and the reference traversal are equivariant (`IsMgu.ren`, `SStep.ren`, `DStep.ren`, `Trav.ren`); the variants of §1.7 as a relation (`clauseVariants`) satisfy the hypotheses this needs |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
@@ -112,7 +113,7 @@ section; **part** partly; **—** not formulated.
 | Lemma 4(iv) | `lemma4_iv` | `Expand` | P |
 | Lemma 5(a) | `lemma5_a`, `lemma5_a_sig` (`PresAux`) | `Search` | P |
 | Lemma 5(b), the step keeps branches well-moded | `lemma5_b'`, `lemma5_b_stack'` (unprimed: with the premise `MguTyped`); the case of a built-in, one case for every built-in: `WM.builtin` | `Search` | P\* (`Program.Ok`) |
-| Lemma 5(b), an S-rule applies; S-BUILTIN is never stuck; a call is a realized query | `lemma5_b_progress'` (unprimed: with the premise `MguExists`), `IsMgu.unifiable`, `WM.builtin_values`, `WM.call_realized` | `SearchProgress`, `Search` | P\* (`VariantsExist`) |
+| Lemma 5(b), an S-rule applies; S-BUILTIN is never stuck; a call is a realized query | `lemma5_b_progress'` (unprimed: with the premise `MguExists`), `IsMgu.unifiable`, `WM.builtin_values`, `WM.call_realized`; for the variants of §1.7, without hypotheses: `lemma5_b_progress_clauses` (`variantsExist_of_clauses`, `Ren.apart`) | `SearchProgress`, `Search`, `Variants` | P\* (`VariantsExist`); P for the variants of §1.7 |
 | Lemma 5(c) | `lemma5_c'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(d) | `lemma5_d'` (unprimed: with `MguTyped`), `lemma5_d_answer`, `lemma5_d_subst` | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(e1) | `lemma5_e1'`, `lemma5_e1_step'` (unprimed: with `MguTyped`), `lemma5_e1_root` | `Search` | P\* (`Program.Ok`) |
@@ -244,7 +245,7 @@ well-formed judgments, identification of tasks up to renaming).
 | Theorem 1 does not use Lemma 4(iii). A task is typed under some all-`ᵘ` context (§4.1), so the proof uses Lemma 1 with (U2)/(U3) directly. The case R1 (a variable fresh for the task but not for the context) is handled by restricting the context to the variables of the task (`Typed.restrictL`) instead of choosing another representative | `PresAux` | The sketch cites Lemma 4(iii); a different proof of the same statement |
 | The signature of a query is taken from the typing derivation, because a built-in has a signature for every instance of its schema (`lemma5_a_sig`) | `PresAux` | States ((query) admits any instance, §2.3); no effect on any statement |
 | R-SPAWN: the new task is typed under the spawner's context, not the empty one | `tstep_preserves` | States "the empty value context"; task typing only asks for some all-`ᵘ` context |
-| Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, proved: `mguExists`) and that fresh variants exist (`VariantsExist P`, a hypothesis because clause variants are a parameter of `Program`); `lemma5_b_progress'` has only the second | `lemma5_b_progress`, `lemma5_b_progress'` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
+| Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, proved: `mguExists`) and that fresh variants exist (`VariantsExist P`, a hypothesis because clause variants are a parameter of `Program`); `lemma5_b_progress'` has only the second. Since 2026-12-11 the second is **proved** for the variants of §1.7 as a relation (`clauseVariants`): one renaming, built from transpositions, moves every variable of the clauses outside any finite set (`Ren.apart`, `variantsExist_of_clauses`), and `lemma5_b_progress_clauses` has no hypothesis | `lemma5_b_progress`, `lemma5_b_progress'` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
 | Lemma 5(c) and (e1): a node is given by its path in `Node`, a path with history by `Star (HChild P)`; (d) by `Star (Move P)` | `Search` | States |
 | Lemma 4(iii-a): finiteness of `Γ'` and `Π` is a list that covers `dom Γ'` and `pv(Π)`; the premise `x' ≠ x` of R-EXISTS is not needed for the lifting | `lemma4_iiia`, `lemma4_iii_exists` | States (finite contexts, §2.1) |
 | Lemma 4(iii-b), new variable: `x''` is not a promise variable, `Π(x'') = none` | `lemma4_iiib_newvar` | Convention: (iii) is about a runtime task, where `pv(Π) = ∅` (§4.2, "Mixed contexts"); the Lean statement is for an arbitrary `Π` |

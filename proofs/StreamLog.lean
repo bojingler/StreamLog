@@ -28,3 +28,4 @@ import StreamLog.Closed
 import StreamLog.Observe
 import StreamLog.Rename
 import StreamLog.RenameTask
+import StreamLog.Variants
