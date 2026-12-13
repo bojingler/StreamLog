@@ -10,14 +10,31 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.33` (2026-12-13), the thirty-third push after the release; `0.1.32`,
-`0.1.31` and `0.1.30` (also 2026-12-13), `0.1.29`,
+Version `0.1.34` (2026-12-13), the thirty-fourth push after the release; `0.1.33`,
+`0.1.32`, `0.1.31` and `0.1.30` (also 2026-12-13), `0.1.29`,
 `0.1.28`, `0.1.27`,
 `0.1.26`, `0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.34)
+
+- Proofs: Lemma 10(c), finitely many instances, and R28 (`proofs/StreamLog/Instances.lean`).
+  The dependency graph of §1.9 is data (`DepGraph`: the declarations, their type
+  parameters, and their uses with the instance of each); a group is a set of declarations
+  that reach each other, and the rule on recursive groups is that a use inside a group has
+  parameters of the using declaration as type arguments (`DepGraph.WF`). The least set of
+  pairs that contains finitely many given pairs and is closed under uses is finite
+  (`lemma10_c`). The proof follows the sketch, with the acyclic order of the groups given
+  by the number of declarations reachable from a declaration, which falls when a use
+  leaves its group. R28 for `k = 4`: each declaration is a group of its own, `Inst` from
+  `d₁(0)` has one pair per declaration, and the type argument of `dᵢ₊₁` has `2^i`
+  occurrences of `int` for every `i`. Not modelled: that the graph is the one of the
+  program's clauses, and the admissible typing of §2.7 that supplies the first pairs.
+- `lake build` 80 jobs; 4,291 constants (1,980 theorems, 1,796 definitions), only the three
+  standard axioms.
 
 ### Added (0.1.33)
 

@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.33`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.34`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -541,8 +541,8 @@ template and the destination. Next, the rest of the search layer, with the schem
 built-ins, which the development has since `0.1.6`: Lemma 5(e2) at its final instances and
 (e3). For the type parameters of v0.10, which the
 development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely many
-instances) and R28, which need the dependency graph of the declarations in the model.
-Lemma 10(d) holds since `0.1.33` for every rule of §3.3–§3.6 as for the pure search: the
+instances) and R28 are proved since `0.1.34`, for the dependency graph of the declarations
+given as data. Lemma 10(d) holds since `0.1.33` for every rule of §3.3–§3.6 as for the pure search: the
 executions and traces of a program do not depend on the instances chosen in typing it.
 
 **Programs that must run** (in `examples/` since `0.1.11`, each held to its trace on both

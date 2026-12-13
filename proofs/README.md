@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-13): `lake build` succeeds (78 jobs)
+State of the build (v0.11, 2026-12-13): `lake build` succeeds (80 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4097 constants, among them 1890 theorems and 1722
+with `Lean.collectAxioms` (4291 constants, among them 1980 theorems and 1796
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -64,6 +64,7 @@ statement at present (see "Open").
 | `Instantiate` | Lemma 10(a); R26 derived from it |
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
+| `Instances` | Lemma 10(c): the dependency graph of §1.9 as data (`DepGraph`: declarations, their type parameters, their uses with instances), groups as mutual reachability, the rule on recursive groups (`DepGraph.WF`); `Inst` as the least set closed under uses (`InInst`) is finite (`lemma10_c`), by induction on the number of reachable declarations, which falls when a use leaves its group (`reachCount_lt`); R28 (`r28Graph`, `r28_wf`, `r28_inst`, `r28_inst_all`, `r28_ints`) |
 | `ObserveProc` | Lemma 10(d) for the rules of §3.3 to §3.6: erasure of processes, statuses, tasks and states (`Proc.erase`, `Status.erase`, `Task.erase`, `State.erase`); a variant `Bσ` has the erasure of `B` (`Proc.erase_tsubst`); every rule is matched on a state of the same erasure (`lstep_erase`, `raises_erase`, `tstep_erase`, `step_erase`), and so is every finite execution, with the same labels (`exec_erase`, `lemma10_d`) |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
 | `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
@@ -145,7 +146,7 @@ section; **part** partly; **—** not formulated.
 | Lemma 10(b), the variant at a closed instance has closed types | `Proc.tsubst_TClosed` (variants `Bσ`); for the program's variants the hypothesis `VariantsClosed` | `Closed` | P |
 | Lemma 10(b) (v0.10.1), closedness in the sense of §4.1 holds in the initial state and is preserved by every step; it is a condition of `Δ ⊢ S` (`WTC`), not a consequence (R30) | `initial_wtc`, `theorem1_closed`, `theorem1_closed_star`; from `WT.close`, `WTW.closeC`, `WT.toC`, `step_TClosed`; also `lemma10b` (from `WT` with closed `Δ` and `State.TClosed`) | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
 | Lemma 10(b) (v0.10.1), the goals of a search status are closed (§4.1, "no separate condition on `Ξ` is needed") | `WTC.search_closed`, `trav_GClosed`, `sstep_GClosed`; `Goal.tsubst_TClosed`; the fixture satisfies the hypothesis, `FxT.pt_variantsClosed` | `Closed` | P\* (`PredVariantsClosed`); the contexts of search branches not covered |
-| Lemma 10(c) | | | — |
+| Lemma 10(c) | `DepGraph.lemma10_c`: for a dependency graph satisfying §1.9 (`DepGraph.WF`: uses are of declarations, the instance of a use is in types over the parameters of the using declaration, and a use inside a group has parameters of the using declaration as type arguments), the least set of pairs that contains finitely many given pairs and is closed under uses is finite: one list holds every pair, each instance by its values on the parameters of its declaration. Proof as sketched: the number of declarations reachable from a declaration (`reachCount`) does not grow along a use and falls when the use leaves the group, which orders the groups without computing them; inside a group the values stay among those of the instance entered with (`from_group`); induction on that number (`from_finite`) | `Instances` | P (for the graph as data, see "Type parameters" below) |
 | Lemma 10(d), two variants at different instances differ only in written types | `Goal.erase_tsubst` | `Observe` | P |
 | Lemma 10(d), search steps and the reference traversal do not observe types | `sstep_erase`, `dstep_erase`, `trav_erase` (same answer substitutions at every instance of the query); the fixture satisfies the hypothesis, `FxT.pt_uniform` | `Observe` | P\* (`VariantsUniform`); part: not for the rules of §3.3–§3.6 |
 | Lemma 10(d), the rules of §3.3–§3.6 and executions | `lstep_erase`: a transition of a task is matched by every task with the same erasure, with the same label, the same effect on `Φ` and `M`, and a result with the same erasure, one case for each of the 25 rules of `LStep`; `raises_erase`, `tstep_erase` (R-END, R-PAR, R-SPAWN, R-ERROR and the task rules, with the `ν`-binders of the other tasks unchanged by erasure), `step_erase` (with R-HALT-✓ and R-HALT-δ); `exec_erase`: every finite execution (`Exec`) is matched with the same labels; `lemma10_d`: the initial process at two instances has the same executions up to erasure, so the same traces | `ObserveProc` | P\* (`VariantsUniform`, `ProcVariantsUniform`: the variants of a predicate or procedure at two instances differ only in written types and instances, as variants `Gσ`, `Bσ` do) |
@@ -179,8 +180,11 @@ are in `PresAux`.
 
 R1–R27, R29 and R30 are checked examples, in `Regression` (static layer),
 `RegressionDyn` (dynamic layer) and `RegressionTP` (type parameters and
-integer literals), each before the proofs that depend on it. R28 is about
-Lemma 10(c) and is not formulated (see "Open").
+integer literals), each before the proofs that depend on it. R28 is checked
+with Lemma 10(c) in `Instances`, for `k = 4`: the chain satisfies the rule on
+groups (`r28_wf`), `Inst` from `d₁` at `int` is one pair per declaration
+(`r28_inst`, `r28_inst_all`), and the type argument of `dᵢ₊₁` has `2^i`
+occurrences of `int` for every `i` (`r28_ints`).
 R25 is checked as far as the development states it: `⟦int::div⟧` has no
 tuple `(1, 0, v)`, `int::div(1, 0, ·)` has no completion, and the traversal
 of `p25(x)` is exhausted without an answer (`trav_p25`). Its first column,
@@ -294,6 +298,7 @@ well-formed judgments, identification of tasks up to renaming).
 | Search statuses have no closedness condition in `WTC`; their goals are closed by `WTC.search_closed`, given `PredVariantsClosed`. The contexts under which search branches are typed are not shown to be closed (`WellModed` takes some all-`ᵘ` context), and `Realized` does not ask for a closed context: a realized query of v0.10.1 (§3.4, closed `Γ'`) is realized in the sense of `Realized`, so the statements about `Realized` cover it. For R26 the branch of the variant at the closed instance is checked directly | `Closed`, `ConfigTyping`, `RegressionTP` | States (§3.4 and §4.1 of v0.10.1; §4 "Type parameters") |
 | `Program.Ok` asks that the variants for a `Ref` be well-typed at the instance of the signature at that `Ref` (`pureOk`, `procOk`). Lemma 10(a) derives this for variants `Bσ` of a clause that is well-typed with its parameters (`PureClauseOk.inst`, `ProcClauseOk.inst`); it is not derived for `Program` in general, because variants are a parameter of `Program` | `ConfigTyping`, `Instantiate` | States (§4 "Type parameters", by Lemma 10(a)) |
 | `VariantsClosed P` (procedure variants at closed instances have closed written types), `PredVariantsClosed P` (the same for predicate variants) and `VariantsUniform P` (the variants of a predicate at two instances differ only in written types and instances) are hypotheses for the same reason. They hold for variants of the form `Bσ`, `Gσ` (`Proc.tsubst_TClosed`, `Goal.tsubst_TClosed`, `Goal.erase_tsubst`); the fixture satisfies the last two (`FxT.pt_variantsClosed`, `FxT.pt_uniform`) | `Closed`, `Observe` | States (§1.7 of v0.10.1, Lemma 10(b), (d)) |
+| Lemma 10(c): the dependency graph is data (`DepGraph`), since the declarations of the development are maps without a program text from which uses could be read; that it is the graph of the program (its uses those of the clauses and data declarations) is not formulated. The starting pairs are a finite list `I₀`: the admissible typing of `P₀` (§2.7), the tables and `Ext` that supply them are not modelled. Groups are the sets of declarations that reach each other; the acyclic order of the groups is not built but replaced by the number of reachable declarations. An instance substitution is identified by its values on the parameters of its declaration, which is all that a use reads (`DepGraph.WF.over`) | `Instances` | States (§1.9, §2.7; the sketch of Lemma 10(c)) |
 | `bulkTyped`: tables and GPU-eligible predicates have closed signatures, so the instance at a call is the signature; the hypothesis is stated for the instance at the call | `ConfigTyping` | States (§1.9, §3.6) |
 
 ## Findings and remarks against the specification
@@ -352,10 +357,7 @@ rename binders too (`Goal.subst_ren`), mgus and the traversal equivariant
 under them (`IsMgu.ren`, `Trav.ren`), mgus unique up to renaming
 (`IsMgu.variant`), and Lemma 6(a), (b) (`Determinism`).
 
-Not formulated either (v0.10): Lemma 10(c), finitely many instances, and
-R28, which checks it. The development has no dependency graph of
-declarations and its groups, no "uses" relation (§1.9) and no admissible
-typing (§2.7); its declarations are maps without a program text from which
-uses could be read. Lemma 10(d) is proved for the pure search and the
+Lemma 10(c) and R28 are proved since 2026-12-13 (`Instances`), for the
+dependency graph given as data (see "Type parameters"). Lemma 10(d) is proved for the pure search and the
 reference traversal (`Observe`) and, since 2026-12-13, for every rule of
 §3.3 to §3.6 and for finite executions (`ObserveProc`).
