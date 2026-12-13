@@ -1123,7 +1123,10 @@ change what a program does, because batching must not be observable:
 - `--device <name>`: where batches are evaluated (default `cpu`). With this option the
   device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded;
   without it, `ext(p)` is computed on every core (the device `cores`).
-  `streamlog devices` lists the devices and says which of them the machine has. A device
+  `streamlog devices` lists the devices and says which of them the machine has. The
+  devices are `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `cuda` and `xpu`; a
+  machine with several NVIDIA GPUs has a CUDA device for each, `cuda` the first and
+  `cuda:1`, `cuda:2`, … the others, listed after `cuda`. A device
   that the machine does not have ends the command with status 69 before the run starts. A
   device that fails later is made up for on the CPU, with a diagnostic on standard error:
   the result is the same.
@@ -1212,7 +1215,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.0 (alpha), commit 529c0b6, specification v0.11
+streamlog 0.2.1 (alpha), commit d80c397, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

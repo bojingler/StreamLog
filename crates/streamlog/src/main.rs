@@ -269,7 +269,7 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
             "--device" => {
                 i += 1;
                 let name = args.get(i).ok_or("--device needs a name")?;
-                if !streamlog_devices::NAMES.contains(name) {
+                if !streamlog_devices::known(name) {
                     return Err(format!(
                         "there is no device `{name}`; the devices are {}",
                         streamlog_devices::NAMES.join(", ")
@@ -342,7 +342,7 @@ fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
             "--device" => {
                 i += 1;
                 let name = args.get(i).ok_or("--device needs a name")?;
-                if !streamlog_devices::NAMES.contains(name) {
+                if !streamlog_devices::known(name) {
                     return Err(format!(
                         "there is no device `{name}`; the devices are {}",
                         streamlog_devices::NAMES.join(", ")
@@ -439,7 +439,7 @@ fn parse_conform_options(args: &[&str]) -> Result<conform::Options, String> {
             "--device" => {
                 i += 1;
                 let name = args.get(i).ok_or("--device needs a name")?;
-                if !streamlog_devices::NAMES.contains(name) {
+                if !streamlog_devices::known(name) {
                     return Err(format!(
                         "there is no device `{name}`; the devices are {}",
                         streamlog_devices::NAMES.join(", ")
@@ -458,7 +458,12 @@ fn parse_conform_options(args: &[&str]) -> Result<conform::Options, String> {
 
 /// `streamlog devices`: every device, and whether this machine has it.
 fn devices() -> ExitCode {
-    for name in streamlog_devices::NAMES {
+    // `cuda` is the first NVIDIA GPU; a machine with more lists each further one after it.
+    let further = streamlog_devices::cuda_devices().into_iter().skip(1);
+    for name in streamlog_devices::NAMES.into_iter().flat_map(|name| {
+        let more: Vec<&str> = if name == "cuda" { further.clone().collect() } else { Vec::new() };
+        std::iter::once(name).chain(more)
+    }) {
         match streamlog_devices::probe(name) {
             Ok(what) => println!("{name:<8} available      {what}"),
             Err(why) => println!("{name:<8} not available  {why}"),
@@ -487,7 +492,7 @@ fn device_check(name: &str, args: &[&str]) -> ExitCode {
         }
         i += 2;
     }
-    if !streamlog_devices::NAMES.contains(&name) {
+    if !streamlog_devices::known(name) {
         return usage(&format!(
             "there is no device `{name}`; the devices are {}",
             streamlog_devices::NAMES.join(", ")
@@ -538,7 +543,7 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
             "--runs" => options.runs = number()?,
             "--workers" => options.workers.push(number()?),
             "--quantum" => options.quantum = Some(number()?.min(u32::MAX as usize) as u32),
-            "--device" if streamlog_devices::NAMES.contains(value) => options.devices.push(value.to_string()),
+            "--device" if streamlog_devices::known(value) => options.devices.push(value.to_string()),
             "--device" => return Err(format!("there is no device `{value}`")),
             other => return Err(format!("unknown option `{other}`")),
         }

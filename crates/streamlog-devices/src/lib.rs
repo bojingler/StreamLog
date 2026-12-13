@@ -8,20 +8,20 @@
 //! | `cores` | The primitives of `cpu` on every core of the machine |
 //! | `metal` | The GPU kernels on an Apple GPU |
 //! | `opencl` | The GPU kernels through OpenCL, if the system has it |
-//! | `cuda` | The GPU kernels through CUDA, if the system has an NVIDIA driver |
+//! | `cuda` | The GPU kernels through CUDA on the first NVIDIA GPU, if the system has the driver; `cuda:1`, `cuda:2`, … on the others |
 //! | `xpu` | Every conforming device of the machine at once: each batch, whole, on one of them ([`xpu`]) |
 //!
 //! A device that the machine does not have fails to open with a reason. That is not an
 //! error of a program: a run falls back to `cpu`, and a result never depends on the
 //! device (`docs/device-abi.md`).
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod cuda;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod dynamic;
 #[cfg(target_os = "macos")]
 pub mod metal;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod opencl;
 pub mod pool;
 pub mod xpu;
@@ -38,29 +38,62 @@ use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Parallel, RowEngin
 /// The names of the devices, in the order in which they are listed.
 pub const NAMES: [&str; 8] = ["cpu", "rows", "host", "cores", "metal", "opencl", "cuda", "xpu"];
 
+/// The names of the CUDA devices, by the ordinal of their GPU: `cuda` is the first GPU,
+/// and a machine with several has `cuda:1`, `cuda:2`, … as well.
+pub const CUDA_DEVICES: [&str; 16] = [
+    "cuda", "cuda:1", "cuda:2", "cuda:3", "cuda:4", "cuda:5", "cuda:6", "cuda:7", "cuda:8", "cuda:9",
+    "cuda:10", "cuda:11", "cuda:12", "cuda:13", "cuda:14", "cuda:15",
+];
+
+/// The ordinal of the GPU of a CUDA device's name.
+pub fn cuda_ordinal(name: &str) -> Option<usize> {
+    CUDA_DEVICES.iter().position(|n| *n == name)
+}
+
+/// Whether `name` names a device: one of [`NAMES`], or a CUDA device of a further GPU.
+pub fn known(name: &str) -> bool {
+    NAMES.contains(&name) || cuda_ordinal(name).is_some()
+}
+
+/// The CUDA devices of this machine, one per GPU that the driver reports, counted once per
+/// process; none without the driver.
+pub fn cuda_devices() -> Vec<&'static str> {
+    #[cfg(any(unix, windows))]
+    {
+        static COUNT: OnceLock<usize> = OnceLock::new();
+        let count = *COUNT.get_or_init(|| cuda::Cuda::count().unwrap_or(0));
+        CUDA_DEVICES[..count].to_vec()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Vec::new()
+    }
+}
+
 /// The devices compiled into this build, in the order of [`NAMES`]: `metal` on macOS,
-/// `opencl` and `cuda` on Unix, the others everywhere. A device built in may still be
-/// missing on the machine (see [`probe`]).
-// The arms are `cfg!` values, which differ by platform; on Windows all of them are false,
-// and the lint would ask for a `matches!` that is wrong everywhere else.
+/// `opencl` and `cuda` on Unix and Windows, the others everywhere. A device built in may
+/// still be missing on the machine (see [`probe`]).
+// The arms are `cfg!` values, which differ by platform; on some systems all of them are
+// false, and the lint would ask for a `matches!` that is wrong everywhere else.
 #[allow(clippy::match_like_matches_macro)]
 pub fn built_in() -> Vec<&'static str> {
     NAMES
         .into_iter()
         .filter(|name| match *name {
             "metal" => cfg!(target_os = "macos"),
-            "opencl" | "cuda" => cfg!(unix),
+            "opencl" | "cuda" => cfg!(any(unix, windows)),
             _ => true,
         })
         .collect()
 }
 
 /// The members of `xpu` on this machine, in the order of preference: `cores`, then each GPU
-/// device that opens here. Every member must be a conforming device, so that no answer
-/// depends on the route.
+/// device that opens here, every CUDA GPU among them. Every member must be a conforming
+/// device, so that no answer depends on the route.
 pub fn xpu_members() -> Vec<&'static str> {
     let mut members = vec!["cores"];
-    members.extend(["metal", "opencl", "cuda"].into_iter().filter(|name| probe(name).is_ok()));
+    members.extend(["metal", "opencl"].into_iter().filter(|name| probe(name).is_ok()));
+    members.extend(cuda_devices().into_iter().filter(|name| probe(name).is_ok()));
     members
 }
 
@@ -154,12 +187,25 @@ macro_rules! opened_once {
 opened_once!(metal, target_os = "macos", metal::Metal, metal::Metal::open(), "Metal exists on macOS only");
 opened_once!(
     opencl,
-    unix,
+    any(unix, windows),
     opencl::OpenCl,
     opencl::OpenCl::open(),
     "the OpenCL device is not built for this system"
 );
-opened_once!(cuda, unix, cuda::Cuda, cuda::Cuda::open(), "the CUDA device is not built for this system");
+
+/// The CUDA device on the GPU of that ordinal, opened once in a process like the others.
+#[cfg(any(unix, windows))]
+fn cuda_at(ordinal: usize) -> Result<Parallel<cuda::Cuda>, String> {
+    static OPENED: [OnceLock<Result<cuda::Cuda, String>>; CUDA_DEVICES.len()] =
+        [const { OnceLock::new() }; CUDA_DEVICES.len()];
+    let slot = OPENED.get(ordinal).ok_or_else(|| format!("there is no CUDA device {ordinal}"))?;
+    slot.get_or_init(|| cuda::Cuda::open_device(ordinal)).clone().map(Parallel)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn cuda_at(_ordinal: usize) -> Result<Parallel<Host>, String> {
+    Err("the CUDA device is not built for this system".into())
+}
 
 /// The device `cores`: the primitives of `cpu` on every core of the machine, the parts of
 /// each step run by the threads of the process's [`pool`](pool::pool), which are started
@@ -172,6 +218,9 @@ pub fn cores() -> Cores {
 /// The engine that evaluates the batches of a program on the named device. `ext` is
 /// `ext(p)` for every GPU-eligible predicate of the program.
 pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine>, String> {
+    if let Some(ordinal) = cuda_ordinal(name) {
+        return Ok(Arc::new(ColumnEngine::new(cuda_at(ordinal)?, ext)?));
+    }
     Ok(match name {
         "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?),
         "rows" => Arc::new(RowEngine::new(ext.clone())),
@@ -179,7 +228,6 @@ pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine
         "cores" => Arc::new(ColumnEngine::new(cores(), ext)?),
         "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?),
         "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?),
-        "cuda" => Arc::new(ColumnEngine::new(cuda()?, ext)?),
         "xpu" => Arc::new(xpu_engine(ext, xpu::Route::Finish)?),
         other => return Err(format!("there is no device `{other}`; the devices are {}", NAMES.join(", "))),
     })
@@ -188,6 +236,9 @@ pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine
 /// `ext(p)` of the derived predicates of the rules, computed on the named device; on
 /// `rows`, by the definition.
 pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
+    if let Some(ordinal) = cuda_ordinal(name) {
+        return datalog::evaluate(&cuda_at(ordinal)?, rules);
+    }
     match name {
         "cpu" => datalog::evaluate(&Cpu, rules),
         "rows" => datalog::naive(rules).map(|ext| Evaluation { ext, rounds: 0, inferences: 0 }),
@@ -195,18 +246,24 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
         "cores" => datalog::evaluate(&cores(), rules),
         "metal" => datalog::evaluate(&metal()?, rules),
         "opencl" => datalog::evaluate(&opencl()?, rules),
-        "cuda" => datalog::evaluate(&cuda()?, rules),
         // The components that can run at the same time, each on the member where it would
         // be finished first.
         "xpu" => {
             let speed = |name: &str| xpu_speeds().iter().find(|(m, _)| *m == name).map_or(1.0, |(_, s)| *s);
             let (cores, metal, opencl) = (cores(), metal(), opencl());
+            let cudas: Vec<_> = xpu_members()
+                .into_iter()
+                .filter_map(|name| Some((name, cuda_at(cuda_ordinal(name)?).ok()?)))
+                .collect();
             let mut sites = vec![datalog::Site::on(&cores).speed(speed("cores"))];
             if let Ok(metal) = &metal {
                 sites.push(datalog::Site::on(metal).speed(speed("metal")));
             }
             if let Ok(opencl) = &opencl {
                 sites.push(datalog::Site::on(opencl).speed(speed("opencl")));
+            }
+            for (name, cuda) in &cudas {
+                sites.push(datalog::Site::on(cuda).speed(speed(name)));
             }
             datalog::evaluate_spread(&sites, rules)
         }
@@ -232,14 +289,14 @@ impl Described for metal::Metal {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Described for opencl::OpenCl {
     fn described(&self) -> String {
         self.device_name().to_string()
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Described for cuda::Cuda {
     fn described(&self) -> String {
         self.device_name().to_string()
@@ -253,6 +310,9 @@ fn describe(launcher: &impl Described) -> String {
 /// Whether the device can be opened on this machine: a description of it, or the reason
 /// why not.
 pub fn probe(name: &str) -> Result<String, String> {
+    if let Some(ordinal) = cuda_ordinal(name) {
+        return cuda_at(ordinal).map(|d| describe(&d.0));
+    }
     match name {
         "cpu" => Ok("the reference device".into()),
         "rows" => Ok("the definition, over rows of terms".into()),
@@ -260,7 +320,6 @@ pub fn probe(name: &str) -> Result<String, String> {
         "cores" => Ok(format!("the primitives of `cpu` on {} threads", cores().threads())),
         "metal" => metal().map(|d| describe(&d.0)),
         "opencl" => opencl().map(|d| describe(&d.0)),
-        "cuda" => cuda().map(|d| describe(&d.0)),
         "xpu" => Ok(format!("every batch, whole, on one of {}", xpu_members().join(", "))),
         other => Err(format!("there is no device `{other}`")),
     }
@@ -270,13 +329,15 @@ pub fn probe(name: &str) -> Result<String, String> {
 /// against `cpu` on generated inputs, and batches against the definition. Returns the
 /// number of rounds, or the first difference.
 pub fn check(name: &str, seed: u64, rounds: usize, most: usize) -> Result<usize, String> {
+    if let Some(ordinal) = cuda_ordinal(name) {
+        return conformance::check(&cuda_at(ordinal)?, seed, rounds, most);
+    }
     match name {
         "cpu" => conformance::check(&Cpu, seed, rounds, most),
         "host" => conformance::check(&Parallel(Host), seed, rounds, most),
         "cores" => conformance::check(&cores(), seed, rounds, most),
         "metal" => conformance::check(&metal()?, seed, rounds, most),
         "opencl" => conformance::check(&opencl()?, seed, rounds, most),
-        "cuda" => conformance::check(&cuda()?, seed, rounds, most),
         "rows" => Err("`rows` is the definition itself and has no primitives to test".into()),
         // The primitives of `xpu` are those of its members.
         "xpu" => xpu_members().into_iter().try_fold(0, |done, member| {

@@ -105,280 +105,178 @@ What the language has:
 
 ## Status
 
-Version `0.2.0`, the second alpha release (the first was `0.1.0`), implementing
-specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
-release, which promises that what the tools accept is sound as far as we know and that the
-build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
-similar, will mean that the language is closed and sound: a program that is accepted keeps
-its meaning from then on. What comes next is in [`ROADMAP.md`](ROADMAP.md).
-
-The three stages have passed their
-gates on the development machine, an Apple M4 Max, and so has a fourth, which puts every
-core and device to work: the multicore device `cores`, the composite device `xpu`, and the
-search of a single query spread over idle workers. Every normative case of the
-specification passes on the reference machine and on the parallel runtime, with bulk
-queries evaluated on the CPU, on its cores, on the GPU through Metal and on the GPU
-through OpenCL. No case disagrees with a verdict or a trace the specification derives by
-hand.
-
-**Three systems.** The whole verification also passes on Linux on x86-64 (Ubuntu 26.04, an
-AMD Threadripper PRO 9985WX with an NVIDIA GeForce RTX 4090), where OpenCL and CUDA run on
-the NVIDIA GPU, and on Windows 11 on x86-64, where the GPU devices are not built yet and bulk
-queries run on the CPU devices. The Lean proofs build on all three.
+Version `0.2.1`, one push after the second alpha release `0.2.0`, implementing
+specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
+promises that what the tools accept is sound as far as we know and that the build can be
+named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
+program that is accepted keeps its meaning.
 
 | Part | State |
 | --- | --- |
-| Core terms, canonical order, unification, substitution (`streamlog-core`) | works |
-| Formal front-end, Unicode and ASCII; KL1-flavoured front-end (`streamlog-syntax`) | works; each prints the other, and every program of the suites reads back from each syntax as the same program. Both read operator and list notation, and print it back |
-| Type, mode and linearity checker; GPU eligibility (`streamlog-check`) | works; N1–N42 of §2.6 pass, with the determined instances of §2.7, the rule on recursive groups of §1.9, and the qualified names that a program declares outside the reserved namespaces (§1.1) |
-| Elaboration of operator notation (`streamlog-check`), patterns and clause sets (`streamlog-syntax`) | works; the notation cases O1–O41 (71 files, `conformance/notation/`) pass on both machines and in both syntaxes: the expansions, the runs, the rejections, and `fmt` reading back. The core checker accepts every expansion. Since `0.1.19` generated programs with notation are held, under every interleaving, to their meaning written out by the generator without the elaboration, and run on both machines in the differential and property tests; since `0.1.24` with rational expressions, and also printed in the KL1-flavoured syntax and read back. Clause sets are proved exhaustive and free of unreachable clauses before they are translated |
-| Included files and the standard library (`streamlog-syntax`, `lib/`) | works; O38–O40 pass: files in both syntaxes, read once each, the rules on where names and clauses stand, and the library. The modules `listkit`, `mapkit` and `numkit` pass their tests in `lib/tests` on both machines |
-| **PSI**, the reference machine: the rules of §3 executed literally (`streamlog-psi`) | works; examples §3.8–§3.10, B1–B27, S1–S5 and S7 pass under every interleaving, S6 under the fair scheduler, with configuration typing (§4.1) checked after every transition |
-| Both test harnesses and the backend cases G1–G21 (§5.1, §5.2) | works on both machines, for each of `all`, `tabled all` and `@gpu all`. PSI has no batches; the batch shapes and the batch record of §5.1 are tested on PIM |
-| Validator mutation tests (§4.1, §4.5) | works; the two excluded search statuses of §4.1, the state of R16, and broken ownership, statuses and mailboxes are rejected; R8 and R21 hold of the traversal witness |
-| Property tests of the theorems of §4 over generated programs | works; no violation in any run |
-| **PIM**, the parallel runtime: workers over a fair run queue, the wake protocol and halting detection of §5 (`streamlog-pim`) | works; the examples, B1–B27, S1–S7 (S6a and S6b as written) and G1–G21 pass with 1 to 16 workers and turns of varied length; every run of 3000 generated programs is an execution of the reference machine; the wake protocol is model-checked |
-| PIM: or-parallel search: workers without a task of their own search parts of the tree of a running `all`, `once` or `if` | works; `all` gives the same set as the reference on every generated query, with parts taken over, and stays open when its tree is infinite; `once` and `if` take the depth-first first answer, the reference's on every generated query, and stay open while the depth-first search would not reach an answer, whatever parts to its right have found; the hand-over and the decision are model-checked. On sixteen workers of the M4 Max one `all` ran 9.2 times as fast as on one and one `once` 8.2 times; on the Linux machine one `all` gains up to 32 workers (see *Speed*) |
-| **Delta**, the bulk engine (`streamlog-delta`): the batcher | works; the requests of `@gpu all` are staged, flushed by size, by timeout or when no task can run, and have an effect only at the commit of their task. G12 and G17 pass in a shared batch and in separate batches, with the batch record checked; G19 is delivered by the timeout |
-| Delta: the device contract ([`docs/device-abi.md`](docs/device-abi.md)), the reference device `cpu`, and fourteen kernels in one C source for every GPU API | works |
-| Delta: `ext(p)` computed on the device by semi-naive iteration, by components of the dependency graph, independent ones at the same time | works; equal to the definition of the least model on generated rules and on every program of the suites. `streamlog run` computes `ext(p)` this way when it loads a program, on `cores` unless `--device` names another device |
-| Devices (`streamlog-devices`) | `cpu`, `cores`, `metal`, `opencl` and `cuda` are **conforming**: each passed the device tests on real hardware, `metal` on the M4 Max, `opencl` on the M4 Max and on an RTX 4090 under Linux, `cuda` on the RTX 4090. `xpu`, the composite of `cores` and the conforming GPUs, is conforming too: every batch on one member, which the batch record names, and at load the independent components of `ext(p)` on different members. Timed: as fast as `cores` on the M4 Max, where the GPUs are much slower; on the Linux machine slower than CUDA alone, which it misjudges (see *Speed*) |
-| Fault injection | 20 faults in the runtime: the suites catch all of them once the contract cases C1–C12 are included; five passed the suites of the specification alone. 18 faults in a device: the device check catches all. Three engines that swap or merge the answers of a batch: G12 catches all in its shared run, as the specification says it must |
-| Command line (`streamlog check`, `fmt`, `run`, `ref run`, `ref explore`, `query`, `test`, `conform`, `devices`, `device check`, `bench`) with the exit statuses and the deadlock report of §5 | works; a message about a program names its file, line and column and shows the line of the source. `ref explore` reports only fair runs as never ending and takes states up to renaming (since `0.1.16`; before, any cycle of states counted) |
-| Queries (`streamlog query`, `streamlog_pim::Answers`) | works; the answers of the pure engine, one at a time, are those of the reference traversal in order and multiplicity, on the queries of the tests |
-| Workspace server (`streamlog mcp`) | works since `0.1.17`, complete as decided since `0.1.18`: sixteen tools over MCP 2026-07-28 and the handshake of 2025-11-25 and 2025-06-18; checked writes; budgets of steps with the states of a run; live runs (`start`, `offer`, `events`, `stop`); the reference machine one transition at a time (`ref_start`, `ref_step`, `ref_state`), every state validated; handles, cancellation of every evaluation, the transcript; tested in conversation over pipes |
-| Budgets of the parallel runtime (`Config::budget`, `Event::Paused`) | works; a run takes exactly its budget and pauses with every task at a safe point; model-checked with loom: a run paused every two transitions loses no wake-up (at one preemption in every run of the model check; at two, 3,930,083 executions, once) |
-| The programs of release 0.2 (`examples/`): the sieve, Hamming, quicksort, the queens, Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a derivative, a convex hull, a bank account, a ring and a tree of tasks | all fourteen show their traces on both machines (`streamlog test examples`); a tree of a million tasks, the queens of ten and the classic sudoku run on the parallel runtime in the tests; the queens, the ring, the tree and the naive reverse are timed on one to 128 workers of the Linux machine since `0.1.30` (see *Speed*) |
-| Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5 (since `0.1.35` complete, with (e2) at its final instances and (e3) as the soundness of a successful path: the answer of a success leaf is the final instance of the query's arguments, and the query has a ground proof tree from the clause variants the path selected), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Since `0.1.21` typing is proved invariant under renaming: a variant of a well-typed clause is well-typed, so Theorem 1 also holds under hypotheses on the clauses as written, and renaming a task, its search included, keeps it typed, so Theorem 1 speaks about tasks identified up to renaming as the specification does (with two facts about the program as a parameter: a renaming of a list of variants is a list of variants, and the built-ins' interpretations consist of values). Since `0.1.22` fresh variants are proved to exist for the variants of §1.7, so Lemma 5(b) holds for them without hypotheses. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal, and since `0.1.33` for every rule of §3.3 to §3.6: a program's executions and traces are the same at every instance of its initial process; (c), finitely many instances under the rule on recursive groups, since `0.1.34`, for the dependency graph given as data; R26–R29 are checked examples. The proof found one gap in §4.1, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), which v0.10.1 corrects; Theorem 1 is proved for the corrected definition, and R30 is a checked example. No `sorry` and no axiom of its own in what the root imports. Lemma 6(a) and the step-for-step part of 6(b) (search determinism up to variant equivalence, with mgus unique up to renaming) are proved since `0.1.25`. Since `0.1.28` the ordered search tree is in the model: every configuration of the traversal is a prefix of it, Lemma 8 (I2) and (I3) with the exhausted case, and the traversal is a function of the query, Lemma 6(c) for the answer sequence, the first answer and exhaustion. Since `0.1.32` Lemma 8 and Lemma 6 are complete: a finite subtree is traversed in finitely many steps with the answers of its success leaves in order, an infinite one is never left, so the traversal of a query is exhausted exactly when its tree is finite; and what an `all` collects, and whether its destination matches, is a function of the query, the template and the destination (with `≺` a strict total order on the collected values). With this every fact, lemma and theorem of §4 in the scope of the proof track is proved; Lemma 7, Corollary 1.1 and Theorems 2–5 belong to the bulk and process layers. See [`proofs/README.md`](proofs/README.md) |
+| Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
+| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N42 of §2.6 and the notation cases O1–O41 pass |
+| **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, with the typing of the state checked after every transition |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works; every normative case passes on 1 to 16 workers, every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
+| **Delta**, the bulk engine, and its devices | works; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
+| Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
+| The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
+| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
+| Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
-PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
-under every schedule and on every device; their speed has been measured (see *Speed*) and
-not tuned. Nothing here is ready for production use.
-See [`ROADMAP.md`](ROADMAP.md) for what comes next, release by release, with the
-applications each release opens, and [`CHANGELOG.md`](CHANGELOG.md) for what has changed.
+No case disagrees with a verdict or a trace that the specification derives by hand; the one
+gap the proofs found in it, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), is corrected
+in v0.10.1. PSI is built to be obviously right, PIM and Delta to be right under every
+schedule and on every device; none is tuned, and nothing here is ready for production use.
+What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and
+when, in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Speed
 
-Measured on 2026-12-10 at 01:48 on an Apple M4 Max (12 performance and 4 efficiency cores),
-version 0.1.3: `streamlog bench`, release build, each time the median of five runs, on a
-machine that the other sessions on it had made silent; what remained was the system's own
-(total CPU 6.5 to 7 % before the start, samples up to 18 %: the window server, the kernel,
-daemons). These are measurements of an untuned implementation,
-not claims. The numbers of the builds before, and how each change moved them, are in the
-CHANGELOG.
+`streamlog bench` and the classics of `examples/`, release builds, on machines given to
+StreamLog alone or made silent for the run; each number is the median of five runs, three
+at the largest size. They measure an untuned implementation and are not claims. Only the
+latest numbers of each machine are here; those of earlier builds, and how each change moved
+them, are in the changelog at the tags and in the commits.
 
-**Top-down**: the pure engine of the parallel runtime on the benchmark the numbers of the
-1980s were given in, the naive reverse of a list of thirty elements (496 calls). An
-inference is a call of a pure predicate. Each task does the same work, alone on a worker.
+| Machine | Processor | GPU | System | Build, date |
+| --- | --- | --- | --- | --- |
+| M4 Max | Apple M4 Max, 12 performance and 4 efficiency cores | its own, through Metal and OpenCL | macOS (Darwin 27.2) | 0.1.31, 2026-12-13; bottom-up at 826,330 rows and `xpu` 0.1.3, 2026-12-10 |
+| Linux | AMD Threadripper PRO 9985WX, 64 cores, 128 threads | NVIDIA GeForce RTX 4090 | Ubuntu 26.04 | 0.1.30, 2026-12-13; bottom-up at 826,330 and 20.4 M rows, `xpu` and batches 0.1.3, 2026-12-10 |
+| Windows | the same processor; a program sees 64 of its threads (one processor group) | two NVIDIA GeForce RTX 5090 | Windows 11 | 0.2.1, 2026-12-13 |
 
-| Workers | Tasks | Inferences | Seconds | LIPS | Times one worker |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 4,473,601 | 0.492 | 9.09 M | 1.0 |
-| 4 | 4 | 17,894,404 | 0.526 | 34.04 M | 3.7 |
-| 8 | 8 | 35,788,808 | 0.533 | 67.09 M | 7.4 |
-| 12 | 12 | 53,683,212 | 0.633 | 84.80 M | 9.3 |
-| 16 | 16 | 71,577,616 | 0.775 | 92.39 M | 10.2 |
+**Top-down**: the pure engine on the benchmark the numbers of the 1980s were given in, the
+naive reverse of a list of thirty elements (496 calls). An inference is a call of a pure
+predicate; each task does the same work, alone on a worker.
 
-A task that takes 0.49 s alone takes 0.63 s among twelve, as many as there are
-performance cores, and 0.78 s among sixteen, when the efficiency cores are in use. One
-worker is 14 % faster than with the build of 2026-12-08 (7.95 M): unification no longer
-allocates, which cost much more under the allocator of Linux than here (below). Before
-that, the largest step was the occurs check, which stopped walking terms known to be
-ground: it had made the naive reverse cost a cube of the length instead of a square
-(3.35 M LIPS on one worker before, 7.86 M after). The tasks loop by `if` queries, which
-idle workers could search in parallel; their searches are deterministic by their first
-equations, and the engine leaves no choice point behind there, so no part is handed over.
-For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
+| Machine | 1 worker | 16 workers | Every thread |
+| --- | ---: | ---: | ---: |
+| M4 Max | 9.13 M LIPS | 97.97 M | (16) |
+| Linux | 4.45 M | 77.41 M | 368.12 M on 128 |
+| Windows | 5.34 M | | 119.64 M on 64 |
 
-**Or-parallel**: one task and one query over a search tree of 1,024 leaves, each leaf
-thirty naive reversals; the workers without a task of their own search parts of the tree.
-The query is `all` (15,271,934 inferences), and then `once` with its answer at the last
-leaf (15,273,982), so that the whole tree is searched before the first answer is known.
-The calls were counted and equal to the number known in advance in every run.
+One core of the M4 Max does about twice the work of one of the Threadripper. On the same
+processor one worker is 1.2 times as fast under Windows as under Linux. For scale: the PSI
+machine of 1984 is usually quoted at about 30 K LIPS.
 
-| Workers | `all`: parts | Seconds | LIPS | Times one worker | `once`: parts | Seconds | LIPS | Times one worker |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0 | 1.682 | 9.08 M | 1.0 | 0 | 1.684 | 9.07 M | 1.0 |
-| 4 | 15 | 0.436 | 34.99 M | 3.9 | 17 | 0.435 | 35.11 M | 3.9 |
-| 8 | 45 | 0.249 | 61.28 M | 6.7 | 51 | 0.263 | 58.11 M | 6.4 |
-| 12 | 75 | 0.203 | 75.15 M | 8.3 | 97 | 0.217 | 70.39 M | 7.8 |
-| 16 | 111 | 0.197 | 77.35 M | 8.5 | 98 | 0.213 | 71.78 M | 7.9 |
+**Or-parallel**: one task and one `all` over a search tree of 1,024 leaves, each leaf thirty
+naive reversals (15,271,934 calls); the workers without a task of their own search parts of
+the tree. In seconds, by the number of workers:
 
-`once` costs about what `all` costs: keeping its parts in depth-first order and holding
-their answers is cheap next to the search. A single query gains less from the workers
-than a program of many tasks: its steps are cheap and its hand-over is not, so the gain
-flattens past the performance cores (on the Linux machine below it stops at 32 workers).
-The changes that made the hand-over cheaper (clause guards that leave no choice point,
-fewer locks, larger parts) are in the CHANGELOG with their timings. Since 0.1.11 a search
-hands a large part over only after taking as many steps as the part copies, which ended a
-cost that grew with the square of a long search's length; this table was measured before
-that change. Measured again on 2026-12-13 at 12:51 with 0.1.31, in a slot that the
-other sessions had made silent, it took as long as before: one `all` 1.683, 0.433, 0.243,
-0.197 and 0.198 s on 1, 4, 8, 12 and 16 workers, one `once` 1.685, 0.436, 0.251, 0.201 and
-0.216 s. The same holds on the Linux machine (below).
+| Machine | 1 | 4 | 8 | 12 | 16 | 32 | 64 | 128 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | 1.683 | 0.433 | 0.243 | 0.197 | 0.198 | | | |
+| Linux | 3.196 | | | | 0.256 | 0.179 | | 0.194 |
+| Windows | 2.660 | | | | | | 0.234 | |
+
+A `once` with its answer at the last leaf costs about the same (Windows: 2.548 and 0.233 s).
+A single query gains less from the workers than a program of many tasks: its steps are
+cheap and handing a part over is not, so the gain stops at about 32 workers.
+
+**Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a
+pure predicate; each number costs a call, two comparisons and two additions, and in the
+second part also the square of the number. An integer is kept in a machine word while it
+fits in 64 bits, and otherwise as a sign and as many words as it needs. In numbers per
+second, and relative to the machine word:
+
+| Start | Words | M4 Max, adding | squares | Windows, adding | squares |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1.67 M (1.00) | 1.31 M (1.00) | 0.88 M (1.00) | 0.71 M (1.00) |
+| 10^30 | 2 | 1.40 M (0.84) | 1.09 M (0.83) | 0.73 M (0.82) | 0.57 M (0.81) |
+| 10^100 | 6 | 1.35 M (0.81) | 1.03 M (0.78) | 0.72 M (0.82) | 0.55 M (0.78) |
+| 10^1000 | 52 | 1.20 M (0.72) | 0.41 M (0.31) | 0.67 M (0.76) | 0.33 M (0.47) |
+
+Leaving the machine word costs about a sixth on the M4 Max and a fifth under Windows; beyond it addition grows slowly with the
+length of the numbers, multiplication with its square. On a device an integer is a code
+like every other constant, so its size costs nothing there.
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
-iteration on a device. An inference is a head row that a rule derives, before the rows
-already known are removed. Every device computed the same relation with the same counts.
+iteration on a device. In seconds; every device computed the same relation with the same
+counts (2,069,167, 13,206,455 and 52,929,102 inferences, the head rows that the rules derive).
 
-| Graph | Rows of `ext(path)` | Inferences | `cpu` | `cores` | `metal` | `opencl` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 nodes, 2,500 edges | 826,330 | 2,069,167 | 0.552 s, 3.75 M LIPS | 0.069 s, 29.83 M LIPS | 1.055 s, 1.96 M LIPS | 1.405 s, 1.47 M LIPS |
-| 2,500 nodes, 6,500 edges | 5,100,800 | 13,206,455 | 3.632 s, 3.64 M LIPS | 0.344 s, 38.37 M LIPS | 2.388 s, 5.53 M LIPS | 3.977 s, 3.32 M LIPS |
+| Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `xpu` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 826,330 (1,000 nodes, 2,500 edges) | M4 Max | 0.552 | 0.069 | 1.055 | 1.405 | | | 0.069 |
+| | Linux | 0.911 | 0.206 | | 0.302 | 0.135 | | |
+| | Windows | 0.966 | 0.226 | | 0.334 | 0.234 | 0.233 | 0.226 |
+| 5,100,800 (2,500 nodes, 6,500 edges) | M4 Max | 3.588 | 0.346 | 2.333 | 3.984 | | | |
+| | Linux | 5.455 | 1.334 | | 1.043 | 0.762 | | 1.266 |
+| | Windows | 6.700 | 1.172 | | 0.920 | 0.691 | 0.693 | 1.202 |
+| 20,403,599 (5,000 nodes, 13,000 edges) | Linux | 25.375 | 5.739 | | | 4.078 | | |
+| | Windows | 32.013 | 3.968 | | | 3.418 | 3.554 | 4.533 |
 
-What this says and does not say:
+- On the M4 Max the CPU's cores beat its GPU at every size: `cores` is 10 times as fast
+  as `cpu` and 7 times as fast as Metal at five million rows.
+- On the Threadripper CUDA is the fastest device from five million rows on, by little: the
+  RTX 5090 took 0.69 s against 1.17 s on `cores`, the RTX 4090 0.76 s against 1.33 s. The
+  RTX 5090 is only 10 to 19 % faster than the RTX 4090 there: the GPU's own work is not most
+  of the time, turning the rows back into terms and the host's part of each round are.
+- At 826,330 rows CUDA is the fastest device under Linux (0.135 s) and no faster than
+  `cores` under Windows (0.23 s), where each of the twenty rounds costs more.
+- A second GPU does not help a single closure: one relation is one component of the rules,
+  evaluated on one device. `xpu` measures its members on a small relation, rates CUDA at
+  0.06 of `cores`, and so sends its work to `cores`: 1.20 s at five million rows against
+  0.69 s on CUDA alone ([ROADMAP](ROADMAP.md), 0.3).
+- `cpu` is the reference device, sequential and plain: "faster than `cpu`" is a low bar.
 
-- `cores`, the same primitives cut into parts on 16 threads, is the fastest device here:
-  8.0 and 10.6 times as fast as `cpu`, and 15.3 and 6.9 times as fast as Metal. On this
-  machine, for this program, the CPU's cores beat its GPU at both sizes. Since 0.1.3 the
-  parts run on threads started once, not for every step, which took the five million rows
-  from 0.570 s to 0.344 s.
-- The GPU pays off against `cpu` only on the larger relation, and modestly: Metal is 1.5
-  times as fast as `cpu` at five million rows and half as fast at eight hundred thousand.
-  OpenCL is slower than `cpu` at both sizes.
-- `cpu` is the reference device: sequential, written to be plain, so "faster than `cpu`"
-  is a low bar.
-- `xpu`, every conforming device at once, ran as fast as `cores`: the closure of 1,000
-  nodes in 0.069 s on both; three independent closures of that size in 0.101 s on both
-  (`cpu` 0.604 s, `metal` 3.023 s); and 64 batches of 256 requests `path(k, y)`, four in
-  flight, in 0.134 s against 0.135 s (`cpu` 0.162 s, `metal` 1.593 s). It measures its
-  members when it starts (Metal 0.007 and OpenCL 0.006 of the speed of `cores`) and so
-  gives them nothing here. It is not the default.
-- The same batches on the five million rows took 0.342 s on `cores`, 0.426 s on `cpu`,
-  2.335 s on Metal and 2.957 s on OpenCL.
-- The two parts count different things and cannot be compared with each other.
-- One machine, one slot, one program each.
+**Batches**: 64 batches of 256 requests `path(k, y)` against `ext(path)`, four at a time. In
+seconds:
 
-**Arithmetic.** An integer is kept in a machine word while its value fits in 64 bits, and
-otherwise on the heap as a sign and as many 64-bit words as it needs, with the schoolbook
-algorithms; a program sees no difference but speed. `streamlog bench` sums a thousand
-consecutive integers from a start, 300 times, by a pure predicate on one worker; each
-number costs a call, two comparisons and two additions, and in the second part a
-multiplication of the number by itself, whose square is added. Measured on the M4 Max on
-2026-12-13 at 12:51, version 0.1.31, the median of five runs, in numbers per second and
-relative to the machine word:
+| Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `xpu` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 826,330 | Windows | 0.304 | 0.329 | | 0.643 | 0.441 | 0.446 | 0.331 |
+| 5,100,800 | M4 Max | 0.393 | 0.329 | 2.223 | 2.829 | | | |
+| | Linux | 0.605 | 0.691 | | | 0.766 | | |
+| | Windows | 1.285 | 1.469 | | 1.564 | 1.306 | 1.241 | 1.493 |
+| 20,403,599 | Linux | 1.34 | 1.21 | | | 1.38 | | |
+| | Windows | 8.209 | 8.323 | | | 7.473 | 7.352 | 8.306 |
 
-| Start | Words | Adding the numbers | | Adding their squares | |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | 1 | 1.67 M | 1.00 | 1.31 M | 1.00 |
-| 10^30 | 2 | 1.40 M | 0.84 | 1.09 M | 0.83 |
-| 10^100 | 6 | 1.35 M | 0.81 | 1.03 M | 0.78 |
-| 10^1000 | 52 | 1.20 M | 0.72 | 0.41 M | 0.31 |
+Batches gain little from any device: the requests are small next to the relation. Under
+Windows they take twice as long as under Linux at five million rows and six times as long
+at twenty million, on the same processor; the builds differ (0.2.1 and 0.1.3), and why is
+not known yet.
 
-- Leaving the machine word costs about a sixth: the values are allocated and shared, and
-  each operation runs over their words. Beyond that, addition grows slowly with the length:
-  numbers of 52 words are added at 0.86 of the rate of numbers of two.
-- Multiplication grows with the square of the length: squares of numbers of 52 words
-  (104 words each) are added at a third of the rate of machine words.
-- The engine costs more than small arithmetic: each number takes five calls of the
-  engine, built-ins included, about 8.3 M calls a second, near the 9.1 M LIPS of the
-  top-down part.
-- On a device an integer is a code like every other constant, so its size costs nothing
-  there.
+**The classics** (`examples/`), under Linux (0.1.30) and Windows (0.2.1), not on the M4 Max
+yet: `streamlog run <file> --workers n` with the input given, the wall time of the whole
+command from its start to its exit, reading and checking the program included. In seconds,
+by the number of workers:
 
-**On Linux**, the machine x1: an AMD Threadripper PRO 9985WX (64 cores, 128 threads) and
-an NVIDIA GeForce RTX 4090 under Ubuntu 26.04, otherwise idle: `streamlog bench`, release
-builds, each time the median of five runs. Top-down and one `all` were measured from 23:46
-on 2026-12-09 to 00:15 on 2026-12-10, the builds of 0.1.1 and 0.1.2 in turn, twice (0.1.3
-changed nothing there), and from 10:17 to 10:20 on 2026-12-13 with 0.1.30, once, on the
-machine given to StreamLog alone. Where the two rounds differ, both are given.
-
-| | 0.1.1 | 0.1.2 | 0.1.30 |
-| --- | ---: | ---: | ---: |
-| Top-down, 1 worker | 2.11 M LIPS | 4.47 M LIPS | 4.45 M LIPS |
-| Top-down, 16 workers | 39.03 M, 37.91 M | 78.59 M, 79.13 M | 77.41 M |
-| Top-down, 128 workers | 156.79 M, 156.88 M | 348.18 M, 346.46 M | 368.12 M |
-| One `all`, 1 worker | 5.836 s, 6.151 s | 2.722 s, 3.084 s | 3.196 s |
-| One `all`, 16 workers | 0.635 s, 0.644 s | 0.259 s, 0.275 s | 0.256 s |
-| One `all`, 32 workers | 0.509 s, 0.509 s | 0.187 s, 0.188 s | 0.179 s |
-| One `all`, 128 workers | 0.234 s, 0.236 s | 0.191 s, 0.193 s | 0.194 s |
-
-Bottom-up was measured from 01:34 to 01:47 on 2026-12-10, the builds of 0.1.2 and 0.1.3 in
-turn: twice at 5.1 M rows, once at the other sizes; at 20.4 M rows the median of three
-runs, without OpenCL; and at 5.1 M rows once more with 0.1.30 on 2026-12-13.
-
-| Rows of `ext(path)` | Build | `cpu` | `cores` (128 threads) | `opencl` | `cuda` |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 826,330 | 0.1.2 | 0.806 s | 0.359 s | 0.342 s | 0.195 s |
-| | 0.1.3 | 0.911 s | 0.206 s | 0.302 s | 0.135 s |
-| 5,100,800 | 0.1.2 | 5.556 s, 5.755 s | 2.141 s, 2.273 s | 1.488 s, 1.497 s | 1.248 s, 1.256 s |
-| | 0.1.3 | 5.161 s, 5.371 s | 1.257 s, 1.380 s | 1.044 s, 1.055 s | 0.758 s, 0.771 s |
-| | 0.1.30 | 5.455 s | 1.334 s | 1.043 s | 0.762 s |
-| 20,403,599 | 0.1.2 | 25.865 s | 8.926 s | | 5.973 s |
-| | 0.1.3 | 25.375 s | 5.739 s | | 4.078 s |
-
-- In 0.1.1 one worker here was 3.7 times as slow as one core of the M4 Max with the build
-  of the time (7.95 M), and half of its time went into the system's memory allocator:
-  each unification allocated, grew and freed a stack, and binding a variable to part of a
-  ground term of the program copied that part. 0.1.2 does neither (CHANGELOG). The
-  difference that remains, about 2 (9.06 M on the M4 Max with 0.1.2), is the processor's:
-  a worker now executes about 3,300 instructions per inference, 3.3 of them per cycle, and
-  misses the first-level cache on 0.4 % of its loads.
-- Top-down, with every task alone on a worker, 128 workers do 78 times the work of one.
-  One `all` gains up to 32 workers and no further: its steps are cheaper now, its hand-over
-  is not.
-- 0.1.3 turns the rows of a large result back into terms in parts, on every thread, which
-  every device gains from (CUDA took 1.25 s for the five million rows before, 0.76 s
-  after), and `cores` runs its steps on threads started once (82,668 thread starts in one
-  benchmark run before, 290 after). CUDA is still the fastest device here at every size:
-  1.4 to 1.8 times as fast as `cores`, and 6 to 7 times as fast as `cpu`.
-- `cores` no longer starts threads, but it is no faster on 128 threads than on 16. Limited
-  by `taskset` and measured in turn, twice, it took 1.248 and 1.224 s for the five million
-  rows on 16 threads, 1.230 and 1.212 s on 32, 1.193 and 1.206 s on 64, and 1.347 and
-  1.359 s on 128; the sixteen cores of the M4 Max take 0.344 s. What holds it back here is
-  no longer the threads; [ROADMAP](ROADMAP.md) (0.3) says what is suspected.
-- `cpu` is about 0.1 s slower at 826,330 rows with 0.1.3. With `cpu` alone, nine runs of
-  each build in turn took 0.76 to 0.91 s with 0.1.2 (median 0.81 s) and 0.83 to 0.93 s
-  with 0.1.3 (median 0.92 s); a build of 0.1.3 that turns the rows back into terms on one
-  thread took 0.77 to 0.80 s in three runs. So the decoding in parts costs the reference
-  device there about what it saves CUDA (0.06 s), and at five million rows it saves every
-  device 0.4 to 0.5 s. Why it costs on this system and not on the M4 Max (where `cpu` took
-  0.552 s, against 0.584 s with 0.1.2) is not known yet.
-- `xpu` measures its members on one small batch and puts CUDA at 0.13 of the speed of
-  `cores`, so it gives most batches to `cores`: 1.266 and 1.398 s for the five million
-  rows, against 0.758 and 0.771 s on CUDA alone.
-- Batches of requests gain little from any device here: 64 batches of 256 requests, four
-  at a time, took 0.28 to 0.48 s on 826,330 rows and 0.61 to 0.89 s on five million rows
-  with 0.1.3, `cpu` the fastest. On 20.4 M rows `cores` was the fastest (1.21 s, against
-  1.34 s on `cpu` and 1.38 s on CUDA), and on 16 threads it was as fast as `cpu` on five
-  million rows (0.54 and 0.60 s).
-
-**The classics** (`examples/`), on the same machine, given to StreamLog alone, on
-2026-12-13 from 10:05 to 10:17, version 0.1.30: `streamlog run <file> --workers n` with the
-input given, the wall time of the whole command from its start to its exit (reading and
-checking the program included), the median of five runs. In seconds, by the number of
-workers:
-
-| Program and input | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `queens.kl1`, `size 11` (2,680 solutions) | 7.157 | 3.700 | 1.979 | 0.946 | 0.646 | 0.482 | 0.359 | 0.289 |
-| `queens.kl1`, `size 12` (14,200 solutions) | 40.744 | 20.373 | 10.459 | 5.389 | 3.536 | 2.687 | 2.068 | 1.566 |
-| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | 1.094 | 1.457 | 1.653 | 1.749 | 2.183 | 3.498 | 3.685 | 3.633 |
-| `tree.kl1`, `leaves 500000` (999,999 tasks) | 2.998 | 2.102 | 1.517 | 1.368 | 2.169 | 2.750 | 2.996 | 3.172 |
+| Program and input | Machine | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `queens.kl1`, `size 11` (2,680 solutions) | Linux | 7.157 | 3.700 | 1.979 | 0.946 | 0.646 | 0.482 | 0.359 | 0.289 |
+| | Windows | 11.072 | 5.922 | 3.017 | 1.550 | 0.995 | 0.615 | 0.611 | 0.963 |
+| `queens.kl1`, `size 12` (14,200 solutions) | Linux | 40.744 | 20.373 | 10.459 | 5.389 | 3.536 | 2.687 | 2.068 | 1.566 |
+| | Windows | 67.057 | 35.894 | 17.899 | 9.317 | 5.993 | 3.508 | 2.600 | 5.467 |
+| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | Linux | 1.094 | 1.457 | 1.653 | 1.749 | 2.183 | 3.498 | 3.685 | 3.633 |
+| | Windows | 1.195 | 1.705 | 2.198 | 2.929 | 3.770 | 4.893 | 7.128 | 10.676 |
+| `tree.kl1`, `leaves 500000` (999,999 tasks) | Linux | 2.998 | 2.102 | 1.517 | 1.368 | 2.169 | 2.750 | 2.996 | 3.172 |
+| | Windows | 3.382 | 1.963 | 1.166 | 0.921 | 2.511 | 2.919 | 3.118 | 3.178 |
 
 The naive reverse of `nrev.kl1` is one task, so one worker: 20,000 lists of thirty
-elements, one per line, took 4.703 s (2.1 M LIPS, counting the 496 calls of each
-reversal), and ten lists of a thousand elements 2.087 s (2.4 M LIPS, 501,501 calls each).
+elements, one per line, took 4.703 s under Linux and 4.735 s under Windows (2.1 M LIPS,
+counting the 496 calls of each reversal), and ten lists of a thousand elements 2.087 and
+2.047 s (2.4 M LIPS, 501,501 calls each).
 
 - **The queens** are one `all` over the whole search, which the workers without a task
-  share: the board of twelve ran 11.5 times as fast on sixteen workers as on one, 19.7 times
-  on 64 and 26 times on 128. The CPU time grows from 40.7 s on one worker to 55.5 s on
-  sixteen and 188.7 s on 128: what the hand-over of parts costs.
+  share: the board of twelve ran 11.5 times as fast on sixteen workers as on one and 26
+  times on 128 under Linux. The CPU time grows from 40.7 s on one worker to 188.7 s on
+  128: what the hand-over of parts costs. Under Windows a worker takes 1.6 times as long
+  for the queens as under Linux, while the naive reverse runs as fast and `bench`'s even
+  faster: the queens build lists and sets at every step, and the memory allocator of
+  Windows is the first suspect. Beyond 64 workers Windows runs more workers than the
+  threads it gives the program, and the time grows.
 - **The ring** has one token, so one task can run at a time. A pass is cheapest on one
-  worker, about 0.9 M passes a second; with more, each pass wakes another thread.
-- **The tree** gains up to eight workers (2.2 times as fast as one) and loses beyond: on
-  128 workers it takes longer than on one, with 355 s of CPU time against 3.0 s. Each task
-  is short, and every spawn, wait and resolved future goes through the one shared run
-  queue, which is the suspect; it has not been profiled yet ([ROADMAP](ROADMAP.md), 0.4,
-  *Engines*). A million tasks took about 1 GB at their peak, about 1 KB each.
-- **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`
-  (4.45 M LIPS on one worker): its clauses take their lists apart with patterns, whose
-  output equations are repeated at the end of each body (`docs/syntax.md`), and each list
-  comes in and goes out through the channels. Until 0.1.30 the repeated equation walked
-  the output built so far, and the program cost a cube of the length instead of a square:
-  9.33 s for a thousand elements, 0.258 s now, in single untimed runs (CHANGELOG,
-  *Fixed*). A search keeps every frame until it ends: in an untimed run the reversal of
-  4,000 elements (8 M calls) held 1.7 GB.
+  worker, about 0.9 M passes a second; with more workers each pass wakes another thread,
+  which costs more under Windows (10.7 s on 128 workers, against 3.6 s under Linux).
+- **The tree** gains up to eight workers, 2.2 times as fast as one under Linux and 3.7
+  times under Windows, and loses beyond: on 128 workers under Linux its CPU time was 355 s
+  against 3.0 s on one. Each task is short, and every spawn, wait and resolved future goes
+  through the one shared run queue, which is the suspect ([ROADMAP](ROADMAP.md), 0.4,
+  *Engines*). A million tasks took about 1 GB at their peak.
+- **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its
+  clauses take their lists apart with patterns, whose output equations are repeated at the
+  end of each body (`docs/syntax.md`), and each list comes in and goes out through the
+  channels. A search keeps every frame until it ends: the reversal of 4,000 elements (8 M
+  calls) held 1.7 GB in an untimed run.
 
 ## Building and testing
 
@@ -387,9 +285,9 @@ machine without a device says so.
 
 **Platforms.** StreamLog is verified on macOS on Apple silicon (an M4 Max), on Linux on
 x86-64 (Ubuntu 26.04) and on Windows 11 on x86-64: on each, the whole verification passes,
-the Lean proofs included, with every GPU device the machine has. On Windows the GPU devices
-are not built yet (OpenCL and CUDA are loaded the Unix way). Other systems, Linux on arm64
-among them, are untested.
+the Lean proofs included, with every GPU device the machine has: Metal and OpenCL on the
+Mac, OpenCL and CUDA on Linux and on Windows (since 0.2.1; CUDA there needs the toolkit for
+its run-time compiler). Other systems, Linux on arm64 among them, are untested.
 
 **Continuous integration.** Every push to `next` and every pull request runs on
 GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
@@ -545,7 +443,7 @@ same.
 | `cores` | The same primitives on every core of the machine, with algorithms suited to a CPU |
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
-| `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC) |
+| `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC); `cuda:1`, `cuda:2`, … on further GPUs |
 | `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`, and timed exactly as fast as `cores` (see *Speed*), so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |

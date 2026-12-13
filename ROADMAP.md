@@ -337,7 +337,7 @@ through the control room and the laboratory.
 | --- | --- | --- |
 | Patterns, clause sets, a library, an interactive query (all four there since `0.1.15`) | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
-| The GPU devices on Windows; `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | People with an NVIDIA GPU under Windows; anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; continuous integration on Linux, macOS and Windows runs since `0.1.3` |
+| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; the GPU devices on Windows, one CUDA device per GPU, since `0.2.1`; continuous integration on Linux, macOS and Windows since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.0`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.1`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -428,8 +428,11 @@ What 0.2 leaves:
   of a million tasks gains up to eight workers and loses beyond (0.4, *Engines*). A search
   keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB. Reading the
   store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
-  as the Linux machine, one worker took 1.6 times as long for the queens of eleven: the
-  allocator is the first suspect, as it was under Linux before `0.1.2`.
+  as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
+  `0.2.1`), though the naive reverse runs as fast, and batches of requests take two to six
+  times as long: the allocator is the first suspect, as it was under Linux before `0.1.2`.
+  Two GPUs give nothing to one closure, and `xpu` still sends its work to `cores` where
+  CUDA would be faster (0.3).
 
 ## 0.3 — Knowledge at scale
 
@@ -471,9 +474,9 @@ and knowledge that changes while the program runs.
   `ext(p)` is kept up to date from one set to its successor (*After 1.0*), every changed
   set costs a full evaluation; a table of the program stays the fastest place for facts
   that do not change.
-- **The GPU devices on Windows**: OpenCL and CUDA loaded through the Windows loader
-  (`LoadLibraryW` and `GetProcAddress`, still without a dependency), then verified on an
-  NVIDIA GPU there as they were under Linux. Linux on arm64. A device that is not C (Vulkan
+- The GPU devices on Windows are there since `0.2.1` (OpenCL and CUDA through
+  `LoadLibraryExW`, still without a dependency; conforming on two RTX 5090, one CUDA device
+  per GPU). Left: Linux on arm64. A device that is not C (Vulkan
   or WebGPU, say), if wanted: the contract allows one that ports the kernels by hand and
   passes the same tests. Whoever has the hardware can verify a device: `streamlog device
   check`, `streamlog conform --device` and the device tests are the whole procedure, and

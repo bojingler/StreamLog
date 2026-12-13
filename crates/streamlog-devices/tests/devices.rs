@@ -5,7 +5,7 @@
 use streamlog_delta::conformance::{self, Rng};
 use streamlog_delta::datalog;
 use streamlog_delta::{Cores, Cpu};
-use streamlog_devices::{NAMES, check, extensions, probe, xpu_members};
+use streamlog_devices::{NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, xpu_members};
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
 fn conforms(name: &str, rounds: usize, most: usize) -> bool {
@@ -73,6 +73,29 @@ fn cuda_conforms_where_there_is_a_cuda_device_and_says_so_where_there_is_none() 
         assert!(why.contains("the CUDA driver is not installed"), "{why}");
         assert!(check("cuda", 0, 1, 1).is_err());
     }
+}
+
+/// A machine with several NVIDIA GPUs has a CUDA device for each: `cuda` is the first,
+/// `cuda:1`, `cuda:2`, … the others, and each conforms on its own. The names are known
+/// everywhere; a GPU the machine does not have cannot be opened.
+#[test]
+fn every_cuda_gpu_is_a_device_of_its_own() {
+    assert_eq!(cuda_ordinal("cuda"), Some(0));
+    assert_eq!(cuda_ordinal("cuda:2"), Some(2));
+    assert_eq!(cuda_ordinal("cuda:0"), None);
+    assert!(known("cuda:1") && known("cuda:15") && !known("cuda:16") && !known("cuda:x"));
+    let here = cuda_devices();
+    eprintln!("CUDA devices here: {here:?}");
+    if cfg!(target_os = "macos") {
+        assert!(here.is_empty());
+    }
+    for (ordinal, name) in here.iter().enumerate() {
+        assert_eq!(cuda_ordinal(name), Some(ordinal));
+        assert!(conforms(name, 150, 1000), "`{name}` is listed but does not open");
+        assert!(xpu_members().contains(name), "`{name}` is not a member of `xpu`");
+    }
+    let absent = streamlog_devices::CUDA_DEVICES[here.len()];
+    assert!(probe(absent).is_err(), "`{absent}` opens, but the driver reports {} GPUs", here.len());
 }
 
 /// `xpu`: the check runs on each member, and `ext(p)` with its components spread over the

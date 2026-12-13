@@ -6,11 +6,15 @@
 //! `docs/device-abi.md` unchanged. On a machine without the driver it reports that the
 //! driver cannot be loaded; that path is tested too.
 //!
-//! Both libraries are loaded at run time, so a build needs no CUDA toolkit.
+//! Both libraries are loaded at run time, so a build needs no CUDA toolkit: on Linux
+//! `libcuda` and `libnvrtc`, on Windows `nvcuda.dll` and the `nvrtc64_*.dll` of the
+//! toolkit. A machine with several GPUs has one device per GPU: `cuda` is the first,
+//! `cuda:1`, `cuda:2`, … the others ([`Cuda::open_device`]).
 //!
 //! **Threads.** A CUDA context is current on one thread at a time. One lock per device
 //! serializes every operation, and each makes the context current for its duration.
 
+use crate::CUDA_DEVICES as LABELS;
 use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,21 +31,24 @@ const SUCCESS: c_int = 0;
 const BLOCK: usize = 256;
 
 /// The functions of the driver API and of NVRTC that the device uses, with their C types.
+/// They are `CUDAAPI` and `NVRTC` functions, which use the calling convention of the
+/// system (`__stdcall` on 32-bit Windows, C everywhere else).
 struct Api {
-    init: unsafe extern "C" fn(c_uint) -> c_int,
-    device_get: unsafe extern "C" fn(*mut c_int, c_int) -> c_int,
-    device_get_name: unsafe extern "C" fn(*mut c_char, c_int, c_int) -> c_int,
-    ctx_create: unsafe extern "C" fn(*mut Handle, c_uint, c_int) -> c_int,
-    ctx_push: unsafe extern "C" fn(Handle) -> c_int,
-    ctx_pop: unsafe extern "C" fn(*mut Handle) -> c_int,
-    ctx_synchronize: unsafe extern "C" fn() -> c_int,
-    module_load_data: unsafe extern "C" fn(*mut Handle, *const c_void) -> c_int,
-    module_get_function: unsafe extern "C" fn(*mut Handle, Handle, *const c_char) -> c_int,
-    mem_alloc: unsafe extern "C" fn(*mut DevicePtr, usize) -> c_int,
-    mem_free: unsafe extern "C" fn(DevicePtr) -> c_int,
-    memcpy_h_to_d: unsafe extern "C" fn(DevicePtr, *const c_void, usize) -> c_int,
-    memcpy_d_to_h: unsafe extern "C" fn(*mut c_void, DevicePtr, usize) -> c_int,
-    launch_kernel: unsafe extern "C" fn(
+    init: unsafe extern "system" fn(c_uint) -> c_int,
+    device_get_count: unsafe extern "system" fn(*mut c_int) -> c_int,
+    device_get: unsafe extern "system" fn(*mut c_int, c_int) -> c_int,
+    device_get_name: unsafe extern "system" fn(*mut c_char, c_int, c_int) -> c_int,
+    ctx_create: unsafe extern "system" fn(*mut Handle, c_uint, c_int) -> c_int,
+    ctx_push: unsafe extern "system" fn(Handle) -> c_int,
+    ctx_pop: unsafe extern "system" fn(*mut Handle) -> c_int,
+    ctx_synchronize: unsafe extern "system" fn() -> c_int,
+    module_load_data: unsafe extern "system" fn(*mut Handle, *const c_void) -> c_int,
+    module_get_function: unsafe extern "system" fn(*mut Handle, Handle, *const c_char) -> c_int,
+    mem_alloc: unsafe extern "system" fn(*mut DevicePtr, usize) -> c_int,
+    mem_free: unsafe extern "system" fn(DevicePtr) -> c_int,
+    memcpy_h_to_d: unsafe extern "system" fn(DevicePtr, *const c_void, usize) -> c_int,
+    memcpy_d_to_h: unsafe extern "system" fn(*mut c_void, DevicePtr, usize) -> c_int,
+    launch_kernel: unsafe extern "system" fn(
         Handle,
         c_uint,
         c_uint,
@@ -54,7 +61,7 @@ struct Api {
         *mut *mut c_void,
         *mut *mut c_void,
     ) -> c_int,
-    rtc_create_program: unsafe extern "C" fn(
+    rtc_create_program: unsafe extern "system" fn(
         *mut Handle,
         *const c_char,
         *const c_char,
@@ -62,25 +69,31 @@ struct Api {
         *const *const c_char,
         *const *const c_char,
     ) -> c_int,
-    rtc_compile_program: unsafe extern "C" fn(Handle, c_int, *const *const c_char) -> c_int,
-    rtc_get_ptx_size: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
-    rtc_get_ptx: unsafe extern "C" fn(Handle, *mut c_char) -> c_int,
-    rtc_get_log_size: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
-    rtc_get_log: unsafe extern "C" fn(Handle, *mut c_char) -> c_int,
+    rtc_compile_program: unsafe extern "system" fn(Handle, c_int, *const *const c_char) -> c_int,
+    rtc_get_ptx_size: unsafe extern "system" fn(Handle, *mut usize) -> c_int,
+    rtc_get_ptx: unsafe extern "system" fn(Handle, *mut c_char) -> c_int,
+    rtc_get_log_size: unsafe extern "system" fn(Handle, *mut usize) -> c_int,
+    rtc_get_log: unsafe extern "system" fn(Handle, *mut c_char) -> c_int,
 }
 
 impl Api {
     fn load() -> Result<Api, String> {
-        let driver = Library::open(&["libcuda.so.1", "libcuda.so"])
-            .map_err(|why| format!("the CUDA driver is not installed ({why})"))?;
-        let rtc = Library::open(&[
-            "libnvrtc.so",
-            "libnvrtc.so.13",
-            "libnvrtc.so.12",
-            "libnvrtc.so.11.2",
-            "libnvrtc.so.11",
-        ])
-        .map_err(|why| format!("the CUDA run-time compiler is not installed ({why})"))?;
+        #[cfg(unix)]
+        let (drivers, compilers): (Vec<String>, Vec<String>) = (
+            vec!["libcuda.so.1".into(), "libcuda.so".into()],
+            ["libnvrtc.so", "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so.11"]
+                .map(String::from)
+                .to_vec(),
+        );
+        #[cfg(windows)]
+        let (drivers, compilers): (Vec<String>, Vec<String>) = (
+            vec!["nvcuda.dll".into()],
+            crate::dynamic::cuda_toolkit(&["nvrtc64_130_0.dll", "nvrtc64_120_0.dll", "nvrtc64_112_0.dll"]),
+        );
+        let driver =
+            Library::open(&drivers).map_err(|why| format!("the CUDA driver is not installed ({why})"))?;
+        let rtc = Library::open(&compilers)
+            .map_err(|why| format!("the CUDA run-time compiler is not installed ({why})"))?;
         // SAFETY: each field has the type that `cuda.h` and `nvrtc.h` declare for the
         // function of that name: `CUresult` and `nvrtcResult` are C enumerations, a
         // `CUdevice` is an `int`, a `CUdeviceptr` is a 64-bit integer, and contexts,
@@ -88,6 +101,7 @@ impl Api {
         unsafe {
             Ok(Api {
                 init: driver.function(c"cuInit")?,
+                device_get_count: driver.function(c"cuDeviceGetCount")?,
                 device_get: driver.function(c"cuDeviceGet")?,
                 device_get_name: driver.function(c"cuDeviceGetName")?,
                 ctx_create: driver.function(c"cuCtxCreate_v2")?,
@@ -118,6 +132,8 @@ fn ok(what: &str, status: c_int) -> Result<(), String> {
 
 struct Inner {
     api: Api,
+    /// The name of the device: `cuda` for the first GPU, `cuda:n` for the others.
+    label: &'static str,
     context: Handle,
     /// The functions of the module, in the order of `Kernel::ALL`.
     functions: Vec<Handle>,
@@ -180,13 +196,37 @@ impl Cuda {
     /// Opens the first GPU, compiles the kernels and loads them. `Err` says why there is
     /// no device.
     pub fn open() -> Result<Cuda, String> {
+        Cuda::open_device(0)
+    }
+
+    /// The number of GPUs that the driver reports, at most [`LABELS`]`.len()`; `Err` says
+    /// why there is none.
+    pub fn count() -> Result<usize, String> {
+        let api = Api::load()?;
+        // SAFETY: `cuInit` takes flags, which must be zero.
+        ok("cuInit", unsafe { (api.init)(0) })?;
+        let mut count: c_int = 0;
+        // SAFETY: the number of devices is written to `count`.
+        ok("cuDeviceGetCount", unsafe { (api.device_get_count)(&mut count) })?;
+        Ok((count.max(0) as usize).min(LABELS.len()))
+    }
+
+    /// Opens the GPU of that ordinal, compiles the kernels and loads them. `Err` says why
+    /// there is no such device.
+    pub fn open_device(ordinal: usize) -> Result<Cuda, String> {
+        let label = *LABELS.get(ordinal).ok_or_else(|| format!("there is no CUDA device {ordinal}"))?;
         let api = Api::load()?;
         // SAFETY: `cuInit` takes flags, which must be zero.
         ok("cuInit", unsafe { (api.init)(0) })?;
         let mut device: c_int = 0;
-        // SAFETY: the handle of device 0 is written to `device`.
-        ok("cuDeviceGet", unsafe { (api.device_get)(&mut device, 0) })
-            .map_err(|why| format!("this machine has no CUDA device ({why})"))?;
+        // SAFETY: the handle of the device of that ordinal is written to `device`.
+        ok("cuDeviceGet", unsafe { (api.device_get)(&mut device, ordinal as c_int) }).map_err(|why| {
+            if ordinal == 0 {
+                format!("this machine has no CUDA device ({why})")
+            } else {
+                format!("this machine has no CUDA device {ordinal} ({why})")
+            }
+        })?;
         let mut text = [0 as c_char; 256];
         // SAFETY: the buffer and its length are passed together; the name is written as a
         // NUL-terminated string.
@@ -262,7 +302,7 @@ impl Cuda {
         unsafe { (api.ctx_pop)(&mut popped) };
         match failure {
             Some(why) => Err(why),
-            None => Ok(Cuda(Arc::new(Inner { api, context, functions, name, gate: Mutex::new(()) }))),
+            None => Ok(Cuda(Arc::new(Inner { api, label, context, functions, name, gate: Mutex::new(()) }))),
         }
     }
 
@@ -288,7 +328,7 @@ impl Launcher for Cuda {
     type Buffer = CudaBuffer;
 
     fn name(&self) -> &str {
-        "cuda"
+        self.0.label
     }
 
     fn alloc(&self, len: usize) -> Result<CudaBuffer, String> {

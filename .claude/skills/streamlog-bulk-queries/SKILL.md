@@ -121,7 +121,7 @@ and the test suites check that.
 | `host` | the GPU kernels compiled as Rust, on the CPU |
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
-| `cuda` | NVIDIA GPUs, through the driver and its run-time compiler NVRTC; conforming on an RTX 4090 under Linux, except that the tests of `ord::` in eligible predicates (since `0.1.6`) have not run on it yet. On Windows `opencl` and `cuda` are not built yet: bulk queries run on the CPU devices there |
+| `cuda`, `cuda:1`, … | NVIDIA GPUs, through the driver and its run-time compiler NVRTC, one device per GPU (`cuda` is the first); conforming on an RTX 4090 under Linux and on two RTX 5090 under Windows 11. On Windows it needs the CUDA toolkit for NVRTC (found through `CUDA_PATH`), and `opencl` needs only the driver |
 | `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`: on the development machine (Apple M4 Max) it was timed exactly as fast as `cores`, so choose `cores` there; `xpu` can help only on a machine whose GPU is near the CPU's cores in speed |
 
 A device that this machine does not have ends the command with status 69 before the run
@@ -140,11 +140,14 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
 - Devices pay a fixed cost per launch. On the machine where StreamLog is developed (Apple
   M4 Max, 16 cores), `cores` computed a 5.1-million-row closure 10.6 times faster than
   `cpu` and 6.9 times faster than `metal`; `metal` beat `cpu` there (1.5 times) but lost
-  on a 0.8-million-row closure. On a Linux machine with an NVIDIA GeForce RTX 4090 and 128
-  threads, `cuda` was the fastest device at 0.8, 5.1 and 20 million rows: 1.4 to 1.8 times
-  as fast as `cores` and 6 to 7 times as fast as `cpu`. `xpu` does not see that yet (it
-  measures its members on one small batch and sends most batches to `cores`), so there
-  name `--device cuda` yourself. Measure your own program:
+  on a 0.8-million-row closure. On a Threadripper with an NVIDIA GeForce RTX 4090 under
+  Linux, `cuda` was the fastest device at 0.8, 5.1 and 20 million rows: 1.4 to 1.8 times
+  as fast as `cores` and 6 to 7 times as fast as `cpu`. On the same processor with two RTX
+  5090 under Windows, `cuda` was the fastest from 5.1 million rows on (0.69 s against 1.17
+  s on `cores`), and no faster than `cores` at 0.8 million. A second GPU does not speed up
+  one closure: `cuda:1` helps only where there are independent batches or components.
+  `xpu` does not see where a GPU pays yet (it measures its members on one small batch and
+  sends most batches to `cores`), so on such machines name `--device cuda` yourself. Measure your own program:
   `time streamlog run prog.kl1 --device metal` against `--device cores` and
   `--device cpu`. `streamlog bench` measures the engines on synthetic programs only.
 - Many small `@gpu all` queries gain from larger batches; a single query gains nothing

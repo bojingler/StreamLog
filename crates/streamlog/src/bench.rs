@@ -462,11 +462,12 @@ fn closure(nodes: usize, edges: usize, closures: usize) -> Rules {
 }
 
 /// The devices to measure: those asked for, or every device of this machine with hardware
-/// of its own, and `cpu`.
+/// of its own (each CUDA GPU among them), and `cpu`.
 fn devices(options: &Options) -> Vec<String> {
     if options.devices.is_empty() {
-        ["cpu", "cores", "metal", "opencl", "cuda"]
+        ["cpu", "cores", "metal", "opencl"]
             .into_iter()
+            .chain(streamlog_devices::cuda_devices())
             .filter(|name| streamlog_devices::probe(name).is_ok())
             .map(str::to_string)
             .collect()

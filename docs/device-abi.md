@@ -273,16 +273,17 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
 | `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
 | `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` |
-| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (Unix only so far) | **Conforming** on the development machine, on the same day and the same GPU, and on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09. On the development machine again on 2026-12-10 with the kernel `sl_filter`, which has not yet run on the RTX 4090. macOS has deprecated OpenCL |
-| `cuda` | The kernels through the CUDA driver API and NVRTC, loaded at run time (Unix only so far) | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09. It was written without the hardware, and that was the first time it ran; nothing in it had to change. The kernel `sl_filter` (2026-12-10) has not run on CUDA yet: until it has, `cuda` is unverified for predicates with tests |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09, on Windows (member `cores`) the same day. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
+| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (`OpenCL.dll` on Windows) | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter`. On an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09, and again on 2026-12-13 with `sl_filter`. On an NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01): items 1 to 5 passed on 2026-12-13. macOS has deprecated OpenCL |
+| `cuda`, `cuda:1`, … | The kernels through the CUDA driver API and NVRTC, loaded at run time (`nvcuda.dll` and the toolkit's `nvrtc64_*.dll` on Windows); one device per GPU, `cuda` the first | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09, the first time it ran (it was written without the hardware, and nothing in it had to change), and again on 2026-12-13 with `sl_filter`. On two NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01, NVRTC 13.0), as `cuda` and `cuda:1`: items 1 to 5 passed on 2026-12-13 on each |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.
 
 **`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. It holds
 an engine on each member and gives every batch, whole, to one of them: the member, of
-`cores`, `metal`, `opencl`, `cuda` (those this machine has), on which it would be finished first,
+`cores`, `metal`, `opencl` and each CUDA GPU (those this machine has), on which it would be
+finished first,
 by the member's speed and the requests already in flight there
 (`streamlog_delta::engine::earliest`). The speeds are measured once per process, when
 `xpu` is first used: `ext(p)` of a closure of 100 nodes and 250 edges, timed on each member
@@ -321,9 +322,17 @@ The GPU APIs are foreign code, and the pool of `cores` lends the data of a step 
 that outlive it. `crates/streamlog-devices` is the one crate of the bulk engine that
 contains `unsafe` (the other in the workspace is `streamlog-memory`, for its allocator); it
 has no dependency outside the workspace, and a build needs no SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
-libraries loaded at run time by the dynamic loader of a Unix system. On Windows, which loads
-libraries differently, those two are not built yet. A machine without a device says so when
-the device is opened.
+libraries loaded at run time, by `dlopen` on Unix and by `LoadLibraryExW` on Windows. The
+CUDA device needs the driver and the run-time compiler NVRTC: on Linux `libcuda` and
+`libnvrtc`; on Windows `nvcuda.dll` and the `nvrtc64_*.dll` of the CUDA toolkit, looked for
+under `CUDA_PATH` (`bin\x64`, then `bin`) and then along the `PATH`. A machine without a
+device says so when the device is opened.
+
+**Several GPUs.** A machine with several NVIDIA GPUs has a CUDA device for each, in the
+order of the driver: `cuda` is the first, `cuda:1`, `cuda:2`, … the others. Each is opened
+once in a process, with a context and the compiled kernels of its own, and each conforms on
+its own; the batch record names the GPU that evaluated a batch. `xpu` takes every one of
+them as a member. OpenCL opens the first GPU of the first platform only.
 
 ## Changes since the draft
 

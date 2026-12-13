@@ -39,7 +39,9 @@ fn runs() -> u64 {
 /// The devices of this machine, `rows` aside.
 fn devices() -> Vec<&'static str> {
     let mut out = Vec::new();
-    for name in ["cpu", "host", "cores", "metal", "opencl", "cuda", "xpu"] {
+    let further = streamlog_devices::cuda_devices().into_iter().skip(1);
+    for name in ["cpu", "host", "cores", "metal", "opencl", "cuda"].into_iter().chain(further).chain(["xpu"])
+    {
         match probe(name) {
             Ok(_) => out.push(name),
             Err(why) => eprintln!("`{name}` is not available here and was not tested: {why}"),

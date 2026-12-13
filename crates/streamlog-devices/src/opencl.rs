@@ -26,12 +26,14 @@ const MEM_COPY_HOST_PTR: u64 = 1 << 5;
 const PROGRAM_BUILD_LOG: u32 = 0x1183;
 const BLOCKING: u32 = 1;
 
-/// The functions of the OpenCL API that the device uses, with their C types.
+/// The functions of the OpenCL API that the device uses, with their C types. They are
+/// `CL_API_CALL` functions, which use the calling convention of the system (`__stdcall` on
+/// 32-bit Windows, C everywhere else).
 struct Api {
-    get_platform_ids: unsafe extern "C" fn(u32, *mut Handle, *mut u32) -> i32,
-    get_device_ids: unsafe extern "C" fn(Handle, u64, u32, *mut Handle, *mut u32) -> i32,
-    get_device_info: unsafe extern "C" fn(Handle, u32, usize, *mut c_void, *mut usize) -> i32,
-    create_context: unsafe extern "C" fn(
+    get_platform_ids: unsafe extern "system" fn(u32, *mut Handle, *mut u32) -> i32,
+    get_device_ids: unsafe extern "system" fn(Handle, u64, u32, *mut Handle, *mut u32) -> i32,
+    get_device_info: unsafe extern "system" fn(Handle, u32, usize, *mut c_void, *mut usize) -> i32,
+    create_context: unsafe extern "system" fn(
         *const isize,
         u32,
         *const Handle,
@@ -39,15 +41,22 @@ struct Api {
         *mut c_void,
         *mut i32,
     ) -> Handle,
-    create_command_queue: unsafe extern "C" fn(Handle, Handle, u64, *mut i32) -> Handle,
+    create_command_queue: unsafe extern "system" fn(Handle, Handle, u64, *mut i32) -> Handle,
     create_program_with_source:
-        unsafe extern "C" fn(Handle, u32, *const *const c_char, *const usize, *mut i32) -> Handle,
-    build_program:
-        unsafe extern "C" fn(Handle, u32, *const Handle, *const c_char, *const c_void, *mut c_void) -> i32,
-    get_program_build_info: unsafe extern "C" fn(Handle, Handle, u32, usize, *mut c_void, *mut usize) -> i32,
-    create_kernel: unsafe extern "C" fn(Handle, *const c_char, *mut i32) -> Handle,
-    create_buffer: unsafe extern "C" fn(Handle, u64, usize, *mut c_void, *mut i32) -> Handle,
-    enqueue_read_buffer: unsafe extern "C" fn(
+        unsafe extern "system" fn(Handle, u32, *const *const c_char, *const usize, *mut i32) -> Handle,
+    build_program: unsafe extern "system" fn(
+        Handle,
+        u32,
+        *const Handle,
+        *const c_char,
+        *const c_void,
+        *mut c_void,
+    ) -> i32,
+    get_program_build_info:
+        unsafe extern "system" fn(Handle, Handle, u32, usize, *mut c_void, *mut usize) -> i32,
+    create_kernel: unsafe extern "system" fn(Handle, *const c_char, *mut i32) -> Handle,
+    create_buffer: unsafe extern "system" fn(Handle, u64, usize, *mut c_void, *mut i32) -> Handle,
+    enqueue_read_buffer: unsafe extern "system" fn(
         Handle,
         Handle,
         u32,
@@ -58,8 +67,8 @@ struct Api {
         *const Handle,
         *mut Handle,
     ) -> i32,
-    set_kernel_arg: unsafe extern "C" fn(Handle, u32, usize, *const c_void) -> i32,
-    enqueue_nd_range_kernel: unsafe extern "C" fn(
+    set_kernel_arg: unsafe extern "system" fn(Handle, u32, usize, *const c_void) -> i32,
+    enqueue_nd_range_kernel: unsafe extern "system" fn(
         Handle,
         Handle,
         u32,
@@ -70,8 +79,8 @@ struct Api {
         *const Handle,
         *mut Handle,
     ) -> i32,
-    finish: unsafe extern "C" fn(Handle) -> i32,
-    release_mem_object: unsafe extern "C" fn(Handle) -> i32,
+    finish: unsafe extern "system" fn(Handle) -> i32,
+    release_mem_object: unsafe extern "system" fn(Handle) -> i32,
 }
 
 impl Api {
@@ -80,6 +89,7 @@ impl Api {
             "/System/Library/Frameworks/OpenCL.framework/OpenCL",
             "libOpenCL.so.1",
             "libOpenCL.so",
+            "OpenCL.dll",
         ])?;
         // SAFETY: each field has the type that the OpenCL 1.2 headers declare for the
         // function of that name (`cl_int` is `i32`, `cl_uint` and `cl_bool` are `u32`,
