@@ -10,14 +10,43 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.31` (2026-12-13), the thirty-first push after the release; `0.1.30` (also
-2026-12-13), `0.1.29`,
+Version `0.1.32` (2026-12-13), the thirty-second push after the release; `0.1.31` and
+`0.1.30` (also 2026-12-13), `0.1.29`,
 `0.1.28`, `0.1.27`,
 `0.1.26`, `0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.32)
+
+- Proofs: Lemma 8 is complete, with its second part (`proofs/StreamLog/Traverse.lean`).
+  - A node whose subtree is finite is traversed in finitely many steps,
+    `(N :: Ξ, Y) ↦* (Ξ, Y · η_{l₁} ⋯ η_{lₘ})`, yielding the answers of the success leaves
+    below it in left-to-right order, one per leaf (`traverse_finite`). The proof is by
+    induction on the length of a list holding the subtree, the children one after the other;
+    it takes a step at every node that is not an answer (Lemma 5(b) with the variants of
+    §1.7, which exist) and an answer substitution at every success leaf.
+  - A node whose subtree is infinite is never left: every configuration reachable from
+    `(N :: Ξ, Y)` has a stack longer than `Ξ` (`traverse_infinite`), because an answer's
+    subtree is finite and a node with finitely many children whose subtrees are finite has a
+    finite one. The coinductive sketch of the specification is stated as an invariant of
+    every finite sequence of steps.
+  - At the root: a finite tree is exhausted with all its answers in order, an infinite one
+    never (`lemma8_finite_root`, `lemma8_infinite_root`); with `lemma8_exhausted`, a
+    traversal is exhausted exactly when its tree is finite.
+- Proofs: Lemma 6(c) is complete, with its collection and action levels
+  (`proofs/StreamLog/Levels.lean`). At exhaustion an `all` in a well-typed state has
+  collected `{ tη | η ∈ Y }` (`lemma6_c_collection`); the set value that R-ALL-DONE and
+  R-ALL-FAIL compare with the destination is one term for the query and the template
+  (`lemma6_c_action`), so whether the task continues or raises `fail` is a function of the
+  query, the template and the destination. That needs `≺` to be a strict total order on
+  the collected values (`Program.StrictTotalOn`), which §1.2 states for the name-free values
+  of a type and the development does not assume of its parameter `Program.lt`: a
+  hypothesis, named.
+- `lake build` 76 jobs; 3,921 constants (1,758 theorems, 1,688 definitions), counted by the
+  module that defines them, and only the three standard axioms.
 
 ### Added (0.1.31)
 

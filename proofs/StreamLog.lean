@@ -32,3 +32,5 @@ import StreamLog.Variants
 import StreamLog.MguVariant
 import StreamLog.Determinism
 import StreamLog.Tree
+import StreamLog.Levels
+import StreamLog.Traverse
