@@ -10,12 +10,59 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.29` (2026-12-11), the twenty-ninth push after the release; `0.1.28`, `0.1.27`,
+Version `0.1.30` (2026-12-13), the thirtieth push after the release; `0.1.29`,
+`0.1.28`, `0.1.27`,
 `0.1.26`, `0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Fixed (0.1.30)
+
+- **On the parallel runtime, a list built by a recursive clause with an output pattern
+  cost a square of its length, and the naive reverse a cube.** An output pattern in a
+  clause head stands for an equation at the front of the body that is repeated at its end
+  (`docs/syntax.md`, *Patterns and clause sets*). The repeated equation unifies the term
+  the first one bound with itself, and unification walked the whole output built below
+  it to find that out. Now the same term of the code read in the same frame unifies at
+  once, and so does a value with itself (`Store::unify_step`). On the Linux machine,
+  single runs: a list of 8,000 elements 2.06 s before, 0.013 s after; 64,000 elements
+  more than a minute before, 0.052 s after; the naive reverse of `examples/nrev.kl1` on
+  1,000 elements 9.33 s before, 0.258 s after. Found by timing the classics. Two tests in
+  `crates/streamlog-pim/tests/unify.rs`: the first waits in vain on the old engine; the
+  second compares the same term of the code bound in two frames, `cons(1, nil)` and
+  `cons(2, nil)`, which a shortcut that ignores the frame takes for equal. That fault
+  passed every other test of the workspace.
+- The differential test of generated queries failed on the Windows machine (64 cores,
+  among the other tests): it requires that idle workers take over a part of some
+  generated `all` and of some `once` or `if`, and there 1 part and none were taken in
+  36,808 runs, although long searches split well (the queens of eleven 24.7 times as fast
+  on 63 workers as on one, untimed). A waiting worker wakes there more slowly than these
+  searches end. When no generated search of a kind is split, the test now requires a long
+  search of that kind, over the 4,096 lists of twelve bits, to be split and to give its
+  known answer, and says so in its output; forced on that machine, each was split into 22
+  parts. Where short searches split, on the M4 Max, under Linux and on GitHub's Windows
+  runners, nothing changes.
+
+### Measured on Linux (0.1.30; 2026-12-13)
+
+On the machine x1 (AMD Threadripper PRO 9985WX, 64 cores, 128 threads; NVIDIA GeForce RTX
+4090; Ubuntu 26.04), given to StreamLog alone, from 10:05 to 10:20; the median of five
+runs each.
+
+- The classics of `examples/` with `streamlog run <file> --workers n`, the wall time of the
+  whole command (README, *Speed*, *The classics*). The queens of twelve: 40.744 s on one
+  worker, 3.536 s on sixteen, 1.566 s on 128 (26 times as fast). The ring of 10,000 tasks,
+  a million passes of the token: 1.094 s on one worker, slower on more (3.633 s on 128).
+  The tree of a million tasks: 2.998 s on one worker, 1.368 s on eight, 3.172 s on 128,
+  with 355 s of CPU time. The naive reverse, one task: 2.1 to 2.4 M LIPS.
+- `streamlog bench`, against 0.1.2 and 0.1.3 on the same machine: top-down 4.45 M LIPS on
+  one worker (4.47 M), 77.41 M on sixteen (78.59 M), 368.12 M on 128 (348.18 M); one `all`
+  3.196 s on one worker, 0.256 s on sixteen, 0.179 s on 32, 0.194 s on 128 (0.1.2: 0.259,
+  0.187, 0.191 s): the change of 0.1.11 to the hand-over left a wide tree as fast as it
+  was. `ext(path)` of 5.1 M rows: `cpu` 5.455 s, `cores` 1.334 s, `opencl` 1.043 s, `cuda`
+  0.762 s, as with 0.1.3.
 
 ### Fixed (0.1.29)
 

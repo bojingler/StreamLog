@@ -563,7 +563,10 @@ app(y1, m, y3) :- (∃h:int) (∃t:list(int)) (∃u:list(int))
 - **An output equation is repeated at the end** when the input equations leave some of its
   variables unbound, as `u` above. It changes no answer, since it holds once the first one
   has; it is there because an output must be ground where the body ends (§2), and the mode
-  rules do not follow a variable through an earlier equation. When every variable of an
+  rules do not follow a variable through an earlier equation. On the parallel runtime it
+  costs next to nothing: a term unified with itself is recognized at once (since
+  `0.1.30`; before, the check walked the output built so far, and a list built this way
+  cost a square of its length). When every variable of an
   output pattern occurs in an input pattern, as in `app([], M, M)`, the pattern is ground
   at its equation and is not repeated. The first equation is what makes a bound output fail
   at once: `if gen([2]) then … else …` takes *else* without running `gen`'s search (O26).
@@ -1207,7 +1210,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.29 (alpha), commit 9d5cdb7, specification v0.11
+streamlog 0.1.30 (alpha), commit 439a6bf, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

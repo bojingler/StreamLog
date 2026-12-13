@@ -325,10 +325,16 @@ impl Store {
                 self.bind(x, Cell::Val(v));
                 true
             }
-            (View::Val(v), View::Val(w)) => *v == *w,
+            (View::Val(v), View::Val(w)) => Arc::ptr_eq(&v, &w) || *v == *w,
             (View::Code(id, base), View::Val(v)) | (View::Val(v), View::Code(id, base)) => {
                 self.unify_value(code, id, base, &v)
             }
+            // The same term of the code read in the same frame: the same term, which unifies
+            // with itself and binds nothing. Without this, the equation that repeats an output
+            // pattern at the end of a body (`docs/syntax.md`, *Patterns and clause sets*)
+            // walked the whole output built so far, and a list built by a recursive clause
+            // cost a square of its length (the naive reverse a cube).
+            (View::Code(i1, b1), View::Code(i2, b2)) if i1 == i2 && b1 == b2 => true,
             (View::Code(i1, b1), View::Code(i2, b2)) => match (code.term(i1), code.term(i2)) {
                 (CTerm::Ground(t), CTerm::Ground(u)) => t == u,
                 (CTerm::Ground(t), _) => self.unify_value(code, i2, b2, t),

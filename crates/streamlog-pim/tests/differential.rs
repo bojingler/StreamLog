@@ -277,10 +277,69 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
             "{repeated} or-parallel runs repeated; idle workers took over {splits} parts of `all` searches and {first_splits} of `once` and `if`"
         );
     }
+    // Where a waiting worker wakes more slowly than these searches end, none of them is
+    // split however often they are repeated: on a Windows machine with 64 cores, among the
+    // other tests, 1 of `all` and none of `once` and `if` in 36,808 runs (2026-12-13), while
+    // queens of eleven there ran 24.7 times as fast on 63 workers as on one. Then a long
+    // search of the same kind must be split instead, and give its answer.
+    for (all, total) in [(true, &mut splits), (false, &mut first_splits)] {
+        if *total == 0 {
+            *total = long_search(all);
+            println!(
+                "no generated `{}` search was split on this machine; a long one was, into {total} parts",
+                if all { "all" } else { "once" }
+            );
+        }
+    }
     assert!(
         splits > 0 && first_splits > 0,
-        "no `all`, or no `once` or `if` search was split, in {TRIES} more rounds"
+        "no `all`, or no `once` or `if` search was split, in {TRIES} more rounds and then in a long search"
     );
+}
+
+/// A search over the 4,096 lists of twelve bits, with turns of one step on four workers,
+/// until idle workers take over parts of it (twenty runs at most); returns the parts. With
+/// `all` it collects the lists and sends how many there are; with `once` it looks for the
+/// list of twelve `b`, the last leaf of the traversal, and sends 1.
+fn long_search(all: bool) -> u64 {
+    let main = if all {
+        "main = (∃y:list(bit)) (∃s:set(list(bit))) (∃c:int) (s = all(y : bits(12, y))) . once set::card(s, c) . out⟨c⟩ . 0"
+    } else {
+        "main = (∃y:list(bit)) once last(y) . out⟨1⟩ . 0"
+    };
+    let src = format!(
+        "data bit = a | b
+Ext: out : ch(int)
+pred bit : −bit
+bit(d) :- d = a . 0
+bit(d) :- d = b . 0
+pred bits : +int × −list(bit)
+bits(n, y) :- n = 0 . y = nil . 0
+bits(n, y) :- (∃d:bit) (∃t:list(bit)) (∃m:int) ord::lt(0, n) . bit(d) . int::sub(n, 1, m) . bits(m, t) . y = cons(d, t) . 0
+pred only_b : +list(bit)
+only_b(y) :- y = nil . 0
+only_b(y) :- (∃t:list(bit)) y = cons(b, t) . only_b(t) . 0
+pred last : −list(bit)
+last(y) :- bits(12, y) . only_b(y) . 0
+{main}
+"
+    );
+    let what = if all { "the long `all`" } else { "the long `once`" };
+    let (_, code) = load(&src, what);
+    let expected = Term::int(if all { 4096 } else { 1 });
+    for _ in 0..TRIES {
+        let config = Config { workers: 4, quantum: 1, ..Config::default() };
+        let ((trace, ending), split) = pim_run_counted(&code, config, 0, what);
+        assert_eq!(ending, Ending::Halted(Outcome::Completed), "{what}");
+        match &trace[..] {
+            [Label::Out(_, v)] => assert_eq!(v, &expected, "{what}"),
+            other => panic!("{what}: {other:?}"),
+        }
+        if split > 0 {
+            return split;
+        }
+    }
+    0
 }
 
 /// How many more rounds of the or-parallel runs may pass before a search is split.

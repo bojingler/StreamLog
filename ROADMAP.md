@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.29`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.30`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -493,17 +493,30 @@ implemented since `0.1.12`. What v0.11 leaves open is in its §6:
   and nesting deeper than a browser's stack. Left of it: putting the page on the web
   (GitHub Pages, say), which is a publication.
 
-**Engines.** The costs the classics will show: reading the store (21 % of the latest
-profile of sixteen workers), and the hand-over of parts in or-parallel search, which holds
-a single query to 8.7 times one worker on sixteen. Since `0.1.11` a large part is paid for
-by the steps of the search that hands it over, which ended a cost that grew with the square
-of a long search (CHANGELOG, *Fixed*); the timed classics will show what the hand-over still
-costs. Integers are kept in a machine word while the value fits and in as many words as it
-needs beyond (since `0.1.6`); what arithmetic costs in each range is still to be measured
-and documented (README, *Speed*). On a device an integer is a code like every other
-constant, so its size costs nothing there. The classics are then timed and their speeds
-published: naive reverse, the queens on one to sixteen workers, the ring and the tree of
-tasks.
+**Engines.** The classics are timed since `0.1.30` on the Linux machine, given to
+StreamLog alone: the queens on one to 128 workers, the ring and the tree of tasks, and naive
+reverse (README, *Speed*, *The classics*). Timing them found a cost and ended it: a list
+built by a clause with an output pattern cost a square of its length, the naive reverse a
+cube (CHANGELOG, *Fixed*). What they show is left:
+
+- The queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on
+  128, with the CPU time growing 4.6 times: the hand-over of parts. Since `0.1.11` a large
+  part is paid for by the steps of the search that hands it over, which ended a cost that
+  grew with the square of a long search; a wide tree is as fast as before it. One `all` of
+  `streamlog bench` still gains up to 32 workers and no further.
+- The tree of a million tasks gains up to eight workers and loses beyond: on 128 workers
+  its CPU time is about 120 times its time on one worker (0.4, *Engines*).
+- A search keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB.
+- Reading the store took 21 % of the latest profile of sixteen workers.
+- On Windows, on the same processor as the Linux machine, one worker took 1.6 times as
+  long for the queens of eleven (single untimed runs): the allocator is the first suspect,
+  as it was under Linux before `0.1.2`.
+
+Integers are kept in a machine word while the value fits and in as many words as it needs
+beyond (since `0.1.6`); what arithmetic costs in each range is still to be measured and
+documented (README, *Speed*). On a device an integer is a code like every other constant,
+so its size costs nothing there. The speeds of or-parallel search on the M4 Max are to be
+measured again in a timed run there.
 
 **Proofs.** Typing is invariant under renaming since `0.1.21` (`proofs/`, `Rename` and
 `RenameTask`): "a variant of a well-typed clause is well-typed" is a lemma, so Theorem 1
@@ -672,7 +685,9 @@ program today. An inspector of tasks and mailboxes. Counters.
 
 **Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
 runs, measured first. A run of several days. Fair work stealing, only if a profile shows
-the shared run queue as a limit again.
+the shared run queue as a limit again. The tree of tasks of `examples/` is the first
+candidate: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time
+on 128 for 3.2 s (`0.1.30`, README, *Speed*); it has not been profiled.
 
 **Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
 assignment, no orphaned promise), first for the calculus of v0.9, so that the proof shows

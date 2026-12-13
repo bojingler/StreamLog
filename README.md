@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.29`, the twenty-ninth push after the first alpha release `0.1.0`, implementing
+Version `0.1.30`, the thirtieth push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -148,7 +148,7 @@ queries run on the CPU devices. The Lean proofs build on all three.
 | Queries (`streamlog query`, `streamlog_pim::Answers`) | works; the answers of the pure engine, one at a time, are those of the reference traversal in order and multiplicity, on the queries of the tests |
 | Workspace server (`streamlog mcp`) | works since `0.1.17`, complete as decided since `0.1.18`: sixteen tools over MCP 2026-07-28 and the handshake of 2025-11-25 and 2025-06-18; checked writes; budgets of steps with the states of a run; live runs (`start`, `offer`, `events`, `stop`); the reference machine one transition at a time (`ref_start`, `ref_step`, `ref_state`), every state validated; handles, cancellation of every evaluation, the transcript; tested in conversation over pipes |
 | Budgets of the parallel runtime (`Config::budget`, `Event::Paused`) | works; a run takes exactly its budget and pauses with every task at a safe point; model-checked with loom: a run paused every two transitions loses no wake-up (at one preemption in every run of the model check; at two, 3,930,083 executions, once) |
-| The programs of release 0.2 (`examples/`): the sieve, Hamming, quicksort, the queens, Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a derivative, a convex hull, a bank account, a ring and a tree of tasks | all fourteen show their traces on both machines (`streamlog test examples`); a tree of a million tasks, the queens of ten and the classic sudoku run on the parallel runtime in the tests |
+| The programs of release 0.2 (`examples/`): the sieve, Hamming, quicksort, the queens, Hanoi, naive reverse, SEND+MORE=MONEY, the zebra puzzle, sudoku, a derivative, a convex hull, a bank account, a ring and a tree of tasks | all fourteen show their traces on both machines (`streamlog test examples`); a tree of a million tasks, the queens of ten and the classic sudoku run on the parallel runtime in the tests; the queens, the ring, the tree and the naive reverse are timed on one to 128 workers of the Linux machine since `0.1.30` (see *Speed*) |
 | Lean 4 proofs (`proofs/`) | the static substitution layer is proved: facts F1–F7 and U1–U3, Lemmas 1, 2, 2ₚ, 3, 4(i), 4(ii), 4(iv) and 9. Of the dynamic layer, Lemma 4(iii), Lemma 5(a) to (e1) and part of (e2), Lemma 8 (I1) and **Theorem 1** (preservation, for every rule) are proved, under one hypothesis: the program is well-typed, its clause variants included, and its built-ins satisfy (B1)–(B4) of §1.8, which `member` and a fixture table with arithmetic, a test and a set built-in are proved to satisfy. No proof has a case for a particular built-in: S-BUILTIN is one case. That most general unifiers exist and preserve types ((A3) of §4.2, which the specification cites as standard) is proved too. Since `0.1.21` typing is proved invariant under renaming: a variant of a well-typed clause is well-typed, so Theorem 1 also holds under hypotheses on the clauses as written, and renaming a task, its search included, keeps it typed, so Theorem 1 speaks about tasks identified up to renaming as the specification does (with two facts about the program as a parameter: a renaming of a list of variants is a list of variants, and the built-ins' interpretations consist of values). Since `0.1.22` fresh variants are proved to exist for the variants of §1.7, so Lemma 5(b) holds for them without hypotheses. All of R1–R24 are checked examples, and R25 as far as the development defines it: it has no least model, so R25 is checked of the search (the branch fails, no answer, no error). Of the type parameters of v0.10, Lemma 10(a) (instantiation preserves typing) and (b) (closed states) are proved, and (d) for the pure search and the reference traversal; R26, R27 and R29 are checked examples. The proof found one gap in §4.1, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), which v0.10.1 corrects; Theorem 1 is proved for the corrected definition, and R30 is a checked example. No `sorry` and no axiom of its own in what the root imports. Lemma 6(a) and the step-for-step part of 6(b) (search determinism up to variant equivalence, with mgus unique up to renaming) are proved since `0.1.25`. Since `0.1.28` the ordered search tree is in the model: every configuration of the traversal is a prefix of it, Lemma 8 (I2) and (I3) with the exhausted case, and the traversal is a function of the query, Lemma 6(c) for the answer sequence, the first answer and exhaustion. Not formulated: the second part of Lemma 8, Lemma 5(e3), Lemma 10(c) and R28. See [`proofs/README.md`](proofs/README.md) |
 
 PSI is built to be obviously right, not to be fast. PIM and Delta are built to be right
@@ -212,7 +212,8 @@ The changes that made the hand-over cheaper (clause guards that leave no choice 
 fewer locks, larger parts) are in the CHANGELOG with their timings. Since 0.1.11 a search
 hands a large part over only after taking as many steps as the part copies, which ended a
 cost that grew with the square of a long search's length; this table was measured before
-that change and is to be measured again in a timed run.
+that change and is to be measured again in a timed run. On the Linux machine, measured
+again with 0.1.30, one `all` over this tree took as long as before the change (below).
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows
@@ -250,21 +251,22 @@ What this says and does not say:
 an NVIDIA GeForce RTX 4090 under Ubuntu 26.04, otherwise idle: `streamlog bench`, release
 builds, each time the median of five runs. Top-down and one `all` were measured from 23:46
 on 2026-12-09 to 00:15 on 2026-12-10, the builds of 0.1.1 and 0.1.2 in turn, twice (0.1.3
-changed nothing there). Where the two rounds differ, both are given.
+changed nothing there), and from 10:17 to 10:20 on 2026-12-13 with 0.1.30, once, on the
+machine given to StreamLog alone. Where the two rounds differ, both are given.
 
-| | 0.1.1 | 0.1.2 |
-| --- | ---: | ---: |
-| Top-down, 1 worker | 2.11 M LIPS | 4.47 M LIPS |
-| Top-down, 16 workers | 39.03 M, 37.91 M | 78.59 M, 79.13 M |
-| Top-down, 128 workers | 156.79 M, 156.88 M | 348.18 M, 346.46 M |
-| One `all`, 1 worker | 5.836 s, 6.151 s | 2.722 s, 3.084 s |
-| One `all`, 16 workers | 0.635 s, 0.644 s | 0.259 s, 0.275 s |
-| One `all`, 32 workers | 0.509 s, 0.509 s | 0.187 s, 0.188 s |
-| One `all`, 128 workers | 0.234 s, 0.236 s | 0.191 s, 0.193 s |
+| | 0.1.1 | 0.1.2 | 0.1.30 |
+| --- | ---: | ---: | ---: |
+| Top-down, 1 worker | 2.11 M LIPS | 4.47 M LIPS | 4.45 M LIPS |
+| Top-down, 16 workers | 39.03 M, 37.91 M | 78.59 M, 79.13 M | 77.41 M |
+| Top-down, 128 workers | 156.79 M, 156.88 M | 348.18 M, 346.46 M | 368.12 M |
+| One `all`, 1 worker | 5.836 s, 6.151 s | 2.722 s, 3.084 s | 3.196 s |
+| One `all`, 16 workers | 0.635 s, 0.644 s | 0.259 s, 0.275 s | 0.256 s |
+| One `all`, 32 workers | 0.509 s, 0.509 s | 0.187 s, 0.188 s | 0.179 s |
+| One `all`, 128 workers | 0.234 s, 0.236 s | 0.191 s, 0.193 s | 0.194 s |
 
 Bottom-up was measured from 01:34 to 01:47 on 2026-12-10, the builds of 0.1.2 and 0.1.3 in
 turn: twice at 5.1 M rows, once at the other sizes; at 20.4 M rows the median of three
-runs, without OpenCL.
+runs, without OpenCL; and at 5.1 M rows once more with 0.1.30 on 2026-12-13.
 
 | Rows of `ext(path)` | Build | `cpu` | `cores` (128 threads) | `opencl` | `cuda` |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -272,6 +274,7 @@ runs, without OpenCL.
 | | 0.1.3 | 0.911 s | 0.206 s | 0.302 s | 0.135 s |
 | 5,100,800 | 0.1.2 | 5.556 s, 5.755 s | 2.141 s, 2.273 s | 1.488 s, 1.497 s | 1.248 s, 1.256 s |
 | | 0.1.3 | 5.161 s, 5.371 s | 1.257 s, 1.380 s | 1.044 s, 1.055 s | 0.758 s, 0.771 s |
+| | 0.1.30 | 5.455 s | 1.334 s | 1.043 s | 0.762 s |
 | 20,403,599 | 0.1.2 | 25.865 s | 8.926 s | | 5.973 s |
 | | 0.1.3 | 25.375 s | 5.739 s | | 4.078 s |
 
@@ -310,6 +313,43 @@ runs, without OpenCL.
   with 0.1.3, `cpu` the fastest. On 20.4 M rows `cores` was the fastest (1.21 s, against
   1.34 s on `cpu` and 1.38 s on CUDA), and on 16 threads it was as fast as `cpu` on five
   million rows (0.54 and 0.60 s).
+
+**The classics** (`examples/`), on the same machine, given to StreamLog alone, on
+2026-12-13 from 10:05 to 10:17, version 0.1.30: `streamlog run <file> --workers n` with the
+input given, the wall time of the whole command from its start to its exit (reading and
+checking the program included), the median of five runs. In seconds, by the number of
+workers:
+
+| Program and input | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `queens.kl1`, `size 11` (2,680 solutions) | 7.157 | 3.700 | 1.979 | 0.946 | 0.646 | 0.482 | 0.359 | 0.289 |
+| `queens.kl1`, `size 12` (14,200 solutions) | 40.744 | 20.373 | 10.459 | 5.389 | 3.536 | 2.687 | 2.068 | 1.566 |
+| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | 1.094 | 1.457 | 1.653 | 1.749 | 2.183 | 3.498 | 3.685 | 3.633 |
+| `tree.kl1`, `leaves 500000` (999,999 tasks) | 2.998 | 2.102 | 1.517 | 1.368 | 2.169 | 2.750 | 2.996 | 3.172 |
+
+The naive reverse of `nrev.kl1` is one task, so one worker: 20,000 lists of thirty
+elements, one per line, took 4.703 s (2.1 M LIPS, counting the 496 calls of each
+reversal), and ten lists of a thousand elements 2.087 s (2.4 M LIPS, 501,501 calls each).
+
+- **The queens** are one `all` over the whole search, which the workers without a task
+  share: the board of twelve ran 11.5 times as fast on sixteen workers as on one, 19.7 times
+  on 64 and 26 times on 128. The CPU time grows from 40.7 s on one worker to 55.5 s on
+  sixteen and 188.7 s on 128: what the hand-over of parts costs.
+- **The ring** has one token, so one task can run at a time. A pass is cheapest on one
+  worker, about 0.9 M passes a second; with more, each pass wakes another thread.
+- **The tree** gains up to eight workers (2.2 times as fast as one) and loses beyond: on
+  128 workers it takes longer than on one, with 355 s of CPU time against 3.0 s. Each task
+  is short, and every spawn, wait and resolved future goes through the one shared run
+  queue, which is the suspect; it has not been profiled yet ([ROADMAP](ROADMAP.md), 0.4,
+  *Engines*). A million tasks took about 1 GB at their peak, about 1 KB each.
+- **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`
+  (4.45 M LIPS on one worker): its clauses take their lists apart with patterns, whose
+  output equations are repeated at the end of each body (`docs/syntax.md`), and each list
+  comes in and goes out through the channels. Until 0.1.30 the repeated equation walked
+  the output built so far, and the program cost a cube of the length instead of a square:
+  9.33 s for a thousand elements, 0.258 s now, in single untimed runs (CHANGELOG,
+  *Fixed*). A search keeps every frame until it ends: in an untimed run the reversal of
+  4,000 elements (8 M calls) held 1.7 GB.
 
 ## Building and testing
 
