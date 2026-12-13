@@ -269,7 +269,9 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
   an equation at the front of the body, inputs first, so a call whose input does not match
   fails at once. An output pattern whose variables the inputs do not ground is equated
   once more at the end (the mode rules need it; no answer changes). A variable twice in a
-  head tests equality: `nation_of(H, H, _, _, _, _, english)`. Literals compare by value
+  head is an equation between the two places: between two inputs it tests equality,
+  `nation_of(H, H, _, _, _, _, english)`; between an input and an output it binds the
+  output, `qsort([], Acc, Acc)`. Literals compare by value
   (`2/2` is `1`). A set in a head must be a value, `{1, 2}`; one with a variable is
   rejected. Answer order is the textual order of the clauses, as always.
 - **Clause sets.** A `proc` may have several clauses, standing together. The first whose
@@ -320,14 +322,17 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
   prints the whole program.
 - `include` is a reserved word.
 
-The library, in brief (docs/syntax.md, *The standard library*, has every signature and edge
-case). Every name carries its module's namespace:
+The library with its modes (`α` any type, `''a` a name-free one, compared in the order
+`≺`; docs/syntax.md, *The standard library*, has every edge case). Every name carries its
+module's namespace, `listkit::append`. To see what a predicate answers, ask it in a file
+that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` prints
+`L = [1, 2, 3]`.
 
 | Module | Predicates |
 | --- | --- |
-| `listkit` | `length`, `append`, `reverse`, `reverse_onto`, `nth` (from 0), `last`, `take`, `drop` (both total), `elem`*, `select`*, `permutation`*, `split(−, −, +)`*, `zip` (fails on unequal lengths), `concat`, `sum`, `rat_sum`, `msort` (canonical order, duplicates kept), `deal`, `merge`, `to_set`, `max`, `min` (fail on `[]`), `max_from`, `min_from` |
-| `mapkit` | maps are `set(pair(k, v))`, `{}` empty: `get(+k, +m, −v)`, `has`, `put` (replaces), `del`, `keys` (a set), `values` (a list, in key order), `of_list` (a later pair wins), `put_all`, `with_key`, `firsts`, `seconds` |
-| `numkit` | `between`*, `numlist`, `abs`, `rat_abs`, `sign`, `rat_sign`, `min`, `max` (any name-free type), `gcd` (`gcd(0, 0)` is 0), `gcd_nat`, `lcm`, `pow` (`pow(0, 0)` is 1, fails for a negative exponent), `isqrt`, `isqrt_from`, `divides(d, n)` (`d` divides `n`), `even`, `odd`, `rat_ceiling` |
+| `listkit` | `length(+list(α), −int)`, `append(+, +, −)`, `reverse(+, −)`, `reverse_onto(+l, +acc, −r)`, `nth(+int, +list(α), −α)` (from 0; fails past the end), `last(+, −)` (fails on `[]`), `take(+int, +, −)`, `drop(+int, +, −)` (both total), `elem(−α, +list(α))`*, `select(−α, +list(α), −list(α))`*, `permutation(+, −)`*, `split(−prefix, −suffix, +list)`*, `zip(+list(α), +list(β), −list(pair(α, β)))` (fails on unequal lengths), `concat(+list(list(α)), −list(α))`, `sum(+list(int), −int)`, `rat_sum`, `msort(+list(''a), −list(''a))` (duplicates kept), `deal(+, −evens, −odds)`, `merge(+, +, −)`, `to_set(+list(''a), −set(''a))`, `max(+list(''a), −''a)`, `min` (fail on `[]`), `max_from(+l, +m0, −m)`, `min_from` |
+| `mapkit` | maps are `set(pair(''k, ''v))`, `{}` empty: `get(+k, +map, −v)` (fails when absent), `has(+k, +map)`, `put(+k, +v, +map, −map)` (replaces), `del(+k, +map, −map)`, `keys(+map, −set(k))`, `values(+map, −list(v))` (in key order), `of_list(+list(pair(k, v)), −map)` (a later pair wins), `put_all(+list(pair(k, v)), +map, −map)`, `with_key`, `firsts`, `seconds` |
+| `numkit` | `between(+lo, +hi, −int)`* (both ends included, ascending), `numlist(+lo, +hi, −list(int))` (both ends included; `[]` when `lo > hi`), `abs(+, −)`, `rat_abs`, `sign(+, −int)`, `rat_sign`, `min(+''a, +''a, −''a)`, `max`, `gcd(+, +, −)` (`gcd(0, 0)` is 0), `gcd_nat`, `lcm`, `pow(+base, +exp, −)` (`pow(0, 0)` is 1; fails for a negative exponent), `isqrt(+, −)`, `isqrt_from`, `divides(+d, +n)` (`d` divides `n`), `even(+)`, `odd(+)`, `rat_ceiling(+rat, −int)` |
 
 `*` marks the predicates that **enumerate**: one answer per solution, in order, so `once`
 takes the first and `all` collects them. The others have at most one answer.

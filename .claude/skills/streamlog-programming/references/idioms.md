@@ -18,6 +18,8 @@ correct as the implementation changes.
 9. Generic predicates, folds over a set, and rationals
 10. Clause sets with guards: an account
 11. The standard library
+12. Shapes of tasks: a pipeline that grows, a tree over futures
+13. A rewrite system in pure code
 
 ## 1. A result through a future
 
@@ -324,3 +326,101 @@ Which predicates enumerate, and the edge cases (`zip` of unequal lengths fails, 
 [syntax.md](syntax.md), *Included files and the standard library*. A program of your own
 in several files works the same way: `:- include("shapes.kl1").`, each file read once,
 each name declared in one of them.
+
+## 12. Shapes of tasks: a pipeline that grows, a tree over futures
+
+The sieve of Eratosthenes as KL1 wrote it: a generator sends numbers down a channel, and
+every prime that reaches the end starts a filter task, put between the last filter and the
+task that prints. A call in the middle of a body is fine too (rule 7), but here every
+call is the last action, so a task's nesting stays flat. Only one task prints, so the
+order of the output is fixed; output from several tasks may interleave in any order.
+
+```kl1
+% events: out!2 out!3 out!5 out!7 out!11 out!13 out!17 out!19 out!23 out!29 ✓
+:- data msg = num(int) | stop.
+:- ext out : ch(int).
+:- proc gen(+int, +int, +ch(msg)).
+gen(N, Max, C) :- N < Max | C ! num(N), gen(N + 1, Max, C).
+gen(_, _, C) :- C ! stop.
+:- proc filter(+int, +ch(msg), +ch(msg)).
+filter(P, In, Out) :- In ? M, filt(M, P, In, Out).
+:- proc filt(+msg, +int, +ch(msg), +ch(msg)).
+filt(num(N), P, In, Out) :- N mod P == 0 | filter(P, In, Out).
+filt(num(N), P, In, Out) :- Out ! num(N), filter(P, In, Out).
+filt(stop, _, _, Out) :- Out ! stop.
+:- proc sift(+ch(msg)).
+sift(In) :- In ? M, sift1(M, In).
+:- proc sift1(+msg, +ch(msg)).
+sift1(num(P), In) :- out ! P, new Out : ch(msg, 4), spawn filter(P, In, Out), sift(Out).
+sift1(stop, _).
+main :- new C : ch(msg, 4), spawn gen(2, 30, C), sift(C).
+```
+
+A tree of tasks: each inner task spawns its two children with the write capabilities of
+two futures, waits for both, and binds its own promise with the sum. A message left in a
+mailbox when the last task ends would not prevent `✓`; here none is left.
+
+```kl1
+% events: out!32 ✓
+:- ext out : ch(int).
+:- proc tree(+int, prom(int)).
+tree(0, Sum) :- Sum := 1.
+tree(D, Sum) :- new L : fut(int), new R : fut(int),
+    spawn tree(D - 1, L!), spawn tree(D - 1, R!),
+    wait(L, A), wait(R, B), Sum := A + B.
+main :- new F : fut(int), spawn tree(5, F!), wait(F, S), out ! S.
+```
+
+Every waiting parent stays alive until its children have answered, so a deep tree holds
+many tasks at once. At depth 20 (a million leaves) the parallel runtime stops at its
+default limit of 1,000,000 live tasks with status 5; `streamlog run tree.kl1 --max-tasks
+2200000` prints `out!1048576`. A waiting task costs about 1.2 KB (a million of them took
+1.2 GB on an Apple M4 Max). Never run sizes like these on the reference machine.
+
+## 13. A rewrite system in pure code
+
+Pure clauses do not commit: every clause whose head matches is an alternative, tried in
+textual order on backtracking. A rewrite system that must take the first rule that applies
+orders its clauses from the most specific to a catch-all, and takes the first answer with
+`once`. Under `all` it would also collect every less simplified variant, and a failure
+later in a clause would backtrack into the next rule. A procedure clause set would commit
+instead (idiom 10), but its inputs must be values and its outputs come back through a
+future or a channel. Where the cases can be told apart by tests, make the clauses
+exclusive with tests at their front, so that at most one applies and order does not
+matter: `min3(A, B, C, A) :- A =< B, A =< C.`, `min3(A, B, C, B) :- B < A, B =< C.`,
+`min3(A, B, C, C) :- C < A, C < B.` To pick the best of many candidates, collect
+`pair(score, item)` with `all` and take the least with `set::min`.
+
+```kl1
+% events: out!add(add(mul(add(x,x),x),mul(x,x)),num(2)) ✓
+:- data expr = x | num(int) | add(expr, expr) | mul(expr, expr).
+:- ext out : ch(expr).
+:- pred d(+expr, -expr).
+d(x, num(1)).
+d(num(_), num(0)).
+d(add(A, B), add(DA, DB)) :- d(A, DA), d(B, DB).
+d(mul(A, B), add(mul(DA, B), mul(A, DB))) :- d(A, DA), d(B, DB).
+:- pred simp(+expr, -expr).
+simp(x, x).
+simp(num(N), num(N)).
+simp(add(A, B), E) :- simp(A, SA), simp(B, SB), mk_add(SA, SB, E).
+simp(mul(A, B), E) :- simp(A, SA), simp(B, SB), mk_mul(SA, SB, E).
+:- pred mk_add(+expr, +expr, -expr).
+mk_add(num(A), num(B), num(C)) :- C = A + B.
+mk_add(num(0), E, E).
+mk_add(E, num(0), E).
+mk_add(A, B, add(A, B)).
+:- pred mk_mul(+expr, +expr, -expr).
+mk_mul(num(A), num(B), num(C)) :- C = A * B.
+mk_mul(num(0), _, num(0)).
+mk_mul(_, num(0), num(0)).
+mk_mul(num(1), E, E).
+mk_mul(E, num(1), E).
+mk_mul(A, B, mul(A, B)).
+main :- E = add(add(mul(mul(x, x), x), mul(num(2), x)), num(7)),
+    once d(E, D), once simp(D, S), out ! S.
+```
+
+The derivative of x·x·x + 2·x + 7 comes out as (x + x)·x + x·x + 2, that is 3x² + 2:
+these rules fold constants and drop the units, and collecting like terms would be rules of
+its own.

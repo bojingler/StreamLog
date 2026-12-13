@@ -190,11 +190,12 @@ of its own.
    A review replays it decision by decision, without the model and without the tools.
 
 - **Works today.** A program behind channels, with a host in Rust; rules over tables that
-  are fixed in the source, with requests collected into batches on every device; a future
+  are fixed in the source, with order tests (since 0.2), and requests collected into batches
+  on every device; a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** Numbers and order in the rules (0.2); negation, aggregates, facts that
-  arrive and change, explanations (0.3); the host with timers and sockets, groups of tasks,
+- **Missing.** Arithmetic in the rules, negation, aggregates, facts that arrive and
+  change, explanations (0.3); the host with timers and sockets, groups of tasks,
   record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
   model. With a host that reaches a real one it is the same program, and through a bridge
   to the Model Context Protocol the tools that assistants already have become its channels.
@@ -355,8 +356,8 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.35`, and each
-push raises the last number until `0.2.0`. The specification has versions of its own and is
+The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
+`0.2.0`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -393,170 +394,42 @@ In each release below, only the part headed *For the specification* waits for a 
 of it. The notation, the tools, the engines and the proofs of a layer as it is can start at
 once.
 
-## 0.2 — First programs
+## 0.2 — First programs, released as `0.2.0`
 
-*Opens:* the first hour of all three roles, and the classics of the line.
+*Opened:* the first hour of all three roles, and the classics of the line.
 
-**For the specification.** Built-in predicates as one schema with `member` as its first
-instance, exact integers of any size, set values written in programs, and order tests in
-GPU-eligible predicates are in specification v0.9 and implemented since `0.1.6`. Type
-parameters for data types, predicates and procedures, with the prelude `list(α)`,
-`option(α)`, `pair(α, β)` and the built-in `set::to_list`; the rule that every instance is
-determined, with the ascription `(t : τ)`; and the base type `rat` with nine built-ins are in
-specification v0.10 and implemented since `0.1.7`. Qualified names `ns::name` that a program
-declares, in every namespace but the twelve reserved ones, are in specification v0.11 and
-implemented since `0.1.12`. What v0.11 leaves open is in its §6:
+Released on 2026-12-13 (CHANGELOG, `0.2.0`). Built-in predicates with exact integers, set
+values and order tests (specification v0.9); type parameters with a prelude, and rationals
+(v0.10, v0.10.1); qualified names (v0.11). Operator and list notation, patterns and clause
+sets, included files and a standard library (`docs/syntax.md`). `streamlog test`, `query`,
+`ref explore` and the workspace server `streamlog mcp`; guides for people who come from KL1,
+Prolog, actors and Datalog, grammars for editors, binaries per release and the checker and
+reference machine in the browser. The fourteen classics in `examples/`, held to their traces
+on both machines, four of them timed on the Linux machine. The proofs of the search layer and of the
+type parameters: every fact, lemma and theorem of §4 in the scope of the proof track. The
+first evaluation of the skills is in `docs/evaluations/0.2.md`.
 
-- **Type parameters, what is left out** (item 13): nested data types and polymorphic
-  recursion, parameters on tables and GPU-eligible predicates (the two belong together,
-  since both give up or use the finite set of instances), further prelude types under
-  qualified names in reserved namespaces, whether a namespace should mean more than a
-  spelling (scopes, export lists), and a way from a list to a set other than a fold with
-  `set::insert`.
-- **Rationals, what is left out** (item 14): conversion between `rat` and `string`, other
-  rounding modes and powers, decimal literals.
-- Arithmetic in GPU-eligible predicates needs a criterion under which `ext(p)` stays finite
-  (item 12), and waits for 0.3.
+What 0.2 leaves:
 
-**In the concrete syntax** (`docs/syntax.md`; each is a translation into the core).
-
-- Operator and list notation is implemented since `0.1.10` (*Decided*, item 22;
-  `docs/syntax.md`, *Operators and lists*). Since `0.1.19` the generators write it, with
-  patterns and clause sets: each generated program with notation is held, under every
-  interleaving, to its meaning written out by the generator without the elaboration, and
-  the differential tests and the theorems as properties run such programs on both
-  machines. Since `0.1.24` the generated expressions include rationals, and each program
-  with notation is also printed in the KL1-flavoured syntax, read back by that front end and
-  held to the same meaning.
-- Patterns in the heads of pure clauses, clause sets with patterns and guards for
-  procedures (a chain of `if`s in textual order, proved exhaustive and without unreachable
-  clauses), `_` and the warning for a variable used once are implemented since `0.1.13`
-  (*Decided*, items 24 to 27 and 31; `docs/syntax.md`, *Patterns and clause sets*). This
-  gives KL1 its notation back without its suspension: an input is ground when a procedure
-  is called, so a match never waits, and waiting stays where it is written, at a receive or
-  a `wait`.
-- Included files and the standard library, `listkit`, `mapkit` and `numkit`, written in
-  StreamLog over the prelude and built into the binary, are implemented since `0.1.14`
-  (*Decided*, items 28 to 30; `docs/syntax.md`, *Included files*, *The standard
-  library*). Left of it: modules that hide their helpers (export lists), which would need
-  scopes; a library of the host side (files, a clock), which is 0.4's.
-
-**Tools.**
-
-- `streamlog query`, a pure query asked of a program from the command line or at a prompt
-  with its answers one at a time, exists since `0.1.15` (`docs/syntax.md`, *Queries*). The
-  query is the clause of a generated predicate, so it is checked as a clause is; the
-  answers come from the pure engine in the order of the reference traversal. The tool
-  drives the search; the language gets no new form.
-- `streamlog test` and `streamlog ref explore` exist since `0.1.11`
-  (`docs/syntax.md`, *Tests* and *Every interleaving*). `test` holds programs to the
-  `% events:` lines written in them, on both machines, and replaced the shell script of the
-  skills; `ref explore` gives the traces of every interleaving of a small program, a
-  shortest schedule for each deadlock, and whether some run never ends.
-- `streamlog mcp`: StreamLog as a live environment for an assistant, after Smalltalk's
-  Workspace and Transcript, served over the Model Context Protocol on standard input and
-  output. The files stay the source: a definition is written into its file only when the
-  whole program checks with it. Every evaluation (check, run, a query with its answers one
-  at a time, explore, a step-by-step run on the reference machine) works on a snapshot of
-  the files, and its events go to a transcript that a person can watch while the assistant
-  works. The plugin `streamlog` declares the server. Decided on 2026-12-11 (*Decided*, item
-  32); it comes in three rounds: `0.1.16`, the correction of `ref explore` that its
-  `explore` tool needs (fair runs, states up to renaming, incomplete results), done;
-  `0.1.17`, the server with its first nine tools, a budget and pause for the parallel
-  runtime, and the ends of items from the parser, done (docs/syntax.md, *The workspace
-  server*); `0.1.18`, live runs (`start`, `offer`, `events`, `stop`) and the reference
-  machine one transition at a time (`ref_start`, `ref_step` with the value of an input for
-  R-IN, `ref_state` with the validator's verdict, the search invariant checked by the
-  traversal witness), and the cancellation of `explore` and `test`, done. A cancelled first
-  `query`, `run` or `start` is dropped, since its client never learns a handle.
-- Diagnostics show the line of the source since `0.1.15`, and since `0.1.23` a message of
-  the checker about an action or atom stands at its line and column (`docs/syntax.md`,
-  *Diagnostics*): the lowering records where each node of a body was written, and the
-  checker says which node a message is about. A message about the end of a body, or about
-  a declaration, stands where the clause or declaration begins.
-- A grammar for editors, and guides for people who come from KL1, from Prolog, from
-  actors and from Datalog, each idiom with its StreamLog form or the reason why it has
-  none, exist since `0.1.20` (`editors/vscode/`, `docs/guides/`). Every program in the
-  guides is held to its trace on both machines; the grammars are tested to know every
-  keyword and reserved namespace. Left of it: a grammar for tree-sitter, and the extension
-  in a marketplace, which is a publication.
-- Continuous integration on GitHub's runners for Linux, macOS and Windows runs since
-  `0.1.3` (README, *Building and testing*), and since `0.1.5` a push to `main` lands only
-  when it has passed. The runners have no GPU, so the device checks stay on machines that
-  have one. Since `0.1.26` a workflow builds a binary per release for Linux (x86-64, ARM),
-  macOS (Apple silicon) and Windows (x86-64), when a version is tagged or by hand, and keeps
-  the packages for the person who publishes the release (README, *Building and testing*).
-  Since `0.1.27` the checker and the reference machine are built for the browser as well
-  (`web/`, README, *In the browser*): a page checks, runs and explores a program with
-  nothing installed, in a worker, with the texts and exit statuses of the command line.
-  The reference machine is sequential and uses no device, so nothing is lost but speed
-  and nesting deeper than a browser's stack. Left of it: putting the page on the web
-  (GitHub Pages, say), which is a publication.
-
-**Engines.** The classics are timed since `0.1.30` on the Linux machine, given to
-StreamLog alone: the queens on one to 128 workers, the ring and the tree of tasks, and naive
-reverse (README, *Speed*, *The classics*). Timing them found a cost and ended it: a list
-built by a clause with an output pattern cost a square of its length, the naive reverse a
-cube (CHANGELOG, *Fixed*). What they show is left:
-
-- The queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on
-  128, with the CPU time growing 4.6 times: the hand-over of parts. Since `0.1.11` a large
-  part is paid for by the steps of the search that hands it over, which ended a cost that
-  grew with the square of a long search; a wide tree is as fast as before it. One `all` of
-  `streamlog bench` still gains up to 32 workers and no further.
-- The tree of a million tasks gains up to eight workers and loses beyond: on 128 workers
-  its CPU time is about 120 times its time on one worker (0.4, *Engines*).
-- A search keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB.
-- Reading the store took 21 % of the latest profile of sixteen workers.
-- On Windows, on the same processor as the Linux machine, one worker took 1.6 times as
-  long for the queens of eleven (single untimed runs): the allocator is the first suspect,
-  as it was under Linux before `0.1.2`.
-
-Integers are kept in a machine word while the value fits and in as many words as it needs
-beyond (since `0.1.6`). What that costs is measured since `0.1.31` (`streamlog bench`,
-README, *Speed*, *Arithmetic*): leaving the machine word costs about a sixth of the rate of
-a sum, numbers of 52 words are added at 0.72 of the rate of machine words, and their
-squares at 0.31. On a device an integer is a code like every other constant, so its size
-costs nothing there. Or-parallel search on the M4 Max, measured again in a timed run
-with `0.1.31`, is as fast as before the change of `0.1.11` to the hand-over.
-
-**Proofs.** Typing is invariant under renaming since `0.1.21` (`proofs/`, `Rename` and
-`RenameTask`): "a variant of a well-typed clause is well-typed" is a lemma, so Theorem 1
-holds under hypotheses on the clauses as written, and renaming a task, its search status
-included, keeps it typed, so the theorem speaks about the identified tasks of the
-specification. Two facts about the program as a parameter remain hypotheses there: a
-renaming of a list of variants is a list of variants (proved for the variants of §1.7 as
-a relation), and the built-ins' interpretations consist of values. Since `0.1.22` fresh
-variants are proved to exist for the variants of §1.7, so Lemma 5(b) needs no hypothesis
-for them. Lemma 6, search determinism up to variant equivalence, is proved since `0.1.25`
-in its parts (a) and the step-for-step (b), with mgus unique up to renaming. Since `0.1.28`
-the ordered search tree is in the model, with Lemma 8 (I2) and (I3) (every configuration of
-the traversal a prefix of the tree, its answers those of the success leaves to the left, in
-order) and Lemma 6(c) for the traversal (the answer sequence, the first answer and
-exhaustion are functions of the query). Since `0.1.32` Lemma 8 and Lemma 6 are complete:
-a finite subtree is traversed with the answers of its success leaves in order and an
-infinite one is never left, so a traversal is exhausted exactly when its tree is finite;
-what an `all` collects and whether its destination matches are functions of the query, the
-template and the destination. Since `0.1.35` the search layer is complete with the schema
-for built-ins, which the development has since `0.1.6`: Lemma 5(e2) at its final instances
-and (e3), the latter as the soundness of a successful path (a ground proof tree from the
-selected clause variants). For the type parameters of v0.10, which the
-development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely many
-instances) and R28 are proved since `0.1.34`, for the dependency graph of the declarations
-given as data. Lemma 10(d) holds since `0.1.33` for every rule of §3.3–§3.6 as for the pure search: the
-executions and traces of a program do not depend on the instances chosen in typing it.
-
-**Programs that must run** (in `examples/` since `0.1.11`, each held to its trace on both
-machines by `streamlog test`, and run at larger sizes on the parallel runtime by the tests).
-The sieve of Eratosthenes as a chain of filter tasks; Hamming's
-problem (the numbers 2ⁱ3ʲ5ᵏ in order, from three streams); quicksort; the queens, all
-solutions (92 for eight); the Towers of Hanoi; naive reverse; SEND+MORE=MONEY; the zebra
-puzzle; sudoku; a derivative with simplification; the convex hull of integer points; a bank
-account as a server; a ring of tasks, and a tree of a million tasks that sums its leaves.
-
-With them, elementary mathematics stands like this: algebra is symbolic, as it is today;
-arithmetic is exact on integers; the theory of finite sets is complete; geometry is exact
-on integer points, and on rational points once there are rationals.
+- **In the specification** (§6 of v0.11), not yet placed in a release: what type parameters
+  leave out (item 13: nested data types and polymorphic recursion, parameters on tables and
+  GPU-eligible predicates, further prelude types in reserved namespaces, namespaces as
+  scopes, a way from a list to a set other than a fold with `set::insert`) and what
+  rationals leave out (item 14: conversion between `rat` and `string`, other rounding modes
+  and powers, decimal literals). Before Beta each is in the language or declared a
+  conservative extension (0.5). Arithmetic in GPU-eligible predicates (item 12) is 0.3's.
+- **Notation and tools.** Modules that hide their helpers (export lists) need scopes; a
+  library of the host side (files, a clock) is 0.4's; a grammar for tree-sitter. Listing
+  the editor extension in a marketplace and putting the browser page on the web are
+  publications.
+- **Engines** (README, *Speed*). The hand-over of parts: the queens of twelve run 11.5 times
+  as fast on sixteen workers as on one and 26 times on 128, with the CPU time growing 4.6
+  times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
+  of a million tasks gains up to eight workers and loses beyond (0.4, *Engines*). A search
+  keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB. Reading the
+  store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
+  as the Linux machine, one worker took 1.6 times as long for the queens of eleven: the
+  allocator is the first suspect, as it was under Linux before `0.1.2`.
 
 ## 0.3 — Knowledge at scale
 
@@ -951,7 +824,8 @@ At every change: README, CHANGELOG and the documents in `docs/` move with the co
 Claude Code skills for application developers (`.claude/skills/`) follow the language, the
 command line, the devices and the host interface, and their test keeps every program in
 them honest. From 0.2 on, each release adds an evaluation of the skills: an assistant that
-has only the skills must write the programs of that release. Speeds are published only from
+has only the skills must write the programs of that release (`docs/evaluations/`; 0.2's is
+the first). Speeds are published only from
 timed runs, with the machine and the date.
 
 ## Sources

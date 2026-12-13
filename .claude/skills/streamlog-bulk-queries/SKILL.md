@@ -89,7 +89,7 @@ fresh variable is bound; an equal set succeeds without effect (so `all` can serv
 equality test); any other value makes the task fail with `err(fail)`.
 
 There are no aggregates in the query forms. Count the result with `set::card(S, N)`; for
-a sum, walk the set in pure code with `set::min` and `set::diff` (the
+a sum, turn the set into a list with `set::to_list` and add it up with `listkit::sum` (the
 **streamlog-programming** skill has the idiom).
 
 ## Devices and batching

@@ -26,6 +26,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 | --- | --- | --- |
 | `the message x is not known to be ground (send)` | sending a variable nothing has bound | bind it first: receive it, `wait` for it, get it from `once`, or unify it with a ground term |
 | `y must be ground when the body finishes and is not known to be (end)` | a `−` parameter of a procedure is never bound | bind every output on every path, including both branches of each `if` |
+| the same, for `get(C, G) :- C ? G.` | a receive, `wait` or `∃` that names an output parameter binds a new variable of that name, which shadows the parameter; the output stays unbound | receive into a fresh name and bind the output: `C ? X, G = X` |
 | `w must be ground when the body finishes … (p-end)` | in a pure clause, an output or an `∃` variable is left unbound, or only equated with other unbound variables | every local of a pure clause must end up ground; drop unused locals |
 | `the input argument x of p is not known to be ground (query)` | a `+` argument of a query is unbound | ground it before the query, or make the parameter `−` |
 | `argument 1 of q, x, is not known to be ground (spawn)` | a spawned call gets an unbound value | spawns take ground values only |
@@ -78,6 +79,7 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `set(α) is not a type: the element type of a set must be name-free` | a set of an unrestricted parameter | use `⋄α` |
 | `wrap: bag(α): the parameter ⋄α of bag is name-free, and α is not a name-free type …; mark the parameter ⋄α in this declaration as well, since the mark propagates` | a data declaration passes its unmarked parameter on to a marked one: `data wrap(α) = w(bag(α))` for `data bag(⋄α)` | `data wrap(⋄α) = w(bag(⋄α))`; a predicate that passes its parameter on to `same : +⋄α × +⋄α` needs `⋄α` the same way |
 | `nil is a name of the prelude and is reserved` | declaring `list`, `option`, `pair`, `nil`, `cons`, `none`, `some` | use the prelude's declaration, or another name |
+| `` `row` is a reserved word (§1.1) ``, or `the name bound by new … must be a variable` | a reserved word used as a name: `row`, `rows`, `main`, `data`, `set`, `table`, `wait` and the others listed in [syntax.md](syntax.md), *Restrictions* (natural names in grid programs) | another name: `line`, `Rows` |
 | `1/0 is not a literal` | a rational literal with denominator zero | `rat::make(n, d, q)` divides at run time and has no answer for `d = 0` |
 | `1/2 has type rat, expected int` | a rational literal, `4/2` included, where an `int` is needed | the types stay apart: `rat::floor`, `rat::num`, or an `int` literal |
 

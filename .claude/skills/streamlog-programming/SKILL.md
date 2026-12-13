@@ -26,7 +26,10 @@ before you go on.
 3. **Modes.** Every parameter is `+` (input: ground at the call) or `−` (output: ground
    when the clause succeeds). A predicate or procedure must ground all its outputs and,
    in pure clauses, every `∃` variable too. The analysis is conservative: if a variable
-   is ground only by aliasing, the checker does not know it.
+   is ground only by aliasing, the checker does not know it. At a call, an output argument
+   may be any term, not only a fresh variable: a known value, which the answer must then
+   match (`listkit::select(Y, L, R)` with `Y` known removes it from `L`), or a pattern
+   with fresh variables (`set::min(S, pair(_, Best))`).
 4. **Ground messages.** Whatever is sent on a channel, bound to a future or passed as a
    `+` argument must be ground.
 5. **Futures.** `(νφ:τ)` (KL1: `new F : fut(τ)`) creates a future. The read side `φ` can be
@@ -39,9 +42,12 @@ before you go on.
    is empty. A mailbox is first in, first out. Channel names are ordinary values: put a
    reply channel inside a request. Write capabilities are not values and cannot be sent.
 7. **Tasks.** `P | Q` in the initial process, and `spawn q(…)` anywhere, start tasks.
-   A procedure body is sequential: no `|` in it, ever. A spawned procedure gets ground
-   value arguments and moved promises; it may not have `−` parameters (results come back
-   through a future or a channel).
+   A procedure body is sequential: no `|` in it, ever. A call of a procedure may stand
+   anywhere in a body, not only last: its body runs in the same task, and then the actions
+   after the call (`hanoi(N - 1, A, C, B), out ! move(A, C), hanoi(N - 1, C, B, A)`). Only
+   a call that comes last keeps the nesting flat; the reference machine stops at 50,000
+   levels. A spawned procedure gets ground value arguments and moved promises; it may not
+   have `−` parameters (results come back through a future or a channel).
 8. **Variables are task-local.** Tasks share only channels and futures. `|` copies
    variables, so binding `x` on one side does nothing to the other side.
 9. **Tables** are sets of constant rows: `table edge : −node × −node rows (a,b), (b,c)`.
@@ -155,7 +161,10 @@ checker and give the stated traces on both machines:
 - a generic predicate at two types, a fold over a set with `set::to_list`, and rationals;
 - patterns in pure clauses, and a server whose requests are a clause set with a guard;
 - the standard library: sorting, counting and looking up with `listkit`, `mapkit` and
-  `numkit`, and which of their predicates enumerate.
+  `numkit`, and which of their predicates enumerate;
+- the classic shapes of tasks: a pipeline that grows a stage per value (the sieve), a
+  tree of tasks that sums over futures, and a rewrite system in pure code (simplifying a
+  derivative).
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -173,6 +182,7 @@ Don't invent these. Each has a usual workaround:
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
 | negation, cut, assert | `if … then … else …`; tables are fixed at load time |
+| a commit to the first clause that matches, in pure code | order the clauses, the most specific first and a catch-all last, and take the first answer with `once` (idioms: a rewrite system); or decide in a procedure clause set, which commits |
 | aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
 | `map`, `filter`, `fold` over a list | no higher-order predicates: one recursive predicate per fold, as `listkit::sum` is |
 | floating point | `rat`, exact; there is no conversion to or from strings yet |

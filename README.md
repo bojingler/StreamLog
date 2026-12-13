@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.35`, the thirty-fifth push after the first alpha release `0.1.0`, implementing
+Version `0.2.0`, the second alpha release (the first was `0.1.0`), implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -589,6 +589,11 @@ shows the server as failed and the skills go on working through the command line
 the project under version control. Watch what it does with `tail -f
 .streamlog/transcript.log`.
 
+Each release evaluates them: assistants that have only the skills and the binary write the
+programs the release names. For 0.2.0 they wrote all fourteen classics, each with the right
+answer and without a rejection for types, modes or linearity, and what they had to guess
+went into the skills ([`docs/evaluations/0.2.md`](docs/evaluations/0.2.md)).
+
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
 your own, add the repository as a plugin marketplace and install the plugin `streamlog`:
 
@@ -623,7 +628,7 @@ the same commit as what they describe.
 | `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
 | `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
-| `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog |
+| `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |
 | `editors/` | Syntax highlighting: TextMate grammars of both syntaxes, as an extension that Visual Studio Code loads from the directory |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |

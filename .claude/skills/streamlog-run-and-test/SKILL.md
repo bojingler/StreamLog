@@ -24,8 +24,10 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
 Options of `run`: `--trace`, `--workers <n>` (default: number of cores), `--quantum <n>`
-(transitions per turn, default 256), `--max-tasks <n>` (default 1,000,000), and for bulk
-queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
+(transitions per turn, default 256), `--max-tasks <n>` (default 1,000,000: the tasks that
+exist at one time; a parent that waits for its children counts as long as it waits, so a
+tree of tasks of depth 20 needs `--max-tasks 2200000`; a waiting task costs about 1.2 KB),
+and for bulk queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`. Every command also takes `--max-memory <MiB> | none`
 (default 8192).
@@ -45,7 +47,9 @@ standard library, and refuses programs nested more than about a thousand levels 
 
 - **Standard output:** one line per output event `c!v` on an environment channel, values
   in canonical form (`pair(42,done)`, `{b,c,d}`). With `--trace`, the full visible trace
-  instead: `c!v`, inputs `c?v`, `err(e)`, and the outcome `✓` or `δ` at the end.
+  instead: `c!v`, inputs `c?v`, `err(e)`, and the outcome `✓` or `δ` at the end. A run
+  ends with `✓` when no task is left, even if messages are still in mailboxes: a ring or
+  pipeline may leave its last stop message unread.
 - **Standard error:** `err(e)` (without `--trace`), the deadlock report, ignored inputs,
   and all other diagnostics.
 - **Standard input:** one input event per line, `c?v` or `c v`. A line is read only when
@@ -218,9 +222,17 @@ waiting or still running, and how many tasks remained.
 5. If PIM and PSI disagree on a deterministic program, or a run ends with status 70, that is
    a StreamLog bug. Keep the smallest program that shows it.
 
-PSI is a reference interpreter, not a fast one. It slows down sharply as a search grows
-and validates every state. Keep it to small inputs, use `--max-steps` to bound it, and add
-`--no-validate` when you only need the trace.
+PSI is a reference interpreter, not a fast one. It applies the rules literally (every
+clause of a predicate is tried, no indexing), slows down as a search grows, and validates
+every state. On an Apple M4 Max a validated run takes roughly ten thousand steps a second
+on a small state, fewer as the state grows, and without validation some hundreds of
+thousands. So a search of a few hundred thousand steps, such as the eight queens (about
+350,000 for a plain program) or a cryptarithm, makes a validated `streamlog test` take minutes: hold a smaller
+instance to its `% events:` (the six queens have 4 solutions), and run the full one with
+`streamlog run`, or test it with `--no-validate`. `ref run` does not report how many
+steps it took; to choose `--max-steps` or `% max-steps:`, double the limit until the run
+ends. A long search that is mostly forced (the obvious cells of a sudoku) runs faster as a
+procedure loop of small `once` queries than as one deep search.
 
 ## What the language guarantees, and what it doesn't
 
@@ -232,6 +244,10 @@ and validates every state. Keep it to small inputs, use `--max-steps` to bound i
   gets a message; that a woken receiver gets the message before a competitor. Fairness
   ensures that every runnable task eventually runs; it does not ensure service on a busy
   channel.
+- Yours to ensure: a send to a full mailbox waits (`blk(c)` in a deadlock report). In a
+  cycle of tasks, as in Hamming's problem, give the channels capacities such that no
+  sender waits on a mailbox whose reader is itself waiting to send, or the run deadlocks
+  (status 2).
 
 ## Testing programs
 
@@ -252,13 +268,21 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 ```
 
 - `% events:` is one allowed trace: the lines of `--trace`, joined by single spaces. Give
-  several `% events:` lines if the program may legitimately produce several traces.
+  several `% events:` lines if the program may legitimately produce several traces. The
+  lines may stand anywhere in the file. Values are written as `--trace` prints them: a
+  list is `cons(1,cons(2,nil))`, not `[1, 2]` as `streamlog query` shows it. Rather than
+  typing a long term, take the line from a run, `streamlog run f.kl1 --trace | tr '\n' '
+  '`, and read it before you paste it: a test that only repeats what the program printed
+  proves nothing.
 - `% input:` lines are the standard input, in order. A run that ends at the end of input
   has no outcome, so its events end without `✓`.
 - `% expect-error: <text>`: the program must be rejected, with a message containing the
   text. Use it to pin down what must not compile.
 - `% max-steps: <n>`: the step limit of the reference runs of this file (default 100000);
-  raise it for a long search.
+  raise it for a long search. The reference machine takes one step per action (a call, a
+  send, a receive, a spawn) and one per step of a search; a clause set is a chain of `if`s,
+  so each clause it tries costs a query. A ring of ten tasks passing a token a thousand
+  times fits within the default.
 - A file without any of these lines is only type-checked.
 - A file without `main` is a file for others to include: `test` skips it (`skip …`) and
   checks it through the files that include it. So a test directory may hold shared
