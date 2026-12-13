@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-13): `lake build` succeeds (76 jobs)
+State of the build (v0.11, 2026-12-13): `lake build` succeeds (78 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (3921 constants, among them 1758 theorems and 1688
+with `Lean.collectAxioms` (4097 constants, among them 1890 theorems and 1722
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -64,6 +64,7 @@ statement at present (see "Open").
 | `Instantiate` | Lemma 10(a); R26 derived from it |
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
+| `ObserveProc` | Lemma 10(d) for the rules of §3.3 to §3.6: erasure of processes, statuses, tasks and states (`Proc.erase`, `Status.erase`, `Task.erase`, `State.erase`); a variant `Bσ` has the erasure of `B` (`Proc.erase_tsubst`); every rule is matched on a state of the same erasure (`lstep_erase`, `raises_erase`, `tstep_erase`, `step_erase`), and so is every finite execution, with the same labels (`exec_erase`, `lemma10_d`) |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
 | `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
 | `Determinism` | Variant equivalence of branches and stacks (`Branch.Variant`, `Stack.Variant`, §3.4); Lemma 6(a) (`lemma6_a`, `SStep.det`) and the step-for-step part of 6(b) (`lemma6_b`, `DStep.det`) |
@@ -147,6 +148,7 @@ section; **part** partly; **—** not formulated.
 | Lemma 10(c) | | | — |
 | Lemma 10(d), two variants at different instances differ only in written types | `Goal.erase_tsubst` | `Observe` | P |
 | Lemma 10(d), search steps and the reference traversal do not observe types | `sstep_erase`, `dstep_erase`, `trav_erase` (same answer substitutions at every instance of the query); the fixture satisfies the hypothesis, `FxT.pt_uniform` | `Observe` | P\* (`VariantsUniform`); part: not for the rules of §3.3–§3.6 |
+| Lemma 10(d), the rules of §3.3–§3.6 and executions | `lstep_erase`: a transition of a task is matched by every task with the same erasure, with the same label, the same effect on `Φ` and `M`, and a result with the same erasure, one case for each of the 25 rules of `LStep`; `raises_erase`, `tstep_erase` (R-END, R-PAR, R-SPAWN, R-ERROR and the task rules, with the `ν`-binders of the other tasks unchanged by erasure), `step_erase` (with R-HALT-✓ and R-HALT-δ); `exec_erase`: every finite execution (`Exec`) is matched with the same labels; `lemma10_d`: the initial process at two instances has the same executions up to erasure, so the same traces | `ObserveProc` | P\* (`VariantsUniform`, `ProcVariantsUniform`: the variants of a predicate or procedure at two instances differ only in written types and instances, as variants `Gσ`, `Bσ` do) |
 | Lemma 10(d), built-ins | by construction: `Program.completions` and `Program.interp` take no instance; checked in R29 | `Dynamic`, `RegressionTP` | P (by construction) |
 
 ### §4.1 and §4.3
@@ -355,6 +357,5 @@ R28, which checks it. The development has no dependency graph of
 declarations and its groups, no "uses" relation (§1.9) and no admissible
 typing (§2.7); its declarations are maps without a program text from which
 uses could be read. Lemma 10(d) is proved for the pure search and the
-reference traversal (`Observe`); the same simulation for the rules of §3.3
-to §3.6 (`LStep`, `TStep`) with procedure variants is not mechanized: it
-needs the erasure of processes, states and labels and a case for each rule.
+reference traversal (`Observe`) and, since 2026-12-13, for every rule of
+§3.3 to §3.6 and for finite executions (`ObserveProc`).

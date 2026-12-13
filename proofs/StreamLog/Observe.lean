@@ -26,10 +26,8 @@ with the same erasure differ only in written types and instances.
 S-BUILTIN uses the completions `C_b(v̄)`, which are a function of the input
 values (`Program.completions`) and carry no instance: (B4) and R29.
 
-Not mechanized: the same simulation for the rules of §3.3 to §3.6 (`LStep`,
-`TStep`) with procedure variants. Their premises do not mention types either
-(by inspection of `Dynamic.lean`), but the statement needs erasure on
-processes, states and labels and a simulation for each of the 30 rules.
+The same simulation for the rules of §3.3 to §3.6 (`LStep`, `TStep`, `Step`)
+with procedure variants, and for finite executions, is `ObserveProc`.
 -/
 import StreamLog.Dynamic
 import StreamLog.RegressionTP
