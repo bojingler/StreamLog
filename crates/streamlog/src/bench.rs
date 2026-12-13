@@ -14,6 +14,12 @@
 //! would change them. (The top-down part runs `if` queries, whose searches idle workers may
 //! take parts of too; its table counts those parts.)
 //!
+//! **Arithmetic.** One task sums a thousand consecutive integers by a pure predicate, in a
+//! loop of queries, from a start of one machine word, two, six and 52 words, once adding
+//! the numbers and once their squares: what an integer costs in each range
+//! (`streamlog_core::Integer` keeps a value in a word while it fits). The calls, built-ins
+//! included, are counted and must be the number known in advance.
+//!
 //! **Bottom-up.** `ext(path)`, the transitive closure of a random graph, by the semi-naive
 //! evaluation on a device; with `--closures <k>`, `k` closures of `k` graphs, which do not
 //! depend on each other and can be computed at the same time (on `xpu`, on different
@@ -344,6 +350,94 @@ fn median_count(mut counts: Vec<u64>) -> u64 {
     counts[counts.len() / 2]
 }
 
+/// The numbers summed by one query of the arithmetic part.
+const SUMMED: u64 = 1000;
+
+/// The program of the arithmetic part: one task, a loop of `rounds` queries, each summing
+/// the [`SUMMED`] integers from `start` on by a pure predicate. Each number costs one call
+/// of `sum`, two comparisons and two additions, and with `squares` one multiplication of
+/// the number by itself, whose square is added instead.
+fn arithmetic_program(start: &str, rounds: usize, squares: bool) -> String {
+    let start_value = streamlog_core::Integer::parse(start).expect("a decimal literal");
+    let end = start_value.add(&streamlog_core::Integer::from(SUMMED - 1)).to_string();
+    let add = if squares { "(∃q:int) int::mul(i, i, q) . int::add(a, q, b)" } else { "int::add(a, i, b)" };
+    format!(
+        "data elem = e
+Ext: out : ch(int)
+
+pred sum : +int × +int × +int × −int
+sum(i, n, a, s) :- ord::lt(n, i) . (s = a) . 0
+sum(i, n, a, s) :- (∃j:int) (∃b:int) ord::le(i, n) . int::add(i, 1, j) . {add} . sum(j, n, b, s) . 0
+
+pred step : +list(elem) × −list(elem)
+step(k, t) :- (∃x:elem) (∃s:int) (k = cons(x, t)) . sum({start}, {end}, 0, s) . 0
+
+proc loop : +list(elem)
+loop(k) :- (∃t:list(elem)) if step(k, t) then loop(t) . 0 else out⟨0⟩ . 0
+
+main = loop({}) . 0
+",
+        list(rounds)
+    )
+}
+
+/// The calls of [`arithmetic_program`], built-ins included: per round one of `step`,
+/// `SUMMED + 1` of `sum` and as many of `ord::lt` (the first clause, which fails but at the
+/// end), and per number one of `ord::le` and two of `int::add`, and with `squares` one of
+/// `int::mul`; and the last call of `step`, which fails and ends the loop.
+fn arithmetic_calls(rounds: u64, squares: bool) -> u64 {
+    let per_number = 3 + u64::from(squares);
+    rounds * (1 + 2 * (SUMMED + 1) + per_number * SUMMED) + 1
+}
+
+/// Integers are kept in a machine word while they fit and in as many words as they need
+/// beyond (`streamlog_core::Integer`): the same sums at four magnitudes show what each
+/// range costs.
+fn arithmetic(options: &Options) -> Result<(), String> {
+    println!(
+        "arithmetic: {} sums of {SUMMED} consecutive integers from a start, by a pure predicate; one task, one \
+         worker",
+        options.rounds
+    );
+    println!(
+        "  {:<26} {:>7} {:>14} {:>10} {:>14} {:>9}",
+        "start", "words", "numbers", "seconds", "numbers/s", "relative"
+    );
+    let starts = [
+        ("0", 1),
+        ("1000000000000000000000000000000", 2),
+        (&*format!("1{}", "0".repeat(100)), 6),
+        (&*format!("1{}", "0".repeat(1000)), 52),
+    ];
+    for squares in [false, true] {
+        println!("  {}", if squares { "adding the squares of the numbers" } else { "adding the numbers" });
+        let mut first = None;
+        for (start, words) in &starts {
+            let src = arithmetic_program(start, options.rounds, squares);
+            let expected = arithmetic_calls(options.rounds as u64, squares);
+            let mut times = Vec::new();
+            for _ in 0..options.runs {
+                let (calls, _, seconds) = pim_run(&src, 1, Config { workers: 1, ..Config::default() })?;
+                if calls != expected {
+                    return Err(format!("the engine counted {calls} calls; the program makes {expected}"));
+                }
+                times.push(seconds);
+            }
+            let seconds = median(times);
+            let numbers = options.rounds as u64 * SUMMED;
+            let per_second = numbers as f64 / seconds;
+            let relative = per_second / *first.get_or_insert(per_second);
+            let shown = if start.len() > 12 { format!("10^{}", start.len() - 1) } else { start.to_string() };
+            println!(
+                "  {shown:<26} {words:>7} {:>14} {seconds:>10.3} {:>14} {relative:>9.2}",
+                grouped(numbers),
+                grouped(per_second as u64)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// `path(x, y) :- edge(x, y).  path(x, z) :- edge(x, y), path(y, z).` over a random graph;
 /// for `closures` above one, as many pairs `edge<i>` and `path<i>` over as many graphs.
 fn closure(nodes: usize, edges: usize, closures: usize) -> Rules {
@@ -537,7 +631,7 @@ pub fn bench(options: &Options) -> ExitCode {
     }
     println!("StreamLog inference rates; every time is the median of {} runs", options.runs);
     xpu_speeds(options);
-    for part in [top_down, or_parallel, bottom_up, batches] {
+    for part in [top_down, or_parallel, arithmetic, bottom_up, batches] {
         if let Err(why) = part(options) {
             eprintln!("streamlog: bench: {why}");
             return ExitCode::from(70);

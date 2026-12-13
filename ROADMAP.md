@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.30`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.31`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -513,10 +513,12 @@ cube (CHANGELOG, *Fixed*). What they show is left:
   as it was under Linux before `0.1.2`.
 
 Integers are kept in a machine word while the value fits and in as many words as it needs
-beyond (since `0.1.6`); what arithmetic costs in each range is still to be measured and
-documented (README, *Speed*). On a device an integer is a code like every other constant,
-so its size costs nothing there. The speeds of or-parallel search on the M4 Max are to be
-measured again in a timed run there.
+beyond (since `0.1.6`). What that costs is measured since `0.1.31` (`streamlog bench`,
+README, *Speed*, *Arithmetic*): leaving the machine word costs about a sixth of the rate of
+a sum, numbers of 52 words are added at 0.72 of the rate of machine words, and their
+squares at 0.31. On a device an integer is a code like every other constant, so its size
+costs nothing there. Or-parallel search on the M4 Max, measured again in a timed run
+with `0.1.31`, is as fast as before the change of `0.1.11` to the hand-over.
 
 **Proofs.** Typing is invariant under renaming since `0.1.21` (`proofs/`, `Rename` and
 `RenameTask`): "a variant of a well-typed clause is well-typed" is a lemma, so Theorem 1

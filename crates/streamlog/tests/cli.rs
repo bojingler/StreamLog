@@ -608,6 +608,10 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
             .take_while(|l| l.starts_with("  "))
             .collect()
     }
+    // Arithmetic: two sums of a thousand numbers at four magnitudes, adding the numbers and
+    // their squares (the command checks the calls itself).
+    let rows = table(&ran.stdout, "arithmetic");
+    assert_eq!(rows.iter().filter(|row| row.contains(" 2,000 ")).count(), 8, "{}", ran.stdout);
     let rows = table(&ran.stdout, "bottom-up");
     assert_eq!(rows.len(), 3, "{}", ran.stdout);
     let counts = |row: &str| row.split_whitespace().skip(1).take(3).map(str::to_string).collect::<Vec<_>>();

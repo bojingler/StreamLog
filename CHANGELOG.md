@@ -10,13 +10,39 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.30` (2026-12-13), the thirtieth push after the release; `0.1.29`,
+Version `0.1.31` (2026-12-13), the thirty-first push after the release; `0.1.30` (also
+2026-12-13), `0.1.29`,
 `0.1.28`, `0.1.27`,
 `0.1.26`, `0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
 `0.1.3`, `0.1.2` (all 2026-12-10) and `0.1.1` (2026-12-09) came before. Implements
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.31)
+
+- `streamlog bench` measures integer arithmetic (docs/syntax.md, *Host interface*):
+  one task sums a thousand consecutive integers by a pure predicate, `--rounds` times, from
+  a start of one machine word, two, six and 52 words, once adding the numbers and once
+  their squares. The calls, built-ins included, are counted and must be the number known in
+  advance. The CLI test checks the eight rows.
+
+### Measured on the M4 Max (0.1.31; 2026-12-13)
+
+In a slot that the other sessions on the machine had made silent (CPU 3.5 % before the
+start), from 12:51 to 12:54; the median of five runs (README, *Speed*).
+
+- Arithmetic, in numbers summed per second: from 0, 1.67 M adding the numbers and 1.31 M
+  adding their squares; from 10^30 (two words) 1.40 M and 1.09 M; from 10^100 (six) 1.35 M
+  and 1.03 M; from 10^1000 (52 words) 1.20 M and 0.41 M. Leaving the machine word costs
+  about a sixth; addition grows slowly with the length, multiplication with its square.
+- Or-parallel search, the first timed run since 0.1.11 changed the hand-over: one `all`
+  1.683, 0.433, 0.243, 0.197, 0.198 s on 1, 4, 8, 12, 16 workers (0.1.3: 1.682, 0.436,
+  0.249, 0.203, 0.197 s); one `once` 1.685, 0.436, 0.251, 0.201, 0.216 s (0.1.3: 1.684,
+  0.435, 0.263, 0.217, 0.213 s).
+- Top-down 9.13 M LIPS on one worker, 97.97 M on sixteen (0.1.3: 9.09 M, 92.39 M).
+  `ext(path)` of 5.1 M rows: `cpu` 3.588 s, `cores` 0.346 s, `metal` 2.333 s, `opencl`
+  3.984 s, as with 0.1.3; its batches 0.393, 0.329, 2.223 and 2.829 s.
 
 ### Fixed (0.1.30)
 

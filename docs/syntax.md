@@ -1137,6 +1137,8 @@ specification with the batches and `ext(p)` on that device; `streamlog bench` me
 inference rates: the pure engine with one task per worker (and the parts of its `if`
 searches that idle workers took), one `all` and one `once` searched by every worker
 (`--depth <n>`: a tree of `2ⁿ` leaves; the answer of `once` is at the last leaf),
+integer arithmetic at four magnitudes, from a machine word to 52 words (`--rounds <n>`
+sums of a thousand consecutive integers, once adding the numbers and once their squares),
 `ext(p)` on each device (`--closures <n>`: the closures of `n` independent graphs, which
 `xpu` spreads over its members), and batches
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
@@ -1210,7 +1212,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.1.30 (alpha), commit 439a6bf, specification v0.11
+streamlog 0.1.31 (alpha), commit 6eb451d, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

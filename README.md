@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.1.30`, the thirtieth push after the first alpha release `0.1.0`, implementing
+Version `0.1.31`, the thirty-first push after the first alpha release `0.1.0`, implementing
 specification v0.11 (`streamlog --version` says which build you have). Alpha versions are `0.x.y`: `0.x.0` is a
 release, which promises that what the tools accept is sound as far as we know and that the
 build can be named; `y` counts the pushes between releases. Beta, `1.0.0-beta.1` or
@@ -212,8 +212,10 @@ The changes that made the hand-over cheaper (clause guards that leave no choice 
 fewer locks, larger parts) are in the CHANGELOG with their timings. Since 0.1.11 a search
 hands a large part over only after taking as many steps as the part copies, which ended a
 cost that grew with the square of a long search's length; this table was measured before
-that change and is to be measured again in a timed run. On the Linux machine, measured
-again with 0.1.30, one `all` over this tree took as long as before the change (below).
+that change. Measured again on 2026-12-13 at 12:51 with 0.1.31, in a slot that the
+other sessions had made silent, it took as long as before: one `all` 1.683, 0.433, 0.243,
+0.197 and 0.198 s on 1, 4, 8, 12 and 16 workers, one `once` 1.685, 0.436, 0.251, 0.201 and
+0.216 s. The same holds on the Linux machine (below).
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, by semi-naive
 iteration on a device. An inference is a head row that a rule derives, before the rows
@@ -246,6 +248,33 @@ What this says and does not say:
   2.335 s on Metal and 2.957 s on OpenCL.
 - The two parts count different things and cannot be compared with each other.
 - One machine, one slot, one program each.
+
+**Arithmetic.** An integer is kept in a machine word while its value fits in 64 bits, and
+otherwise on the heap as a sign and as many 64-bit words as it needs, with the schoolbook
+algorithms; a program sees no difference but speed. `streamlog bench` sums a thousand
+consecutive integers from a start, 300 times, by a pure predicate on one worker; each
+number costs a call, two comparisons and two additions, and in the second part a
+multiplication of the number by itself, whose square is added. Measured on the M4 Max on
+2026-12-13 at 12:51, version 0.1.31, the median of five runs, in numbers per second and
+relative to the machine word:
+
+| Start | Words | Adding the numbers | | Adding their squares | |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1.67 M | 1.00 | 1.31 M | 1.00 |
+| 10^30 | 2 | 1.40 M | 0.84 | 1.09 M | 0.83 |
+| 10^100 | 6 | 1.35 M | 0.81 | 1.03 M | 0.78 |
+| 10^1000 | 52 | 1.20 M | 0.72 | 0.41 M | 0.31 |
+
+- Leaving the machine word costs about a sixth: the values are allocated and shared, and
+  each operation runs over their words. Beyond that, addition grows slowly with the length:
+  numbers of 52 words are added at 0.86 of the rate of numbers of two.
+- Multiplication grows with the square of the length: squares of numbers of 52 words
+  (104 words each) are added at a third of the rate of machine words.
+- The engine costs more than small arithmetic: each number takes five calls of the
+  engine, built-ins included, about 8.3 M calls a second, near the 9.1 M LIPS of the
+  top-down part.
+- On a device an integer is a code like every other constant, so its size costs nothing
+  there.
 
 **On Linux**, the machine x1: an AMD Threadripper PRO 9985WX (64 cores, 128 threads) and
 an NVIDIA GeForce RTX 4090 under Ubuntu 26.04, otherwise idle: `streamlog bench`, release
