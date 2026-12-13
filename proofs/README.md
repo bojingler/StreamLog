@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-13): `lake build` succeeds (80 jobs)
+State of the build (v0.11, 2026-12-13): `lake build` succeeds (82 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4291 constants, among them 1980 theorems and 1796
+with `Lean.collectAxioms` (4383 constants, among them 2019 theorems and 1825
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -65,6 +65,7 @@ statement at present (see "Open").
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
 | `Instances` | Lemma 10(c): the dependency graph of §1.9 as data (`DepGraph`: declarations, their type parameters, their uses with instances), groups as mutual reachability, the rule on recursive groups (`DepGraph.WF`); `Inst` as the least set closed under uses (`InInst`) is finite (`lemma10_c`), by induction on the number of reachable declarations, which falls when a use leaves its group (`reachCount_lt`); R28 (`r28Graph`, `r28_wf`, `r28_inst`, `r28_inst_all`, `r28_ints`) |
+| `Witness` | Lemma 5(e2) at its final instances and Lemma 5(e3): paths with history head first with the unifiers of their S-UNIFY steps (`HPath`, `finSubst`); the final history begins with every earlier history under the later unifiers (`HPath.history`); at a success leaf every earlier entry has a value of its type as final instance (`lemma5_e2_final`, `lemma5_e2_intro`, `lemma5_e2_terms`); ground proof trees (`Holds`) and the soundness of a successful path (`lemma5_e3`, `lemma5_e3_answer`) |
 | `ObserveProc` | Lemma 10(d) for the rules of §3.3 to §3.6: erasure of processes, statuses, tasks and states (`Proc.erase`, `Status.erase`, `Task.erase`, `State.erase`); a variant `Bσ` has the erasure of `B` (`Proc.erase_tsubst`); every rule is matched on a state of the same erasure (`lstep_erase`, `raises_erase`, `tstep_erase`, `step_erase`), and so is every finite execution, with the same labels (`exec_erase`, `lemma10_d`) |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
 | `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
@@ -125,8 +126,8 @@ section; **part** partly; **—** not formulated.
 | Lemma 5(d) | `lemma5_d'` (unprimed: with `MguTyped`), `lemma5_d_answer`, `lemma5_d_subst` | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(e1) | `lemma5_e1'`, `lemma5_e1_step'` (unprimed: with `MguTyped`), `lemma5_e1_root` | `Search` | P\* (`Program.Ok`) |
 | Lemma 5(e2), `O = ∅` and the history is variable-free and typed | `lemma5_e2` | `Search` | P |
-| Lemma 5(e2), final instances `↓` | | | — |
-| Lemma 5(e3) | | | — |
+| Lemma 5(e2), final instances `↓` | `lemma5_e2_final`: on a path to a success leaf, every entry of the history of an earlier step has as final instance (under the unifiers of the later S-UNIFY steps, `finSubst`) a variable-free term of its declared type; `lemma5_e2_intro`: the variable chosen at an S-EXISTS step has as final instance the entry of the final history at the position of that step, a value of the binder's type; `lemma5_e2_terms`: a term whose variables occur in the tuple or the history of a step has a variable-free final instance. Positions are list positions, so a name introduced twice (R13) has two entries | `Witness` | P |
+| Lemma 5(e3) | `lemma5_e3`: on a path to a success leaf, the goal of every step holds under the later unifiers (`Holds`): its equations hold syntactically, each `∃` has as witness the final instance of the variable its S-EXISTS step chose, its built-in atoms are in their interpretation, and each call of a declared predicate is the head of an instance of the clause variant its S-CALL step selected, whose body holds in turn, each parameter replaced by the actual under the later unifiers. `lemma5_e3_answer`: at the query, the answer `r` is variable-free, the final instance of `ū`, and `p(r)` has such a tree. Takes the interpretations of built-ins to be sets of values (`Program.InterpGround`, §1.8) | `Witness` | P (`InterpGround`) |
 | Lemma 6(a) | `lemma6_a`: if `Ξ₁ ≐ Ξ₂` and both step, the successors are variants, and one head is an answer iff the other is; `SStep.det`: all successors of one stack are variants, whatever mgu and fresh variables are chosen. `≐` is `Stack.Variant` (branch-wise, each pair by its own renaming, §3.4). Mgus are unique up to a renaming that leaves the variables outside the problem alone (`IsMgu.variant`, from `Ren.extend`) | `Determinism`, `MguVariant` | P\* (S-CALL takes the variants of §1.7, `clauseVariants`; (B1)–(B4) and `InterpGround`; the head of the second stack has the binders of its goal apart from an equation at its head, `Branch.UnifyApart`, which every well-moded branch has, `WellModed.unifyApart`) |
 | Lemma 6(b) | `lemma6_b`: two traversals of a realized query of the same length have variant stacks and the same answer substitutions, step for step (`DStep.det` for one step); `lemma6_b_answer` (the answer substitution at a ground `r` is unique as a substitution), `lemma6_b_ground` (`≐` is the identity on ground first components) | `Determinism`, `Search` | P\* (`Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
 | Lemma 6(c), the traversal | `lemma6_c`: two traversals that exhaust the tree end with the same `Y`; two configurations with one answer yielded have yielded the same one; exhaustion without an answer excludes any answer. The tree's shape: nodes at one path are variants (`Node.variant`), a success leaf has one answer substitution (`AnswerAt.unique`) | `Tree` | P\* (`TreeOk`: `Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
@@ -263,6 +264,7 @@ well-formed judgments, identification of tasks up to renaming).
 | R-SPAWN: the new task is typed under the spawner's context, not the empty one | `tstep_preserves` | States "the empty value context"; task typing only asks for some all-`ᵘ` context |
 | Lemma 5(b), "an S-rule applies", needs that unifiable terms have an mgu (`MguExists`, proved: `mguExists`) and that fresh variants exist (`VariantsExist P`, a hypothesis because clause variants are a parameter of `Program`); `lemma5_b_progress'` has only the second. Since 2026-12-11 the second is **proved** for the variants of §1.7 as a relation (`clauseVariants`): one renaming, built from transpositions, moves every variable of the clauses outside any finite set (`Ren.apart`, `variantsExist_of_clauses`), and `lemma5_b_progress_clauses` has no hypothesis | `lemma5_b_progress`, `lemma5_b_progress'` | Convention (the mgu convention; §1.7 and §2.1 for fresh variants) |
 | Lemma 5(c) and (e1): a node is given by its path in `Node`, a path with history by `Star (HChild P)`; (d) by `Star (Move P)` | `Search` | States |
+| Lemma 5(e3): "the path supplies a well-typed ground instance of the clause" is a proof tree, `Holds`, by induction backwards along the path: a body is evaluated in an environment that maps each parameter to the actual under the later unifiers (`Subst.zip` composed with them), not substituted, so that later variants need not be apart from earlier unifiers; an `∃` binder is given the final instance of the variable its S-EXISTS step chose, the entry of `σ_π` at that position (`lemma5_e2_intro`). That each instance is ground follows from (e2) for terms whose variables occur in the tuple or the history (`lemma5_e2_terms`); that every free variable of a goal on the path does so (it was introduced by the query or an S-EXISTS step) is not formulated, since goals carry no record of their free variables. The binders of a goal are apart from the variables an S-UNIFY step binds (`WM.unifyApart`), from the variable an S-EXISTS step chooses and from the clause body an S-CALL step inserts (its premises), which makes substitution and evaluation commute (`Holds.of_subst`, `Holds.thread`) | `Witness` | States (§4.2, Lemma 5(e3); "ground" through (e2)) |
 | Lemma 6(c), action: two canonical listings of one set are equal only if `≺` is a strict total order on its elements. The development keeps `Program.lt` a parameter without properties, so the action level takes `Program.StrictTotalOn` of the collected values `{ tη \| η ∈ Y }` as a hypothesis | `lemma6_c_action`, `canonical_unique` | States that `≺` is total on the name-free values of each type (§1.2), and `all` asks for a name-free element type |
 | Lemma 8, second part: "the subtree of `N` is finite" is one list holding every node below `N` (`FiniteAt`); "in finitely many steps" is a `Star` of the traversal, which is finite by construction. The success leaves `l₁, …, lₘ` with their answers are a list `A` with the paths in left-to-right order, each with its answer substitution, exactly the success leaves below `N` (`Leaves`). The infinite case is stated for every finite sequence of steps from `(N :: Ξ, Y)`, as an invariant, in place of the coinductive argument | `Traverse` | States, with "finitely many steps" and a coinductive sketch |
 | Lemma 4(iii-a): finiteness of `Γ'` and `Π` is a list that covers `dom Γ'` and `pv(Π)`; the premise `x' ≠ x` of R-EXISTS is not needed for the lifting | `lemma4_iiia`, `lemma4_iii_exists` | States (finite contexts, §2.1) |
@@ -347,7 +349,9 @@ present. The two that stood there are proved: `mguTyped : MguTyped D`
 in `Unify`). The transfer of type preservation to an arbitrary `IsMgu` does
 not need uniqueness of mgus up to renaming (see the `MguTyped` row above).
 
-Not formulated: Lemma 5(e2) final instances and (e3). Lemma 8 is complete
+Lemma 5(e2) at its final instances and Lemma 5(e3) are proved since
+2026-12-13 (`Witness`), (e3) as the soundness of a successful path (see
+"Dynamic layer" for the reading). Lemma 8 is complete
 since 2026-12-13 (`Traverse`), and so is Lemma 6(c) (`Levels`). The ordered
 search tree they need is there since 2026-12-11 (`Tree`): nodes by their
 paths, unique up to variants, every configuration of the traversal a prefix of
@@ -361,3 +365,9 @@ Lemma 10(c) and R28 are proved since 2026-12-13 (`Instances`), for the
 dependency graph given as data (see "Type parameters"). Lemma 10(d) is proved for the pure search and the
 reference traversal (`Observe`) and, since 2026-12-13, for every rule of
 §3.3 to §3.6 and for finite executions (`ObserveProc`).
+
+With these, every fact, lemma and theorem of §4 in the scope of Stage 1-L is
+proved, with the hypotheses and readings stated above. Lemma 7 (the least
+model of the eligible fragment), Corollary 1.1 and Theorems 2–5 are outside
+it: they are about `ext(p)`, devices and the runtime, and the ROADMAP places
+them with the bulk and process layers.

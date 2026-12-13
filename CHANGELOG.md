@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.1.34` (2026-12-13), the thirty-fourth push after the release; `0.1.33`,
+Version `0.1.35` (2026-12-13), the thirty-fifth push after the release; `0.1.34`, `0.1.33`,
 `0.1.32`, `0.1.31` and `0.1.30` (also 2026-12-13), `0.1.29`,
 `0.1.28`, `0.1.27`,
 `0.1.26`, `0.1.25`, `0.1.24`, `0.1.23`, `0.1.22`, `0.1.21`, `0.1.20`, `0.1.19`, `0.1.18`, `0.1.17`, `0.1.16`, `0.1.15`, `0.1.14`, `0.1.13`, `0.1.12` and `0.1.11` (2026-12-11), `0.1.10`, `0.1.9`, `0.1.8`, `0.1.7`, `0.1.6`, `0.1.5`, `0.1.4`,
@@ -18,6 +18,26 @@ Version `0.1.34` (2026-12-13), the thirty-fourth push after the release; `0.1.33
 specification v0.11 (since `0.1.12`); `0.1.9`
 to `0.1.11`, v0.10.1 as its author revised it on 2026-12-10; `0.1.8`, the first text of
 v0.10.1; `0.1.7`, v0.10; `0.1.6`, v0.9; up to `0.1.5`, v0.8.
+
+### Added (0.1.35)
+
+- Proofs: Lemma 5(e2) at its final instances and Lemma 5(e3)
+  (`proofs/StreamLog/Witness.lean`). A path with history is taken head first with the
+  unifiers of its S-UNIFY steps (`HPath`); the final instance of a term is the term under
+  the unifiers from its step on. On a path to a success leaf every earlier history entry
+  has a value of its declared type as final instance, the variable chosen at an S-EXISTS
+  step has the entry of the final history at that position (`lemma5_e2_final`,
+  `lemma5_e2_intro`, `lemma5_e2_terms`). (e3) as soundness: the goal of every step holds in
+  a ground proof tree (`Holds`) whose calls are instances of the clause variants the path
+  selected, whose `∃` witnesses are those final instances and whose built-in atoms are in
+  their interpretations (`lemma5_e3`); at the query, the answer is the final instance of
+  the arguments and the query has such a tree (`lemma5_e3_answer`). Hypothesis, as for
+  Lemma 6: the interpretations of built-ins are sets of values (§1.8). Not formulated: that
+  every free variable of a goal on the path occurs in the tuple or the history, which would
+  make every instance in the tree ground through (e2). With this, every fact, lemma and
+  theorem of §4 in the scope of the proof track is proved.
+- `lake build` 82 jobs; 4,383 constants (2,019 theorems, 1,825 definitions), only the three
+  standard axioms.
 
 ### Added (0.1.34)
 

@@ -355,7 +355,7 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.34`, and each
+The first alpha release was `0.1.0` (tag `v0.1.0`); the version is now `0.1.35`, and each
 push raises the last number until `0.2.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
@@ -537,9 +537,10 @@ exhaustion are functions of the query). Since `0.1.32` Lemma 8 and Lemma 6 are c
 a finite subtree is traversed with the answers of its success leaves in order and an
 infinite one is never left, so a traversal is exhausted exactly when its tree is finite;
 what an `all` collects and whether its destination matches are functions of the query, the
-template and the destination. Next, the rest of the search layer, with the schema for
-built-ins, which the development has since `0.1.6`: Lemma 5(e2) at its final instances and
-(e3). For the type parameters of v0.10, which the
+template and the destination. Since `0.1.35` the search layer is complete with the schema
+for built-ins, which the development has since `0.1.6`: Lemma 5(e2) at its final instances
+and (e3), the latter as the soundness of a successful path (a ground proof tree from the
+selected clause variants). For the type parameters of v0.10, which the
 development has since `0.1.7` with Lemma 10(a) and (b): Lemma 10(c) (finitely many
 instances) and R28 are proved since `0.1.34`, for the dependency graph of the declarations
 given as data. Lemma 10(d) holds since `0.1.33` for every rule of §3.3–§3.6 as for the pure search: the

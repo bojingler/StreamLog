@@ -36,3 +36,4 @@ import StreamLog.Levels
 import StreamLog.Traverse
 import StreamLog.ObserveProc
 import StreamLog.Instances
+import StreamLog.Witness
