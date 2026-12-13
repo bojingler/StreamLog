@@ -10,8 +10,29 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.2` (2026-12-13), the second push after the release `0.2.0`; `0.2.1` came
-before. Implements specification v0.11.
+Version `0.2.3` (2026-12-13), the third push after the release `0.2.0`; `0.2.2` and
+`0.2.1` came before. Implements specification v0.11.
+
+### Measured on the M4 Max and on Linux (0.2.3; 2026-12-13)
+
+`streamlog bench` of `0.2.2` at 826,330, 5.1 M and 20.4 M rows, each machine given to
+StreamLog alone: the M4 Max from 23:11 to 23:28, the classics included; x1 from 23:12 to
+23:20. README, *Speed*, now holds numbers of the current code for all three machines.
+
+- M4 Max: top-down 9.23 M LIPS on one worker and 102.24 M on sixteen; one `all` 1.681 and
+  0.191 s; `ext(path)` at 20.4 M rows in 1.388 s on `cores`, the fastest device of all
+  three machines (RTX 5090 3.418 s, RTX 4090 4.076 s), Metal 8.391 s; the classics for the
+  first time: the queens of twelve 37.98 s on one worker and 5.46 s on sixteen, the ring
+  0.655 s, the tree of a million tasks 0.889 s on four workers, the naive reverse 3.5 M and
+  4.8 M LIPS.
+- Linux (RTX 4090): top-down 4.39 M LIPS on one worker and 347.24 M on 128; `ext(path)` at
+  5.1 M rows 0.765 s on CUDA, 1.501 s on `cores`; batches at 5.1 M and 20.4 M rows 0.67 to
+  0.87 s and 1.24 to 1.33 s. So the batches under Windows, 1.24 to 1.56 s and 7.35 to 8.32
+  s with the same code, take two and six times as long on the same processor because of
+  the system; why is not known yet.
+- Arithmetic under Linux 1.19 M numbers a second in a machine word, under Windows 0.88 M,
+  on the M4 Max 1.63 M.
+
 
 ### Verified (0.2.2)
 

@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.2`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.3`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -430,7 +430,9 @@ What 0.2 leaves:
   store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
   as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
   `0.2.1`), though the naive reverse runs as fast, and batches of requests take two to six
-  times as long: the allocator is the first suspect, as it was under Linux before `0.1.2`.
+  times as long with the same code (`0.2.2` timed on both): the allocator is the first
+  suspect, as it was under Linux before `0.1.2`. The 16 cores of the M4 Max compute a large
+  closure three to five times as fast as the 64 of the Threadripper (README, *Speed*).
   Two GPUs give nothing to one closure, and `xpu` still sends its work to `cores` where
   CUDA would be faster (0.3).
 
