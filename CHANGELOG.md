@@ -10,8 +10,17 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.1` (2026-12-13), the first push after the release `0.2.0`. Implements
-specification v0.11.
+Version `0.2.2` (2026-12-13), the second push after the release `0.2.0`; `0.2.1` came
+before. Implements specification v0.11.
+
+### Verified (0.2.2)
+
+- `0.2.1` on the Linux machine x1 (AMD Threadripper PRO 9985WX, NVIDIA GeForce RTX 4090,
+  Ubuntu 26.04): `verify-linux.sh all` green on 2026-12-13 from 18:42 to 18:47: 285 tests;
+  265 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`,
+  `opencl`, `cuda` and `xpu`; `device check` on each; the generated programs on every device;
+  loom. So CUDA and OpenCL pass on Linux after the change of the loader as before it. Only
+  the documents change in `0.2.2`.
 
 ### Added (0.2.1)
 
@@ -50,9 +59,8 @@ specification v0.11.
   `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda`, `cuda:1` and `xpu`; `device check` on
   each (`xpu` 1,200 rounds over its four members); the generated programs on every device;
   loom. On the Mac (M4 Max): `verify.sh full devices` green, 285 tests and 265 cases on every
-  device there; clippy also for `x86_64-pc-windows-msvc`. Not run since the change: CUDA and
-  OpenCL on the RTX 4090 under Linux (the machine was not available); continuous integration
-  builds and tests the Unix loader there, without a GPU.
+  device there; clippy also for `x86_64-pc-windows-msvc`. CUDA and OpenCL on the RTX 4090
+  under Linux ran after the push (see `0.2.2`).
 
 ### Measured on Windows (0.2.1; 2026-12-13)
 
