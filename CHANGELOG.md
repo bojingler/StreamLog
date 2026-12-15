@@ -10,10 +10,20 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.20` (2026-12-15), the twentieth push after the release `0.2.0`; `0.2.19` to
+Version `0.2.21` (2026-12-15), the twenty-first push after the release `0.2.0`; `0.2.20` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.21)
+
+- **Theorem 4(b) with its outcome labels.** If the depth-first search terminates, the `all`
+  side and the bulk side halt alike: never `✓`, since the designated task is there, and `δ`
+  on one side exactly when on the other once the search has finished, because a set value of
+  what one side collected lets the other move (`theorem4_b_halt_forth`,
+  `theorem4_b_halt_back`). So they have the same completed traces, outcome labels included
+  (`theorem4_b_completed`): `S_all ≈ₜᵣ S_tab` as the theorem states. Register D14 closed.
+  4,934 constants scanned, only the three standard axioms.
 
 ### Added (0.2.20)
 

@@ -431,25 +431,26 @@ theorem theorem4_b_exec_forth {kd : AllKind} (hk : kd ≠ .dfs)
     (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
     (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
     {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') {w : List Label}
-    {S₂ : State} (hx : WExec P S w S₂) : ∃ S₂', WExec P S' w S₂' := by
+    {S₂ : State} (hx : WExec P S w S₂) :
+    ∃ S₂', WExec P S' w S₂' ∧ (S₂' = S₂ ∨ AllBulk P i kd d t q ū Q S₂ S₂') := by
   induction hx generalizing S' with
-  | refl => exact ⟨S', .refl⟩
+  | refl => exact ⟨S', .refl, Or.inr hR⟩
   | tau hs hrest ih =>
     rcases theorem4_b_forth hk h hP hroot he hbc hext hR hs with
       ⟨_, _, hR₁⟩ | ⟨S₁', hs', e | hR₁⟩
     · exact ih hR₁
     · subst e
-      exact ⟨_, .tau hs' hrest⟩
-    · obtain ⟨S₂', hx'⟩ := ih hR₁
-      exact ⟨S₂', .tau hs' hx'⟩
+      exact ⟨_, .tau hs' hrest, Or.inl rfl⟩
+    · obtain ⟨S₂', hx', hend⟩ := ih hR₁
+      exact ⟨S₂', .tau hs' hx', hend⟩
   | vis hs hne hrest ih =>
     rcases theorem4_b_forth hk h hP hroot he hbc hext hR hs with
       ⟨hτ, _, _⟩ | ⟨S₁', hs', e | hR₁⟩
     · exact absurd hτ hne
     · subst e
-      exact ⟨_, .vis hs' hne hrest⟩
-    · obtain ⟨S₂', hx'⟩ := ih hR₁
-      exact ⟨S₂', .vis hs' hne hx'⟩
+      exact ⟨_, .vis hs' hne hrest, Or.inl rfl⟩
+    · obtain ⟨S₂', hx', hend⟩ := ih hR₁
+      exact ⟨S₂', .vis hs' hne hx', hend⟩
 
 /-- **Theorem 4(b), back, for executions.** If the tree is finite, every finite execution of
 the bulk side is matched by one of the `all` side with the same visible labels. -/
@@ -461,21 +462,22 @@ theorem theorem4_b_exec_back {kd : AllKind} (hk : kd ≠ .dfs)
     (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
     (hfin : FiniteAt P (rootBranch (.user q) ū) [])
     {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') {w : List Label}
-    {S₂' : State} (hx : WExec P S' w S₂') : ∃ S₂, WExec P S w S₂ := by
+    {S₂' : State} (hx : WExec P S' w S₂') :
+    ∃ S₂, WExec P S w S₂ ∧ (S₂ = S₂' ∨ AllBulk P i kd d t q ū Q S₂ S₂') := by
   induction hx generalizing S with
-  | refl => exact ⟨S, .refl⟩
+  | refl => exact ⟨S, .refl, Or.inr hR⟩
   | tau hs' hrest ih =>
     obtain ⟨S₃, S₁, hτ, hs, e | hR₁⟩ := theorem4_b_back hk h hP hroot he hbc hext hfin hR hs'
     · subst e
-      exact ⟨_, (WExec.of_taus hτ).trans (.tau hs hrest)⟩
-    · obtain ⟨S₂, hx₂⟩ := ih hR₁
-      exact ⟨S₂, (WExec.of_taus hτ).trans (.tau hs hx₂)⟩
+      exact ⟨_, (WExec.of_taus hτ).trans (.tau hs hrest), Or.inl rfl⟩
+    · obtain ⟨S₂, hx₂, hend⟩ := ih hR₁
+      exact ⟨S₂, (WExec.of_taus hτ).trans (.tau hs hx₂), hend⟩
   | vis hs' hne hrest ih =>
     obtain ⟨S₃, S₁, hτ, hs, e | hR₁⟩ := theorem4_b_back hk h hP hroot he hbc hext hfin hR hs'
     · subst e
-      exact ⟨_, (WExec.of_taus hτ).trans (.vis hs hne hrest)⟩
-    · obtain ⟨S₂, hx₂⟩ := ih hR₁
-      exact ⟨S₂, (WExec.of_taus hτ).trans (.vis hs hne hx₂)⟩
+      exact ⟨_, (WExec.of_taus hτ).trans (.vis hs hne hrest), Or.inl rfl⟩
+    · obtain ⟨S₂, hx₂, hend⟩ := ih hR₁
+      exact ⟨S₂, (WExec.of_taus hτ).trans (.vis hs hne hx₂), hend⟩
 
 /-- **Theorem 4(b), traces.** If the depth-first search terminates, a state with a task at
 `all(t : q(ū))` before its query and the same state with the task at `tabled all` or
@@ -489,8 +491,10 @@ theorem theorem4_b_traces {kd : AllKind} (hk : kd ≠ .dfs)
     (hfin : FiniteAt P (rootBranch (.user q) ū) [])
     {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') (w : List Label) :
     WTrace P S w ↔ WTrace P S' w :=
-  ⟨fun ⟨_, hx⟩ => theorem4_b_exec_forth hk h hP hroot he hbc hext hR hx,
-    fun ⟨_, hx⟩ => theorem4_b_exec_back hk h hP hroot he hbc hext hfin hR hx⟩
+  ⟨fun ⟨_, hx⟩ => let ⟨S₂', hx', _⟩ := theorem4_b_exec_forth hk h hP hroot he hbc hext hR hx
+      ⟨S₂', hx'⟩,
+    fun ⟨_, hx⟩ => let ⟨S₂, hx₂, _⟩ := theorem4_b_exec_back hk h hP hroot he hbc hext hfin hR hx
+      ⟨S₂, hx₂⟩⟩
 
 /-! ### Theorem 4(c) -/
 
@@ -613,5 +617,210 @@ theorem theorem4_c {kd : AllKind} (h : TreeOk P cls Δ ū τs (rootBranch (.user
       exact ⟨S₂', .vis hs' hne hx', hR₂, hno⟩
 
 end Traces
+
+/-! ### Theorem 4(b), the outcome labels -/
+
+/-- The traversal of a configuration with a nonempty stack has a next step. -/
+theorem trav_next {Δ : NCtx} {ū : List Term} {τs : List Ty} {p : PredSym}
+    (h : TreeOk P cls Δ ū τs (rootBranch p ū)) {b : Branch} {Ξ : Stack} {Y : List Subst}
+    (ht : Trav P p ū (b :: Ξ, Y)) : ∃ c', DStep P ū (b :: Ξ, Y) c' := by
+  obtain ⟨L, hL, hnodes, _⟩ := lemma8_I2 h ht
+  cases L with
+  | nil => cases hL
+  | cons e L =>
+    obtain ⟨he, -⟩ := List.cons.inj hL
+    have hn := hnodes e List.mem_cons_self
+    rw [he] at hn
+    obtain ⟨r, G⟩ := b
+    by_cases hG : G = .nil
+    · subst hG
+      obtain ⟨η, hη⟩ := answer_exists h hn
+      exact ⟨_, DStep.yield hη⟩
+    · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) Ξ
+        (lemma5_c' h.ok h.root hn) hG
+      exact ⟨_, DStep.step hs⟩
+
+section Outcomes
+
+variable {Δ : NCtx} {τs τs' : List Ty} {q : Ref} {ū : List Term} {h₀ : List (Term × Ty)}
+  {d t : Term} {Q : Proc}
+
+/-- Given a set value of the bulk answers, the task at `all` has a step: R-QUERY before the
+query, a step of the search while the stack is not empty, and R-ALL-DONE or R-ALL-FAIL on the
+empty stack, whose collection has that set value. -/
+theorem all_moves (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū)) (hP : P.OkC cls)
+    (hroot : WellModedH P.D Δ τs' (ū, h₀, .call (.user q) ū .nil))
+    (he : Eligible P cls q.sym)
+    (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
+    (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
+    {kd : AllKind} {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') {s : Term}
+    (hset : SetOf P (BulkAns P t q.sym ū) s) : ∃ ℓ S₁, TStep P S ℓ i S₁ := by
+  obtain ⟨_, _, _, _, hst⟩ := hR
+  rcases hst with hi | ⟨Ξ, A, hi, hp⟩
+  · exact ⟨_, _, TStep.local hi (.query QForm.all)⟩
+  · cases Ξ with
+    | nil =>
+      have hset' := SetOf.congr (fun v => (collected_bulk h hP hroot he hbc hext hp v).symm) hset
+      by_cases hu : Unifiable [d] [s]
+      · obtain ⟨θ, hθ⟩ := exists_mgu hu
+        exact ⟨_, _, TStep.local hi (.allDone hset' hθ)⟩
+      · exact ⟨_, _, TStep.error hi (.allFail hset' hu)⟩
+    | cons b Ξ =>
+      obtain ⟨Y, hY, hA⟩ := theorem5_d_all.1 hp
+      obtain ⟨c', hd⟩ := trav_next h hY
+      cases hd with
+      | step hs => exact ⟨_, _, TStep.local hi (.search QForm.all hs)⟩
+      | yield hη => exact ⟨_, _, TStep.local hi (.allAns hη)⟩
+
+/-- Given a set value of what the search collected on the empty stack, the task at the bulk
+form has a step: R-TAB-ALL / R-GPU-ALL or the failing rule, with that set value. -/
+theorem bulk_moves (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū)) (hP : P.OkC cls)
+    (hroot : WellModedH P.D Δ τs' (ū, h₀, .call (.user q) ū .nil))
+    (he : Eligible P cls q.sym)
+    (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
+    (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
+    {kd : AllKind} (hk : kd ≠ .dfs) {i : Ident} {S' : State}
+    (hi' : S'.T i = some ⟨.act (.all kd d t (.user q) ū) Q, .run⟩) {A : List Term}
+    (hp : Star (SearchStep P (.act (.all .dfs d t (.user q) ū) Q)) ([rootBranch (.user q) ū], [])
+      ([], A)) {s : Term} (hset : SetOf P (fun v => v ∈ A) s) :
+    ∃ ℓ S₁', TStep P S' ℓ i S₁' := by
+  have hset' := SetOf.congr (collected_bulk h hP hroot he hbc hext hp) hset
+  by_cases hu : Unifiable [d] [s]
+  · obtain ⟨θ, hθ⟩ := exists_mgu hu
+    exact ⟨_, _, TStep.local hi' (.bulkAll hk hset' hθ)⟩
+  · exact ⟨_, _, TStep.error hi' (.bulkFail hk hset' hu)⟩
+
+/-- **Theorem 4(b), halting forth.** If the `all` side halts, so does the bulk side, with the
+same outcome: never `✓` (the designated task is there), and `δ` only when neither the search
+nor the other tasks can move, where the bulk task cannot either. -/
+theorem theorem4_b_halt_forth {kd : AllKind} (hk : kd ≠ .dfs)
+    (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū)) (hP : P.OkC cls)
+    (hroot : WellModedH P.D Δ τs' (ū, h₀, .call (.user q) ū .nil))
+    (he : Eligible P cls q.sym)
+    (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
+    (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
+    {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') {ℓ : Label}
+    (hS : Step P S ℓ none) : Step P S' ℓ none := by
+  obtain ⟨hΦ, hM, hj, hi', hst⟩ := hR
+  have hR : AllBulk P i kd d t q ū Q S S' := ⟨hΦ, hM, hj, hi', hst⟩
+  obtain ⟨st, hi, _⟩ : ∃ st, S.T i = some ⟨.act (.all .dfs d t (.user q) ū) Q, st⟩ ∧ True := by
+    rcases hst with hi | ⟨Ξ, A, hi, _⟩
+    · exact ⟨_, hi, trivial⟩
+    · exact ⟨_, hi, trivial⟩
+  cases hS with
+  | haltOk hall => exact absurd (hall i) (by rw [hi]; simp)
+  | haltDead _ hno =>
+    refine .haltDead ⟨i, by rw [hi']; simp⟩ ?_
+    rintro ⟨ℓ₁, a, S₁', hs'⟩
+    by_cases hai : a = i
+    · subst hai
+      have hset : ∃ s, SetOf P (BulkAns P t q.sym ū) s := by
+        cases hs' with
+        | «local» ht hl =>
+          rw [hi'] at ht
+          cases ht
+          obtain ⟨_, s, _, hq, hset, _⟩ := LStep.bulk_inv hk hl
+          cases hq
+          exact ⟨s, hset⟩
+        | done ht => rw [hi'] at ht; cases ht
+        | par ht _ _ _ => rw [hi'] at ht; cases ht
+        | spawn ht _ => rw [hi'] at ht; cases ht
+        | error ht hr =>
+          rw [hi'] at ht
+          cases ht
+          obtain ⟨_, s, hq, _, hset, _⟩ := Raises.bulk_inv hr
+          cases hq
+          exact ⟨s, hset⟩
+      obtain ⟨s, hset⟩ := hset
+      obtain ⟨ℓ₂, S₁, hs⟩ := all_moves h hP hroot he hbc hext hR hset
+      exact hno ⟨ℓ₂, a, S₁, hs⟩
+    · obtain ⟨S₁, hs, _⟩ := TStep.transport hs' hai hΦ.symm hM.symm
+        (fun j hji => (hj j hji).symm) hi' hi rfl
+      exact hno ⟨ℓ₁, a, S₁, hs⟩
+
+/-- **Theorem 4(b), halting back.** If the bulk side halts and the tree is finite, the `all`
+side halts with the same outcome after the rest of its search, a sequence of `τ` steps. -/
+theorem theorem4_b_halt_back {kd : AllKind} (hk : kd ≠ .dfs)
+    (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū)) (hP : P.OkC cls)
+    (hroot : WellModedH P.D Δ τs' (ū, h₀, .call (.user q) ū .nil))
+    (he : Eligible P cls q.sym)
+    (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
+    (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
+    (hfin : FiniteAt P (rootBranch (.user q) ū) [])
+    {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') {ℓ : Label}
+    (hS' : Step P S' ℓ none) :
+    ∃ S₂, Star (fun X Y => TStep P X .tau i Y) S S₂ ∧ Step P S₂ ℓ none := by
+  obtain ⟨A, hpath, hτ⟩ := reach_exhausted h hfin hR
+  obtain ⟨hΦ, hM, hj, hi', _⟩ := hR
+  cases hS' with
+  | haltOk hall => exact absurd (hall i) (by rw [hi']; simp)
+  | haltDead _ hno =>
+    refine ⟨_, hτ, .haltDead ⟨i, by simp [setAt_self]⟩ ?_⟩
+    rintro ⟨ℓ₁, a, S₃, hs⟩
+    have hi₂ : (⟨S.Φ, S.M, setAt S.T i (some ⟨.act (.all .dfs d t (.user q) ū) Q, .srch [] A⟩)⟩ :
+        State).T i = some ⟨.act (.all .dfs d t (.user q) ū) Q, .srch [] A⟩ := setAt_self _ _ _
+    by_cases hai : a = i
+    · subst hai
+      have hset : ∃ s, SetOf P (fun v => v ∈ A) s := by
+        cases hs with
+        | «local» ht hl =>
+          rw [hi₂] at ht
+          cases ht
+          cases hl with
+          | search _ hs₀ => cases hs₀
+          | allDone hset _ => exact ⟨_, hset⟩
+        | done ht => rw [hi₂] at ht; cases ht
+        | par ht _ _ _ => rw [hi₂] at ht; cases ht
+        | spawn ht _ => rw [hi₂] at ht; cases ht
+        | error ht hr =>
+          rw [hi₂] at ht
+          cases ht
+          cases hr with
+          | allFail hset _ => exact ⟨_, hset⟩
+      obtain ⟨s, hset⟩ := hset
+      obtain ⟨ℓ₂, S₁', hs'⟩ := bulk_moves h hP hroot he hbc hext hk hi' hpath hset
+      exact hno ⟨ℓ₂, a, S₁', hs'⟩
+    · have hj₂ : ∀ j, j ≠ i → S'.T j =
+          (⟨S.Φ, S.M, setAt S.T i (some ⟨.act (.all .dfs d t (.user q) ū) Q, .srch [] A⟩)⟩ :
+            State).T j := fun j hji => by
+        show S'.T j = setAt S.T i _ j
+        rw [setAt_ne_apply (fun e => hji e.symm)]
+        exact hj j hji
+      obtain ⟨S₁', hs', _⟩ := TStep.transport hs hai hΦ hM hj₂ hi₂ hi' rfl
+      exact hno ⟨ℓ₁, a, S₁', hs'⟩
+
+/-- A completed trace: the visible labels of a finite execution that ends in a halt, and its
+outcome label `✓` or `δ`. -/
+def WCompleted (P : Program) (S : State) (w : List Label) (ℓ : Label) : Prop :=
+  ∃ S', WExec P S w S' ∧ Step P S' ℓ none
+
+/-- **Theorem 4(b), completed traces.** If the depth-first search terminates, the `all` side and
+the bulk side have the same completed traces, outcome labels included: with
+`theorem4_b_traces`, `S_all ≈ₜᵣ S_tab`. -/
+theorem theorem4_b_completed {kd : AllKind} (hk : kd ≠ .dfs)
+    (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū)) (hP : P.OkC cls)
+    (hroot : WellModedH P.D Δ τs' (ū, h₀, .call (.user q) ū .nil))
+    (he : Eligible P cls q.sym)
+    (hbc : ∀ q', PReach cls q.sym q' → ∀ c, c ∈ cls q' → c.2.BindersClosed)
+    (hext : ∀ ā, P.bulkExt q.sym ā ↔ InExt P cls q.sym NCtx.empty q.sym ā)
+    (hfin : FiniteAt P (rootBranch (.user q) ū) [])
+    {i : Ident} {S S' : State} (hR : AllBulk P i kd d t q ū Q S S') (w : List Label)
+    (ℓ : Label) : WCompleted P S w ℓ ↔ WCompleted P S' w ℓ := by
+  constructor
+  · rintro ⟨S₂, hx, hh⟩
+    obtain ⟨S₂', hx', e | hR₂⟩ := theorem4_b_exec_forth hk h hP hroot he hbc hext hR hx
+    · subst e
+      exact ⟨_, hx', hh⟩
+    · exact ⟨S₂', hx', theorem4_b_halt_forth hk h hP hroot he hbc hext hR₂ hh⟩
+  · rintro ⟨S₂', hx', hh'⟩
+    obtain ⟨S₂, hx, e | hR₂⟩ := theorem4_b_exec_back hk h hP hroot he hbc hext hfin hR hx'
+    · subst e
+      exact ⟨_, hx, hh'⟩
+    · obtain ⟨S₃, hτ, hh₃⟩ := theorem4_b_halt_back hk h hP hroot he hbc hext hfin hR₂ hh'
+      have hx₃ := hx.trans (WExec.of_taus hτ)
+      rw [List.append_nil] at hx₃
+      exact ⟨S₃, hx₃, hh₃⟩
+
+end Outcomes
 
 end StreamLog

@@ -120,7 +120,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.20`, twenty pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.21`, twenty-one pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
