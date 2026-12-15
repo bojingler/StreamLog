@@ -32,6 +32,11 @@ pub trait Output {
     fn line(&self, line: &str);
     /// Text for standard error; it brings its own line breaks.
     fn diagnostic(&self, text: &str);
+    /// An output event `c!v` of the program: its line, unless the channel is written to a
+    /// file (`crate::write`).
+    fn send(&self, label: &Label) {
+        self.line(&label.to_string());
+    }
 }
 
 /// The standard streams.
@@ -151,7 +156,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
     let validating = options.validating;
     let mut observe = |s: &State, fired: &Fired| -> Result<(), String> {
         match &fired.label {
-            Label::Out(..) => out.line(&fired.label.to_string()),
+            Label::Out(..) => out.send(&fired.label),
             Label::Err(_) => {
                 errors = true;
                 if trace {
@@ -291,6 +296,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
         // The run is not timed: the host waits for the next event as long as it takes.
         match machine.wait_event() {
             Event::Label(label) => match &label {
+                Label::Out(..) => out.send(&label),
                 Label::Err(_) if !trace => out.diagnostic(&format!("{label}\n")),
                 _ => out.line(&label.to_string()),
             },

@@ -10,10 +10,38 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.11` (2026-12-15), the eleventh push after the release `0.2.0`; `0.2.10` to
+Version `0.2.12` (2026-12-15), the twelfth push after the release `0.2.0`; `0.2.11` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.12)
+
+- **Sets written to files** (docs/syntax.md, *Sets written to files*): `streamlog run` and
+  `ref run` take `--write <channel>=<file>`, and the values sent on the channel go to the
+  file instead of the line `c!v`; `<channel>=-` writes the rows to standard output.
+  - Formats by the extension or `--format`: a set of rows as tab-separated text, JSON
+    Lines or a JSON array of rows, in the order `≺`, each cell as a table file reads it,
+    so a written file reads back as the same table; a `.json` file holds any value
+    (constructors as `{"f": [args]}`, sets and lists as arrays). The channel's type is
+    checked against the format before the run (status 64).
+  - Each value replaces the file (written beside it and renamed over it); `--append`
+    keeps every value. `--encoding` writes UTF-16 or UTF-32 with a byte order mark,
+    UTF-8 without; `--crlf` ends lines with CR LF.
+  - Rationals exactly: as the decimal when it is finite (`12.5`), else `n/d` (`"n/d"` in
+    JSON). `--decimals <channel>=<n>` writes exactly `n` places, rounded half to even,
+    only when asked (Q13 and Q14 of the tools proposal, 2026-12-15).
+  - A file that cannot be written ends the command with status 73, the tool's.
+- `streamlog_syntax::write` (`shape`, `rows_text`, `value_json`, `number_text`) and
+  `data::encode` for hosts that write values the same way.
+- `tests/write.rs`: every format and encoding on both machines, read back as a table;
+  replacing and appending; decimals; the statuses.
+
+### Changed (0.2.12)
+
+- One JSON reader: `streamlog mcp` reads its messages with the reader of table files
+  (`streamlog_syntax::data`), at its own depth limit of 256, and quotes strings with the
+  same function; its own reader is gone.
 
 ### Added (0.2.11)
 

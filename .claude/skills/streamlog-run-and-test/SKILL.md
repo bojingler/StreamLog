@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next, live runs with start/offer/events/stop, and the reference machine stepped by ref_start/ref_step/ref_state), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–70, deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next, live runs with start/offer/events/stop, and the reference machine stepped by ref_start/ref_step/ref_state), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–73, writing results to files (--write, TSV/JSON), deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -57,6 +57,31 @@ standard library, and refuses programs nested more than about a thousand levels 
   starting with `%` are skipped. A malformed line, an unknown channel, a channel nobody is
   receiving on, or a value of the wrong type is reported and skipped, never delivered.
 
+## Writing results to files
+
+`run` and `ref run` can write what a channel carries to a file instead of printing `c!v`:
+
+```text
+streamlog run reach.sl --write report=reach.tsv          # a set of rows, tab-separated
+streamlog run reach.sl --write report=reach.json         # rows as [["a","b"], …]; any other value as JSON
+streamlog run reach.sl --write report=- | sort | head    # rows on standard output
+streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding totals=utf-16le
+```
+
+- The format comes from the extension (`.tsv`/`.tab`, `.json`, `.jsonl`/`.ndjson`) or
+  `--format c=tsv|json|jsonl`. TSV and JSON Lines need a channel of type `set(τ)` with `τ`
+  a row: `int`, `rat`, `string`, a data type of constants, or a one-constructor type like
+  `pair(node,node)` whose arguments are such types (they become the cells). A `.json` file
+  takes any value. The options are checked before the run; a mismatch is status 64.
+- Each value sent replaces the file; `--append` keeps all of them (not for `.json`).
+  Other channels still print their lines; `--trace` still prints everything.
+- A written file reads back as a table (`table t : … from "reach.tsv"`), same set.
+- Rationals are exact: `12.5`, `-0.125`, and `1/3` (`"1/3"` in JSON) when no finite
+  decimal exists. `--decimals c=2` gives fixed places (`12.50`, `0.33`), rounded half to
+  even; only use it when a rounded figure is what you want.
+- UTF-8 without a byte order mark by default; `--encoding c=utf-16le` (and `-be`,
+  `utf-32le`, `utf-32be`) writes with a mark. `--crlf` for Windows line ends.
+
 ## Exit statuses
 
 | Status | Meaning |
@@ -72,6 +97,7 @@ standard library, and refuses programs nested more than about a thousand levels 
 | 66 | the file could not be read |
 | 69 | the requested device is not available on this machine |
 | 70 | an internal check failed: a bug in StreamLog, worth reporting with the program |
+| 73 | a file of `--write` could not be written (no such directory, no permission, disk full) |
 
 A program, or an input line, that nests more than 10,000 levels (a list of 10,000
 elements written out as `cons(…)`, say) is rejected with status 65 and a message saying so;

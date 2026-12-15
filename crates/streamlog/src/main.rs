@@ -4,9 +4,11 @@
 //! streamlog check <file>
 //! streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
 //! streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-//!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
+//!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [writing]
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
-//!                          [--trace] [--no-validate]
+//!                          [--trace] [--no-validate] [writing]
+//! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
+//!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
 //! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
 //! streamlog mcp [--root <dir>] [--transcript <file> | none]
@@ -78,6 +80,7 @@ mod loading;
 mod mcp;
 mod query;
 mod runs;
+mod write;
 
 use runs::{PimOptions, RunOptions, Stdio};
 use std::path::PathBuf;
@@ -94,8 +97,9 @@ const USAGE: &str = "usage:
   streamlog check <file>
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none]
+                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [writing]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
+                           [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
   streamlog mcp [--root <dir>] [--transcript <file> | none]
@@ -121,6 +125,11 @@ without one it reads queries at a prompt, where `;` asks for the next answer.
 `mcp` serves the programs of a directory to an assistant over the Model Context Protocol on standard input and output:
 check, definitions, define and remove (written only if the program checks), query, run, explore, test, next.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
+Writing, for `run` and `ref run`: --write <channel>=<file> | <channel>=- writes the sets sent on the channel to
+the file (or rows to standard output) instead of the line c!v: .tsv/.tab, .json, .jsonl/.ndjson by extension, or
+--format <channel>=tsv|json|jsonl; --encoding <channel>=utf-8|utf-16le|utf-16be|utf-32le|utf-32be (default utf-8);
+--decimals <channel>=<n> writes every rational with n places, rounded half to even; --append keeps every set
+instead of the last; --crlf ends lines with CR LF. A file that cannot be written ends the command with status 73.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.
@@ -219,9 +228,12 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     Ok(options)
 }
 
-fn ref_run(path: &str, options: &RunOptions) -> ExitCode {
+fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode {
     match load_program(path) {
-        Ok(prog) => ExitCode::from(runs::reference(&prog, options, runs::stdin(), &Stdio)),
+        Ok(prog) => match writing.resolve(&prog, &Stdio, options.trace) {
+            Ok(out) => ExitCode::from(runs::reference(&prog, options, runs::stdin(), &out)),
+            Err(why) => usage(&why),
+        },
         Err(code) => code,
     }
 }
@@ -285,9 +297,12 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
     Ok(options)
 }
 
-fn pim_run(path: &str, options: &PimOptions) -> ExitCode {
+fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode {
     match load_program(path) {
-        Ok(prog) => ExitCode::from(runs::parallel(&prog, options, runs::stdin(), &Stdio)),
+        Ok(prog) => match writing.resolve(&prog, &Stdio, options.trace) {
+            Ok(out) => ExitCode::from(runs::parallel(&prog, options, runs::stdin(), &out)),
+            Err(why) => usage(&why),
+        },
         Err(code) => code,
     }
 }
@@ -661,17 +676,23 @@ fn command() -> ExitCode {
             print!("{text}");
             ExitCode::SUCCESS
         }
-        ["run", path, rest @ ..] => match parse_pim_options(rest) {
-            Ok(options) => pim_run(path, &options),
-            Err(why) => usage(&why),
-        },
-        ["ref", "run", path, rest @ ..] => {
-            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
-            match parse_run_options(&rest) {
-                Ok(options) => ref_run(path, &options),
+        ["run", path, rest @ ..] => {
+            let parsed = write::take(rest).and_then(|(rest, writing)| {
+                let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+                parse_pim_options(&rest).map(|options| (options, writing))
+            });
+            match parsed {
+                Ok((options, writing)) => pim_run(path, &options, &writing),
                 Err(why) => usage(&why),
             }
         }
+        ["ref", "run", path, rest @ ..] => match write::take(rest) {
+            Ok((rest, writing)) => match parse_run_options(&rest) {
+                Ok(options) => ref_run(path, &options, &writing),
+                Err(why) => usage(&why),
+            },
+            Err(why) => usage(&why),
+        },
         ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
             Ok(options) => explore::explore(path, &options),
             Err(why) => usage(&why),

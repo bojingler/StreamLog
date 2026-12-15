@@ -496,11 +496,12 @@ struct JsonReader<'a> {
     line: u32,
     col: u32,
     file: u32,
+    max_depth: usize,
 }
 
 impl<'a> JsonReader<'a> {
     fn new(text: &'a str, line: u32, file: u32) -> Self {
-        JsonReader { bytes: text.as_bytes(), at: 0, line, col: 1, file }
+        JsonReader { bytes: text.as_bytes(), at: 0, line, col: 1, file, max_depth: JSON_DEPTH }
     }
 
     fn pos(&self) -> Pos {
@@ -549,9 +550,9 @@ impl<'a> JsonReader<'a> {
         let pos = self.pos();
         let value = match self.peek() {
             Some(b'[') => {
-                if depth >= JSON_DEPTH {
+                if depth >= self.max_depth {
                     return Err(
-                        self.error(format!("arrays and objects nest deeper than {JSON_DEPTH} levels"))
+                        self.error(format!("arrays and objects nest deeper than {} levels", self.max_depth))
                     );
                 }
                 self.bump();
@@ -581,9 +582,9 @@ impl<'a> JsonReader<'a> {
                 Json::Arr(items)
             }
             Some(b'{') => {
-                if depth >= JSON_DEPTH {
+                if depth >= self.max_depth {
                     return Err(
-                        self.error(format!("arrays and objects nest deeper than {JSON_DEPTH} levels"))
+                        self.error(format!("arrays and objects nest deeper than {} levels", self.max_depth))
                     );
                 }
                 self.bump();
@@ -811,9 +812,35 @@ impl<'a> JsonReader<'a> {
     }
 }
 
-/// Reads a JSON text: one value.
+/// Appends `s` as a JSON string: with the escapes JSON needs, and every control character
+/// and the line separators U+2028 and U+2029 escaped, so that the text never holds a line
+/// break (a message of `streamlog mcp` and a row of JSON Lines are one line each).
+pub fn json_quote(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Reads a JSON text: one value, nesting at most [`JSON_DEPTH`] levels.
 pub fn parse_json(text: &str, file: u32) -> Result<(Json, Pos), Diag> {
-    JsonReader::new(text, 1, file).whole()
+    parse_json_within(text, file, JSON_DEPTH)
+}
+
+/// Reads a JSON text: one value, nesting at most `max_depth` levels.
+pub fn parse_json_within(text: &str, file: u32, max_depth: usize) -> Result<(Json, Pos), Diag> {
+    JsonReader { max_depth, ..JsonReader::new(text, 1, file) }.whole()
 }
 
 /// The rows of a JSON text: one array of rows, each an array of cells.

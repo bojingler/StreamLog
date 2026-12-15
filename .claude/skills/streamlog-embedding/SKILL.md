@@ -125,6 +125,12 @@ Things to know:
 - `load_formal`, `load_kl1`, `check_program`, `elaborate` and `load` run on a large stack of their own,
   so any thread may call them. `load_with` does not: for a program near the nesting limit
   (10,000 levels), call it inside `streamlog_core::deep(|| …)`.
+- To write a value the way `streamlog run --write` does, use `streamlog_syntax::write`:
+  `shape(&prog, payload_type, format)` says whether a channel's values are rows,
+  `rows_text(value, &columns, format, Layout { decimals })` gives TSV, JSON or JSON Lines
+  text, `value_json(&prog, value, ty, layout)` any value as JSON, and
+  `streamlog_syntax::data::encode(text, encoding, mark)` the bytes in UTF-8, UTF-16 or
+  UTF-32. Rationals come out exact (`12.5`, `1/3`) unless `decimals` is set.
 
 ## Asking a pure query from Rust
 
@@ -165,7 +171,9 @@ and the outcome on standard output):
   lines come in the order in which the program receives them;
 - close standard input to end a waiting run: it exits with status 4;
 - read standard error for diagnostics and the deadlock report, and use the exit status
-  (0–5 for runs, 64–70 for the tool) as the result.
+  (0–5 for runs, 64–73 for the tool) as the result;
+- or let the run write a channel's sets to a file, `--write report=out.tsv` (also `.json`,
+  `.jsonl`), and read the file when the run ends.
 
 Values are printed canonically and without spaces (`{b,c,d}`, `pair(42,done)`), so a
 line can be split at the first `!` or `?`.

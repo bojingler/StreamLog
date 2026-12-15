@@ -1241,9 +1241,10 @@ process with an abort: a Rust program cannot report a failed allocation.
 
 A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
-`ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69 and 70 belong to the
-tool and not to a run: wrong usage, a rejected program, an unreadable file, a device that
-this machine does not have, and a failed internal check.
+`ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
+to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
+that this machine does not have, a failed internal check, and a file that cannot be written
+(*Sets written to files*).
 
 Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
 cores); `--quantum <n>`, the transitions a task may take before it goes to the back of the
@@ -1288,6 +1289,65 @@ members and prints them, so that the measurement is not counted in the first tim
 Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
 fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of
 configuration typing (§4.1) after every transition.
+
+### Sets written to files
+
+`run` and `ref run` take the same options to write what a program sends on a channel to a
+file instead of the line `c!v`:
+
+```text
+streamlog run reach.sl --write report=reach.tsv
+streamlog run reach.sl --write report=reach.json --write log=- --decimals log=2
+```
+
+- `--write <channel>=<file>`: every value sent on the environment channel goes to the file,
+  and its `c!v` line is not printed; the other channels keep their lines. Each value
+  replaces the file, written beside it and renamed over it, so the file holds the last
+  value sent, whole. A channel on which nothing is sent leaves the file as it was.
+  `--trace` still prints every event, the written ones included.
+- `--write <channel>=-`: the rows go to standard output instead of the `c!v` line, each
+  set as it is sent, with a blank line between two sets (read back as a table, the result
+  is their union; in JSON, one value per line). Lines of other channels are printed there
+  too, so `-` is meant for a program whose rows are its only output.
+- `--append`: every value is added to the end of its file instead of replacing it. Not for
+  JSON files, which hold one value.
+- `--format <channel>=tsv|json|jsonl`: the format, where the file's extension does not
+  say it (`.tsv` and `.tab`, `.json`, `.jsonl` and `.ndjson`); standard output is
+  tab-separated unless this says otherwise.
+- `--encoding <channel>=utf-8|utf-16le|utf-16be|utf-32le|utf-32be`: UTF-8, without a
+  byte order mark, unless this says otherwise; UTF-16 and UTF-32 are written with their
+  mark, so the file says how it is to be read.
+- `--decimals <channel>=<n>`: every rational with exactly `n` places (0 to 1000), rounded
+  half to even (below).
+- `--crlf`: lines end in CR LF instead of LF.
+
+**What a format holds.** A tab-separated or JSON Lines file holds a set of rows, so the
+channel carries `set(τ)` where a row `τ` is `int`, `rat`, `string`, a data type of
+constants, or a data type with one constructor whose arguments are such types
+(`pair(node, node)`, `link(a, b)`): the cells of a row are the constructor's arguments.
+The rows are written in the canonical order `≺`, each cell as a table file reads it
+(*Tables read from files*), so a written file reads back as the same table. A JSON file
+holds a set of rows the same way, as an array of row arrays, and any other value as
+follows: an integer as a number, a rational as below, a string or a constant as a string,
+a set or a list as an array (a set in the order `≺`), and a constructor with arguments as
+an object with one member, `{"some": [0.125]}`. The options are checked against the
+program before it runs: a channel that is not an environment channel, a type the format
+does not hold, an unknown format or encoding, and `--append` for a JSON file are wrong
+usage (status 64).
+
+**Rationals.** Exactly, by default: a rational whose decimal expansion ends is written as
+that decimal, the shortest (`25/2` is `12.5`, `-1/8` is `-0.125`, `3` is `3`); any other
+as `n/d` (`1/3`), and in JSON as the string `"1/3"`. Both read back as the same rational.
+With `--decimals <channel>=<n>` every rational is written with exactly `n` places, a
+fixed-point decimal: `25/2` is `12.50`, `3` is `3.00`, `1/3` is `0.33`. What lies beyond
+the last place is lost, so this happens only when asked for. A rational exactly halfway
+is rounded to the even last digit (`0.125` is `0.12`, `0.375` is `0.38`, `-0.125` is
+`-0.12`), so that rounding many values does not drift in one direction. Integers of an
+`int` column are written as they are.
+
+**A file that cannot be written** (a directory that does not exist, no permission, a full
+disk) ends the command at once with status 73 and a message naming the file and the
+channel; what was written before stays.
 
 **Every interleaving.** `streamlog ref explore <file>` runs a small program on the
 reference machine under every schedule and reports what it found: the traces of all runs
@@ -1352,7 +1412,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.11 (alpha), commit d626df8, specification v0.11
+streamlog 0.2.12 (alpha), commit 65286c9, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

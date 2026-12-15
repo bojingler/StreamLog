@@ -93,12 +93,14 @@ What the language has:
   module of the standard library, written in StreamLog and built into the binary:
   `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
   as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …).
-- **Tables from files.** `table edge : −node × −node from "edges.tsv"` reads a table's
+- **Tables from files, results to files.** `table edge : −node × −node from "edges.tsv"` reads a table's
   rows when the program is loaded, decimals such as `12.50` read exactly as rationals:
   tab-separated, JSON or JSON Lines by the extension, in
   UTF-8, UTF-16 or UTF-32 by the byte order mark or the declaration, with every bad byte
-  or cell reported at its line and column. Program sources may be UTF-16 or UTF-32 too,
-  when they start with a byte order mark.
+  or cell reported at its line and column. `streamlog run … --write report=reach.tsv`
+  writes what a channel sends to a file in the same formats, rationals exact or with
+  `--decimals`, and the file reads back as a table. Program sources may be UTF-16 or
+  UTF-32 too, when they start with a byte order mark.
 - **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
@@ -111,7 +113,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.11`, eleven pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.12`, twelve pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a

@@ -18,6 +18,7 @@ mod lower;
 mod parser;
 mod query;
 mod singletons;
+pub mod write;
 
 pub use ast::{SProgram, STerm};
 pub use files::{MODULES, QUERY_FILE, has_initial_process, module_source};
