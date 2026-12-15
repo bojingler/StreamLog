@@ -196,3 +196,48 @@ fn a_table_read_from_a_file_is_printed_as_declared_in_both_syntaxes() {
     std::fs::write(&back, kl1).unwrap();
     assert_eq!(run(&["run", back.to_str().unwrap()]), (Some(0), "report!{b,c,d}\n".into(), String::new()));
 }
+
+#[test]
+fn decimals_are_read_exactly_in_every_format() {
+    let d = dir("decimals");
+    std::fs::write(d.join("data/prices.tsv"), "a\t0.1\t1\nb\t2e-1\t2.0\nc\t0.30\t3e0\n").unwrap();
+    std::fs::write(d.join("data/prices.jsonl"), "[\"a\", 0.1, 1]\n[\"b\", 2e-1, 2.0]\n[\"c\", 0.30, 3e0]\n")
+        .unwrap();
+    std::fs::write(
+        d.join("data/prices.json"),
+        "[[\"a\", \"1/10\", 1], [\"b\", 0.2, 2], [\"c\", \"3/10\", 3]]",
+    )
+    .unwrap();
+    for file in ["prices.tsv", "prices.jsonl", "prices.json"] {
+        let src = format!(
+            "Ext: out : ch(set(rat)), sum : ch(int)\n\
+             table price : −string × −rat × −int from \"data/{file}\"\n\
+             pred amount : −rat\n\
+             amount(q) :- (∃n:string) (∃k:int) price(n, q, k) . 0\n\
+             pred exact : −int\n\
+             exact(k) :- (∃x:rat) (∃y:rat) (∃z:rat) (∃w:rat) price(\"a\", x, 1) . price(\"b\", y, 2) . price(\"c\", z, k) . rat::add(x, y, w) . w = z . 0\n\
+             P₀ = (∃s:set(rat)) (∃q:rat) (s = all(q : amount(q))) . out⟨s⟩ . (∃k:int) once exact(k) . sum⟨k⟩ . 0\n"
+        );
+        let prog = d.join(format!("{file}.sl"));
+        std::fs::write(&prog, src).unwrap();
+        for machine in [&["run"][..], &["ref", "run"][..]] {
+            let args: Vec<&str> = machine.iter().copied().chain([prog.to_str().unwrap()]).collect();
+            assert_eq!(
+                run(&args),
+                (Some(0), "out!{1/10,1/5,3/10}\nsum!3\n".into(), String::new()),
+                "{file} {machine:?}"
+            );
+        }
+    }
+    // A decimal that is not whole at an `int` column, and an exponent beyond the limit.
+    for (cells, expected) in
+        [("a\t0.1\t1.5\n", "`1.5` is not an integer"), ("a\t1e10001\t1\n", "reaches beyond ±10000")]
+    {
+        std::fs::write(d.join("data/bad.tsv"), cells).unwrap();
+        let prog = d.join("bad.sl");
+        std::fs::write(&prog, "Ext: out : ch(int)\ntable price : −string × −rat × −int from \"data/bad.tsv\"\nP₀ = out⟨1⟩ . 0\n").unwrap();
+        let (status, _, err) = run(&["check", prog.to_str().unwrap()]);
+        assert_eq!(status, Some(65));
+        assert!(err.contains(expected), "{err}");
+    }
+}

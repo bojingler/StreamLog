@@ -332,29 +332,128 @@ pub fn tsv_rows(text: &str, columns: &[Column], file: u32) -> Result<Vec<Vec<STe
     Ok(rows)
 }
 
+/// How far the exponent of a decimal may reach, either way: `1e10000` is a number of ten
+/// thousand digits, and a larger exponent would let a few bytes of a file ask for a number
+/// of any size.
+pub const MAX_EXPONENT: i64 = 10_000;
+
+/// The exact value of a decimal (docs/syntax.md, *Tables read from files*).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Exact {
+    Int(Integer),
+    /// A numerator and a denominator, a power of ten: not reduced (the lowering reduces).
+    Rat(Integer, Integer),
+}
+
+/// The value of a decimal written in JSON number syntax, `-? digits (. digits)? ([eE] [+-]?
+/// digits)?` (leading zeros allowed, as in a numeral), read exactly: `12.50` is 25/2 and
+/// `0.1` is 1/10. `None` if the text is not such a decimal; an error if its exponent
+/// reaches beyond [`MAX_EXPONENT`].
+pub fn decimal(text: &str) -> Option<Result<Exact, String>> {
+    let (negative, rest) = match text.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, text),
+    };
+    let (mantissa, exponent) = match rest.find(['e', 'E']) {
+        Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+        None => (rest, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (mantissa, ""),
+    };
+    let all_digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    if !all_digits(whole) || (mantissa.contains('.') && !all_digits(fraction)) {
+        return None;
+    }
+    let exponent: i64 = match exponent {
+        None => 0,
+        Some(e) => {
+            let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+            if !all_digits(digits) {
+                return None;
+            }
+            match e.parse::<i64>() {
+                Ok(v) if v.abs() <= MAX_EXPONENT => v,
+                _ => {
+                    return Some(Err(format!(
+                        "the exponent of `{text}` reaches beyond ±{MAX_EXPONENT}, the limit of a decimal in a file"
+                    )));
+                }
+            }
+        }
+    };
+    // The value is digits × 10^(−scale).
+    let mut digits = format!("{whole}{fraction}");
+    let mut scale = i64::try_from(fraction.len()).unwrap_or(i64::MAX) - exponent;
+    while scale > 0 && digits.len() > 1 && digits.ends_with('0') {
+        digits.pop();
+        scale -= 1;
+    }
+    if scale <= 0 {
+        digits.extend(std::iter::repeat_n('0', usize::try_from(-scale).unwrap_or(0)));
+    }
+    let sign = if negative { "-" } else { "" };
+    let numerator = Integer::parse(&format!("{sign}{digits}")).expect("digits with a sign");
+    Some(Ok(if scale <= 0 {
+        Exact::Int(numerator)
+    } else {
+        let denominator = format!("1{}", "0".repeat(usize::try_from(scale).unwrap_or(0)));
+        Exact::Rat(numerator, Integer::parse(&denominator).expect("a power of ten"))
+    }))
+}
+
+/// A fraction `n/d` with `d` positive, as in a rational literal (§1.2).
+fn fraction(cell: &str) -> Option<(Integer, Integer)> {
+    let (n, d) = cell.split_once('/')?;
+    let num = Integer::parse(n)?;
+    let den = if d.starts_with('-') { None } else { Integer::parse(d) }?;
+    (den.small() != Some(0)).then_some((num, den))
+}
+
+/// The term of a number at an `int` column: a numeral, or a decimal whose value is whole.
+fn int_term(text: &str, pos: Pos) -> Result<STerm, Diag> {
+    if let Some(n) = Integer::parse(text) {
+        return Ok(STerm::Int(n, pos));
+    }
+    match decimal(text) {
+        Some(Ok(Exact::Int(n))) => Ok(STerm::Int(n, pos)),
+        Some(Err(msg)) => Err(Diag::at(pos, msg)),
+        _ => Err(Diag::at(
+            pos,
+            format!(
+                "`{text}` is not an integer: a cell of an `int` column is a numeral, or a decimal whose value is whole (`12.0`)"
+            ),
+        )),
+    }
+}
+
+/// The term of a number at a `rat` column: a numeral, a fraction `n/d`, or a decimal.
+fn rat_term(text: &str, pos: Pos) -> Result<STerm, Diag> {
+    if let Some((n, d)) = fraction(text) {
+        return Ok(STerm::Rat(n, d, pos));
+    }
+    if let Some(n) = Integer::parse(text) {
+        return Ok(STerm::Int(n, pos));
+    }
+    match decimal(text) {
+        Some(Ok(Exact::Int(n))) => Ok(STerm::Rat(n, Integer::from(1), pos)),
+        Some(Ok(Exact::Rat(n, d))) => Ok(STerm::Rat(n, d, pos)),
+        Some(Err(msg)) => Err(Diag::at(pos, msg)),
+        None => Err(Diag::at(
+            pos,
+            format!(
+                "`{text}` is not a rational: a cell of a `rat` column is a numeral, `n/d` with a denominator that is not zero (§1.2), or a decimal (`12.50`, `1.5e3`)"
+            ),
+        )),
+    }
+}
+
 /// The term a cell stands for, at the kind of its column.
 pub fn cell_term(cell: &str, kind: Column, pos: Pos) -> Result<STerm, Diag> {
     match kind {
-        Column::Int => Integer::parse(cell).map(|n| STerm::Int(n, pos)).ok_or_else(|| {
-            Diag::at(pos, format!("`{cell}` is not an integer: a cell of an `int` column is a numeral, with `-` in front if negative"))
-        }),
-        Column::Rat => {
-            if let Some((n, d)) = cell.split_once('/') {
-                let num = Integer::parse(n);
-                let den = if d.starts_with('-') { None } else { Integer::parse(d) };
-                match (num, den) {
-                    (Some(num), Some(den)) if den.small() != Some(0) => Ok(STerm::Rat(num, den, pos)),
-                    _ => Err(Diag::at(
-                        pos,
-                        format!("`{cell}` is not a rational: a cell of a `rat` column is a numeral or `n/d`, with a denominator that is not zero (§1.2)"),
-                    )),
-                }
-            } else {
-                Integer::parse(cell).map(|n| STerm::Int(n, pos)).ok_or_else(|| {
-                    Diag::at(pos, format!("`{cell}` is not a rational: a cell of a `rat` column is a numeral or `n/d` (§1.2)"))
-                })
-            }
-        }
+        Column::Int => int_term(cell, pos),
+        Column::Rat => rat_term(cell, pos),
         Column::Str => unescape(cell).map(|s| STerm::Str(s, pos)).map_err(|(i, msg)| {
             let col = pos.col.saturating_add(u32::try_from(i).unwrap_or(u32::MAX));
             Diag::at(Pos { col, ..pos }, msg)
@@ -363,7 +462,12 @@ pub fn cell_term(cell: &str, kind: Column, pos: Pos) -> Result<STerm, Diag> {
             if is_name(cell) {
                 Ok(STerm::Ident(cell.to_string(), pos))
             } else {
-                Err(Diag::at(pos, format!("`{cell}` is not the name of a constant, which a cell of a column of a data type is")))
+                Err(Diag::at(
+                    pos,
+                    format!(
+                        "`{cell}` is not the name of a constant, which a cell of a column of a data type is"
+                    ),
+                ))
             }
         }
     }
@@ -760,19 +864,14 @@ pub fn json_cell(cell: Json, kind: Column, pos: Pos) -> Result<STerm, Diag> {
         Json::Obj(_) => "an object".to_string(),
     };
     match (kind, cell) {
-        (Column::Int | Column::Rat, Json::Num(n)) => match Integer::parse(&n) {
-            Some(i) => Ok(STerm::Int(i, pos)),
-            None if kind == Column::Int => Err(Diag::at(
-                pos,
-                format!(
-                    "`{n}` is not an integer: a cell of an `int` column is a whole JSON number, without a fraction or an exponent"
-                ),
-            )),
+        (Column::Int, Json::Num(n)) => int_term(&n, pos),
+        (Column::Rat, Json::Num(n)) => rat_term(&n, pos),
+        // A rational without a finite decimal expansion, as it is written: `"1/3"`.
+        (Column::Rat, Json::Str(s)) if s.contains('/') => match fraction(&s) {
+            Some((n, d)) => Ok(STerm::Rat(n, d, pos)),
             None => Err(Diag::at(
                 pos,
-                format!(
-                    "`{n}` is not read: a `rat` cell of a JSON file is a whole number for now; read rationals from a tab-separated file"
-                ),
+                format!("{s:?} is not a fraction `n/d` with a denominator that is not zero (§1.2)"),
             )),
         },
         (Column::Str, Json::Str(s)) => Ok(STerm::Str(s, pos)),
@@ -791,7 +890,7 @@ pub fn json_cell(cell: Json, kind: Column, pos: Pos) -> Result<STerm, Diag> {
         (kind, cell) => {
             let wanted = match kind {
                 Column::Int => "a JSON number",
-                Column::Rat => "a JSON number",
+                Column::Rat => "a JSON number, or a string holding a fraction `n/d`",
                 Column::Str => "a JSON string",
                 Column::Constant => "a JSON string naming a constant",
             };
@@ -1028,6 +1127,61 @@ mod tests {
         // Integers have no size limit.
         let big = json_rows("[[123456789012345678901234567890, \"a\"]]", &cols, 0).unwrap();
         assert!(matches!(&big[0][0], STerm::Int(n, _) if n.to_string() == "123456789012345678901234567890"));
+    }
+
+    /// The value a cell term stands for, as `n` or `n/d`, reduced.
+    fn value(t: &STerm) -> String {
+        match t {
+            STerm::Int(n, _) => n.to_string(),
+            STerm::Rat(n, d, _) => match streamlog_core::Number::make(n, d).unwrap() {
+                streamlog_core::Number::Int(v) => v.to_string(),
+                q => q.to_string(),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn decimals_are_read_exactly() {
+        let p = Pos::default();
+        for (text, expected) in [
+            ("12.50", "25/2"),
+            ("0.1", "1/10"),
+            ("-0.001", "-1/1000"),
+            ("1.5e3", "1500"),
+            ("1.5E-3", "3/2000"),
+            ("25e-1", "5/2"),
+            ("-0.0", "0"),
+            ("007.50", "15/2"),
+            ("7/2", "7/2"),
+            ("-3", "-3"),
+            ("123456789012345678901234567890.5", "246913578024691357802469135781/2"),
+        ] {
+            assert_eq!(value(&cell_term(text, Column::Rat, p).unwrap()), expected, "{text}");
+        }
+        for (text, expected) in
+            [("12", "12"), ("12.0", "12"), ("1.2e1", "12"), ("1e3", "1000"), ("-5.000", "-5")]
+        {
+            assert_eq!(value(&cell_term(text, Column::Int, p).unwrap()), expected, "{text}");
+        }
+        for text in ["12.5", "1e-1", "1/2", "x"] {
+            assert!(cell_term(text, Column::Int, p).is_err(), "{text}");
+        }
+        for text in [".5", "5.", "1e", "1e+", "+1", "1.5.2", "1/0", "0x10", "1 .5", ""] {
+            assert!(cell_term(text, Column::Rat, p).is_err(), "{text}");
+        }
+        let e = cell_term("1e10001", Column::Rat, p).unwrap_err();
+        assert!(e.msg.contains("±10000"), "{}", e.msg);
+        assert!(cell_term("1e10000", Column::Rat, p).is_ok());
+        assert!(cell_term("1e-99999999999999999999", Column::Rat, p).is_err());
+        // JSON: numbers at both kinds of column, and fractions in strings at `rat`.
+        let cols = [Column::Int, Column::Rat];
+        let rows = json_rows(r#"[[12.0, 0.1], [3, "1/3"], [1e2, -2.5e-1]]"#, &cols, 0).unwrap();
+        let got: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(value).collect()).collect();
+        assert_eq!(got, [["12", "1/10"], ["3", "1/3"], ["100", "-1/4"]]);
+        assert!(json_rows(r#"[[12.5, 1]]"#, &cols, 0).is_err());
+        assert!(json_rows(r#"[[1, "0.5"]]"#, &cols, 0).is_err());
+        assert!(json_rows(r#"[[1, "1/0"]]"#, &cols, 0).is_err());
     }
 
     #[test]

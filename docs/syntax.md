@@ -805,8 +805,8 @@ the type of its column:
 
 | Column | Cell | Examples |
 | --- | --- | --- |
-| `int` | a decimal numeral, with `-` in front if negative, of any size | `42`, `-7`, `123456789012345678901234567890` |
-| `rat` | a numeral or a rational literal `n/d` with `d` not zero (§1.2) | `3`, `-7/2` |
+| `int` | a decimal numeral, with `-` in front if negative, of any size; or a decimal whose value is whole | `42`, `-7`, `123456789012345678901234567890`, `12.0`, `1e3` |
+| `rat` | a numeral, a rational literal `n/d` with `d` not zero (§1.2), or a decimal | `3`, `-7/2`, `12.50`, `-0.001`, `1.5e3` |
 | `string` | the text itself, with `\t`, `\n`, `\r` and `\\` for a tab, a line break, a carriage return and a backslash; any other backslash is an error | `tab\there` |
 | a data type | the name of one of its constants, qualified if it has a namespace | `red`, `geo::north` |
 
@@ -814,13 +814,24 @@ Two rows cannot be written tab-separated: one whose first cell starts with `#` (
 a comment), and the empty string as the only cell of a row (it reads as an empty line).
 JSON Lines holds both.
 
-**JSON and JSON Lines** (RFC 8259). A cell of an `int` column is a whole JSON number,
-without a fraction or an exponent, of any size. A cell of a `string` column is a JSON
-string, with its escapes; a surrogate pair `\ud83d\ude00` is one character, and a surrogate
-without its partner is an error. A cell of a data-type column is a JSON string naming a
-constant. A cell of a `rat` column is a whole number for now: how a rational is written in
-JSON is not decided yet, so rationals come from tab-separated files. `null`, `true`,
-`false`, objects and arrays are no cells. In JSON Lines a line of white space only is no
+**Decimals are read exactly.** A decimal is written as a JSON number is, `-? digits
+(. digits)? ([eE] [+-]? digits)?`, in both formats (leading zeros allowed, as in a
+numeral; `.5`, `5.` and `+5` are not decimals). Its value is the rational it denotes,
+not a floating-point approximation: `12.50` is 25/2, `0.1` is 1/10, `1.5e3` is 1500, and
+`0.1 + 0.2 = 0.3` holds of the values read. A fixed-point decimal is such a rational, so
+`rat` holds every one of them. At an `int` column a decimal is accepted only if its
+value is whole (`12.0`, `1.2e1`). An exponent beyond ±10,000 is refused, so that a few
+bytes of a file cannot ask for a number of unbounded size; a long numeral written out
+in full is read whatever its length. In the program the values are shown as every
+rational is, `25/2` (§1.2).
+
+**JSON and JSON Lines** (RFC 8259). A cell of an `int` column is a JSON number whose value
+is whole, of any size. A cell of a `rat` column is a JSON number, read exactly as above,
+or a string holding a fraction, `"1/3"`, for a rational without a finite decimal
+expansion. A cell of a `string` column is a JSON string, with its escapes; a surrogate
+pair `\ud83d\ude00` is one character, and a surrogate without its partner is an error. A
+cell of a data-type column is a JSON string naming a constant. `null`, `true`, `false`,
+objects and arrays are no cells. In JSON Lines a line of white space only is no
 row. Arrays and objects nest at most 1,000 levels deep, so a file cannot exhaust the
 stack.
 
@@ -1341,7 +1352,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.10 (alpha), commit 17d451c, specification v0.11
+streamlog 0.2.11 (alpha), commit d626df8, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

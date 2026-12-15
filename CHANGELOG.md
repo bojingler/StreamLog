@@ -10,10 +10,21 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.10` (2026-12-15), the tenth push after the release `0.2.0`; `0.2.9` to
+Version `0.2.11` (2026-12-15), the eleventh push after the release `0.2.0`; `0.2.10` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.11)
+
+- **Decimals in table files, read exactly** (docs/syntax.md, *Tables read from files*):
+  a `rat` cell may be a decimal, `12.50`, `-0.001`, `1.5e3`, in tab-separated and JSON
+  files alike, and its value is the rational it denotes (`0.1` is 1/10, so `0.1 + 0.2 =
+  0.3` holds); an `int` cell may be a decimal whose value is whole (`12.0`). A JSON `rat`
+  cell may also be a string holding a fraction, `"1/3"`. Exponents beyond ±10,000 are
+  refused. This replaces the whole numbers that `0.2.9` read at `rat` columns of JSON
+  files. The owner's answer to Q13 of the tools proposal, revised after the question of
+  fixed-point decimals (2026-12-15); writing decimals comes with `--write`.
 
 ### Added (0.2.10)
 

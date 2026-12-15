@@ -94,7 +94,8 @@ What the language has:
   `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
   as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …).
 - **Tables from files.** `table edge : −node × −node from "edges.tsv"` reads a table's
-  rows when the program is loaded: tab-separated, JSON or JSON Lines by the extension, in
+  rows when the program is loaded, decimals such as `12.50` read exactly as rationals:
+  tab-separated, JSON or JSON Lines by the extension, in
   UTF-8, UTF-16 or UTF-32 by the byte order mark or the declaration, with every bad byte
   or cell reported at its line and column. Program sources may be UTF-16 or UTF-32 too,
   when they start with a byte order mark.
@@ -110,7 +111,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.10`, ten pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.11`, eleven pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a

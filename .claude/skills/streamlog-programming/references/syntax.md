@@ -132,11 +132,13 @@ Notes:
     separated by tabs; empty lines and lines starting with `#` skipped; CR LF accepted),
     `.json` (`"json"`: one array of row arrays), `.jsonl`/`.ndjson` (`"jsonl"`: one row
     array per line).
-  - Cells by column type. Tab-separated: `int` a numeral (`-7`, any size), `rat` a numeral
-    or `n/d`, `string` the raw text with `\t`, `\n`, `\r`, `\\` escapes, a data type the
-    name of a constant (`red`, `geo::north`). JSON: `int` a whole number, `string` a JSON
-    string, a data type a JSON string naming a constant, `rat` a whole number only (use
-    tab-separated files for fractions). No other column types.
+  - Cells by column type. Tab-separated: `int` a numeral (`-7`, any size) or a whole
+    decimal (`12.0`), `rat` a numeral, `n/d` or a decimal (`12.50`, `1.5e3`), `string`
+    the raw text with `\t`, `\n`, `\r`, `\\` escapes, a data type the name of a constant
+    (`red`, `geo::north`). JSON: `int` a number whose value is whole, `rat` a number or a
+    string `"1/3"`, `string` a JSON string, a data type a JSON string naming a constant.
+    Decimals are read exactly: `0.1` is 1/10, never a float; exponents within ±10000.
+    No other column types.
   - Encoding: a byte order mark decides (UTF-8, UTF-16LE/BE, UTF-32LE/BE), else
     `encoding "utf-8" | "utf-16le" | "utf-16be" | "utf-32le" | "utf-32be"`, else UTF-8.
     Never guessed; invalid bytes are an error at file:line:column, never replaced.
