@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.12`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.13`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -466,7 +466,8 @@ and knowledge that changes while the program runs.
   (§1.6).
 - Sets written to files, since `0.2.12`: `streamlog run … --write channel=file`, in the
   same formats and encodings, UTF-8 by default, rationals exact or with `--decimals`.
-- `streamlog explain`: why a row is in `ext(p)`, as one derivation.
+- `streamlog explain`, since `0.2.13`: why a row is in `ext(p)`, as one derivation, the
+  shortest and the same on every run.
 - The plan and the row counts of a bulk query.
 
 **Engines and devices.**
@@ -853,7 +854,7 @@ user and, where it reached the language, by specification v0.11:
     that is finite, else as `n/d`, and `--decimals channel=n` writes a fixed number of
     places, rounded half to even, only when asked. Tables from files are implemented in
     `0.2.9`, sources in UTF-16 and UTF-32 in `0.2.10`, decimals read in `0.2.11`, sets
-    written to files in `0.2.12`.
+    written to files in `0.2.12`, `streamlog explain` in `0.2.13`.
 
 ## Standing work
 

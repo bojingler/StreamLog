@@ -1,6 +1,6 @@
 ---
 name: streamlog-run-and-test
-description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), the server's tools (check, definitions, define, remove, query, run, explore, test, next, live runs with start/offer/events/stop, and the reference machine stepped by ref_start/ref_step/ref_state), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–73, writing results to files (--write, TSV/JSON), deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
+description: Run, debug and test StreamLog programs with the `streamlog` command line or the tools of the workspace server `streamlog mcp`. Covers check, run (the parallel runtime), ref run (the reference machine), ref explore (every interleaving), query (ask a pure query, answers one at a time), explain (why an answer holds), the server's tools (check, definitions, define, remove, query, run, explore, test, next, live runs with start/offer/events/stop, and the reference machine stepped by ref_start/ref_step/ref_state), --trace, feeding inputs to environment channels, exit statuses 0–5 and 64–73, writing results to files (--write, TSV/JSON), deadlock reports, err(fail) and poisoned futures, comparing schedules, and regression tests with `% events:` expectations through `streamlog test`. Use this skill whenever a .sl or .kl1 program has to be executed, a run hangs, deadlocks, fails or behaves differently between runs, someone asks what an exit status or diagnostic means, or a StreamLog program needs tests.
 ---
 
 # Running, debugging and testing StreamLog programs
@@ -145,6 +145,29 @@ no
 - Without a query, `streamlog query <file>` reads queries from standard input, one per
   line, after `?- `. After an answer, type `;` for the next or Enter to stop (`yes`); `no`
   means no further answer. The file is read again for each query, so edit and ask again.
+
+## Explaining an answer
+
+`streamlog explain <file> '<query>'` shows why each answer of a query over GPU-eligible
+predicates (tables, all-output Datalog rules, tests) holds: one derivation, the shortest,
+the same on every run, with each clause and table row located by file and line (rows read
+from a file at their line there).
+
+```text
+$ streamlog explain reach.sl 'path(a, d)'
+path(a, d)            clause 2 of path, reach.sl:6
+├─ edge(a, b)         table edge, reach.sl:3
+└─ path(b, d)         clause 2 of path, reach.sl:6
+   ├─ edge(b, c)      table edge, data/edges.tsv:2
+   └─ path(c, d)      clause 1 of path, reach.sl:5
+      └─ edge(c, d)   table edge, data/edges.tsv:3
+```
+
+Use it when a `tabled all` or `@gpu all` returns a row you did not expect: the tree shows
+which clause and which facts produced it. With variables (`'path(a, Y)'`) every answer is
+explained in order (`--answers <n>` for the first n); `--json` gives one JSON line per
+answer for tools. No answer prints `no` (status 1); a query over other predicates is refused
+(status 64): step through those with `ref explore` or the workspace server instead.
 
 ## The workspace server: `streamlog mcp`
 

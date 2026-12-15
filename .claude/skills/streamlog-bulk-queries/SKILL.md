@@ -77,6 +77,8 @@ How to restructure:
   `tabled all(link(X, Y) : ancestor(X, Y))`. The template is applied to each answer and may
   use any constructor.
 - **Data that lives in terms** → flatten it into tables of constants, one column per field.
+- **A row you did not expect** → `streamlog explain prog.sl 'path(a, Y)'` prints, for each
+  answer, the shortest derivation: which clause, which rows (with file and line).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays

@@ -120,6 +120,172 @@ pub fn ext(prog: &Program, p: &Symbol) -> Result<Vec<Vec<Term>>, String> {
 }
 
 // ---------------------------------------------------------------------------------------
+// Stages and derivations (`streamlog explain`)
+
+/// The stage of every atom of `lfp(T_p)`: the least `k` with the atom in `T_p^k(∅)`, so a
+/// row of a table has stage 1. The atoms of `Reach(p)`, each predicate's in a map.
+pub type Stages = BTreeMap<Symbol, BTreeMap<Vec<Term>, usize>>;
+
+/// The stages of the atoms of `Reach(p)`, by naive iteration of `T_p`. `p` must be
+/// GPU-eligible.
+pub fn stages(prog: &Program, p: &Symbol) -> Result<Stages, String> {
+    let preds = reach(prog, p);
+    let mut interp: Interp = preds.iter().map(|q| (q.clone(), BTreeSet::new())).collect();
+    let mut stages: Stages = preds.iter().map(|q| (q.clone(), BTreeMap::new())).collect();
+    for k in 1.. {
+        let next = consequences(prog, &preds, &interp)?;
+        if next == interp {
+            break;
+        }
+        for (q, rows) in &next {
+            let staged = stages.entry(q.clone()).or_default();
+            for row in rows {
+                staged.entry(row.clone()).or_insert(k);
+            }
+        }
+        interp = next;
+    }
+    Ok(stages)
+}
+
+/// A premise of a step of a derivation: an atom of a predicate, derived in turn, or a test
+/// of a built-in, which holds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Premise {
+    Atom(Symbol, Vec<Term>),
+    Test(Symbol, Vec<Term>),
+}
+
+/// How an atom is derived: the clause (its index among the predicate's clauses, for a table
+/// the index of the row among its rows), and the premises of that clause instance in the
+/// order of the body.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub clause: usize,
+    pub stage: usize,
+    pub premises: Vec<Premise>,
+}
+
+/// Solves `goal` with the atoms of a stage below `below` only.
+fn solve_below(
+    goal: &Goal,
+    env: Subst,
+    stages: &Stages,
+    below: usize,
+    out: &mut Vec<Subst>,
+) -> Result<(), String> {
+    match goal {
+        Goal::True => out.push(env),
+        Goal::Unify(a, b, rest) => {
+            if let Some(eta) = mgu(&env.apply(a), &env.apply(b)) {
+                solve_below(rest, compose(&env, &eta), stages, below, out)?;
+            }
+        }
+        Goal::Exists(_, _, rest) => solve_below(rest, env, stages, below, out)?,
+        Goal::Call(q, rest) if builtin(q.pred.as_str()).is_some() => {
+            let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+            if test_holds(&q.pred, &args)? {
+                solve_below(rest, env, stages, below, out)?;
+            }
+        }
+        Goal::Call(q, rest) => {
+            let args = Term::Tup(q.args.iter().map(|a| env.apply(a)).collect());
+            for (row, _) in stages.get(&q.pred).into_iter().flatten().filter(|(_, k)| **k < below) {
+                if let Some(eta) = mgu(&args, &Term::Tup(row.clone())) {
+                    solve_below(rest, compose(&env, &eta), stages, below, out)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The premises of a clause body under `env`, in the order of the body.
+fn premises(goal: &Goal, env: &Subst, out: &mut Vec<Premise>) {
+    let mut at = goal;
+    loop {
+        match at {
+            Goal::True => return,
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => at = rest,
+            Goal::Call(q, rest) => {
+                let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+                out.push(if builtin(q.pred.as_str()).is_some() {
+                    Premise::Test(q.pred.clone(), args)
+                } else {
+                    Premise::Atom(q.pred.clone(), args)
+                });
+                at = rest;
+            }
+        }
+    }
+}
+
+/// One step for the atom `q(row)` of stage `k`: the first clause with an instance whose
+/// premises all have a stage below `k`, and of its instances the one whose premises are
+/// least in `≺`, compared as a sequence. Such a step exists for every atom of the fixpoint.
+fn step(prog: &Program, stages: &Stages, q: &Symbol, row: &[Term], k: usize) -> Result<Step, String> {
+    let head_row = Term::Tup(row.to_vec());
+    for (i, clause) in clauses_of(prog, q).iter().enumerate() {
+        let head = Term::Tup(clause.params.iter().map(|y| Term::Var(y.clone())).collect());
+        let Some(env) = mgu(&head, &head_row) else { continue };
+        let mut envs = Vec::new();
+        solve_below(&clause.body, env, stages, k, &mut envs)?;
+        let least = envs
+            .iter()
+            .map(|env| {
+                let mut ps = Vec::new();
+                premises(&clause.body, env, &mut ps);
+                ps
+            })
+            .min_by(|a, b| {
+                let tup = |ps: &[Premise]| {
+                    Term::Tup(
+                        ps.iter()
+                            .map(|p| match p {
+                                Premise::Atom(_, args) | Premise::Test(_, args) => Term::Tup(args.clone()),
+                            })
+                            .collect(),
+                    )
+                };
+                canon_cmp(&tup(a), &tup(b))
+            });
+        if let Some(premises) = least {
+            return Ok(Step { clause: i, stage: k, premises });
+        }
+    }
+    Err(format!("no clause of `{q}` derives a row of stage {k}: an internal error"))
+}
+
+/// The derivation of each atom needed to derive `q(row)`, which must be in `lfp(T_q)`: one
+/// step per atom, the same on every run and device (`streamlog explain`). Atoms are visited
+/// from a work list, so a derivation thousands of stages deep needs no deep stack.
+pub fn derivations(
+    prog: &Program,
+    stages: &Stages,
+    q: &Symbol,
+    row: &[Term],
+) -> Result<BTreeMap<(Symbol, Vec<Term>), Step>, String> {
+    let mut out = BTreeMap::new();
+    let mut work = vec![(q.clone(), row.to_vec())];
+    while let Some((q, row)) = work.pop() {
+        if out.contains_key(&(q.clone(), row.clone())) {
+            continue;
+        }
+        let Some(&k) = stages.get(&q).and_then(|s| s.get(&row)) else {
+            return Err(format!("`{q}` has no such row: it is not in ext({q})"));
+        };
+        let step = step(prog, stages, &q, &row, k)?;
+        for p in &step.premises {
+            if let Premise::Atom(r, args) = p {
+                work.push((r.clone(), args.clone()));
+            }
+        }
+        out.insert((q, row), step);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------
 // The definition, literally
 
 /// Whether a term is a constant: a literal or a nullary constructor.

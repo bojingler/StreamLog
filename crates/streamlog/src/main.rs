@@ -11,6 +11,7 @@
 //!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
 //! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
+//! streamlog explain <file> <query> [--answers <n>] [--json]
 //! streamlog mcp [--root <dir>] [--transcript <file> | none]
 //! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
@@ -74,6 +75,7 @@
 mod bench;
 mod conform;
 mod expect;
+mod explain;
 mod explore;
 mod json;
 mod loading;
@@ -102,6 +104,7 @@ const USAGE: &str = "usage:
                            [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
+  streamlog explain <file> <query> [--answers <n>] [--json]
   streamlog mcp [--root <dir>] [--transcript <file> | none]
   streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
@@ -122,6 +125,8 @@ Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever 
 and prints the traces of all runs, a shortest schedule for each deadlock, and a fair run that never ends, if any.
 `query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
 without one it reads queries at a prompt, where `;` asks for the next answer.
+`explain` shows why each answer of a query over GPU-eligible predicates holds: one derivation, the shortest,
+the same on every run.
 `mcp` serves the programs of a directory to an assistant over the Model Context Protocol on standard input and output:
 check, definitions, define and remove (written only if the program checks), query, run, explore, test, next.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
@@ -373,6 +378,29 @@ fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
     }
     if options.paths.is_empty() {
         return Err("`test` needs a file or a directory".into());
+    }
+    Ok(options)
+}
+
+fn parse_explain_options(args: &[&str]) -> Result<explain::Options, String> {
+    let mut options = explain::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--answers" => {
+                i += 1;
+                let value = args.get(i).ok_or("--answers needs a value")?;
+                options.answers = Some(match value.parse::<usize>() {
+                    Ok(n) if n > 0 => n,
+                    _ => return Err(format!("`{value}` is not a positive number")),
+                });
+            }
+            "--json" => options.json = true,
+            option if option.starts_with("--") => return Err(format!("unknown option `{option}`")),
+            query if options.query.is_none() => options.query = Some(query.to_string()),
+            _ => return Err("`explain` takes one query; put it in quotes".into()),
+        }
+        i += 1;
     }
     Ok(options)
 }
@@ -695,6 +723,10 @@ fn command() -> ExitCode {
         },
         ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
             Ok(options) => explore::explore(path, &options),
+            Err(why) => usage(&why),
+        },
+        ["explain", path, rest @ ..] => match parse_explain_options(rest) {
+            Ok(options) => explain::explain(path, &options),
             Err(why) => usage(&why),
         },
         ["query", path, rest @ ..] => match parse_query_options(rest) {

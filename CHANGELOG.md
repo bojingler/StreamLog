@@ -10,10 +10,24 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.12` (2026-12-15), the twelfth push after the release `0.2.0`; `0.2.11` to
+Version `0.2.13` (2026-12-15), the thirteenth push after the release `0.2.0`; `0.2.12` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.13)
+
+- **`streamlog explain <file> <query>`** (docs/syntax.md, *Explanations*): why each answer
+  of a query over GPU-eligible predicates holds, as one derivation in `ext(p)`, drawn as a
+  tree with each clause and table row located by file and line (a row read from a file at
+  its line there, a test marked `built-in`). The derivation is the same on every run and
+  device: of least stage (a shortest proof), then the first clause, then the least premises
+  in `≺` (the owner's decision Q5, 2026-12-15). An atom shown before is shown as
+  `(as above)`. `--answers <n>`, `--json` (one line per answer); `no` with status 1; a query
+  over other predicates is refused with the reason, status 64 (Q7).
+- `streamlog_psi::ext::stages` and `derivations`: the stage of every atom of the fixpoint
+  and one step per atom, from a work list, so deep derivations need no deep stack.
+- `tests/explain.rs`: the trees, the places, tests, repeated atoms, JSON, the statuses.
 
 ### Added (0.2.12)
 

@@ -1052,6 +1052,51 @@ yes
 no
 ```
 
+## Explanations
+
+`streamlog explain <file> <query>` shows why each answer of a query holds, as one
+derivation in `ext(p)` (§3.6): the clause instance that derives the atom, the atoms it
+rests on, each derived in turn, down to the rows of tables.
+
+```text
+$ streamlog explain reach.sl 'path(a, d)'
+path(a, d)            clause 2 of path, reach.sl:6
+├─ edge(a, b)         table edge, reach.sl:3
+└─ path(b, d)         clause 2 of path, reach.sl:6
+   ├─ edge(b, c)      table edge, data/edges.tsv:2
+   └─ path(c, d)      clause 1 of path, reach.sl:5
+      └─ edge(c, d)   table edge, data/edges.tsv:3
+```
+
+**The query** is written as for `streamlog query` (*Queries*): a condition of atoms, with
+variables. Its atoms must be of GPU-eligible predicates and tests, whose meaning is
+`ext(p)`; any other query is refused with the reason, status 64 (top-down predicates are
+explored with `streamlog ref explore` and the workspace server's stepping instead). Each
+answer is explained in the canonical order `≺` of its values, under a line with the values
+(`Y = c`), separated by a blank line; `--answers <n>` explains the first `n`. A query
+without an answer prints `no`, status 1.
+
+**Which derivation.** An atom may have many derivations; the one shown is the same on
+every run and every device. Its stage is the least `k` with the atom in `T_p^k(∅)`, so the
+derivation is a shortest one; of the clauses that derive it at that stage, the first in
+textual order; and of that clause's instances whose premises all have a smaller stage, the
+one whose premises are least in `≺`, compared in the order of the body. An atom whose
+derivation was shown above is shown again with `(as above)` and without its premises.
+
+**The places.** A clause is named as the checker names it, `clause 2 of path`, with its
+file and line. A row of a table is located where it is written: in the declaration, or in
+the file it is read from (*Tables read from files*), at its line there. A test of a
+built-in is marked `built-in`. Files are named as the command was given them, so a
+relative root gives relative names.
+
+**JSON.** `--json` prints one line per answer, `{"answer": {"Y": "c"}, "derivation":
+[node, …]}`, each node `{"atom": "path(a, c)", "by": "clause 2 of path", "at":
+"reach.sl:6", "premises": [node, …]}`, with `"as_above": true` for a repeated atom; values
+are written as in the text.
+
+The derivations are computed on the CPU by the reference machine's iteration of `T_p`,
+which keeps the stage of each atom; for a large table that takes as long as the iteration.
+
 ## The workspace server
 
 `streamlog mcp` serves StreamLog to an assistant over the Model Context Protocol, on
@@ -1412,7 +1457,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.12 (alpha), commit 65286c9, specification v0.11
+streamlog 0.2.13 (alpha), commit c1c483c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
