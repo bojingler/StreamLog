@@ -510,11 +510,20 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
             let kw = if sig.kind == PredKind::Table { "table" } else { "pred" };
             let _ = write!(out, "{kw} {sym} : {}", params.join(pr.times()));
             if sig.kind == PredKind::Table {
-                let rows = prog.tables.get(sym).cloned().unwrap_or_default();
+                // A table read from a file is printed as declared: its written rows and
+                // its file, whose rows are read again when the program is loaded.
+                let file = prog.table_files.get(sym);
+                let rows = match file {
+                    Some(f) => f.written.clone(),
+                    None => prog.tables.get(sym).cloned().unwrap_or_default(),
+                };
                 if !rows.is_empty() {
                     let mut p = Printer::for_clauses(style, prog, lists, canonical);
                     let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
                     let _ = write!(out, " rows {}", rows.join(", "));
+                }
+                if let Some(f) = file {
+                    out.push_str(&f.source_text());
                 }
             }
             out.push('\n');

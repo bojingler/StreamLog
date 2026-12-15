@@ -394,10 +394,20 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
             let params: Vec<String> =
                 sig.params.iter().map(|(m, t)| format!("{}{}", mode(m), ty(t))).collect();
             if sig.kind == PredKind::Table {
-                let rows = prog.tables.get(sym).cloned().unwrap_or_default();
+                let file = prog.table_files.get(sym);
+                let rows = match file {
+                    Some(f) => f.written.clone(),
+                    None => prog.tables.get(sym).cloned().unwrap_or_default(),
+                };
                 let mut p = Printer::new(prog, lists);
                 let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
-                let _ = writeln!(out, ":- table {sym}({}) = {{{}}}.", params.join(", "), rows.join(", "));
+                let rows = if file.is_some() && rows.is_empty() {
+                    String::new()
+                } else {
+                    format!(" = {{{}}}", rows.join(", "))
+                };
+                let source = file.map(|f| f.source_text()).unwrap_or_default();
+                let _ = writeln!(out, ":- table {sym}({}){rows}{source}.", params.join(", "));
             } else {
                 let _ = writeln!(out, ":- pred {sym}({}).", params.join(", "));
             }

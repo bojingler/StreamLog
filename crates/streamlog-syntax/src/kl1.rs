@@ -310,7 +310,8 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
                     p.expect(&Tok::RBrace)?;
                 }
             }
-            Ok(vec![SItem::Table { name, params, rows, pos }])
+            let source = p.table_source()?;
+            Ok(vec![SItem::Table { name, params, rows, source, file_rows: Vec::new(), pos }])
         }
         other => Err(Diag::at(
             kpos,

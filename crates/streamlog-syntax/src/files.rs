@@ -14,7 +14,8 @@
 //! meaning and the order of files has none; the initial process stands in the root file.
 
 use crate::Syntax;
-use crate::ast::{SInclude, SItem, SProgram};
+use crate::ast::{SInclude, SItem, SParam, SProgram};
+use crate::data::{Column, Encoding, Format, decode};
 use crate::kl1::read_kl1;
 use crate::lexer::{Diag, Pos};
 use crate::parser::{finish, read_formal};
@@ -86,10 +87,8 @@ pub(crate) fn assemble(
     visited.map_err(|d| vec![named(d, &names)])?;
     let mut vars = Vec::new();
     if let Some(text) = query {
-        let context: Vec<SItem> = files
-            .iter()
-            .flat_map(|f| f.prog.items.iter().filter(|item| is_declaration(item)).cloned())
-            .collect();
+        let context: Vec<SItem> =
+            files.iter().flat_map(|f| f.prog.items.iter().filter_map(declaration)).collect();
         let index = u32::try_from(files.len())
             .map_err(|_| vec![Diag::new("a program is read from at most 2³² files")])?;
         let asked = ask(text, syntax, index, &context).map_err(|mut d| {
@@ -103,7 +102,10 @@ pub(crate) fn assemble(
         files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog });
         vars = asked.vars;
     }
-    let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let mut names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    // The files tables are read from come after the program's own, in the list of names.
+    let data = load_tables(&mut files).map_err(|d| vec![named(d, &names)])?;
+    names.extend(data);
     let spots = spots(&files);
     if files.len() == 1 {
         let mut prog = files.pop().expect("the root").prog;
@@ -128,7 +130,7 @@ pub(crate) fn assemble(
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
-            .flat_map(|(_, g)| g.prog.items.iter().filter(|item| is_declaration(item)).cloned())
+            .flat_map(|(_, g)| g.prog.items.iter().filter_map(declaration))
             .collect();
         let mut prog = SProgram { items: f.prog.items.clone(), kl1: f.prog.kl1, ..SProgram::default() };
         finish(&mut prog, &context).map_err(|d| vec![named(d, &names)])?;
@@ -222,6 +224,102 @@ fn visit(
         visit(index, files, seen, read_file)?;
     }
     Ok(())
+}
+
+/// The declaration an item is, for the other files to see: a table without the rows read
+/// from its file, which no other file needs and which may be millions.
+fn declaration(item: &SItem) -> Option<SItem> {
+    if !is_declaration(item) {
+        return None;
+    }
+    let mut item = item.clone();
+    if let SItem::Table { file_rows, .. } = &mut item {
+        file_rows.clear();
+    }
+    Some(item)
+}
+
+/// Reads the rows of every table declared `from "file"` (docs/syntax.md, *Tables read from
+/// files*), relative to the directory of the declaring file, when the program is loaded.
+/// Each data file gets an index after the program's files, so that a message about one of
+/// its cells names it; the names of the data files, in that order.
+fn load_tables(files: &mut [File]) -> Result<Vec<String>, Diag> {
+    let mut data = Vec::new();
+    for i in 0..files.len() {
+        for k in 0..files[i].prog.items.len() {
+            let SItem::Table { name, params, source: Some(source), .. } = &files[i].prog.items[k] else {
+                continue;
+            };
+            let (name, source) = (name.clone(), source.clone());
+            let mut columns = Vec::with_capacity(params.len());
+            for (j, param) in params.iter().enumerate() {
+                let (SParam::Val(_, ty) | SParam::Prom(ty)) = param;
+                let Some(column) = Column::of(ty) else {
+                    return Err(Diag::at(
+                        source.pos,
+                        format!(
+                            "column {} of `{name}` has a type that a file does not hold: the columns of a table read from a file are of type int, rat, string or a data type without type arguments",
+                            j + 1
+                        ),
+                    ));
+                };
+                columns.push(column);
+            }
+            let Some(dir) = files[i].dir.clone() else {
+                return Err(Diag::at(
+                    source.pos,
+                    format!(
+                        "`{}` would be read relative to the file that declares the table, and this text was given without a directory: read the program from its file (`streamlog_syntax::load_file`)",
+                        source.path
+                    ),
+                ));
+            };
+            let format = match &source.format {
+                Some(f) => Format::parse(f).ok_or_else(|| {
+                    Diag::at(source.pos, format!("`{f}` is no format of a table file; the formats are {}", Format::NAMES))
+                })?,
+                None => Format::of_path(&source.path).ok_or_else(|| {
+                    Diag::at(
+                        source.pos,
+                        format!(
+                            "the extension of `{}` names no format of a table file ({}); name one with `format \"…\"`",
+                            source.path,
+                            Format::EXTENSIONS
+                        ),
+                    )
+                })?,
+            };
+            let declared = match &source.encoding {
+                Some(e) => Some(Encoding::parse(e).ok_or_else(|| {
+                    Diag::at(
+                        source.pos,
+                        format!(
+                            "`{e}` is no encoding of a table file; the encodings are {}",
+                            Encoding::NAMES
+                        ),
+                    )
+                })?),
+                None => None,
+            };
+            let full = dir.join(&source.path);
+            let bytes = std::fs::read(&full).map_err(|e| {
+                Diag::at(source.pos, format!("cannot read the table file `{}`: {e}", full.display()))
+            })?;
+            let Ok(file) = u32::try_from(files.len() + data.len()) else {
+                return Err(Diag::at(source.pos, "a program is read from at most 2³² files"));
+            };
+            let file_name = full.display().to_string();
+            let in_file = |d: Diag| Diag { file: Some(file_name.clone()), ..d };
+            let (text, _) = decode(&bytes, declared)
+                .map_err(|e| in_file(Diag::at(e.pos(file), format!("{} (byte {})", e.msg, e.offset))))?;
+            let rows = format.rows(&text, &columns, file).map_err(in_file)?;
+            data.push(file_name);
+            if let SItem::Table { file_rows, .. } = &mut files[i].prog.items[k] {
+                *file_rows = rows;
+            }
+        }
+    }
+    Ok(data)
 }
 
 fn is_declaration(item: &SItem) -> bool {

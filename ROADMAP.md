@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.8`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.9`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -459,9 +459,13 @@ and knowledge that changes while the program runs.
 
 **Tools.**
 
-- Tables read from files and sets written to files, tab-separated. The specification
-  allows it as it is: `Tab` is a set of rows of constants, and the order in which they
-  "were written or loaded" carries no meaning (§1.6).
+- Tables read from files, since `0.2.9`: tab-separated, JSON and JSON Lines, chosen by the
+  extension; UTF-8, UTF-16 and UTF-32, chosen by the byte order mark or the declaration
+  (*Decided*, item 33). The specification allows it as it is: `Tab` is a set of rows of
+  constants, and the order in which they "were written or loaded" carries no meaning
+  (§1.6).
+- Sets written to files: `streamlog run … --write channel=file`, in the same formats and
+  encodings, UTF-8 by default.
 - `streamlog explain`: why a row is in `ext(p)`, as one derivation.
 - The plan and the row counts of a bulk query.
 
@@ -828,6 +832,22 @@ user and, where it reached the language, by specification v0.11:
     of `streamlog ref explore` itself, made in `0.1.16`. The server comes in two steps: its
     nine tools (`check`, `definitions`, `define`, `remove`, `query`, `run`, `explore`, `test`,
     `next`), then live runs and the reference machine one transition at a time.
+
+33. **Files of data** (0.3 tools), decided by the owner on 2026-12-15 from a proposal
+    outside the repository: a table reads rows from a file named in its declaration,
+    `from "edges.tsv"`, relative to the declaring file, read when the program is loaded by
+    every command; its rows and the written ones are one set. `streamlog run --write
+    channel=file` writes the sets sent on a channel to a file (the last set replaces it,
+    `--append` keeps every set, `-` writes to standard output); without it every channel
+    keeps its `c!v` lines. `streamlog explain` shows one derivation of a row, the same on
+    every run: of least stage, then the first clause, then the least rows. `streamlog plan`
+    and `run --bulk-report` show the plan and the rows per round, for GPU-eligible
+    predicates. The formats are tab-separated, JSON and JSON Lines, chosen by the file's
+    extension or `format "…"`; XML can come later, and so can CSV. A file read is decoded
+    by its byte order mark, else by the declaration's `encoding "…"`, else as UTF-8, and
+    never by guessing; bytes that are no character are an error. Files are written in UTF-8
+    unless an encoding is chosen; UTF-16 and UTF-32 are the others. There are no legacy
+    encodings. Tables from files are implemented in `0.2.9`.
 
 ## Standing work
 

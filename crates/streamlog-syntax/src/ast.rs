@@ -149,6 +149,18 @@ pub enum SMode {
     Out,
 }
 
+/// `from "file" [encoding "…"] [format "…"]` in a table declaration.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct STableSource {
+    /// The path as written, relative to the directory of the declaring file.
+    pub path: String,
+    /// The encoding the declaration names, if any (used without a byte order mark).
+    pub encoding: Option<String>,
+    /// The format the declaration names, if any (else the file's extension decides).
+    pub format: Option<String>,
+    pub pos: Pos,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SParam {
     Val(SMode, STy),
@@ -176,7 +188,14 @@ pub enum SItem {
     Table {
         name: String,
         params: Vec<SParam>,
+        /// The rows written in the declaration.
         rows: Vec<Vec<STerm>>,
+        /// The file the table's other rows are read from, `from "…"` (docs/syntax.md,
+        /// *Tables read from files*).
+        source: Option<STableSource>,
+        /// The rows read from that file when the program is loaded (`crate::data`), as
+        /// terms whose positions are in the file.
+        file_rows: Vec<Vec<STerm>>,
         pos: Pos,
     },
     Proc {

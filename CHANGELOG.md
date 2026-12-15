@@ -10,9 +10,33 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.8` (2026-12-15), the eighth push after the release `0.2.0`; `0.2.7` to
+Version `0.2.9` (2026-12-15), the ninth push after the release `0.2.0`; `0.2.8` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
-proofs of the bulk layer come first, before 0.3's language items change it.
+proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
+them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.9)
+
+- **Tables read from files** (docs/syntax.md, *Tables read from files*): `table edge :
+  −node × −node from "edges.tsv"`, in KL1 `:- table edge(-node, -node) from "edges.tsv".`,
+  after the rows written if there are any. The path is relative to the declaring file;
+  the file is read when the program is loaded, by every command, and its rows and the
+  written ones are one set. Columns are `int`, `rat`, `string` or a data type without
+  arguments.
+  - **Formats** by the extension, or `format "…"`: tab-separated (`.tsv`, `.tab`; `#`
+    lines and empty lines skipped, CR LF accepted, `\t` `\n` `\r` `\\` in strings), JSON
+    (`.json`, one array of rows) and JSON Lines (`.jsonl`, `.ndjson`). The JSON reader is
+    our own, with no dependency; integers of any size, surrogate pairs checked, nesting at
+    most 1,000 deep. A `rat` cell of a JSON file is a whole number until the form of
+    rationals in JSON is decided.
+  - **Encodings** by the byte order mark (UTF-8, UTF-16LE/BE, UTF-32LE/BE), else the
+    declaration's `encoding "…"`, else UTF-8; never guessed. Bytes that are no character
+    are an error at the file, line, column and byte, never replaced by U+FFFD.
+  - Messages about the content name the data file and the cell; `fmt` prints the
+    declaration with its `from`, `format` and `encoding` in both syntaxes, and the printed
+    program reads the file again.
+- `crates/streamlog/tests/tables.rs`: every format and encoding gives the same table on PIM
+  and on the reference machine; cells at their column types; the messages.
 
 ### Results of the proof track (0.2.8; 2026-12-15)
 

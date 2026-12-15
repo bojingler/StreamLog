@@ -52,7 +52,14 @@ before you go on.
    variables, so binding `x` on one side does nothing to the other side.
 9. **Tables** are sets of constant rows: `table edge : −node × −node rows (a,b), (b,c)`.
    They have no handwritten clauses, and their rows are enumerated in canonical order,
-   not in the order written.
+   not in the order written. Large tables come from files, read when the program is
+   loaded: `table edge : −node × −node from "edges.tsv"` (KL1:
+   `:- table edge(-node, -node) from "edges.tsv".`), the path relative to the declaring
+   file; `.tsv`/`.tab`, `.json` and `.jsonl`/`.ndjson` by extension; UTF-8 unless the file
+   starts with a byte order mark or the declaration says `encoding "utf-16le"` (also
+   `utf-16be`, `utf-32le`, `utf-32be`). Columns are `int`, `rat`, `string` or a data type
+   without arguments; a cell of a data-type column names a constant. See
+   `references/syntax.md`.
 10. **The environment** is reached through `Ext` channels (KL1: `:- ext name : ch(τ).`). Their
     payload types must be *external*: no channels or futures inside, and at least one value.
     With the command line, every `c!v` goes to standard output, and inputs come from standard
@@ -181,7 +188,7 @@ Don't invent these. Each has a usual workaround:
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
-| negation, cut, assert | `if … then … else …`; tables are fixed at load time |
+| negation, cut, assert | `if … then … else …`; tables are fixed at load time (from the program or from files) |
 | a commit to the first clause that matches, in pure code | order the clauses, the most specific first and a catch-all last, and take the first answer with `once` (idioms: a rewrite system); or decide in a procedure clause set, which commits |
 | aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
 | `map`, `filter`, `fold` over a list | no higher-order predicates: one recursive predicate per fold, as `listkit::sum` is |

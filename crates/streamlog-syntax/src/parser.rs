@@ -797,7 +797,8 @@ impl Parser {
                                 }
                             }
                         }
-                        SItem::Table { name, params, rows, pos }
+                        let source = self.table_source()?;
+                        SItem::Table { name, params, rows, source, file_rows: Vec::new(), pos }
                     }
                 }]);
             }
@@ -941,6 +942,39 @@ impl Parser {
             items.extend(read);
         }
         Ok(SProgram { items, includes, extents, ..SProgram::default() })
+    }
+
+    /// The file a table's rows are read from, if `from "…"` follows, with `encoding "…"`
+    /// and `format "…"` in either order (docs/syntax.md, *Tables read from files*). The
+    /// three words mean this only before a string, so they stay identifiers elsewhere.
+    pub(crate) fn table_source(&mut self) -> PResult<Option<STableSource>> {
+        if !self.is_kw("from") || !matches!(self.peek_at(1), Tok::Str(_)) {
+            return Ok(None);
+        }
+        let pos = self.pos();
+        self.bump();
+        let Tok::Str(path) = self.bump() else { unreachable!("checked above") };
+        let mut source = STableSource { path, encoding: None, format: None, pos };
+        loop {
+            let word = if self.is_kw("encoding") {
+                "encoding"
+            } else if self.is_kw("format") {
+                "format"
+            } else {
+                break;
+            };
+            if !matches!(self.peek_at(1), Tok::Str(_)) {
+                break;
+            }
+            let at = self.pos();
+            self.bump();
+            let Tok::Str(value) = self.bump() else { unreachable!("checked above") };
+            let slot = if word == "encoding" { &mut source.encoding } else { &mut source.format };
+            if slot.replace(value).is_some() {
+                return Err(Diag::at(at, format!("the table's `{word}` is given twice")));
+            }
+        }
+        Ok(Some(source))
     }
 
     /// An `include` line of the formal syntax, if one begins here: `include "geo.sl"` names

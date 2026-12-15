@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
     Action, Actual, Cap, DataDecl, Goal, Include, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
-    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, Term, Ty, Var,
-    WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
+    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, TableFile,
+    Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace, is_builtin_symbol,
+    namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -866,6 +867,47 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                         cells.push(lo.term(cell, Ctx::Pure)?);
                     }
                     lowered.push(cells);
+                    Ok(())
+                })());
+            }
+            if let SItem::Table { params, source: Some(source), file_rows, .. } = item {
+                lo.prog.table_files.insert(
+                    sym.clone(),
+                    TableFile {
+                        path: source.path.clone(),
+                        encoding: source.encoding.clone(),
+                        format: source.format.clone(),
+                        written: lowered.clone(),
+                    },
+                );
+                // The rows of the file: the loader read each cell at its column's kind
+                // (`crate::data`), so a constant is all that is left to check, and the
+                // first wrong cell stops the table, with its place in the file.
+                attempt!((|| -> LResult<()> {
+                    for row in file_rows {
+                        let mut cells = Vec::with_capacity(row.len());
+                        for (cell, param) in row.iter().zip(params) {
+                            if let STerm::Ident(c, at) = cell {
+                                let (SParam::Val(_, ty) | SParam::Prom(ty)) = param;
+                                let STy::Named(tname, _, _) = ty else {
+                                    unreachable!("checked by the loader")
+                                };
+                                match lo.prog.ctor(&Symbol::new(c)) {
+                                    Some((decl, _, [])) if decl.name == Symbol::new(tname) => {}
+                                    _ => {
+                                        return Err(Diag::at(
+                                            *at,
+                                            format!(
+                                                "`{c}` is not a constant of the data type {tname}, the type of this column of `{name}`"
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
+                            cells.push(lo.term(cell, Ctx::Pure)?);
+                        }
+                        lowered.push(cells);
+                    }
                     Ok(())
                 })());
             }

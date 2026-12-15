@@ -57,7 +57,7 @@ item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'ext' name ':' type (',' name ':' type)*
           | 'Ext' ':' name ':' type (',' name ':' type)*
           | 'pred'  name ':' sig
-          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
+          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ] [ source ]
           | 'proc'  name ':' sig
           | name '(' pattern (',' pattern)* ')' ':-' [ guard '|' ] proc   clause
           | ('main' | 'P₀' | 'P0') '=' proc                    initial process
@@ -120,7 +120,24 @@ Notes:
 - Pure clause bodies are written like processes, contain only `∃`, equations,
   comparisons and pure calls, and end in `0`.
 - `∃` and `ν` binders are parenthesized and scope over the rest of the sequence.
-- A table without `rows` is empty.
+- A table without `rows` and without `from` is empty.
+- **Tables read from files.** `source ::= 'from' string { 'format' string | 'encoding'
+  string }`, the same in both syntaxes, after the rows written. The file's rows and the
+  written ones are one set; the path is relative to the declaring file; the file is read
+  when the program is loaded, by every command.
+  - Format by extension, or `format`: `.tsv`/`.tab` (`"tsv"`: one row per line, cells
+    separated by tabs; empty lines and lines starting with `#` skipped; CR LF accepted),
+    `.json` (`"json"`: one array of row arrays), `.jsonl`/`.ndjson` (`"jsonl"`: one row
+    array per line).
+  - Cells by column type. Tab-separated: `int` a numeral (`-7`, any size), `rat` a numeral
+    or `n/d`, `string` the raw text with `\t`, `\n`, `\r`, `\\` escapes, a data type the
+    name of a constant (`red`, `geo::north`). JSON: `int` a whole number, `string` a JSON
+    string, a data type a JSON string naming a constant, `rat` a whole number only (use
+    tab-separated files for fractions). No other column types.
+  - Encoding: a byte order mark decides (UTF-8, UTF-16LE/BE, UTF-32LE/BE), else
+    `encoding "utf-8" | "utf-16le" | "utf-16be" | "utf-32le" | "utf-32be"`, else UTF-8.
+    Never guessed; invalid bytes are an error at file:line:column, never replaced.
+  - `fmt` prints the declaration with `from …`, not the file's rows.
 - **Type parameters.** `data tree(α) = leaf | node(tree(α), α, tree(α))` lists its
   parameters. A `pred` or `proc` has the parameters that occur in its signature
   (`pred len : +list(α) × −int`), and its clauses may write those and no others in their
@@ -157,7 +174,7 @@ item    ::= ':-' decl '.'
 decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
           | 'ext' name ':' type (',' name ':' type)*
           | 'pred'  name '(' param (',' param)* ')'
-          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ]
+          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ] [ source ]
           | 'proc'  name '(' param (',' param)* ')'
 
 body    ::= seq [ '|' body ]

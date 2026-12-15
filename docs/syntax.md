@@ -147,7 +147,8 @@ Notes.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
-  their order in the file has no meaning (§1.6).
+  their order in the file has no meaning (§1.6). A table may also read rows from a file,
+  `from "edges.tsv"` after its rows (*Tables read from files*).
 - **`∃` and `ν` binders** are always parenthesized, as in the specification, and scope over
   the rest of the sequence.
 - **Built-ins** are called like declared pure predicates, inside a clause body or as the
@@ -252,6 +253,7 @@ in the formal syntax, with `-` for the output mode.
 | `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
 | `if q then S₁ else S₂` | `if q then P₁ else P₂` |
 | `:- table t(…) = {rows}.` | `table t : … rows …` |
+| `:- table t(…) from "t.tsv".` | `table t : … from "t.tsv"` |
 
 `if` and a parenthesized body end the sequence they are in, as `if` and `|` do in the core:
 the branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
@@ -751,6 +753,122 @@ to `load_file`. `parse_formal` and `parse_kl1` resolve nothing and refuse every 
 A diagnostic about an included file carries its name in `Diag::file`; `Diag::located(root)`
 prints it with the file in front.
 
+## Tables read from files
+
+A table may read its rows from a file when the program is loaded. The declaration names
+the file after the rows written, if any:
+
+| KL1-flavoured | Formal |
+| --- | --- |
+| `:- table edge(-node, -node) from "edges.tsv".` | `table edge : −node × −node from "edges.tsv"` |
+| `:- table edge(-node, -node) = {(a, b)} from "edges.tsv".` | `table edge : −node × −node rows (a,b) from "edges.tsv"` |
+| `:- table t(…) from "t.txt" format "jsonl" encoding "utf-16le".` | `table t : … from "t.txt" format "jsonl" encoding "utf-16le"` |
+
+The path is relative to the directory of the file that declares the table, as an include
+line's is. The rows of the file and the rows written are one set (§1.6): duplicates are
+one row, and the order of the rows carries no meaning. A table read from a file is a table
+like any other: it may be queried, joined, evaluated by `@gpu all` and indexed, and the
+checker treats its rows as if they were written. `from`, `format` and `encoding` mean this
+only before a string, so they remain ordinary identifiers elsewhere.
+
+**When the file is read.** When the program is loaded, by every command alike (`check`,
+`run`, `ref run`, `query`, `test`, `fmt`, the workspace server), so the program means the
+same under each. A changed file is a changed program; nothing watches it while a program
+runs. A program given as text without a file (`load_formal`, `load_kl1`) cannot read one,
+and says so at the declaration.
+
+**Columns.** A file holds values of the base types and constants of data types: each
+column of the table is `int`, `rat`, `string` or a data type without type arguments. A
+table read from a file with a column of another type (sets, channels, data types with
+arguments, type parameters) is refused at its declaration.
+
+### Formats
+
+The file's extension decides the format; `format "…"` in the declaration overrides it.
+
+| Extension | `format` | The file |
+| --- | --- | --- |
+| `.tsv`, `.tab` | `"tsv"` | one row per line, its cells separated by tabs |
+| `.json` | `"json"` | one JSON array of rows, each row an array of cells: `[["a", "b"], ["b", "c"]]` |
+| `.jsonl`, `.ndjson` | `"jsonl"` | JSON Lines: one row per line, an array of cells: `["a", "b"]` |
+
+**Tab-separated.** A line ends at LF or CR LF. An empty line, and a line that starts with
+`#`, is no row. Every row has as many cells as the table has columns. A cell is read at
+the type of its column:
+
+| Column | Cell | Examples |
+| --- | --- | --- |
+| `int` | a decimal numeral, with `-` in front if negative, of any size | `42`, `-7`, `123456789012345678901234567890` |
+| `rat` | a numeral or a rational literal `n/d` with `d` not zero (§1.2) | `3`, `-7/2` |
+| `string` | the text itself, with `\t`, `\n`, `\r` and `\\` for a tab, a line break, a carriage return and a backslash; any other backslash is an error | `tab\there` |
+| a data type | the name of one of its constants, qualified if it has a namespace | `red`, `geo::north` |
+
+Two rows cannot be written tab-separated: one whose first cell starts with `#` (it reads as
+a comment), and the empty string as the only cell of a row (it reads as an empty line).
+JSON Lines holds both.
+
+**JSON and JSON Lines** (RFC 8259). A cell of an `int` column is a whole JSON number,
+without a fraction or an exponent, of any size. A cell of a `string` column is a JSON
+string, with its escapes; a surrogate pair `\ud83d\ude00` is one character, and a surrogate
+without its partner is an error. A cell of a data-type column is a JSON string naming a
+constant. A cell of a `rat` column is a whole number for now: how a rational is written in
+JSON is not decided yet, so rationals come from tab-separated files. `null`, `true`,
+`false`, objects and arrays are no cells. In JSON Lines a line of white space only is no
+row. Arrays and objects nest at most 1,000 levels deep, so a file cannot exhaust the
+stack.
+
+### Encodings
+
+A string is a sequence of Unicode scalar values (§1.2), and has no encoding; a file does.
+The file is decoded first, and its cells are read from the text:
+
+| The file starts with | It is read as |
+| --- | --- |
+| `EF BB BF` | UTF-8 |
+| `FF FE 00 00` | UTF-32LE |
+| `00 00 FE FF` | UTF-32BE |
+| `FF FE` | UTF-16LE |
+| `FE FF` | UTF-16BE |
+| none of these | the declaration's `encoding "…"`, else UTF-8 |
+
+The byte order mark is not part of the text. The names an `encoding` may give are
+`utf-8`, `utf-16le`, `utf-16be`, `utf-32le` and `utf-32be`, in any case; there are no
+others. A byte order mark that contradicts the declared encoding is an error. The
+encoding is never guessed from the content: a UTF-16 file without a mark and without a
+declaration is read as UTF-8, and its zero bytes become characters of its cells (and, in
+practice, an error about them).
+
+**No replacement.** Bytes that are no scalar value in their encoding stop the check: a
+byte that begins no UTF-8 character, a file that ends inside one, a UTF-16 surrogate
+without its partner, a UTF-32 unit above U+10FFFF or in the surrogate range, a file whose
+length is no whole number of units. The character U+FFFD is never put in their place,
+since a string read must be the string written.
+
+### Messages
+
+A file that cannot be read, a format or encoding that is not known, and a column type a
+file cannot hold are reported at the declaration:
+
+```text
+reach.sl:4:48: cannot read the table file `data/edges.tsv`: No such file or directory (os error 2)
+reach.sl:4:48: `latin1` is no encoding of a table file; the encodings are utf-8, utf-16le, utf-16be, utf-32le, utf-32be
+```
+
+Everything about the content is reported in the data file, at the line and the column of
+the cell, counted in characters (scalar values), with the byte offset for an encoding
+error:
+
+```text
+data/edges.tsv:2:4: the byte 0xFF begins no UTF-8 character (byte 7)
+data/edges.tsv:2:1: this row has 1 cell(s) separated by tabs, and the table has 2 column(s)
+data/edges.tsv:2:3: `red` is not a constant of the data type node, the type of this column of `edge`
+data/edges.json:1:20: this cell is the number `4`, and its column wants a JSON string naming a constant
+```
+
+**Printing.** `streamlog fmt` prints such a table as it is declared, with its written rows
+and its `from`, `format` and `encoding`, not with the rows of the file, in both syntaxes:
+the printed program reads the file again when it is loaded.
+
 ## The standard library
 
 Three modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
@@ -1215,7 +1333,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.8 (alpha), commit e7cc0e7, specification v0.11
+streamlog 0.2.9 (alpha), commit 9a9092f, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

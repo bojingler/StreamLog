@@ -186,13 +186,13 @@ pub fn capacity(n: &Integer) -> Option<u32> {
     n.small().and_then(|n| u32::try_from(n).ok()).filter(|n| *n >= 1)
 }
 
-fn is_ident_start(c: char) -> bool {
+pub(crate) fn is_ident_start(c: char) -> bool {
     // `ν` is the binder keyword of the formal syntax and never part of an identifier,
     // so that `(νc:int, 1)` reads as written in the specification.
     (c.is_alphabetic() && c != 'ν') || c == '_'
 }
 
-fn is_ident_continue(c: char) -> bool {
+pub(crate) fn is_ident_continue(c: char) -> bool {
     (c.is_alphanumeric() && c != 'ν') || c == '_' || c == '\''
 }
 

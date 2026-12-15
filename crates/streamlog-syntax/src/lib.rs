@@ -9,6 +9,7 @@ mod anon;
 mod ast;
 mod clauses;
 mod coverage;
+pub mod data;
 mod files;
 mod kl1;
 mod kl1_print;

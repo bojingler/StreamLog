@@ -189,6 +189,36 @@ pub enum Include {
     Module(Symbol),
 }
 
+/// A table whose rows are read from a file when the program is loaded (docs/syntax.md,
+/// *Tables read from files*): the declaration as written, for the printers. The rows
+/// themselves, the file's and the written ones, are in [`Program::tables`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TableFile {
+    /// The path as written, relative to the directory of the declaring file.
+    pub path: String,
+    /// The encoding the declaration names, if any.
+    pub encoding: Option<String>,
+    /// The format the declaration names, if any.
+    pub format: Option<String>,
+    /// The rows written in the declaration, in the order written.
+    pub written: Vec<Vec<Term>>,
+}
+
+impl TableFile {
+    /// ` from "path"`, with ` encoding "…"` and ` format "…"` if the declaration names them:
+    /// the same text in both syntaxes.
+    pub fn source_text(&self) -> String {
+        let mut out = format!(" from {:?}", self.path);
+        if let Some(e) = &self.encoding {
+            out.push_str(&format!(" encoding {e:?}"));
+        }
+        if let Some(f) = &self.format {
+            out.push_str(&format!(" format {f:?}"));
+        }
+        out
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Program {
     pub datas: Vec<DataDecl>,
@@ -199,6 +229,8 @@ pub struct Program {
     pub clauses: BTreeMap<Symbol, Vec<PureClause>>,
     /// Rows of each table: a set, kept ascending in `≺` and without duplicates.
     pub tables: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    /// The tables read from files, with their declarations as written.
+    pub table_files: BTreeMap<Symbol, TableFile>,
     pub procs: BTreeMap<Symbol, ProcSig>,
     /// All clauses written for each procedure. A well-formed program has exactly one.
     pub proc_clauses: BTreeMap<Symbol, Vec<ProcClause>>,
@@ -258,6 +290,7 @@ impl Program {
             preds: BTreeMap::new(),
             clauses: BTreeMap::new(),
             tables: BTreeMap::new(),
+            table_files: BTreeMap::new(),
             procs: BTreeMap::new(),
             proc_clauses: BTreeMap::new(),
             main: Proc::Nil,

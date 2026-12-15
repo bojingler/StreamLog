@@ -98,7 +98,7 @@
       "patterns": [
         {
           "name": "keyword.control.streamlog",
-          "match": "\\b(if|then|else|once|all|tabled|spawn|wait|new|exists|true|main|rows|row|P0)\\b"
+          "match": "\\b(if|then|else|once|all|tabled|spawn|wait|new|exists|true|main|rows|row|from|format|encoding|P0)\\b"
         },
         {
           "name": "keyword.control.streamlog",
