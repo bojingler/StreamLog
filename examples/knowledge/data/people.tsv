@@ -1,0 +1,4 @@
+# subject	predicate	object
+ex:alice	foaf:knows	ex:bob
+ex:club	foaf:member	ex:alice
+ex:alice	foaf:homepage	<https://example.org/alice>

@@ -48,13 +48,16 @@ printf 'given %s\n' 530070000 600195000 098000060 800060003 400803001 \
 
 The programs of `knowledge/` are the first of release 0.3 (ROADMAP, *0.3 — Knowledge at
 scale*): positive rules over tables read from files (`knowledge/data/`), evaluated bottom-up
-by `tabled all` and `@gpu all`. Their data sets are small and written by hand, so that the
-results can be checked by eye; the programs read larger files of the same form unchanged.
+by `tabled all` and `@gpu all`. Their data sets are small and mostly written by hand, so that
+the results can be checked by eye; the FOAF vocabulary is public, converted from RDF/XML by
+[`knowledge/tools/triples.py`](knowledge/tools/triples.py). Larger public data sets, whose
+licences keep them out of the repository, are fetched by [`../public-data/`](../public-data/README.md).
 
 | Program | What it shows |
 | --- | --- |
 | [`knowledge/points-to.kl1`](knowledge/points-to.kl1) | Points-to analysis after Andersen: two mutually recursive relations over the statements of a program, `pt` for variables and `hpt` for fields of objects |
-| [`knowledge/rdfs.kl1`](knowledge/rdfs.kl1) | The RDFS closure of a graph of triples: sub-classes, sub-properties, domains and ranges |
+| [`knowledge/rdfs.kl1`](knowledge/rdfs.kl1) | The RDFS closure of a graph of triples: sub-classes, sub-properties, domains and ranges, by the rules of [`knowledge/rdfs-rules.kl1`](knowledge/rdfs-rules.kl1), a file both RDFS programs include |
+| [`knowledge/rdfs-foaf.kl1`](knowledge/rdfs-foaf.kl1) | The same rules on the FOAF vocabulary, a public data set (CC BY 1.0, [`knowledge/data/NOTICE.md`](knowledge/data/NOTICE.md)), and three statements about people: what FOAF entails about them |
 | [`knowledge/vulnerable.kl1`](knowledge/vulnerable.kl1) | Which products a package with an advisory reaches through their dependencies; the dependency graph is JSON Lines |
 | [`knowledge/chart.kl1`](knowledge/chart.kl1) | A chart parser (CYK) for a left-recursive grammar in Chomsky normal form: the chart is `ext(span)`, and "the dog saw a cat in a box" has two parses |
 

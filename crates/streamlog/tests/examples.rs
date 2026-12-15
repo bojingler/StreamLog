@@ -38,7 +38,8 @@ fn run(file: &str, input: &str, options: &[&str]) -> (Option<i32>, String) {
 
 #[test]
 fn every_example_shows_its_events_on_both_machines() {
-    // The programs of a directory and its subdirectories, as `streamlog test` finds them.
+    // The programs of a directory and its subdirectories, as `streamlog test` finds them: a
+    // file without an initial process is one to include, and is skipped.
     fn programs(dir: &std::path::Path) -> usize {
         std::fs::read_dir(dir)
             .unwrap()
@@ -46,15 +47,19 @@ fn every_example_shows_its_events_on_both_machines() {
             .map(|p| {
                 if p.is_dir() {
                     programs(&p)
+                } else if p.extension().is_some_and(|e| e == "sl" || e == "kl1") {
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    let syntax = streamlog_syntax::Syntax::of_path(&p.to_string_lossy());
+                    usize::from(streamlog_syntax::has_initial_process(&src, syntax))
                 } else {
-                    usize::from(p.extension().is_some_and(|e| e == "sl" || e == "kl1"))
+                    0
                 }
             })
             .sum()
     }
     let files = programs(&examples());
-    // The fourteen programs of release 0.2, the four of `knowledge/`, and any added since.
-    assert!(files >= 18, "only {files} programs in {}", examples().display());
+    // The fourteen programs of release 0.2, the five of `knowledge/`, and any added since.
+    assert!(files >= 19, "only {files} programs in {}", examples().display());
     // The reference machine checks the typing of the state after every transition, which
     // takes most of its time on the searches here: the traces are held to without it.
     let out = Command::new(BIN)

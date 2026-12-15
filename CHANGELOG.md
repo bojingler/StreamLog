@@ -10,10 +10,27 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.16` (2026-12-15), the sixteenth push after the release `0.2.0`; `0.2.15` to
+Version `0.2.17` (2026-12-15), the seventeenth push after the release `0.2.0`; `0.2.16` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.17)
+
+- **Public data**, decided by the owner on 2026-12-15 (each licence read from its source
+  first):
+  - `examples/knowledge/rdfs-foaf.kl1`: the RDFS closure of the FOAF vocabulary 0.99 (CC BY
+    1.0, committed as `examples/knowledge/data/foaf.tsv` with `NOTICE.md`), with three
+    statements about people, and what it entails about them.
+  - `public-data/`: `fetch.sh` fetches the schema.org vocabulary, release 30.1 (CC BY-SA
+    3.0, so not committed), checks its SHA-256 and converts it into `public-data/cache/`,
+    ignored by git; `rdfs-schemaorg.kl1` computes its RDFS closure (3,151 sub-class pairs;
+    the closure of its 11,469 triples takes 5 ms on `cores`). `tests/public_data.rs` runs it
+    where the data has been fetched and says so where it has not.
+  - `examples/knowledge/tools/triples.py`: RDF (N-Triples, plain RDF/XML) to tab-separated
+    triples, Python standard library only.
+- `examples/knowledge/rdfs-rules.kl1`: the RDFS rules in a file of their own, included by
+  both RDFS programs.
 
 ### Added (0.2.16)
 

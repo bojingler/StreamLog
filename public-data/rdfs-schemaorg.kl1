@@ -1,0 +1,18 @@
+% The RDFS closure of the schema.org vocabulary, release 30.1: its 1,015 sub-class and 212
+% sub-property statements, closed under rdfs5, rdfs7, rdfs9 and rdfs11 (schema.org states
+% its domains and ranges with schema:domainIncludes and schema:rangeIncludes, which RDFS
+% does not interpret, so rdfs2 and rdfs3 add nothing here). The data is fetched by
+% `sh public-data/fetch.sh` and is not committed (CC BY-SA 3.0, see README.md).
+
+:- table triple(-string, -string, -string) from "cache/schemaorg.tsv".
+:- include("../examples/knowledge/rdfs-rules.kl1").
+
+:- pred super(-string, -string).
+super(C, D) :- t(C, "rdfs:subClassOf", D).
+
+:- ext hospital : ch(set(string)).
+:- ext pairs : ch(int).
+
+main :-
+    H = tabled all(D : super("schema:Hospital", D)), hospital ! H,
+    S = @gpu all(pair(C, D) : super(C, D)), once set::card(S, N), pairs ! N.

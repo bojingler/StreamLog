@@ -3,3 +3,6 @@
 /proofs/.lake
 # Built by web/build.sh
 /web/streamlog.wasm
+
+# Public data sets, fetched by public-data/fetch.sh, never committed
+/public-data/cache/

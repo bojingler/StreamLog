@@ -1,0 +1,33 @@
+% The RDFS closure of the FOAF vocabulary (data/foaf.tsv, CC BY 1.0, see data/NOTICE.md)
+% together with three statements about people (data/people.tsv): what FOAF's domains,
+% ranges, sub-classes and sub-properties entail about them. Alice knows Bob, so both are
+% persons, hence agents and spatial things; the club has Alice as a member, so it is a
+% group; Alice's homepage is a document, and also her page.
+%
+% events: alice!{"foaf:Agent","foaf:Person","geo:SpatialThing","owl:Thing"} bob!{"foaf:Agent","foaf:Person","geo:SpatialThing"} club!{"foaf:Agent","foaf:Group"} pages!{pair("foaf:homepage","<https://example.org/alice>"),pair("foaf:isPrimaryTopicOf","<https://example.org/alice>"),pair("foaf:page","<https://example.org/alice>")} homepage!{"foaf:Document"} ✓
+
+:- table vocabulary(-string, -string, -string) from "data/foaf.tsv".
+:- table people(-string, -string, -string) from "data/people.tsv".
+
+:- pred triple(-string, -string, -string).
+triple(S, P, O) :- vocabulary(S, P, O).
+triple(S, P, O) :- people(S, P, O).
+
+:- include("rdfs-rules.kl1").
+
+:- pred page_of(-string, -string, -string).
+page_of(S, P, O) :- t(S, P, O), t(P, "rdfs:subPropertyOf", "foaf:page").
+page_of(S, "foaf:page", O) :- t(S, "foaf:page", O).
+
+:- ext alice : ch(set(string)).
+:- ext bob : ch(set(string)).
+:- ext club : ch(set(string)).
+:- ext pages : ch(set(pair(string, string))).
+:- ext homepage : ch(set(string)).
+
+main :-
+    A = tabled all(C : type_of("ex:alice", C)), alice ! A,
+    B = tabled all(C : type_of("ex:bob", C)), bob ! B,
+    G = tabled all(C : type_of("ex:club", C)), club ! G,
+    P = tabled all(pair(Q, O) : page_of("ex:alice", Q, O)), pages ! P,
+    H = tabled all(C : type_of("<https://example.org/alice>", C)), homepage ! H.
