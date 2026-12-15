@@ -10,9 +10,22 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.7` (2026-12-15), the seventh push after the release `0.2.0`; `0.2.6` to
+Version `0.2.8` (2026-12-15), the eighth push after the release `0.2.0`; `0.2.7` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer come first, before 0.3's language items change it.
+
+### Results of the proof track (0.2.8; 2026-12-15)
+
+- **Theorem 4(b) at the level of results** (`proofs/StreamLog/Theorem4b.lean`): when the
+  depth-first search for a query of a GPU-eligible predicate is exhausted, the set that
+  `all` has collected is exactly the set that `tabled all` and `@gpu all` compute from
+  `ext(p)`. It combines Theorem 5 on the search tree, Lemma 6(c) and Lemma 7, with two
+  steps the sketch passes over made explicit: the model of an eligible predicate is the
+  same at every type instance (its clauses' binders have closed types, as §1.9 gives
+  them), and an answer and a row of `ext(p)` give the same element of the set. The weak
+  bisimulation over executions is not mechanized yet.
+- `lake build` 98 jobs, no warning; the scan of 4814 constants (2238 theorems) finds
+  only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Results of the proof track (0.2.7; 2026-12-15)
 

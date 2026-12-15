@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.7`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.8`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -526,7 +526,8 @@ least model) for positive rules over tables since `0.2.4`, Theorem 5(a) (every a
 the search is in the model) since `0.2.5`, Theorem 5(b) (every atom of the model is
 the answer of some path of the search tree) since `0.2.6`, both on the search tree of §3.4
 with 5(c) for a finite tree and Theorem 4(a) (`@gpu` changes no transition of a task)
-since `0.2.7`.
+since `0.2.7`, and Theorem 4(b) at the level of results (an exhausted `all` collects exactly
+what `tabled all` and `@gpu all` compute) since `0.2.8`.
 
 **Programs that must run.** A points-to analysis on a published set of facts; an
 authorization check over groups and resources, with rules that deny, answering requests in
