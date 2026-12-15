@@ -129,11 +129,43 @@ pub type Stages = BTreeMap<Symbol, BTreeMap<Vec<Term>, usize>>;
 /// The stages of the atoms of `Reach(p)`, by naive iteration of `T_p`. `p` must be
 /// GPU-eligible.
 pub fn stages(prog: &Program, p: &Symbol) -> Result<Stages, String> {
+    match stages_within(prog, p, u64::MAX, &mut || false)? {
+        Staged::Done(stages) => Ok(stages),
+        Staged::Budget | Staged::Stopped => unreachable!("no budget and no stop"),
+    }
+}
+
+/// How a bounded iteration ended.
+pub enum Staged {
+    Done(Stages),
+    /// The budget was spent before the fixpoint was reached.
+    Budget,
+    /// `stop` said so, between two iterations.
+    Stopped,
+}
+
+/// As [`stages`], within a budget of work: each iteration of `T_p` costs the atoms it
+/// derives, all of them, since the naive iteration derives the old atoms again; so the same
+/// program and budget end the same way on every run. `stop` is asked between iterations.
+pub fn stages_within(
+    prog: &Program,
+    p: &Symbol,
+    budget: u64,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Staged, String> {
     let preds = reach(prog, p);
     let mut interp: Interp = preds.iter().map(|q| (q.clone(), BTreeSet::new())).collect();
     let mut stages: Stages = preds.iter().map(|q| (q.clone(), BTreeMap::new())).collect();
+    let mut spent: u64 = 0;
     for k in 1.. {
+        if stop() {
+            return Ok(Staged::Stopped);
+        }
         let next = consequences(prog, &preds, &interp)?;
+        spent = spent.saturating_add(next.values().map(|rows| rows.len() as u64).sum());
+        if spent > budget {
+            return Ok(Staged::Budget);
+        }
         if next == interp {
             break;
         }
@@ -145,7 +177,7 @@ pub fn stages(prog: &Program, p: &Symbol) -> Result<Stages, String> {
         }
         interp = next;
     }
-    Ok(stages)
+    Ok(Staged::Done(stages))
 }
 
 /// A premise of a step of a derivation: an atom of a predicate, derived in turn, or a test

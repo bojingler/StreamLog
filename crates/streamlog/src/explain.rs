@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use streamlog_core::{PredKind, Printer, Program, Style, Symbol, Term, Ty, canon_cmp};
-use streamlog_psi::ext::{Premise, Stages, Step, derivations, stages};
+use streamlog_psi::ext::{Premise, Staged, Stages, Step, derivations, stages_within};
 use streamlog_syntax::QUERY_FILE;
 use streamlog_syntax::data::{Column, Encoding, Format, decode};
 
@@ -197,7 +197,7 @@ fn json(n: &Node, out: &mut String) {
 }
 
 /// The generated predicate of the query: the one the query's file declares.
-fn query_predicate(prog: &Program) -> Option<Symbol> {
+pub(crate) fn query_predicate(prog: &Program) -> Option<Symbol> {
     prog.sources
         .included
         .iter()
@@ -205,53 +205,90 @@ fn query_predicate(prog: &Program) -> Option<Symbol> {
         .map(|(s, _)| s.clone())
 }
 
-pub fn explain(path: &str, options: &Options) -> ExitCode {
-    let Some(query) = &options.query else {
-        eprintln!("streamlog: explain takes a query, as `query` does: streamlog explain <file> '<query>'");
-        return ExitCode::from(EX_USAGE);
-    };
-    let (prog, vars) = match load_source(path, Some(query), false) {
-        Ok(loaded) => loaded,
-        Err(code) => return code,
-    };
-    let Some(q) = query_predicate(&prog) else {
-        eprintln!("streamlog: internal error: the query has no predicate");
-        return ExitCode::from(crate::EX_INTERNAL);
-    };
-    if let Err(why) = streamlog_check::gpu_eligible(&prog, &q) {
-        eprintln!(
-            "streamlog: explain shows derivations in ext(p), and the query is not over GPU-eligible predicates: {why}"
-        );
-        return ExitCode::from(EX_USAGE);
-    }
-    streamlog_core::deep(|| run(&prog, &q, &vars, path, options))
+/// One answer explained: the values of the query's variables as written, and the
+/// derivations of the query's atoms.
+pub(crate) struct Answer {
+    pub values: Vec<(String, String)>,
+    roots: Vec<Node>,
 }
 
-fn run(prog: &Program, q: &Symbol, vars: &[String], path: &str, options: &Options) -> ExitCode {
-    let stages: Stages = match stages(prog, q) {
-        Ok(s) => s,
-        Err(why) => {
-            eprintln!("streamlog: internal error: {why}");
-            return ExitCode::from(crate::EX_INTERNAL);
+/// What `explain` found.
+pub(crate) enum Explained {
+    /// The first answers, explained, and how many there are in all.
+    Answers(Vec<Answer>, usize),
+    /// No answer, and why, in a line or two.
+    None(Vec<String>),
+    /// The budget was spent before the fixpoint was reached.
+    Budget,
+    /// The caller stopped it.
+    Stopped,
+}
+
+/// Why the query has no answer: an atom that matches no row, or else that each atom matches
+/// rows on its own and no values satisfy them all.
+fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -> Vec<String> {
+    let Some(clause) = prog.clauses.get(q).and_then(|c| c.first()) else { return Vec::new() };
+    let mut atoms = Vec::new();
+    let mut at = &clause.body;
+    loop {
+        match at {
+            streamlog_core::Goal::True => break,
+            streamlog_core::Goal::Unify(_, _, rest) | streamlog_core::Goal::Exists(_, _, rest) => at = rest,
+            streamlog_core::Goal::Call(c, rest) => {
+                if streamlog_core::builtin(c.pred.as_str()).is_none() {
+                    let args = Term::Tup(c.args.clone());
+                    let matches = stages.get(&c.pred).map_or(0, |rows| {
+                        rows.keys()
+                            .filter(|r| streamlog_core::mgu(&args, &Term::Tup((*r).clone())).is_some())
+                            .count()
+                    });
+                    atoms.push((atom_text(printer, &c.pred, &c.args), c.pred.clone(), matches));
+                }
+                at = rest;
+            }
         }
+    }
+    if let Some((text, pred, _)) = atoms.iter().find(|(_, _, m)| *m == 0) {
+        return vec![format!("{text} matches no row of {pred}")];
+    }
+    if atoms.len() > 1 {
+        let counts: Vec<String> =
+            atoms.iter().map(|(t, _, m)| format!("{t}: {m} row{}", if *m == 1 { "" } else { "s" })).collect();
+        return vec![format!(
+            "each atom matches rows ({}), but no values satisfy them all together",
+            counts.join(", ")
+        )];
+    }
+    vec!["a test of the query fails for every row".to_string()]
+}
+
+/// The answers of the query `q` of `prog` (its generated predicate, GPU-eligible), each
+/// explained, the first `limit` of them; within a budget of work (`stages_within`).
+pub(crate) fn explained(
+    prog: &Program,
+    q: &Symbol,
+    vars: &[String],
+    root: &str,
+    limit: usize,
+    budget: u64,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Explained, String> {
+    let stages = match stages_within(prog, q, budget, stop)? {
+        Staged::Done(s) => s,
+        Staged::Budget => return Ok(Explained::Budget),
+        Staged::Stopped => return Ok(Explained::Stopped),
     };
+    let mut printer = Printer::new(Style::Unicode);
+    printer.lists = true;
     let mut answers: Vec<&Vec<Term>> = stages.get(q).map(|s| s.keys().collect()).unwrap_or_default();
     answers.sort_by(|a, b| canon_cmp(&Term::Tup((*a).clone()), &Term::Tup((*b).clone())));
     if answers.is_empty() {
-        println!("no");
-        return ExitCode::from(1);
+        return Ok(Explained::None(reasons(prog, &stages, q, &mut printer)));
     }
-    let mut printer = Printer::new(Style::Unicode);
-    printer.lists = true;
-    let mut places = Places { prog, root: path, rows: BTreeMap::new() };
-    for (n, answer) in answers.iter().take(options.answers.unwrap_or(usize::MAX)).enumerate() {
-        let steps = match derivations(prog, &stages, q, answer) {
-            Ok(s) => s,
-            Err(why) => {
-                eprintln!("streamlog: internal error: {why}");
-                return ExitCode::from(crate::EX_INTERNAL);
-            }
-        };
+    let mut places = Places { prog, root, rows: BTreeMap::new() };
+    let mut out = Vec::new();
+    for answer in answers.iter().take(limit) {
+        let steps = derivations(prog, &stages, q, answer)?;
         let mut shown = BTreeSet::new();
         let top = &steps[&(q.clone(), (*answer).clone())];
         let roots: Vec<Node> = top
@@ -268,44 +305,110 @@ fn run(prog: &Program, q: &Symbol, vars: &[String], path: &str, options: &Option
                 },
             })
             .collect();
-        let values: Vec<String> =
-            vars.iter().zip(answer.iter()).map(|(x, v)| format!("{x} = {}", printer.term(v))).collect();
-        if options.json {
-            let mut out = String::from("{\"answer\": {");
-            for (i, (x, v)) in vars.iter().zip(answer.iter()).enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                streamlog_syntax::data::json_quote(x, &mut out);
-                out.push_str(": ");
-                streamlog_syntax::data::json_quote(&printer.term(v), &mut out);
-            }
-            out.push_str("}, \"derivation\": [");
-            for (i, r) in roots.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                json(r, &mut out);
-            }
-            out.push_str("]}");
-            println!("{out}");
-            continue;
-        }
-        if n > 0 {
-            println!();
-        }
-        if !values.is_empty() {
-            println!("{}", values.join(", "));
+        let values = vars.iter().zip(answer.iter()).map(|(x, v)| (x.clone(), printer.term(v))).collect();
+        out.push(Answer { values, roots });
+    }
+    Ok(Explained::Answers(out, answers.len()))
+}
+
+impl Answer {
+    /// The answer as text: a line with the values, if any, and the tree.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        if !self.values.is_empty() {
+            let values: Vec<String> = self.values.iter().map(|(x, v)| format!("{x} = {v}")).collect();
+            out.push_str(&values.join(", "));
+            out.push('\n');
         }
         let mut rows = Vec::new();
-        for r in &roots {
+        for r in &self.roots {
             lines(r, "", "", &mut rows);
         }
         let width = rows.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0).min(60) + 3;
         for (left, right) in rows {
             let pad = width.saturating_sub(left.chars().count()).max(2);
-            println!("{left}{}{right}", " ".repeat(pad));
+            out.push_str(&format!("{left}{}{right}\n", " ".repeat(pad)));
+        }
+        out
+    }
+
+    /// The answer as one line of JSON: `{"answer": {…}, "derivation": [node, …]}`.
+    pub fn json(&self) -> String {
+        let mut out = String::from("{\"answer\": {");
+        for (i, (x, v)) in self.values.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            streamlog_syntax::data::json_quote(x, &mut out);
+            out.push_str(": ");
+            streamlog_syntax::data::json_quote(v, &mut out);
+        }
+        out.push_str("}, \"derivation\": [");
+        for (i, r) in self.roots.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            json(r, &mut out);
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+/// The predicate of the query loaded with `prog`, if the query is over GPU-eligible
+/// predicates; else the message.
+pub(crate) fn eligible_query(prog: &Program) -> Result<Symbol, String> {
+    let q = query_predicate(prog).ok_or("internal error: the query has no predicate")?;
+    streamlog_check::gpu_eligible(prog, &q).map_err(|why| {
+        format!(
+            "explain shows derivations in ext(p), and the query is not over GPU-eligible predicates: {why}"
+        )
+    })?;
+    Ok(q)
+}
+
+pub fn explain(path: &str, options: &Options) -> ExitCode {
+    let Some(query) = &options.query else {
+        eprintln!("streamlog: explain takes a query, as `query` does: streamlog explain <file> '<query>'");
+        return ExitCode::from(EX_USAGE);
+    };
+    let (prog, vars) = match load_source(path, Some(query), false) {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
+    };
+    let q = match eligible_query(&prog) {
+        Ok(q) => q,
+        Err(why) => {
+            eprintln!("streamlog: {why}");
+            return ExitCode::from(EX_USAGE);
+        }
+    };
+    let limit = options.answers.unwrap_or(usize::MAX);
+    match streamlog_core::deep(|| explained(&prog, &q, &vars, path, limit, u64::MAX, &mut || false)) {
+        Ok(Explained::Answers(answers, _)) => {
+            for (n, a) in answers.iter().enumerate() {
+                if options.json {
+                    println!("{}", a.json());
+                } else {
+                    if n > 0 {
+                        println!();
+                    }
+                    print!("{}", a.text());
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Explained::None(reasons)) => {
+            println!("no");
+            for r in reasons {
+                eprintln!("streamlog: {r}");
+            }
+            ExitCode::from(1)
+        }
+        Ok(Explained::Budget | Explained::Stopped) => unreachable!("no budget and no stop"),
+        Err(why) => {
+            eprintln!("streamlog: internal error: {why}");
+            ExitCode::from(crate::EX_INTERNAL)
         }
     }
-    ExitCode::SUCCESS
 }

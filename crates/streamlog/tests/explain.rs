@@ -107,9 +107,14 @@ fn json_lines_no_answer_and_queries_outside_ext() {
     for line in lines {
         assert!(streamlog_syntax::data::parse_json(line, 0).is_ok(), "{line}");
     }
+    // No answer, and why: an atom without a row, or atoms that do not agree.
     assert_eq!(
         explain(&d, &["reach.sl", "path(a, a) . edge(d, d)"]),
-        (Some(1), "no\n".into(), String::new())
+        (Some(1), "no\n".into(), "streamlog: edge(d, d) matches no row of edge\n".into())
+    );
+    assert_eq!(
+        explain(&d, &["reach.sl", "edge(a, Y) . edge(Y, a)"]).2,
+        "streamlog: each atom matches rows (edge(a, Y): 1 row, edge(Y, a): 1 row), but no values satisfy them all together\n"
     );
     std::fs::write(d.join("lists.kl1"), ":- ext out : ch(int).\n:- pred len(+list(int), -int).\nlen([], 0).\nlen([_ | T], N) :- len(T, M), N = M + 1.\nmain :- out ! 1.\n").unwrap();
     let (status, _, err) = explain(&d, &["lists.kl1", "len([1, 2], N)"]);

@@ -166,8 +166,11 @@ path(a, d)            clause 2 of path, reach.sl:6
 Use it when a `tabled all` or `@gpu all` returns a row you did not expect: the tree shows
 which clause and which facts produced it. With variables (`'path(a, Y)'`) every answer is
 explained in order (`--answers <n>` for the first n); `--json` gives one JSON line per
-answer for tools. No answer prints `no` (status 1); a query over other predicates is refused
-(status 64): step through those with `ref explore` or the workspace server instead.
+answer for tools. No answer prints `no` (status 1) and, on standard error, why: the atom
+that matches no row, or that the atoms match rows separately but never together. A query
+over other predicates is refused (status 64): step through those with `ref explore` or the
+workspace server instead. The workspace server has the same as its tool `explain`, bounded
+by a `budget` of derived atoms.
 
 `streamlog plan <file> '<query>' [--device d]` shows how the bulk engine evaluates the
 same kind of query: components, the steps of each rule, and the rows, inferences and time of

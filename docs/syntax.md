@@ -1074,7 +1074,10 @@ variables. Its atoms must be of GPU-eligible predicates and tests, whose meaning
 explored with `streamlog ref explore` and the workspace server's stepping instead). Each
 answer is explained in the canonical order `≺` of its values, under a line with the values
 (`Y = c`), separated by a blank line; `--answers <n>` explains the first `n`. A query
-without an answer prints `no`, status 1.
+without an answer prints `no`, status 1, and says why on standard error, in one line: an
+atom of the query that matches no row (`streamlog: edge(d, d) matches no row of edge`),
+or else that each atom matches rows on its own, with how many, and no values satisfy them
+all together, or that a test of the query fails for every row.
 
 **Which derivation.** An atom may have many derivations; the one shown is the same on
 every run and every device. Its stage is the least `k` with the atom in `T_p^k(∅)`, so the
@@ -1172,6 +1175,7 @@ A program is named by its **root file**, the one with `main`, relative to the di
 | `define` | adds or replaces definitions in a file of the program (below) | the file |
 | `remove` | removes the declarations and clauses of names from a file, under the same rule | the file |
 | `query` | asks a query as `streamlog query` does (*Queries*); the first answers (10 by default, at most 50 a call), and a handle while the search has alternatives left | nothing |
+| `explain` | explains the answers of a query over GPU-eligible predicates as `streamlog explain` does (*Explanations*): the first answers (10 by default, at most 50 a call) with their trees as text and as data, and the number of answers in all; with no answer, `no` and the reason. Bounded by `budget`, the atoms the iteration of `T_p` derives over all its iterations (default 10,000,000), so its result is reproducible | nothing |
 | `run` | runs the program on the parallel runtime (`machine: "pim"`, one worker by default) or on the reference machine (`"psi"`), with input lines given up front; the events as `--trace` prints them, and the state of the run (below) | nothing |
 | `explore` | every interleaving, as `ref explore` (*Every interleaving*): the traces, the deadlocks with their schedules, a fair run that never ends; `complete` is false when a bound cut it off | nothing |
 | `test` | `streamlog test` on files or directories; a file whose runs spent their budget is *not concluded* rather than failed | nothing |
@@ -1507,7 +1511,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.14 (alpha), commit 59e0c3c, specification v0.11
+streamlog 0.2.15 (alpha), commit 83378ed, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

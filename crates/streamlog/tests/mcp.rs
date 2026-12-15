@@ -162,6 +162,7 @@ fn both_eras_of_the_protocol_are_served() {
             "define",
             "remove",
             "query",
+            "explain",
             "run",
             "explore",
             "test",
@@ -277,6 +278,53 @@ fn define_and_remove_write_only_a_program_that_checks() {
         s.call("define", r#"{"program":"family.kl1","text":"ancestor(X, Y) :- parent(X, Y)."}"#);
     assert_eq!(data.get("written").and_then(Json::as_bool), Some(false));
     assert!(text.contains("interleaved"), "{text}");
+}
+
+const KIN: &str = ":- data person = ann | bob | cid | dot.
+:- ext out : ch(person).
+:- table parent(-person, -person) = {(ann, bob), (bob, cid), (cid, dot)}.
+:- pred anc(-person, -person).
+anc(X, Y) :- parent(X, Y).
+anc(X, Z) :- parent(X, Y), anc(Y, Z).
+main :- out ! ann.
+";
+
+#[test]
+fn explain_gives_one_derivation_per_answer_within_a_budget() {
+    let root = workspace("explain", &[("kin.kl1", KIN), ("family.kl1", FAMILY)]);
+    let mut s = Server::start(&root, &[]);
+    let (data, text) = s.call("explain", r#"{"program":"kin.kl1","query":"anc(ann, Y)","answers":2}"#);
+    assert_eq!((str_of(&data, "state"), num_of(&data, "total")), ("explained", 3));
+    let Some(Json::Arr(answers)) = data.get("answers") else { panic!("{}", data.to_line()) };
+    assert_eq!(answers.len(), 2);
+    let first = &answers[0];
+    assert_eq!(first.get("answer").and_then(|a| a.get("Y")).and_then(Json::as_str), Some("bob"));
+    let Some(Json::Arr(roots)) = first.get("derivation") else { panic!() };
+    assert_eq!(
+        (str_of(&roots[0], "atom"), str_of(&roots[0], "by"), str_of(&roots[0], "at")),
+        ("anc(ann, bob)", "clause 1 of anc", "kin.kl1:5")
+    );
+    assert!(text.starts_with("Y = bob\nanc(ann, bob)"), "{text}");
+    assert!(
+        text.contains("Y = cid\n") && text.ends_with("… 1 more answers; ask for more with `answers`"),
+        "{text}"
+    );
+    // No answer, and why.
+    let (data, text) = s.call("explain", r#"{"program":"kin.kl1","query":"anc(dot, Y)"}"#);
+    assert_eq!(str_of(&data, "state"), "no");
+    assert_eq!(text, "no\nanc(dot, Y) matches no row of anc");
+    // A budget too small to reach the fixpoint, the same every time.
+    for _ in 0..2 {
+        let (data, _) = s.call("explain", r#"{"program":"kin.kl1","query":"anc(ann, Y)","budget":5}"#);
+        assert_eq!(str_of(&data, "state"), "budget");
+    }
+    // Not over GPU-eligible predicates: refused with the reason.
+    let reply = s.request(
+        "tools/call",
+        r#""name":"explain","arguments":{"program":"family.kl1","query":"ancestor(ann, Y)"}"#,
+    );
+    let result = reply.get("result").unwrap();
+    assert_eq!(result.get("isError").and_then(Json::as_bool), Some(true), "{}", reply.to_line());
 }
 
 #[test]

@@ -10,10 +10,22 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.14` (2026-12-15), the fourteenth push after the release `0.2.0`; `0.2.13` to
+Version `0.2.15` (2026-12-15), the fifteenth push after the release `0.2.0`; `0.2.14` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.15)
+
+- **The workspace server's tool `explain`**: the answers of a query explained as
+  `streamlog explain` does, the trees as text and data with the number of answers in all,
+  bounded by a `budget` of derived atoms so that its result is reproducible, and
+  cancellable between the iterations of `T_p`.
+- **Why there is no answer**: `streamlog explain` (on standard error) and the tool say, in
+  one line, which atom of the query matches no row, or that each atom matches rows on its
+  own and no values satisfy them all together.
+- `streamlog_psi::ext::stages_within` (a budget of work and a stop), and the core of
+  `explain` shared by the command and the tool.
 
 ### Added (0.2.14)
 

@@ -175,6 +175,19 @@ pub fn list() -> Json {
             false,
         ),
         tool(
+            "explain",
+            "Explain answers",
+            "Why each answer of a query over GPU-eligible predicates (tables, all-output rules, tests) holds: one derivation per answer, the shortest and the same on every run, each clause and table row located by file and line. Returns the trees as text and as data, in the canonical order of the answers; with no answer, `no` and the reason. Bounded by a budget of work: the atoms the iteration of T_p derives, over all its iterations.",
+            vec![
+                ("program", program.clone()),
+                ("query", s("The query, e.g. `path(a, Y)`, written as after `once`.")),
+                ("answers", n("How many answers to explain at most (default 10, at most 50).")),
+                ("budget", n("The work allowed: atoms derived over all iterations (default 10,000,000).")),
+            ],
+            &["program", "query"],
+            false,
+        ),
+        tool(
             "run",
             "Run a program",
             "Run a program on the parallel runtime (default, one worker) or on the reference machine, with inputs given up front (`c?v` or `c v`, one per element). Returns the events as `--trace` prints them and the state: halted (status 0-3), stopped from outside (inputs used up, 4), resource stop (5), or paused (the budget spent; `next` goes on).",
@@ -425,6 +438,7 @@ pub fn call(
         "define" => change(ws, &a, true),
         "remove" => change(ws, &a, false),
         "query" => query(ws, &a, cancelled),
+        "explain" => explain(ws, &a, cancelled),
         "run" => run(ws, &a, cancelled, false),
         "explore" => explore(ws, &a, cancelled),
         "test" => test(ws, &a, cancelled),
@@ -829,6 +843,67 @@ fn query(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> R
         ws.transcribe("close", h, what, &[]);
     }
     Ok(query_result(handle.as_deref(), &found, state, reproducible, steps, closed))
+}
+
+fn explain(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Result<Reply, String> {
+    use crate::explain::{Explained, eligible_query, explained};
+    let program = a.need("program")?;
+    let q = a.need("query")?;
+    let (name, loaded) = match load(ws, program, Some(q)) {
+        Ok(l) => l,
+        Err(out) => return Ok(out),
+    };
+    let pred = match eligible_query(&loaded.program) {
+        Ok(p) => p,
+        Err(why) => return Ok(failed(why)),
+    };
+    let want = usize::try_from(a.num("answers")?.unwrap_or(10).min(ANSWERS)).unwrap_or(10);
+    let budget = a.num("budget")?.unwrap_or(QUERY_STEPS);
+    let mut watch = Watch { ask: cancelled, seen: false };
+    let result = explained(&loaded.program, &pred, &loaded.vars, &name, want, budget, &mut || watch.check())?;
+    let (text, data, line) = match result {
+        Explained::Stopped => {
+            ws.transcribe("explain", &name, &format!("{q}: cancelled"), &[]);
+            return Ok(dropped());
+        }
+        Explained::Budget => {
+            let text = format!(
+                "the budget of {budget} derived atoms was spent before ext(p) was complete; give a larger `budget`"
+            );
+            (
+                text.clone(),
+                Json::obj([("state", Json::str("budget")), ("error", Json::str(text))]),
+                "budget spent".to_string(),
+            )
+        }
+        Explained::None(reasons) => {
+            let text = std::iter::once("no".to_string())
+                .chain(reasons.iter().cloned())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let data = Json::obj([
+                ("state", Json::str("no")),
+                ("answers", Json::Arr(Vec::new())),
+                ("reasons", Json::Arr(reasons.iter().map(Json::str).collect())),
+            ]);
+            (text, data, "no".to_string())
+        }
+        Explained::Answers(answers, total) => {
+            let mut text: Vec<String> = answers.iter().map(|a| a.text()).collect();
+            if total > answers.len() {
+                text.push(format!("… {} more answers; ask for more with `answers`", total - answers.len()));
+            }
+            let items: Result<Vec<Json>, String> = answers.iter().map(|a| Json::parse(&a.json())).collect();
+            let data = Json::obj([
+                ("state", Json::str("explained")),
+                ("answers", Json::Arr(items?)),
+                ("total", Json::int(total as i64)),
+            ]);
+            (text.join("\n"), data, format!("{} of {total} answers", answers.len()))
+        }
+    };
+    ws.transcribe("explain", &name, &format!("{q}: {line}"), &[]);
+    Ok(done(text, data))
 }
 
 fn run_result(handle: Option<&str>, r: &Report, closed: Option<(String, String)>) -> Reply {
