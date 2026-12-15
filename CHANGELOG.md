@@ -10,9 +10,24 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.4` (2026-12-15), the fourth push after the release `0.2.0`; `0.2.3`,
-`0.2.2` and `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has
-begun: the proofs of the bulk layer come first, before 0.3's language items change it.
+Version `0.2.5` (2026-12-15), the fifth push after the release `0.2.0`; `0.2.4` to
+`0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
+proofs of the bulk layer come first, before 0.3's language items change it.
+
+### Results of the proof track (0.2.5; 2026-12-15)
+
+- **Theorem 5(a) (soundness) is proved** (`proofs/StreamLog/Theorem5.lean`): at the
+  success leaf of every path of the search tree, whether depth-first search reaches it
+  or not, the answer is ground and the queried atom is in the least model, at the
+  instance of the query. The ground proof trees of Lemma 5(e3), which use the clause
+  variants that the search took, are shown to be derivations by the clauses as written:
+  a renaming of variables is undone, names do not occur in a well-typed clause, and
+  every call has the arity of its signature.
+- The least model now reads a called predicate's clauses at the instance recorded at the
+  call, as S-CALL does, so it is the model of §3.4 for predicates with type parameters
+  too; Lemma 7 is proved again on it, with Lemma 10(a) typing a clause at an instance.
+- `lake build` 90 jobs, no warning; the scan of 4669 constants (2156 theorems) finds
+  only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Results of the proof track (0.2.4; 2026-12-15)
 

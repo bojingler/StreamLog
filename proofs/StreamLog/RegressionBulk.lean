@@ -50,11 +50,12 @@ namespace R25
 
 /-- No `p25(v)` is in `M_{Cls,Δ}`, in any world. -/
 theorem not_model (Δ : NCtx) (v : Term) : ¬ Model Pd clsD Δ "p25" [v] := by
-  intro h
+  rintro ⟨s, _, h⟩
   cases h with
   | call σ' hc _ _ hb _ =>
-    simp [clsD, Ref.plain] at hc
+    simp [clsD] at hc
     subst hc
+    simp only [Goal.tsubst, PredSym.tsubst] at hb
     cases hb with
     | builtin hsig hcomp _ =>
       rw [bsig_div] at hsig
@@ -83,9 +84,11 @@ namespace R12
 
 /-- `p12(0)` is in the model, by the ground clause instance `p12(0) :- item(1)`. -/
 theorem model (Δ : NCtx) : Model Pd clsD Δ "p12" [lit 0] := by
+  refine ⟨Inst.id, InstSubst.id _, ?_⟩
   refine .call (c := ([0], .ex 1 int (.call (.user (.plain "item")) [.var 1] .nil)))
-    (Subst.zip [0] [lit 0]) (by simp [clsD, Ref.plain]) rfl
+    (Subst.zip [0] [lit 0]) (by simp [clsD]) rfl
     (fun y _ => (Term.subst_empty _).symm) ?_ .nil
+  rw [Goal.tsubst_id]
   refine .ex (lit 1) (wval_lit Δ 1) ?_
   refine .call (c := row 0 1) (Subst.empty.upd 0 (lit 1)) (by simp [clsD, Ref.plain]) rfl ?_ ?_
     .nil
@@ -94,7 +97,8 @@ theorem model (Δ : NCtx) : Model Pd clsD Δ "p12" [lit 0] := by
     · subst e
       simp [row, Subst.zip, Subst.upd, Subst.app, Term.subst]
     · exact absurd (by simp [row, Subst.zip, Subst.upd, Subst.empty, e]) hy
-  · exact .unify (by simp [Term.subst, Subst.app, Subst.upd, lit]) .nil
+  · rw [Ref.plain, Goal.tsubst_id]
+    exact .unify (by simp [Term.subst, Subst.app, Subst.upd, lit]) .nil
 
 end R12
 
@@ -135,9 +139,10 @@ theorem eligible : Eligible Pd clsD "p21" where
 
 /-- `p21(1)` is in `lfp(T_p21)`, by the first clause. -/
 theorem inExt (Δ : NCtx) : InExt Pd clsD "p21" Δ "p21" [lit 1] :=
-  .call (c := ([0], .unify (.var 0) (lit 1) .nil)) (Subst.zip [0] [lit 1])
-    (by simp [clsD, Ref.plain]) rfl (fun y _ => (Term.subst_empty _).symm)
-    (.unify (by simp [Subst.zip, Term.subst, Subst.app, Subst.upd, lit]) .nil) .nil
+  ⟨Inst.id, InstSubst.id _, .call (c := ([0], .unify (.var 0) (lit 1) .nil))
+    (Subst.zip [0] [lit 1]) (by simp [clsD]) rfl (fun y _ => (Term.subst_empty _).symm)
+    (by rw [Goal.tsubst_id]
+        exact .unify (by simp [Subst.zip, Term.subst, Subst.app, Subst.upd, lit]) .nil) .nil⟩
 
 end R21
 

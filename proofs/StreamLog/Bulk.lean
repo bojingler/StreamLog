@@ -69,6 +69,38 @@ theorem Good.call_builtin {b : Sym} {ū : List Term} {G : Goal}
     (∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp) ∧ Good P cls root G :=
   ⟨h.2.2 b (Or.inl rfl), fun t ht => h.1 t (Or.inr ht), h.2.1, fun b' hb => h.2.2 b' (Or.inr hb)⟩
 
+/-- The terms, the calls and the built-ins of a goal do not change at another instance. -/
+theorem Goal.terms_tsubst (s : Inst) : ∀ (G : Goal) (t : Term), (G.tsubst s).Terms t ↔ G.Terms t
+  | .nil, _ => Iff.rfl
+  | .unify _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
+  | .call _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
+  | .ex _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
+
+theorem Goal.calls_tsubst (s : Inst) : ∀ (G : Goal) (q : Sym), (G.tsubst s).Calls q ↔ G.Calls q
+  | .nil, _ => Iff.rfl
+  | .unify _ _ G, q => by simp only [Goal.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .call (.user _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .call (.builtin _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .ex _ _ G, q => by simp only [Goal.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+
+theorem Goal.builtins_tsubst (s : Inst) :
+    ∀ (G : Goal) (b : Sym), (G.tsubst s).Builtins b ↔ G.Builtins b
+  | .nil, _ => Iff.rfl
+  | .unify _ _ G, b => by simp only [Goal.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .call (.user _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .call (.builtin _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .ex _ _ G, b => by simp only [Goal.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+
+theorem Good.tsubst {G : Goal} (h : Good P cls root G) (s : Inst) :
+    Good P cls root (G.tsubst s) :=
+  ⟨fun t ht => h.1 t ((Goal.terms_tsubst s G t).1 ht),
+    fun q hq => h.2.1 q ((Goal.calls_tsubst s G q).1 hq),
+    fun b hb => h.2.2 b ((Goal.builtins_tsubst s G b).1 hb)⟩
+
 /-! ### Signatures, contexts, constants -/
 
 theorem Term.ConstLike.eq_const : ∀ {t : Term}, t.ConstLike → ∃ a, t = .const a
@@ -265,6 +297,53 @@ theorem Schema.inst_of_closed : ∀ {sig : Schema}, (∀ e, e ∈ sig → e.2.Cl
     rw [(h (m, τ) List.mem_cons_self).isubst_eq,
       Schema.inst_of_closed (fun e he => h e (List.mem_cons_of_mem _ he)) s]
 
+/-- A variable of a head context is a parameter. -/
+theorem qparamCtx_mem : ∀ {sig : List (IO × Ty)} {ys : List Var} {y : Var} {τ : Ty} {m : Mode},
+    qparamCtx sig ys y = some (τ, m) → y ∈ ys
+  | [], _, _, _, _, h => by simp [qparamCtx, Ctx.empty] at h
+  | _ :: _, [], _, _, _, h => by simp [qparamCtx, Ctx.empty] at h
+  | (_, _) :: _, y' :: _, y, _, _, h => by
+    simp only [qparamCtx, Ctx.ext] at h
+    by_cases e : y = y'
+    · subst e; exact List.mem_cons_self
+    · simp only [e, ↓reduceIte] at h
+      exact List.mem_cons_of_mem _ (qparamCtx_mem h)
+
+/-- The values of the parameters of a head, in order, are constants of the active domain
+of the types of the signature. -/
+theorem rows_of_params {Δ : NCtx} {σ' : Subst} : ∀ {sig : List (IO × Ty)} {ys : List Var},
+    ys.length = sig.length → ys.Nodup →
+    (∀ y τ m, qparamCtx sig ys y = some (τ, m) → WAdom P cls root Δ τ (σ'.app y)) →
+    TyL P.D Δ Ctx.empty (ys.map σ'.app) (sig.map Prod.snd) ∧
+      ∀ v, v ∈ ys.map σ'.app → Adom cls root v
+  | [], [], _, _, _ => ⟨.nil, by simp⟩
+  | (io, τ) :: sig, y :: ys, hl, hnd, hw => by
+    have hy : y ∉ ys := (List.nodup_cons.1 hnd).1
+    have h0 := hw y τ (if io = .inp then .g else .u) (by simp [qparamCtx, Ctx.ext])
+    have ih := rows_of_params (sig := sig) (ys := ys) (by simpa using hl) (List.nodup_cons.1 hnd).2
+      (fun z τ' m hz => hw z τ' m (by
+        have hzy : z ≠ y := fun e => hy (e ▸ qparamCtx_mem hz)
+        simp [qparamCtx, Ctx.ext, hzy, hz]))
+    refine ⟨.cons h0.2 ih.1, fun v hv => ?_⟩
+    rw [List.map_cons, List.mem_cons] at hv
+    rcases hv with rfl | hv
+    · exact h0.1
+    · exact ih.2 v hv
+  | [], _ :: _, hl, _, _ => by simp at hl
+  | _ :: _, [], hl, _, _ => by simp at hl
+
+/-- For a linear head and `σ'` that maps each parameter to its actual under `σ`, the
+values of the parameters, in order, are the actuals under `σ`. -/
+theorem params_eq_actuals {ys : List Var} {ū : List Term} {σ σ' : Subst}
+    (hlen : ys.length = ū.length) (hnd : ys.Nodup)
+    (hpar : ∀ y, Subst.zip ys ū y ≠ none → σ'.app y = ((Subst.zip ys ū).app y).subst σ) :
+    ys.map σ'.app = Term.substL σ ū := by
+  rw [Term.substL_eq_map, ← Subst.zip_map_self hlen hnd, List.map_map]
+  apply List.map_congr_left
+  intro y hy
+  exact hpar y (Subst.zip_ne_none hlen hy)
+
+
 /-! ### The mode argument -/
 
 /-- The invariant of the mode argument: every variable that is ground in `Γ` has as its
@@ -298,14 +377,18 @@ theorem value_wadom {Δ : NCtx} {Γ : Ctx} {σ : Subst} {t : Term} {τ : Ty}
     exact ⟨ha, hty.const_ctx⟩
 
 /-- **The mode argument of Lemma 7.** A derivation in the model of a goal of a reachable
-clause is a derivation in `lfp(T_root)`, and every obligation then has as its value a
-constant of the active domain of its type, provided every ground variable has one. By
-induction on the derivation, following the mode derivation of the goal (§2.4). -/
-theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx} :
+clause is a derivation in `lfp(T_root)`, and is the body of an instance of `T_root` in
+every set closed under `T_root`; every obligation then has as its value a constant of the
+active domain of its type, provided every ground variable has one. By induction on the
+derivation, following the mode derivation of the goal (§2.4). A call reads the clauses of
+the called predicate at the instance recorded at the call, typed there by Lemma 10(a). -/
+theorem derives_adom (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} :
     ∀ {σ : Subst} {G : Goal}, Derives P cls (WVal P Δ) σ G →
       ∀ {O : VSet} {Γ : Ctx}, PTyped P.D NCtx.empty O Γ G → Good P cls root G →
         GInv P cls root Δ Γ σ → (∀ x, O x → Γ x ≠ none) →
         Derives P cls (WAdom P cls root Δ) σ G ∧
+          (∀ I, TClosed P cls root Δ I → TBody P (WAdom P cls root Δ) I σ G) ∧
           ∀ x τ m, O x → Γ x = some (τ, m) → WAdom P cls root Δ τ (σ.app x) := by
   intro σ G h
   induction h with
@@ -313,7 +396,7 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
     intro O Γ ht _ hσ _
     cases ht with
     | nil hO =>
-      refine ⟨.nil, fun x τ m hx hm => ?_⟩
+      refine ⟨.nil, fun _ _ => .nil, fun x τ m hx hm => ?_⟩
       obtain ⟨τ', hτ'⟩ := Ctx.isG_iff.mp (hO x hx)
       rw [hm] at hτ'
       simp only [Option.some.injEq, Prod.mk.injEq] at hτ'
@@ -366,8 +449,8 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
         split
         · exact fun e => hO x hx (Ctx.mark_eq_none.mp e)
         · exact hO x hx
-      obtain ⟨hd, hobl⟩ := ih ht' hgood' hσ' hO'
-      refine ⟨.unify heq hd, fun x τ m hx hm => ?_⟩
+      obtain ⟨hd, htb, hobl⟩ := ih ht' hgood' hσ' hO'
+      refine ⟨.unify heq hd, fun I hI => .unify heq (htb I hI), fun x τ m hx hm => ?_⟩
       obtain ⟨m', hm'⟩ := Ctx.markEq_some (t₁ := t₁) (t₂ := t₂) hm
       exact hobl x τ m' hx hm'
   | @ex σ x τ G v hv _ ih =>
@@ -388,11 +471,11 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
         · rcases hy with hy | hy
           · simpa [Ctx.ext, hyx] using hO y hy
           · exact absurd hy hyx
-      obtain ⟨hd, hobl⟩ := ih ht' hgood.ex hσ' hO'
+      obtain ⟨hd, htb, hobl⟩ := ih ht' hgood.ex hσ' hO'
       have hvx : WAdom P cls root Δ τ v := by
         have := hobl x τ .u (Or.inr rfl) (by simp [Ctx.ext])
         rwa [Subst.app_upd_self] at this
-      refine ⟨.ex v hvx hd, fun y τ' m hy hm => ?_⟩
+      refine ⟨.ex v hvx hd, fun I hI => .ex v hvx (htb I hI), fun y τ' m hy hm => ?_⟩
       have hyx : y ≠ x := fun e => hO y hy (e ▸ hx)
       have := hobl y τ' m (Or.inl hy) (by simp [Ctx.ext, hyx, hm])
       rwa [Subst.app_upd_ne _ hyx] at this
@@ -410,8 +493,8 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
           exact hinp e₀ he₀)
       rw [hnil] at ht'
       simp only [Term.varsL, Ctx.mark_nil] at ht'
-      obtain ⟨hd, hobl⟩ := ih ht' hgood' hσ hO
-      exact ⟨.builtin hb hc hd, hobl⟩
+      obtain ⟨hd, htb, hobl⟩ := ih ht' hgood' hσ hO
+      exact ⟨.builtin hb hc hd, fun I hI => .builtin hb hc (htb I hI), hobl⟩
   | @call σ p ū G c σ' hc hlen₀ hpar _ _ ihb ihg =>
     intro O Γ ht hgood hσ hO
     cases ht with
@@ -419,13 +502,16 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
       obtain ⟨hargs, hreach, hgood'⟩ := hgood.call_user
       obtain ⟨sig₀, hsig₀, hout⟩ := he.outs p.sym hreach
       have hout₁ : ∀ e, e ∈ sig₀ → e.1 = .out := fun e he' => (hout e he').1
-      have hcok := hok.pred p.sym sig₀ hsig₀ c hc
-      -- the callee's body, from the head context of a clause with outputs only
-      obtain ⟨hdb, hparams⟩ := ihb hcok.typed (clause_good he hreach hc)
-        (ginv_head hout₁ σ') (qparamObl_dom sig₀ c.1)
-      obtain ⟨sig, ⟨sig₀', hsig₀', _, rfl⟩, hqa, rfl⟩ := hq
+      obtain ⟨sig, ⟨sig₀', hsig₀', hinst, rfl⟩, hqa, rfl⟩ := hq
       rw [hsig₀] at hsig₀'
       cases hsig₀'
+      have hcok := hok.pred p.sym sig₀ hsig₀ c hc
+      -- the callee's clause, read at the instance of the call, is typed (Lemma 10(a))
+      have hcok' : PureClauseOk P.D sig₀ c.1 (c.2.tsubst p.inst) := by
+        have := PureClauseOk.inst hD hinst hcok
+        rwa [Schema.inst_of_closed (fun e he' => (hout e he').2)] at this
+      obtain ⟨hdb, htbb, hparams⟩ := ihb hcok'.typed ((clause_good he hreach hc).tsubst p.inst)
+        (ginv_head hout₁ σ') (qparamObl_dom sig₀ c.1)
       have hlen : (Schema.inst sig₀ p.inst).length = ū.length := QArgs.length_eq hqa
       have hallOut : ∀ e, e ∈ Schema.inst sig₀ p.inst → e.1 = .out := by
         intro e he'
@@ -459,85 +545,54 @@ theorem derives_adom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NC
           exact hσ x τ hm₀
       have hO' : ∀ x, O x → (Γ.mark (Term.varsL ū)) x ≠ none :=
         fun x hx e => hO x hx (Ctx.mark_eq_none.mp e)
-      obtain ⟨hdg, hobl⟩ := ihg ht' hgood' hσ' hO'
-      refine ⟨.call σ' hc hlen₀ hpar hdb hdg, fun x τ m hx hm => ?_⟩
-      obtain ⟨m', hm'⟩ := Ctx.mark_some (xs := Term.varsL ū) hm
-      exact hobl x τ m' hx hm'
+      have hw : ∀ y τ m, qparamCtx sig₀ c.1 y = some (τ, m) → WAdom P cls root Δ τ (σ'.app y) :=
+        fun y τ m hy => hparams y τ m
+          (qparamObl_allOut sig₀ c.1 hout₁ hcok.arity.symm y (qparamCtx_mem hy)) hy
+      have hrows := rows_of_params (Δ := Δ) hcok.arity hcok.linear hw
+      obtain ⟨hdg, htbg, hobl⟩ := ihg ht' hgood' hσ' hO'
+      refine ⟨.call σ' hc hlen₀ hpar hdb hdg, fun I hI => .call ?_ (htbg I hI),
+        fun x τ m hx hm => ?_⟩
+      · have := hI p.sym sig₀ c σ' p.inst hreach hsig₀ hc hinst hrows.1
+          (fun y hy => hrows.2 _ (List.mem_map_of_mem hy)) (htbb I hI)
+        rwa [params_eq_actuals hlen₀ hcok.linear hpar] at this
+      · obtain ⟨m', hm'⟩ := Ctx.mark_some (xs := Term.varsL ū) hm
+        exact hobl x τ m' hx hm'
 
-/-- A variable of a head context is a parameter. -/
-theorem qparamCtx_mem : ∀ {sig : List (IO × Ty)} {ys : List Var} {y : Var} {τ : Ty} {m : Mode},
-    qparamCtx sig ys y = some (τ, m) → y ∈ ys
-  | [], _, _, _, _, h => by simp [qparamCtx, Ctx.empty] at h
-  | _ :: _, [], _, _, _, h => by simp [qparamCtx, Ctx.empty] at h
-  | (_, _) :: _, y' :: _, y, _, _, h => by
-    simp only [qparamCtx, Ctx.ext] at h
-    by_cases e : y = y'
-    · subst e; exact List.mem_cons_self
-    · simp only [e, ↓reduceIte] at h
-      exact List.mem_cons_of_mem _ (qparamCtx_mem h)
-
-/-- The parameters of a clause instance that the model derives: constants of the active
-domain, of the types of the signature. -/
-theorem params_wadom (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx}
-    {q : Sym} (hq : PReach cls root q) {sig : List (IO × Ty)}
-    (hsig : P.D.predSig q = some sig) {c : List Var × Goal} (hc : c ∈ cls q) {σ' : Subst}
-    (hb : Derives P cls (WVal P Δ) σ' c.2) :
-    Derives P cls (WAdom P cls root Δ) σ' c.2 ∧
+/-- The parameters of a clause instance that the model derives, read at an instance
+substitution: constants of the active domain, of the types of the signature; and its body
+is the body of an instance of `T_root` in every set closed under `T_root`. -/
+theorem params_wadom (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} {q : Sym} (hq : PReach cls root q) {sig : List (IO × Ty)}
+    (hsig : P.D.predSig q = some sig) {c : List Var × Goal} (hc : c ∈ cls q) {s : Inst}
+    (hs : InstSubst P.D s) {σ' : Subst} (hb : Derives P cls (WVal P Δ) σ' (c.2.tsubst s)) :
+    Derives P cls (WAdom P cls root Δ) σ' (c.2.tsubst s) ∧
+      (∀ I, TClosed P cls root Δ I → TBody P (WAdom P cls root Δ) I σ' (c.2.tsubst s)) ∧
       ∀ y τ m, qparamCtx sig c.1 y = some (τ, m) → WAdom P cls root Δ τ (σ'.app y) := by
   obtain ⟨sig₀, hsig₀, hout⟩ := he.outs q hq
   rw [hsig] at hsig₀
   cases hsig₀
   have hout₁ : ∀ e, e ∈ sig → e.1 = .out := fun e he' => (hout e he').1
   have hcok := hok.pred q sig hsig c hc
-  obtain ⟨hdb, hparams⟩ := derives_adom hok he hb hcok.typed (clause_good he hq hc)
-    (ginv_head hout₁ σ') (qparamObl_dom sig c.1)
-  exact ⟨hdb, fun y τ m hy => hparams y τ m
+  have hcok' : PureClauseOk P.D sig c.1 (c.2.tsubst s) := by
+    have := PureClauseOk.inst hD hs hcok
+    rwa [Schema.inst_of_closed (fun e he' => (hout e he').2)] at this
+  obtain ⟨hdb, htb, hparams⟩ := derives_adom hok hD he hb hcok'.typed
+    ((clause_good he hq hc).tsubst s) (ginv_head hout₁ σ') (qparamObl_dom sig c.1)
+  exact ⟨hdb, htb, fun y τ m hy => hparams y τ m
     (qparamObl_allOut sig c.1 hout₁ hcok.arity.symm y (qparamCtx_mem hy)) hy⟩
-
-/-- The values of the parameters of a head, in order, are constants of the active domain
-of the types of the signature. -/
-theorem rows_of_params {Δ : NCtx} {σ' : Subst} : ∀ {sig : List (IO × Ty)} {ys : List Var},
-    ys.length = sig.length → ys.Nodup →
-    (∀ y τ m, qparamCtx sig ys y = some (τ, m) → WAdom P cls root Δ τ (σ'.app y)) →
-    TyL P.D Δ Ctx.empty (ys.map σ'.app) (sig.map Prod.snd) ∧
-      ∀ v, v ∈ ys.map σ'.app → Adom cls root v
-  | [], [], _, _, _ => ⟨.nil, by simp⟩
-  | (io, τ) :: sig, y :: ys, hl, hnd, hw => by
-    have hy : y ∉ ys := (List.nodup_cons.1 hnd).1
-    have h0 := hw y τ (if io = .inp then .g else .u) (by simp [qparamCtx, Ctx.ext])
-    have ih := rows_of_params (sig := sig) (ys := ys) (by simpa using hl) (List.nodup_cons.1 hnd).2
-      (fun z τ' m hz => hw z τ' m (by
-        have hzy : z ≠ y := fun e => hy (e ▸ qparamCtx_mem hz)
-        simp [qparamCtx, Ctx.ext, hzy, hz]))
-    refine ⟨.cons h0.2 ih.1, fun v hv => ?_⟩
-    rw [List.map_cons, List.mem_cons] at hv
-    rcases hv with rfl | hv
-    · exact h0.1
-    · exact ih.2 v hv
-  | [], _ :: _, hl, _, _ => by simp at hl
-  | _ :: _, [], hl, _, _ => by simp at hl
-
-/-- For a linear head and `σ'` that maps each parameter to its actual under `σ`, the
-values of the parameters, in order, are the actuals under `σ`. -/
-theorem params_eq_actuals {ys : List Var} {ū : List Term} {σ σ' : Subst}
-    (hlen : ys.length = ū.length) (hnd : ys.Nodup)
-    (hpar : ∀ y, Subst.zip ys ū y ≠ none → σ'.app y = ((Subst.zip ys ū).app y).subst σ) :
-    ys.map σ'.app = Term.substL σ ū := by
-  rw [Term.substL_eq_map, ← Subst.zip_map_self hlen hnd, List.map_map]
-  apply List.map_congr_left
-  intro y hy
-  exact hpar y (Subst.zip_ne_none hlen hy)
 
 /-! ### Lemma 7 -/
 
-/-- An atom of a reachable predicate in the model is in `lfp(T_root)`. -/
-theorem model_inExt (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx} {q : Sym}
-    (hq : PReach cls root q) {vs : List Term} (h : Model P cls Δ q vs) :
-    InExt P cls root Δ q vs := by
+/-- An atom of a reachable predicate in the model is in `lfp(T_root)`, at the same
+instance. -/
+theorem model_inExt (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} {q : Sym} (hq : PReach cls root q) {vs : List Term}
+    (h : Model P cls Δ q vs) : InExt P cls root Δ q vs := by
+  obtain ⟨s, hs, h⟩ := h
   cases h with
   | call σ' hc hlen hpar hb _ =>
     obtain ⟨sig, hsig, _⟩ := he.outs q hq
-    exact .call σ' hc hlen hpar (params_wadom hok he hq hsig hc hb).1 .nil
+    exact ⟨s, hs, .call σ' hc hlen hpar (params_wadom hok hD he hq hsig hc hs hb).1 .nil⟩
 
 /-- The witnesses of `T_root` are values of the world. -/
 theorem WAdom.wval {Δ : NCtx} {τ : Ty} {v : Term} (hv : WAdom P cls root Δ τ v) :
@@ -546,48 +601,54 @@ theorem WAdom.wval {Δ : NCtx} {τ : Ty} {v : Term} (hv : WAdom P cls root Δ τ
 
 /-- An atom of `lfp(T_root)` is in the model. -/
 theorem inExt_model {Δ : NCtx} {q : Sym} {vs : List Term} (h : InExt P cls root Δ q vs) :
-    Model P cls Δ q vs :=
-  Derives.mono (fun _ _ hv => hv.wval) h
+    Model P cls Δ q vs := by
+  obtain ⟨s, hs, h⟩ := h
+  exact ⟨s, hs, Derives.mono (fun _ _ hv => hv.wval) h⟩
 
 /-- **Lemma 7 (Active-domain adequacy).** For a predicate `q` reachable from a
 GPU-eligible `root`, `q(vs)` is in the model `M_{Cls,Δ}` exactly when it is in
 `lfp(T_root)`. -/
-theorem lemma7 (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx} {q : Sym}
-    (hq : PReach cls root q) (vs : List Term) :
+theorem lemma7 (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} {q : Sym} (hq : PReach cls root q) (vs : List Term) :
     Model P cls Δ q vs ↔ InExt P cls root Δ q vs :=
-  ⟨model_inExt hok he hq, inExt_model⟩
+  ⟨model_inExt hok hD he hq, inExt_model⟩
 
 /-- **Lemma 7, the rows.** The arguments of an atom of a reachable predicate in the model
 are constants of the active domain, each of the type of its column, although the
 universes of the column types may contain names. -/
-theorem lemma7_rows (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx}
-    {q : Sym} (hq : PReach cls root q) {vs : List Term} (h : Model P cls Δ q vs)
+theorem lemma7_rows (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} {q : Sym} (hq : PReach cls root q) {vs : List Term} (h : Model P cls Δ q vs)
     {sig : List (IO × Ty)} (hsig : P.D.predSig q = some sig) :
     TyL P.D Δ Ctx.empty vs (sig.map Prod.snd) ∧ ∀ v, v ∈ vs → Adom cls root v := by
+  obtain ⟨s, hs, h⟩ := h
   cases h with
   | @call _ _ _ _ c σ' hc hlen hpar hb _ =>
     have hcok := hok.pred q sig hsig c hc
-    obtain ⟨_, hw⟩ := params_wadom hok he hq hsig hc hb
+    obtain ⟨_, _, hw⟩ := params_wadom hok hD he hq hsig hc hs hb
     have hvs : c.1.map σ'.app = vs := by
       rw [params_eq_actuals hlen hcok.linear hpar, Term.substL_empty]
     rw [← hvs]
     exact rows_of_params hcok.arity hcok.linear hw
 
+/-- `lfp(T_root)` is the same in every world. -/
+theorem InExt.world {Δ Δ' : NCtx} {q : Sym} {vs : List Term} (h : InExt P cls root Δ q vs) :
+    InExt P cls root Δ' q vs := by
+  obtain ⟨s, hs, h⟩ := h
+  exact ⟨s, hs, Derives.mono (fun _ _ hv => hv.world) h⟩
+
 /-- **Lemma 7, the world.** Whether an atom of a reachable predicate is in the model does
 not depend on the world. -/
-theorem lemma7_world (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ Δ' : NCtx}
-    {q : Sym} (hq : PReach cls root q) (vs : List Term) :
+theorem lemma7_world (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ Δ' : NCtx} {q : Sym} (hq : PReach cls root q) (vs : List Term) :
     Model P cls Δ q vs ↔ Model P cls Δ' q vs :=
-  ⟨fun h => inExt_model (root := root) (Derives.mono (fun _ _ hv => hv.world)
-      (model_inExt hok he hq h)),
-   fun h => inExt_model (root := root) (Derives.mono (fun _ _ hv => hv.world)
-      (model_inExt hok he hq h))⟩
+  ⟨fun h => inExt_model (model_inExt hok hD he hq h).world,
+   fun h => inExt_model (model_inExt hok hD he hq h).world⟩
 
-/-! ### `InExt` is the least fixpoint of `T_root` -/
+/-! ### `InExtAt` is the least fixpoint of `T_root` -/
 
-/-- A body that holds in `InExt` is derived with the witnesses of `T_root`. -/
+/-- A body that holds in `InExtAt` is derived with the witnesses of `T_root`. -/
 theorem TBody.derives {Δ : NCtx} {σ : Subst} {G : Goal}
-    (h : TBody P (WAdom P cls root Δ) (fun q vs => InExt P cls root Δ q vs) σ G) :
+    (h : TBody P (WAdom P cls root Δ) (fun p vs => InExtAt P cls root Δ p vs) σ G) :
     Derives P cls (WAdom P cls root Δ) σ G := by
   induction h with
   | nil => exact .nil
@@ -604,56 +665,36 @@ theorem TBody.derives {Δ : NCtx} {σ : Subst} {G : Goal}
       rw [hpar' y (by rw [hz]; simp), Subst.app_of_some hz, Term.subst_empty,
         Subst.app_of_some hu]
 
-/-- `InExt` is closed under `T_root`. -/
+/-- `InExtAt` is closed under `T_root`. -/
 theorem inExt_closed {Δ : NCtx} :
-    TClosed P cls root Δ (fun q vs => InExt P cls root Δ q vs) := by
-  intro q sig c σ _ _ hc _ _ hbody
+    TClosed P cls root Δ (fun p vs => InExtAt P cls root Δ p vs) := by
+  intro q sig c σ s _ _ hc _ _ _ hbody
   refine .call σ hc (by simp) (fun y hy => ?_) hbody.derives .nil
   have hz := Subst.zip_map_app σ (Subst.zip_dom c.1 _ y hy)
   rw [Subst.app_of_some hz, Term.subst_empty]
 
-/-- A derivation with the witnesses of `T_root` is a body that holds in every set closed
-under `T_root`. -/
-theorem Derives.tbody (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx}
-    {I : Sym → List Term → Prop} (hI : TClosed P cls root Δ I) {σ : Subst} {G : Goal}
-    (h : Derives P cls (WAdom P cls root Δ) σ G) :
-    (∀ q, G.Calls q → PReach cls root q) → TBody P (WAdom P cls root Δ) I σ G := by
-  induction h with
-  | nil => intro _; exact .nil
-  | unify he' _ ih => intro hr; exact .unify he' (ih hr)
-  | ex v hv _ ih => intro hr; exact .ex v hv (ih hr)
-  | builtin hb hc _ ih => intro hr; exact .builtin hb hc (ih hr)
-  | @call σ p ū G c σ' hc hlen hpar hb _ ihb ihg =>
-    intro hr
-    have hreach : PReach cls root p.sym := hr p.sym (Or.inl rfl)
-    obtain ⟨sig, hsig, _⟩ := he.outs p.sym hreach
-    have hcok := hok.pred p.sym sig hsig c hc
-    obtain ⟨_, hw⟩ := params_wadom hok he hreach hsig hc (Derives.mono (fun _ _ hv => hv.wval) hb)
-    have hrows := rows_of_params hcok.arity hcok.linear hw
-    have hhead := hI p.sym sig c σ' hreach hsig hc hrows.1
-      (fun y hy => hrows.2 _ (List.mem_map_of_mem hy))
-      (ihb fun q' hq' => .step hreach hc hq')
-    rw [params_eq_actuals hlen hcok.linear hpar] at hhead
-    exact .call hhead (ihg fun q' hq' => hr q' (Or.inr hq'))
-
-/-- `InExt` is contained in every set of atoms closed under `T_root`: it is the least
+/-- `InExtAt` is contained in every set of atoms closed under `T_root`: it is the least
 one, and by Knaster–Tarski the least fixpoint `lfp(T_root)`. -/
-theorem inExt_least (hok : P.ClausesOk cls) (he : Eligible P cls root) {Δ : NCtx}
-    {I : Sym → List Term → Prop} (hI : TClosed P cls root Δ I) {q : Sym}
-    (hq : PReach cls root q) {vs : List Term} (h : InExt P cls root Δ q vs) : I q vs := by
-  have := Derives.tbody hok he hI h (fun q' hq' => by
-    simp only [Goal.Calls, Ref.plain] at hq'
-    rcases hq' with rfl | h
-    · exact hq
-    · exact absurd h (by simp))
-  cases this with
-  | call hI' _ => rwa [Term.substL_empty] at hI'
+theorem inExt_least (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P cls root)
+    {Δ : NCtx} {I : Ref → List Term → Prop} (hI : TClosed P cls root Δ I) {q : Sym}
+    (hq : PReach cls root q) {s : Inst} (hs : InstSubst P.D s) {vs : List Term}
+    (h : InExtAt P cls root Δ ⟨q, s⟩ vs) : I ⟨q, s⟩ vs := by
+  cases h with
+  | @call _ _ _ _ c σ' hc hlen hpar hb _ =>
+    obtain ⟨sig, hsig, _⟩ := he.outs q hq
+    have hcok := hok.pred q sig hsig c hc
+    obtain ⟨_, htb, hw⟩ :=
+      params_wadom hok hD he hq hsig hc hs (Derives.mono (fun _ _ hv => hv.wval) hb)
+    have hrows := rows_of_params (Δ := Δ) hcok.arity hcok.linear hw
+    have := hI q sig c σ' s hq hsig hc hs hrows.1
+      (fun y hy => hrows.2 _ (List.mem_map_of_mem hy)) (htb I hI)
+    rwa [params_eq_actuals hlen hcok.linear hpar, Term.substL_empty] at this
 
 /-! ### The rows of `ext(p)` are well-typed -/
 
 /-- Where `bulkExt` is `ext(p)` of GPU-eligible predicates, its rows are well-typed: the
 standing hypothesis `bulkTyped` of `Program.OkC` holds. -/
-theorem bulkTyped_of_ext (hok : P.ClausesOk cls)
+theorem bulkTyped_of_ext (hok : P.ClausesOk cls) (hD : P.D.DataWF)
     (hext : ∀ p ā, P.bulkExt p ā → Eligible P cls p ∧ InExt P cls p NCtx.empty p ā) :
     ∀ p sig ā, HasPredSig P.D (.user p) sig → P.bulkExt p.sym ā →
       TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd) := by
@@ -664,6 +705,6 @@ theorem bulkTyped_of_ext (hok : P.ClausesOk cls)
   rw [hsig₀] at hsig₁
   cases hsig₁
   rw [Schema.inst_of_closed (fun e he' => (hout e he').2)]
-  exact (lemma7_rows hok he .refl (inExt_model hin) hsig₀).1
+  exact (lemma7_rows hok hD he .refl (inExt_model hin) hsig₀).1
 
 end StreamLog

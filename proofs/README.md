@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-15): `lake build` succeeds (88 jobs)
+State of the build (v0.11, 2026-12-15): `lake build` succeeds (90 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4598 constants, among them 2120 theorems and 1900
+with `Lean.collectAxioms` (4669 constants, among them 2156 theorems and 1935
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -75,9 +75,10 @@ statement at present (see "Open").
 | `Traverse` | Lemma 8, the second part: a node with a finite subtree is traversed in finitely many steps, yielding the answers of the success leaves below it in left-to-right order (`traverse_finite`); a node with an infinite subtree is never left (`traverse_infinite`); at the root, a finite tree is exhausted with all its answers and an infinite one never (`lemma8_finite_root`, `lemma8_infinite_root`) |
 | `Variants` | Fresh variants exist (§1.7): a renaming apart from any finite set (`Ren.apart`, from transpositions `Ren.swap`); `VariantsExist` for the variants of §1.7 (`variantsExist_of_clauses`); Lemma 5(b) without hypotheses for them (`lemma5_b_progress_clauses`) |
 | `RenameTask` | §3.1: the typing of a task is invariant under its renaming, its search status included (`TaskTyped.ren`, `WT.ren_task`, `theorem1_ren`); mgus and the reference traversal are equivariant (`IsMgu.ren`, `SStep.ren`, `DStep.ren`, `Trav.ren`); the variants of §1.7 as a relation (`clauseVariants`) satisfy the hypotheses this needs |
-| `LeastModel` | §3.4 *Declarative semantics* and §3.6, from the clauses as written: derivations by ground clause instances (`Derives`, with the witnesses of `∃` as a parameter), the least model `M_{Cls,Δ}` (`Model`), `Reach(p)` (`PReach`), the active domain (`Adom`), `lfp(T_p)` (`InExt`), the instances of `T_p` (`TBody`, `TClosed`), and GPU eligibility (`Eligible`) |
+| `LeastModel` | §3.4 *Declarative semantics* and §3.6, from the clauses as written: derivations by ground clause instances, a call reading the clauses of the called predicate at the instance recorded at the call (`Derives`, with the witnesses of `∃` as a parameter), the least model `M_{Cls,Δ}` at an instance (`ModelAt`) and at some instance (`Model`), `Reach(p)` (`PReach`), the active domain (`Adom`), `lfp(T_p)` (`InExtAt`, `InExt`), the instances of `T_p` (`TBody`, `TClosed`), and GPU eligibility (`Eligible`) |
 | `RegressionBulk` | §4.5, the cases about the least model: R25's model half (`FxB.R25.not_model`, and `p25` is not eligible), R12's model half (`FxB.R12.model`); `p21` of R21 is eligible with `p21(1)` in `lfp(T_p21)`, so `Eligible` is not vacuous |
-| `Bulk` | Lemma 7 (`lemma7`, `lemma7_rows`, `lemma7_world`); `InExt` is the least set closed under `T_p` (`inExt_closed`, `inExt_least`); `bulkTyped` from `ext(p)` (`bulkTyped_of_ext`) |
+| `Bulk` | Lemma 7 (`lemma7`, `lemma7_rows`, `lemma7_world`); `InExtAt` is the least set closed under `T_p` (`inExt_closed`, `inExt_least`); `bulkTyped` from `ext(p)` (`bulkTyped_of_ext`) |
+| `Theorem5` | Theorem 5(a), soundness (`theorem5_a`, `theorem5_a_model`): proof trees over variants are derivations over the clauses as written (`Holds.derives`, through `Derives.pull` for the renaming of variables, `PTyped.names_nil` for names, `Goal.ArityOk` for arities) |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
 ## Map of §4
@@ -136,7 +137,7 @@ section; **part** partly; **—** not formulated.
 | Lemma 6(c), the traversal | `lemma6_c`: two traversals that exhaust the tree end with the same `Y`; two configurations with one answer yielded have yielded the same one; exhaustion without an answer excludes any answer. The tree's shape: nodes at one path are variants (`Node.variant`), a success leaf has one answer substitution (`AnswerAt.unique`) | `Tree` | P\* (`TreeOk`: `Program.Ok`, `clauseVariants`, `InterpGround`, the root well-moded) |
 | Lemma 6(c), collection | `lemma6_c_collection`: a task in status `srch([], A)` under `d = all(t : p(ū))` in a well-typed state (`SearchInv`) has collected `{ tη \| η ∈ Y }`, `Y` the answer sequence of the exhausted traversal; `lemma6_c_collection₂`: two such tasks with the same query and template have collected the same set | `Levels` | P\* (`TreeOk`) |
 | Lemma 6(c), action | `lemma6_c_action`: the set value that R-ALL-DONE and R-ALL-FAIL compare with `d` is the set value of `{ tη \| η ∈ Y }`, one term for the query and the template; `lemma6_c_action₂`: two such tasks with the same destination meet the same set value, so both continue or both raise `fail`. For `once` and `if` the levels are the traversal's: the first answer is unique (`lemma6_c`), mgus are unique up to renaming (`IsMgu.variant`) | `Levels` | P\* (`TreeOk`; `≺` a strict total order on the collected values, `Program.StrictTotalOn`, which §1.2 gives on the name-free values of a type and the development does not assume of `Program.lt`) |
-| Lemma 7 | `lemma7`: for a predicate `q` reachable from a GPU-eligible `p`, `q(v̄)` is in `M_{Cls,Δ}` iff it is in `lfp(T_p)` (`Model` ↔ `InExt`); `lemma7_rows`: its arguments are constants of the active domain, each of the type of its column, though the universes may contain names; `lemma7_world`: membership does not depend on `Δ`. `InExt` is `lfp(T_p)`: closed under `T_p` (`inExt_closed`) and contained in every set closed under it (`inExt_least`), so by Knaster–Tarski the least fixpoint. The proof follows the mode derivation of each clause (`derives_adom`), as the sketch does, with the types carried along. Both sides are defined from the clauses as written (`LeastModel`); the model is read at the types written in the clauses, which for the eligible fragment, whose signatures are closed, is the model of §3.4 | `Bulk` | P\* (`Program.ClausesOk`; `Eligible`, as §3.6 states it) |
+| Lemma 7 | `lemma7`: for a predicate `q` reachable from a GPU-eligible `p`, `q(v̄)` is in `M_{Cls,Δ}` iff it is in `lfp(T_p)` (`Model` ↔ `InExt`); `lemma7_rows`: its arguments are constants of the active domain, each of the type of its column, though the universes may contain names; `lemma7_world`: membership does not depend on `Δ`. `InExt` is `lfp(T_p)`: closed under `T_p` (`inExt_closed`) and contained in every set closed under it (`inExt_least`), so by Knaster–Tarski the least fixpoint. The proof follows the mode derivation of each clause (`derives_adom`), as the sketch does, with the types carried along. Both sides are defined from the clauses as written (`LeastModel`), each call reading the called clauses at its instance, typed there by Lemma 10(a) (`PureClauseOk.inst`) | `Bulk` | P\* (`Program.ClausesOk`, `DataWF`; `Eligible`, as §3.6 states it) |
 | Lemma 8, (I1) without "is a node of `𝒯`" | `Trav.inv'`, `lemma5_trav'` (unprimed: with `MguTyped`) | `Search` | P\* (`Program.Ok`) |
 | Lemma 8, (I2) | `lemma8_I2`: the entries of every configuration are nodes of `𝒯`, at paths pairwise in left-to-right order (`PathLeft.not_prefix`: distinct, none an ancestor of another) | `Tree` | P\* (`TreeOk`) |
 | Lemma 8, (I3) | `lemma8_I3`: the nodes to the left of the stack are finitely many and closed under descendants; `Y` lists the answer substitutions of the success leaves to the left, in left-to-right order, one per leaf; every other success leaf is an entry or a descendant of one. `lemma8_exhausted`: with the stack empty, the whole tree is finite and `Y` lists every success leaf. "Completely visited" is read as this; that each node to the left once stood on a stack is not stated | `Tree` | P\* (`TreeOk`) |
@@ -165,8 +166,9 @@ section; **part** partly; **—** not formulated.
 | Theorem 1 for `Δ ⊢ S` of v0.10.1 (§4.1 with E1: closed types in the world, in the contexts of the tasks and in the types written in their processes) | `theorem1_closed`, `theorem1_closed_star`; initial state `initial_wtc` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
 | Theorem 1 on the clauses as written: a variant of a well-typed clause is well-typed (§1.7, §2.1) | `theorem1_clauses`, `theorem1_closed_clauses`; `Program.OkC.ok` (`Program.OkC` gives `Program.Ok`), `PureClauseOk.ren`, `ProcClauseOk.ren`, `Typed.ren`; `VariantsClosed` from `Program.VariantsOf.closed` | `Rename` | P\* (`Program.OkC`: the clauses as written are well-typed, the variants the rules take are variants of them, `DataWF`, `ExtClosed`, (B1)–(B4)) |
 | Theorem 1 for tasks identified up to renaming (§3.1): a renamed task, its search status included, is typed when the task is | `theorem1_ren`; `WT.ren_task`, `TaskTyped.ren`; `Trav.ren`, `SStep.ren`, `IsMgu.ren` | `RenameTask` | P\* (`Program.Ok`, `VariantsRen`, `InterpGround`; both hold for the variants of §1.7, `clauseVariants_ren`, and for interpretations that are sets of values) |
-| `bulkTyped` of `Program.OkC` (the rows of `ext(p)` are typed tuples of constants), from `ext(p)` as defined | `bulkTyped_of_ext`: where every row of `bulkExt` is a row of `lfp(T_p)` of an eligible `p` | `Bulk` | P\* (`Program.ClausesOk`) |
-| Corollary 1.1, Theorems 2–5 | | | — (not in Stage 1-L) |
+| `bulkTyped` of `Program.OkC` (the rows of `ext(p)` are typed tuples of constants), from `ext(p)` as defined | `bulkTyped_of_ext`: where every row of `bulkExt` is a row of `lfp(T_p)` of an eligible `p` | `Bulk` | P\* (`Program.ClausesOk`, `DataWF`) |
+| Theorem 5(a) | `theorem5_a`: at the success leaf of every path of the search tree of a well-moded query `p(ū)`, whether depth-first search reaches it or not, the answer `r` is ground, is `ū` under the unifiers of the path, and `p(r)` is derived by ground instances of the clauses as written (`Derives`), so it is in `⟦p⟧` for a built-in and in the model at the instance of the query for a declared `p` (`theorem5_a_model`: `ModelAt`, `Model`). Since `r` is ground, `p(r)` is the only ground instance of `p(ū)η`. From Lemma 5(e3) (`Holds.derives`) | `Theorem5` | P\* (`Program.OkC`, `InterpGround`) |
+| Corollary 1.1, Theorems 2–4, Theorem 5(b)–(f) | | | — (Theorems 4 and 5 are 0.3's; Corollary 1.1, Theorems 2 and 3 are 0.4's) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
 R-UNIFY, R-SEND, R-SEND-BLK, R-OUT, R-RECV, R-RECV-EMPTY, R-IN, R-BIND,
@@ -309,6 +311,7 @@ well-formed judgments, identification of tasks up to renaming).
 | `bulkTyped`: tables and GPU-eligible predicates have closed signatures, so the instance at a call is the signature; the hypothesis is stated for the instance at the call. Since 2026-12-15 it is a theorem where `bulkExt` is `ext(p)` (`bulkTyped_of_ext`) | `ConfigTyping`, `Bulk` | States (§1.9, §3.6) |
 | `Eligible P cls p` is GPU eligibility as §3.6 states it, on the clauses as written: every predicate reachable from `p` is declared with outputs only, at closed types; every term of a reachable clause is a variable or a constant (`.const`; no constructor, no set value); every built-in called there is a test (all its positions inputs). The static layer's `Decls.gpuEligible` stays abstract; that it implies `Eligible` is not stated | `LeastModel` | States (§3.6) |
 | A clause instance has the arity of its clause (`Derives.call` asks `c.1.length = ū.length`), so the model holds atoms of the declared arity only | `LeastModel` | States (§3.4) |
+| The model is typed "by some closed instance of its signature" (§3.4). `ModelAt` derives at the instance of the call, `Model` at some instance substitution (`InstSubst`), open parameters allowed; a derivation at an instance with open parameters gives one at a closed instance by Lemma 10(a), which is not mechanized. Soundness is stated at the instance of a realized query, which is closed in a well-typed state (Lemma 10(b)) | `LeastModel`, `Theorem5` | States (§3.4, §1.9) |
 
 ## Findings and remarks against the specification
 
@@ -379,8 +382,9 @@ Theorems 2–5 are outside it: they are about `ext(p)`, devices and the
 runtime, and the ROADMAP places them with the bulk and process layers.
 
 The bulk layer (ROADMAP 0.3) started on 2026-12-15 with Lemma 7 (`Bulk`), on
-a least model defined from the clauses as written (`LeastModel`). Next are
-Theorem 5 (soundness of the search with respect to that model, from Lemma
-5(e3), whose proof trees `Holds` are over the variants, and completeness
-from Lemma 8) and Theorem 4 (transparency by construction; agreement with a
-terminating depth-first `all` from Theorem 5 and Lemma 7).
+a least model defined from the clauses as written (`LeastModel`), and
+Theorem 5(a), soundness (`Theorem5`). Next are Theorem 5(b), completeness by
+lifting a ground proof to a path of the search tree, and (c)–(f), then
+Theorem 4 (transparency by construction; agreement with a terminating
+depth-first `all` from Theorem 5 and Lemma 7). The register of deferred
+items of the project lists what the mechanization still leaves out.

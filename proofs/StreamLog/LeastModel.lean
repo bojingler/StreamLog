@@ -11,14 +11,18 @@ another (`bulkExt`). Here both meanings are defined from the clauses as written,
   interpretations, and every `∃` with a witness that `W` allows. A call of a declared
   predicate is derived by a clause of it, whose body holds under an environment that
   maps each parameter to the actual under `σ`: a clause instance of the model.
-* `Model P cls Δ q vs`: `q(vs) ∈ M_{Cls,Δ}`, the witnesses ranging over the values of
-  their type in the world `Δ` (§3.4, the universes `Val_Δ(τ)`), at the type written in
-  the binder. For the GPU-eligible fragment, whose signatures are closed, that is the
-  model; a predicate with type parameters is not read at its instances here.
+* `ModelAt P cls Δ p vs`: `p.sym(vs) ∈ M_{Cls,Δ}` at the instance `p.inst`, the
+  witnesses ranging over the values of their type in the world `Δ` (§3.4, the universes
+  `Val_Δ(τ)`). A call reads the clauses of the called predicate at the instance recorded
+  at the call (`c.2.tsubst p.inst`), as S-CALL takes its variants (§1.7, §1.9).
+  `Model P cls Δ q vs`: at some instance substitution. The model of §3.4 asks for a
+  closed instance; a derivation at an instance that leaves parameters open gives one at
+  a closed instance by Lemma 10(a), which is not mechanized here (deferred, D12).
 * `InExt P cls root Δ q vs`: `q(vs) ∈ lfp(T_root)`, the witnesses ranging over the
-  constants of the active domain of `root` of their type (§3.6). `Bulk.lean` proves that
-  it is the least set of atoms closed under the instances of `T_root` (`TClosed`), which
-  is its least fixpoint.
+  constants of the active domain of `root` of their type (§3.6), at some instance
+  substitution as `Model` (`InExtAt` at a given one). `Bulk.lean` proves that `InExtAt`
+  is the least set of atoms closed under the instances of `T_root` (`TClosed`), which is
+  its least fixpoint.
 * `Derives P cls (WVal P Δ)` is `Holds` of `Witness.lean` (the ground proof trees of
   Lemma 5(e3)) with the clauses as written in place of the variants that the search
   takes.
@@ -47,7 +51,8 @@ inductive Derives (P : Program) (cls : Sym → List (List Var × Goal)) (W : Ty 
   | call {σ : Subst} {p : Ref} {ū : List Term} {G : Goal} {c : List Var × Goal} (σ' : Subst) :
       c ∈ cls p.sym → c.1.length = ū.length →
       (∀ y, Subst.zip c.1 ū y ≠ none → σ'.app y = ((Subst.zip c.1 ū).app y).subst σ) →
-      Derives P cls W σ' c.2 → Derives P cls W σ G → Derives P cls W σ (.call (.user p) ū G)
+      Derives P cls W σ' (c.2.tsubst p.inst) → Derives P cls W σ G →
+      Derives P cls W σ (.call (.user p) ū G)
 
 /-- More witnesses, more derivations. -/
 theorem Derives.mono {P : Program} {cls : Sym → List (List Var × Goal)} {W W' : Ty → Term → Prop}
@@ -64,10 +69,32 @@ theorem Derives.mono {P : Program} {cls : Sym → List (List Var × Goal)} {W W'
 def WVal (P : Program) (Δ : NCtx) (τ : Ty) (v : Term) : Prop :=
   (∀ z, z ∉ v.vars) ∧ HasTy P.D Δ Ctx.empty v τ
 
-/-- `q(vs) ∈ M_{Cls,Δ}` (§3.4, *Declarative semantics*). -/
+/-- `p.sym(vs) ∈ M_{Cls,Δ}` at the instance `p.inst` of its signature: derived by a
+clause of `p.sym` read at that instance (§3.4, *Declarative semantics*; §1.9). -/
+def ModelAt (P : Program) (cls : Sym → List (List Var × Goal)) (Δ : NCtx) (p : Ref)
+    (vs : List Term) : Prop :=
+  Derives P cls (WVal P Δ) Subst.empty (.call (.user p) vs .nil)
+
+/-- `q(vs) ∈ M_{Cls,Δ}`: at some instance of the signature of `q`. -/
 def Model (P : Program) (cls : Sym → List (List Var × Goal)) (Δ : NCtx) (q : Sym)
     (vs : List Term) : Prop :=
-  Derives P cls (WVal P Δ) Subst.empty (.call (.user (Ref.plain q)) vs .nil)
+  ∃ s, InstSubst P.D s ∧ ModelAt P cls Δ ⟨q, s⟩ vs
+
+/-- The identity instance changes no goal. -/
+theorem Ref.tsubst_id (r : Ref) : r.tsubst Inst.id = r := by
+  cases r with
+  | mk sym inst =>
+    simp only [Ref.tsubst]
+    congr
+    funext π
+    exact Ty.isubst_id _
+
+@[simp] theorem Goal.tsubst_id : ∀ G : Goal, G.tsubst Inst.id = G
+  | .nil => rfl
+  | .unify _ _ G => by simp only [Goal.tsubst, Goal.tsubst_id G]
+  | .call (.builtin _) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Goal.tsubst_id G]
+  | .call (.user r) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst_id, Goal.tsubst_id G]
+  | .ex _ τ G => by simp only [Goal.tsubst, Ty.isubst_id, Goal.tsubst_id G]
 
 /-! ### Reachability, function-free clauses, the active domain -/
 
@@ -126,10 +153,17 @@ def WAdom (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ
     (τ : Ty) (v : Term) : Prop :=
   Adom cls root v ∧ HasTy P.D Δ Ctx.empty v τ
 
-/-- `q(vs) ∈ lfp(T_root)` (§3.6). -/
+/-- `p.sym(vs) ∈ lfp(T_root)` (§3.6), derived at the instance `p.inst`. -/
+def InExtAt (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
+    (p : Ref) (vs : List Term) : Prop :=
+  Derives P cls (WAdom P cls root Δ) Subst.empty (.call (.user p) vs .nil)
+
+/-- `q(vs) ∈ lfp(T_root)`, at some instance substitution, as `Model`. An eligible predicate
+has a closed signature, so its instances differ only in the instances that its clauses
+record at their calls. -/
 def InExt (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
     (q : Sym) (vs : List Term) : Prop :=
-  Derives P cls (WAdom P cls root Δ) Subst.empty (.call (.user (Ref.plain q)) vs .nil)
+  ∃ s, InstSubst P.D s ∧ InExtAt P cls root Δ ⟨q, s⟩ vs
 
 /-- GPU eligibility of `root` (§3.6), as far as Lemma 7 needs it: every reachable
 predicate is declared with outputs only, at closed types, every term of a reachable clause
@@ -146,8 +180,9 @@ structure Eligible (P : Program) (cls : Sym → List (List Var × Goal)) (root :
 
 /-- The body of a clause instance of `T_root` holds in the set of atoms `I` under `σ`:
 its call atoms are in `I`, its test atoms in their interpretations, its equations relate
-identical terms, and its `∃` variables are mapped to witnesses that `W` allows. -/
-inductive TBody (P : Program) (W : Ty → Term → Prop) (I : Sym → List Term → Prop) :
+identical terms, and its `∃` variables are mapped to witnesses that `W` allows. An atom of
+`I` carries the instance at which it is called (`Ref`). -/
+inductive TBody (P : Program) (W : Ty → Term → Prop) (I : Ref → List Term → Prop) :
     Subst → Goal → Prop where
   | nil {σ : Subst} : TBody P W I σ .nil
   | unify {σ : Subst} {t₁ t₂ : Term} {G : Goal} :
@@ -159,17 +194,18 @@ inductive TBody (P : Program) (W : Ty → Term → Prop) (I : Sym → List Term 
       P.Completes b sch (pick .inp sch.modes (Term.substL σ ū)) (pick .out sch.modes (Term.substL σ ū)) →
       TBody P W I σ G → TBody P W I σ (.call (.builtin b) ū G)
   | call {σ : Subst} {p : Ref} {ū : List Term} {G : Goal} :
-      I p.sym (Term.substL σ ū) → TBody P W I σ G → TBody P W I σ (.call (.user p) ū G)
+      I p (Term.substL σ ū) → TBody P W I σ G → TBody P W I σ (.call (.user p) ū G)
 
 /-- `T_root(I) ⊆ I` (§3.6): `I` contains the head of every instance of a clause of a
-predicate reachable from `root` whose parameters are mapped to constants of the active
-domain, of the types of the signature, and whose body holds in `I` with its `∃`
-variables mapped to such constants. -/
+predicate reachable from `root`, read at an instance substitution `s`, whose parameters
+are mapped to constants of the active domain of the types of the signature and whose body
+holds in `I` with its `∃` variables mapped to such constants. -/
 def TClosed (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
-    (I : Sym → List Term → Prop) : Prop :=
-  ∀ q sig c σ, PReach cls root q → P.D.predSig q = some sig → c ∈ cls q →
+    (I : Ref → List Term → Prop) : Prop :=
+  ∀ q sig c σ s, PReach cls root q → P.D.predSig q = some sig → c ∈ cls q →
+    InstSubst P.D s →
     TyL P.D Δ Ctx.empty (c.1.map σ.app) (sig.map Prod.snd) →
     (∀ y, y ∈ c.1 → Adom cls root (σ.app y)) →
-    TBody P (WAdom P cls root Δ) I σ c.2 → I q (c.1.map σ.app)
+    TBody P (WAdom P cls root Δ) I σ (c.2.tsubst s) → I ⟨q, s⟩ (c.1.map σ.app)
 
 end StreamLog

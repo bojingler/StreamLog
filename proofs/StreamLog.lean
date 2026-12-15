@@ -40,3 +40,4 @@ import StreamLog.Witness
 import StreamLog.LeastModel
 import StreamLog.RegressionBulk
 import StreamLog.Bulk
+import StreamLog.Theorem5
