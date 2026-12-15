@@ -45,5 +45,6 @@ import StreamLog.Completeness
 import StreamLog.Theorem5Tree
 import StreamLog.Leftmost
 import StreamLog.Consumers
+import StreamLog.Theorem4Bisim
 import StreamLog.Theorem4
 import StreamLog.Theorem4b

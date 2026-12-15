@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.19`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.20`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -538,7 +538,10 @@ what `tabled all` and `@gpu all` compute) since `0.2.8`, and the rest of Theorem
 `0.2.19`: (c) for an infinite tree (the traversal yields exactly the leaves to the left of
 the leftmost infinite branch), (d) (the query forms consume the traversal step by step),
 (e) (a search reads no shared state) and (f) (a larger world adds no facts about a smaller
-one). Left of Theorem 4: (b) as a bisimulation over executions, and (c).
+one). Since `0.2.20` Theorem 4 is complete as well: (a) over states, (b) as a weak
+bisimulation with the same traces, and (c) (a divergent `all` never halts, and its traces are
+traces of `tabled all`); left are the outcome labels `✓` and `δ` in the trace equivalence of
+(b).
 
 **Programs that must run.** A points-to analysis on a published set of facts; an
 authorization check over groups and resources, with rules that deny, answering requests in

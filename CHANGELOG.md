@@ -10,10 +10,24 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.19` (2026-12-15), the nineteenth push after the release `0.2.0`; `0.2.18` to
+Version `0.2.20` (2026-12-15), the twentieth push after the release `0.2.0`; `0.2.19` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.20)
+
+- **Theorem 4 complete in Lean.** (a) over states (`Theorem4`): two states that differ only
+  in the keyword of one task, `tabled all` or `@gpu all`, have the same transitions into the
+  same or again such states, and halt alike, a strong bisimulation. (b) as the weak
+  bisimulation of the sketch (`Theorem4Bisim`): a step of the `all` side is a silent step of
+  its search or is matched by the same step of the bulk side; a step of the bulk side is
+  matched by the rest of a finite search and the same step; so the two have the same traces
+  (`theorem4_b_traces`). (c): if the search diverges, the `all` task stays at its query
+  forever, the state never halts, and every trace of it is a trace of `tabled all`
+  (`theorem4_c`), proved without adding the auxiliary task `Ω` to the syntax. Not yet: the
+  outcome labels `✓` and `δ` in the trace equivalence of (b). `lake build` 104 jobs; 4,925
+  constants scanned, only the three standard axioms.
 
 ### Added (0.2.19)
 
