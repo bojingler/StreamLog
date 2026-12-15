@@ -10,9 +10,26 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.6` (2026-12-15), the sixth push after the release `0.2.0`; `0.2.5` to
+Version `0.2.7` (2026-12-15), the seventh push after the release `0.2.0`; `0.2.6` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer come first, before 0.3's language items change it.
+
+### Results of the proof track (0.2.7; 2026-12-15)
+
+- **Theorem 5 holds on the search tree of §3.4 itself**
+  (`proofs/StreamLog/Theorem5Tree.lean`). Soundness and completeness were proved on paths
+  with history, the form Lemma 5 works in; the tree on which Lemma 8 and Lemma 6(c) speak
+  has the same paths. In a well-moded branch every variable of the history still occurs in
+  the goal, so a variable fresh for the branch is fresh for its history. So every success
+  leaf of the tree answers with an instance in the model, and every instance in the model
+  is the answer of a success leaf.
+- **Theorem 5(c) for a finite tree**: the traversal ends with the answers of all success
+  leaves in order (Lemma 8), and those are exactly the query's instances in the model.
+- **Theorem 4(a)** (`proofs/StreamLog/Theorem4.lean`): a task at `@gpu all` and the same
+  task at `tabled all` have the same transitions and raise the same errors. It holds by
+  construction, as the specification says, and validates no backend.
+- `lake build` 96 jobs, no warning; the scan of 4779 constants (2220 theorems) finds
+  only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Results of the proof track (0.2.6; 2026-12-15)
 

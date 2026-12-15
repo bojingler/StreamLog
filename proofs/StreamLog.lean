@@ -42,3 +42,5 @@ import StreamLog.RegressionBulk
 import StreamLog.Bulk
 import StreamLog.Theorem5
 import StreamLog.Completeness
+import StreamLog.Theorem5Tree
+import StreamLog.Theorem4

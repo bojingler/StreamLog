@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-15): `lake build` succeeds (92 jobs)
+State of the build (v0.11, 2026-12-15): `lake build` succeeds (96 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4753 constants, among them 2200 theorems and 1961
+with `Lean.collectAxioms` (4779 constants, among them 2220 theorems and 1967
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -79,6 +79,8 @@ statement at present (see "Open").
 | `RegressionBulk` | §4.5, the cases about the least model: R25's model half (`FxB.R25.not_model`, and `p25` is not eligible), R12's model half (`FxB.R12.model`); `p21` of R21 is eligible with `p21(1)` in `lfp(T_p21)`, so `Eligible` is not vacuous |
 | `Bulk` | Lemma 7 (`lemma7`, `lemma7_rows`, `lemma7_world`); `InExtAt` is the least set closed under `T_p` (`inExt_closed`, `inExt_least`); `bulkTyped` from `ext(p)` (`bulkTyped_of_ext`) |
 | `Completeness` | Theorem 5(b), completeness by lifting: derivations with their size (`DerivesN`), the converses of the lemmas of Lemma 5(e3) (`DerivesN.congr`, `congr_fv`, `subst`, `thread`, `eqs`, `ren`), free variables of goals (`Goal.fv`), the lifting step (`lift`), `theorem5_b`, `theorem5_b_model`, `theorem5_b_clauses` |
+| `Theorem5Tree` | Theorem 5 on the ordered search tree: a step with history is a step of the tree (`HChild.child`, `Star.node`), a node of the tree is the end of a path with history (`Node.hpath`, since every variable of a well-moded branch occurs in its goal, `WM.vars_goal`, `PTyped.obl_vars`); `theorem5_a_tree`, `theorem5_a_answer`, `theorem5_b_tree`, `theorem5_c_finite` |
+| `Theorem4` | Theorem 4(a) at the level of the task (`theorem4_a_step`, `theorem4_a_raises`, from `LStep.bulk_inv`, `Raises.bulk_inv`) |
 | `Theorem5` | Theorem 5(a), soundness (`theorem5_a`, `theorem5_a_model`): proof trees over variants are derivations over the clauses as written (`Holds.derives`, through `Derives.pull` for the renaming of variables, `PTyped.names_nil` for names, `Goal.ArityOk` for arities) |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
@@ -170,7 +172,11 @@ section; **part** partly; **—** not formulated.
 | `bulkTyped` of `Program.OkC` (the rows of `ext(p)` are typed tuples of constants), from `ext(p)` as defined | `bulkTyped_of_ext`: where every row of `bulkExt` is a row of `lfp(T_p)` of an eligible `p` | `Bulk` | P\* (`Program.ClausesOk`, `DataWF`) |
 | Theorem 5(a) | `theorem5_a`: at the success leaf of every path of the search tree of a well-moded query `p(ū)`, whether depth-first search reaches it or not, the answer `r` is ground, is `ū` under the unifiers of the path, and `p(r)` is derived by ground instances of the clauses as written (`Derives`), so it is in `⟦p⟧` for a built-in and in the model at the instance of the query for a declared `p` (`theorem5_a_model`: `ModelAt`, `Model`). Since `r` is ground, `p(r)` is the only ground instance of `p(ū)η`. From Lemma 5(e3) (`Holds.derives`) | `Theorem5` | P\* (`Program.OkC`, `InterpGround`) |
 | Theorem 5(b) | `theorem5_b`: for a well-moded query `p(ū)` and a substitution `γ` under which `p(ū)` has a ground proof (for a declared `p`: `p(ū)γ` is in the model at the instance of the query, `theorem5_b_model`), the search tree has a path to a success leaf whose answer is `ūγ`, so an answer substitution that is `γ` on `vars(ū)`. The lifting step (`lift`) is the sketch's: strong induction on the size of the ground proof (`DerivesN`), S-UNIFY by the mgu through which the proof factors (`IsMgu.mg`), S-EXISTS by a fresh variable taking the witness, S-CALL by the variant of the clause the proof used, its proof renamed into the variant and threaded before the rest, S-BUILTIN by the completion the proof gives and its equations. No traversal order enters; whether depth-first search reaches the leaf is (c) | `Completeness` | P\* (`Program.OkC`, `InterpGround`; S-CALL takes the variants of §1.7, `clauseVariants`, and variants apart from any finite set exist, `VariantsExist`; with `predVariants` exactly `clauseVariants` the two become one hypothesis, `theorem5_b_clauses`) |
-| Corollary 1.1, Theorems 2–4, Theorem 5(c)–(f) | | | — (Theorems 4 and 5 are 0.3's; Corollary 1.1, Theorems 2 and 3 are 0.4's) |
+| Theorem 5(a), (b) on the search tree `𝒯(p(ū))` | `theorem5_a_tree`: every success leaf of the tree has a ground answer `r` with `p(r)` derived; `theorem5_a_answer`: for an answer substitution `η` of a leaf (`AnswerAt`), `p(ū)η` is derived; `theorem5_b_tree`: for every `γ` under which the query has a ground proof, a success leaf has an answer substitution `η` with `ūη = ūγ`. The paths of the tree (`Node`) and the paths with history of Lemma 5(e) (`HChild`) are the same paths (`Star.node`, `Node.hpath`) | `Theorem5Tree` | P\* (`Program.OkC`, `InterpGround`; for (b) S-CALL takes exactly the variants of §1.7) |
+| Theorem 5(c), a finite tree | `theorem5_c_finite`: if the tree is finite, the traversal ends in `([], Y)` with `Y` the answers of all success leaves in left-to-right order (Lemma 8, `lemma8_finite_root`), and these are exactly the instances of the query in the model | `Theorem5Tree` | P\* (`TreeOk`, `Program.OkC`) |
+| Theorem 5(c), an infinite tree | that the traversal never empties its stack is Lemma 8 (`lemma8_infinite_root`); the leftmost infinite branch and "every leaf to its left is yielded after finitely many steps" are not formulated | `Traverse` | part |
+| Theorem 4(a) | `theorem4_a_step`, `theorem4_a_raises`: a task at `@gpu all` and the same task at `tabled all` have the same transitions, with the same label, store, mailboxes and successor, and raise the same errors; R-TAB-ALL / R-GPU-ALL and R-TAB-FAIL / R-GPU-FAIL are one rule each (`LStep.bulkAll`, `Raises.bulkFail`). By construction, as the sketch says; it validates no backend. The lift to states over `TStep` and `Step` is not mechanized | `Theorem4` | P (task level) |
+| Corollary 1.1, Theorems 2, 3, Theorem 4(b), (c), Theorem 5(d)–(f) | | | — (Theorems 4 and 5 are 0.3's; Corollary 1.1, Theorems 2 and 3 are 0.4's) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
 R-UNIFY, R-SEND, R-SEND-BLK, R-OUT, R-RECV, R-RECV-EMPTY, R-IN, R-BIND,
@@ -387,6 +393,9 @@ The bulk layer (ROADMAP 0.3) started on 2026-12-15 with Lemma 7 (`Bulk`), on
 a least model defined from the clauses as written (`LeastModel`),
 Theorem 5(a), soundness (`Theorem5`), and Theorem 5(b), completeness by
 lifting a ground proof to a path of the search tree (`Completeness`). Next
-are (c)–(f), which rest on Lemma 8 and Lemma 6(c), then Theorem 4 (transparency by construction; agreement with a terminating
+are the infinite case of (c) and (d)–(f), which rest on Lemma 8 and Lemma
+6(c), then Theorem 4(b) and (c); Theorem 5 on the search tree itself and its
+finite case of (c) are there since `0.2.7` (`Theorem5Tree`), and Theorem
+4(a) at the level of the task (`Theorem4`). Theorem 4 (transparency by construction; agreement with a terminating
 depth-first `all` from Theorem 5 and Lemma 7). The register of deferred
 items of the project lists what the mechanization still leaves out.
