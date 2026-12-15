@@ -1,0 +1,33 @@
+% Points-to analysis, after Andersen: which objects a variable of a program may point to.
+% The program analysed is described by four relations read from files, one row per
+% statement; variables, objects and fields are strings, so the files may name anything.
+%
+%   a = new A()    alloc(a, o1)        a.f = b    store(a, f, b)
+%   b = new B()    alloc(b, o2)        d = c.f    load(d, c, f)
+%   c = a          assign(c, a)        e = new E()  alloc(e, o3)
+%   x = d          assign(x, d)        c.g = e    store(c, g, e)
+%
+% pt(V, O): V may point to O. hpt(O1, F, O2): field F of O1 may point to O2. The two depend
+% on each other, so they are one recursive component of ext(p).
+%
+% events: points!{pair("a","o1"),pair("b","o2"),pair("c","o1"),pair("d","o2"),pair("e","o3"),pair("x","o2")} x!{"o2"} ✓
+
+:- table alloc(-string, -string) from "data/alloc.tsv".
+:- table assign(-string, -string) from "data/assign.tsv".
+:- table load(-string, -string, -string) from "data/load.tsv".
+:- table store(-string, -string, -string) from "data/store.tsv".
+
+:- pred pt(-string, -string).
+pt(V, O) :- alloc(V, O).
+pt(V, O) :- assign(V, W), pt(W, O).
+pt(V, O2) :- load(V, B, F), pt(B, O1), hpt(O1, F, O2).
+
+:- pred hpt(-string, -string, -string).
+hpt(O1, F, O2) :- store(B, F, W), pt(B, O1), pt(W, O2).
+
+:- ext points : ch(set(pair(string, string))).
+:- ext x : ch(set(string)).
+
+main :-
+    All = @gpu all(pair(V, O) : pt(V, O)), points ! All,
+    Xs = tabled all(O : pt("x", O)), x ! Xs.

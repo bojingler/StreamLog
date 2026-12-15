@@ -1,0 +1,21 @@
+% Which products a vulnerable package reaches: a product is affected by an advisory if its
+% package, or any package it depends on directly or through others, has one. The
+% dependency graph is a JSON Lines file, the advisories and the products tab-separated.
+%
+% events: report!{pair("CLI","ADV-1"),pair("CLI","ADV-2"),pair("Nightly","ADV-2"),pair("Web Shop","ADV-1")} ✓
+
+:- table depends(-string, -string) from "data/depends.jsonl".
+:- table advisory(-string, -string) from "data/advisories.tsv".
+:- table product(-string, -string) from "data/products.tsv".
+
+:- pred reaches(-string, -string).
+reaches(P, D) :- depends(P, D).
+reaches(P, E) :- depends(P, D), reaches(D, E).
+
+:- pred affected(-string, -string).
+affected(Product, Adv) :- product(Product, Pkg), advisory(Pkg, Adv).
+affected(Product, Adv) :- product(Product, Pkg), reaches(Pkg, D), advisory(D, Adv).
+
+:- ext report : ch(set(pair(string, string))).
+
+main :- A = @gpu all(pair(P, V) : affected(P, V)), report ! A.

@@ -1,0 +1,35 @@
+% The RDFS closure of a small graph: the triples that the rules of RDF Schema entail, for
+% classes (rdfs9, rdfs11), properties (rdfs5, rdfs7) and the domains and ranges of
+% properties (rdfs2, rdfs3). The graph is a file of triples, one per line; the closure is
+% one recursive predicate, evaluated bottom-up.
+%
+% events: rex!{"ex:Animal","ex:Dog","ex:Mammal","ex:Pet"} alice!{"ex:Person"} relations!{pair("ex:rex","ex:alice")} ✓
+
+:- table triple(-string, -string, -string) from "data/graph.tsv".
+
+:- pred t(-string, -string, -string).
+t(S, P, O) :- triple(S, P, O).
+% rdfs2, rdfs3: the domain and the range of a property type its subjects and objects.
+t(S, "rdf:type", C) :- t(P, "rdfs:domain", C), t(S, P, _).
+t(O, "rdf:type", C) :- t(P, "rdfs:range", C), t(_, P, O).
+% rdfs5, rdfs7: sub-properties are transitive, and a statement holds of the super-property.
+t(P, "rdfs:subPropertyOf", R) :- t(P, "rdfs:subPropertyOf", Q), t(Q, "rdfs:subPropertyOf", R).
+t(S, R, O) :- t(P, "rdfs:subPropertyOf", R), t(S, P, O).
+% rdfs9, rdfs11: sub-classes are transitive, and an instance of a class is one of its super-classes.
+t(C, "rdfs:subClassOf", E) :- t(C, "rdfs:subClassOf", D), t(D, "rdfs:subClassOf", E).
+t(S, "rdf:type", D) :- t(C, "rdfs:subClassOf", D), t(S, "rdf:type", C).
+
+:- pred type_of(-string, -string).
+type_of(S, C) :- t(S, "rdf:type", C).
+
+:- pred related(-string, -string).
+related(S, O) :- t(S, "ex:relatedTo", O).
+
+:- ext rex : ch(set(string)).
+:- ext alice : ch(set(string)).
+:- ext relations : ch(set(pair(string, string))).
+
+main :-
+    R = tabled all(C : type_of("ex:rex", C)), rex ! R,
+    A = tabled all(C : type_of("ex:alice", C)), alice ! A,
+    L = @gpu all(pair(S, O) : related(S, O)), relations ! L.

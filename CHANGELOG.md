@@ -10,10 +10,23 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.15` (2026-12-15), the fifteenth push after the release `0.2.0`; `0.2.14` to
+Version `0.2.16` (2026-12-15), the sixteenth push after the release `0.2.0`; `0.2.15` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.16)
+
+- **The first programs of 0.3** (`examples/knowledge/`, with their data in
+  `examples/knowledge/data/`): a points-to analysis after Andersen (two mutually recursive
+  relations), the RDFS closure of a graph of triples, which products a package with an
+  advisory reaches (its dependency graph in JSON Lines), and a chart parser for a
+  left-recursive grammar in Chomsky normal form, whose sentence has two parses. Positive
+  rules over tables read from files, evaluated bottom-up; the data sets are small and
+  written by hand, so that the results can be checked by eye. Each holds to its
+  `% events:` line on both machines (`streamlog test examples`), and `streamlog explain`
+  prints the chart parser's parse tree with every word at its line of the sentence's file.
+- `tests/examples.rs` counts the programs of subdirectories too, and checks the parse tree.
 
 ### Added (0.2.15)
 

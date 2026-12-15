@@ -44,6 +44,44 @@ printf 'given %s\n' 530070000 600195000 098000060 800060003 400803001 \
   700020006 060000280 000419005 000080079 | streamlog run examples/sudoku.kl1
 ```
 
+## Knowledge: positive rules over data in files
+
+The programs of `knowledge/` are the first of release 0.3 (ROADMAP, *0.3 — Knowledge at
+scale*): positive rules over tables read from files (`knowledge/data/`), evaluated bottom-up
+by `tabled all` and `@gpu all`. Their data sets are small and written by hand, so that the
+results can be checked by eye; the programs read larger files of the same form unchanged.
+
+| Program | What it shows |
+| --- | --- |
+| [`knowledge/points-to.kl1`](knowledge/points-to.kl1) | Points-to analysis after Andersen: two mutually recursive relations over the statements of a program, `pt` for variables and `hpt` for fields of objects |
+| [`knowledge/rdfs.kl1`](knowledge/rdfs.kl1) | The RDFS closure of a graph of triples: sub-classes, sub-properties, domains and ranges |
+| [`knowledge/vulnerable.kl1`](knowledge/vulnerable.kl1) | Which products a package with an advisory reaches through their dependencies; the dependency graph is JSON Lines |
+| [`knowledge/chart.kl1`](knowledge/chart.kl1) | A chart parser (CYK) for a left-recursive grammar in Chomsky normal form: the chart is `ext(span)`, and "the dog saw a cat in a box" has two parses |
+
+`streamlog explain` shows why an answer holds, and for the chart parser that is the parse
+tree, with every word located at its line of the sentence's file (here of the first five
+words, "the dog saw a cat"; `span(s, 0, 8)` is the whole sentence, of whose two parses it
+shows the one with the shallowest derivation, the same every time):
+
+```
+$ cd examples/knowledge && streamlog explain chart.kl1 'span(s, 0, 5)'
+span(s, 0, 5)                   clause 2 of span, chart.kl1:19
+├─ rule(s, np, vp)              table rule, data/grammar.tsv:2
+├─ span(np, 0, 2)               clause 2 of span, chart.kl1:19
+│  ├─ rule(np, det, n)          table rule, data/grammar.tsv:3
+│  ├─ span(det, 0, 1)           clause 1 of span, chart.kl1:18
+│  │  ├─ word(0, 1, "the")      table word, data/sentence.tsv:2
+│  │  └─ lex(det, "the")        table lex, data/lexicon.tsv:2
+…
+```
+
+`streamlog explain points-to.kl1 'pt("x", O)'` shows how `x` comes to point to `o2`
+through a load from a field, and `streamlog plan rdfs.kl1 'type_of("ex:rex", C)'` how the
+closure is computed, round by round. `streamlog run vulnerable.kl1 --write
+report=affected.tsv` writes the affected products to a file.
+
+## Patterns and clause sets
+
 Since `0.1.13` they use patterns and clause sets ([`docs/syntax.md`](../docs/syntax.md),
 *Patterns and clause sets*): a predicate takes a list apart in its head
 (`app([H | T], M, [H | U])`), a variable twice in a head tests equality

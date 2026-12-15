@@ -1,0 +1,29 @@
+% A chart parser for a grammar in Chomsky normal form: span(C, I, J) says that the words
+% from position I to J form a phrase of category C. The chart is ext(span), computed
+% bottom-up by tabled all, as the CYK algorithm fills its table; the grammar, the lexicon
+% and the sentence are files. The grammar is left-recursive (np -> np pp, vp -> vp pp),
+% which a top-down parser would loop on and bottom-up evaluation does not mind, and the
+% sentence "the dog saw a cat in a box" has two parses: the cat in the box, or the seeing.
+% `streamlog explain chart.kl1 'span(s, 0, 8)'` prints one parse tree, the same every time.
+%
+% events: sentence!{s} phrases!{pair(s,pair(0,5)),pair(s,pair(0,8)),pair(np,pair(0,2)),pair(np,pair(3,5)),pair(np,pair(3,8)),pair(np,pair(6,8)),pair(vp,pair(2,5)),pair(vp,pair(2,8)),pair(pp,pair(5,8))} ✓
+
+:- data cat = s | np | vp | pp | det | n | v | p.
+
+:- table word(-int, -int, -string) from "data/sentence.tsv".
+:- table lex(-cat, -string) from "data/lexicon.tsv".
+:- table rule(-cat, -cat, -cat) from "data/grammar.tsv".
+
+:- pred span(-cat, -int, -int).
+span(C, I, J) :- word(I, J, W), lex(C, W).
+span(A, I, K) :- rule(A, B, C), span(B, I, J), span(C, J, K).
+
+:- pred phrase(-cat, -int, -int).
+phrase(C, I, J) :- span(C, I, J), rule(C, _, _).
+
+:- ext sentence : ch(set(cat)).
+:- ext phrases : ch(set(pair(cat, pair(int, int)))).
+
+main :-
+    S = tabled all(C : span(C, 0, 8)), sentence ! S,
+    P = tabled all(pair(C, pair(I, J)) : phrase(C, I, J)), phrases ! P.

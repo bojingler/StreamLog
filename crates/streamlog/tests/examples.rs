@@ -38,12 +38,23 @@ fn run(file: &str, input: &str, options: &[&str]) -> (Option<i32>, String) {
 
 #[test]
 fn every_example_shows_its_events_on_both_machines() {
-    let files = std::fs::read_dir(examples())
-        .unwrap()
-        .filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|e| e == "sl" || e == "kl1"))
-        .count();
-    // The fourteen programs of the release, and any added since.
-    assert!(files >= 14, "only {files} programs in {}", examples().display());
+    // The programs of a directory and its subdirectories, as `streamlog test` finds them.
+    fn programs(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|p| {
+                if p.is_dir() {
+                    programs(&p)
+                } else {
+                    usize::from(p.extension().is_some_and(|e| e == "sl" || e == "kl1"))
+                }
+            })
+            .sum()
+    }
+    let files = programs(&examples());
+    // The fourteen programs of release 0.2, the four of `knowledge/`, and any added since.
+    assert!(files >= 18, "only {files} programs in {}", examples().display());
     // The reference machine checks the typing of the state after every transition, which
     // takes most of its time on the searches here: the traces are held to without it.
     let out = Command::new(BIN)
@@ -55,6 +66,24 @@ fn every_example_shows_its_events_on_both_machines() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "streamlog test failed (status {:?}):\n{stdout}", out.status.code());
     assert!(stdout.contains(&format!("{files} of {files} files passed")), "{stdout}");
+}
+
+#[test]
+fn the_chart_parser_explains_its_parse_tree() {
+    let out = Command::new(BIN)
+        .current_dir(examples().join("knowledge"))
+        .args(["explain", "chart.kl1", "span(s, 0, 5)"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.starts_with("span(s, 0, 5) "), "{stdout}");
+    // The leaves are the five words, each at its line of the sentence's file.
+    for (i, word) in ["the", "dog", "saw", "a", "cat"].iter().enumerate() {
+        let leaf = format!("word({i}, {}, \"{word}\")", i + 1);
+        let line = stdout.lines().find(|l| l.contains(&leaf)).unwrap_or_else(|| panic!("{leaf}\n{stdout}"));
+        assert!(line.ends_with(&format!("table word, data/sentence.tsv:{}", i + 2)), "{line}");
+    }
 }
 
 #[test]
