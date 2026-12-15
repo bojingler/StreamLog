@@ -102,8 +102,9 @@ What the language has:
   `--decimals`, and the file reads back as a table. Program sources may be UTF-16 or
   UTF-32 too, when they start with a byte order mark. `examples/knowledge/` has the first
   programs of 0.3 on such files (points-to analysis, RDFS closure over FOAF, vulnerable
-  packages, a chart parser), and `public-data/` fetches public data sets for them, such as
-  the schema.org vocabulary, at pinned releases.
+  packages, a chart parser), and `public-data/` runs them on public data at pinned
+  releases: the RDFS closure of schema.org, RustSec's advisories against a real
+  `Cargo.lock`, and a points-to analysis on the facts Doop generates from a Java program.
 - **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
@@ -119,7 +120,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.17`, seventeen pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.18`, eighteen pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a

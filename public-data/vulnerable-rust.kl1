@@ -1,0 +1,40 @@
+% Which RustSec advisories reach a Rust program through its dependencies: ripgrep 13.0.0
+% (2021), its Cargo.lock as released, against the advisory database as of 2026-12-15
+% (public-data/README.md, *Vulnerable Rust packages*). A package is affected by an advisory
+% if its version lies in one of the advisory's ranges, from `introduced` up to `fixed`,
+% comparing (major, minor, patch) in order; a member of the workspace is affected if it
+% reaches such a package through its dependencies.
+
+:- table version(-string, -string, -int, -int, -int) from "cache/vulnerable-rust/version.tsv".
+:- table depends(-string, -string) from "cache/vulnerable-rust/depends.tsv".
+:- table workspace(-string) from "cache/vulnerable-rust/member.tsv".
+:- table range(-string, -string, -string, -int, -int, -int, -int, -int, -int) from "cache/vulnerable-rust/range.tsv".
+
+% The package's version is at or after the start of the range ...
+:- pred from_start(-string, -string).
+from_start(P, R) :- version(P, N, X, _, _), range(R, _, N, A, _, _, _, _, _), X > A.
+from_start(P, R) :- version(P, N, X, Y, _), range(R, _, N, X, B, _, _, _, _), Y > B.
+from_start(P, R) :- version(P, N, X, Y, Z), range(R, _, N, X, Y, C, _, _, _), Z >= C.
+
+% ... and before its end.
+:- pred before_end(-string, -string).
+before_end(P, R) :- version(P, N, X, _, _), range(R, _, N, _, _, _, D, _, _), X < D.
+before_end(P, R) :- version(P, N, X, Y, _), range(R, _, N, _, _, _, X, E, _), Y < E.
+before_end(P, R) :- version(P, N, X, Y, Z), range(R, _, N, _, _, _, X, Y, F), Z < F.
+
+:- pred vulnerable(-string, -string).
+vulnerable(P, A) :- from_start(P, R), before_end(P, R), range(R, A, _, _, _, _, _, _, _).
+
+:- pred reaches(-string, -string).
+reaches(M, M) :- workspace(M).
+reaches(M, D) :- reaches(M, P), depends(P, D).
+
+:- pred affected(-string, -string, -string).
+affected(M, A, P) :- reaches(M, P), vulnerable(P, A).
+
+:- ext ripgrep : ch(set(pair(string, string))).
+:- ext members : ch(int).
+
+main :-
+    R = tabled all(pair(A, P) : affected("ripgrep@13.0.0", A, P)), ripgrep ! R,
+    M = @gpu all(M1 : affected(M1, _, _)), once set::card(M, N), members ! N.

@@ -6,7 +6,7 @@
 # sources and their licences.
 #
 #   sh public-data/fetch.sh            # all data sets
-#   sh public-data/fetch.sh schemaorg  # one of them
+#   sh public-data/fetch.sh schemaorg  # one of them: schemaorg, rust
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,8 +44,23 @@ schemaorg() {
     echo "wrote  cache/schemaorg.tsv ($(grep -vc '^#' "$cache/schemaorg.tsv") triples)"
 }
 
+rust() {
+    # RustSec's advisories in OSV form at a pinned commit (CC0 1.0; those marked CC-BY-4.0
+    # need attribution, see README.md), and the Cargo.lock of ripgrep 13.0.0 (MIT/Unlicense).
+    fetch https://codeload.github.com/rustsec/advisory-db/tar.gz/389694712fe9ac785f4af44a0f87da5dd830b82e \
+        rustsec-advisory-db-osv-3896947.tar.gz \
+        2d941d75dd0f4e2ee8277813ee1c5dc0e9755ae1459eaee33dbc26b3403ee130
+    fetch https://raw.githubusercontent.com/BurntSushi/ripgrep/13.0.0/Cargo.lock ripgrep-13.0.0.Cargo.lock \
+        d1caa7b3f0582a545d2fcf09013b435218cd3609935ef4b1a34310f23b6e4742
+    rm -rf "$cache/rustsec"
+    mkdir -p "$cache/rustsec"
+    tar -xzf "$cache/rustsec-advisory-db-osv-3896947.tar.gz" -C "$cache/rustsec" --strip-components 1
+    python3 -I "$here/rust-to-tsv.py" "$cache/rustsec/crates" "$cache/ripgrep-13.0.0.Cargo.lock" "$cache/vulnerable-rust"
+}
+
 case "${1:-all}" in
     schemaorg) schemaorg ;;
-    all) schemaorg ;;
-    *) echo "usage: fetch.sh [schemaorg | all]" >&2; exit 64 ;;
+    rust) rust ;;
+    all) schemaorg; rust ;;
+    *) echo "usage: fetch.sh [schemaorg | rust | all]" >&2; exit 64 ;;
 esac

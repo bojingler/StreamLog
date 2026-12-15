@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.17`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.18`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -544,9 +544,11 @@ reaches; the triangles of a graph, counted; a chart parser for a left-recursive 
 queries are answered. Since `0.2.16` four of them run on small data sets written by hand
 (`examples/knowledge/`: points-to, RDFS, vulnerable packages, the chart parser). Since
 `0.2.17` the RDFS closure runs on public data: the FOAF vocabulary (committed, CC BY 1.0) and
-schema.org 30.1 (fetched by `public-data/fetch.sh`, CC BY-SA 3.0). Points-to facts of a
-published benchmark and the advisories with a dependency graph come next; the three that
-need negation, aggregates or relations as values come with v0.12.
+schema.org 30.1 (fetched by `public-data/fetch.sh`, CC BY-SA 3.0). Since `0.2.18` the
+points-to analysis runs on the facts Doop generates from antlr (DaCapo 2006), and the
+vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. The three that
+need negation, aggregates or relations as values come with v0.12; so does a precise
+dispatch for the points-to analysis, which without negation over-approximates.
 
 ## 0.4 — Systems that stay up
 

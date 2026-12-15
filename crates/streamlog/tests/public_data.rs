@@ -34,3 +34,23 @@ fn the_rdfs_closure_of_schema_org() {
          \"schema:MedicalOrganization\",\"schema:Organization\",\"schema:Place\",\"schema:Thing\"}\npairs!3151\n"
     );
 }
+
+#[test]
+fn points_to_on_the_doop_facts_of_antlr() {
+    let Some(out) = run_if_fetched("points-to-doop.kl1", "points-to-antlr/alloc.tsv") else { return };
+    assert_eq!(
+        out,
+        "sizes!pair(24340,10233)\ntool!{\"<antlr.Tool: void main(java.lang.String[])>/new antlr.Tool/0\",\
+         \"<antlr.build.Tool: void antlr(java.lang.String)>/new antlr.Tool/0\"}\n"
+    );
+}
+
+#[test]
+fn the_rustsec_advisories_that_reach_ripgrep_13() {
+    let Some(out) = run_if_fetched("vulnerable-rust.kl1", "vulnerable-rust/range.tsv") else { return };
+    assert_eq!(
+        out,
+        "ripgrep!{pair(\"RUSTSEC-2022-0006\",\"thread_local@1.1.3\"),pair(\"RUSTSEC-2022-0013\",\"regex@1.5.4\"),\
+         pair(\"RUSTSEC-2026-0650\",\"serde_json@1.0.64\")}\nmembers!10\n"
+    );
+}

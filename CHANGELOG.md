@@ -10,10 +10,27 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.17` (2026-12-15), the seventeenth push after the release `0.2.0`; `0.2.16` to
+Version `0.2.18` (2026-12-15), the eighteenth push after the release `0.2.0`; `0.2.17` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.18)
+
+- **Points-to analysis on facts Doop generates** (`public-data/points-to-doop.kl1`): a
+  context-insensitive analysis with its call graph built on the fly, on the facts of the
+  classes of antlr 2.7.2 (DaCapo 2006): 18 relations, 111,000 rows, 24,340 points-to pairs
+  and 10,233 call edges in one second on `cores`. Doop publishes no facts, so they were
+  generated with Doop (UPL 1.0) for this, with a JDK and Gradle installed for the purpose and
+  removed afterwards, as the owner asked (2026-12-15); `public-data/README.md` documents
+  every step, with the versions and checksums, and `public-data/doop-to-tsv.sh` turns Doop's
+  facts into the program's tables. The facts are not committed.
+- **Vulnerable Rust packages** (`public-data/vulnerable-rust.kl1`): RustSec's advisories
+  (CC0 1.0, a few CC-BY-4.0) against the `Cargo.lock` of ripgrep 13.0.0, versions compared
+  as (major, minor, patch) with the order tests: three advisories reach it (`regex` 1.5.4,
+  `thread_local` 1.1.3, `serde_json` 1.0.64). `sh public-data/fetch.sh rust` fetches both at
+  pinned versions; `public-data/rust-to-tsv.py` converts them.
+- `tests/public_data.rs` holds both to their results where the data is present.
 
 ### Added (0.2.17)
 

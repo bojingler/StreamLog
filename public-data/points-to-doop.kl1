@@ -1,0 +1,80 @@
+% A context-insensitive points-to analysis of a Java program, on the facts that Doop
+% generates from its bytecode (public-data/README.md, *Points-to facts from Doop*; here the
+% classes of antlr from DaCapo 2006). An Andersen-style analysis, with the call graph built
+% on the fly: a virtual call goes to the methods its receiver's objects dispatch to, and
+% arguments, results and receivers flow along the calls it makes.
+%
+% Dispatch looks up a method by name and descriptor in the type of the object and in its
+% superclasses. Saying that a subclass's method hides its superclass's takes negation, which
+% comes with v0.12; until then a call may also reach the overridden methods, so the result
+% over-approximates the precise one (it is sound for the program's own code, which is all the
+% facts cover: calls into the platform library are not followed). The program sends the
+% sizes of the points-to relation and of the call graph, and what `this` may be in one of
+% antlr.Tool's methods: the Tool that main allocates, which reaches it through the calls.
+
+:- table alloc(-string, -string) from "cache/points-to-antlr/alloc.tsv".
+:- table assign(-string, -string) from "cache/points-to-antlr/assign.tsv".
+:- table cast(-string, -string) from "cache/points-to-antlr/cast.tsv".
+:- table load(-string, -string, -string) from "cache/points-to-antlr/load.tsv".
+:- table store(-string, -string, -string) from "cache/points-to-antlr/store.tsv".
+:- table static_load(-string, -string) from "cache/points-to-antlr/static_load.tsv".
+:- table static_store(-string, -string) from "cache/points-to-antlr/static_store.tsv".
+:- table static_call(-string, -string) from "cache/points-to-antlr/static_call.tsv".
+:- table special_call(-string, -string, -string) from "cache/points-to-antlr/special_call.tsv".
+:- table virtual_call(-string, -string, -string) from "cache/points-to-antlr/virtual_call.tsv".
+:- table actual(-string, -int, -string) from "cache/points-to-antlr/actual.tsv".
+:- table formal(-string, -int, -string) from "cache/points-to-antlr/formal.tsv".
+:- table this_var(-string, -string) from "cache/points-to-antlr/this_var.tsv".
+:- table return(-string, -string) from "cache/points-to-antlr/return.tsv".
+:- table return_to(-string, -string) from "cache/points-to-antlr/return_to.tsv".
+:- table method(-string, -string, -string, -string) from "cache/points-to-antlr/method.tsv".
+:- table heap_type(-string, -string) from "cache/points-to-antlr/heap_type.tsv".
+:- table superclass(-string, -string) from "cache/points-to-antlr/superclass.tsv".
+
+% The methods of a type and of its superclasses, by name and descriptor.
+:- pred dispatch(-string, -string, -string, -string).
+dispatch(T, N, D, M) :- method(M, N, D, T).
+dispatch(T, N, D, M) :- superclass(T, S), dispatch(S, N, D, M).
+
+% pt(V, H): variable V may point to the object allocated at H; fpt for fields of objects,
+% spt for static fields.
+:- pred pt(-string, -string).
+pt(V, H) :- alloc(V, H).
+pt(V, H) :- assign(V, W), pt(W, H).
+pt(V, H) :- cast(V, W), pt(W, H).
+pt(V, G) :- load(V, B, F), pt(B, H), fpt(H, F, G).
+pt(V, G) :- static_load(V, F), spt(F, G).
+% Arguments to parameters, results to the variables that receive them, receivers to `this`.
+pt(P, H) :- calls(I, M), actual(I, K, A), formal(M, K, P), pt(A, H).
+pt(R, H) :- calls(I, M), return(M, V), return_to(I, R), pt(V, H).
+pt(T, H) :- receives(_, M, H), this_var(M, T).
+
+:- pred fpt(-string, -string, -string).
+fpt(H, F, G) :- store(B, F, W), pt(B, H), pt(W, G).
+
+:- pred spt(-string, -string).
+spt(F, G) :- static_store(F, W), pt(W, G).
+
+% The call graph: static calls and calls of constructors, private and super methods go to
+% their signature; a virtual call to what its receiver's objects dispatch to.
+:- pred calls(-string, -string).
+calls(I, M) :- static_call(I, M).
+calls(I, M) :- special_call(I, M, _).
+calls(I, M) :- receives(I, M, _).
+
+% receives(I, M, H): the call I goes to M with the object H as its receiver.
+:- pred receives(-string, -string, -string).
+receives(I, M, H) :- special_call(I, M, B), pt(B, H).
+receives(I, M, H) :- virtual_call(I, B, S), method(S, N, D, _), pt(B, H), heap_type(H, T), dispatch(T, N, D, M).
+
+:- pred edge(-string, -string).
+edge(I, M) :- calls(I, M).
+
+:- ext sizes : ch(pair(int, int)).
+:- ext tool : ch(set(string)).
+
+main :-
+    P = @gpu all(pair(V, H) : pt(V, H)), once set::card(P, NP),
+    C = @gpu all(pair(I, M) : edge(I, M)), once set::card(C, NC),
+    sizes ! pair(NP, NC),
+    E = tabled all(H : pt("<antlr.Tool: boolean hasError()>/@this", H)), tool ! E.
