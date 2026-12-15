@@ -1097,6 +1097,55 @@ are written as in the text.
 The derivations are computed on the CPU by the reference machine's iteration of `T_p`,
 which keeps the stage of each atom; for a large table that takes as long as the iteration.
 
+## Plans
+
+`streamlog plan <file> <query> [--device <name>]` shows how the bulk engine evaluates
+`ext(p)` for a query of GPU-eligible predicates, and what it did, on a device (default
+`cores`, as a run computes `ext(p)` at load):
+
+```text
+$ streamlog plan reach.sl 'path(a, Y)'
+component 1 of 2, recursive: path
+  clause 1 of path, reach.sl:5: path(x1, x2) :- edge(x1, x2) (round 1 only: it reads no predicate of its component)
+    1. edge(x1, x2)  scan; a table
+  clause 2 of path, reach.sl:6: path(x1, x3) :- edge(x1, x2), path(x2, x3)
+    1. edge(x1, x2)  scan; a table
+    2. path(x2, x3)  join on x2; of this component: from round 2, the rows the last round added
+  round 1: path +4 (4); 4 inferences; 62 µs
+  round 2: path +2 (6); 4 inferences; 25 µs
+  round 3: path +1 (7); 1 inference; 5 µs
+  round 4: path +0 (7); 0 inferences; 2 µs
+component 2 of 2: the query (query)
+  the query: query(x1) :- path(a, x1)
+    1. path(a, x1)  scan; select column 1 = a; complete, from an earlier component
+  round 1: query +3 (3); 3 inferences; 4 µs
+  round 2: query +0 (3); 0 inferences; 0 µs
+cores: 2 components, 6 rounds, 10 rows derived, 12 inferences, 98 µs
+```
+
+**What it shows.** The derived predicates the query reaches, by the strongly connected
+components of their dependency graph, in the order they were evaluated; a component is
+recursive if a rule of it reads a predicate of it. Each rule is written as the engine sees
+it: after its equations are solved, so equal variables are one, numbered `x1`, `x2`, …, and
+a constant stands where a variable was equated to it. Its atoms are evaluated in the order
+they are written, there being no optimizer: the first is scanned, each later one joined to
+the rows so far on the variables they share (a product if they share none); constants and
+repeated variables select rows; a test is applied as soon as its variables are bound. In a
+recursive component a rule is evaluated in the first round as written, and from the second
+round once for each of its atoms on a predicate of the component, that atom reading only
+the rows the last round added (semi-naive evaluation), so a rule that reads no predicate
+of its component runs in the first round only. Each round lists the rows every predicate of
+the component gained, with its total, the inferences (the head rows the rules derived, new
+or not) and the time; the last round of a component adds nothing.
+
+Everything but the times is the same on every device (on `xpu` the components may run on
+different members). The device `rows` evaluates by the definition and counts no rounds.
+A query over other predicates is refused with the reason, status 64.
+
+**`run --bulk-report`** writes the same report of the evaluation of `ext(p)` at load, for
+all GPU-eligible predicates of the program, to standard error before the run starts, on
+the device of `--device` or else on `cores`; standard output is the run's as always.
+
 ## The workspace server
 
 `streamlog mcp` serves StreamLog to an assistant over the Model Context Protocol, on
@@ -1294,7 +1343,8 @@ that this machine does not have, a failed internal check, and a file that cannot
 Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
 cores); `--quantum <n>`, the transitions a task may take before it goes to the back of the
 run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one time
-(default 1,000,000).
+(default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
+standard error (*Plans*).
 
 **Bulk queries.** On `run`, the queries of `@gpu all` are collected into batches and
 evaluated on a device (§5, *GPU phases*). Three options say how, and none of them can
@@ -1457,7 +1507,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.13 (alpha), commit c1c483c, specification v0.11
+streamlog 0.2.14 (alpha), commit 59e0c3c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

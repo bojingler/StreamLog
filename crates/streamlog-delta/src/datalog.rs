@@ -272,7 +272,7 @@ impl<D: Device> Clone for Table<D> {
 }
 
 /// What an evaluation on a device gives.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Evaluation {
     /// The derived predicates with their rows, ascending in the canonical order.
     pub ext: BTreeMap<Symbol, Vec<Vec<Term>>>,
@@ -281,6 +281,39 @@ pub struct Evaluation {
     /// The head rows that the rules derived, before the ones already known were removed:
     /// the logical inferences of the evaluation.
     pub inferences: u64,
+    /// What each component did, in the order they were evaluated (`streamlog plan`).
+    pub components: Vec<ComponentReport>,
+}
+
+/// Two evaluations are equal if they computed the same relations in the same rounds with
+/// the same inferences; the reports, which hold times, are not compared.
+impl PartialEq for Evaluation {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.ext, self.rounds, self.inferences) == (&other.ext, other.rounds, other.inferences)
+    }
+}
+
+impl Eq for Evaluation {}
+
+/// One round of the semi-naive iteration of a component.
+#[derive(Clone, Debug, Default)]
+pub struct RoundReport {
+    /// The rows each predicate of the component gained in the round.
+    pub added: Vec<(Symbol, usize)>,
+    /// The head rows the rules derived in the round, new or not.
+    pub inferences: u64,
+    /// How long the round took, on the device and the host together.
+    pub time: std::time::Duration,
+}
+
+/// A component of the derived predicates as it was evaluated: its predicates, the site it
+/// ran on (an index into the sites, 0 on a single device), and its rounds, the last of
+/// which added nothing.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentReport {
+    pub preds: Vec<Symbol>,
+    pub site: usize,
+    pub rounds: Vec<RoundReport>,
 }
 
 /// An atom of a rule, ready for the device.
@@ -719,6 +752,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
     // Every component whose dependencies are complete, all at the same time; then the ones
     // that this completes, and so on.
     let (mut rounds, mut inferences) = (0, 0);
+    let mut reports = Vec::new();
     let mut waiting: Vec<usize> = components.iter().map(|c| c.after.len()).collect();
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); components.len()];
     for (c, component) in components.iter().enumerate() {
@@ -765,12 +799,17 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         // The first failure, in the order of the components: the same whatever the threads.
         let mut next = Vec::new();
         for (k, (c, result)) in ready.iter().zip(results).enumerate() {
-            let (r, i) = result?;
+            let (r, i, report) = result?;
             for p in &components[*c].preds {
                 owner.insert(p.clone(), placed[k]);
             }
             rounds += r;
             inferences += i;
+            reports.push(ComponentReport {
+                preds: components[*c].preds.clone(),
+                site: placed[k],
+                rounds: report,
+            });
             for d in &dependents[*c] {
                 waiting[*d] -= 1;
                 if waiting[*d] == 0 {
@@ -790,7 +829,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         };
         ext.insert(p.clone(), decode(&t, &dictionary, p)?);
     }
-    Ok(Evaluation { ext, rounds, inferences })
+    Ok(Evaluation { ext, rounds, inferences, components: reports })
 }
 
 /// The rows of a table as terms, in its order. A large table is decoded in parts on as many
@@ -876,7 +915,7 @@ trait Place: Sync {
         own: &[&Compiled],
         reads: &BTreeSet<&Symbol>,
         preds: &[Symbol],
-    ) -> Res<(usize, u64)>;
+    ) -> Res<(usize, u64, Vec<RoundReport>)>;
 }
 
 /// A device for [`evaluate_spread`], with the tables that are put on it, and its speed.
@@ -931,16 +970,17 @@ impl<D: Device> Place for Held<'_, D> {
         own: &[&Compiled],
         reads: &BTreeSet<&Symbol>,
         preds: &[Symbol],
-    ) -> Res<(usize, u64)> {
+    ) -> Res<(usize, u64, Vec<RoundReport>)> {
         // The relations it reads are complete, and the lock is not held while it runs. Only
         // those are taken: all the tables held here would make a chain quadratic.
         let known: BTreeMap<Symbol, Table<D>> = {
             let tables = self.tables();
             reads.iter().filter_map(|&p| Some((p.clone(), tables.get(p)?.clone()))).collect()
         };
-        let (relations, rounds, inferences) = component(self.device, limit, rules, own, &known, preds)?;
+        let (relations, rounds, inferences, report) =
+            component(self.device, limit, rules, own, &known, preds)?;
         self.tables().extend(relations);
-        Ok((rounds, inferences))
+        Ok((rounds, inferences, report))
     }
 }
 
@@ -1030,8 +1070,8 @@ fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
 }
 
 /// What evaluating a component gives: the relations of its predicates (ascending and
-/// distinct), its rounds and its inferences.
-type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64);
+/// distinct), its rounds, its inferences, and what each round did.
+type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64, Vec<RoundReport>);
 
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete.
@@ -1055,7 +1095,10 @@ fn component<D: Device>(
     }
 
     let mut rounds = 0;
+    let mut report = Vec::new();
     loop {
+        let started = std::time::Instant::now();
+        let inferences_before = run.inferences;
         // The head rows of the round, per predicate.
         let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
         for &rule in own {
@@ -1099,6 +1142,11 @@ fn component<D: Device>(
             added |= new.rows > 0;
             next.insert(p.clone(), new);
         }
+        report.push(RoundReport {
+            added: preds.iter().map(|p| (p.clone(), next[p].rows)).collect(),
+            inferences: run.inferences - inferences_before,
+            time: started.elapsed(),
+        });
         if !added {
             break;
         }
@@ -1111,7 +1159,7 @@ fn component<D: Device>(
         }
         delta = next;
     }
-    Ok((full.into_iter().collect(), rounds, run.inferences))
+    Ok((full.into_iter().collect(), rounds, run.inferences, report))
 }
 
 /// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads

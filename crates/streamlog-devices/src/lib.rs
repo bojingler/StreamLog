@@ -241,7 +241,7 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
     }
     match name {
         "cpu" => datalog::evaluate(&Cpu, rules),
-        "rows" => datalog::naive(rules).map(|ext| Evaluation { ext, rounds: 0, inferences: 0 }),
+        "rows" => datalog::naive(rules).map(|ext| Evaluation { ext, ..Evaluation::default() }),
         "host" => datalog::evaluate(&Parallel(Host), rules),
         "cores" => datalog::evaluate(&cores(), rules),
         "metal" => datalog::evaluate(&metal()?, rules),

@@ -238,6 +238,9 @@ pub struct PimOptions {
     pub trace: bool,
     /// The device of the batches, if one was named.
     pub device: Option<String>,
+    /// With `--bulk-report`: the name of the root file, for the places of the report of
+    /// the evaluation of `ext(p)` at load (`crate::plan`), which goes to standard error.
+    pub bulk_report: Option<String>,
 }
 
 /// A run on PIM, the parallel runtime, of a checked and elaborated program. Returns the
@@ -246,9 +249,34 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
     // A device that was asked for and cannot be used ends the run before it starts. A
     // device that fails later is made up for on the CPU, with a diagnostic: when it
     // computes the extensions here, and for a batch it fails on during the run.
-    let loaded = match &options.device {
-        None => streamlog_pim::load(prog),
-        Some(device) => {
+    let loaded = match (&options.device, &options.bulk_report) {
+        // The report of the evaluation at load: on the device asked for, else on every core,
+        // as the load does without one.
+        (device, Some(root)) => {
+            let device = device.as_deref().unwrap_or("cores");
+            if let Err(why) = streamlog_devices::probe(device) {
+                out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
+                return EX_UNAVAILABLE;
+            }
+            let shown = std::sync::Mutex::new(None);
+            let loaded = streamlog_core::deep(|| {
+                streamlog_pim::load_with(prog, &|_| {
+                    let (rules, origins) = streamlog_pim::tabled::rules_with_origins(prog)?;
+                    let evaluation = streamlog_devices::extensions(device, &rules)?;
+                    *shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(crate::plan::report(prog, root, &rules, &origins, &evaluation, device));
+                    Ok(evaluation.ext)
+                })
+            });
+            if let Some(text) = shown.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                out.diagnostic(&format!(
+                    "bulk report: ext(p) of the GPU-eligible predicates, computed at load\n{text}"
+                ));
+            }
+            loaded
+        }
+        (None, None) => streamlog_pim::load(prog),
+        (Some(device), None) => {
             if let Err(why) = streamlog_devices::probe(device) {
                 out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
                 return EX_UNAVAILABLE;

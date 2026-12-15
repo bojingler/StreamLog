@@ -10,10 +10,27 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.13` (2026-12-15), the thirteenth push after the release `0.2.0`; `0.2.12` to
+Version `0.2.14` (2026-12-15), the fourteenth push after the release `0.2.0`; `0.2.13` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.14)
+
+- **`streamlog plan <file> <query> [--device <name>]`** (docs/syntax.md, *Plans*): how the
+  bulk engine evaluates `ext(p)` for a query of GPU-eligible predicates, and what it did:
+  the components in the order of evaluation, each rule as the engine sees it with its steps
+  (scan, join on which variables, selections by constants and repeated variables, tests,
+  which atoms read the new rows from round 2), and every round with the rows each
+  predicate gained, the inferences and the time. The same on every device but for the
+  times. The owner's decision Q6 (2026-12-15).
+- **`run --bulk-report`**: the same report for the evaluation of `ext(p)` at load, on
+  standard error.
+- `streamlog_delta::datalog::Evaluation::components` (`ComponentReport`, `RoundReport`):
+  what each component did, round by round, on every device; evaluations compare equal
+  without their reports. `streamlog_pim::tabled::rules_with_origins`.
+- `tests/plan.rs`: the plan and rounds of a query, the same on three devices, the report
+  of a run, the statuses.
 
 ### Added (0.2.13)
 

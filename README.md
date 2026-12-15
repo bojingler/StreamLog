@@ -106,7 +106,8 @@ What the language has:
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
   answers come in the order of the reference machine. `streamlog explain reach.sl
   'path(a, d)'` shows why an answer of a GPU-eligible predicate holds: the shortest
-  derivation, with every clause and table row located by file and line.
+  derivation, with every clause and table row located by file and line, and `streamlog
+  plan` how the bulk engine evaluates it: components, joins, and the rows of every round.
 - **A workspace for an assistant.** `streamlog mcp` serves the programs of a directory over
   the Model Context Protocol: check, show, define and remove definitions (a file is written
   only if the whole program still checks), queries and runs that pause at a budget of steps
@@ -115,7 +116,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.13`, thirteen pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.14`, fourteen pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a

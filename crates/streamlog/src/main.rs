@@ -4,7 +4,8 @@
 //! streamlog check <file>
 //! streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
 //! streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-//!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [writing]
+//!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report]
+//!                      [writing]
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
 //!                          [--trace] [--no-validate] [writing]
 //! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
@@ -12,6 +13,7 @@
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
 //! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
 //! streamlog explain <file> <query> [--answers <n>] [--json]
+//! streamlog plan <file> <query> [--device <name>]
 //! streamlog mcp [--root <dir>] [--transcript <file> | none]
 //! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
@@ -80,6 +82,7 @@ mod explore;
 mod json;
 mod loading;
 mod mcp;
+mod plan;
 mod query;
 mod runs;
 mod write;
@@ -99,12 +102,13 @@ const USAGE: &str = "usage:
   streamlog check <file>
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [writing]
+                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [writing]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
                            [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
   streamlog explain <file> <query> [--answers <n>] [--json]
+  streamlog plan <file> <query> [--device <name>]
   streamlog mcp [--root <dir>] [--transcript <file> | none]
   streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
@@ -126,7 +130,9 @@ and prints the traces of all runs, a shortest schedule for each deadlock, and a 
 `query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
 without one it reads queries at a prompt, where `;` asks for the next answer.
 `explain` shows why each answer of a query over GPU-eligible predicates holds: one derivation, the shortest,
-the same on every run.
+the same on every run. `plan` shows how the bulk engine evaluates ext(p) for a query (components, the steps of
+each rule, the rows of each round) on a device (default: cores); `run --bulk-report` writes the same report of the
+evaluation at load to standard error.
 `mcp` serves the programs of a directory to an assistant over the Model Context Protocol on standard input and output:
 check, definitions, define and remove (written only if the program checks), query, run, explore, test, next.
 `run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
@@ -244,7 +250,7 @@ fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode 
 }
 
 fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
-    let mut options = PimOptions { config: Config::default(), trace: false, device: None };
+    let mut options = PimOptions { config: Config::default(), trace: false, device: None, bulk_report: None };
     let mut policy = Policy::default();
     let mut i = 0;
     while i < args.len() {
@@ -259,6 +265,7 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
         };
         match option {
             "--trace" => options.trace = true,
+            "--bulk-report" => options.bulk_report = Some(String::new()),
             "--workers" => {
                 i += 1;
                 options.config.workers = number(i)?;
@@ -303,6 +310,11 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
 }
 
 fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode {
+    let mut options = options.clone();
+    if options.bulk_report.is_some() {
+        options.bulk_report = Some(path.to_string());
+    }
+    let options = &options;
     match load_program(path) {
         Ok(prog) => match writing.resolve(&prog, &Stdio, options.trace) {
             Ok(out) => ExitCode::from(runs::parallel(&prog, options, runs::stdin(), &out)),
@@ -378,6 +390,31 @@ fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
     }
     if options.paths.is_empty() {
         return Err("`test` needs a file or a directory".into());
+    }
+    Ok(options)
+}
+
+fn parse_plan_options(args: &[&str]) -> Result<plan::Options, String> {
+    let mut options = plan::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--device" => {
+                i += 1;
+                let name = args.get(i).ok_or("--device needs a name")?;
+                if !streamlog_devices::known(name) {
+                    return Err(format!(
+                        "there is no device `{name}`; the devices are {}",
+                        streamlog_devices::NAMES.join(", ")
+                    ));
+                }
+                options.device = Some(name.to_string());
+            }
+            option if option.starts_with("--") => return Err(format!("unknown option `{option}`")),
+            query if options.query.is_none() => options.query = Some(query.to_string()),
+            _ => return Err("`plan` takes one query; put it in quotes".into()),
+        }
+        i += 1;
     }
     Ok(options)
 }
@@ -723,6 +760,10 @@ fn command() -> ExitCode {
         },
         ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
             Ok(options) => explore::explore(path, &options),
+            Err(why) => usage(&why),
+        },
+        ["plan", path, rest @ ..] => match parse_plan_options(rest) {
+            Ok(options) => plan::plan(path, &options),
             Err(why) => usage(&why),
         },
         ["explain", path, rest @ ..] => match parse_explain_options(rest) {

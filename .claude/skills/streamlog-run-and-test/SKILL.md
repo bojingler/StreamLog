@@ -169,6 +169,11 @@ explained in order (`--answers <n>` for the first n); `--json` gives one JSON li
 answer for tools. No answer prints `no` (status 1); a query over other predicates is refused
 (status 64): step through those with `ref explore` or the workspace server instead.
 
+`streamlog plan <file> '<query>' [--device d]` shows how the bulk engine evaluates the
+same kind of query: components, the steps of each rule, and the rows, inferences and time of
+every round. `streamlog run <file> --bulk-report` writes that report for the evaluation at
+load to standard error.
+
 ## The workspace server: `streamlog mcp`
 
 When the plugin `streamlog` is installed and `streamlog` is on the `PATH`, the same work can

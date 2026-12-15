@@ -79,6 +79,12 @@ How to restructure:
 - **Data that lives in terms** → flatten it into tables of constants, one column per field.
 - **A row you did not expect** → `streamlog explain prog.sl 'path(a, Y)'` prints, for each
   answer, the shortest derivation: which clause, which rows (with file and line).
+- **Slow or large evaluations** → `streamlog plan prog.sl 'path(a, Y)' [--device d]` shows
+  the components, each rule's steps (scan, join on which variables, selections, tests) and
+  the rows and time of every round; `run --bulk-report` prints the same for the evaluation
+  at load on standard error. Atoms are evaluated in the order written: put the most
+  selective atom first, and the atom on the recursive predicate after the table that
+  binds its join variable.
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays

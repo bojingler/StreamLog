@@ -217,14 +217,21 @@ impl Classes {
 /// equations are solved first: equal variables become one, a variable equated to a
 /// constant becomes the constant, and a clause whose equations cannot hold is left out.
 pub fn rules(prog: &Program) -> Result<Rules, String> {
+    rules_with_origins(prog).map(|(rules, _)| rules)
+}
+
+/// As [`rules`], with the clause each rule comes from: its predicate and its index among
+/// the predicate's clauses (a clause whose equations cannot hold gives no rule).
+pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
     let (tables, derived) = eligible(prog);
+    let mut origins = Vec::new();
     let mut out = Rules::default();
     for p in tables.keys().chain(derived.iter().copied()) {
         out.arity.insert(p.clone(), prog.preds[p].params.len());
     }
     out.tables = tables;
     for p in derived {
-        'clauses: for clause in prog.clauses.get(p).into_iter().flatten() {
+        'clauses: for (index, clause) in prog.clauses.get(p).into_iter().flatten().enumerate() {
             let mut classes = Classes::default();
             let mut calls = Vec::new();
             let mut goal = &clause.body;
@@ -258,10 +265,11 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
             }
             let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())))?;
             out.rules.push(Rule { head, body });
+            origins.push((p.clone(), index));
         }
     }
     out.check()?;
-    Ok(out)
+    Ok((out, origins))
 }
 
 /// `ext(p)` for every GPU-eligible predicate, with the rows of the derived predicates as

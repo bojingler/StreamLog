@@ -1,0 +1,309 @@
+//! `streamlog plan <file> <query>` and `run --bulk-report` (docs/syntax.md, *Plans*): how
+//! the bulk engine evaluates `ext(p)` (`streamlog_delta::datalog`), and what it did. The
+//! derived predicates are evaluated by components, each after those it reads; a rule is
+//! evaluated atom after atom, each atom selecting its rows and joined to the rows so far on
+//! the variables they share, a test applied once its variables are bound; from the second
+//! round on, a rule of a recursive component is evaluated once for each atom on a predicate
+//! of its component, that atom reading the rows the last round added. There is no
+//! optimizer: the atoms are taken in the order they are written.
+
+use crate::{EX_UNAVAILABLE, EX_USAGE, load_source};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::process::ExitCode;
+use std::time::Duration;
+use streamlog_core::{Printer, Program, Style, Symbol};
+use streamlog_delta::datalog::{Atom, Evaluation, Rules, Slot, test_of};
+use streamlog_syntax::QUERY_FILE;
+
+#[derive(Default)]
+pub struct Options {
+    pub query: Option<String>,
+    pub device: Option<String>,
+}
+
+fn time(d: Duration) -> String {
+    let us = d.as_secs_f64() * 1e6;
+    if us < 1000.0 {
+        format!("{us:.0} µs")
+    } else if us < 1e6 {
+        format!("{:.2} ms", us / 1000.0)
+    } else {
+        format!("{:.2} s", us / 1e6)
+    }
+}
+
+fn inferences(n: u64) -> String {
+    if n == 1 { "1 inference".into() } else { format!("{n} inferences") }
+}
+
+fn atom_text(printer: &mut Printer, atom: &Atom) -> String {
+    if atom.args.is_empty() {
+        return atom.pred.to_string();
+    }
+    let args: Vec<String> = atom
+        .args
+        .iter()
+        .map(|s| match s {
+            Slot::Var(v) => format!("x{}", v + 1),
+            Slot::Const(c) => printer.term(c),
+        })
+        .collect();
+    format!("{}({})", atom.pred, args.join(", "))
+}
+
+/// What the engine does with each atom of a rule, in order.
+fn steps(
+    printer: &mut Printer,
+    body: &[Atom],
+    component: &BTreeSet<&Symbol>,
+    tables: &BTreeSet<&Symbol>,
+) -> Vec<(String, String)> {
+    let mut bound: BTreeSet<usize> = BTreeSet::new();
+    let mut relations = 0;
+    let mut out = Vec::new();
+    for atom in body {
+        let text = atom_text(printer, atom);
+        let vars: Vec<usize> =
+            atom.args.iter().filter_map(|s| if let Slot::Var(v) = s { Some(*v) } else { None }).collect();
+        if test_of(&atom.pred).is_some() {
+            let names: Vec<String> = vars.iter().map(|v| format!("x{}", v + 1)).collect();
+            out.push((
+                text,
+                format!(
+                    "test, applied once {} {} bound",
+                    names.join(" and "),
+                    if names.len() == 1 { "is" } else { "are" }
+                ),
+            ));
+            continue;
+        }
+        let mut what = Vec::new();
+        let constants: Vec<String> = atom
+            .args
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                Slot::Const(c) => Some(format!("column {} = {}", i + 1, printer.term(c))),
+                Slot::Var(_) => None,
+            })
+            .collect();
+        let mut seen: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut repeated = Vec::new();
+        for (i, s) in atom.args.iter().enumerate() {
+            if let Slot::Var(v) = s {
+                match seen.get(v) {
+                    Some(first) => repeated.push(format!("column {} = column {}", i + 1, first + 1)),
+                    None => {
+                        seen.insert(*v, i);
+                    }
+                }
+            }
+        }
+        let selections: Vec<String> = constants.into_iter().chain(repeated).collect();
+        if !selections.is_empty() {
+            what.push(format!("select {}", selections.join(", ")));
+        }
+        let shared: Vec<String> =
+            seen.keys().filter(|v| bound.contains(v)).map(|v| format!("x{}", v + 1)).collect();
+        let op = if relations == 0 {
+            "scan".to_string()
+        } else if shared.is_empty() {
+            "product with the rows so far".to_string()
+        } else {
+            format!("join on {}", shared.join(", "))
+        };
+        what.insert(0, op);
+        if component.contains(&atom.pred) {
+            what.push("of this component: from round 2, the rows the last round added".to_string());
+        } else if tables.contains(&atom.pred) {
+            what.push("a table".to_string());
+        } else {
+            what.push("complete, from an earlier component".to_string());
+        }
+        relations += 1;
+        bound.extend(vars);
+        out.push((text, what.join("; ")));
+    }
+    out
+}
+
+/// The plan of the rules and the report of their evaluation, as text: the components in
+/// the order they were evaluated, each with its rules and their steps, and its rounds.
+pub fn report(
+    prog: &Program,
+    root: &str,
+    rules: &Rules,
+    origins: &[(Symbol, usize)],
+    evaluation: &Evaluation,
+    device: &str,
+) -> String {
+    let mut printer = Printer::new(Style::Unicode);
+    printer.lists = true;
+    let mut out = String::new();
+    let tables: BTreeSet<&Symbol> = rules.tables.keys().collect();
+    let spot = |place: &str| {
+        prog.sources
+            .spots
+            .get(place)
+            .map(|s| format!(", {}:{}", if s.file.is_empty() { root } else { s.file.as_str() }, s.line))
+    };
+    let shown_name = |p: &Symbol| {
+        if prog.sources.included.get(p).is_some_and(|f| f == QUERY_FILE) {
+            format!("the query ({p})")
+        } else {
+            p.to_string()
+        }
+    };
+    let n = evaluation.components.len();
+    if n == 0 {
+        let rows: usize = evaluation.ext.values().map(Vec::len).sum();
+        let _ = writeln!(
+            out,
+            "{device}: {rows} rows derived by the definition, the iteration of T_p, which counts no rounds"
+        );
+        return out;
+    }
+    let (mut rounds, mut started) = (0, Duration::ZERO);
+    for (c, component) in evaluation.components.iter().enumerate() {
+        let members: BTreeSet<&Symbol> = component.preds.iter().collect();
+        let own: Vec<usize> =
+            (0..rules.rules.len()).filter(|i| members.contains(&rules.rules[*i].head.pred)).collect();
+        let recursive = members.len() > 1
+            || own.iter().any(|i| rules.rules[*i].body.iter().any(|a| members.contains(&a.pred)));
+        let names: Vec<String> = component.preds.iter().map(shown_name).collect();
+        let _ = writeln!(
+            out,
+            "component {} of {n}{}: {}",
+            c + 1,
+            if recursive { ", recursive" } else { "" },
+            names.join(", ")
+        );
+        for i in own {
+            let rule = &rules.rules[i];
+            let (p, index) = &origins[i];
+            let query = prog.sources.included.get(p).is_some_and(|f| f == QUERY_FILE);
+            let place = format!("clause {} of {p}", index + 1);
+            let label = if query {
+                "the query".to_string()
+            } else {
+                format!("{place}{}", spot(&place).unwrap_or_default())
+            };
+            let body: Vec<String> = rule.body.iter().map(|a| atom_text(&mut printer, a)).collect();
+            let own_atoms = rule.body.iter().filter(|a| members.contains(&a.pred)).count();
+            let when = match own_atoms {
+                0 if recursive => " (round 1 only: it reads no predicate of its component)",
+                0 | 1 => "",
+                _ => " (from round 2 once for each atom of its component, that atom reading the new rows)",
+            };
+            let _ = writeln!(
+                out,
+                "  {label}: {} :- {}{when}",
+                atom_text(&mut printer, &rule.head),
+                body.join(", ")
+            );
+            let steps = steps(&mut printer, &rule.body, &members, &tables);
+            let width = steps.iter().map(|(t, _)| t.chars().count()).max().unwrap_or(0) + 2;
+            for (k, (text, what)) in steps.iter().enumerate() {
+                let pad = width - text.chars().count();
+                let _ = writeln!(out, "    {}. {text}{}{what}", k + 1, " ".repeat(pad));
+            }
+        }
+        let mut total: BTreeMap<&Symbol, usize> = BTreeMap::new();
+        for (r, round) in component.rounds.iter().enumerate() {
+            let added: Vec<String> = round
+                .added
+                .iter()
+                .map(|(p, a)| {
+                    let t = total.entry(p).or_default();
+                    *t += a;
+                    format!("{p} +{a} ({t})")
+                })
+                .collect();
+            let _ = writeln!(
+                out,
+                "  round {}: {}; {}; {}",
+                r + 1,
+                added.join(", "),
+                inferences(round.inferences),
+                time(round.time)
+            );
+            started += round.time;
+        }
+        rounds += component.rounds.len();
+    }
+    let rows: usize = evaluation.ext.values().map(Vec::len).sum();
+    let _ = writeln!(
+        out,
+        "{device}: {n} component{}, {rounds} rounds, {rows} rows derived, {}, {}",
+        if n == 1 { "" } else { "s" },
+        inferences(evaluation.inferences),
+        time(started)
+    );
+    out
+}
+
+/// The rules of the predicates that `p` reaches, with their clauses.
+fn restricted(prog: &Program, p: &Symbol) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
+    let (all, origins) = streamlog_pim::tabled::rules_with_origins(prog)?;
+    let reach = streamlog_check::reach(prog, p);
+    let mut rules = Rules {
+        tables: all.tables.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
+        arity: all.arity.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
+        ..Rules::default()
+    };
+    let mut kept = Vec::new();
+    for (rule, origin) in all.rules.into_iter().zip(origins) {
+        if reach.contains(&rule.head.pred) {
+            rules.rules.push(rule);
+            kept.push(origin);
+        }
+    }
+    Ok((rules, kept))
+}
+
+pub fn plan(path: &str, options: &Options) -> ExitCode {
+    let Some(query) = &options.query else {
+        eprintln!("streamlog: plan takes a query, as `query` does: streamlog plan <file> '<query>'");
+        return ExitCode::from(EX_USAGE);
+    };
+    let device = options.device.as_deref().unwrap_or("cores");
+    if let Err(why) = streamlog_devices::probe(device) {
+        eprintln!("streamlog: the device `{device}` cannot be used: {why}");
+        return ExitCode::from(EX_UNAVAILABLE);
+    }
+    let (prog, _) = match load_source(path, Some(query), false) {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
+    };
+    let Some(q) = prog
+        .sources
+        .included
+        .iter()
+        .find(|(s, f)| f.as_str() == QUERY_FILE && prog.preds.contains_key(*s))
+        .map(|(s, _)| s.clone())
+    else {
+        eprintln!("streamlog: internal error: the query has no predicate");
+        return ExitCode::from(crate::EX_INTERNAL);
+    };
+    if let Err(why) = streamlog_check::gpu_eligible(&prog, &q) {
+        eprintln!(
+            "streamlog: plan shows the evaluation of ext(p), and the query is not over GPU-eligible predicates: {why}"
+        );
+        return ExitCode::from(EX_USAGE);
+    }
+    let evaluated = restricted(&prog, &q).and_then(|(rules, origins)| {
+        let evaluation = streamlog_devices::extensions(device, &rules)?;
+        Ok(report(&prog, path, &rules, &origins, &evaluation, device))
+    });
+    match evaluated {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("streamlog: the evaluation failed: {why}");
+            ExitCode::from(crate::EX_INTERNAL)
+        }
+    }
+}
