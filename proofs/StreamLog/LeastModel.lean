@@ -1,0 +1,175 @@
+/-
+StreamLog v0.11, §3.4 *Declarative semantics* and §3.6: the least model of the pure
+clauses, and `ext(p)` of a GPU-eligible predicate, defined from the clauses as written.
+
+The development takes clause *variants* as a parameter of `Program`, and `ext(p)` as
+another (`bulkExt`). Here both meanings are defined from the clauses as written, `cls`
+(as in `Program.OkC`: for a table, its row clauses):
+
+* `Derives P cls W σ G`: the goal `G` holds under the environment `σ` by ground
+  instances of the clauses, its equations syntactically, its built-in atoms in their
+  interpretations, and every `∃` with a witness that `W` allows. A call of a declared
+  predicate is derived by a clause of it, whose body holds under an environment that
+  maps each parameter to the actual under `σ`: a clause instance of the model.
+* `Model P cls Δ q vs`: `q(vs) ∈ M_{Cls,Δ}`, the witnesses ranging over the values of
+  their type in the world `Δ` (§3.4, the universes `Val_Δ(τ)`), at the type written in
+  the binder. For the GPU-eligible fragment, whose signatures are closed, that is the
+  model; a predicate with type parameters is not read at its instances here.
+* `InExt P cls root Δ q vs`: `q(vs) ∈ lfp(T_root)`, the witnesses ranging over the
+  constants of the active domain of `root` of their type (§3.6). `Bulk.lean` proves that
+  it is the least set of atoms closed under the instances of `T_root` (`TClosed`), which
+  is its least fixpoint.
+* `Derives P cls (WVal P Δ)` is `Holds` of `Witness.lean` (the ground proof trees of
+  Lemma 5(e3)) with the clauses as written in place of the variants that the search
+  takes.
+
+`Eligible P cls root` is GPU eligibility (§3.6) as far as Lemma 7 needs it.
+-/
+import StreamLog.Witness
+
+namespace StreamLog
+
+/-! ### Derivations over the clauses as written -/
+
+/-- `G` holds under `σ` by ground clause instances of `cls`, the witnesses of `∃`
+allowed by `W` (a type and a value). -/
+inductive Derives (P : Program) (cls : Sym → List (List Var × Goal)) (W : Ty → Term → Prop) :
+    Subst → Goal → Prop where
+  | nil {σ : Subst} : Derives P cls W σ .nil
+  | unify {σ : Subst} {t₁ t₂ : Term} {G : Goal} :
+      t₁.subst σ = t₂.subst σ → Derives P cls W σ G → Derives P cls W σ (.unify t₁ t₂ G)
+  | ex {σ : Subst} {x : Var} {τ : Ty} {G : Goal} (v : Term) :
+      W τ v → Derives P cls W (σ.upd x v) G → Derives P cls W σ (.ex x τ G)
+  | builtin {σ : Subst} {b : Sym} {ū : List Term} {G : Goal} {sch : Schema} :
+      P.D.builtinSig b = some sch →
+      P.Completes b sch (pick .inp sch.modes (Term.substL σ ū)) (pick .out sch.modes (Term.substL σ ū)) →
+      Derives P cls W σ G → Derives P cls W σ (.call (.builtin b) ū G)
+  | call {σ : Subst} {p : Ref} {ū : List Term} {G : Goal} {c : List Var × Goal} (σ' : Subst) :
+      c ∈ cls p.sym → c.1.length = ū.length →
+      (∀ y, Subst.zip c.1 ū y ≠ none → σ'.app y = ((Subst.zip c.1 ū).app y).subst σ) →
+      Derives P cls W σ' c.2 → Derives P cls W σ G → Derives P cls W σ (.call (.user p) ū G)
+
+/-- More witnesses, more derivations. -/
+theorem Derives.mono {P : Program} {cls : Sym → List (List Var × Goal)} {W W' : Ty → Term → Prop}
+    (hW : ∀ τ v, W τ v → W' τ v) {σ : Subst} {G : Goal} (h : Derives P cls W σ G) :
+    Derives P cls W' σ G := by
+  induction h with
+  | nil => exact .nil
+  | unify he _ ih => exact .unify he ih
+  | ex v hv _ ih => exact .ex v (hW _ _ hv) ih
+  | builtin hb hc _ ih => exact .builtin hb hc ih
+  | call σ' hc hlen hpar _ _ ihb ihg => exact .call σ' hc hlen hpar ihb ihg
+
+/-- The witnesses of the model `M_{Cls,Δ}`: values of the type in the world `Δ`. -/
+def WVal (P : Program) (Δ : NCtx) (τ : Ty) (v : Term) : Prop :=
+  (∀ z, z ∉ v.vars) ∧ HasTy P.D Δ Ctx.empty v τ
+
+/-- `q(vs) ∈ M_{Cls,Δ}` (§3.4, *Declarative semantics*). -/
+def Model (P : Program) (cls : Sym → List (List Var × Goal)) (Δ : NCtx) (q : Sym)
+    (vs : List Term) : Prop :=
+  Derives P cls (WVal P Δ) Subst.empty (.call (.user (Ref.plain q)) vs .nil)
+
+/-! ### Reachability, function-free clauses, the active domain -/
+
+/-- The declared predicates that a goal calls. -/
+def Goal.Calls : Goal → Sym → Prop
+  | .nil, _ => False
+  | .unify _ _ G, q => G.Calls q
+  | .call (.user p) _ G, q => p.sym = q ∨ G.Calls q
+  | .call (.builtin _) _ G, q => G.Calls q
+  | .ex _ _ G, q => G.Calls q
+
+/-- The built-ins that a goal calls. -/
+def Goal.Builtins : Goal → Sym → Prop
+  | .nil, _ => False
+  | .unify _ _ G, b => G.Builtins b
+  | .call (.user _) _ G, b => G.Builtins b
+  | .call (.builtin b') _ G, b => b' = b ∨ G.Builtins b
+  | .ex _ _ G, b => G.Builtins b
+
+/-- The terms of a goal: the sides of its equations and the arguments of its calls. -/
+def Goal.Terms : Goal → Term → Prop
+  | .nil, _ => False
+  | .unify t₁ t₂ G, t => t = t₁ ∨ t = t₂ ∨ G.Terms t
+  | .call _ ū G, t => t ∈ ū ∨ G.Terms t
+  | .ex _ _ G, t => G.Terms t
+
+/-- `Reach(root)` (§3.6): the predicates reachable from `root` through clause bodies. -/
+inductive PReach (cls : Sym → List (List Var × Goal)) (root : Sym) : Sym → Prop where
+  | refl : PReach cls root root
+  | step {q q' : Sym} {c : List Var × Goal} :
+      PReach cls root q → c ∈ cls q → c.2.Calls q' → PReach cls root q'
+
+/-- A constant (§1.3): a literal of a base type or a constant of a data type. GPU
+eligibility allows variables and constants only, no constructor (§3.6). -/
+def Term.ConstLike : Term → Prop
+  | .const _ => True
+  | _ => False
+
+theorem Term.ConstLike.vars_nil : ∀ {t : Term}, t.ConstLike → t.vars = []
+  | .const _, _ => rfl
+  | .var _, h => absurd h (by simp [Term.ConstLike])
+  | .con _ _, h => absurd h (by simp [Term.ConstLike])
+  | .name _, h => absurd h (by simp [Term.ConstLike])
+  | .setv _, h => absurd h (by simp [Term.ConstLike])
+
+theorem Term.ConstLike.subst {t : Term} (h : t.ConstLike) (σ : Subst) : t.subst σ = t :=
+  Term.subst_eq_self (fun x hx => absurd hx (by rw [h.vars_nil]; simp))
+
+/-- The active domain of `root` (§3.6): the constants that occur in the clauses of the
+predicates reachable from it (a table's rows are its clauses). -/
+def Adom (cls : Sym → List (List Var × Goal)) (root : Sym) (t : Term) : Prop :=
+  t.ConstLike ∧ ∃ q, PReach cls root q ∧ ∃ c, c ∈ cls q ∧ c.2.Terms t
+
+/-- The witnesses of `T_root`: constants of the active domain, of the type. -/
+def WAdom (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
+    (τ : Ty) (v : Term) : Prop :=
+  Adom cls root v ∧ HasTy P.D Δ Ctx.empty v τ
+
+/-- `q(vs) ∈ lfp(T_root)` (§3.6). -/
+def InExt (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
+    (q : Sym) (vs : List Term) : Prop :=
+  Derives P cls (WAdom P cls root Δ) Subst.empty (.call (.user (Ref.plain q)) vs .nil)
+
+/-- GPU eligibility of `root` (§3.6), as far as Lemma 7 needs it: every reachable
+predicate is declared with outputs only, at closed types, every term of a reachable clause
+is a variable or a constant, and every built-in called there is a test. -/
+structure Eligible (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) : Prop where
+  outs : ∀ q, PReach cls root q → ∃ sig, P.D.predSig q = some sig ∧
+    ∀ e, e ∈ sig → e.1 = .out ∧ e.2.Closed
+  terms : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → ∀ t, c.2.Terms t →
+    (∃ x, t = .var x) ∨ t.ConstLike
+  tests : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → ∀ b, c.2.Builtins b →
+    ∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp
+
+/-! ### The immediate-consequence operator -/
+
+/-- The body of a clause instance of `T_root` holds in the set of atoms `I` under `σ`:
+its call atoms are in `I`, its test atoms in their interpretations, its equations relate
+identical terms, and its `∃` variables are mapped to witnesses that `W` allows. -/
+inductive TBody (P : Program) (W : Ty → Term → Prop) (I : Sym → List Term → Prop) :
+    Subst → Goal → Prop where
+  | nil {σ : Subst} : TBody P W I σ .nil
+  | unify {σ : Subst} {t₁ t₂ : Term} {G : Goal} :
+      t₁.subst σ = t₂.subst σ → TBody P W I σ G → TBody P W I σ (.unify t₁ t₂ G)
+  | ex {σ : Subst} {x : Var} {τ : Ty} {G : Goal} (v : Term) :
+      W τ v → TBody P W I (σ.upd x v) G → TBody P W I σ (.ex x τ G)
+  | builtin {σ : Subst} {b : Sym} {ū : List Term} {G : Goal} {sch : Schema} :
+      P.D.builtinSig b = some sch →
+      P.Completes b sch (pick .inp sch.modes (Term.substL σ ū)) (pick .out sch.modes (Term.substL σ ū)) →
+      TBody P W I σ G → TBody P W I σ (.call (.builtin b) ū G)
+  | call {σ : Subst} {p : Ref} {ū : List Term} {G : Goal} :
+      I p.sym (Term.substL σ ū) → TBody P W I σ G → TBody P W I σ (.call (.user p) ū G)
+
+/-- `T_root(I) ⊆ I` (§3.6): `I` contains the head of every instance of a clause of a
+predicate reachable from `root` whose parameters are mapped to constants of the active
+domain, of the types of the signature, and whose body holds in `I` with its `∃`
+variables mapped to such constants. -/
+def TClosed (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (Δ : NCtx)
+    (I : Sym → List Term → Prop) : Prop :=
+  ∀ q sig c σ, PReach cls root q → P.D.predSig q = some sig → c ∈ cls q →
+    TyL P.D Δ Ctx.empty (c.1.map σ.app) (sig.map Prod.snd) →
+    (∀ y, y ∈ c.1 → Adom cls root (σ.app y)) →
+    TBody P (WAdom P cls root Δ) I σ c.2 → I q (c.1.map σ.app)
+
+end StreamLog

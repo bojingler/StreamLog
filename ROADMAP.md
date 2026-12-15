@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.3`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.4`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -518,10 +518,11 @@ and knowledge that changes while the program runs.
   with what it is not: a row derived bottom-up is not a call in a top-down search, which is
   what the 1980s counted.
 
-**Proofs.** The bulk layer: Lemma 7 (`ext(p)` is the least model), Theorem 4 (`@gpu`
-changes no result) and Theorem 5 (the pure fragment is sound and complete), first for
-positive rules over tables, then restated for stratified rules and for sets given as
-arguments.
+**Proofs.** The bulk layer: Theorem 4 (`@gpu` changes no result) and Theorem 5 (the pure
+fragment is sound and complete), first for positive rules over tables, then, with Lemma 7,
+restated for stratified rules and for sets given as arguments. Lemma 7 (`ext(p)` is the
+least model) is proved for positive rules over tables since `0.2.4`, on a least model
+defined from the clauses as written (`proofs/README.md`).
 
 **Programs that must run.** A points-to analysis on a published set of facts; an
 authorization check over groups and resources, with rules that deny, answering requests in

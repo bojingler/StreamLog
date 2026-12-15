@@ -105,7 +105,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.3`, three pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.4`, four pushes after the second alpha release `0.2.0`, implementing
 specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
@@ -120,7 +120,7 @@ program that is accepted keeps its meaning.
 | **Delta**, the bulk engine, and its devices | works; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
-| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
+| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
 No case disagrees with a verdict or a trace that the specification derives by hand; the one
@@ -347,7 +347,8 @@ example, and packs it with `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` 
 SHA-256 checksum, and packs the browser page with its WebAssembly module (*In the
 browser*). It runs when a tag `v*` is pushed, and by hand from the Actions page; the
 packages are the artifacts of the run. It publishes nothing: a GitHub release, with the
-packages attached, is made by whoever publishes it.
+packages attached, is made by whoever publishes it. The release `v0.2.0` on GitHub has its
+five packages and their checksums attached.
 
 The wake protocol of the runtime is model-checked with [loom](https://github.com/tokio-rs/loom),
 the only external crate, and one that is fetched and built only for this check:

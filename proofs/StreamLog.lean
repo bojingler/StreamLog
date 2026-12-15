@@ -37,3 +37,6 @@ import StreamLog.Traverse
 import StreamLog.ObserveProc
 import StreamLog.Instances
 import StreamLog.Witness
+import StreamLog.LeastModel
+import StreamLog.RegressionBulk
+import StreamLog.Bulk

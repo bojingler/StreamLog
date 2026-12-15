@@ -10,8 +10,34 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.3` (2026-12-13), the third push after the release `0.2.0`; `0.2.2` and
-`0.2.1` came before. Implements specification v0.11.
+Version `0.2.4` (2026-12-15), the fourth push after the release `0.2.0`; `0.2.3`,
+`0.2.2` and `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has
+begun: the proofs of the bulk layer come first, before 0.3's language items change it.
+
+### Results of the proof track (0.2.4; 2026-12-15)
+
+- **Lemma 7 (active-domain adequacy) is proved**, the first result of the bulk layer
+  (`proofs/StreamLog/Bulk.lean`). For a predicate reachable from a GPU-eligible one, an
+  atom is in the least model `M_{Cls,Δ}` exactly when it is in `lfp(T_p)`; its arguments
+  are constants of the active domain, each of the type of its column; and membership does
+  not depend on the world `Δ`. The proof follows the mode derivation of each clause, as
+  the sketch of §4.2 does, with the types carried along.
+- The least model of §3.4 and `ext(p)` of §3.6 are defined from the clauses as written
+  (`LeastModel.lean`); until now the development took `ext(p)` as a parameter and had no
+  model. `lfp(T_p)` is shown to be the least set closed under the instances of `T_p`, so
+  its least fixpoint. The standing hypothesis `bulkTyped` (the rows of `ext(p)` are typed
+  tuples of constants) follows where `ext(p)` is the one defined.
+- R25 is now checked in both columns: no `p25(v)` is in the model, besides the search
+  dropping the branch (`RegressionBulk.lean`). The fixture's `p21` shows that the
+  eligibility hypothesis is not vacuous.
+- `lake build` 88 jobs, no warning; the scan of 4598 constants (2120 theorems) finds
+  only `propext`, `Classical.choice` and `Quot.sound`.
+
+### Changed (0.2.4)
+
+- The GitHub release `v0.2.0` has the five packages of its release run and their
+  checksums attached (checked against the checksums, the macOS program naming commit
+  `d80c397`).
 
 ### Measured on the M4 Max and on Linux (0.2.3; 2026-12-13)
 
