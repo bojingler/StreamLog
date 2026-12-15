@@ -244,4 +244,52 @@ theorem theorem5_c_finite {Δ : NCtx} {τs τs' : List Ty} {p : PredSym} {ū : L
   have := AnswerAt.unique h (hπ ▸ hl.answerAt e he) ha
   rw [this, hη]
 
+/-! ### Theorem 5(f), world independence
+
+The search rules do not consult `Δ`: a node of the tree (`Node P b₀ π b`) and an answer at a
+leaf (`AnswerAt P b₀ ū π η`) are defined without a world, so `𝒯(p(ū))` and `Ans(p(ū))` are the
+same in every world by construction. What is left to prove is that the models agree on the
+atoms of a smaller world. -/
+
+/-- A well-moded branch stays well-moded in a larger world. -/
+theorem WM.weaken_names {D : Decls} {Δ Δ' : NCtx} {ts : List Term} {τs : List Ty} {G : Goal}
+    (h : WM D Δ ts τs G) (hΔ : Δ.Le Δ') : WM D Δ' ts τs G := by
+  obtain ⟨O, Γ, hU, hG, ht, hO⟩ := h
+  exact ⟨O, Γ, hU, hG.weaken hΔ (Ctx.Le.refl Γ) hG.bv_fresh, ht.weaken_names hΔ, hO⟩
+
+/-- The witnesses of a world are witnesses of every larger world: `Val_Δ(τ) ⊆ Val_Δ'(τ)`. -/
+theorem WVal.weaken {Δ Δ' : NCtx} (hΔ : Δ.Le Δ') {τ : Ty} {v : Term} (h : WVal P Δ τ v) :
+    WVal P Δ' τ v :=
+  ⟨h.1, h.2.weaken_names hΔ⟩
+
+/-- **Theorem 5(f), world independence.** If `Δ ⊆ Δ'` and the query `p(vs)` is well-moded in
+`Δ`, then `p(vs)` is derived with the witnesses of `Δ'` iff it is derived with those of `Δ`:
+names allocated later never change the truth of an atom that does not mention them. As in
+the sketch: `⊇` is monotonicity of the derivations in their witnesses; for `⊆`, completeness
+(5(b)) in `Δ'` gives a success leaf of the tree, which is the same tree in `Δ`, and soundness
+(5(a)) in `Δ` derives the atom there. No groundness of `vs` is needed: the answer of the leaf
+is `vs` itself. -/
+theorem theorem5_f (hP : P.OkC cls) (hI : P.InterpGround)
+    (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
+    {Δ Δ' : NCtx} (hΔ : Δ.Le Δ') {τs : List Ty} {p : PredSym} {vs : List Term}
+    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (vs, h₀, .call p vs .nil)) :
+    Derives P cls (WVal P Δ') Subst.empty (.call p vs .nil) ↔
+      Derives P cls (WVal P Δ) Subst.empty (.call p vs .nil) := by
+  constructor
+  · intro h
+    have hroot' : WellModedH P.D Δ' τs (vs, h₀, .call p vs .nil) := WM.weaken_names hroot hΔ
+    obtain ⟨_, _, ha, hη⟩ := theorem5_b_tree hP hI hvar hroot' h
+    have hd := theorem5_a_answer hP hI hroot ha
+    rwa [hη, Term.substL_empty] at hd
+  · exact Derives.mono (fun _ _ hv => WVal.weaken hΔ hv)
+
+/-- **Theorem 5(f) for the model**: `p(vs) ∈ M_{Cls,Δ'}` iff `p(vs) ∈ M_{Cls,Δ}`, at the instance
+of the query, for `Δ ⊆ Δ'` and a query well-moded in `Δ`. -/
+theorem theorem5_f_model (hP : P.OkC cls) (hI : P.InterpGround)
+    (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
+    {Δ Δ' : NCtx} (hΔ : Δ.Le Δ') {τs : List Ty} {p : Ref} {vs : List Term}
+    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (vs, h₀, .call (.user p) vs .nil)) :
+    ModelAt P cls Δ' p vs ↔ ModelAt P cls Δ p vs :=
+  theorem5_f hP hI hvar hΔ hroot
+
 end StreamLog

@@ -10,10 +10,25 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.18` (2026-12-15), the eighteenth push after the release `0.2.0`; `0.2.17` to
+Version `0.2.19` (2026-12-15), the nineteenth push after the release `0.2.0`; `0.2.18` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.19)
+
+- **Theorem 5 complete in Lean.** (c) for an infinite tree (`Leftmost`): the tree has a
+  leftmost infinite branch (König's step: a node with an infinite subtree has a child with
+  one, the least is taken), the traversal never ends, it reaches every node of the branch
+  with exactly the success leaves to its left yielded, and it never yields a leaf to the
+  right. (d) at the level of tasks (`Consumers`): the search configurations of `all(t :
+  p(ū))` are exactly those of the traversal with the answers projected, so it ends iff the
+  tree is finite and then holds `{ tη | η ∈ Ans(p(ū)) }`; `once` and `if` follow the
+  traversal up to its first answer and answer `no` iff the tree is finite without a success
+  leaf. (e): a search step reads neither the store, the mailboxes nor other tasks, another
+  task never changes a searching one, and its steps are the same in every state. (f): for a
+  larger world, the model holds the same atoms of the smaller one (`theorem5_f`).
+  `lake build` 102 jobs; a scan of 4,879 constants finds only the three standard axioms.
 
 ### Added (0.2.18)
 
