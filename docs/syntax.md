@@ -1386,8 +1386,11 @@ of bulk requests on each device, several at a time (`--batches <n>`, default 64;
 members and prints them, so that the measurement is not counted in the first timed run.
 
 Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
-fair) or `--schedule random:<seed>`, and `--no-validate`, which turns off the check of
-configuration typing (§4.1) after every transition.
+fair) or `--schedule random:<seed>`, `--no-validate`, which turns off the check of
+configuration typing (§4.1) after every transition, and `--steps`, which writes the number of
+steps the run took to standard error at its end (`streamlog: <n> steps`). That number is the
+step limit the run needs: under the same schedule, `--max-steps` of that number lets it end
+as it did, and one less stops it with status 5.
 
 ### Sets written to files
 
@@ -1493,7 +1496,9 @@ them, in comment lines: `% events: <trace>` is an allowed trace, the lines of `-
 joined by spaces (several lines allow several traces); `% input: <line>` is a line of
 standard input, in order; `% expect-error: <text>` says that the program must be rejected
 with a message containing the text; `% max-steps: <n>` is the step limit of its reference
-runs (default 100,000, or `--max-steps`). A file with `% events:` runs on the reference
+runs (default 100,000, or `--max-steps`); `% validate: off` turns off the check of
+configuration typing in its reference runs, as `--no-validate` does for every file (`on`, the
+default, leaves it to the command line). A file with `% events:` runs on the reference
 machine round-robin and with `--runs` random schedules (default 3), and on the parallel
 runtime `--runs` times each with one worker, four workers, four workers with a quantum of
 one, and the default; every run must end with a status from 0 to 4 and show one of the
@@ -1511,7 +1516,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.21 (alpha), commit 7b47bf7, specification v0.11
+streamlog 0.2.22 (alpha), commit 8154b0d, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

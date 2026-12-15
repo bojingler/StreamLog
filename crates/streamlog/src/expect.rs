@@ -8,6 +8,8 @@
 //! - `% expect-error: <text>`: the program must be rejected, with a message that contains
 //!   the text.
 //! - `% max-steps: <n>`: the step limit of its runs on the reference machine.
+//! - `% validate: off`: its runs on the reference machine do not check configuration
+//!   typing after every transition, as with `--no-validate` (`on`, the default, checks).
 //!
 //! A file with `% events:` is run on the reference machine (round-robin, then `--runs`
 //! random schedules) and on the parallel runtime (`--runs` times each with one worker, four
@@ -241,6 +243,14 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             }
         },
     };
+    let validating = match directives(src, "validate").first().map(String::as_str) {
+        None | Some("on") => options.validating,
+        Some("off") => false,
+        Some(other) => {
+            report.push(format!("FAIL {name}: `% validate: {other}` is neither `on` nor `off`"));
+            return Verdict::Failed;
+        }
+    };
     let lines = || -> runs::Input<'_> { Box::new(input.iter().cloned()) };
     // A budget of the server bounds every run; a reference run that reaches it, below the
     // file's own step limit, is cut off like a parallel run that pauses.
@@ -273,7 +283,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
     };
     let reference = |schedule: Schedule| {
         let out = Captured::default();
-        let options = RunOptions { schedule, max_steps, trace: true, validating: options.validating };
+        let options = RunOptions { schedule, max_steps, trace: true, validating, steps: false };
         let status = runs::reference(&prog, &options, lines(), &out);
         (status, out)
     };

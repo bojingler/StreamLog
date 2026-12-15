@@ -29,7 +29,7 @@ exist at one time; a parent that waits for its children counts as long as it wai
 tree of tasks of depth 20 needs `--max-tasks 2200000`; a waiting task costs about 1.2 KB),
 and for bulk queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
-`--max-steps <n>`, `--no-validate`. Every command also takes `--max-memory <MiB> | none`
+`--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
 (default 8192).
 
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
@@ -286,9 +286,10 @@ on a small state, fewer as the state grows, and without validation some hundreds
 thousands. So a search of a few hundred thousand steps, such as the eight queens (about
 350,000 for a plain program) or a cryptarithm, makes a validated `streamlog test` take minutes: hold a smaller
 instance to its `% events:` (the six queens have 4 solutions), and run the full one with
-`streamlog run`, or test it with `--no-validate`. `ref run` does not report how many
-steps it took; to choose `--max-steps` or `% max-steps:`, double the limit until the run
-ends. A long search that is mostly forced (the obvious cells of a sudoku) runs faster as a
+`streamlog run`, or test it with `% validate: off` in the file (or `--no-validate` for every
+file). `streamlog ref run f.kl1 --steps` writes how many steps the run took to standard
+error (`streamlog: <n> steps`); that is the `--max-steps` or `% max-steps:` it needs under the
+same schedule, so give a random schedule some room above it. A long search that is mostly forced (the obvious cells of a sudoku) runs faster as a
 procedure loop of small `once` queries than as one deep search.
 
 ## What the language guarantees, and what it doesn't
@@ -336,7 +337,9 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 - `% expect-error: <text>`: the program must be rejected, with a message containing the
   text. Use it to pin down what must not compile.
 - `% max-steps: <n>`: the step limit of the reference runs of this file (default 100000);
-  raise it for a long search. The reference machine takes one step per action (a call, a
+  raise it for a long search; `ref run --steps` tells you what a run needs.
+- `% validate: off`: the reference runs of this file skip the check of configuration typing
+  after every transition, which takes most of their time on a long search. The reference machine takes one step per action (a call, a
   send, a receive, a spawn) and one per step of a search; a clause set is a chain of `if`s,
   so each clause it tries costs a query. A ring of ten tasks passing a token a thousand
   times fits within the default.

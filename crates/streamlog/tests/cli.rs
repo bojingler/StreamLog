@@ -778,3 +778,38 @@ fn ref_explore_lists_every_trace_and_a_schedule_for_each_deadlock() {
     let ran = streamlog(&["ref", "explore", &either, "--max-states", "0"], "");
     assert_eq!(ran.status, 64);
 }
+
+#[test]
+fn ref_run_reports_the_steps_it_took_and_that_many_suffice() {
+    let path = program("steps.sl", &read("examples/ex1.sl"));
+    let ran = streamlog(&["ref", "run", &path, "--steps"], "");
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    let steps: usize = ran
+        .stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("streamlog: ")?.strip_suffix(" steps")?.parse().ok())
+        .unwrap_or_else(|| panic!("no step count in {:?}", ran.stderr));
+    assert!(steps > 0);
+    // Without `--steps` nothing is reported, and the count is the step limit the run needs.
+    let quiet = streamlog(&["ref", "run", &path], "");
+    assert!(!quiet.stderr.contains(" steps"), "{}", quiet.stderr);
+    let enough = streamlog(&["ref", "run", &path, "--max-steps", &steps.to_string()], "");
+    assert_eq!(enough.status, 0, "{}", enough.stderr);
+    let short = streamlog(&["ref", "run", &path, "--max-steps", &(steps - 1).to_string()], "");
+    assert_eq!(short.status, 5, "{}", short.stderr);
+}
+
+#[test]
+fn a_test_file_can_turn_off_the_check_of_configuration_typing() {
+    let src = read("examples/ex1.sl");
+    let off = program("validate-off.sl", &format!("% validate: off\n{src}"));
+    let ran = streamlog(&["test", &off], "");
+    assert_eq!(ran.status, 0, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("ok"), "{}", ran.stdout);
+    let on = program("validate-on.sl", &format!("% validate: on\n{src}"));
+    assert_eq!(streamlog(&["test", &on], "").status, 0);
+    let bad = program("validate-bad.sl", &format!("% validate: maybe\n{src}"));
+    let ran = streamlog(&["test", &bad], "");
+    assert_eq!(ran.status, 1, "{}", ran.stdout);
+    assert!(ran.stdout.contains("`% validate: maybe` is neither `on` nor `off`"), "{}", ran.stdout);
+}

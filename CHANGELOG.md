@@ -10,10 +10,18 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.21` (2026-12-15), the twenty-first push after the release `0.2.0`; `0.2.20` to
+Version `0.2.22` (2026-12-15), the twenty-second push after the release `0.2.0`; `0.2.21` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.22)
+
+- `streamlog ref run --steps` writes the number of steps the run took to standard error at its
+  end; that number is the step limit the run needs under the same schedule.
+- `% validate: off` in a test file turns off the check of configuration typing in its
+  reference runs, as `--no-validate` does for every file. Both were asked for in the skills
+  evaluation of 0.2 (`docs/evaluations/0.2.md`).
 
 ### Added (0.2.21)
 

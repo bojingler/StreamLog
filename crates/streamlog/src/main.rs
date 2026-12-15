@@ -7,7 +7,7 @@
 //!                      [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report]
 //!                      [writing]
 //! streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>]
-//!                          [--trace] [--no-validate] [writing]
+//!                          [--trace] [--no-validate] [--steps] [writing]
 //! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
 //!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
@@ -103,7 +103,7 @@ const USAGE: &str = "usage:
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
                        [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [writing]
-  streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate]
+  streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate] [--steps]
                            [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
@@ -208,13 +208,19 @@ pub(crate) fn load_source(
 }
 
 fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
-    let mut options =
-        RunOptions { schedule: Schedule::RoundRobin, max_steps: usize::MAX, trace: false, validating: true };
+    let mut options = RunOptions {
+        schedule: Schedule::RoundRobin,
+        max_steps: usize::MAX,
+        trace: false,
+        validating: true,
+        steps: false,
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--trace" => options.trace = true,
             "--no-validate" => options.validating = false,
+            "--steps" => options.steps = true,
             "--schedule" => {
                 i += 1;
                 let value = args.get(i).ok_or("--schedule needs a value")?;

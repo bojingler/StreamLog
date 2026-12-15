@@ -138,6 +138,8 @@ pub struct RunOptions {
     pub max_steps: usize,
     pub trace: bool,
     pub validating: bool,
+    /// Report the steps the run took on standard error at its end (`ref run --steps`).
+    pub steps: bool,
 }
 
 /// A run on PSI, the reference machine, of a checked and elaborated program. Returns the
@@ -152,9 +154,11 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
     };
     let mut state = machine.initial();
     let mut errors = false;
+    let mut taken = 0usize;
     let trace = options.trace;
     let validating = options.validating;
     let mut observe = |s: &State, fired: &Fired| -> Result<(), String> {
+        taken += 1;
         match &fired.label {
             Label::Out(..) => out.send(&fired.label),
             Label::Err(_) => {
@@ -177,6 +181,11 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
     };
     let mut env = Lines { prog, lines: input, out };
     let result = run(&machine, &mut state, &options.schedule, &mut env, options.max_steps, &mut observe);
+    if options.steps {
+        // The step that ends a run too deep or out of memory is taken but not observed.
+        let taken = taken + usize::from(matches!(result, Ok((_, End::Deep | End::Memory))));
+        out.diagnostic(&format!("streamlog: {taken} steps\n"));
+    }
     match result {
         Err(why) => {
             out.diagnostic(&format!("streamlog: internal error: {why}\n"));
