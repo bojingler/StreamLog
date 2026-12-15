@@ -141,6 +141,12 @@ pub fn s_step(
             stack.extend(branches.into_iter().rev());
             Ok(SRule::Call)
         }
+        // `Machine::new` refuses programs with these goals until the reference machine has
+        // S-NOT and S-AGG (v0.12, W5 slice 2).
+        Goal::Not(..) | Goal::Agg(..) => {
+            Err("S-NOT and S-AGG are not implemented by the reference machine yet (specification v0.12)"
+                .into())
+        }
     }
 }
 
@@ -168,6 +174,15 @@ fn goal_terms<'a>(g: &'a Goal, out: &mut Vec<&'a Term>) {
             goal_terms(rest, out)
         }
         Goal::Exists(_, _, rest) => goal_terms(rest, out),
+        Goal::Not(q, rest) => {
+            out.extend(q.args.iter());
+            goal_terms(rest, out)
+        }
+        Goal::Agg(a, rest) => {
+            out.push(&a.dest);
+            out.extend(a.atom.args.iter());
+            goal_terms(rest, out)
+        }
     }
 }
 
@@ -175,8 +190,17 @@ fn same_shape(a: &Goal, b: &Goal, binders: &mut Vec<(Var, Var)>) -> bool {
     match (a, b) {
         (Goal::True, Goal::True) => true,
         (Goal::Unify(_, _, ra), Goal::Unify(_, _, rb)) => same_shape(ra, rb, binders),
-        (Goal::Call(qa, ra), Goal::Call(qb, rb)) => {
+        (Goal::Call(qa, ra), Goal::Call(qb, rb)) | (Goal::Not(qa, ra), Goal::Not(qb, rb)) => {
             qa.pred == qb.pred && qa.args.len() == qb.args.len() && same_shape(ra, rb, binders)
+        }
+        (Goal::Agg(aa, ra), Goal::Agg(ab, rb)) => {
+            let same = aa.kind == ab.kind
+                && aa.atom.pred == ab.atom.pred
+                && aa.atom.args.len() == ab.atom.args.len()
+                && aa.tuple.len() == ab.tuple.len()
+                && aa.tuple.iter().zip(&ab.tuple).all(|((_, ta), (_, tb))| ta == tb);
+            binders.extend(aa.tuple.iter().zip(&ab.tuple).map(|((za, _), (zb, _))| (za.clone(), zb.clone())));
+            same && same_shape(ra, rb, binders)
         }
         (Goal::Exists(xa, ta, ra), Goal::Exists(xb, tb, rb)) => {
             binders.push((xa.clone(), xb.clone()));

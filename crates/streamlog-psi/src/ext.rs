@@ -56,9 +56,13 @@ fn solve(goal: &Goal, env: Subst, interp: &Interp, out: &mut Vec<Subst>) -> Resu
                 }
             }
         }
+        Goal::Not(..) | Goal::Agg(..) => return Err(V012.into()),
     }
     Ok(())
 }
+
+/// Until the reference machine evaluates extensions by strata (v0.12, W5 slice 2).
+const V012: &str = "the reference machine does not evaluate negated calls and aggregates in `ext(p)` yet (specification v0.12)";
 
 /// `env` followed by `eta`, where `eta` binds variables that `env` leaves free.
 fn compose(env: &Subst, eta: &Subst) -> Subst {
@@ -228,6 +232,7 @@ fn solve_below(
                 }
             }
         }
+        Goal::Not(..) | Goal::Agg(..) => return Err(V012.into()),
     }
     Ok(())
 }
@@ -238,7 +243,10 @@ fn premises(goal: &Goal, env: &Subst, out: &mut Vec<Premise>) {
     loop {
         match at {
             Goal::True => return,
-            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => at = rest,
+            // Not reached: `explain` refuses programs with these goals (v0.12, W5 slice 2).
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
+                at = rest
+            }
             Goal::Call(q, rest) => {
                 let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
                 out.push(if builtin(q.pred.as_str()).is_some() {
@@ -352,8 +360,13 @@ fn goal_constants(g: &Goal, consts: &mut BTreeSet<Term>) {
             note(b);
             goal_constants(rest, consts);
         }
-        Goal::Call(q, rest) => {
+        Goal::Call(q, rest) | Goal::Not(q, rest) => {
             q.args.iter().for_each(&mut note);
+            goal_constants(rest, consts);
+        }
+        Goal::Agg(a, rest) => {
+            note(&a.dest);
+            a.atom.args.iter().for_each(&mut note);
             goal_constants(rest, consts);
         }
         Goal::Exists(_, _, rest) => goal_constants(rest, consts),
@@ -398,7 +411,10 @@ fn clause_vars(prog: &Program, q: &Symbol, clause: &PureClause) -> Vec<(Var, Ty)
     fn locals(g: &Goal, out: &mut Vec<(Var, Ty)>) {
         match g {
             Goal::True => {}
-            Goal::Unify(_, _, rest) | Goal::Call(_, rest) => locals(rest, out),
+            // The tuple of an aggregate binds its variables in the atom only.
+            Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
+                locals(rest, out)
+            }
             Goal::Exists(x, ty, rest) => {
                 out.push((x.clone(), ty.clone()));
                 locals(rest, out);
@@ -424,6 +440,7 @@ fn holds(goal: &Goal, gamma: &Subst, interp: &Interp) -> Result<bool, String> {
             };
             atom_holds && holds(rest, gamma, interp)?
         }
+        Goal::Not(..) | Goal::Agg(..) => return Err(V012.into()),
     })
 }
 

@@ -283,6 +283,20 @@ impl Drop for Program {
 }
 
 impl Program {
+    /// The argument types of the constructors of a data type at an instance, in the order
+    /// of the declaration (§1.2), or `None` if the type is no instance of a declared one.
+    pub fn ctor_arg_types(&self, ty: &Ty) -> Option<Vec<Vec<Ty>>> {
+        let Ty::Data(d, args) = ty else { return None };
+        let decl = self.datas.iter().find(|decl| &decl.name == d)?;
+        let sigma = decl.sigma(args);
+        Some(decl.alts.iter().map(|(_, ts)| ts.iter().map(|t| t.instantiate(&sigma)).collect()).collect())
+    }
+
+    /// Whether a clause of the program has a negated call or an aggregate (v0.12, §1.4).
+    pub fn has_negation_or_aggregates(&self) -> bool {
+        self.clauses.values().flatten().any(|c| c.body.has_negation_or_aggregate())
+    }
+
     pub fn empty() -> Program {
         Program {
             datas: prelude(),

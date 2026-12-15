@@ -10,10 +10,50 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.22` (2026-12-15), the twenty-second push after the release `0.2.0`; `0.2.21` to
-`0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
-proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
-them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+Version `0.2.23` (2026-12-15), the twenty-third push after the release `0.2.0`; `0.2.22` to
+`0.2.1` came before. Runs specification v0.11; checks programs by specification v0.12,
+which its author issued on 2026-12-15 and which `spec/foundation_specification.md` now
+holds. Work on `0.3.0` has begun: the proofs of the bulk layer came first, the tools of 0.3
+followed, as the owner decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12
+is being implemented in slices (ROADMAP, *0.3.0*, W5).
+
+### Added (0.2.23)
+
+- **Specification v0.12** in `spec/foundation_specification.md`, copied from its author's
+  text: negated calls `¬p(ū)` and aggregates `(t = agg{z̄:τ̄ | p(ū)})` with `count`, `sum`,
+  `min` and `max` in pure clauses, stratification by groups, the perfect model, a wider
+  GPU-eligible fragment (*flat* predicates: relation parameters `+set(ρ)`, computing
+  built-ins outside recursion, negation and aggregates), and the cases N43–N55.
+- **W5, first slice: syntax and checker.** Both syntaxes read and print negated calls
+  (`¬item(x)`, in ASCII and KL1 `not item(X)`) and aggregates (`(n = count{y:node |
+  move(x, y)})`, KL1 `N = count{Y | move(X, Y)}`, where the KL1 front end infers the types
+  of the tuple variables from the atom). `not` and the four aggregate words are not
+  reserved. The checker applies (p-not), (p-agg) with `res`, stratification over the groups
+  of the dependency graph, in which a negated call and the atom of an aggregate are negative
+  uses, and the flat fragment of §3.6 for `tabled all` and `@gpu all`. The cases N43–N55
+  are in `conformance/static/` (19 files). The machines and the bulk engine do not run
+  any of it yet: a program with a negated call or an aggregate, or a `tabled all` / `@gpu
+  all` whose predicate is eligible only by v0.12, is refused when it is loaded, with a
+  message that says so. The next slices give them the reference machine, the parallel
+  runtime, the bulk engine and the proofs.
+- **Errata E2–E4** (`spec/ERRATA.md`), reported to the author. E2: (p-agg) as written
+  admits a tuple variable that does not occur in the atom, and then the set an aggregate
+  ranges over is not that of the answers; the checker asks, as the text after the rule
+  says, that the atom bind every tuple variable. E3: N18 keeps the verdict of v0.11,
+  *reject*, although by §3.6 of v0.12 its predicate is flat, like `cost` of N53; the
+  checker follows §3.6 and accepts it, and `N18.sl` says so. E4: N46 and N53 use `d` and
+  `c`, constants of `node`, as variables; the files call them `k`.
+
+### Changed (0.2.23)
+
+- GPU eligibility is the flat fragment of v0.12 (§3.6), which contains the fragment of
+  v0.11, so nothing accepted before is rejected; the messages are new. A predicate that is
+  eligible only by v0.12 still runs under `all`, `once` and `if` as before; a `tabled all`
+  or `@gpu all` on it is refused when the program is loaded, and `explain` and `plan`
+  refuse it too.
+- The notation case `O11-ineligible` divided by the constant 2 in the query of an `@gpu
+  all`; v0.12 allows that outside recursion, so it now divides by a variable that only an
+  input could supply, which v0.12 still rejects.
 
 ### Added (0.2.22)
 

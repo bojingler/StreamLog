@@ -118,6 +118,11 @@ impl Renamer {
                 self.term(t);
                 self.cond(c);
             }
+            SAct::Not(q, _) => q.args.iter_mut().for_each(|a| self.term(a)),
+            SAct::Agg(a) => {
+                self.term(&mut a.dest);
+                a.atom.args.iter_mut().for_each(|t| self.term(t));
+            }
         }
         Ok(())
     }

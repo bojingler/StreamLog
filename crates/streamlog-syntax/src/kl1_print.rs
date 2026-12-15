@@ -282,6 +282,27 @@ impl Printer {
                     out.push(format!("exists {} : {}", self.spelled(&x.base, x.id), ty(t)));
                     g = rest;
                 }
+                Goal::Not(q, rest) => {
+                    out.push(format!("not {}", self.query(q)));
+                    g = rest;
+                }
+                Goal::Agg(a, rest) => {
+                    // The tuple with its types, which the reader may also infer.
+                    let tuple: Vec<String> = a
+                        .tuple
+                        .iter()
+                        .map(|(z, t)| format!("{} : {}", self.spelled(&z.base, z.id), ty(t)))
+                        .collect();
+                    let sep = if tuple.is_empty() { "" } else { " " };
+                    out.push(format!(
+                        "{} = {}{{{}{sep}| {}}}",
+                        self.term(&a.dest),
+                        a.kind.word(),
+                        tuple.join(", "),
+                        self.query(&a.atom)
+                    ));
+                    g = rest;
+                }
             }
         }
         if out.is_empty() { "true".into() } else { out.join(", ") }
@@ -327,7 +348,7 @@ fn conj_atoms(g: &Goal) -> usize {
     loop {
         match g {
             Goal::True => return n,
-            Goal::Unify(_, _, rest) | Goal::Call(_, rest) => {
+            Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
                 n += 1;
                 g = rest;
             }

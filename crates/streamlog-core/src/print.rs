@@ -2,7 +2,7 @@
 
 use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
-use crate::proc::{Action, Actual, AllKind, Cap, Goal, Proc, Query};
+use crate::proc::{Action, Actual, Aggregate, AllKind, Cap, Goal, Proc, Query};
 use crate::program::{Include, PredKind, Program, WrittenBody, WrittenClause};
 use crate::term::{Mode, ParamTy, Term, Ty};
 use std::collections::{BTreeMap, BTreeSet};
@@ -305,6 +305,14 @@ impl Printer {
                     g = rest;
                 }
                 Goal::Exists(_, _, rest) => g = rest,
+                Goal::Not(q, rest) => {
+                    atoms.push(self.not(q));
+                    g = rest;
+                }
+                Goal::Agg(a, rest) => {
+                    atoms.push(self.aggregate(a));
+                    g = rest;
+                }
             }
         }
         let n = atoms.len();
@@ -351,7 +359,29 @@ impl Printer {
             Goal::Call(q, g) => format!("{} . {}", self.query(q), self.goal(g)),
             Goal::Exists(x, _, g) if self.hides(x) => self.goal(g),
             Goal::Exists(x, ty, g) => format!("{} {}", self.exists(x, ty), self.goal(g)),
+            Goal::Not(q, g) => format!("{} . {}", self.not(q), self.goal(g)),
+            Goal::Agg(a, g) => format!("({}) . {}", self.aggregate(a), self.goal(g)),
         }
+    }
+
+    /// `¬p(ū)`, or `not p(ū)` in ASCII.
+    pub fn not(&mut self, q: &Query) -> String {
+        let kw = if self.style == Style::Unicode { "¬" } else { "not " };
+        format!("{kw}{}", self.query(q))
+    }
+
+    /// `t = agg{z̄:τ̄ | p(ū)}`, without the parentheses of a goal.
+    pub fn aggregate(&mut self, a: &Aggregate) -> String {
+        let tuple: Vec<String> =
+            a.tuple.iter().map(|(z, ty)| format!("{}:{}", self.var(z), self.ty(ty))).collect();
+        let sep = if tuple.is_empty() { "" } else { " " };
+        format!(
+            "{} = {}{{{}{sep}| {}}}",
+            self.term(&a.dest),
+            a.kind.word(),
+            tuple.join(", "),
+            self.query(&a.atom)
+        )
     }
 
     pub fn action(&mut self, a: &Action) -> String {

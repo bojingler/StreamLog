@@ -6,7 +6,7 @@ mod elaborate;
 mod eligible;
 mod typing;
 
-pub use eligible::{gpu_eligible, reach};
+pub use eligible::{bulk_query_needs_v012, gpu_eligible, needs_v012, reach};
 pub use typing::{
     CallInstance, Caps, Checker, Delta, Gamma, Notes, Obligations, Sigma, cap_name, ground, mark_ground,
     mark_unify, sig_params,
@@ -232,20 +232,55 @@ pub fn types_in_goal(g: &Goal, out: &mut Vec<Ty>) {
             out.push(ty.clone());
             types_in_goal(rest, out);
         }
+        Goal::Not(q, rest) => {
+            q.args.iter().for_each(|t| types_in_term(t, out));
+            types_in_goal(rest, out)
+        }
+        Goal::Agg(a, rest) => {
+            types_in_term(&a.dest, out);
+            out.extend(a.tuple.iter().map(|(_, ty)| ty.clone()));
+            a.atom.args.iter().for_each(|t| types_in_term(t, out));
+            types_in_goal(rest, out)
+        }
     }
 }
 
 /// The predicates and procedures a body uses (§1.9): calls, spawned calls and the
-/// predicates of query forms; built-ins are not declarations.
+/// predicates of query forms, of negated calls and of aggregates; built-ins are not
+/// declarations.
 fn uses_in_goal(g: &Goal, out: &mut BTreeSet<Symbol>) {
-    match g {
-        Goal::True => {}
-        Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => uses_in_goal(rest, out),
-        Goal::Call(q, rest) => {
-            if !is_builtin_symbol(q.pred.as_str()) && !q.pred.as_str().starts_with('#') {
-                out.insert(q.pred.clone());
+    let mut negative = BTreeSet::new();
+    uses_in_goal_signed(g, out, &mut negative);
+    out.extend(negative);
+}
+
+/// [`uses_in_goal`], with the negative uses apart (§1.6, *Stratification*): the
+/// predicates of negated calls and of the atoms of aggregates.
+pub fn uses_in_goal_signed(g: &Goal, positive: &mut BTreeSet<Symbol>, negative: &mut BTreeSet<Symbol>) {
+    let declared = |q: &Symbol| !is_builtin_symbol(q.as_str()) && !q.as_str().starts_with('#');
+    let mut g = g;
+    loop {
+        match g {
+            Goal::True => return,
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => g = rest,
+            Goal::Call(q, rest) => {
+                if declared(&q.pred) {
+                    positive.insert(q.pred.clone());
+                }
+                g = rest;
             }
-            uses_in_goal(rest, out)
+            Goal::Not(q, rest) => {
+                if declared(&q.pred) {
+                    negative.insert(q.pred.clone());
+                }
+                g = rest;
+            }
+            Goal::Agg(a, rest) => {
+                if declared(&a.atom.pred) {
+                    negative.insert(a.atom.pred.clone());
+                }
+                g = rest;
+            }
         }
     }
 }
@@ -337,6 +372,36 @@ fn components(nodes: &[Symbol], edges: &BTreeMap<Symbol, BTreeSet<Symbol>>) -> B
         }
     }
     nodes.iter().cloned().zip(comp).collect()
+}
+
+/// Stratification (§1.6): no clause of a `pred` declaration uses a member of its own group
+/// (§1.9) negatively, in a negated call or as the atom of an aggregate. `comp` numbers the
+/// groups of the dependency graph, in which negative uses are edges like any other. Each
+/// error names the predicate and the index of its clause.
+fn stratification(prog: &Program, comp: &BTreeMap<Symbol, usize>) -> Vec<(Symbol, usize, String)> {
+    let mut errors = Vec::new();
+    for (p, clauses) in &prog.clauses {
+        for (i, c) in clauses.iter().enumerate() {
+            let (mut pos, mut neg) = (BTreeSet::new(), BTreeSet::new());
+            uses_in_goal_signed(&c.body, &mut pos, &mut neg);
+            let Some(q) = neg.iter().find(|q| comp.get(*q).is_some() && comp.get(*q) == comp.get(p)) else {
+                continue;
+            };
+            let what = if q == p {
+                "itself".to_string()
+            } else {
+                format!("`{q}`, a member of its own recursive group,")
+            };
+            errors.push((
+                p.clone(),
+                i,
+                format!(
+                    "`{p}` uses {what} negatively, in a negated call or as the atom of an aggregate: the program is not stratified (§1.6). A negated call or an aggregate needs the whole relation it asks about before the clause can use it, so it cannot lead back into its own recursion"
+                ),
+            ));
+        }
+    }
+    errors
 }
 
 /// The rule on recursive groups for data (§1.9): where a declaration uses a member of its
@@ -689,6 +754,9 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
         clauses.iter().for_each(|c| uses_in_proc(&c.body, set));
     }
     let comp = components(&nodes, &edges);
+    for (p, i, msg) in stratification(prog, &comp) {
+        fail(format!("clause {} of {p}", i + 1), msg);
+    }
     let group_rule = |caller: &Symbol,
                       params: &[(Symbol, bool)],
                       calls: Vec<CallInstance>|

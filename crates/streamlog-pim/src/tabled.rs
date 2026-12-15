@@ -101,6 +101,9 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
                 }
             }
         }
+        // `crate::load` refuses programs with these goals until the runtime evaluates
+        // extensions by strata (v0.12, W5 slice 3).
+        Goal::Not(..) | Goal::Agg(..) => unreachable!("refused at load: v0.12 is not run yet"),
     }
 }
 
@@ -108,7 +111,9 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
 fn derived_calls(goal: &Goal, tables: &BTreeMap<Symbol, Vec<Vec<Term>>>) -> usize {
     match goal {
         Goal::True => 0,
-        Goal::Exists(_, _, rest) | Goal::Unify(_, _, rest) => derived_calls(rest, tables),
+        Goal::Exists(_, _, rest) | Goal::Unify(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
+            derived_calls(rest, tables)
+        }
         Goal::Call(q, rest) => {
             let derived = !tables.contains_key(&q.pred) && builtin(q.pred.as_str()).is_none();
             usize::from(derived) + derived_calls(rest, tables)
@@ -130,7 +135,11 @@ fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String>
 fn eligible(prog: &Program) -> (BTreeMap<Symbol, Vec<Vec<Term>>>, Vec<&Symbol>) {
     let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
     let mut derived: Vec<&Symbol> = Vec::new();
-    for p in prog.preds.keys().filter(|p| gpu_eligible(prog, p).is_ok()) {
+    // A predicate that is eligible only by v0.12 is left out: no bulk query names it
+    // (`rules_with_origins` refuses the program otherwise).
+    for p in
+        prog.preds.keys().filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012(prog, p))
+    {
         if prog.preds[p].kind == PredKind::Table {
             tables.insert(p.clone(), prog.tables.get(p).cloned().unwrap_or_default());
         } else {
@@ -223,6 +232,11 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
+    if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
+        return Err(format!(
+            "`{p}`, queried in bulk in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet"
+        ));
+    }
     let (tables, derived) = eligible(prog);
     let mut origins = Vec::new();
     let mut out = Rules::default();
@@ -248,6 +262,11 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
                     Goal::Call(q, rest) => {
                         calls.push(q);
                         rest
+                    }
+                    Goal::Not(..) | Goal::Agg(..) => {
+                        return Err(format!(
+                            "in a clause of `{p}`: the bulk engine does not evaluate negated calls and aggregates yet (specification v0.12)"
+                        ));
                     }
                 };
             }

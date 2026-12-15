@@ -22,7 +22,7 @@
 
 use crate::ast::*;
 use crate::coverage::{Pat, pat, show, useful};
-use crate::kl1::{Decls, Scope, close_binders, core_ty, is_variable};
+use crate::kl1::{Decls, Scope, close_binders, close_parts, core_ty, fill_tuples, is_variable};
 use crate::lexer::{Diag, Pos};
 use crate::singletons::singletons;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -326,6 +326,14 @@ impl Idents for SAct {
                 t.idents(f);
                 c.idents(f);
             }
+            SAct::Not(q, _) => q.args.iter_mut().for_each(|a| a.idents(f)),
+            SAct::Agg(a) => {
+                a.dest.idents(f);
+                for (z, _, _) in &mut a.tuple {
+                    f(z);
+                }
+                a.atom.args.iter_mut().for_each(|t| t.idents(f));
+            }
         }
     }
 }
@@ -596,7 +604,9 @@ impl Env {
         let tys = self.param_tys(head);
         let mut scope: Scope =
             names.iter().cloned().zip(tys.iter().cloned().chain(std::iter::repeat(Ty::Int))).collect();
-        let binders = self.close(&mut scope, &body, &pattern_vars)?;
+        let (binders, tuples) = close_parts(&self.decls, &mut scope, &body, !self.kl1, &pattern_vars)?;
+        let mut body = body;
+        fill_tuples(&mut body, &tuples);
         let params = names.iter().zip(&c.params).map(|(n, t)| STerm::Ident(n.clone(), t.pos())).collect();
         let clause = SItem::Clause {
             head: head.to_string(),

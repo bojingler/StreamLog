@@ -357,9 +357,11 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.22`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
-at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
-the corrections of v0.10.1 folded in. The
+`0.2.23`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
+wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
+computed outside recursion. The machines run v0.11; v0.12 is being implemented in 0.3, its
+checker first (`0.2.23`). The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -554,8 +556,12 @@ queries are answered. Since `0.2.16` four of them run on small data sets written
 schema.org 30.1 (fetched by `public-data/fetch.sh`, CC BY-SA 3.0). Since `0.2.18` the
 points-to analysis runs on the facts Doop generates from antlr (DaCapo 2006), and the
 vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. The three that
-need negation, aggregates or relations as values come with v0.12; so does a precise
-dispatch for the points-to analysis, which without negation over-approximates.
+need negation, aggregates or relations as values come with v0.12, which its author issued
+on 2026-12-15; so does a precise dispatch for the points-to analysis, which without
+negation over-approximates. v0.12 is implemented in slices: the syntax and the checker
+since `0.2.23` (the cases N43–N55 pass), then the reference machine, the parallel runtime,
+the bulk engine and its devices, and the proofs; until a machine runs it, it refuses such
+a program when the program is loaded.
 
 ## 0.4 — Systems that stay up
 

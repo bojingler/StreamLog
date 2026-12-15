@@ -10,10 +10,10 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, Cap, DataDecl, Goal, Include, Mode, Name, Number, PRELUDE_CTORS, PRELUDE_TYPES, ParamTy,
-    PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply, Symbol, TableFile,
-    Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace, is_builtin_symbol,
-    namespace, nil,
+    Action, Actual, AggKind, Aggregate, Cap, DataDecl, Goal, Include, Mode, Name, Number, PRELUDE_CTORS,
+    PRELUDE_TYPES, ParamTy, PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply,
+    Symbol, TableFile, Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace,
+    is_builtin_symbol, namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -470,6 +470,17 @@ impl Lower {
                     let q = cmp(*op).query(self.term(a, Ctx::Pure)?, self.term(b, Ctx::Pure)?);
                     Ok(Goal::Call(q, Box::new(self.goal(rest)?)))
                 }
+                SAct::Not(q, pos) => {
+                    let q = self.query(q, Ctx::Pure)?;
+                    if q.args.iter().any(notation::has_expr) {
+                        return Err(no_place(*pos, "a negated call", FIRST));
+                    }
+                    Ok(Goal::Not(q, Box::new(self.goal(rest)?)))
+                }
+                SAct::Agg(a) => {
+                    let agg = self.aggregate(a)?;
+                    Ok(Goal::Agg(Box::new(agg), Box::new(self.goal(rest)?)))
+                }
                 SAct::Send(_, _, pos) => effect(*pos, "a send"),
                 SAct::Recv(_, _, pos) => effect(*pos, "a receive"),
                 SAct::Bind(_, _, _, pos) => effect(*pos, "a bind"),
@@ -482,6 +493,64 @@ impl Lower {
             SProc::Par(..) => Err(Diag::new("parallel composition does not occur in pure goals (§1.4)")),
             SProc::NewChan(_, _, _, _, pos) | SProc::NewFut(_, _, _, pos) => effect(*pos, "a `ν` binder"),
         }
+    }
+
+    /// `t = agg{z̄:τ̄ | p(ū)}` (§1.4): the tuple variables are pairwise distinct binders of
+    /// the atom, each of which occurs in it.
+    fn aggregate(&mut self, a: &SAgg) -> LResult<Aggregate> {
+        let dest = self.term(&a.dest, Ctx::Pure)?;
+        for (i, (z, _, zpos)) in a.tuple.iter().enumerate() {
+            if a.tuple[..i].iter().any(|(y, _, _)| y == z) {
+                return Err(Diag::at(
+                    *zpos,
+                    format!(
+                        "`{z}` occurs twice in the tuple of the aggregate; its variables are pairwise distinct (§1.4)"
+                    ),
+                ));
+            }
+        }
+        let depth = self.scope.len();
+        let lowered = (|| {
+            let mut tuple = Vec::new();
+            for (z, ty, zpos) in &a.tuple {
+                let Some(ty) = ty else {
+                    return Err(Diag::at(
+                        *zpos,
+                        format!("the tuple variable `{z}` of an aggregate has no type (§1.4)"),
+                    ));
+                };
+                let ty = self.ty(ty)?;
+                tuple.push((self.bind_var(z, *zpos)?, ty));
+            }
+            let atom = self.query(&a.atom, Ctx::Pure)?;
+            Ok((tuple, atom))
+        })();
+        self.scope.truncate(depth);
+        let (tuple, atom) = lowered?;
+        if notation::has_expr(&dest) || atom.args.iter().any(notation::has_expr) {
+            return Err(no_place(a.pos, "an aggregate", FIRST));
+        }
+        let mut vars = std::collections::BTreeSet::new();
+        atom.collect_vars(&mut vars);
+        for ((z, _), (name, _, zpos)) in tuple.iter().zip(&a.tuple) {
+            if !vars.contains(z) {
+                return Err(Diag::at(
+                    *zpos,
+                    format!("the tuple variable `{name}` does not occur in the atom of the aggregate (§1.4)"),
+                ));
+            }
+        }
+        if a.kind != AggKind::Count && tuple.is_empty() {
+            return Err(Diag::at(
+                a.pos,
+                format!(
+                    "`{}` needs a tuple whose first variable is the one aggregated: `{}{{z:τ | p(…)}}` (§1.4)",
+                    a.kind.word(),
+                    a.kind.word()
+                ),
+            ));
+        }
+        Ok(Aggregate { kind: a.kind, dest, tuple, atom })
     }
 
     fn action(&mut self, act: &SAct) -> LResult<Action> {
@@ -523,6 +592,18 @@ impl Lower {
                     ));
                 }
                 Action::All(*kind, d, t, self.cond(c, Ctx::Process)?)
+            }
+            SAct::Not(_, pos) => {
+                return Err(Diag::at(
+                    *pos,
+                    "a negated call is a pure goal (§1.4); in a process, ask with `if p(…) then 0 else …`",
+                ));
+            }
+            SAct::Agg(a) => {
+                return Err(Diag::at(
+                    a.pos,
+                    "an aggregate is a pure goal (§1.4); in a process, give it a predicate of its own and ask with `once`",
+                ));
             }
             SAct::Cmp(op, _, _, pos) => {
                 let o = cmp(*op).spelling();
@@ -1008,8 +1089,10 @@ fn act_pos(act: &SAct) -> Pos {
         | SAct::Wait(.., pos)
         | SAct::Spawn(.., pos)
         | SAct::All(.., pos)
-        | SAct::Cmp(.., pos) => *pos,
+        | SAct::Cmp(.., pos)
+        | SAct::Not(.., pos) => *pos,
         SAct::Once(c) => c.pos,
+        SAct::Agg(a) => a.pos,
     }
 }
 

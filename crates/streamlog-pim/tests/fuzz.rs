@@ -382,7 +382,18 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
 
 /// What happened to one accepted program at run time, if it broke a promise of §4.
 fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
-    let code = streamlog_pim::load(prog).map_err(|e| format!("accepted, but the runtime refuses it: {e}"))?;
+    let code = match streamlog_pim::load(prog) {
+        Ok(code) => code,
+        // What specification v0.12 adds is checked and not yet run (W5): both machines must
+        // refuse it, and say so; such a run has no conclusion.
+        Err(e) if e.to_string().contains("v0.12") => {
+            return match streamlog_core::deep(|| Psi::new(prog).err()) {
+                Some(why) if why.contains("v0.12") => Ok(None),
+                _ => Err(format!("the runtime refuses what v0.12 adds, and the reference does not: {e}")),
+            };
+        }
+        Err(e) => return Err(format!("accepted, but the runtime refuses it: {e}")),
+    };
     streamlog_core::deep(|| {
         let reference = Psi::new(prog).map_err(|e| format!("accepted, but the reference refuses it: {e}"))?;
         // The reference machine, with the validator after every transition.

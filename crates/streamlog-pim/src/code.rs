@@ -462,6 +462,10 @@ impl Compiler<'_> {
                 let next = self.goal(rest)?;
                 self.call(q, next)
             }
+            Goal::Not(..) | Goal::Agg(..) => Err(
+                "the parallel runtime does not run negated calls and aggregates yet (specification v0.12)"
+                    .into(),
+            ),
         }
     }
 

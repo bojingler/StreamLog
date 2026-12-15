@@ -10,6 +10,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 ## Contents
 
 - Groundness and modes
+- Negation and aggregates
 - Futures and promises (linearity)
 - Tasks and procedures
 - Queries and predicates
@@ -33,6 +34,18 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 
 The analysis does not track aliasing: after `X = Y` with both unbound, binding `Y` later
 does not make `X` known to be ground. Unify with the ground term directly.
+
+## Negation and aggregates
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `the argument x of the negated call ¬item(x) is not known to be ground (p-not)` | a negated call binds nothing; its argument is bound only after it | move the goal that binds `x` before the negation |
+| `x is in the group of the aggregate … and is not known to be ground (p-agg)` | an aggregate counts for the group the clause has reached; it does not enumerate groups | bind the group first: `move(X, _), N = count{Y \| move(X, Y)}` |
+| `in the aggregate …: the input argument y of ord::lt is not known to be ground (query)` | a tuple variable at an input position: nothing enumerates its values | aggregate over a predicate or table that produces them |
+| `the tuple variable w of … is not bound by the atom (p-agg)` | a tuple variable that does not occur in the atom | drop it, or put it where the atom gives it a value |
+| `` `sum` adds numbers `` / `` `min` selects by the canonical order `` | `sum` at a type other than `int` or `rat`; `min` or `max` at an unrestricted parameter | sum numbers only; mark the parameter `⋄α` for `min` and `max` |
+| `p uses itself negatively, in a negated call or as the atom of an aggregate: the program is not stratified (§1.6)` | recursion through `¬` or through an aggregate | split the relation: compute what the negation or aggregate asks about in a predicate that does not depend on the clause |
+| `a negated call or an aggregate is a goal of a pure clause, not an atom of a condition` | `¬` or an aggregate after `if`, `once` or in an all form | give the question a predicate of its own and query that |
 
 ## Futures and promises (linearity)
 

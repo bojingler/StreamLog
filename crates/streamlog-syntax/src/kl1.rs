@@ -85,6 +85,9 @@ fn new_binder(p: &mut Parser, pos: Pos) -> PResult<(String, STy, Option<u32>)> {
 
 fn action(p: &mut Parser) -> PResult<SAct> {
     let pos = p.pos();
+    if let Some(act) = p.negation()? {
+        return Ok(act);
+    }
     if p.is_kw("wait") && p.peek_at(1) == &Tok::LParen {
         p.bump();
         p.bump();
@@ -160,6 +163,9 @@ fn action(p: &mut Parser) -> PResult<SAct> {
         return Ok(SAct::Cmp(op, lhs, rhs, pos));
     }
     p.expect(&Tok::Eq)?;
+    if let Some(agg) = p.aggregate(&lhs, pos, false)? {
+        return Ok(agg);
+    }
     if let Some((kind, template, query)) = p.all_form(&Tok::Comma)? {
         return Ok(SAct::All(kind, lhs, template, query, pos));
     }
@@ -199,7 +205,7 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         // An equation whose left side is an ascription, `(X : rat) = Y`, or a parenthesized
         // body.
         let save = p.save();
-        if let Ok(act @ (SAct::Unify(..) | SAct::All(..) | SAct::Cmp(..))) = action(p) {
+        if let Ok(act @ (SAct::Unify(..) | SAct::All(..) | SAct::Cmp(..) | SAct::Agg(..))) = action(p) {
             return Ok(SProc::Seq(act, Box::new(rest(p)?)));
         }
         p.restore(save);
@@ -461,6 +467,9 @@ struct Inference<'d> {
     /// Names that are implicit in the formal syntax: the variables of the patterns of a
     /// clause head (`crate::clauses`).
     extra: &'d [String],
+    /// The tuple variables of the aggregates, by position, with the unknowns of their types:
+    /// binders of their atom, not implicit variables of the clause (§1.4).
+    tuples: Vec<(Pos, Ty)>,
 }
 
 pub(crate) type Scope = Vec<(String, Ty)>;
@@ -746,6 +755,31 @@ impl Inference<'_> {
                         self.unify(&elem, &template);
                         self.unify(&dest, &Ty::set(elem));
                     }
+                    SAct::Not(q, _) => self.query(scope, q),
+                    SAct::Agg(a) => {
+                        // The destination first; the tuple binds its variables in the atom only.
+                        let dest = self.term(scope, &a.dest);
+                        let mut first = None;
+                        for (z, ty, pos) in &a.tuple {
+                            let t = match ty {
+                                Some(st) => core_ty(st),
+                                None => self.inf.fresh(false, false),
+                            };
+                            first.get_or_insert_with(|| t.clone());
+                            self.tuples.push((*pos, t.clone()));
+                            scope.push((z.clone(), t));
+                        }
+                        self.query(scope, &a.atom);
+                        scope.truncate(scope.len() - a.tuple.len());
+                        // `res(agg, τ̄)` (§2.4): `int` for `count`, the aggregated type otherwise.
+                        let result = match (a.kind, first) {
+                            (streamlog_core::AggKind::Count, _) => Some(Ty::Int),
+                            (_, first) => first,
+                        };
+                        if let Some(result) = result {
+                            self.unify(&dest, &result);
+                        }
+                    }
                 }
                 match binds {
                     Some((x, ty)) => {
@@ -764,8 +798,10 @@ impl Inference<'_> {
 /// syntax every variable that no binder introduces, in the formal syntax (`formal`) the
 /// anonymous variables `_` only.
 fn close(decls: &Decls, scope: &mut Scope, body: SProc, formal: bool) -> PResult<SProc> {
+    let (binders, tuples) = close_parts(decls, scope, &body, formal, &[])?;
     let mut closed = body;
-    for (name, ty, pos) in close_binders(decls, scope, &closed, formal, &[])?.into_iter().rev() {
+    fill_tuples(&mut closed, &tuples);
+    for (name, ty, pos) in binders.into_iter().rev() {
         closed = SProc::Exists(name, ty, Box::new(closed), pos);
     }
     Ok(closed)
@@ -780,7 +816,60 @@ pub(crate) fn close_binders(
     formal: bool,
     extra: &[String],
 ) -> PResult<Vec<(String, STy, Pos)>> {
-    let mut infer = Inference { decls, inf: Infer::new(&decls.datas), implicit: Vec::new(), formal, extra };
+    Ok(close_parts(decls, scope, body, formal, extra)?.0)
+}
+
+/// Writes the inferred types of the tuple variables of aggregates, found by
+/// [`close_parts`], into a body where they were left out.
+pub(crate) fn fill_tuples(body: &mut SProc, tys: &[(Pos, STy)]) {
+    if tys.is_empty() {
+        return;
+    }
+    let mut stack: Vec<&mut SProc> = vec![body];
+    while let Some(p) = stack.pop() {
+        match p {
+            SProc::Nil => {}
+            SProc::Seq(act, rest) => {
+                if let SAct::Agg(a) = act {
+                    for (_, ty, pos) in &mut a.tuple {
+                        if ty.is_none() {
+                            *ty = tys.iter().find(|(p, _)| p == pos).map(|(_, t)| t.clone());
+                        }
+                    }
+                }
+                stack.push(&mut **rest);
+            }
+            SProc::If(_, a, b) | SProc::Par(a, b) => {
+                stack.push(&mut **a);
+                stack.push(&mut **b);
+            }
+            SProc::NewChan(_, _, _, rest, _)
+            | SProc::NewFut(_, _, rest, _)
+            | SProc::Exists(_, _, rest, _) => {
+                stack.push(&mut **rest);
+            }
+        }
+    }
+}
+
+/// [`close_binders`], and the types of the tuple variables of the body's aggregates by
+/// position.
+#[allow(clippy::type_complexity)]
+pub(crate) fn close_parts(
+    decls: &Decls,
+    scope: &mut Scope,
+    body: &SProc,
+    formal: bool,
+    extra: &[String],
+) -> PResult<(Vec<(String, STy, Pos)>, Vec<(Pos, STy)>)> {
+    let mut infer = Inference {
+        decls,
+        inf: Infer::new(&decls.datas),
+        implicit: Vec::new(),
+        formal,
+        extra,
+        tuples: Vec::new(),
+    };
     infer.proc(scope, body);
     infer.inf.read_literals();
     // Each implicit variable adds a binder around the body: they count like nesting.
@@ -811,7 +900,18 @@ pub(crate) fn close_binders(
         }
         binders.push((name.clone(), surface_ty(&ty, *pos), *pos));
     }
-    Ok(binders)
+    let mut tuples = Vec::new();
+    for (pos, ty) in &infer.tuples {
+        let ty = infer.inf.resolve(ty);
+        if infer.inf.is_open(&ty) {
+            return Err(Diag::at(
+                *pos,
+                "the type of this tuple variable cannot be inferred from the atom of the aggregate; write it, `Z : τ`",
+            ));
+        }
+        tuples.push((*pos, surface_ty(&ty, *pos)));
+    }
+    Ok((binders, tuples))
 }
 
 /// Parses a program in the KL1-flavoured syntax into a surface tree of the formal syntax,

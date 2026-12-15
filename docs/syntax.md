@@ -115,9 +115,13 @@ action  ::= ident '⟨' term '⟩'                                 send
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
           | 'once' atom | 'once' '(' cond ')'
+          | ('¬' | 'not') query                                a negated call, in a pure clause
 equation ::= term '=' term
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+          | term '=' agg '{' [ tvar (',' tvar)* ] '|' query '}'  an aggregate, in a pure clause
           | ident '!' ':=' term | ident ':=' term              bind
+agg     ::= 'count' | 'sum' | 'min' | 'max'
+tvar    ::= ident ':' type                                    a tuple variable and its type
 
 actual  ::= term | ident '!'
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
@@ -150,7 +154,21 @@ Notes.
   a promise parameter `u` is written without the mark: `u := t`. In a call, `φ!` passes the
   capability of a future and `u` passes a promise parameter on.
 - **Pure clause bodies** are written like processes and may contain only `∃`, equations
-  between terms, comparisons and pure calls, ending in `0`.
+  between terms, comparisons, pure calls, negated calls and aggregates, ending in `0`.
+- **Negated calls and aggregates** (specification v0.12, §1.4). `¬item(x)`, in ASCII
+  `not item(x)`, succeeds when the call has no answer; every argument must be ground before
+  it, and it binds nothing. `(n = count{y:node | move(x, y)})` binds `n` to the number of
+  answers of the atom for the values of its other variables (the *group*, here `x`), which
+  must be ground before it; `sum`, `min` and `max` take the first tuple variable's values,
+  and `count{| item(1)}`, with no tuple variable, gives `1` or `0`. The tuple variables are
+  bound in the atom only, each with its type, and stand at its output positions. A clause
+  must not use a predicate of its own recursive group in either (stratification, §1.6).
+  Neither stands in a process or in a condition: give the question a predicate of its own.
+  `not`, `count`, `sum`, `min` and `max` are not reserved: `not` is the negation only where
+  a goal begins and a name and `(` follow it, and the four words are aggregates only right
+  after `t =` and before `{`. Both machines and the bulk engine do not run these goals yet
+  and say so when a program has them; the checker accepts and rejects them as the
+  specification says (0.2.23).
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -237,6 +255,9 @@ goal    ::= chan '!' term                                      send
           | term '=' term
           | term cmp term                                      a comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
+ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
 cond    ::= atom (',' atom)*
 guard   ::= cond                                               in a procedure's clauses only
 ```
@@ -261,6 +282,8 @@ in the formal syntax, with `-` for the output mode.
 | `if q then S₁ else S₂` | `if q then P₁ else P₂` |
 | `:- table t(…) = {rows}.` | `table t : … rows …` |
 | `:- table t(…) from "t.tsv".` | `table t : … from "t.tsv"` |
+| `not item(X)` | `¬item(x)` |
+| `N = count{Y \| move(X, Y)}` | `(n = count{y:node \| move(x, y)})`, the type inferred |
 
 `if` and a parenthesized body end the sequence they are in, as `if` and `|` do in the core:
 the branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
@@ -283,6 +306,11 @@ ascription. The equations of a clause are solved together, so the order of the g
 not matter; an integer literal whose type nothing else fixes is read at `int`, as §2.7
 reads it. If the type is still not determined, the program is rejected with a request to
 write the binder: `exists X : τ`.
+
+The tuple variables of an aggregate are not implicit variables of the clause: they are
+bound in the atom of the aggregate only, where the same inference gives them their types
+from the atom's signature (`count{Y | move(X, Y)}` gives `Y : node`). A tuple variable
+whose type the atom does not fix is written with it, `count{Y : node | …}`.
 
 The inference only chooses the annotation. The program that results is then checked by the
 rules of the specification like any other, so a wrong guess is impossible: it would be a
@@ -1516,7 +1544,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.22 (alpha), commit 8154b0d, specification v0.11
+streamlog 0.2.23 (alpha), commit 435892c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

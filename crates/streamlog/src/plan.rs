@@ -292,6 +292,12 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         );
         return ExitCode::from(EX_USAGE);
     }
+    if streamlog_check::needs_v012(&prog, &q) {
+        eprintln!(
+            "streamlog: the query is over predicates that are GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates); the bulk engine does not evaluate them yet"
+        );
+        return ExitCode::from(EX_USAGE);
+    }
     let evaluated = restricted(&prog, &q).and_then(|(rules, origins)| {
         let evaluation = streamlog_devices::extensions(device, &rules)?;
         Ok(report(&prog, path, &rules, &origins, &evaluation, device))

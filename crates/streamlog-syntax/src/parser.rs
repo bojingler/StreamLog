@@ -7,7 +7,7 @@ use crate::ast::*;
 use crate::clauses::translate;
 use crate::kl1::close_all;
 use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex, lex_file};
-use streamlog_core::AllKind;
+use streamlog_core::{AggKind, AllKind};
 
 pub(crate) struct Parser {
     toks: Vec<Token>,
@@ -475,6 +475,75 @@ impl Parser {
         Ok(SCond { atoms: vec![self.atom(sep_text)?], pos })
     }
 
+    /// A call `p(ū)`: the atom of a negated call or of an aggregate. `what` ends the
+    /// message if something else stands here.
+    pub(crate) fn call_atom(&mut self, what: &str) -> PResult<SQuery> {
+        let pos = self.pos();
+        match self.term()? {
+            STerm::App(pred, args, pos) => Ok(SQuery { pred, args, pos }),
+            _ => Err(Diag::at(pos, format!("expected a call `p(…)` {what}"))),
+        }
+    }
+
+    /// `¬p(ū)`, or `not p(ū)`, if a negated call starts here (§1.4). `not` is not reserved:
+    /// it negates only where a goal begins with it and a call follows.
+    pub(crate) fn negation(&mut self) -> PResult<Option<SAct>> {
+        let pos = self.pos();
+        let ascii =
+            self.is_kw("not") && matches!(self.peek_at(1), Tok::Ident(_)) && self.peek_at(2) == &Tok::LParen;
+        if self.peek() != &Tok::Not && !ascii {
+            return Ok(None);
+        }
+        self.bump();
+        let q = self.call_atom(
+            "after `not`: a negated call applies to one atom (§1.4); a condition over several atoms is given a predicate of its own",
+        )?;
+        Ok(Some(SAct::Not(q, pos)))
+    }
+
+    /// After `t =`: `agg{z̄:τ̄ | p(ū)}`, if an aggregate starts here (§1.4). The four words
+    /// are not reserved; they are recognized before `{` only. `typed` says whether the
+    /// tuple's types must be written (the formal syntax) or may be left out (KL1).
+    pub(crate) fn aggregate(&mut self, dest: &STerm, pos: Pos, typed: bool) -> PResult<Option<SAct>> {
+        let kind = match self.peek() {
+            Tok::Ident(w) if self.peek_at(1) == &Tok::LBrace => match AggKind::from_word(w) {
+                Some(k) => k,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        self.bump();
+        self.bump();
+        let mut tuple = Vec::new();
+        if !self.eat(&Tok::Bar) {
+            loop {
+                let (z, zpos) = self.ident()?;
+                let ty = if self.eat(&Tok::Colon) {
+                    Some(self.ty()?)
+                } else if typed {
+                    return Err(Diag::at(
+                        zpos,
+                        format!(
+                            "the tuple variable `{z}` of an aggregate is a binder and has its type written: `{z}:τ` (§1.4)"
+                        ),
+                    ));
+                } else {
+                    None
+                };
+                tuple.push((z, ty, zpos));
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(&Tok::Bar)?;
+        }
+        let atom = self.call_atom(
+            "in an aggregate: it ranges over the answers of one atom (§1.4); a condition over several atoms is given a predicate of its own",
+        )?;
+        self.expect(&Tok::RBrace)?;
+        Ok(Some(SAct::Agg(Box::new(SAgg { kind, dest: dest.clone(), tuple, atom, pos }))))
+    }
+
     pub(crate) fn actuals(&mut self) -> PResult<Vec<SActual>> {
         let mut es = Vec::new();
         loop {
@@ -546,6 +615,9 @@ impl Parser {
             return Ok(SAct::Cmp(op, lhs, rhs, pos));
         }
         self.expect(&Tok::Eq)?;
+        if let Some(agg) = self.aggregate(&lhs, pos, true)? {
+            return Ok(agg);
+        }
         if let Some((kind, template, query)) = self.all_form(&Tok::Dot)? {
             return Ok(SAct::All(kind, lhs, template, query, pos));
         }
@@ -555,6 +627,9 @@ impl Parser {
 
     fn action(&mut self) -> PResult<SAct> {
         let pos = self.pos();
+        if let Some(act) = self.negation()? {
+            return Ok(act);
+        }
         if self.peek() == &Tok::LParen {
             let save = self.save();
             self.bump();

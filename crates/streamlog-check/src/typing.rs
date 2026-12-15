@@ -658,6 +658,12 @@ impl<'a> Checker<'a> {
                     at = rest;
                 }
                 Goal::Exists(_, _, rest) => at = rest,
+                // A condition is written as atoms (calls, comparisons, equations) only.
+                Goal::Not(..) | Goal::Agg(..) => {
+                    return Err(format!(
+                        "a negated call or an aggregate is a goal of a pure clause, not an atom of a condition; give the {form} a predicate of its own"
+                    ));
+                }
             }
         }
         let mut unbound: Vec<Var> = Vec::new();
@@ -718,7 +724,95 @@ impl<'a> Checker<'a> {
                 o1.insert(x.clone());
                 self.goal(&o1, &g1, d, rest)
             }
+            Goal::Not(q, rest) => {
+                // (p-not): the call is checked as a query, every argument is ground, and the
+                // continuation is typed under `Γ`: a negated call binds nothing.
+                let text = streamlog_core::Printer::new(streamlog_core::Style::Unicode).not(q);
+                self.query(g, d, q).map_err(|why| format!("in the negated call `{text}`: {why}"))?;
+                if let Some(u) = q.args.iter().find(|u| !ground(g, u)) {
+                    return Err(format!(
+                        "the argument `{}` of the negated call `{text}` is not known to be ground: a negated call binds nothing and asks a closed question, so every argument is bound before it (p-not)",
+                        show(u)
+                    ));
+                }
+                self.goal(o, g, d, rest)
+            }
+            Goal::Agg(a, rest) => {
+                // (p-agg): the atom under `Γ` and the tuple, unground; the group ground; the
+                // destination at the result type, ground afterwards.
+                let text = streamlog_core::Printer::new(streamlog_core::Style::Unicode).aggregate(a);
+                for (z, _) in &a.tuple {
+                    if g.contains_key(z) {
+                        return Err(format!(
+                            "the tuple variable `{z}` of `{text}` is not fresh for `Γ` (p-agg)"
+                        ));
+                    }
+                }
+                let mut gz = g.clone();
+                for (z, ty) in &a.tuple {
+                    gz.insert(z.clone(), (ty.clone(), false));
+                }
+                let g1 =
+                    self.query(&gz, d, &a.atom).map_err(|why| format!("in the aggregate `{text}`: {why}"))?;
+                // Every answer of the atom must give each tuple variable a value, or the set
+                // aggregated over is not that of the answers (spec/ERRATA.md, E2).
+                if let Some((z, _)) = a.tuple.iter().find(|(z, _)| !matches!(g1.get(z), Some((_, true)))) {
+                    return Err(format!(
+                        "the tuple variable `{z}` of `{text}` is not bound by the atom: a tuple variable stands at an output position of the atom, so that each answer gives it a value (p-agg)"
+                    ));
+                }
+                if let Some(x) = a.group().into_iter().find(|x| !matches!(g.get(x), Some((_, true)))) {
+                    return Err(format!(
+                        "`{x}` is in the group of the aggregate `{text}` and is not known to be ground: an aggregate is evaluated for the group the clause has reached and does not enumerate the groups (p-agg)"
+                    ));
+                }
+                let res = self.agg_result(a, &text)?;
+                self.term(g, d, &a.dest, &res)
+                    .map_err(|why| format!("the destination of `{text}`: {why}"))?;
+                let mut g1 = g.clone();
+                for x in a.dest.vars() {
+                    if let Some(entry) = g1.get_mut(&x) {
+                        entry.1 = true;
+                    }
+                }
+                self.goal(o, &g1, d, rest)
+            }
         }
+    }
+
+    /// `res(agg, τ̄)` (§2.4): `int` for `count`; for `sum` the aggregated type if it is `int`
+    /// or `rat`; for `min` and `max` the aggregated type if it is name-free.
+    fn agg_result(&self, a: &streamlog_core::Aggregate, text: &str) -> TResult<Ty> {
+        use streamlog_core::AggKind;
+        let first = a.tuple.first().map(|(_, ty)| ty.clone());
+        match (a.kind, first) {
+            (AggKind::Count, _) => Ok(Ty::Int),
+            (AggKind::Sum, Some(ty @ (Ty::Int | Ty::Rat))) => Ok(ty),
+            (AggKind::Sum, Some(ty)) => Err(format!(
+                "`sum` adds numbers: the aggregated variable of `{text}` has the type `{}`, not `int` or `rat` (p-agg)",
+                streamlog_core::Printer::new(streamlog_core::Style::Unicode).ty(&ty)
+            )),
+            (AggKind::Min | AggKind::Max, Some(ty)) if self.name_free(&ty) => Ok(ty),
+            (AggKind::Min | AggKind::Max, Some(ty)) => Err(format!(
+                "`{}` selects by the canonical order, which is defined on name-free types: the aggregated variable of `{text}` has the type `{}` (p-agg)",
+                a.kind.word(),
+                streamlog_core::Printer::new(streamlog_core::Style::Unicode).ty(&ty)
+            )),
+            (_, None) => Err(format!("`{}` needs an aggregated variable: `{text}` (p-agg)", a.kind.word())),
+        }
+    }
+
+    /// Whether a type of a clause is name-free (§1.2, §1.9): no `ch` or `fut` in it, only
+    /// declarations whose instances at name-free arguments are name-free, and type
+    /// parameters only if they are marked `⋄`.
+    fn name_free(&self, ty: &Ty) -> bool {
+        let decls = streamlog_core::name_free_decls(&self.prog.datas);
+        !ty.any(&mut |t| match t {
+            Ty::Ch(_) | Ty::Fut(_) => true,
+            Ty::Param(_, nf) => !nf,
+            Ty::Data(d, _) => !decls.contains(d),
+            _ => false,
+        })
     }
 
     fn end(&self, o: &Obligations, g: &Gamma, rule: &str) -> TResult<()> {

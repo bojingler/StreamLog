@@ -42,6 +42,14 @@ A predicate `p` is GPU-eligible when
    (tables never have one). Constants of every base type work, `rat` included: a column
    `−rat` with rows `(1/2), (1/3)` is ordered numerically.
 
+That is the fragment both machines and every device run today. Specification v0.12 widens
+it to *flat* predicates: inputs of type `+set(ρ)` for a row type `ρ` (relation
+parameters, read only with `member` or passed on), arithmetic and other computing
+built-ins, negated calls and aggregates, with values computed only outside recursion.
+`streamlog check` already judges programs by the wider rule, but a program that needs it
+is refused when it is run, with a message saying so, until a later release evaluates it.
+Stay inside the three conditions above for programs that must run now.
+
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
 must be bound by the calls before it. Written as an operator or as the built-in, it is
 the same test:
@@ -57,15 +65,16 @@ The query of a `tabled all` or `@gpu all` may filter too:
 outputs where that works, so it is eligible when `path` is: the bound `x` selects the
 rows. `+`, `-` and `*` on values bound before the form are computed before it and are
 fine (`path(n + 1, y)`); `/`, `div` and `mod` in the query make the generated predicate
-call a built-in with an output, which is not eligible.
+call a built-in with an output, which only v0.12's wider fragment allows: the program is
+checked, and refused when it runs, until the bulk engine evaluates it.
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:
 
 ```text
-prog.sl: main: `succ` is not GPU-eligible, as `tabled all` and `@gpu all` require: it has an input parameter (gpu, §3.6)
-prog.sl: main: `wp` is not GPU-eligible, as `tabled all` and `@gpu all` require: in a clause of `wp`, the equation `x = w(z)` is not function-free (gpu, §3.6)
-prog.sl: main: `next` is not GPU-eligible, as `tabled all` and `@gpu all` require: it calls the built-in `int::add`, which has an output; of the built-ins only tests may occur (§3.6)
+prog.sl: main: `succ` is not GPU-eligible, as `tabled all` and `@gpu all` require: it has an input parameter that is not a relation, `+set(ρ)` for a row type `ρ`; … (gpu, §3.6)
+prog.sl: main: `wp` is not GPU-eligible, as `tabled all` and `@gpu all` require: in a clause of `wp`, in the equation `x = w(z)` the term `w(z)` is not a variable or a constant (gpu, §3.6)
+prog.sl: main: `n` is not GPU-eligible, as `tabled all` and `@gpu all` require: in a clause of `n`, it computes a value with `int::add`, and its group is recursive: … (gpu, §3.6)
 ```
 
 How to restructure:

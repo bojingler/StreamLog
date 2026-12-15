@@ -31,7 +31,9 @@ pub use print::{
     ANONYMOUS, Printer, Style, atoms_to_string, canonical_to_string, expansion_to_string, param_to_string,
     program_to_string, value_to_string,
 };
-pub use proc::{Action, Actual, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip};
+pub use proc::{
+    Action, Actual, AggKind, Aggregate, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip,
+};
 pub use program::{
     DataDecl, Include, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program,
     PureClause, Sources, Spot, TableFile, WrittenBody, WrittenClause, prelude,

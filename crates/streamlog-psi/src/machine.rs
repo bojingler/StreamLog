@@ -185,6 +185,10 @@ fn set_of(a: &BTreeSet<Term>) -> Term {
     Term::set(a.iter().cloned().collect())
 }
 
+/// What the reference machine says of a program that uses what v0.12 added, until it runs
+/// it (W5, slice 2).
+const NOT_YET: &str = "the reference machine does not run what specification v0.12 adds yet: negated calls, aggregates, and relation arguments and computed values in GPU-eligible predicates";
+
 impl<'p> Machine<'p> {
     /// Loads a well-typed program, elaborated if it was written with operator notation
     /// (`streamlog_check::elaborate`): computes `ext(p)` for its GPU-eligible predicates.
@@ -195,9 +199,16 @@ impl<'p> Machine<'p> {
                     .into(),
             );
         }
+        if prog.has_negation_or_aggregates() {
+            return Err(NOT_YET.into());
+        }
+        if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
+            return Err(format!("{NOT_YET} (`{p}`, queried in bulk in {place})"));
+        }
         let mut table = BTreeMap::new();
         for (p, sig) in &prog.preds {
-            if gpu_eligible(prog, p).is_ok() {
+            // A predicate that is eligible only by v0.12 is never queried in bulk here.
+            if gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012(prog, p) {
                 let rows = if sig.kind == PredKind::Table {
                     prog.tables.get(p).cloned().unwrap_or_default()
                 } else {

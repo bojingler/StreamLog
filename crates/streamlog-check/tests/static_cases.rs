@@ -27,8 +27,8 @@ fn n_cases_have_the_verdicts_of_section_2_6() {
     names.sort();
     assert_eq!(
         names.len(),
-        59,
-        "N1–N42, the controls of N12, N16, N18 (two), N20, N22, N29, N38, N39, the second programs of N30, N31 (two), N34 (two), N41 (two), and N40 beside `len`"
+        78,
+        "N1–N55, the controls of N12, N16, N18 (two), N20, N22, N29, N38, N39, N44, N52, the second programs of N30, N31 (two), N34 (two), N41 (two), N45, N50 (two), N55, and N40 beside `len`"
     );
     for path in names {
         let src = fs::read_to_string(&path).unwrap();

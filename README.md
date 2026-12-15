@@ -9,8 +9,10 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.11). That document is normative. Everything else in this
-repository implements it, tests it, or proves things about it.
+(StreamLog Formal Specification v0.12). That document is normative. Everything else in this
+repository implements it, tests it, or proves things about it. The machines run v0.11;
+what v0.12 adds (negation, aggregates, a wider bulk fragment) is checked and not yet run
+(*Status*).
 
 ## A taste
 
@@ -120,8 +122,8 @@ What the language has:
 
 ## Status
 
-Version `0.2.22`, twenty-two pushes after the second alpha release `0.2.0`, implementing
-specification v0.11 (`streamlog --version` names the build). An alpha release `0.x.0`
+Version `0.2.23`, twenty-three pushes after the second alpha release `0.2.0`, implementing
+specification v0.11, with the checker of v0.12 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -129,7 +131,7 @@ program that is accepted keeps its meaning.
 | Part | State |
 | --- | --- |
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
-| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N42 of §2.6 and the notation cases O1–O41 pass |
+| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N55 of §2.6 and the notation cases O1–O41 pass. Negated calls, aggregates, stratification and the flat fragment of v0.12 are checked; no machine runs them yet, and a program that needs them is refused at load with a message |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works; every normative case passes on 1 to 16 workers, every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
@@ -138,9 +140,13 @@ program that is accepted keeps its meaning.
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`), under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
-No case disagrees with a verdict or a trace that the specification derives by hand; the one
-gap the proofs found in it, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), is corrected
-in v0.10.1. PSI is built to be obviously right, PIM and Delta to be right under every
+One case disagrees with a verdict that the specification derives by hand: N18 of v0.12
+(E3, below), where the specification's own §3.6 decides the other way. The gap the proofs
+found in it, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), is corrected
+in v0.10.1. Three found in v0.12 while writing its checker were reported to the author the
+same day: E2, a premise that (p-agg) leaves out; E3, the verdict of N18, which §3.6 of v0.12
+contradicts and the checker does not follow; E4, two variables of the cases spelled like
+constants. PSI is built to be obviously right, PIM and Delta to be right under every
 schedule and on every device; none is tuned, and nothing here is ready for production use.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and
 when, in [`CHANGELOG.md`](CHANGELOG.md).

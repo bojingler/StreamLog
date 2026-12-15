@@ -186,7 +186,8 @@ fn atoms_of(g: &Goal) -> Vec<Atom> {
                 atoms.push(Atom::Unify(a.clone(), b.clone()));
                 at = rest;
             }
-            Goal::Exists(_, _, rest) => at = rest,
+            // A condition is lowered from atoms only (calls, comparisons, equations).
+            Goal::Exists(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => at = rest,
         }
     }
 }
@@ -282,6 +283,8 @@ impl Expand<'_> {
         enum Item {
             Exists(Var, Ty),
             Atom(Atom),
+            Not(Query),
+            Agg(Box<streamlog_core::Aggregate>),
         }
         let mut items = Vec::new();
         let mut at = g;
@@ -291,6 +294,17 @@ impl Expand<'_> {
                 Goal::True => break,
                 Goal::Exists(x, ty, rest) => {
                     items.push(Item::Exists(x.clone(), ty.clone()));
+                    at = rest;
+                    continue;
+                }
+                // The lowering admits no expression inside a negated call or an aggregate.
+                Goal::Not(q, rest) => {
+                    items.push(Item::Not(q.clone()));
+                    at = rest;
+                    continue;
+                }
+                Goal::Agg(a, rest) => {
+                    items.push(Item::Agg(a.clone()));
                     at = rest;
                     continue;
                 }
@@ -313,6 +327,8 @@ impl Expand<'_> {
                 Item::Exists(x, ty) => Goal::Exists(x, ty, Box::new(out)),
                 Item::Atom(Atom::Call(q)) => Goal::Call(q, Box::new(out)),
                 Item::Atom(Atom::Unify(a, b)) => Goal::Unify(a, b, Box::new(out)),
+                Item::Not(q) => Goal::Not(q, Box::new(out)),
+                Item::Agg(a) => Goal::Agg(a, Box::new(out)),
             };
         }
         out
@@ -495,6 +511,8 @@ impl Expand<'_> {
                     g = mark_unify(&g, a, b);
                     at = rest;
                 }
+                // A generated clause comes from the atoms of a condition, which has neither.
+                Goal::Not(..) | Goal::Agg(..) => return false,
                 Goal::Call(q, rest) => {
                     let modes: Vec<Mode> = match (builtin(q.pred.as_str()), self.prog.preds.get(&q.pred)) {
                         (Some(b), _) => b.instance(&Ty::Int).into_iter().map(|(m, _)| m).collect(),

@@ -59,6 +59,53 @@ fn streamlog(args: &[&str], input: &str) -> Ran {
     }
 }
 
+/// Specification v0.12, first slice (0.2.23): negated calls and aggregates are read in both
+/// syntaxes, printed, and checked; the machines refuse to run them, and say why.
+#[test]
+fn negation_and_aggregates_are_checked_printed_and_not_yet_run() {
+    let src = "data node = a | b | c\n\
+               table move : −node × −node rows (a,b), (a,c), (b,c)\n\
+               Ext: out : ch(int)\n\
+               pred deg : −node × −int\n\
+               deg(x, n) :- (∃w:node) move(x, w) . (n = count{y:node | move(x, y)}) . 0\n\
+               pred inner : −node\n\
+               inner(x) :- (∃y:node) move(y, x) . ¬move(x, y) . 0\n\
+               main = (∃n:int) once deg(a, n) . out⟨n⟩ . 0\n";
+    let file = program("v012.sl", src);
+    let checked = streamlog(&["check", &file], "");
+    assert_eq!(checked.status, 0, "{}", checked.stderr);
+
+    let ascii = streamlog(&["fmt", &file, "--ascii"], "");
+    assert_eq!(ascii.status, 0, "{}", ascii.stderr);
+    assert!(ascii.stdout.contains("not move(x, y)"), "{}", ascii.stdout);
+    assert!(ascii.stdout.contains("count{y:node | move(x, y)}"), "{}", ascii.stdout);
+
+    // The KL1 printing reads back: the reader infers nothing it was not given here, and
+    // a tuple written without its type gets it from the atom.
+    let kl1 = streamlog(&["fmt", &file, "--kl1"], "");
+    assert_eq!(kl1.status, 0, "{}", kl1.stderr);
+    assert!(kl1.stdout.contains("not move("), "{}", kl1.stdout);
+    let back = program("v012.kl1", &kl1.stdout);
+    assert_eq!(streamlog(&["check", &back], "").status, 0, "{}", kl1.stdout);
+    let inferred = program(
+        "v012-inferred.kl1",
+        ":- data node = a | b | c.\n\
+         :- table move(-node, -node) = {(a,b), (a,c), (b,c)}.\n\
+         :- pred deg(-node, -int).\n\
+         deg(X, N) :- move(X, _), N = count{Y | move(X, Y)}.\n\
+         main :- true.\n",
+    );
+    let ran = streamlog(&["check", &inferred], "");
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+
+    for machine in MACHINES {
+        let ran = run(machine, &file, &[], "");
+        assert_ne!(ran.status, 0, "{machine:?}: {}", ran.stdout);
+        assert!(ran.stderr.contains("v0.12"), "{machine:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout, "", "{machine:?}");
+    }
+}
+
 #[test]
 fn x1_successful_runs_exit_with_0() {
     for (file, line) in [
@@ -370,11 +417,11 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 59 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
+    // N: 78 files. Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19. O: 70 files, besides the expected expansions and the
     // files that the cases include (`notation/include/`).
-    let cases = 59 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
+    let cases = 78 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {

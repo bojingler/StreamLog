@@ -233,7 +233,11 @@ fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -
     loop {
         match at {
             streamlog_core::Goal::True => break,
-            streamlog_core::Goal::Unify(_, _, rest) | streamlog_core::Goal::Exists(_, _, rest) => at = rest,
+            // The query's own clause is generated from its atoms: no negation, no aggregate.
+            streamlog_core::Goal::Unify(_, _, rest)
+            | streamlog_core::Goal::Exists(_, _, rest)
+            | streamlog_core::Goal::Not(_, rest)
+            | streamlog_core::Goal::Agg(_, rest) => at = rest,
             streamlog_core::Goal::Call(c, rest) => {
                 if streamlog_core::builtin(c.pred.as_str()).is_none() {
                     let args = Term::Tup(c.args.clone());
@@ -364,6 +368,12 @@ pub(crate) fn eligible_query(prog: &Program) -> Result<Symbol, String> {
             "explain shows derivations in ext(p), and the query is not over GPU-eligible predicates: {why}"
         )
     })?;
+    if streamlog_check::needs_v012(prog, &q) {
+        return Err(
+            "the query is over predicates that are GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates); ext(p) of those is not evaluated yet"
+                .to_string(),
+        );
+    }
     Ok(q)
 }
 

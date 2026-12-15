@@ -82,6 +82,9 @@ pub enum Tok {
     Exists,
     /// `ν` or `new`
     New,
+    /// `¬`, a negated call (§1.4); its ASCII spelling `not` is an identifier that the parser
+    /// reads as negation where a goal begins with it and a call follows
+    Not,
     Eof,
 }
 
@@ -127,6 +130,7 @@ impl fmt::Display for Tok {
             Tok::AtGpu => f.write_str("`@gpu`"),
             Tok::Exists => f.write_str("`exists`"),
             Tok::New => f.write_str("`new`"),
+            Tok::Not => f.write_str("`¬`"),
             Tok::Eof => f.write_str("end of input"),
         }
     }
@@ -381,6 +385,7 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             (']', _) => (Tok::RBracket, 1),
             ('∃', _) => (Tok::Exists, 1),
             ('ν', _) => (Tok::New, 1),
+            ('¬', _) => (Tok::Not, 1),
             ('@', _) => {
                 let word: String = chars[i + 1..].iter().take_while(|ch| is_ident_continue(**ch)).collect();
                 if word == "gpu" {

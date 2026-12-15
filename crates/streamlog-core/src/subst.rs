@@ -65,6 +65,18 @@ impl Subst {
                     g = rest;
                 }
                 Goal::Exists(_, _, rest) => g = rest,
+                Goal::Not(q, rest) => {
+                    terms.extend(q.args.iter_mut());
+                    g = rest;
+                }
+                Goal::Agg(a, rest) => {
+                    // The tuple variables are bound in the atom and are apart from the
+                    // domain of a substitution applied to the clause.
+                    let a = &mut **a;
+                    terms.push(&mut a.dest);
+                    terms.extend(a.atom.args.iter_mut());
+                    g = rest;
+                }
             }
         }
         self.replace(terms);

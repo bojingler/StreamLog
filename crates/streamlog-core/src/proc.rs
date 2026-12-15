@@ -18,6 +18,78 @@ pub enum Goal {
     Unify(Term, Term, Box<Goal>),
     Call(Query, Box<Goal>),
     Exists(Var, Ty, Box<Goal>),
+    /// `¬p(ū) . G`, a negated call (v0.12).
+    Not(Query, Box<Goal>),
+    /// `(t = agg{z̄:τ̄ | p(ū)}) . G`, an aggregate (v0.12).
+    Agg(Box<Aggregate>, Box<Goal>),
+}
+
+/// The four aggregates of §1.4.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum AggKind {
+    Count,
+    Sum,
+    Min,
+    Max,
+}
+
+impl AggKind {
+    pub const ALL: [AggKind; 4] = [AggKind::Count, AggKind::Sum, AggKind::Min, AggKind::Max];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            AggKind::Count => "count",
+            AggKind::Sum => "sum",
+            AggKind::Min => "min",
+            AggKind::Max => "max",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<AggKind> {
+        AggKind::ALL.into_iter().find(|k| k.word() == w)
+    }
+}
+
+/// `(t = agg{z̄:τ̄ | p(ū)})` (§1.4): the tuple `z̄` is bound in the atom only; the other
+/// variables of the atom are its group; `dest` is the destination.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Aggregate {
+    pub kind: AggKind,
+    pub dest: Term,
+    pub tuple: Vec<(Var, Ty)>,
+    pub atom: Query,
+}
+
+impl Aggregate {
+    /// The aggregate with its parts mapped: the destination first, then the tuple announced
+    /// as binders, then the atom.
+    pub fn map(&self, m: &mut dyn Mapper) -> Aggregate {
+        let dest = m.term(&self.dest);
+        let tuple = self.tuple.iter().map(|(z, ty)| (m.bind_var(z), m.ty(ty))).collect();
+        let atom = m.query(&self.atom);
+        Aggregate { kind: self.kind, dest, tuple, atom }
+    }
+
+    /// Free variables: the destination's and the group's.
+    pub fn collect_vars(&self, out: &mut BTreeSet<Var>) {
+        self.dest.collect_vars(out);
+        let mut inner = BTreeSet::new();
+        self.atom.collect_vars(&mut inner);
+        for (z, _) in &self.tuple {
+            inner.remove(z);
+        }
+        out.extend(inner);
+    }
+
+    /// The group: the free variables of the atom.
+    pub fn group(&self) -> BTreeSet<Var> {
+        let mut inner = BTreeSet::new();
+        self.atom.collect_vars(&mut inner);
+        for (z, _) in &self.tuple {
+            inner.remove(z);
+        }
+        inner
+    }
 }
 
 /// A write-capability position `w` (§1.3): `φ!` or a promise variable.
@@ -178,6 +250,14 @@ impl Goal {
                 let ty = m.ty(ty);
                 Goal::Exists(x, ty, Box::new(g.map(m)))
             }
+            Goal::Not(q, g) => {
+                let q = m.query(q);
+                Goal::Not(q, Box::new(g.map(m)))
+            }
+            Goal::Agg(a, g) => {
+                let a = a.map(m);
+                Goal::Agg(Box::new(a), Box::new(g.map(m)))
+            }
         }
     }
 
@@ -189,6 +269,8 @@ impl Goal {
             Goal::Unify(a, b, g) => Goal::Unify(a.clone(), b.clone(), Box::new(g.thread(cont))),
             Goal::Call(q, g) => Goal::Call(q.clone(), Box::new(g.thread(cont))),
             Goal::Exists(x, ty, g) => Goal::Exists(x.clone(), ty.clone(), Box::new(g.thread(cont))),
+            Goal::Not(q, g) => Goal::Not(q.clone(), Box::new(g.thread(cont))),
+            Goal::Agg(a, g) => Goal::Agg(a.clone(), Box::new(g.thread(cont))),
         }
     }
 
@@ -196,7 +278,12 @@ impl Goal {
     /// by `cont`, without copying either goal and without recursion.
     pub fn threaded(mut self, cont: Goal) -> Goal {
         let mut g = &mut self;
-        while let Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) = g {
+        while let Goal::Unify(_, _, rest)
+        | Goal::Call(_, rest)
+        | Goal::Exists(_, _, rest)
+        | Goal::Not(_, rest)
+        | Goal::Agg(_, rest) = g
+        {
             g = rest;
         }
         *g = cont;
@@ -221,6 +308,14 @@ impl Goal {
                 g.collect_vars(&mut inner);
                 inner.remove(x);
                 out.extend(inner);
+            }
+            Goal::Not(q, g) => {
+                q.collect_vars(out);
+                g.collect_vars(out);
+            }
+            Goal::Agg(a, g) => {
+                a.collect_vars(out);
+                g.collect_vars(out);
             }
         }
     }
@@ -524,6 +619,18 @@ impl Proc {
 }
 
 impl Goal {
+    /// Whether the goal has a negated call or an aggregate (v0.12, §1.4).
+    pub fn has_negation_or_aggregate(&self) -> bool {
+        let mut g = self;
+        loop {
+            match g {
+                Goal::True => return false,
+                Goal::Not(..) | Goal::Agg(..) => return true,
+                Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => g = &**rest,
+            }
+        }
+    }
+
     /// How many goals are nested in this one, itself included, counted without recursion.
     pub fn depth(&self) -> usize {
         let mut depth = 0;
@@ -532,7 +639,11 @@ impl Goal {
             depth += 1;
             match g {
                 Goal::True => return depth,
-                Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => g = &**rest,
+                Goal::Unify(_, _, rest)
+                | Goal::Call(_, rest)
+                | Goal::Exists(_, _, rest)
+                | Goal::Not(_, rest)
+                | Goal::Agg(_, rest) => g = &**rest,
             }
         }
     }
@@ -545,7 +656,11 @@ impl Goal {
         while let Some(mut g) = stack.pop() {
             match &mut g {
                 Goal::True => {}
-                Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => {
+                Goal::Unify(_, _, rest)
+                | Goal::Call(_, rest)
+                | Goal::Exists(_, _, rest)
+                | Goal::Not(_, rest)
+                | Goal::Agg(_, rest) => {
                     stack.push(std::mem::replace(&mut **rest, Goal::True));
                 }
             }

@@ -48,7 +48,11 @@ fn goal_nodes(mut g: &Goal) -> usize {
     loop {
         match g {
             Goal::True => return count,
-            Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Exists(_, _, rest) => {
+            Goal::Unify(_, _, rest)
+            | Goal::Call(_, rest)
+            | Goal::Exists(_, _, rest)
+            | Goal::Not(_, rest)
+            | Goal::Agg(_, rest) => {
                 count += 1;
                 g = rest;
             }

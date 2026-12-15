@@ -12,10 +12,11 @@ type, mode and linearity checker before it runs, and the checker is right more o
 intuition from Prolog or Erlang. Write a little, run `streamlog check <file>`, and fix
 before you go on.
 
-## The model in seventeen rules
+## The model in eighteen rules
 
 1. **Two kinds of code.** `pred` declares a *pure* predicate: it can backtrack, it has no
-   effects, and its clauses use only equations, calls of pure predicates and `∃`. `proc`
+   effects, and its clauses use only equations, calls of pure predicates and `∃` (and,
+   since v0.12, negated calls and aggregates: rule 18). `proc`
    declares a *procedure*: it is deterministic, commits to the first of its clauses that
    applies (rule 16), and does all the effects. Failure inside a search means backtracking. Failure in a procedure, for example
    an equation that does not unify, is an error, `err(fail)`.
@@ -119,6 +120,17 @@ before you go on.
     (numbers). Their names are qualified, `listkit::append`, so yours never clash. Before
     writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
     map lookup, use the library's.
+18. **Negation and aggregates (specification v0.12; checked, not yet run).** In a pure
+    clause, `¬item(x)` (ASCII and KL1: `not item(X)`) holds when the call has no answer;
+    every argument must be ground before it, and it binds nothing. `(n = count{y:node |
+    move(x, y)})` (KL1: `N = count{Y | move(X, Y)}`) counts the answers for the group,
+    the atom's other variables, which must be ground before it; `sum`, `min` and `max`
+    take the values of the first tuple variable. Tuple variables stand at output positions
+    of the atom. A predicate may not use its own recursive group negatively or under an
+    aggregate (stratification). `streamlog check` accepts and rejects such programs as the
+    specification says; the machines refuse to run them, with a message, until a later
+    release. The same release widened what `tabled all` and `@gpu all` accept (relation
+    arguments `+set(ρ)`, computed values outside recursion), with the same proviso.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing

@@ -38,3 +38,67 @@ counterexample (Appendix A, item 9). Implemented in `0.1.8`: the reference machi
 variants of R-PROC and S-CALL at closed instances, and its validator rejects a state whose
 world, task contexts or written types are not closed, R30 included. v0.11 keeps the
 correction (its Appendix A, item 3).
+
+## E2 (v0.12, §2.4): (p-agg) admits a tuple variable that the atom does not bind
+
+**Found by** the checker's implementation of (p-agg) (`0.2.23`, 2026-12-15), while writing
+the rule's premises down one by one.
+
+**Statement.** (p-agg) checks the atom under `Γ, z̄:τ̄ᵘ` and asks that the group be ground,
+but nothing asks that the atom ground the tuple variables. The text after the rule says that
+"tuple variables stand at output positions only, and every answer of the atom gives each of
+them a value"; that follows for a tuple variable that occurs in `ū` (N49 is the case of an
+input position), but not for one that does not occur in `ū` at all.
+
+**Counterexample.** `pred k : −int` with `k(n) :- (n = count{y:int, w:int | item(y)}) . 0`
+and `table item : −int` with one row `1`. Every premise of (p-agg) holds: `y, w ∉ dom Γ`,
+the atom is typed under `Γ, y:intᵘ, w:intᵘ`, the group is empty, `res(count, (int, int)) =
+int`. The set `S` of §3.6 and the exhaustion of S-AGG range over the answers of the atom,
+which leave `w` unbound: in §3.6 `S = { (1, w) | w an int }` is infinite, against the
+sentence "S is finite because E and W̄ are", and in §3.4 the answers of the sub-search are
+not tuples of values.
+
+**Consequence.** No accepted program of the conformance cases is affected; none has such a
+tuple variable.
+
+**Suggested correction.** Add to the premises of (p-agg) `gr_{Γ₁}(z)` for every `z ∈ z̄`,
+which is what the explanation after the rule already says. The implementation checks it
+(`streamlog-check`, the (p-agg) arm of `Checker::goal`), and the front ends reject a tuple
+variable that does not occur in the atom before typing.
+
+**Status.** Found and reported to the author on 2026-12-15; open.
+
+## E3 (v0.12, §2.6): the verdict of N18 is that of v0.11
+
+**Found by** the conformance suite (`0.2.23`, 2026-12-15), on the first run of the checker of
+v0.12.
+
+**Statement.** N18 still says *reject*: "`nxt` is not GPU-eligible: a built-in with an
+output occurs in its clause (§3.6)". In v0.12, §3.6 allows a computing built-in in a
+clause of a predicate whose group is not recursive. `nxt(x, y) :- item(x) . int::add(x, 1,
+y) . 0` has all its positions `−`, calls a table and `int::add` (all types `int`) with
+simple terms, and its group, `nxt` alone, does not use itself: `nxt` is flat and so
+GPU-eligible. N53 is the same case with `int::mul` and is *accept*.
+
+**Consequence.** The checker follows §3.6 and accepts N18; `conformance/static/N18.sl`
+says so and names this entry. No machine runs it yet (W5).
+
+**Suggested correction.** N18 becomes a control (*accept*), or its clause is made
+recursive (as N52 is) to keep a rejection.
+
+**Status.** Found and reported to the author on 2026-12-15; open.
+
+## E4 (v0.12, §2.6): N46 and N53 use constants of `node` as variables
+
+**Found by** the conformance suite (`0.2.23`, 2026-12-15).
+
+**Statement.** The declarations for N19 to N55 have `data node = a | b | c | d`. N46 writes
+`dist(x, d)` and N53 `cost(x, c)` with `d` and `c` as variables of type `int`; by §1.1 the
+classes of symbols are disjoint, so in a program with those declarations `d` and `c` are
+constants. The intended verdicts are clear (N46 is not stratified, N53 is eligible).
+
+**Consequence.** None for the verdicts. The case files rename the variables to `k`.
+
+**Suggested correction.** Another letter for the variables of N46 and N53.
+
+**Status.** Found and reported to the author on 2026-12-15; open.

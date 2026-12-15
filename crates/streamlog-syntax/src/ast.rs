@@ -130,6 +130,22 @@ pub enum SAct {
     All(AllKind, STerm, STerm, SCond, Pos),
     /// A comparison standing where an action stands: an atom of a pure goal.
     Cmp(CmpOp, STerm, STerm, Pos),
+    /// `¬p(ū)` / `not p(ū)`: a negated call, a goal of a pure clause only (§1.4).
+    Not(SQuery, Pos),
+    /// `t = agg{z̄:τ̄ | p(ū)}`: an aggregate, a goal of a pure clause only (§1.4). A tuple
+    /// variable has its type written in the formal syntax; the KL1 front-end may leave it
+    /// out and infer it.
+    Agg(Box<SAgg>),
+}
+
+/// An aggregate as written.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SAgg {
+    pub kind: streamlog_core::AggKind,
+    pub dest: STerm,
+    pub tuple: Vec<(String, Option<STy>, Pos)>,
+    pub atom: SQuery,
+    pub pos: Pos,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

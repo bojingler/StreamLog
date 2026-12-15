@@ -111,6 +111,15 @@ impl Counter<'_> {
                 self.term(t);
                 self.cond(c);
             }
+            SAct::Not(q, _) => q.args.iter().for_each(|a| self.term(a)),
+            SAct::Agg(a) => {
+                self.term(&a.dest);
+                // The tuple names its variables, and the atom uses them: two occurrences.
+                for (z, _, pos) in &a.tuple {
+                    self.occurs(z, *pos);
+                }
+                a.atom.args.iter().for_each(|t| self.term(t));
+            }
         }
     }
 
