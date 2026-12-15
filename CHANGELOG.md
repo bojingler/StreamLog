@@ -10,10 +10,24 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.9` (2026-12-15), the ninth push after the release `0.2.0`; `0.2.8` to
+Version `0.2.10` (2026-12-15), the tenth push after the release `0.2.0`; `0.2.9` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer came first, and the tools of 0.3 follow, as the owner decided
 them on 2026-12-15 (ROADMAP, *Decided*, item 33).
+
+### Added (0.2.10)
+
+- **Program sources in UTF-16 and UTF-32** (docs/syntax.md, *Lexical rules*): a source
+  that starts with a byte order mark is read in its encoding (UTF-8, UTF-16LE/BE,
+  UTF-32LE/BE), each file of a program by its own mark; without one it is UTF-8, as before.
+  A UTF-8 file with a mark, which an editor on Windows may write, used to fail at its
+  first character and now reads. Bytes that are no character stop the command with the
+  line, column and byte. The owner's answer to Q11 of the tools proposal (2026-12-15);
+  `--io-encoding` for standard input and output was not taken up.
+- `streamlog mcp`: `define` writes a file back in the encoding it was read in, with its
+  mark.
+- `crates/streamlog/tests/encodings.rs`: run, ref run, query, test and fmt on a program in
+  each encoding with an include in another; the messages.
 
 ### Added (0.2.9)
 

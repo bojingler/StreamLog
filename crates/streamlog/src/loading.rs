@@ -132,5 +132,5 @@ pub fn load(path: &str, query: Option<&str>, read: &mut Reader<'_>) -> Result<Lo
 
 /// Reads a file from the file system: what the command line does.
 pub fn from_disk(path: &Path) -> io::Result<String> {
-    std::fs::read_to_string(path)
+    streamlog_syntax::read_source(path)
 }

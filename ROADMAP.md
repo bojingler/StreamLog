@@ -357,7 +357,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.9`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.10`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.11: qualified names that a program declares, the orders that carry meaning stated, and
 the corrections of v0.10.1 folded in. The
 path below would take it through more versions to a closed one; how they are cut is
@@ -847,7 +847,9 @@ user and, where it reached the language, by specification v0.11:
     by its byte order mark, else by the declaration's `encoding "…"`, else as UTF-8, and
     never by guessing; bytes that are no character are an error. Files are written in UTF-8
     unless an encoding is chosen; UTF-16 and UTF-32 are the others. There are no legacy
-    encodings. Tables from files are implemented in `0.2.9`.
+    encodings. A program source that starts with a byte order mark is read in its
+    encoding; the standard streams stay UTF-8. Tables from files are implemented in
+    `0.2.9`, sources in UTF-16 and UTF-32 in `0.2.10`.
 
 ## Standing work
 

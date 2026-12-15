@@ -200,6 +200,33 @@ pub fn decode(bytes: &[u8], declared: Option<Encoding>) -> Result<(String, Encod
     Ok((text, encoding))
 }
 
+/// The text in `encoding`, with its byte order mark first if `mark`: what [`decode`] reads
+/// back as `text`.
+pub fn encode(text: &str, encoding: Encoding, mark: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 4);
+    match encoding {
+        Encoding::Utf8 => {
+            if mark {
+                out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            }
+            out.extend_from_slice(text.as_bytes());
+        }
+        Encoding::Utf16Le | Encoding::Utf16Be => {
+            let le = encoding == Encoding::Utf16Le;
+            for u in mark.then_some(0xFEFF).into_iter().chain(text.encode_utf16()) {
+                out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+            }
+        }
+        Encoding::Utf32Le | Encoding::Utf32Be => {
+            let le = encoding == Encoding::Utf32Le;
+            for u in mark.then_some(0xFEFF).into_iter().chain(text.chars().map(u32::from)) {
+                out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+            }
+        }
+    }
+    out
+}
+
 /// How a cell of a column is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Column {
@@ -887,6 +914,17 @@ mod tests {
         // Read as UTF-8, the same bytes are text with zero bytes in it, not an error: the tool
         // does not guess.
         assert_ne!(decode(&le, None).unwrap().0, text);
+    }
+
+    #[test]
+    fn encode_is_read_back_by_decode() {
+        let text = "a\tπ\n😀\r\n";
+        for enc in
+            [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be, Encoding::Utf32Le, Encoding::Utf32Be]
+        {
+            assert_eq!(decode(&encode(text, enc, true), None).unwrap(), (text.to_string(), enc));
+            assert_eq!(decode(&encode(text, enc, false), Some(enc)).unwrap(), (text.to_string(), enc));
+        }
     }
 
     #[test]

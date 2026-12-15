@@ -19,6 +19,9 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 
 ## Lexical rules
 
+- Source files are UTF-8, or UTF-16/UTF-32 when they start with a byte order mark (a file
+  saved in UTF-16 by an editor reads as written). Invalid bytes are an error with line,
+  column and byte. Output is UTF-8.
 - Identifiers: a letter or `_`, then letters, digits, `_`, `'`. Unicode letters count
   (`φ`, `r'`), except `ν`, which is the binder keyword.
 - Qualified names `ns::name` (no spaces, one `::`). The built-ins live in the reserved

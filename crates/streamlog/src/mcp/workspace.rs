@@ -95,7 +95,7 @@ impl Workspace {
             }
             let text = match &edited {
                 Some((file, text)) if *file == canonical => text.clone(),
-                _ => std::fs::read_to_string(&canonical)?,
+                _ => streamlog_syntax::read_source(&canonical)?,
             };
             read.push((canonical, text.clone()));
             Ok(text)

@@ -71,14 +71,39 @@ pub fn load_with_warnings(src: &str, syntax: Syntax) -> Result<(Program, Vec<Dia
     load_in(src, syntax, None)
 }
 
+/// Reads the text of a program source (docs/syntax.md, *Lexical rules*): a byte order mark
+/// at its start decides the encoding (UTF-8, UTF-16LE/BE, UTF-32LE/BE) and is not part of
+/// the text; without one the file is UTF-8. Bytes that are no character are an error
+/// (`InvalidData`) with their line, column and byte, never replaced.
+pub fn read_source(path: &Path) -> std::io::Result<String> {
+    decode_source(&std::fs::read(path)?)
+}
+
+/// The text of a program source given as bytes, as [`read_source`] reads it.
+pub fn decode_source(bytes: &[u8]) -> std::io::Result<String> {
+    data::decode(bytes, None).map(|(text, _)| text).map_err(|e| {
+        let pos = e.pos(0);
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} at line {}, column {} (byte {})", e.msg, pos.line, pos.col, e.offset),
+        )
+    })
+}
+
+/// The encoding a source's byte order mark names, if it starts with one: what to write it
+/// back in, mark included, so that a changed source keeps its encoding.
+pub fn source_mark(bytes: &[u8]) -> Option<data::Encoding> {
+    data::Encoding::of_mark(bytes).map(|(e, _)| e)
+}
+
 /// Reads a program from its root file, with the files and library modules it includes
 /// (docs/syntax.md, *Included files*), and its warnings. The syntax of each file is the one
 /// its name says. A diagnostic about an included file names it ([`Diag::file`];
 /// [`Diag::located`] prints it in front).
 pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let path = path.as_ref();
-    let src = std::fs::read_to_string(path)
-        .map_err(|e| vec![Diag::new(format!("cannot read `{}`: {e}", path.display()))])?;
+    let src =
+        read_source(path).map_err(|e| vec![Diag::new(format!("cannot read `{}`: {e}", path.display()))])?;
     load_in(&src, Syntax::of_path(&path.to_string_lossy()), Some(path))
 }
 
@@ -88,8 +113,7 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Dia
 /// but no files.
 pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     streamlog_core::deep(|| {
-        let (surface, names, _) =
-            files::assemble(src, syntax, path, None, &mut |p| std::fs::read_to_string(p))?;
+        let (surface, names, _) = files::assemble(src, syntax, path, None, &mut |p| read_source(p))?;
         lower_with_warnings(&surface).map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect())
     })
 }
@@ -108,7 +132,7 @@ pub fn load_query(
 ) -> Result<(Program, Vec<String>), Vec<Diag>> {
     streamlog_core::deep(|| {
         let (surface, names, vars) =
-            files::assemble(src, syntax, path, Some(query), &mut |p| std::fs::read_to_string(p))?;
+            files::assemble(src, syntax, path, Some(query), &mut |p| read_source(p))?;
         let (prog, _) = lower_with_warnings(&surface)
             .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
         Ok((prog, vars))

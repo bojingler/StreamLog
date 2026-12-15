@@ -166,7 +166,7 @@ pub fn test_files(
 fn one(file: &Path, options: &Options) -> FileResult {
     let name = file.display().to_string();
     let mut lines = Vec::new();
-    let verdict = match std::fs::read_to_string(file) {
+    let verdict = match streamlog_syntax::read_source(file) {
         Err(e) => {
             lines.push(format!("FAIL {name}: {e}"));
             Verdict::Failed

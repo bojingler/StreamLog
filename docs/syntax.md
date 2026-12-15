@@ -23,6 +23,13 @@ query` asks a program pure queries and prints their answers (*Queries*).
 
 ## Lexical rules (both syntaxes)
 
+- A **source file** is UTF-8, unless it starts with a byte order mark: `EF BB BF` (UTF-8),
+  `FF FE` (UTF-16LE), `FE FF` (UTF-16BE), `FF FE 00 00` (UTF-32LE) or `00 00 FE FF`
+  (UTF-32BE), and is then read in that encoding, so a file an editor saved in UTF-16 reads
+  as written. The mark is not part of the text, and each file of a program is read by its
+  own mark. Bytes that are no character in the file's encoding stop the command with the
+  line, column and byte (status 66 for the file the command is given, 65 for a file it
+  includes); nothing is replaced. What the tools print is UTF-8.
 - An **identifier** starts with a letter or `_` and continues with letters, digits, `_` and `'`.
   Letters are Unicode letters, so `φ`, `ψ` and `r'` are identifiers. The letter `ν` is the
   binder keyword and is never part of an identifier, so `(νc:int, 1)` reads as written.
@@ -1100,8 +1107,9 @@ change, the root by default; one of the program's own files):
 - The change is made on a copy of the text; the whole program is loaded from its root with
   the copy, checked and elaborated, and only then is the file written, to a temporary file
   renamed over it. Before the rename every file the check read is compared with what it
-  read; if one changed meanwhile, nothing is written. A message about the new text names
-  `<text>` and its line there.
+  read; if one changed meanwhile, nothing is written. A file that starts with a byte order
+  mark is written back in its encoding, with the mark; one without stays UTF-8. A message
+  about the new text names `<text>` and its line there.
 - The result says, for each name, whether its declaration was replaced, added or kept, how
   many clauses were removed and added, and the lines where it now stands, with the
   program's warnings.
@@ -1333,7 +1341,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.9 (alpha), commit 9a9092f, specification v0.11
+streamlog 0.2.10 (alpha), commit 17d451c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

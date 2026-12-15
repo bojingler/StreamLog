@@ -406,7 +406,7 @@ struct Suite<'o> {
 impl Suite<'_> {
     fn read(&self, name: &str) -> Result<String, String> {
         let path = self.options.dir.join(name);
-        fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+        streamlog_syntax::read_source(&path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn files(&self, dir: &str) -> Result<Vec<PathBuf>, String> {
@@ -427,7 +427,7 @@ impl Suite<'_> {
     /// N1–N18 (§2.6): the verdict of the checker, and the reason of a rejection.
     fn static_cases(&mut self) -> Result<(), String> {
         for path in self.files("static")? {
-            let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let src = streamlog_syntax::read_source(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = directive(&src, "case").unwrap_or_else(|| file_name(&path));
             let result = match (directive(&src, "expect").as_deref(), checked(&src, Syntax::Formal, None)) {
                 (Some("accept"), Ok(_)) => Ok("accepted".to_string()),
@@ -459,7 +459,7 @@ impl Suite<'_> {
             if file_name(&path).ends_with(".core.sl") {
                 continue;
             }
-            let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let src = streamlog_syntax::read_source(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = directive(&src, "case").unwrap_or_else(|| file_name(&path));
             let result = self.notation_case(&src, &path);
             self.report.case(&name, result);
@@ -559,7 +559,7 @@ impl Suite<'_> {
     /// The worked examples (§3.8–§3.10), in both syntaxes.
     fn examples(&mut self) -> Result<(), String> {
         for path in self.files("examples")? {
-            let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let src = streamlog_syntax::read_source(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let syntax = Syntax::of_path(&path.to_string_lossy());
             let result = match directive(&src, "events") {
                 None => Err("the file has no `% events:` directive".to_string()),

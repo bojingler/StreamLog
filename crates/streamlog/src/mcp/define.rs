@@ -73,7 +73,7 @@ fn target(
 ) -> Result<(String, PathBuf, String, Syntax), String> {
     let name = ws.program_path(file.unwrap_or(program))?;
     let canonical = ws.inside(Path::new(&name)).map_err(|e| e.to_string())?;
-    let text = std::fs::read_to_string(&canonical).map_err(|e| format!("{name}: {e}"))?;
+    let text = streamlog_syntax::read_source(&canonical).map_err(|e| format!("{name}: {e}"))?;
     Ok((name.clone(), canonical, text, Syntax::of_path(&name)))
 }
 
@@ -347,7 +347,7 @@ fn apply(
     // Every file the check read must still be as it was read, and the file itself as it
     // was before the change.
     for (path, seen) in &read {
-        let now = std::fs::read_to_string(path).unwrap_or_default();
+        let now = streamlog_syntax::read_source(path).unwrap_or_default();
         let expected = if path == canonical { original } else { seen.as_str() };
         if now != expected {
             return Outcome::Refused(format!(
@@ -365,7 +365,14 @@ fn apply(
         canonical.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
         std::process::id()
     ));
-    if let Err(e) = std::fs::write(&tmp, &changed).and_then(|_| std::fs::rename(&tmp, canonical)) {
+    // In the encoding the file was read in: a source that starts with a byte order mark keeps
+    // it, one without stays UTF-8 (docs/syntax.md, *Lexical rules*). The file is as it was
+    // read, checked just above.
+    let bytes = match std::fs::read(canonical).ok().as_deref().and_then(streamlog_syntax::source_mark) {
+        Some(encoding) => streamlog_syntax::data::encode(&changed, encoding, true),
+        None => changed.clone().into_bytes(),
+    };
+    if let Err(e) = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, canonical)) {
         let _ = std::fs::remove_file(&tmp);
         return Outcome::Refused(format!("{name} could not be written: {e}"));
     }
@@ -437,6 +444,18 @@ mod tests {
         }
         let lib = std::fs::read_to_string(root.join("lib.kl1")).unwrap();
         assert!(lib.starts_with("% two\n") && lib.contains("two(X) :- X = 3."), "{lib}");
+        // A file read in UTF-16 by its byte order mark is written back in UTF-16, with the
+        // mark; one without a mark stays UTF-8 (the root, above).
+        use streamlog_syntax::data::{Encoding, decode, encode};
+        std::fs::write(root.join("lib.kl1"), encode(LIB, Encoding::Utf16Le, true)).unwrap();
+        assert!(matches!(
+            define(&ws, "root.kl1", Some("lib.kl1"), "two(X) :- X = 4."),
+            Outcome::Written { .. }
+        ));
+        let (lib, encoding) = decode(&std::fs::read(root.join("lib.kl1")).unwrap(), None).unwrap();
+        assert_eq!(encoding, Encoding::Utf16Le);
+        assert!(lib.starts_with("% two\n") && lib.contains("two(X) :- X = 4."), "{lib}");
+        assert!(std::fs::read(root.join("lib.kl1")).unwrap().starts_with(&[0xFF, 0xFE]));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
