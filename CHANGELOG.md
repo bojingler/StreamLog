@@ -10,9 +10,24 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.5` (2026-12-15), the fifth push after the release `0.2.0`; `0.2.4` to
+Version `0.2.6` (2026-12-15), the sixth push after the release `0.2.0`; `0.2.5` to
 `0.2.1` came before. Implements specification v0.11. Work on `0.3.0` has begun: the
 proofs of the bulk layer come first, before 0.3's language items change it.
+
+### Results of the proof track (0.2.6; 2026-12-15)
+
+- **Theorem 5(b) (completeness) is proved** (`proofs/StreamLog/Completeness.lean`): for
+  every atom of the least model that is an instance of a well-moded query, the search
+  tree has a path to a success leaf with that atom as its answer. The proof lifts a
+  ground proof to a path, as the sketch of §4.3 does, by strong induction on the size of
+  the proof: an equation by its most general unifier, a local by a fresh variable, a
+  call by the variant of the clause the proof used, a built-in by the completion the
+  proof gives. Whether depth-first search reaches that leaf is Theorem 5(c), which is
+  next.
+- With 5(a), the answers of the search tree are exactly the instances of the query in
+  the model, under the standing hypotheses and S-CALL taking the variants of §1.7.
+- `lake build` 92 jobs, no warning; the scan of 4753 constants (2200 theorems) finds
+  only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Results of the proof track (0.2.5; 2026-12-15)
 

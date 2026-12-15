@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-15): `lake build` succeeds (90 jobs)
+State of the build (v0.11, 2026-12-15): `lake build` succeeds (92 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4669 constants, among them 2156 theorems and 1935
+with `Lean.collectAxioms` (4753 constants, among them 2200 theorems and 1961
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -78,6 +78,7 @@ statement at present (see "Open").
 | `LeastModel` | §3.4 *Declarative semantics* and §3.6, from the clauses as written: derivations by ground clause instances, a call reading the clauses of the called predicate at the instance recorded at the call (`Derives`, with the witnesses of `∃` as a parameter), the least model `M_{Cls,Δ}` at an instance (`ModelAt`) and at some instance (`Model`), `Reach(p)` (`PReach`), the active domain (`Adom`), `lfp(T_p)` (`InExtAt`, `InExt`), the instances of `T_p` (`TBody`, `TClosed`), and GPU eligibility (`Eligible`) |
 | `RegressionBulk` | §4.5, the cases about the least model: R25's model half (`FxB.R25.not_model`, and `p25` is not eligible), R12's model half (`FxB.R12.model`); `p21` of R21 is eligible with `p21(1)` in `lfp(T_p21)`, so `Eligible` is not vacuous |
 | `Bulk` | Lemma 7 (`lemma7`, `lemma7_rows`, `lemma7_world`); `InExtAt` is the least set closed under `T_p` (`inExt_closed`, `inExt_least`); `bulkTyped` from `ext(p)` (`bulkTyped_of_ext`) |
+| `Completeness` | Theorem 5(b), completeness by lifting: derivations with their size (`DerivesN`), the converses of the lemmas of Lemma 5(e3) (`DerivesN.congr`, `congr_fv`, `subst`, `thread`, `eqs`, `ren`), free variables of goals (`Goal.fv`), the lifting step (`lift`), `theorem5_b`, `theorem5_b_model`, `theorem5_b_clauses` |
 | `Theorem5` | Theorem 5(a), soundness (`theorem5_a`, `theorem5_a_model`): proof trees over variants are derivations over the clauses as written (`Holds.derives`, through `Derives.pull` for the renaming of variables, `PTyped.names_nil` for names, `Goal.ArityOk` for arities) |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
@@ -168,7 +169,8 @@ section; **part** partly; **—** not formulated.
 | Theorem 1 for tasks identified up to renaming (§3.1): a renamed task, its search status included, is typed when the task is | `theorem1_ren`; `WT.ren_task`, `TaskTyped.ren`; `Trav.ren`, `SStep.ren`, `IsMgu.ren` | `RenameTask` | P\* (`Program.Ok`, `VariantsRen`, `InterpGround`; both hold for the variants of §1.7, `clauseVariants_ren`, and for interpretations that are sets of values) |
 | `bulkTyped` of `Program.OkC` (the rows of `ext(p)` are typed tuples of constants), from `ext(p)` as defined | `bulkTyped_of_ext`: where every row of `bulkExt` is a row of `lfp(T_p)` of an eligible `p` | `Bulk` | P\* (`Program.ClausesOk`, `DataWF`) |
 | Theorem 5(a) | `theorem5_a`: at the success leaf of every path of the search tree of a well-moded query `p(ū)`, whether depth-first search reaches it or not, the answer `r` is ground, is `ū` under the unifiers of the path, and `p(r)` is derived by ground instances of the clauses as written (`Derives`), so it is in `⟦p⟧` for a built-in and in the model at the instance of the query for a declared `p` (`theorem5_a_model`: `ModelAt`, `Model`). Since `r` is ground, `p(r)` is the only ground instance of `p(ū)η`. From Lemma 5(e3) (`Holds.derives`) | `Theorem5` | P\* (`Program.OkC`, `InterpGround`) |
-| Corollary 1.1, Theorems 2–4, Theorem 5(b)–(f) | | | — (Theorems 4 and 5 are 0.3's; Corollary 1.1, Theorems 2 and 3 are 0.4's) |
+| Theorem 5(b) | `theorem5_b`: for a well-moded query `p(ū)` and a substitution `γ` under which `p(ū)` has a ground proof (for a declared `p`: `p(ū)γ` is in the model at the instance of the query, `theorem5_b_model`), the search tree has a path to a success leaf whose answer is `ūγ`, so an answer substitution that is `γ` on `vars(ū)`. The lifting step (`lift`) is the sketch's: strong induction on the size of the ground proof (`DerivesN`), S-UNIFY by the mgu through which the proof factors (`IsMgu.mg`), S-EXISTS by a fresh variable taking the witness, S-CALL by the variant of the clause the proof used, its proof renamed into the variant and threaded before the rest, S-BUILTIN by the completion the proof gives and its equations. No traversal order enters; whether depth-first search reaches the leaf is (c) | `Completeness` | P\* (`Program.OkC`, `InterpGround`; S-CALL takes the variants of §1.7, `clauseVariants`, and variants apart from any finite set exist, `VariantsExist`; with `predVariants` exactly `clauseVariants` the two become one hypothesis, `theorem5_b_clauses`) |
+| Corollary 1.1, Theorems 2–4, Theorem 5(c)–(f) | | | — (Theorems 4 and 5 are 0.3's; Corollary 1.1, Theorems 2 and 3 are 0.4's) |
 
 Theorem 1 covers every rule of the step relation: R-NEWC, R-NEWF, R-EXISTS,
 R-UNIFY, R-SEND, R-SEND-BLK, R-OUT, R-RECV, R-RECV-EMPTY, R-IN, R-BIND,
@@ -382,9 +384,9 @@ Theorems 2–5 are outside it: they are about `ext(p)`, devices and the
 runtime, and the ROADMAP places them with the bulk and process layers.
 
 The bulk layer (ROADMAP 0.3) started on 2026-12-15 with Lemma 7 (`Bulk`), on
-a least model defined from the clauses as written (`LeastModel`), and
-Theorem 5(a), soundness (`Theorem5`). Next are Theorem 5(b), completeness by
-lifting a ground proof to a path of the search tree, and (c)–(f), then
-Theorem 4 (transparency by construction; agreement with a terminating
+a least model defined from the clauses as written (`LeastModel`),
+Theorem 5(a), soundness (`Theorem5`), and Theorem 5(b), completeness by
+lifting a ground proof to a path of the search tree (`Completeness`). Next
+are (c)–(f), which rest on Lemma 8 and Lemma 6(c), then Theorem 4 (transparency by construction; agreement with a terminating
 depth-first `all` from Theorem 5 and Lemma 7). The register of deferred
 items of the project lists what the mechanization still leaves out.
