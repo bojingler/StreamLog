@@ -9,7 +9,9 @@
 //!
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
-use crate::device::{COUNT, Device, NONE, Res, TEST, check_reduce, check_tests};
+use crate::device::{
+    CODE, COLUMN, COUNT, Device, EQ, NONE, Res, TEST, check_arith, check_reduce, check_tests,
+};
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
 
@@ -274,6 +276,33 @@ impl<L: Launcher> Device for Parallel<L> {
             return Err("reduce: a count or a sum does not fit in 32 bits".into());
         }
         Ok((out, groups))
+    }
+
+    /// One index per row; the rows that overflow are counted by `filter` and `scan`, and
+    /// the flags of the others are those of `filter` too.
+    fn arith(
+        &self,
+        table: &L::Buffer,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Res<(L::Buffer, L::Buffer)> {
+        check_arith(cols, op, operands)?;
+        let (out, flags) = (self.0.alloc(rows)?, self.0.alloc(rows)?);
+        if rows == 0 {
+            return Ok((out, flags));
+        }
+        let o = operands.iter().map(|v| *v as usize);
+        let parameters: Vec<usize> = [rows, op as usize].into_iter().chain(o).collect();
+        self.launch(Kernel::Arith, rows, &parameters, &[table], &[&out, &flags])?;
+        let over = self.filter(&flags, rows, 1, &[EQ, COLUMN, 0, CODE, 2])?;
+        let (_, overflows) = self.scan(&over, rows)?;
+        if overflows > 0 {
+            return Err("arith: a result does not fit in 32 bits".into());
+        }
+        let kept = self.filter(&flags, rows, 1, &[EQ, COLUMN, 0, CODE, 1])?;
+        Ok((out, kept))
     }
 }
 

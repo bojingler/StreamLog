@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.34` (2026-12-16), the thirty-fourth push after the release `0.2.0`; `0.2.33`
+Version `0.2.35` (2026-12-16), the thirty-fifth push after the release `0.2.0`; `0.2.34`
 to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
 2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
@@ -21,8 +21,32 @@ and at the first request of an instance) and read by the device as tables. Work 
 has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
-values (item 34), and its first two steps are done: typed `int` columns, and the
-primitive `reduce`.
+values (item 34), and its first three steps are done: typed `int` columns, and the
+primitives `reduce` and `arith`.
+
+### Added (0.2.35)
+
+- **W5, slice 4e, third step: the primitive `arith`** (ROADMAP, *Decided*, item 34;
+  `docs/device-abi.md`). For every row of a table, one of `int::add`, `int::sub`,
+  `int::mul`, `int::div` and `int::mod` on two numbers, each operand a column of type `int`
+  or a number. The quotient and the remainder round towards negative infinity, as the
+  built-ins do (B12, B13). It returns the results and a flag per row: 0 on a row that
+  divides by zero, which has no result, as the built-in has no completion (B11), so the
+  engine drops it; 1 on every other row. A result outside −2³¹ … 2³¹ − 2 is an error: such
+  a result exists (integers have any size, *Decided*, item 2), so the row is neither
+  wrapped nor dropped, and the CPU computes it. The design note had flagged overflow and
+  division by zero alike; only the division by zero drops a row. `cpu` and `cores` compute
+  in 64 bits; the GPUs run a new kernel, `sl_arith`, one index per row, and find the rows
+  that overflow with `filter` and `scan`. The device checks draw an `arith` in every round,
+  over small numbers with zeros and negative ones, and large ones, so that some results do
+  not fit; `tests/device.rs` works the five operations by hand, the edges included
+  (−2³¹ / −1, −2³¹ − 1, (2³¹ − 2) + 1, 65,536²). Four faults of the faulty device (a
+  quotient rounded towards zero, the operands swapped, an overflowing row dropped, a
+  division by zero kept) are caught only by the new checks, and three faults in the C text
+  of the kernel (the rounding inverted, no overflow check, the kinds of the operands
+  swapped) fail `streamlog device check` on Metal and OpenCL in their first rounds. CUDA
+  has not compiled `sl_arith` yet (x1 and ds0 down). Nothing evaluates computed built-ins
+  with it yet: that is the next step, with the aggregates.
 
 ### Added (0.2.34)
 

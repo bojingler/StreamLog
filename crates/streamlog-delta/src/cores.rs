@@ -22,8 +22,8 @@
 //! - `scan` and `compact` count per part first, then write per part.
 
 use crate::device::{
-    ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, check_reduce, check_tests, group_starts, need,
-    passes, request_of,
+    ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, arith_of, check_arith, check_reduce, check_tests,
+    group_starts, need, operand_of, passes, request_of,
 };
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -719,5 +719,34 @@ impl Device for Cores {
             out[keys * groups + g] = results[g].ok_or("reduce: a count or a sum does not fit in 32 bits")?;
         }
         Ok((out, groups))
+    }
+
+    fn arith(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Res<(Vec<u32>, Vec<u32>)> {
+        need("arith", table, rows * cols)?;
+        check_arith(cols, op, operands)?;
+        let (mut results, mut flags) = (vec![0; rows], vec![0; rows]);
+        self.fill2(&mut results, &mut flags, |first, results, flags| {
+            for (k, (result, flag)) in results.iter_mut().zip(flags.iter_mut()).enumerate() {
+                let i = first + k;
+                let (a, b) =
+                    (operand_of(table, rows, operands, 0, i), operand_of(table, rows, operands, 1, i));
+                (*result, *flag) = match arith_of(op, a, b) {
+                    Ok(Some(e)) => (e, 1),
+                    Ok(None) => (0, 0),
+                    Err(_) => (0, 2),
+                };
+            }
+        });
+        if flags.contains(&2) {
+            return Err("arith: a result does not fit in 32 bits".into());
+        }
+        Ok((results, flags))
     }
 }

@@ -63,10 +63,14 @@ pub enum Kernel {
     /// groups (`keys + 1` columns), and per group 1 if its count or sum is no number of 32
     /// bits.
     Reduce,
+    /// Parameters `[rows, op, kind, value, kind, value]`; input table; outputs the
+    /// result of every row, and its flag: 1 for a result, 0 for a division by zero, 2 for
+    /// a result that is no number of 32 bits (`Device::arith`).
+    Arith,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 15] = [
+    pub const ALL: [Kernel; 16] = [
         Kernel::Match,
         Kernel::ScanStep,
         Kernel::Minus,
@@ -82,6 +86,7 @@ impl Kernel {
         Kernel::Copy,
         Kernel::Filter,
         Kernel::Reduce,
+        Kernel::Arith,
     ];
 
     /// The name of the kernel in [`SOURCE`].
@@ -102,6 +107,7 @@ impl Kernel {
             Kernel::Copy => "sl_copy",
             Kernel::Filter => "sl_filter",
             Kernel::Reduce => "sl_reduce",
+            Kernel::Arith => "sl_arith",
         }
     }
 
@@ -123,6 +129,7 @@ impl Kernel {
             Kernel::Copy => (1, 1),
             Kernel::Filter => (2, 1),
             Kernel::Reduce => (2, 2),
+            Kernel::Arith => (1, 2),
         }
     }
 
@@ -133,6 +140,7 @@ impl Kernel {
             Kernel::ScanStep | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
             Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
             Kernel::SortStep | Kernel::Reduce => 5,
+            Kernel::Arith => 6,
         }
     }
 }
@@ -387,6 +395,46 @@ KERNEL(sl_reduce) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, starts), RW_ARG(3, d
     }
     dst[keys * groups + g] = result;
     over[g] = bad;
+}
+
+/* arith: one index per row. The parameters are the rows, the operation (0 +, 1 -, 2 *,
+   3 the quotient and 4 the remainder of a division rounded towards negative infinity),
+   and two operands, each a kind (0: the column of that number, 1: the element itself) and
+   a value. The operands and the result are numbers, elements minus 2^31. flags gets 1
+   for a result, 0 for a division by zero, 2 for a result outside -2^31 .. 2^31 - 2. */
+FN i64 sl_operand(RO table, u32 rows, u32 kind, u32 value, u32 g)
+{
+    u32 element = kind == 0 ? table[value * rows + g] : value;
+    return (i64)element - (i64)2147483648u;
+}
+
+KERNEL(sl_arith) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags) END_ARGS
+{
+    u32 g = GID;
+    u32 rows = P[0];
+    if (g >= rows) { return; }
+    u32 op = P[1];
+    i64 a = sl_operand(table, rows, P[2], P[3], g);
+    i64 b = sl_operand(table, rows, P[4], P[5], g);
+    i64 n = 0;
+    u32 flag = 1;
+    if (op == 0) { n = a + b; }
+    if (op == 1) { n = a - b; }
+    if (op == 2) { n = a * b; }
+    if (op >= 3) {
+        if (b == 0) {
+            flag = 0;
+        } else {
+            i64 q = a / b;
+            i64 r = a % b;
+            if (r != 0 && ((r < 0) != (b < 0))) { q = q - 1; r = r + b; }
+            n = op == 3 ? q : r;
+        }
+    }
+    i64 zero = (i64)2147483648u;
+    if (flag == 1 && (n < -zero || n > zero - 2)) { flag = 2; }
+    dst[g] = flag == 1 ? (u32)(n + zero) : 0;
+    flags[g] = flag;
 }
 
 KERNEL(sl_bounds) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, order), RW_ARG(4, starts), RW_ARG(5, counts) END_ARGS
@@ -742,6 +790,39 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
             }
             outs[0][at(keys * groups + g)] = result;
             outs[1][at(g)] = bad;
+        }
+        Kernel::Arith => {
+            let table = ins[0];
+            let rows = p[0];
+            if g >= rows {
+                return;
+            }
+            let zero = 2_147_483_648_i64;
+            let operand = |kind: u32, value: u32| {
+                i64::from(if kind == 0 { table[at(value * rows + g)] } else { value }) - zero
+            };
+            let (a, b) = (operand(p[2], p[3]), operand(p[4], p[5]));
+            let (mut n, mut flag) = (0_i64, 1);
+            match p[1] {
+                0 => n = a + b,
+                1 => n = a - b,
+                2 => n = a * b,
+                _ if b == 0 => flag = 0,
+                op => {
+                    // Rust's `/` and `%` truncate, as C's do.
+                    let (mut q, mut r) = (a / b, a % b);
+                    if r != 0 && ((r < 0) != (b < 0)) {
+                        q -= 1;
+                        r += b;
+                    }
+                    n = if op == 3 { q } else { r };
+                }
+            }
+            if flag == 1 && (n < -zero || n > zero - 2) {
+                flag = 2;
+            }
+            outs[0][at(g)] = if flag == 1 { (n + zero) as u32 } else { 0 };
+            outs[1][at(g)] = flag;
         }
     }
 }

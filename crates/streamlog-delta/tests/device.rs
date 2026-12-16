@@ -6,7 +6,9 @@ use std::sync::Arc;
 use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, check, constant};
 use streamlog_delta::datalog::{Site, evaluate, evaluate_spread};
-use streamlog_delta::device::{CODE, COLUMN, COUNT, GREATEST, LE, LEAST, LT, SUM, TEST, ZERO};
+use streamlog_delta::device::{
+    ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
+};
 use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
 
 #[test]
@@ -131,7 +133,7 @@ fn the_reference_device_passes_its_own_conformance_tests() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 23] = [
+const FAULTS: [&str; 27] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -155,6 +157,10 @@ const FAULTS: [&str; 23] = [
     "reduce gives the least element for the greatest",
     "reduce counts one row too few in every group but the last",
     "reduce reports no sum that does not fit",
+    "arith rounds a quotient towards zero",
+    "arith takes the right operand for the left",
+    "arith drops a row whose result does not fit",
+    "arith keeps a row that divides by zero",
 ];
 
 impl Device for Faulty {
@@ -349,6 +355,93 @@ impl Device for Faulty {
         }
         Ok((out, groups))
     }
+    fn arith(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Result<(Vec<u32>, Vec<u32>), String> {
+        let mut operands = operands.to_vec();
+        if self.0 == 24 && operands.len() == 4 {
+            operands.copy_within(2..4, 0);
+        }
+        let (mut results, mut flags) = match Cpu.arith(table, rows, cols, op, &operands) {
+            Err(_) if self.0 == 25 => return Ok((vec![0; rows], vec![0; rows])),
+            other => other?,
+        };
+        let number = |k: usize, i: usize| streamlog_delta::device::operand_of(table, rows, &operands, k, i);
+        for i in 0..rows {
+            let (a, b) = (number(0, i), number(1, i));
+            if self.0 == 23 && op == DIV && b != 0 {
+                results[i] = streamlog_delta::device::number(a / b).unwrap_or(results[i]);
+            }
+            if self.0 == 26 && b == 0 {
+                flags[i] = 1;
+            }
+        }
+        Ok((results, flags))
+    }
+}
+
+#[test]
+fn arith_computes_as_the_built_ins_do() {
+    fn z(n: i64) -> u32 {
+        (i64::from(ZERO) + n) as u32
+    }
+    // Two columns of numbers: a = 7 −7 7 −7 5, b = 2 2 −2 −2 0.
+    let table: Vec<u32> = [7, -7, 7, -7, 5, 2, 2, -2, -2, 0].map(z).to_vec();
+    let both = [COLUMN, 0, COLUMN, 1];
+    // The quotient and the remainder round towards negative infinity (B12, B13); a division
+    // by zero has no result (B11).
+    let cases: [(u32, [i64; 5]); 5] = [
+        (ADD, [9, -5, 5, -9, 5]),
+        (SUB, [5, -9, 9, -5, 5]),
+        (MUL, [14, -14, -14, 14, 0]),
+        (DIV, [3, -4, -4, 3, 0]),
+        (MOD, [1, 1, -1, -1, 0]),
+    ];
+    fn on<D: Device>(d: &D, table: &[u32], cases: &[(u32, [i64; 5])], both: &[u32]) {
+        let t = d.upload(table).unwrap();
+        for (op, expected) in cases {
+            let (r, f) = d.arith(&t, 5, 2, *op, both).unwrap();
+            let (results, flags) = (d.download(&r, 5).unwrap(), d.download(&f, 5).unwrap());
+            let division = *op == DIV || *op == MOD;
+            assert_eq!(flags, vec![1, 1, 1, 1, u32::from(!division)], "{} {op}", d.name());
+            for i in 0..4 + usize::from(!division) {
+                assert_eq!(results[i], z(expected[i]), "{} {op} row {i}", d.name());
+            }
+        }
+        // A number as an operand.
+        let (r, f) = d.arith(&t, 5, 2, SUB, &[CODE, z(-1), COLUMN, 1]).unwrap();
+        assert_eq!(d.download(&r, 5).unwrap(), [-3, -3, 1, 1, -1].map(z));
+        assert_eq!(d.download(&f, 5).unwrap(), vec![1; 5]);
+        // A result outside the numbers that fit is an error, not a dropped row: −2³¹ / −1,
+        // −2³¹ − 1, (2³¹ − 2) + 1, and a product of two large numbers.
+        let edges = d
+            .upload(&[-2_147_483_648, -2_147_483_648, 2_147_483_646, 65_536, -1, 1, 1, 65_536].map(z))
+            .unwrap();
+        for (op, row) in [(DIV, 0), (SUB, 1), (ADD, 2), (MUL, 3)] {
+            let one = d
+                .upload(&[d.download(&edges, 8).unwrap()[row], d.download(&edges, 8).unwrap()[4 + row]])
+                .unwrap();
+            assert!(d.arith(&one, 1, 2, op, both).is_err(), "{} {op}", d.name());
+        }
+        // Arguments the table does not have; no rows.
+        for (op, operands) in [
+            (5, both),
+            (ADD, &[COLUMN, 2, COLUMN, 1][..]),
+            (ADD, &[2, 0, COLUMN, 1][..]),
+            (ADD, &[COLUMN, 0][..]),
+        ] {
+            assert!(d.arith(&t, 5, 2, op, operands).is_err(), "{} {op} {operands:?}", d.name());
+        }
+        assert_eq!(d.download(&d.arith(&t, 0, 2, ADD, both).unwrap().1, 0).unwrap(), Vec::<u32>::new());
+    }
+    on(&Cpu, &table, &cases, &both);
+    on(&streamlog_delta::Parallel(streamlog_delta::Host), &table, &cases, &both);
+    on(&streamlog_delta::Cores::with(3, 1), &table, &cases, &both);
 }
 
 #[test]

@@ -154,6 +154,7 @@ accepts the length zero.
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
 | `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
 | `reduce` | A table; the number of key columns; an aggregate; a value column | One row per run of rows with equal keys: the keys, then the count, the sum, the least or the greatest element; and the number of runs |
+| `arith` | A table; an operation; two operands on the host | Per row the result of the operation on two numbers, and flags: 0 where it divides by zero |
 
 **`filter`** reads a list of five elements per test: the operation (0 `<`, 1 `≤`, 2 `=`,
 3 `≠`) and two operands, each a kind and a value: kind 0 is the column of that number,
@@ -177,6 +178,17 @@ wrapped value, and so are an unknown aggregate, more keys than columns, and a va
 the table does not have (a count reads none). No rows give no groups; no keys give one
 group. The engine makes the rows of a group distinct before it counts or sums them:
 `reduce` counts rows, not values.
+
+**`arith`** (since 0.2.35; ROADMAP, *Decided*, item 34) computes, for every row of a table,
+one operation on two numbers: 0 `int::add`, 1 `int::sub`, 2 `int::mul`, 3 `int::div`, 4
+`int::mod`, the quotient and the remainder rounded towards negative infinity, as §1.8 has
+them. Each operand is a kind and a value, as in `filter`: kind 0 a column of the table, of
+type `int`, kind 1 the element of a number. The result is a column of elements, one per
+row, and flags: 0 on a row that divides by zero, which has no result (the built-in has no
+completion), 1 on every other row; the element of a row with flag 0 is unspecified. A result
+outside −2³¹ … 2³¹ − 2 is an error, never a wrapped value and never a dropped row: the
+integer exists, and the engine has the CPU compute it. An unknown operation, operands that
+are not two, an unknown kind and a column the table does not have are errors too.
 
 The engine builds everything else from these.
 
@@ -245,18 +257,19 @@ that does not accept C ports the kernels by hand and passes the same tests.
 
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
-the result does not depend on the order of the indices. There are fifteen: `sl_match`,
+the result does not depend on the order of the indices. There are sixteen: `sl_match`,
 `sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
 `sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`,
-`sl_filter`, `sl_reduce`. The preludes also name a signed 64-bit integer, `i64`, in which
-`sl_reduce` adds up a sum.
+`sl_filter`, `sl_reduce`, `sl_arith`. The preludes also name a signed 64-bit integer,
+`i64`, in which `sl_reduce` adds up a sum and `sl_arith` computes.
 
 The algorithms built from them are data-parallel and deterministic
 (`crates/streamlog-delta/src/parallel.rs`): `scan` by doubling, `sort` by a bitonic network
 over a permutation that is padded to a power of two, `join` and `difference` by binary
 search in a sorted table, the join followed by `scan` and an expansion step, `reduce` by
 `unique` on the key columns, `scan` and `compact` (the first row of every group) and one
-index per group that reads its rows. They are
+index per group that reads its rows, `arith` by one index per row and `filter` and `scan`
+on its flags (the rows that overflow, then the rows with a result). They are
 written once, over a small interface that a GPU API implements (`Launcher`: allocate,
 upload, download, read one element, launch a kernel over a grid). A device may replace any
 of them, as long as each primitive returns exactly what the table above says.

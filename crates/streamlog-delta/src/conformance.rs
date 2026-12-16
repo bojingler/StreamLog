@@ -8,7 +8,7 @@
 
 use crate::columnar::ColumnEngine;
 use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive, strata};
-use crate::device::{CODE, COLUMN, Cpu, Device, SUM, ZERO};
+use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
 use std::collections::BTreeMap;
@@ -251,6 +251,44 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
                 "reduce (seed {seed}, aggregate {op}): `cpu` gives {:?} groups, the device {:?}",
                 expected.map(|e| e.1),
                 found.map(|f| f.1)
+            ));
+        }
+    }
+
+    // arith: columns of numbers, small (zeros among them, so that some rows divide by
+    // zero, negative ones for the rounding of a division) or large (so that some results
+    // do not fit); each operand a column or a number
+    let (cols, rows) = (1 + rng.below(3), length(rng, most));
+    let op = rng.below(MOD as usize + 1) as u32;
+    let (low, spread) =
+        [(ZERO - 3, 7), (ZERO - 1000, 2001), (ZERO - (1 << 30), 1 << 31), (ZERO, 1 << 31)][rng.below(4)];
+    let t: Vec<u32> = (0..rows * cols).map(|_| low + rng.below(spread) as u32).collect();
+    let mut operands = Vec::new();
+    for _ in 0..2 {
+        if rng.chance(70) {
+            operands.extend([COLUMN, rng.below(cols) as u32]);
+        } else {
+            operands.extend([CODE, low + rng.below(spread) as u32]);
+        }
+    }
+    match (cpu.arith(&t, rows, cols, op, &operands), d.arith(&up(&t)?, rows, cols, op, &operands)) {
+        (Ok((results, flags)), Ok((found, found_flags))) => {
+            same("arith, flags", seed, &flags, &d.download(&found_flags, rows)?)?;
+            // The element of a row without a result is not part of the contract.
+            let mut found = d.download(&found, rows)?;
+            for (i, f) in flags.iter().enumerate() {
+                if *f == 0 {
+                    found[i] = results[i];
+                }
+            }
+            same("arith", seed, &results, &found)?;
+        }
+        (Err(_), Err(_)) => {}
+        (expected, found) => {
+            return Err(format!(
+                "arith (seed {seed}, operation {op}): `cpu` gives {}, the device {}",
+                if expected.is_ok() { "results" } else { "an error" },
+                if found.is_ok() { "results" } else { "an error" }
             ));
         }
     }

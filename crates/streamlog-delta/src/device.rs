@@ -57,6 +57,13 @@ pub const COUNT: u32 = 0;
 pub const SUM: u32 = 1;
 pub const LEAST: u32 = 2;
 pub const GREATEST: u32 = 3;
+/// The operations of `arith` on numbers: `int::add`, `int::sub`, `int::mul`, and `int::div`
+/// and `int::mod`, which round towards negative infinity (§1.8).
+pub const ADD: u32 = 0;
+pub const SUB: u32 = 1;
+pub const MUL: u32 = 2;
+pub const DIV: u32 = 3;
+pub const MOD: u32 = 4;
 /// The element that holds the number 0 in a column of type `int` (*typed columns*): the
 /// number `n` is the element `n + 2³¹`, for `n` from −2³¹ to 2³¹ − 2.
 pub const ZERO: u32 = 1 << 31;
@@ -179,6 +186,69 @@ pub trait Device: Send + Sync + 'static {
         op: u32,
         value: usize,
     ) -> Res<(Self::Buffer, usize)>;
+
+    /// For every row of a table of `cols` columns, `op` on two numbers (`ADD`, `SUB`, `MUL`,
+    /// `DIV`, `MOD`; division and remainder round towards negative infinity, as `int::div`
+    /// and `int::mod` do), each operand a column of type `int` of the row or a number:
+    /// `operands`, a list on the host of a kind and a value for each, `COLUMN` and a column,
+    /// or `CODE` and the element of a number. Returns the results, one element per row, and
+    /// flags: 0 on a row that divides by zero, which has no result (the element is then 0),
+    /// 1 on every other row. A result outside −2³¹ … 2³¹ − 2 is an error, never a wrapped
+    /// value or a dropped row: it exists, and the CPU computes it. So are an unknown
+    /// operation and operands that are not two of a known kind and column (`check_arith`).
+    fn arith(
+        &self,
+        table: &Self::Buffer,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Res<(Self::Buffer, Self::Buffer)>;
+}
+
+/// The operands of an `arith` checked against the table it reads: two, each a kind and a
+/// value, `COLUMN` and a column of the table, or `CODE` and the element of a number.
+pub fn check_arith(cols: usize, op: u32, operands: &[u32]) -> Res<()> {
+    if op > MOD {
+        return Err(format!("arith: the unknown operation {op}"));
+    }
+    if operands.len() != 4 {
+        return Err(format!("arith: {} elements are not two operands", operands.len()));
+    }
+    for (kind, value) in [(operands[0], operands[1]), (operands[2], operands[3])] {
+        match kind {
+            COLUMN if (value as usize) < cols => {}
+            CODE => {}
+            COLUMN => return Err(format!("arith: column {value} of {cols}")),
+            _ => return Err(format!("arith: an operand of the unknown kind {kind}")),
+        }
+    }
+    Ok(())
+}
+
+/// The result of `arith` on the numbers `a` and `b`: `Ok(None)` for a division by zero,
+/// which has no result; `Err` for a result outside the numbers that have elements. The
+/// plain reading, shared by the reference devices.
+pub fn arith_of(op: u32, a: i64, b: i64) -> Res<Option<u32>> {
+    let n = match op {
+        ADD => a + b,
+        SUB => a - b,
+        MUL => a * b,
+        _ if b == 0 => return Ok(None),
+        DIV => a.div_euclid(b) - i64::from(b < 0 && a.rem_euclid(b) != 0),
+        _ => {
+            let r = a.rem_euclid(b);
+            if b < 0 && r != 0 { r + b } else { r }
+        }
+    };
+    number(n).map(Some).ok_or_else(|| "arith: a result does not fit in 32 bits".to_string())
+}
+
+/// Operand `k` of an `arith` at row `i`, as a number.
+pub fn operand_of(table: &[u32], rows: usize, operands: &[u32], k: usize, i: usize) -> i64 {
+    let (kind, value) = (operands[2 * k], operands[2 * k + 1]);
+    let element = if kind == COLUMN { table[value as usize * rows + i] } else { value };
+    i64::from(element) - i64::from(ZERO)
 }
 
 /// The arguments of a `reduce` checked against the table it reads.
@@ -527,5 +597,27 @@ impl Device for Cpu {
                 .ok_or("reduce: a count or a sum does not fit in 32 bits")?;
         }
         Ok((out, groups))
+    }
+
+    fn arith(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Res<(Vec<u32>, Vec<u32>)> {
+        need("arith", table, rows * cols)?;
+        check_arith(cols, op, operands)?;
+        let (mut results, mut flags) = (vec![0; rows], vec![0; rows]);
+        for i in 0..rows {
+            let (a, b) = (operand_of(table, rows, operands, 0, i), operand_of(table, rows, operands, 1, i));
+            match arith_of(op, a, b) {
+                Ok(Some(e)) => (results[i], flags[i]) = (e, 1),
+                Ok(None) => {}
+                Err(why) => return Err(why),
+            }
+        }
+        Ok((results, flags))
     }
 }
