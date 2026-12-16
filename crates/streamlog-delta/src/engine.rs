@@ -44,6 +44,90 @@ pub trait Instances: Send + Sync {
     fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<Rows, String>;
 }
 
+/// What is kept for relation instances `p[V̄]` (`ext(p)(V̄)`, a store on a device), for as
+/// long as the sets `V̄` are alive: while some task holds a set that asked for an instance, a
+/// later request of it reads what is kept; once none does, it is released, before the next
+/// instance is computed. A set equal to a released one is computed again when it is asked:
+/// what is kept is a cache, and no answer depends on it. The key holds copies of the sets,
+/// and the instance the sets of the tasks that asked through weak references only, so that
+/// keeping an instance does not keep its sets alive.
+pub struct Kept<V> {
+    entries: BTreeMap<(Symbol, Vec<Term>), Held<V>>,
+}
+
+struct Held<V> {
+    value: V,
+    /// Per argument, the sets that asked for the instance with it.
+    askers: Vec<Vec<std::sync::Weak<[Term]>>>,
+}
+
+impl<V> Default for Kept<V> {
+    fn default() -> Kept<V> {
+        Kept { entries: BTreeMap::new() }
+    }
+}
+
+impl<V> Kept<V> {
+    /// What is kept for `p[vs]`, if anything.
+    pub fn get(&self, p: &Symbol, vs: &[Term]) -> Option<&V> {
+        self.entries.get(&(p.clone(), vs.to_vec())).map(|h| &h.value)
+    }
+
+    pub fn contains(&self, p: &Symbol, vs: &[Term]) -> bool {
+        self.get(p, vs).is_some()
+    }
+
+    /// What is kept for `p[vs]`, asked for with the sets `vs`: they keep it alive too.
+    pub fn ask(&mut self, p: &Symbol, vs: &[Term]) -> Option<&V> {
+        let held = self.entries.get_mut(&(p.clone(), vs.to_vec()))?;
+        for (askers, v) in held.askers.iter_mut().zip(vs) {
+            if let Term::Set(set) = v {
+                if !askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))) {
+                    askers.retain(|w| w.strong_count() > 0);
+                    askers.push(Arc::downgrade(set));
+                }
+            }
+        }
+        Some(&held.value)
+    }
+
+    /// Keeps `value` for `p[vs]`, alive while the sets `vs` are.
+    pub fn insert(&mut self, p: Symbol, vs: Vec<Term>, value: V) {
+        let askers = vs
+            .iter()
+            .map(|v| match v {
+                Term::Set(set) => vec![Arc::downgrade(set)],
+                _ => Vec::new(),
+            })
+            .collect();
+        let copies = vs
+            .iter()
+            .map(|v| if let Term::Set(set) = v { Term::Set(Arc::from(&set[..])) } else { v.clone() });
+        self.entries.insert((p, copies.collect()), Held { value, askers });
+    }
+
+    /// Releases every instance one of whose sets no task holds; returns how many.
+    pub fn release(&mut self) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|(_, vs), held| {
+            held.askers
+                .iter()
+                .zip(vs)
+                .all(|(askers, v)| !matches!(v, Term::Set(_)) || askers.iter().any(|w| w.strong_count() > 0))
+        });
+        before - self.entries.len()
+    }
+
+    /// The number of instances kept.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 /// Where a request reads its rows: an extension computed at load, or an instance computed
 /// at the request (`Some` with its values and the request over its own columns).
 pub(crate) fn instance_of(

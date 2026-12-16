@@ -7,8 +7,9 @@
 % v0.12), so its extension is computed for that set, on the device under `@gpu all`, and a
 % later change cannot alter an answer already given.
 %
-% Every set the service was asked about stays computed for the rest of the run, so a
-% service that runs long with ever new links grows; the runtime does not release them yet.
+% What is computed for a set of links is kept while the service holds that set, so asking
+% twice about the same links computes once, and released when it moves on to a new set, so
+% a service that runs long with ever new links does not grow with them.
 %
 %   printf 'req?add(a,b)\nreq?ask(a)\nreq?stop\n' | streamlog run examples/knowledge/reachability.kl1
 %

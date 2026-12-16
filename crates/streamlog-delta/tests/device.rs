@@ -662,11 +662,15 @@ struct HandMade {
 
 impl streamlog_delta::Instances for HandMade {
     fn inputs(&self, p: &Symbol) -> Option<Vec<usize>> {
-        matches!(p.as_str(), "hop" | "has").then(|| vec![0])
+        matches!(p.as_str(), "hop" | "has" | "in").then(|| vec![0])
     }
 
     fn rows(&self, p: &Symbol, vs: &[streamlog_core::Term]) -> Result<streamlog_delta::Rows, String> {
         self.computed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // `in[S]` holds the elements of the set `S`.
+        if let ("in", streamlog_core::Term::Set(elements)) = (p.as_str(), &vs[0]) {
+            return Ok(Arc::new(elements.iter().map(|e| vec![e.clone()]).collect()));
+        }
         let pairs: &[(usize, usize)] = match (p.as_str(), &vs[0]) {
             ("hop", v) if *v == constant(0) => &[(1, 2), (2, 3)],
             ("hop", v) if *v == constant(1) => &[(5, 6)],
@@ -751,4 +755,41 @@ fn requests_on_relation_instances_read_stores_of_their_own() {
     // Without instances, a request on one is no request on these relations.
     let without = ColumnEngine::new(Cpu, &fixture()).unwrap();
     assert!(without.evaluate(&batch[..1]).is_err());
+}
+
+/// An instance is kept while a task holds a set that asked for it, and released, before the
+/// next instance is computed, once none does; a set equal to a released one is computed
+/// again (ROADMAP: kept while the sets are alive).
+#[test]
+fn instances_are_kept_while_their_sets_are_alive() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let set = |xs: &[usize]| streamlog_core::Term::set(xs.iter().map(|i| constant(*i)).collect());
+    let ask = |s: &streamlog_core::Term| vec![req("in", vec![Arg::Const(s.clone()), Arg::Var(1)], vec![1])];
+    let hand = Arc::new(HandMade::default());
+    let engine = ColumnEngine::new(Cpu, &fixture()).unwrap().with_instances(Some(hand.clone()));
+    let s1 = set(&[1, 2]);
+    let answer = engine.evaluate(&ask(&s1)).unwrap();
+    assert_eq!(answer[0].rows, vec![vec![constant(1)], vec![constant(2)]]);
+    // Asked again while it is held: read where it is kept.
+    engine.evaluate(&ask(&s1)).unwrap();
+    assert_eq!((hand.computed.load(Relaxed), engine.instances_kept()), (1, 1));
+    let s2 = set(&[3]);
+    engine.evaluate(&ask(&s2)).unwrap();
+    assert_eq!(engine.instances_kept(), 2, "both sets are held");
+    // No one holds the first set any more: the next new instance releases it.
+    drop(s1);
+    let s3 = set(&[4]);
+    engine.evaluate(&ask(&s3)).unwrap();
+    assert_eq!(engine.instances_kept(), 2, "the instance of the first set was released");
+    // An equal set, asked again, is computed again, with the same answer.
+    let again = engine.evaluate(&ask(&set(&[1, 2]))).unwrap();
+    assert_eq!(again, answer);
+    assert_eq!(hand.computed.load(Relaxed), 4);
+    // An instance whose value is no set is kept for good.
+    engine
+        .evaluate(&[req("hop", vec![Arg::Const(constant(0)), Arg::Var(1), Arg::Var(2)], vec![1, 2])])
+        .unwrap();
+    drop((s2, s3));
+    engine.evaluate(&ask(&set(&[2]))).unwrap();
+    assert_eq!(engine.instances_kept(), 2, "`hop[k0]` and the instance just asked");
 }

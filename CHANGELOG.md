@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.38` (2026-12-16), the thirty-eighth push after the release `0.2.0`; `0.2.37`
+Version `0.2.39` (2026-12-16), the thirty-ninth push after the release `0.2.0`; `0.2.38`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,26 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.39)
+
+- **Relation instances are kept while their sets are alive** (register C21; decided for
+  0.3.0 by the owner on 2026-12-16). What `relations.rs` computes for an instance `p[V̄]`,
+  and the store the bulk engine uploads for it, are kept while some task holds a set that
+  asked for it, and released, before the next instance is computed, once none does. Both
+  use `streamlog_delta::Kept`: its key holds copies of the sets, and each instance weak
+  references to the tasks' own sets, so keeping an instance does not keep its sets alive. A
+  task's store starts afresh at a tail call, so a service that moves on to a new set lets go
+  of the old one, and a set equal to a released one is computed again when it is asked:
+  what is kept is a cache, and no answer depends on it. `tests/service.rs` runs the
+  reachability service through 32 different sets of links, one question each, and finds at
+  most two instances kept, by the engine and by `relations.rs`; `tests/device.rs` holds a
+  set, asks twice (computed once), lets it go (released) and asks an equal set (computed
+  again). Three faults injected into the release (nothing released, held sets released too,
+  the key keeping its set alive) fail the device test, and the first and last the service
+  test; releasing too eagerly only costs a computation. The ROADMAP's "kept while the sets
+  are alive" holds now; the example and the bulk-queries skill no longer say that a
+  long-running service grows.
 
 ### Added (0.2.38)
 

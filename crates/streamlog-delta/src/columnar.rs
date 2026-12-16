@@ -19,7 +19,7 @@
 //! like their rows on the CPU.
 
 use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
-use crate::engine::{Engine, Instances, Rows, instance_of};
+use crate::engine::{Engine, Instances, Kept, Rows, instance_of};
 use crate::request::{Answer, Arg, Request};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -132,9 +132,9 @@ pub struct ColumnEngine<D: Device> {
     load: Store<D::Buffer>,
     /// Where the rows of relation instances come from.
     instances: Option<Arc<dyn Instances>>,
-    /// The instances that batches asked for, each a store of its own (register C21 of the
-    /// project: they are never released).
-    kept: Mutex<BTreeMap<Instance, Arc<Store<D::Buffer>>>>,
+    /// The instances that batches asked for, each a store of its own, kept while their sets
+    /// are alive.
+    kept: Mutex<Kept<Arc<Store<D::Buffer>>>>,
     /// The most pairs of one plan; a larger batch is evaluated as several plans.
     pub max_pairs: usize,
 }
@@ -171,7 +171,13 @@ impl<D: Device> ColumnEngine<D> {
     /// `ext` maps every GPU-eligible predicate to its extension: distinct rows, ascending.
     pub fn new(device: D, ext: &BTreeMap<Symbol, Rows>) -> Result<ColumnEngine<D>, String> {
         let load = Store::new(&device, ext)?;
-        Ok(ColumnEngine { device, load, instances: None, kept: Mutex::default(), max_pairs: MAX_PAIRS })
+        Ok(ColumnEngine {
+            device,
+            load,
+            instances: None,
+            kept: Mutex::new(Kept::default()),
+            max_pairs: MAX_PAIRS,
+        })
     }
 
     /// The engine that also answers requests on the relation instances of `instances`.
@@ -198,20 +204,26 @@ impl<D: Device> ColumnEngine<D> {
         self.plans_on(&self.load, &requests)
     }
 
-    /// The store of the instance `p[V̄]`, uploaded when a batch first asks for it.
+    /// The store of the instance `p[V̄]`, uploaded when a batch first asks for it. Before a
+    /// new one is uploaded, those whose sets no task holds any more are released.
     fn instance(&self, p: &Symbol, vs: &[Term]) -> Result<Arc<Store<D::Buffer>>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let key: Instance = (p.clone(), vs.to_vec());
-        if let Some(store) = kept.get(&key) {
+        if let Some(store) = kept.ask(p, vs) {
             return Ok(store.clone());
         }
+        kept.release();
         let Some(instances) = &self.instances else {
             return Err(format!("`{p}` has no extension: it is not GPU-eligible"));
         };
         let rows = instances.rows(p, vs)?;
         let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
-        kept.insert(key, store.clone());
+        kept.insert(p.clone(), vs.to_vec(), store.clone());
         Ok(store)
+    }
+
+    /// The number of relation instances kept on the device.
+    pub fn instances_kept(&self) -> usize {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// The plans of the requests `(slot, request)` on one store.

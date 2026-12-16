@@ -143,11 +143,11 @@ suites.
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
   all` on every device (an anti-join), aggregates and integer arithmetic computed on the
   devices themselves (since 0.2.36), relations as arguments under `@gpu all` (each
-  instance computed on the CPU at its first request); tables read from files and results
-  written to them; an explanation of each answer.
-- **Missing.** Rationals computed on the devices (they run on the CPU); the release of
-  what is computed for sets no longer asked about (facts that change while the program
-  runs are set values since 0.2.37, and a service that runs long grows); the cores of a large
+  instance computed on the CPU at its first request, and kept while a task holds its
+  sets); facts that change while the program runs, as set values a task holds (since
+  0.2.37); tables read from files and results written to them; an explanation of each
+  answer.
+- **Missing.** Rationals computed on the devices (they run on the CPU); the cores of a large
   machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
 
 ### All three at once
@@ -202,9 +202,7 @@ of its own.
   on every device; a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** The release of what a service whose facts change has computed (0.3; such a
-  service runs since 0.2.37, and aggregates and integer arithmetic run under `tabled all`
-  since 0.2.26, and under `@gpu all` on the devices themselves since 0.2.36); the host with timers and sockets, groups of tasks,
+- **Missing.** The host with timers and sockets, groups of tasks,
   record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
   model. With a host that reaches a real one it is the same program, and through a bridge
   to the Model Context Protocol the tools that assistants already have become its channels.
@@ -366,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.38`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.39`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -576,8 +574,8 @@ analysis dispatches precisely, a subclass's method hiding its superclass's: all 
 needed v0.12, which its author issued on 2026-12-15. Since `0.2.37` the reachability
 service runs too (`examples/knowledge/reachability.kl1`): its links arrive and go as inputs
 while it answers, held by one task as a set value, each question an `@gpu all` over the set
-it was given; every set it is asked about stays computed for the rest of the run, so a
-service that runs long grows until the runtime releases them. v0.12 is implemented in slices: the syntax and the checker
+it was given; since `0.2.39` what is computed for a set is released once no task holds the
+set, so a service that runs long does not grow with every change. v0.12 is implemented in slices: the syntax and the checker
 since `0.2.23` (the cases N43–N55 pass), the reference machine since `0.2.24` (B28–B34 and
 G22–G33 pass on it), the negated calls and aggregates of the parallel runtime since `0.2.25`
 (B28–B34 and the cases of G22–G33 under `all` pass on it), `tabled all` there since `0.2.26`

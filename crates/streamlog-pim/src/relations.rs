@@ -10,8 +10,9 @@
 //! rows the previous round added, until a round adds none. A negated call and an aggregate
 //! read completed components only; one that reads its own component is an error (the
 //! checker's stratification excludes it). The extensions of every instance computed are
-//! kept for the rest of the run, so a second query of an instance reads them, and an
-//! instance that another query used is not computed again.
+//! kept while the sets of their relation arguments are alive: while some task holds such a
+//! set, a second query of the instance reads them, and an instance that another query used
+//! is not computed again; once none does, they are released (`streamlog_delta::Kept`).
 //!
 //! The reference machine computes the same sets by naive iteration
 //! (`streamlog_psi::ext::ext_at`); this evaluator is written apart from it, sharing only
@@ -21,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use streamlog_core::{Goal, Mode, PredKind, Program, PureClause, Query, Symbol, Term, Var, builtin};
+use streamlog_delta::Kept;
 
 /// A relation instance `q[W̄]`: a predicate and the set values at its relation positions,
 /// in order (none for a table or a predicate without them).
@@ -32,7 +34,7 @@ pub type Rows = BTreeSet<Vec<Term>>;
 /// The predicates whose extensions a run may ask for, and the extensions computed so far.
 pub struct Relations {
     preds: BTreeMap<Symbol, Rel>,
-    kept: Mutex<BTreeMap<Instance, Arc<Rows>>>,
+    kept: Mutex<Kept<Arc<Rows>>>,
 }
 
 struct Rel {
@@ -89,7 +91,7 @@ impl Relations {
                 preds.insert(q, Rel { inputs, outputs, body });
             }
         }
-        Relations { preds, kept: Mutex::new(BTreeMap::new()) }
+        Relations { preds, kept: Mutex::new(Kept::default()) }
     }
 
     /// The relation positions of `p`.
@@ -102,14 +104,21 @@ impl Relations {
     pub fn ext_at(&self, p: &Symbol, vs: &[Term]) -> Result<Arc<Rows>, String> {
         let root: Instance = (p.clone(), vs.to_vec());
         let mut kept = self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(rows) = kept.get(&root) {
+        if let Some(rows) = kept.ask(p, vs) {
             return Ok(rows.clone());
         }
+        // What belongs to sets that no task holds any more goes first.
+        kept.release();
         let graph = self.instances(&root, &kept)?;
         for component in components(&graph) {
             self.compute(&component, &graph, &mut kept)?;
         }
-        kept.get(&root).cloned().ok_or_else(|| format!("no extension was computed for `{p}`"))
+        kept.get(p, vs).cloned().ok_or_else(|| format!("no extension was computed for `{p}`"))
+    }
+
+    /// The number of relation instances whose extensions are kept.
+    pub fn kept(&self) -> usize {
+        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
     }
 
     fn rel(&self, q: &Symbol) -> Result<&Rel, String> {
@@ -150,11 +159,11 @@ impl Relations {
     /// The instances `root` uses, transitively, that are not kept yet: for each, the
     /// instances of the atoms of each clause in the order of the body, with the sign of
     /// the atom (a positive call, or a negated call or an aggregate).
-    fn instances(&self, root: &Instance, kept: &BTreeMap<Instance, Arc<Rows>>) -> Result<Graph, String> {
+    fn instances(&self, root: &Instance, kept: &Kept<Arc<Rows>>) -> Result<Graph, String> {
         let mut graph = Graph::new();
         let mut todo = vec![root.clone()];
         while let Some(inst) = todo.pop() {
-            if graph.contains_key(&inst) || kept.contains_key(&inst) {
+            if graph.contains_key(&inst) || kept.contains(&inst.0, &inst.1) {
                 continue;
             }
             let mut clauses = Vec::new();
@@ -183,7 +192,7 @@ impl Relations {
         &self,
         component: &[Instance],
         graph: &Graph,
-        kept: &mut BTreeMap<Instance, Arc<Rows>>,
+        kept: &mut Kept<Arc<Rows>>,
     ) -> Result<(), String> {
         let members: BTreeSet<&Instance> = component.iter().collect();
         // The clauses of the component, each with its atoms and the number of its positive
@@ -192,7 +201,7 @@ impl Relations {
         for inst in component {
             match &self.rel(&inst.0)?.body {
                 Body::Rows(rows) => {
-                    kept.insert(inst.clone(), rows.clone());
+                    kept.insert(inst.0.clone(), inst.1.clone(), rows.clone());
                 }
                 Body::Clauses(cs) => {
                     for (clause, atoms) in cs.iter().zip(&graph[inst]) {
@@ -213,7 +222,8 @@ impl Relations {
                 }
             }
         }
-        let derived: Vec<&Instance> = component.iter().filter(|inst| !kept.contains_key(*inst)).collect();
+        let derived: Vec<&Instance> =
+            component.iter().filter(|inst| !kept.contains(&inst.0, &inst.1)).collect();
         let mut full: BTreeMap<Instance, Rows> =
             derived.iter().map(|inst| ((*inst).clone(), Rows::new())).collect();
         let mut delta = full.clone();
@@ -270,8 +280,8 @@ impl Relations {
             delta = added;
             first = false;
         }
-        for (inst, rows) in full {
-            kept.insert(inst, Arc::new(rows));
+        for ((p, vs), rows) in full {
+            kept.insert(p, vs, Arc::new(rows));
         }
         Ok(())
     }
@@ -474,7 +484,7 @@ fn occurs(x: &Var, t: &Term) -> bool {
 struct Reading<'a> {
     relations: &'a Relations,
     plan: &'a Plan<'a>,
-    kept: &'a BTreeMap<Instance, Arc<Rows>>,
+    kept: &'a Kept<Arc<Rows>>,
     full: &'a BTreeMap<Instance, Rows>,
     delta: &'a BTreeMap<Instance, Rows>,
     /// Which of the clause's calls into the component reads `delta`; the others read
@@ -491,7 +501,7 @@ impl Reading<'_> {
             let source = if self.restricted == Some(inner) { self.delta } else { self.full };
             source.get(inst)
         } else {
-            self.kept.get(inst).map(Arc::as_ref)
+            self.kept.get(&inst.0, &inst.1).map(Arc::as_ref)
         };
         rows.ok_or_else(|| format!("`{}` is used before its extension is computed", inst.0))
     }

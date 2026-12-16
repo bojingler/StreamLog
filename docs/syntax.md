@@ -172,7 +172,8 @@ Notes.
   negated call or an aggregate whose search never ends leaves its task searching. A
   `tabled all` over a predicate that only v0.12 makes eligible runs on both machines (the
   parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
-  values of the relation positions, and keeps it for the run). An `@gpu all` over one
+  values of the relation positions, and keeps it while some task holds those sets: since
+  0.2.39 it is released once none does). An `@gpu all` over one
   runs on both machines (the parallel runtime since 0.2.28 for negated calls, which the
   bulk engine evaluates as anti-joins on every device; since 0.2.29 for aggregates and
   computed values, which the devices compute themselves since 0.2.36 when they are counts,
@@ -1599,7 +1600,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.38 (alpha), commit 1a56150, specification v0.12.1
+streamlog 0.2.39 (alpha), commit 5c404f1, specification v0.12.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

@@ -70,7 +70,10 @@ with a numbering of their own: a request reads one relation, so codes need to be
 within the relation it reads, and nothing on the device compares codes of two stores. The
 request is renumbered to the instance's columns (the relation arguments are values, and
 leave the pattern), its constants are coded by the instance's numbering, and the answer is
-decoded by it. The instance's store is kept for later batches (since 0.2.32).
+decoded by it. The instance's store is kept for later batches (since 0.2.32) while some
+task holds a set that asked for it, and released, before the next instance is uploaded,
+once none does (since 0.2.39): the key holds copies of the sets, and the store only weak
+references to the tasks' own, so keeping it does not keep them alive.
 
 ## Requests
 

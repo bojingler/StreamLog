@@ -48,8 +48,8 @@ parameters, read only with `member` or passed on), arithmetic and other computin
 built-ins, negated calls and aggregates, with values computed only outside recursion.
 `streamlog check` judges programs by the wider rule, and both machines evaluate `tabled
 all` over such a predicate: `streamlog run` computes its extension when the query first
-asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
-again with the same sets costs nothing. `@gpu all` over such a predicate runs on every
+asks, at the sets passed to its relation parameters, and keeps it while some task holds
+those sets, so asking again with the same sets costs nothing. `@gpu all` over such a predicate runs on every
 device too: the bulk engine evaluates `¬q(…)` as an anti-join against the complete
 relation of `q`; counts, least and greatest values, sums of integers and the integer
 built-ins (`int::add`, `int::sub`, `int::mul`, `int::div`, `int::mod`) are computed on
@@ -156,9 +156,9 @@ main :- service({}).
 ```
 
 The extension of `link` is computed for each set when a query first passes it, on the CPU,
-and matched on the device; it is kept for the rest of the run, so asking again about the
-same links costs nothing, and a service that runs long with ever new links grows (the
-runtime does not release them yet). `examples/knowledge/reachability.kl1` in the StreamLog
+and matched on the device; it is kept while some task holds the set, so asking again
+about the same links costs nothing, and released once none does, so a service that runs
+long with ever new links does not grow with them. `examples/knowledge/reachability.kl1` in the StreamLog
 repository is the same service with four nodes.
 
 ## Results
