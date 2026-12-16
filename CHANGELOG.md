@@ -10,9 +10,10 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.37` (2026-12-16), the thirty-seventh push after the release `0.2.0`; `0.2.36`
-to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
-2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
+Version `0.2.38` (2026-12-16), the thirty-eighth push after the release `0.2.0`; `0.2.37`
+to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
+2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
+`spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
 device. `streamlog explain` shows the derivations of v0.12. Under `@gpu all` the bulk engine
 evaluates negated calls, aggregates and the integer built-ins on the device; the predicates
@@ -25,6 +26,26 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.38)
+
+- **Specification v0.12.1**, which its author issued on 2026-12-16, is
+  `spec/foundation_specification.md`, copied verbatim. It accepts the three errata the
+  implementation reported against v0.12 (`spec/ERRATA.md`, E2 to E4, now *corrected in
+  v0.12.1*): (p-agg) has the premise that the atom grounds every tuple variable, with the
+  new case N56 (a tuple variable that does not occur in the atom: *reject*); N18 is a
+  control (*accept*), the one verdict that changes; and the cases N46, N53, G28 and G30 use
+  names that are no constants of `node`, with the binders of G22–G33 listed. The checker
+  and the machines needed no change: they already followed all three. The conformance
+  files follow the corrected text: `static/N56.sl` is new, and the comments of N18, N46 and
+  N53, the fixture's `dbl` (now `dbl(x, n)`) and G30 no longer depart from the
+  specification. `streamlog conform` runs 336 cases on the parallel runtime and 326 on the
+  reference machine, 0 failed.
+
+### Changed (0.2.38)
+
+- `streamlog --version` names specification v0.12.1. It kept naming v0.11 while the
+  machines ran only part of v0.12; since `0.2.32` every machine and device runs all of it.
 
 ### Added (0.2.37)
 

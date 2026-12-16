@@ -366,8 +366,8 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.37`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
-at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
+`0.2.38`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
 the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime

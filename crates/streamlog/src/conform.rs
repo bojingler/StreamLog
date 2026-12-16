@@ -82,7 +82,7 @@ const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (�
 /// The binders the cases G22–G33 of §5.1 (specification v0.12) are written under, besides
 /// [`PREFIX`]: their sets of pairs with numbers and of numbers, and their variables `n`,
 /// `m` and `k` (`bulk/cases-v012.txt`).
-const PREFIX_V012: &str = "(∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node) (∃k:int)";
+const PREFIX_V012: &str = "(∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node)";
 /// The bound on the exploration of the reference machine, in states.
 const STATES: usize = 2_000_000;
 /// The bound on a run of the reference machine under its fair scheduler, in transitions.

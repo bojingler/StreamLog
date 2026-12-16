@@ -2,11 +2,10 @@
 % fixtures/bulk.sl and fixtures/bulk-v012.sl.
 % Each case: name | items of "What the tests must cover" | program after the ∃ prefix | required events on every run.
 % The prefix is that of bulk/cases.txt followed by:
-%   (∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node) (∃k:int)
+%   (∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node)
 % OP is replaced by each of: all, tabled all, @gpu all; G24 is not run with `all`, whose search
 % diverges (S-NOT, last case). G32 has two components and is in a file of its own.
-% Two variables are renamed: G28 collects `w` (the prefix's string) for the specification's `m`,
-% which G27 uses at `node`; G30 has `k` for `c`, a constant of `node` (E4).
+% The binders are those the note after the specification's table lists (v0.12.1, E4).
 G22 | 13 | (s = OP(x : root(x))) . report⟨s⟩ . 0 | report!{a} ✓
 G23 | 13 | (sp = OP(pair(x, y) : nopath(x, y))) . reportp⟨sp⟩ . 0 | reportp!{pair(b,b),pair(c,b),pair(c,c)} ✓
 G24 | 7, 13 | (s = OP(x : far(x))) . report⟨s⟩ . 0 | report!{c,d} ✓
@@ -15,6 +14,6 @@ G26 | 14 | (sn = OP(pair(x, n) : total(x, n))) . reportn⟨sn⟩ . 0 | reportn!{
 G27 | 14 | (sp = OP(pair(x, m) : least(x, m))) . reportp⟨sp⟩ . 0 | reportp!{pair(b,c),pair(c,d)} ✓
 G28 | 12, 14 | (ss = OP(w : first(w))) . reports⟨ss⟩ . 0 | reports!{"B"} ✓
 G29 | 3, 14 | (si = OP(n : ntwo(n))) . reporti⟨si⟩ . 0 | reporti!{2} ✓
-G30 | 15 | (sn = OP(pair(x, k) : dbl(x, k))) . reportn⟨sn⟩ . 0 | reportn!{pair(a,6),pair(b,10)} ✓
+G30 | 15 | (sn = OP(pair(x, n) : dbl(x, n))) . reportn⟨sn⟩ . 0 | reportn!{pair(a,6),pair(b,10)} ✓
 G31 | 16 | (s = OP(y : hop({pair(a,b), pair(b,c)}, a, y))) . report⟨s⟩ . 0 | report!{b,c} ✓
 G33 | 13, 16 | (s = OP(x : fresh({c}, x))) . report⟨s⟩ . 0 | report!{b,d} ✓

@@ -124,8 +124,8 @@ What the language has:
 
 ## Status
 
-Version `0.2.37`, thirty-seven pushes after the second alpha release `0.2.0`, implementing
-specification v0.11, and v0.12 on both machines: its checker, the reference machine, the
+Version `0.2.38`, thirty-eight pushes after the second alpha release `0.2.0`, implementing
+specification v0.12.1 on both machines: its checker, the reference machine, the
 parallel runtime, `explain` of its derivations, and `@gpu all` over it on every device
 (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
@@ -135,7 +135,7 @@ program that is accepted keeps its meaning.
 | Part | State |
 | --- | --- |
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
-| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N55 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12 |
+| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N56 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 included (B28–B34, G22–G33), with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. Every normative case passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |

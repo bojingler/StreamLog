@@ -1,6 +1,6 @@
 {
   "name": "streamlog",
-  "version": "0.2.37",
+  "version": "0.2.38",
   "description": "Write, check, run, test, query and embed StreamLog programs: the language, the command line, bulk queries on devices, and the Rust host API.",
   "author": {
     "name": "The StreamLog Authors"

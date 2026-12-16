@@ -1,8 +1,8 @@
-# StreamLog — Formal Specification v0.12
+# StreamLog — Formal Specification v0.12.1
 
 *A concurrent logic language with dynamically spawned tasks, channels, linear futures, built-in predicates, type parameters, stratified negation and aggregates, and GPU bulk queries.*
 
-v0.12 extends the pure fragment and the bulk layer by four things, all of them inside the model-theoretic reading of pure code. **Negated calls** and **aggregates** (`count`, `sum`, `min`, `max`) are new pure goals (§1.4); a program that uses them must be **stratified** (§1.6), and its meaning is the perfect model (§3.4). GPU-eligible predicates may use both, may **compute with built-ins** in clauses outside recursion, and may take **relations as arguments**: set values that a clause reads like a table (§3.6). The last replaces the mutable fact store that earlier versions listed as future work: knowledge that changes is a value that a task holds, and a bulk query remains a function of its arguments. The search rules for the two new goals decide by a complete search of a lower level; where that search does not end, the goal diverges, and completeness of the search becomes conditional (Theorem 5). Every v0.11 program is accepted with the same meaning. Each rule, proof obligation and harness command is stated once; counterexamples and reasons are in §2.6, in §4.5 with its notes, and in Appendix C. Appendix A lists what changed since v0.11 and where this version departs from the proposal it answers, and Appendix B maps the findings of the v0.1 review to the design. Proofs in §4 are sketches; none is mechanized in this document (see §6, item 8), and the verdicts of §2.6 and the required events of §5.1 to §5.3 are derived by hand.
+v0.12 extends the pure fragment and the bulk layer by four things, all of them inside the model-theoretic reading of pure code. **Negated calls** and **aggregates** (`count`, `sum`, `min`, `max`) are new pure goals (§1.4); a program that uses them must be **stratified** (§1.6), and its meaning is the perfect model (§3.4). GPU-eligible predicates may use both, may **compute with built-ins** in clauses outside recursion, and may take **relations as arguments**: set values that a clause reads like a table (§3.6). The last replaces the mutable fact store that earlier versions listed as future work: knowledge that changes is a value that a task holds, and a bulk query remains a function of its arguments. The search rules for the two new goals decide by a complete search of a lower level; where that search does not end, the goal diverges, and completeness of the search becomes conditional (Theorem 5). Every v0.11 program is accepted with the same meaning. v0.12.1 corrects v0.12 in three places that the implementation reported (errata E2 to E4): a premise of (p-agg), the verdict of N18, and variable names in four cases; the corrections are listed at the end of Appendix A. Each rule, proof obligation and harness command is stated once; counterexamples and reasons are in §2.6, in §4.5 with its notes, and in Appendix C. Appendix A lists what changed since v0.11 and where this version departs from the proposal it answers, and Appendix B maps the findings of the v0.1 review to the design. Proofs in §4 are sketches; none is mechanized in this document (see §6, item 8), and the verdicts of §2.6 and the required events of §5.1 to §5.3 are derived by hand.
 
 ---
 
@@ -394,7 +394,7 @@ O;Γ;Δ ⊢ₚ (∃x:τ) G
 O;Γ;Δ ⊢ₚ ¬p(ū) . G
 
 z̄ ∉ dom Γ        Γ, z̄:τ̄ᵘ;Δ ⊢q p(ū) ⇒ Γ₁        gr_Γ(x) for every variable x of ū that is not in z̄
-res(agg, τ̄) = τ        Γ;Δ ⊢ t : τ        O;Γ ⊕ g(t);Δ ⊢ₚ G
+gr_Γ₁(z) for every z in z̄        res(agg, τ̄) = τ        Γ;Δ ⊢ t : τ        O;Γ ⊕ g(t);Δ ⊢ₚ G
 ───────────────────────────────────────────────────────────────── (p-agg)
 O;Γ;Δ ⊢ₚ (t = agg{z̄:τ̄ | p(ū)}) . G
 ```
@@ -403,7 +403,7 @@ The **result type** `res(agg, τ̄)` is `int` for `count`; `τ₁` for `sum`, pr
 
 **A negated call binds nothing.** (p-not) checks the call as a query, so its arguments have the right types, and requires every argument to be ground, the outputs as well as the inputs. The continuation is typed under `Γ`, not under `Γ₁`. This is the condition under which negation by a failed search is sound: the call is a closed question, and there is no variable of which "there is no such value" could be confused with "not for every value". A negated call therefore never generates; a variable must be bound before it is tested (§2.6, N43, N44).
 
-**An aggregate binds its destination.** In (p-agg) the atom is checked as a query under the context extended by the tuple variables, which are not ground. A tuple variable at an input position would have to be ground there, so tuple variables stand at output positions only, and every answer of the atom gives each of them a value (§2.6, N49). The group must be ground before the aggregate: the aggregate is evaluated for one group, the one the clause has reached (N47, N48). The destination is a term of the result type; it is unified with the result, so it may be ground already, and it is ground afterwards. Neither rule changes `O`. The types written for the tuple determine the instance of the atom (§2.7) and, for `sum`, `min` and `max`, the result type. A type parameter is not `int` or `rat`, so a clause cannot sum at a parameter; it can take `min` and `max` at a name-free parameter `⋄α`, and at no unrestricted one (N50, N51).
+**An aggregate binds its destination.** In (p-agg) the atom is checked as a query under the context extended by the tuple variables, which are not ground. The premise `gr_Γ₁(z)` requires that the atom ground every tuple variable, so that every answer gives each of them a value and the set `S` of §3.4 is a set of tuples of values. A tuple variable is ground in `Γ₁` exactly if it occurs in an argument at an output position. A tuple variable at an input position would have to be ground there, which it is not, so (query) fails (§2.6, N49); and one that does not occur in the atom at all is no aggregate by §1.4, and is excluded by this premise as well, so that the rule does not depend on the well-formedness condition (N56). The group must be ground before the aggregate: the aggregate is evaluated for one group, the one the clause has reached (N47, N48). The destination is a term of the result type; it is unified with the result, so it may be ground already, and it is ground afterwards. Neither rule changes `O`. The types written for the tuple determine the instance of the atom (§2.7) and, for `sum`, `min` and `max`, the result type. A type parameter is not `int` or `rat`, so a clause cannot sum at a parameter; it can take `min` and `max` at a name-free parameter `⋄α`, and at no unrestricted one (N50, N51).
 
 A pure clause `p(ȳ) :- G` for `pred p : m̄τ̄` is **well-typed and well-moded** if `O;Γ₀;Δ ⊢ₚ G` for any `Δ`, with the type parameters of the signature kept as they are (§1.9), where `Γ₀ = {yᵢ : τᵢᵍ | mᵢ = +} ∪ {yᵢ : τᵢᵘ | mᵢ = −}` and `O = {yᵢ | mᵢ = −}`. Table clauses are well-moded by construction.
 
@@ -494,7 +494,7 @@ Remarks:
 
 ### 2.6 Type-checking regression cases
 
-A type checker must reject the following programs and accept those marked *accept*. N11, N30, N33, N34, N35, N38 and N41 are well-formedness rejections, made before type checking; N23 and N24 violate the rule on recursive groups (§1.9), which for a predicate is applied to the instances that type checking finds; N19 and N22 are well-typed programs that are rejected because an instance is open (§2.7). N45 and N46 are rejected because the program is not stratified (§1.6), and N52 and N55 contain well-typed predicates that are not GPU-eligible (§3.6). The cases N19 to N55 use the declarations given after the table. They pin down the freshness and linearity conditions, which are easy to lose in an implementation that keeps separate symbol tables for `Γ` and `Π`.
+A type checker must reject the following programs and accept those marked *accept*. N11, N30, N33, N34, N35, N38 and N41 are well-formedness rejections, made before type checking; N23 and N24 violate the rule on recursive groups (§1.9), which for a predicate is applied to the instances that type checking finds; N19 and N22 are well-typed programs that are rejected because an instance is open (§2.7). N45 and N46 are rejected because the program is not stratified (§1.6), and N52 and N55 contain well-typed predicates that are not GPU-eligible (§3.6). The cases N19 to N56 use the declarations given after the table. They pin down the freshness and linearity conditions, which are easy to lose in an implementation that keeps separate symbol tables for `Γ` and `Π`.
 
 | # | Clause or process | Verdict | Reason |
 | --- | --- | --- | --- |
@@ -515,7 +515,7 @@ A type checker must reject the following programs and accept those marked *accep
 | N15 | `if ord::lt(1, "a") then 0 else 0` | reject | No single instance types both arguments: `⋄α` would have to be `int` or `rat`, and `string`. |
 | N16 | The clause `int::add(x, y, z) :- 0`, or a declaration `pred int::add : +int × +int × −int` | reject | A built-in cannot be declared and cannot head a clause (§1.6); the same holds for `member` and for every qualified name in a reserved namespace, in the table or not (N41). |
 | N17 | `pred inc : +int × −int` with `inc(x, y) :- int::add(x, 1, y) . 0` | accept | Control: ground inputs, and the output is ground on success. |
-| N18 | `(∃s:set(int)) (∃x:int) (∃y:int) (s = tabled all(y : nxt(x, y))) . 0` for `pred nxt : −int × −int` with `nxt(x, y) :- item(x) . int::add(x, 1, y) . 0` and `table item : −int` | reject | `nxt` is not GPU-eligible: a built-in with an output occurs in its clause (§3.6). The same program with `all` is accepted, and with `ord::lt(x, 5)` in place of the `int::add` call (and `y` equated to `x`) it is accepted under `tabled all` too. |
+| N18 | `(∃s:set(int)) (∃x:int) (∃y:int) (s = tabled all(y : nxt(x, y))) . 0` for `pred nxt : −int × −int` with `nxt(x, y) :- item(x) . int::add(x, 1, y) . 0` and `table item : −int` | accept | Control since v0.12: `nxt` is GPU-eligible. `int::add` is a computing built-in, and the group of `nxt` is not recursive (§3.6). Until v0.11 the case was a rejection, because any built-in with an output made a predicate ineligible; the rejection that remains is the recursive case, N52. |
 | N19 | `(∃n:int) once len(nil, n) . 0` | reject | Open instance: `nil` has the type `list(τ)` for every `τ`, and nothing in the process says which (§2.7). The process is well-typed. |
 | N20 | `(∃n:int) once len((nil : list(int)), n) . 0` | accept | Control: the ascription determines the instance. `(∃l:list(int)) (l = nil) . (∃n:int) once len(l, n) . 0` is accepted as well; the binder does the same. |
 | N21 | `(∃n:int) once set::card({1, 2}, n) . 0` | accept | The literals can be read at `int`, so they are (§2.7); the call is at `+set(int) × −int`. A checker that reports an open instance here has not applied the convention for integer literals. |
@@ -543,18 +543,19 @@ A type checker must reject the following programs and accept those marked *accep
 | N43 | `pred np : −int` with `np(x) :- ¬item(x) . (x = 1) . 0` | reject | (p-not): `x` is not ground at the negated call. A negated call binds nothing, so it cannot come before the goal that binds its argument. |
 | N44 | `np(x) :- (x = 1) . ¬item(x) . 0`; and `pred out_of : +set(⋄α) × +⋄α` with `out_of(s, x) :- ¬member(x, s) . 0` | accept | Controls. In the first, `x` is ground when the call is negated. The second negates a built-in with every argument ground, the output position included; a built-in is not a node of the dependency graph, so no question of levels arises. |
 | N45 | `pred even : +int`, `pred odd : +int` with `even(n) :- ¬odd(n) . 0` and `odd(n) :- ¬even(n) . 0`; and `pred win : +node` with `win(x) :- (∃y:node) move(x, y) . ¬win(y) . 0` | reject | Not stratified (§1.6): `even` uses `odd`, a member of its own group, negatively, and `win` uses itself negatively. Each clause is well-typed and well-moded; the program is rejected, whatever the rows of `move` are. |
-| N46 | `pred dist : −node × −int` with `dist(x, d) :- (∃y:node) move(y, x) . (∃m:int) (m = min{e:int \| dist(y, e)}) . int::add(m, 1, d) . 0` | reject | Not stratified: the atom of an aggregate is a negative use, and `dist` is in its own group. Recursion through an aggregate is not in the language (§6, item 5). |
+| N46 | `pred dist : −node × −int` with `dist(x, k) :- (∃y:node) move(y, x) . (∃m:int) (m = min{e:int \| dist(y, e)}) . int::add(m, 1, k) . 0` | reject | Not stratified: the atom of an aggregate is a negative use, and `dist` is in its own group. Recursion through an aggregate is not in the language (§6, item 5). |
 | N47 | `pred deg : −node × −int` with `deg(x, n) :- (n = count{y:node \| move(x, y)}) . 0` | reject | (p-agg): `x` is in the group and is not ground. An aggregate is evaluated for one group and does not enumerate the groups. |
 | N48 | `deg(x, n) :- (∃w:node) move(x, w) . (n = count{y:node \| move(x, y)}) . 0` | accept | Control: `x` is ground when the aggregate is reached. The clause gives one row for every `x` with at least one move; `w` is a local of the clause and has nothing to do with the tuple variable `y`. |
 | N49 | `pred small : −int` with `small(n) :- (n = count{y:int \| ord::lt(y, 3)}) . 0` | reject | The tuple variable `y` stands at an input position of the atom and is not ground there, so (query) fails inside (p-agg). Nothing enumerates the integers below 3. |
 | N50 | `pred cat : +set(string) × −string` with `cat(s, t) :- (t = sum{w:string \| member(w, s)}) . 0`; the same at `⋄α` in place of `string`; and `pred least : +list(α) × −α` with `least(l, m) :- (m = min{w:α \| elem(w, l)}) . 0` | reject | `res` is undefined: `sum` is for `int` and `rat` and for nothing else, a parameter is not a base type (§1.9), and `min` needs a name-free type, which an unrestricted parameter is not. |
 | N51 | `pred least : +set(⋄α) × −⋄α` with `least(s, m) :- (m = min{w:⋄α \| member(w, s)}) . 0` | accept | Control: `min` at a name-free parameter. The predicate has no answer for `{}` and is otherwise `set::min`. |
 | N52 | `pred n : −int` with `n(x) :- (x = 0) . 0` and `n(x) :- (∃y:int) n(y) . int::add(y, 1, x) . 0`, and `(∃s:set(int)) (∃x:int) (s = tabled all(x : n(x))) . 0` | reject | The clauses are well-typed, but `n` is not GPU-eligible: a computing built-in in a clause of a recursive group (§3.6), so (gpu) does not apply. With `all` in place of `tabled all` the process is accepted, and its search diverges. |
-| N53 | `pred cost : −node × −int` with `cost(x, c) :- (∃w:int) weight(x, w) . int::mul(w, 2, c) . 0`, and `(∃s:set(int)) (∃x:node) (∃c:int) (s = tabled all(c : cost(x, c))) . 0` | accept | Control: the group of `cost` is not recursive, so the computing built-in is allowed and `cost` is GPU-eligible. It stays so if `weight` is replaced by a recursive eligible predicate: the condition is on the group of the clause that computes. |
+| N53 | `pred cost : −node × −int` with `cost(x, k) :- (∃w:int) weight(x, w) . int::mul(w, 2, k) . 0`, and `(∃s:set(int)) (∃x:node) (∃k:int) (s = tabled all(k : cost(x, k))) . 0` | accept | Control: the group of `cost` is not recursive, so the computing built-in is allowed and `cost` is GPU-eligible. It stays so if `weight` is replaced by a recursive eligible predicate: the condition is on the group of the clause that computes. |
 | N54 | `pred hop : +set(pair(node, node)) × −node × −node` with `hop(e, x, y) :- member(pair(x, y), e) . 0` and `hop(e, x, y) :- (∃z:node) member(pair(x, z), e) . hop(e, z, y) . 0`, and `(∃s:set(node)) (∃y:node) (s = tabled all(y : hop({pair(a, b)}, a, y))) . 0` | accept | A relation position: `pair(node, node)` is a record type, the parameter `e` occurs only in `member` with a constructor pattern and as the relation argument of a call, and the query passes a set value. `member` on a relation parameter creates no value, so it may stand in a recursive group. |
 | N55 | `pred size : +set(node) × −int` with `size(s, n) :- set::card(s, n) . 0`; and `pred both : +set(pair(node, node)) × −pair(node, node)` with `both(e, p) :- member(p, e) . 0`; each under `tabled all` | reject | Neither is GPU-eligible. In `size` the relation parameter occurs outside `member`. In `both` the first argument of `member` at a record type is a variable and not a constructor pattern, which would put a constructed value into a column (§3.6). Both predicates are well-typed and may be queried with `all`. |
+| N56 | `pred kk : −int` with `kk(n) :- (n = count{y:int, w:int \| item(y)}) . 0` | reject | The tuple variable `w` does not occur in the atom. This is not an aggregate (§1.4), and (p-agg) does not apply either: `w` is not ground in `Γ₁`. No answer of `item(y)` gives `w` a value, so the tuples would not be tuples of values. |
 
-Declarations for N19 to N55:
+Declarations for N19 to N56. The second block is for N43 to N56 only: it declares `a`, `b`, `c` and `d` as constants, and earlier cases use these letters as variables.
 
 ```
 pred len : +list(α) × −int
@@ -564,7 +565,9 @@ len(l, n) :- (∃h:α) (∃t:list(α)) (l = cons(h, t)) . (∃m:int) len(t, m) .
 pred alt : +list(α) × +list(β) × −int
 alt(x, y, n) :- (x = nil) . (n = 0) . 0
 alt(x, y, n) :- (∃h:α) (∃t:list(α)) (x = cons(h, t)) . (∃m:int) alt(y, t, m) . int::add(m, 1, n) . 0
+```
 
+```
 data  node = a | b | c | d
 table item   : −int
 table move   : −node × −node
@@ -1839,7 +1842,7 @@ pred ntwo : −int
 ntwo(n) :- (n = count{x:node | two(x)}) . 0
 
 pred dbl : −node × −int
-dbl(x, c) :- (∃y:node) (∃v:int) wt(x, y, v) . int::mul(v, 2, c) . 0
+dbl(x, n) :- (∃y:node) (∃v:int) wt(x, y, v) . int::mul(v, 2, n) . 0
 
 pred hop : +set(pair(node, node)) × −node × −node
 hop(e, x, y) :- member(pair(x, y), e) . 0
@@ -1858,9 +1861,9 @@ The table `wt` and the fourteen derived predicates are all GPU-eligible. `ext(sr
 | G25 | 14 | `(sn = OP(pair(x, n) : deg(x, n))) . reportn⟨sn⟩ . 0` | `reportn!{pair(b,1),pair(c,1),pair(d,0)} ✓` |
 | G26 | 14 | `(sn = OP(pair(x, n) : total(x, n))) . reportn⟨sn⟩ . 0` | `reportn!{pair(a,6),pair(b,5),pair(c,0)} ✓` |
 | G27 | 14 | `(sp = OP(pair(x, m) : least(x, m))) . reportp⟨sp⟩ . 0` | `reportp!{pair(b,c),pair(c,d)} ✓` |
-| G28 | 12, 14 | `(ss = OP(m : first(m))) . reports⟨ss⟩ . 0` | `reports!{"B"} ✓` |
+| G28 | 12, 14 | `(ss = OP(w : first(w))) . reports⟨ss⟩ . 0` | `reports!{"B"} ✓` |
 | G29 | 3, 14 | `(si = OP(n : ntwo(n))) . reporti⟨si⟩ . 0` | `reporti!{2} ✓` |
-| G30 | 15 | `(sn = OP(pair(x, c) : dbl(x, c))) . reportn⟨sn⟩ . 0` | `reportn!{pair(a,6),pair(b,10)} ✓` |
+| G30 | 15 | `(sn = OP(pair(x, n) : dbl(x, n))) . reportn⟨sn⟩ . 0` | `reportn!{pair(a,6),pair(b,10)} ✓` |
 | G31 | 16 | `(s = OP(y : hop({pair(a,b), pair(b,c)}, a, y))) . report⟨s⟩ . 0` | `report!{b,c} ✓` |
 | G32 | 7, 8, 16 | see below, for `tabled all` and `@gpu all` | `report!{b,c}` and `report2!{a,b}`, in the order of the script, then `✓` |
 | G33 | 13, 16 | `(s = OP(x : fresh({c}, x))) . report⟨s⟩ . 0` | `report!{b,d} ✓` |
@@ -1874,7 +1877,7 @@ P₀ =   (∃s:set(node)) (∃y:node) (s = OP(y : hop({pair(a,b), pair(b,c)}, a,
 
 It is run with the two scripts of G12, the first task as `L` and the second as `R`, so that both queries are pending together and may share a batch. Each task must receive the answer for its own set. A backend that computes one extension of `hop` and serves both requests from it sends `{b,c}` or `{a,b}` twice.
 
-Notes on these cases. Every case except G24 and G32 is also run with `all`, where the search terminates and must give the same trace. In G24 the depth-first search diverges: `far` reaches the destination `b` first, where `reach(a, b)` has an answer at once and the branch fails, and then `c`, where the search for `reach(a, c)` runs around the cycle of `cyc` forever (S-NOT, last case). In G32 the search for the second set diverges for the same reason. In G23 a backend that negates before both arguments are bound, or that treats the negated call as a filter on `x` alone, returns other pairs. In G25 a backend that computes the counts by grouping the rows of `edge` has no group for `d` and omits `pair(d,0)`; in G27 the same grouping is right, because `min` gives no row for an empty group. In G26 a backend that sums the distinct weights returns `pair(a,3)`. In G28 `min` by internal codes returns `"Z"` if the codes follow the order of loading. In G29 a backend that counts derivations returns `{3}`. In G30 a backend that keeps duplicates is caught only if it also fails to form a set, which G4 tests; the case is here for the computed value. In G33 the relation argument is used under negation only.
+Notes on these cases. The omitted `∃` prefix of a case binds the variables of that case, at the types the fixture gives them: `x`, `y`, `m : node`, `n : int`, `w : string`, and the destinations `s : set(node)`, `sp : set(pair(node, node))`, `sn : set(pair(node, int))`, `ss : set(string)`, `si : set(int)`; no letter is used at two types, and none is a constant of `node`. Every case except G24 and G32 is also run with `all`, where the search terminates and must give the same trace. In G24 the depth-first search diverges: `far` reaches the destination `b` first, where `reach(a, b)` has an answer at once and the branch fails, and then `c`, where the search for `reach(a, c)` runs around the cycle of `cyc` forever (S-NOT, last case). In G32 the search for the second set diverges for the same reason. In G23 a backend that negates before both arguments are bound, or that treats the negated call as a filter on `x` alone, returns other pairs. In G25 a backend that computes the counts by grouping the rows of `edge` has no group for `d` and omits `pair(d,0)`; in G27 the same grouping is right, because `min` gives no row for an empty group. In G26 a backend that sums the distinct weights returns `pair(a,3)`. In G28 `min` by internal codes returns `"Z"` if the codes follow the order of loading. In G29 a backend that counts derivations returns `{3}`. In G30 a backend that keeps duplicates is caught only if it also fails to form a set, which G4 tests; the case is here for the computed value. In G33 the relation argument is used under negation only.
 
 ### 5.2 Spawn conformance
 
@@ -2112,6 +2115,12 @@ v0.12 adds negated calls, aggregates, computed values in GPU-eligible predicates
 8. *Implementation contract and cases (§5; §2.6, N43 to N55; §4.5, R31 to R34; §5.1, items 13 to 16 and G22 to G33; §5.3, B28 to B34).* Safe points lie inside the searches that decide negated calls and aggregates; arithmetic in the bulk layer is exact; an extension at a relation argument may be kept, since set values do not change.
 9. *Where this version departs from the proposal.* (a) A branch that cannot be decided **steps to itself**; the proposal gave it no step. With no step, a traversal can be finite without being exhausted, an aggregate over it would be computed from an incomplete set of answers (R33), and a task could be without a transition (R31). (b) The tuple variables of an aggregate are **binders with types**, like every binder of the core, and the destination is a term, so that goals are closed under substitution. The aggregate operator is written `agg`, because `α` is a type parameter. (c) Completeness is stated as a **dichotomy** and not as a condition on termination, and Theorem 5(f) has a new proof. (d) There is **no separate safety condition** for negation in eligible clauses: (p-not) is that condition. (e) At a **record type** the first argument of `member` on a relation parameter must be a constructor pattern; a variable there would put constructed values into columns. (f) Negated calls and aggregates **over `member`** on a relation parameter, and negated tests and computing built-ins, are allowed in eligible clauses explicitly. (g) Relation arguments of a call must be relation parameters of the clause, in any position: the instances reached are finitely many either way, so no rule about positions is needed. (The review of the proposal had suggested one; it is not adopted.) (h) The proposal's question 4 is answered as proposed, for a different reason (§6, item 5(c); Appendix C).
 
+**Corrections in v0.12.1.** Three entries of the implementation's errata against v0.12 (E2 to E4, 2026-12-15) are accepted; v0.12 is otherwise unchanged.
+
+1. *E2, (p-agg) (§2.4; §2.6, N56).* The rule has the further premise `gr_Γ₁(z)` for every tuple variable. In v0.12 a tuple variable that does not occur in the atom was excluded by the well-formedness condition of §1.4 alone, and the rule taken by itself admitted it; the erratum's program is not a goal of §1.4, but a checker that implements the rule premise by premise would have accepted it. No verdict of v0.12 changes.
+2. *E3, N18 (§2.6).* The verdict was that of v0.11. `nxt` is GPU-eligible by §3.6 of v0.12, and N18 is now a control (*accept*). This is the one verdict that changes; §3.6 is unchanged.
+3. *E4, names (§2.6, N46 and N53; §5.1, G28 and G30).* `c` and `d` are constants of `node` in the declarations of these cases and were used as variables of type `int`. They are renamed (`k` in N46 and N53, `n` in G30). The declaration of `node` in §2.6 had the same effect on the earlier cases N19 to N42, some of which use `a`, `b` and `c` as variables; it is now in a block of its own for N43 to N56. G28 collects `w` and not `m`, and the note after the table of G22 to G33 lists the binders of the omitted prefixes, so that no letter has two types. No verdict and no required event changes.
+
 Section, lemma and theorem numbers are unchanged since v0.3 (Lemma 2ₚ was added in v0.7); §5.1 was added in v0.4, §2.6 and Corollary 1.1 in v0.5, §3.10, §4.5, §5.2, §5.3 and Appendix C in v0.7, §1.8 in v0.9, and §1.9, §2.7 and Lemma 10 in v0.10; v0.11 and v0.12 add none. Lemma 7 keeps its number and has a wider statement.
 
 ---
@@ -2140,7 +2149,7 @@ Theorem numbering relative to v0.1: v0.1 Theorems 2 and 4 are merged into Theore
 
 ---
 
-*End of StreamLog Formal Specification v0.12.*
+*End of StreamLog Formal Specification v0.12.1.*
 
 ---
 

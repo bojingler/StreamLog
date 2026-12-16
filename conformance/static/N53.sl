@@ -1,8 +1,5 @@
 % case: N53
 % source: specification §2.6
-% The specification calls the second variable `c`, which the shared declarations of N19 to
-% N55 also declare as a constant of `node`; the symbol classes are disjoint (§1.1), so it
-% is `k` here (E4, spec/ERRATA.md).
 % expect: accept
 data node = a | b | c | d
 table weight : −node × −int

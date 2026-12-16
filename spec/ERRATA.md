@@ -66,7 +66,7 @@ which is what the explanation after the rule already says. The implementation ch
 (`streamlog-check`, the (p-agg) arm of `Checker::goal`), and the front ends reject a tuple
 variable that does not occur in the atom before typing.
 
-**Status.** Found and reported to the author on 2026-12-15; open.
+**Status.** Found and reported to the author on 2026-12-15, and **corrected in v0.12.1**, which its author issued on 2026-12-16 (Appendix A, *Corrections in v0.12.1*).
 
 ## E3 (v0.12, §2.6): the verdict of N18 is that of v0.11
 
@@ -86,7 +86,7 @@ says so and names this entry. No machine runs it yet (W5).
 **Suggested correction.** N18 becomes a control (*accept*), or its clause is made
 recursive (as N52 is) to keep a rejection.
 
-**Status.** Found and reported to the author on 2026-12-15; open.
+**Status.** Found and reported to the author on 2026-12-15, and **corrected in v0.12.1**, which its author issued on 2026-12-16 (Appendix A, *Corrections in v0.12.1*).
 
 ## E4 (v0.12, §2.6, §5.1): N46, N53 and G30 use constants of `node` as variables
 
@@ -106,4 +106,4 @@ variables to `k`, and G28 collects `w`.
 
 **Suggested correction.** Another letter for the variables of N46, N53 and G30.
 
-**Status.** Found and reported to the author on 2026-12-15; open.
+**Status.** Found and reported to the author on 2026-12-15, and **corrected in v0.12.1**, which its author issued on 2026-12-16 (Appendix A, *Corrections in v0.12.1*).

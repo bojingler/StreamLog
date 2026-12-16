@@ -1,7 +1,6 @@
 % Fixture of specification §5.1, the additions of v0.12 for G22–G33 (negated calls,
 % aggregates, computed values and relation arguments). The runner reads it after
-% fixtures/bulk.sl. In `dbl` the specification calls the second parameter `c`, which is a
-% constant of `node`; the symbol classes are disjoint (§1.1), so it is `k` here (E4).
+% fixtures/bulk.sl.
 Ext: reportn : ch(set(pair(node, int))),  reporti : ch(set(int))
 
 table wt : −node × −node × −int      rows (a,b,3), (a,c,3), (b,c,5)
@@ -33,7 +32,7 @@ pred ntwo : −int
 ntwo(n) :- (n = count{x:node | two(x)}) . 0
 
 pred dbl : −node × −int
-dbl(x, k) :- (∃y:node) (∃v:int) wt(x, y, v) . int::mul(v, 2, k) . 0
+dbl(x, n) :- (∃y:node) (∃v:int) wt(x, y, v) . int::mul(v, 2, n) . 0
 
 pred hop : +set(pair(node, node)) × −node × −node
 hop(e, x, y) :- member(pair(x, y), e) . 0
