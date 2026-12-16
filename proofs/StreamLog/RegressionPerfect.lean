@@ -89,23 +89,24 @@ noncomputable def P32 : Program :=
 theorem ℓ_late : ℓ "late" = 0 := by simp [ℓ]
 theorem ℓ_nlate : ℓ "nlate" = 1 := by simp [ℓ]
 
-/-- `late(1)` is at level 0, by the ground clause instance `late(1) :- (1 = 1) . 0`. -/
-theorem late_one (Δ : NCtx) : Perf P32 cls Δ 1 "late" [lit 1] := by
-  refine ⟨Inst.id, InstSubst.id _, ?_⟩
+/-- `late(1)` is at level 0, at every instance, by the ground clause instance
+`late(1) :- (1 = 1) . 0`. -/
+theorem late_one (Δ : NCtx) (s : Inst) : Perf P32 cls Δ 1 ⟨"late", s⟩ [lit 1] := by
   refine .call (c := ([x], .unify (.var x) (lit 1) .nil)) (Subst.zip [x] [lit 1])
     (by simp [cls]) rfl (fun y _ => (Term.subst_empty _).symm) ?_ .nil
-  rw [Goal.tsubst_id]
+  simp only [Goal.tsubst]
   exact .unify (by simp [x, lit, Term.subst, Subst.zip, Subst.upd, Subst.app]) .nil
 
-theorem late_one_perfect (Δ : NCtx) : PerfectModel P32 cls Δ ℓ "late" [lit 1] := by
-  unfold PerfectModel
+theorem late_one_perfect (Δ : NCtx) (s : Inst) :
+    PerfectModel P32 cls Δ ℓ ⟨"late", s⟩ [lit 1] := by
+  show Perf P32 cls Δ (ℓ "late" + 1) _ _
   rw [ℓ_late]
-  exact late_one Δ
+  exact late_one Δ s
 
 /-- `late(2)` has no ground proof: the second clause needs `2 = 1`, the first a ground
 proof of `late(2)` itself, and a ground proof is finite. -/
-theorem late_two_not (Δ : NCtx) : ¬ Perf P32 cls Δ 1 "late" [lit 2] := by
-  rintro ⟨s, _, h⟩
+theorem late_two_not (Δ : NCtx) (s : Inst) : ¬ Perf P32 cls Δ 1 ⟨"late", s⟩ [lit 2] := by
+  intro h
   suffices H : ∀ σ G, Derives (P32.withModel (Perf P32 cls Δ 0)) cls (WVal P32 Δ) σ G →
       ∀ r ū G', G = .call (.user r) ū G' → r.sym = "late" → Term.substL σ ū = [lit 2] → False from
     H _ _ h _ _ _ rfl rfl (by simp [Term.substL, Term.subst, lit])
@@ -141,12 +142,13 @@ theorem late_two_not (Δ : NCtx) : ¬ Perf P32 cls Δ 1 "late" [lit 2] := by
   | neg => intro _ _ _ e; cases e
   | agg => intro _ _ _ e; cases e
 
-/-- **`nlate(1)` is not in the perfect model**: its negated call `¬late(1)` is read in the
-level below, where `late(1)` is. -/
-theorem nlate_one_not (Δ : NCtx) : ¬ PerfectModel P32 cls Δ ℓ "nlate" [lit 1] := by
-  unfold PerfectModel
+/-- **`nlate(1)` is not in the perfect model**, at any instance: its negated call `¬late(1)`
+is read in the level below, where `late(1)` is. -/
+theorem nlate_one_not (Δ : NCtx) (s : Inst) :
+    ¬ PerfectModel P32 cls Δ ℓ ⟨"nlate", s⟩ [lit 1] := by
+  show ¬ Perf P32 cls Δ (ℓ "nlate" + 1) _ _
   rw [ℓ_nlate]
-  rintro ⟨s, _, h⟩
+  intro h
   cases h with
   | call σ' hc _ hpar hb _ =>
     simp [cls] at hc
@@ -157,24 +159,22 @@ theorem nlate_one_not (Δ : NCtx) : ¬ PerfectModel P32 cls Δ ℓ "nlate" [lit 
       have hx : σ'.app x = lit 1 := by
         rw [hpar x (by simp [Subst.zip, Subst.upd])]
         simp [Subst.zip, Subst.upd, Subst.app, Term.subst, lit]
-      have hn₂ := Program.negatesIn_exhausted.1 hn.2
-      apply hn₂
+      apply Program.negatesIn_exhausted.1 hn.2
       simp only [Term.substL, Term.subst, hx]
-      exact late_one Δ
+      exact late_one Δ _
 
 /-- **`nlate(2)` is in it**: `late(2)` is not in the level below. -/
-theorem nlate_two (Δ : NCtx) : PerfectModel P32 cls Δ ℓ "nlate" [lit 2] := by
-  unfold PerfectModel
+theorem nlate_two (Δ : NCtx) : PerfectModel P32 cls Δ ℓ (.plain "nlate") [lit 2] := by
+  show Perf P32 cls Δ (ℓ "nlate" + 1) _ _
   rw [ℓ_nlate]
-  refine ⟨Inst.id, InstSubst.id _, ?_⟩
   refine .call (c := ([x], .neg late [.var x] .nil)) (Subst.zip [x] [lit 2])
-    (by simp [cls]) rfl (fun y _ => (Term.subst_empty _).symm) ?_ .nil
-  rw [Goal.tsubst_id]
+    (by simp [cls, Ref.plain]) rfl (fun y _ => (Term.subst_empty _).symm) ?_ .nil
+  rw [Ref.plain, Goal.tsubst_id]
   refine .neg ⟨by simp [x, lit, Term.substL, Term.subst, Subst.zip, Subst.upd, Subst.app,
     Term.varsL, Term.vars], ?_⟩ .nil
   refine Program.negatesIn_exhausted.2 ?_
   simp only [x, Term.substL, Term.subst, Subst.zip, Subst.upd, Subst.app, ↓reduceIte]
-  exact late_two_not Δ
+  exact late_two_not Δ Inst.id
 
 /-! ### The search -/
 
@@ -199,10 +199,10 @@ example {b' : HBranch} (h : Star (HChild P32) b b') : b' = b := by
 /-! ### The outcomes agree with the perfect model -/
 
 /-- A predicate without clauses is never in the model. -/
-theorem not_in (Δ : NCtx) {r : Sym} (h₁ : r ≠ "late") (h₂ : r ≠ "nlate") (vs : List Term) :
-    ¬ PerfectModel P32 cls Δ ℓ r vs := by
-  unfold PerfectModel
-  rintro ⟨s, _, h⟩
+theorem not_in (Δ : NCtx) {r : Ref} (h₁ : r.sym ≠ "late") (h₂ : r.sym ≠ "nlate")
+    (vs : List Term) : ¬ PerfectModel P32 cls Δ ℓ r vs := by
+  show ¬ Perf P32 cls Δ (ℓ r.sym + 1) _ _
+  intro h
   cases h with
   | call _ hc => simp [cls, h₁, h₂] at hc
 
@@ -226,9 +226,9 @@ theorem agree (Δ : NCtx) : P32.OutcomesAgree Δ (PerfectModel P32 cls Δ ℓ) w
       apply Classical.byContradiction
       intro hn
       have hn' : ¬ Pd.AtomIn none₀ (.builtin b) vs := hn
-      simp [P32, PredSym.erase, Program.negatesIn, hn'] at h
+      simp [P32, Program.negatesIn, hn'] at h
     | user r =>
-      simp only [P32, PredSym.erase, Ref.plain] at h
+      simp only [P32] at h
       split at h
       · cases h
       · simp [Program.negatesIn, Program.AtomIn, none₀] at h
@@ -238,17 +238,17 @@ theorem agree (Δ : NCtx) : P32.OutcomesAgree Δ (PerfectModel P32 cls Δ ℓ) w
     | builtin b =>
       exact Program.negatesIn_exhausted.1 h
     | user r =>
-      simp only [P32, PredSym.erase, Ref.plain] at h
+      simp only [P32] at h
       split at h
       · cases h
       · rename_i hr
         exact not_in Δ (fun e => hr (Or.inl e)) (fun e => hr (Or.inr e)) vs
   collects := by
-    intro Γ Γ₁ zs q ū S _ _ _ h w
+    intro Γ Γ₁ zs q ū S _ _ _ _ _ h w
     cases q with
     | builtin b => exact Program.collectsIn_exhausted h w
     | user r =>
-      simp only [P32, PredSym.erase, Ref.plain] at h
+      simp only [P32] at h
       split at h
       · cases h
       · rename_i hr

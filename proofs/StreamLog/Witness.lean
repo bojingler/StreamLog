@@ -694,25 +694,31 @@ and aggregate the path passes, `hneg` and `hagg` say that `P'` decides as the pa
 soundness of Theorem 5 for the perfect model (`Theorem5Perfect.lean`). -/
 theorem lemma5_e3_with (hP : P.Ok) (hI : P.InterpGround) {P' : Program} (hD : P'.D = P.D)
     (hv : ∀ p cs, P.predVariants p cs → P'.predVariants p cs) (hint : P'.interp = P.interp)
-    (hneg : ∀ {Γ Γ₁ : Ctx} {q : PredSym} {ū : List Term}, Query P.D Δ Γ q ū Γ₁ →
-      Term.varsL ū = [] → P.negates q.erase ū = .exhausted → P'.negates q.erase ū = .exhausted)
-    (hagg : ∀ {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {q : PredSym} {ū : List Term}
-      {S : List (List Term)} {v : Term}, Query P.D Δ (Γ.extL zs) q ū Γ₁ →
-      (zs.map Prod.fst).Nodup → (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
-      P.collects q.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
-      P.aggregate k S = some v → ∃ S', P'.collects q.erase (canonAtom (zs.map Prod.fst) ū)
+    {root : HBranch}
+    (hneg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {q : PredSym} {ū : List Term}
+      {G : Goal}, Star (HChild P) root (r, h, .neg q ū G) → Query P.D Δ Γ q ū Γ₁ →
+      Term.varsL ū = [] → P.negates q ū = .exhausted → P'.negates q ū = .exhausted)
+    (hagg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {k : AggKind} {d : Term}
+      {zs : List (Var × Ty)} {q : PredSym} {ū : List Term} {G : Goal}
+      {S : List (List Term)} {v : Term}, Star (HChild P) root (r, h, .agg k d zs q ū G) →
+      Query P.D Δ (Γ.extL zs) q ū Γ₁ → (zs.map Prod.fst).Nodup →
+      (∀ z, z ∈ zs → Γ z.1 = none) → (∀ z, z ∈ zs → Γ₁.isG z.1 = true) →
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects q (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+      P.aggregate k S = some v → ∃ S', P'.collects q (canonAtom (zs.map Prod.fst) ū)
         zs.length = .exhausted S' ∧ P'.aggregate k S' = some v)
     {b : HBranch} {us : List Subst} {b' : HBranch} (hp : HPath P b us b') :
-    b'.2.2 = .nil → WellModedH P.D Δ τs b → Holds P' Δ (finSubst us) b.2.2 := by
+    Star (HChild P) root b → b'.2.2 = .nil → WellModedH P.D Δ τs b →
+      Holds P' Δ (finSubst us) b.2.2 := by
   have hC : P'.Completes = P.Completes := by
     funext b sch vin wout
     simp only [Program.Completes, hint]
   induction hp with
-  | nil => intro hleaf _; rw [hleaf]; exact .nil
+  | nil => intro _ hleaf _; rw [hleaf]; exact .nil
   | @unify r h t₁ t₂ G η us b' hη hp' ih =>
-    intro hleaf hwm
+    intro hst hleaf hwm
     have hwm' := lemma5_e1_step' hP hwm (HChild.unify hη)
-    have ih' := ih hleaf hwm'
+    have ih' := ih (hst.tail (HChild.unify hη)) hleaf hwm'
     show Holds P' Δ (η.comp (finSubst us)) (.unify t₁ t₂ G)
     refine .unify ?_ (Holds.of_subst G ih' (fun y hy z t hzt hyt => ?_))
     · rw [← Term.subst_comp, ← Term.subst_comp, IsMgu.unif_single hη]
@@ -720,9 +726,9 @@ theorem lemma5_e3_with (hP : P.Ok) (hI : P.InterpGround) {P' : Program} (hD : P'
       exact hap ((hη.rng z t hzt y hyt).1.elim (fun m => List.mem_append_left _ m)
         (fun m => List.mem_append_right _ m))
   | @step b₀ b₁ us b' hc hn hp' ih =>
-    intro hleaf hwm
+    intro hst hleaf hwm
     have hwm' := lemma5_e1_step' hP hwm hc
-    have ih' := ih hleaf hwm'
+    have ih' := ih (hst.tail hc) hleaf hwm'
     cases hc with
     | unify => exact absurd rfl (hn _ _ _)
     | @ex r h x τ G x' h₁ h₂ h₃ h₄ =>
@@ -792,13 +798,13 @@ theorem lemma5_e3_with (hP : P.Ok) (hI : P.InterpGround) {P' : Program} (hD : P'
         refine .neg ⟨?_, ?_⟩ ih'
         · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₁
         · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]
-          exact hneg hq h₁ h₂
+          exact hneg hst hq h₁ h₂
     -- Exhausted with the tuples `S`, and the equation with `agg(S)` holds below.
     | @aggVal r h k d zs p ū G S v h₁ h₂ h₃ h₄ =>
       obtain ⟨_, _, _, ht, _, _⟩ := hwm
       cases ht with
-      | agg _ hnd hq _ _ _ _ _ =>
-        obtain ⟨S', h₂', h₃'⟩ := hagg hq hnd h₁ h₂ h₃
+      | agg hfr hnd hq _ htg _ _ _ =>
+        obtain ⟨S', h₂', h₃'⟩ := hagg hst hq hnd hfr htg h₁ h₂ h₃
         cases ih' with
         | unify he hG =>
           refine .agg ⟨fun x hx hn => absurd (h₁ x hx) hn, S', ?_, ?_⟩ hG
@@ -810,8 +816,8 @@ supplies. -/
 theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Subst}
     {b' : HBranch} (hp : HPath P b us b') :
     b'.2.2 = .nil → WellModedH P.D Δ τs b → Holds P Δ (finSubst us) b.2.2 :=
-  lemma5_e3_with hP hI rfl (fun _ _ h => h) rfl (fun _ _ h => h)
-    (fun _ _ _ h₂ h₃ => ⟨_, h₂, h₃⟩) hp
+  lemma5_e3_with hP hI rfl (fun _ _ h => h) rfl (root := b) (fun _ _ _ h => h)
+    (fun _ _ _ _ _ _ h₂ h₃ => ⟨_, h₂, h₃⟩) hp .refl
 
 /-- A proof tree of a single call under `σ` is one of the call with its actuals
 under `σ`. -/

@@ -105,7 +105,7 @@ def Program.AggTyped (P : Program) : Prop :=
   ∀ {Δ : NCtx} {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {p : PredSym}
     {ū : List Term} {S : List (List Term)} {v : Term} {τ : Ty},
     Query P.D Δ (Γ.extL zs) p ū Γ₁ → AggRes P.D k (zs.map Prod.snd) τ →
-    P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+    P.collects p (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
     P.aggregate k S = some v → v.vars = [] ∧ HasTy P.D Δ Γ v τ
 
 /-- The standing hypotheses of §4 on the program, as far as the results of

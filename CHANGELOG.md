@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.43` (2026-12-16), the forty-third push after the release `0.2.0`; `0.2.42`
+Version `0.2.44` (2026-12-16), the forty-fourth push after the release `0.2.0`; `0.2.43`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,36 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.44)
+
+- **Theorem 5(a)(b) of v0.12 in Lean, from the traversals** (register D4, step 3 of its plan,
+  second part). The hypothesis of 0.2.43, that the outcomes of the sub-searches agree with
+  the perfect model, is now proved by induction on the levels, as §4.3 argues ("it uses (a)
+  and (b) for the levels below"), from a hypothesis about the search alone: the outcomes the
+  program supplies are those of the reference traversals (`Program.SubSearchOk`, which is
+  what S-NOT and S-AGG say). The tree of a sub-search of level `L` negates and aggregates only
+  below `L`; the answers of its success leaves are in the model by (a); and when its traversal
+  ends, every atom of the model is such an answer by (b) for a finite tree. A built-in's tree
+  has no negated call, which starts the induction. So every answer of a query is in the
+  perfect model, and every atom of the perfect model is the answer of a success leaf or the
+  tree has a divergent node (`theorem5_a_v12`, `theorem5_b_v12`). Changed on the way:
+  - S-NOT and S-AGG read the outcome at the negated call with its type instance, the query
+    whose traversal §3.4 names, and the perfect model holds atoms at an instance, as
+    `ModelAt` does. That the outcome is the same at every instance is now part of
+    `VariantsUniform`, the hypothesis of Lemma 10(d). Before, the outcome was read with the
+    instance erased, and a model read that way could not tell instances apart.
+  - The aggregate's part of the hypothesis carries the premises of (p-agg) that the tuple
+    variables are new and made ground by the query. Without them a tuple variable missing
+    from its atom would make the set `S` infinite.
+  - Lemma 5(e3) and the lifting step of 5(b) take the root of the tree, so the agreement is
+    needed only at its nodes. The lemma behind Theorem 4(b) that the model of an eligible
+    predicate is the same at every instance now uses the positive clauses that eligibility
+    asks for.
+  Not mechanized: that outcomes satisfying the hypothesis exist, which is §3.4's "the rules
+  are well-defined, level by level". Theorem 5(f) for v0.12 with R34, Lemma 7 for v0.12's
+  eligibility and Theorem 4 come next. `lake build` 114 jobs, no warning; 5438 constants
+  (2549 theorems), only the three standard axioms; about 30,000 lines.
 
 ### Added (0.2.43)
 

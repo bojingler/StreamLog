@@ -532,12 +532,13 @@ theorem liftWith (hP : P.OkC cls) (hI : P.InterpGround)
     (hneg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {q : PredSym}
       {ū : List Term} {G : Goal} {δ : Subst}, Star (HChild P) root (r, h, .neg q ū G) →
       Query P.D Δ Γ q ū Γ₁ → Term.varsL ū = [] → P'.NegHolds δ q ū →
-      P.negates q.erase ū = .exhausted)
+      P.negates q ū = .exhausted)
     (hagg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {k : AggKind} {d : Term}
       {zs : List (Var × Ty)} {q : PredSym} {ū : List Term} {G : Goal} {δ : Subst},
       Star (HChild P) root (r, h, .agg k d zs q ū G) → Query P.D Δ (Γ.extL zs) q ū Γ₁ →
-      (zs.map Prod.fst).Nodup → (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
-      P'.AggHolds δ k d zs q ū → ∃ S, P.collects q.erase (canonAtom (zs.map Prod.fst) ū)
+      (zs.map Prod.fst).Nodup → (∀ z, z ∈ zs → Γ z.1 = none) → (∀ z, z ∈ zs → Γ₁.isG z.1 = true) →
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P'.AggHolds δ k d zs q ū → ∃ S, P.collects q (canonAtom (zs.map Prod.fst) ū)
         zs.length = .exhausted S ∧ P.aggregate k S = some (d.subst δ)) :
     ∀ (n : Nat) (r : List Term) (h : List (Term × Ty)) (G : Goal) (δ : Subst),
       Star (HChild P) root (r, h, G) → DerivesN P' cls (WVal P Δ) n δ G →
@@ -718,7 +719,7 @@ theorem liftWith (hP : P.OkC cls) (hI : P.InterpGround)
     | @agg n' _ _ _ _ _ _ _ ha hg =>
       obtain ⟨O, Γ, hU, ht, _, _⟩ := hwm
       cases ht with
-      | agg _ hnd hq hgr _ hres _ _ =>
+      | agg hfr hnd hq hgr htg hres _ _ =>
         have hz : ∀ x, x ∈ Term.varsL ū' → x ∈ zs.map Prod.fst := by
           intro x hx
           apply Classical.byContradiction
@@ -727,7 +728,7 @@ theorem liftWith (hP : P.OkC cls) (hI : P.InterpGround)
           have hc := hU.gr_closed (t := .var x) (fun y hy => by
             simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
           simp [Term.vars] at hc
-        obtain ⟨S, h₁, h₂⟩ := hagg hpath hq hnd hz ha
+        obtain ⟨S, h₁, h₂⟩ := hagg hpath hq hnd hfr htg hz ha
         have hvg := (hP.aggTyped hq hres h₁ h₂).1
         have hstep : HChild P (r, h, .agg k d zs q ū' G') (r, h, .unify d (d.subst δ) G') :=
           HChild.aggVal hz h₁ h₂ hvg
@@ -748,7 +749,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
     (fun _ _ hv hn => by
       obtain ⟨_, hn₂⟩ := hn
       rwa [Term.substL_eq_self (fun x hx => by rw [hv] at hx; cases hx)] at hn₂)
-    (fun _ _ _ hz ha => by
+    (fun _ _ _ _ _ hz ha => by
       obtain ⟨_, S, h₁, h₂⟩ := ha
       rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (hz x hx))] at h₁
       exact ⟨S, h₁, h₂⟩)

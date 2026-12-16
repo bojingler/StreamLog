@@ -40,28 +40,29 @@ theorem Program.ClausesOk.withModel {M : Interp} (h : P.ClausesOk cls) :
     (P.withModel M).ClausesOk cls := ⟨h.pred, h.proc⟩
 
 /-- Where a path passes a negated call (exhausted), the model decides it alike. -/
-theorem Program.OutcomesAgree.neg_sound {Δ : NCtx} {M : Interp} (hA : P.OutcomesAgree Δ M)
-    {Γ Γ₁ : Ctx} {q : PredSym} {ū : List Term} (hq : Query P.D Δ Γ q ū Γ₁)
-    (hv : Term.varsL ū = []) (h : P.negates q.erase ū = .exhausted) :
-    (P.withModel M).negates q.erase ū = .exhausted := by
-  show P.negatesIn M q.erase ū = .exhausted
-  rw [Program.negatesIn_exhausted, Program.atomIn_erase]
-  exact hA.exhausted hq hv h
+theorem Program.AgreeAt.neg_sound {Δ : NCtx} {M : Interp} {root : HBranch}
+    (hA : P.AgreeAt Δ M root) {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {q : PredSym}
+    {ū : List Term} {G : Goal} (hst : Star (HChild P) root (r, h, .neg q ū G))
+    (hq : Query P.D Δ Γ q ū Γ₁) (hv : Term.varsL ū = []) (he : P.negates q ū = .exhausted) :
+    (P.withModel M).negates q ū = .exhausted := by
+  show P.negatesIn M q ū = .exhausted
+  rw [Program.negatesIn_exhausted]
+  exact hA.exhausted hst hq hv he
 
 /-- Where a path passes an aggregate (exhausted with `S`), the model has the set of `S`,
 and so the same aggregate. -/
-theorem Program.OutcomesAgree.agg_sound {Δ : NCtx} {M : Interp} (hA : P.OutcomesAgree Δ M)
-    (hS : P.AggSet) {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {q : PredSym}
-    {ū : List Term} {S : List (List Term)} {v : Term} (hq : Query P.D Δ (Γ.extL zs) q ū Γ₁)
-    (hnd : (zs.map Prod.fst).Nodup) (hz : ∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst)
-    (h₂ : P.collects q.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S)
+theorem Program.AgreeAt.agg_sound {Δ : NCtx} {M : Interp} {root : HBranch}
+    (hA : P.AgreeAt Δ M root) (hS : P.AggSet) {Γ Γ₁ : Ctx} {r : List Term}
+    {h : List (Term × Ty)} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {q : PredSym}
+    {ū : List Term} {G : Goal} {S : List (List Term)} {v : Term}
+    (hst : Star (HChild P) root (r, h, .agg k d zs q ū G)) (hq : Query P.D Δ (Γ.extL zs) q ū Γ₁)
+    (hnd : (zs.map Prod.fst).Nodup) (hfr : ∀ z, z ∈ zs → Γ z.1 = none)
+    (htg : ∀ z, z ∈ zs → Γ₁.isG z.1 = true) (hz : ∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst)
+    (h₂ : P.collects q (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S)
     (h₃ : P.aggregate k S = some v) :
-    ∃ S', (P.withModel M).collects q.erase (canonAtom (zs.map Prod.fst) ū) zs.length =
+    ∃ S', (P.withModel M).collects q (canonAtom (zs.map Prod.fst) ū) zs.length =
       .exhausted S' ∧ (P.withModel M).aggregate k S' = some v := by
-  have hm := hA.collects hq hnd hz h₂
-  have hm' : ∀ w, w ∈ S ↔ P.TupleIn M q.erase (canonAtom (zs.map Prod.fst) ū) zs.length w :=
-    fun w => (hm w).trans (and_congr_right fun _ => (Program.atomIn_erase P M q _).symm)
-  obtain ⟨S', h₁', h₂'⟩ := Program.collectsIn_of hm'
+  obtain ⟨S', h₁', h₂'⟩ := Program.collectsIn_of (hA.collects hst hq hnd hfr htg hz h₂)
   refine ⟨S', h₁', ?_⟩
   show P.aggregate k S' = some v
   rw [hS k S' S h₂']
@@ -73,9 +74,10 @@ theorem Program.OutcomesAgree.agg_sound {Δ : NCtx} {M : Interp} (hA : P.Outcome
 the search tree of a well-moded query `p(ū)`, the answer `r` is ground, is `ū` under the
 unifiers of the path, and `p(r)` has a ground proof whose negated calls and aggregates hold
 in `M`, if the outcomes agree with `M`. -/
-theorem theorem5_a_perfect (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx} {M : Interp}
-    (hA : P.OutcomesAgree Δ M) (hS : P.AggSet) {τs : List Ty} {p : PredSym} {ū : List Term}
-    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil))
+theorem theorem5_a_perfect_at (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx} {M : Interp}
+    {τs : List Ty} {p : PredSym} {ū : List Term} {h₀ : List (Term × Ty)}
+    (hA : P.AgreeAt Δ M (ū, h₀, .call p ū .nil)) (hS : P.AggSet)
+    (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil))
     {us : List Subst} {b' : HBranch} (hp : HPath P (ū, h₀, .call p ū .nil) us b')
     (hleaf : b'.2.2 = .nil) :
     (∀ z, z ∉ Term.varsL b'.1) ∧ b'.1 = Term.substL (finSubst us) ū ∧
@@ -83,8 +85,9 @@ theorem theorem5_a_perfect (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx} {M
   obtain ⟨hg, hr, _⟩ := theorem5_a hP hI hroot hp hleaf
   refine ⟨hg, hr, ?_⟩
   have hh : Holds (P.withModel M) Δ (finSubst us) (.call p ū .nil) :=
-    lemma5_e3_with (P' := P.withModel M) hP.ok hI rfl (fun _ _ h => h) rfl (fun hq hv h => hA.neg_sound hq hv h)
-      (fun hq hnd hz h₂ h₃ => hA.agg_sound hS hq hnd hz h₂ h₃) hp hleaf hroot
+    lemma5_e3_with (P' := P.withModel M) hP.ok hI rfl (fun _ _ h => h) rfl
+      (fun hst hq hv h => hA.neg_sound hst hq hv h)
+      (fun hst hq hnd hfr htg hz h₂ h₃ => hA.agg_sound hS hst hq hnd hfr htg hz h₂ h₃) hp .refl hleaf hroot
   rw [hr]
   refine hh.answer.derives hP.variants.withModel hP.clauses.withModel ?_
   obtain ⟨_, _, _, ht, _, _⟩ := hroot
@@ -95,21 +98,25 @@ theorem theorem5_a_perfect (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx} {M
     obtain ⟨⟨sig, hs, hl⟩, _⟩ := ha
     exact ⟨⟨sig, hs, by rw [Term.length_substL]; exact hl⟩, trivial⟩
 
+/-- **Theorem 5(a) for the perfect model**, under the agreement of the outcomes everywhere. -/
+theorem theorem5_a_perfect (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx} {M : Interp}
+    (hA : P.OutcomesAgree Δ M) (hS : P.AggSet) {τs : List Ty} {p : PredSym} {ū : List Term}
+    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil))
+    {us : List Subst} {b' : HBranch} (hp : HPath P (ū, h₀, .call p ū .nil) us b')
+    (hleaf : b'.2.2 = .nil) :
+    (∀ z, z ∉ Term.varsL b'.1) ∧ b'.1 = Term.substL (finSubst us) ū ∧
+      Derives (P.withModel M) cls (WVal P Δ) Subst.empty (.call p b'.1 .nil) :=
+  theorem5_a_perfect_at hP hI (hA.at _) hS hroot hp hleaf
+
 /-- **Theorem 5(a) for the perfect model, for a declared predicate**: every answer of the
-query is in `M_{Cls,Δ}`. -/
+query is in `M_{Cls,Δ}`, at the instance of the query. -/
 theorem theorem5_a_perfect_model (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NCtx}
     {ℓ : Sym → Nat} (hs : Stratified cls ℓ) (hA : P.OutcomesAgree Δ (PerfectModel P cls Δ ℓ))
     (hS : P.AggSet) {τs : List Ty} {p : Ref} {ū : List Term} {h₀ : List (Term × Ty)}
     (hroot : WellModedH P.D Δ τs (ū, h₀, .call (.user p) ū .nil)) {us : List Subst}
     {b' : HBranch} (hp : HPath P (ū, h₀, .call (.user p) ū .nil) us b') (hleaf : b'.2.2 = .nil) :
-    PerfectModel P cls Δ ℓ p.sym b'.1 := by
-  have hm := (theorem5_a_perfect hP hI hA hS hroot hp hleaf).2.2
-  refine (PerfectModel.fixpoint hs p.sym b'.1).2 ⟨p.inst, ?_, hm⟩
-  obtain ⟨_, _, _, ht, _, _⟩ := hroot
-  cases ht with
-  | call hq _ =>
-    obtain ⟨_, ⟨_, _, hinst, _⟩, _, _⟩ := hq
-    exact hinst
+    PerfectModel P cls Δ ℓ p b'.1 :=
+  (PerfectModel.fixpoint hs p b'.1).2 (theorem5_a_perfect hP hI hA hS hroot hp hleaf).2.2
 
 /-! ### Theorem 5(b) -/
 
@@ -117,10 +124,11 @@ theorem theorem5_a_perfect_model (hP : P.OkC cls) (hI : P.InterpGround) {Δ : NC
 query has a ground proof under `γ` whose negated calls and aggregates hold in `M`, and the
 outcomes agree with `M`, then `𝒯(p(ū))` has a success leaf whose answer is `ūγ`, or a
 divergent node. -/
-theorem theorem5_b_perfect (hP : P.OkC cls) (hI : P.InterpGround)
+theorem theorem5_b_perfect_at (hP : P.OkC cls) (hI : P.InterpGround)
     (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs) {Δ : NCtx} {M : Interp}
-    (hA : P.OutcomesAgree Δ M) (hS : P.AggSet) {τs : List Ty} {p : PredSym} {ū : List Term}
-    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil)) {γ : Subst}
+    {τs : List Ty} {p : PredSym} {ū : List Term} {h₀ : List (Term × Ty)}
+    (hA : P.AgreeAt Δ M (ū, h₀, .call p ū .nil)) (hS : P.AggSet)
+    (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil)) {γ : Subst}
     (hγ : Derives (P.withModel M) cls (WVal P Δ) γ (.call p ū .nil)) :
     (∃ b', Star (HChild P) (ū, h₀, .call p ū .nil) b' ∧ b'.2.2 = .nil ∧
       b'.1 = Term.substL γ ū) ∨
@@ -136,39 +144,47 @@ theorem theorem5_b_perfect (hP : P.OkC cls) (hI : P.InterpGround)
     · intro Γ Γ₁ r h q ū' G δ hpath hq hv hneg
       obtain ⟨_, hn₂⟩ := hneg
       rw [Term.substL_eq_self (fun x hx => by rw [hv] at hx; cases hx)] at hn₂
-      have hnot : ¬ P.AtomIn M q ū' := by
-        have h' := Program.negatesIn_exhausted.1 hn₂
-        rwa [Program.atomIn_erase] at h'
-      cases e : P.negates q.erase ū' with
-      | answer => exact absurd (hA.answer hq hv e) hnot
+      have hnot : ¬ P.AtomIn M q ū' := Program.negatesIn_exhausted.1 hn₂
+      cases e : P.negates q ū' with
+      | answer => exact absurd (hA.answer hpath hq hv e) hnot
       | exhausted => rfl
       | infinite => exact (hnd _ hpath ⟨hv, e⟩).elim
-    · intro Γ Γ₁ r h k d zs q ū' G δ hpath hq hnd' hz ha
+    · intro Γ Γ₁ r h k d zs q ū' G δ hpath hq hnd' hfr htg hz ha
       obtain ⟨_, S', h₁, h₂⟩ := ha
       rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (hz x hx))] at h₁
       have hm' := Program.collectsIn_exhausted h₁
-      cases e : P.collects q.erase (canonAtom (zs.map Prod.fst) ū') zs.length with
+      cases e : P.collects q (canonAtom (zs.map Prod.fst) ū') zs.length with
       | exhausted S =>
         refine ⟨S, rfl, ?_⟩
-        have hm := hA.collects hq hnd' hz e
-        rw [hS k S S' (fun w => (hm w).trans
-          ((and_congr_right fun _ => (Program.atomIn_erase P M q _).symm).trans (hm' w).symm))]
+        have hm := hA.collects hpath hq hnd' hfr htg hz e
+        rw [hS k S S' (fun w => (hm w).trans (hm' w).symm)]
         exact h₂
       | infinite => exact (hnd _ hpath ⟨hz, e⟩).elim
 
+/-- **Theorem 5(b) for the perfect model**, under the agreement of the outcomes everywhere. -/
+theorem theorem5_b_perfect (hP : P.OkC cls) (hI : P.InterpGround)
+    (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs) {Δ : NCtx} {M : Interp}
+    (hA : P.OutcomesAgree Δ M) (hS : P.AggSet) {τs : List Ty} {p : PredSym} {ū : List Term}
+    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil)) {γ : Subst}
+    (hγ : Derives (P.withModel M) cls (WVal P Δ) γ (.call p ū .nil)) :
+    (∃ b', Star (HChild P) (ū, h₀, .call p ū .nil) b' ∧ b'.2.2 = .nil ∧
+      b'.1 = Term.substL γ ū) ∨
+    (∃ b', Star (HChild P) (ū, h₀, .call p ū .nil) b' ∧ P.Divergent b') :=
+  theorem5_b_perfect_at hP hI hvar (hA.at _) hS hroot hγ
+
 /-- **Theorem 5(b) for the perfect model, for a declared predicate**: if `p(ū)γ` is in
-`M_{Cls,Δ}` at the instance of the query, the tree has a success leaf with answer `ūγ`, or a
+`M_{Cls,Δ}` (at the instance of the query), the tree has a success leaf with answer `ūγ`, or a
 divergent node. -/
 theorem theorem5_b_perfect_model (hP : P.OkC cls) (hI : P.InterpGround)
     (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs) {Δ : NCtx}
-    {ℓ : Sym → Nat} (hA : P.OutcomesAgree Δ (PerfectModel P cls Δ ℓ)) (hS : P.AggSet)
-    {τs : List Ty} {p : Ref} {ū : List Term} {h₀ : List (Term × Ty)}
+    {ℓ : Sym → Nat} (hs : Stratified cls ℓ) (hA : P.OutcomesAgree Δ (PerfectModel P cls Δ ℓ))
+    (hS : P.AggSet) {τs : List Ty} {p : Ref} {ū : List Term} {h₀ : List (Term × Ty)}
     (hroot : WellModedH P.D Δ τs (ū, h₀, .call (.user p) ū .nil)) {γ : Subst}
-    (hγ : ModelAt (P.withModel (PerfectModel P cls Δ ℓ)) cls Δ p (Term.substL γ ū)) :
+    (hγ : PerfectModel P cls Δ ℓ p (Term.substL γ ū)) :
     (∃ b', Star (HChild P) (ū, h₀, .call (.user p) ū .nil) b' ∧ b'.2.2 = .nil ∧
       b'.1 = Term.substL γ ū) ∨
     (∃ b', Star (HChild P) (ū, h₀, .call (.user p) ū .nil) b' ∧ P.Divergent b') :=
-  theorem5_b_perfect hP hI hvar hA hS hroot hγ.query
+  theorem5_b_perfect hP hI hvar hA hS hroot ((PerfectModel.fixpoint hs p _).1 hγ).query
 
 /-! ### A finite tree has no divergent node -/
 
@@ -209,13 +225,14 @@ theorem Program.Divergent.not_finite {p : PredSym} {ū : List Term} {h₀ : List
 /-- **Theorem 5(b) for the perfect model, a finite tree**: completeness is unconditional. -/
 theorem theorem5_b_perfect_finite (hP : P.OkC cls) (hI : P.InterpGround)
     (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs) {Δ : NCtx} {M : Interp}
-    (hA : P.OutcomesAgree Δ M) (hS : P.AggSet) {τs : List Ty} {p : PredSym} {ū : List Term}
-    {h₀ : List (Term × Ty)} (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil))
+    {τs : List Ty} {p : PredSym} {ū : List Term} {h₀ : List (Term × Ty)}
+    (hA : P.AgreeAt Δ M (ū, h₀, .call p ū .nil)) (hS : P.AggSet)
+    (hroot : WellModedH P.D Δ τs (ū, h₀, .call p ū .nil))
     (hfin : FiniteAt P (rootBranch p ū) []) {γ : Subst}
     (hγ : Derives (P.withModel M) cls (WVal P Δ) γ (.call p ū .nil)) :
     ∃ b', Star (HChild P) (ū, h₀, .call p ū .nil) b' ∧ b'.2.2 = .nil ∧
       b'.1 = Term.substL γ ū := by
-  rcases theorem5_b_perfect hP hI hvar hA hS hroot hγ with h | ⟨b, hb, hd⟩
+  rcases theorem5_b_perfect_at hP hI hvar hA hS hroot hγ with h | ⟨b, hb, hd⟩
   · exact h
   · exact absurd hfin (hd.not_finite hb)
 

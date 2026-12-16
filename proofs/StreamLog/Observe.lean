@@ -254,10 +254,13 @@ theorem Stack.erase_eq_cons {Ξ₂ Ξ : Stack} {b : Branch} (h : Stack.erase Ξ�
 /-! ### The search does not observe types -/
 
 /-- The variants of a predicate at two instances differ only in written types
-and instances: for variants of the form `Gσ`, by `Goal.erase_tsubst`. -/
+and instances: for variants of the form `Gσ`, by `Goal.erase_tsubst`. And the outcomes of
+the sub-searches of S-NOT and S-AGG (v0.12) are the same at every instance, as the
+traversals they stand for are (`trav_erase` for the levels below). -/
 def VariantsUniform (P : Program) : Prop :=
-  ∀ p p' cs, p.sym = p'.sym → P.predVariants p cs →
-    ∃ cs', P.predVariants p' cs' ∧ Variants.erase cs' = Variants.erase cs
+  (∀ p p' cs, p.sym = p'.sym → P.predVariants p cs →
+    ∃ cs', P.predVariants p' cs' ∧ Variants.erase cs' = Variants.erase cs) ∧
+  ∀ q q' : PredSym, q.erase = q'.erase → P.negates q = P.negates q' ∧ P.collects q = P.collects q'
 
 theorem Stack.erase_cons (b : Branch) (Ξ : Stack) :
     Stack.erase (b :: Ξ) = b.erase :: Stack.erase Ξ := rfl
@@ -301,7 +304,7 @@ theorem sstep_erase {P : Program} (hU : VariantsUniform P) {Ξ₁ Ξ₁' Ξ₂ :
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨p₂, G', rfl, hp, hG'⟩ := Goal.erase_eq_call hG
     obtain ⟨r₂, rfl, hs⟩ := PredSym.erase_eq_user hp
-    obtain ⟨cs', hv', hcs⟩ := hU p r₂ cs hs.symm hv
+    obtain ⟨cs', hv', hcs⟩ := hU.1 p r₂ cs hs.symm hv
     have hGv : G'.vars = G.vars := by rw [← Goal.vars_erase, hG', Goal.vars_erase]
     refine ⟨_, .call hv' (fun c hc z hz => ?_), ?_⟩
     · have hm : (c.1, c.2.erase) ∈ Variants.erase cs := by
@@ -327,24 +330,24 @@ theorem sstep_erase {P : Program} (hU : VariantsUniform P) {Ξ₁ Ξ₁' Ξ₂ :
   | @notYes r q ū G Ξ h₁ h₂ =>
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨q₂, G', rfl, hq, _⟩ := Goal.erase_eq_neg hG
-    exact ⟨_, .notYes h₁ (by rw [hq]; exact h₂), hΞ⟩
+    exact ⟨_, .notYes h₁ (by rw [(hU.2 q₂ q hq).1]; exact h₂), hΞ⟩
   | @notNo r q ū G Ξ h₁ h₂ =>
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨q₂, G', rfl, hq, hG'⟩ := Goal.erase_eq_neg hG
-    refine ⟨_, .notNo h₁ (by rw [hq]; exact h₂), ?_⟩
+    refine ⟨_, .notNo h₁ (by rw [(hU.2 q₂ q hq).1]; exact h₂), ?_⟩
     rw [Stack.erase_cons, Stack.erase_cons, hΞ]
     simp only [Branch.erase, hG']
   | @notDiv r q ū G Ξ h₁ h₂ =>
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨q₂, G', rfl, hq, _⟩ := Goal.erase_eq_neg hG
-    exact ⟨_, .notDiv h₁ (by rw [hq]; exact h₂), he⟩
+    exact ⟨_, .notDiv h₁ (by rw [(hU.2 q₂ q hq).1]; exact h₂), he⟩
   | @aggVal r k d zs p ū G Ξ S v h₁ h₂ h₃ h₄ =>
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨zs₂, p₂, G', rfl, hz, hp, hG'⟩ := Goal.erase_eq_agg hG
     have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
       rw [hz, List.map_map]; rfl
     have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
-    refine ⟨_, .aggVal (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂) h₃ h₄, ?_⟩
+    refine ⟨_, .aggVal (by rw [hz']; exact h₁) (by rw [(hU.2 p₂ p hp).2, hz', hl]; exact h₂) h₃ h₄, ?_⟩
     rw [Stack.erase_cons, Stack.erase_cons, hΞ]
     simp only [Branch.erase, Goal.erase, hG']
   | @aggNone r k d zs p ū G Ξ S h₁ h₂ h₃ =>
@@ -353,14 +356,14 @@ theorem sstep_erase {P : Program} (hU : VariantsUniform P) {Ξ₁ Ξ₁' Ξ₂ :
     have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
       rw [hz, List.map_map]; rfl
     have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
-    exact ⟨_, .aggNone (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂) h₃, hΞ⟩
+    exact ⟨_, .aggNone (by rw [hz']; exact h₁) (by rw [(hU.2 p₂ p hp).2, hz', hl]; exact h₂) h₃, hΞ⟩
   | @aggDiv r k d zs p ū G Ξ h₁ h₂ =>
     obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
     obtain ⟨zs₂, p₂, G', rfl, hz, hp, _⟩ := Goal.erase_eq_agg hG
     have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
       rw [hz, List.map_map]; rfl
     have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
-    exact ⟨_, .aggDiv (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂), he⟩
+    exact ⟨_, .aggDiv (by rw [hz']; exact h₁) (by rw [(hU.2 p₂ p hp).2, hz', hl]; exact h₂), he⟩
 
 /-- The same for the reference traversal: the answer substitutions are the
 same. -/
@@ -398,6 +401,7 @@ theorem trav_erase {P : Program} (hU : VariantsUniform P) {p p' : Ref} {ū : Lis
 `len` at the instance of the call, satisfies `VariantsUniform`; so the
 traversal of `len(ū)` has the same answers at every instance (`trav_erase`). -/
 theorem FxT.pt_uniform : VariantsUniform FxT.Pt := by
+  refine ⟨?_, fun _ _ _ => ⟨rfl, rfl⟩⟩
   rintro p p' cs hs ⟨hp, rfl⟩
   refine ⟨_, ⟨by rw [← hs]; exact hp, rfl⟩, ?_⟩
   simp [Variants.erase, Goal.erase_tsubst]

@@ -52,3 +52,4 @@ import StreamLog.Theorem4b
 import StreamLog.Perfect
 import StreamLog.RegressionPerfect
 import StreamLog.Theorem5Perfect
+import StreamLog.Theorem5Levels

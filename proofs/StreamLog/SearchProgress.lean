@@ -93,7 +93,7 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
         obtain ⟨u, hu, hxu⟩ := Term.mem_varsL.mp hx
         rw [hU.gr_closed (hgr u hu)] at hxu
         cases hxu
-      cases h : P.negates p.erase ū' with
+      cases h : P.negates p ū' with
       | answer => exact ⟨_, SStep.notYes hv h⟩
       | exhausted => exact ⟨_, SStep.notNo hv h⟩
       | infinite => exact ⟨_, SStep.notDiv hv h⟩
@@ -111,7 +111,7 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
         have hc := hU.gr_closed (t := .var x) (fun y hy => by
           simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
         simp [Term.vars] at hc
-      cases h : P.collects p.erase (canonAtom (zs.map Prod.fst) ū') zs.length with
+      cases h : P.collects p (canonAtom (zs.map Prod.fst) ū') zs.length with
       | exhausted S =>
         cases ha : P.aggregate k S with
         | none => exact ⟨_, SStep.aggNone hz h ha⟩

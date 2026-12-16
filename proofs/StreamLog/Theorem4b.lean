@@ -94,11 +94,12 @@ the clauses they read; where those have closed binders, not at all. `Ok` is a se
 predicates closed under the calls of their clauses, whose clauses have closed binders. -/
 theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     (hcl : ∀ q, Ok q → ∀ c, c ∈ cls q → c.2.BindersClosed ∧ ∀ q', c.2.Calls q' → Ok q')
-    {σ : Subst} {G : Goal} (h : Derives P cls W σ G) :
+    (hpos : ∀ q, Ok q → ∀ c, c ∈ cls q → c.2.Positive)
+    {σ : Subst} {G : Goal} (h : Derives P cls W σ G) : G.Positive →
     (∀ q, G.Calls q → Ok q) → ∀ G', G'.eraseI = G.eraseI → Derives P cls W σ G' := by
   induction h with
   | nil =>
-    intro _ G' hG
+    intro _ _ G' hG
     cases G' with
     | nil => exact .nil
     | unify => simp [Goal.eraseI] at hG
@@ -107,38 +108,38 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @unify σ t₁ t₂ G he _ ih =>
-    intro hok G' hG
+    intro hpG hok G' hG
     cases G' with
     | unify t₁' t₂' G₁ =>
       simp only [Goal.eraseI, Goal.unify.injEq] at hG
       obtain ⟨rfl, rfl, hG⟩ := hG
-      exact .unify he (ih hok G₁ hG)
+      exact .unify he (ih hpG hok G₁ hG)
     | nil => simp [Goal.eraseI] at hG
     | call p => cases p <;> simp [Goal.eraseI] at hG
     | ex => simp [Goal.eraseI] at hG
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @ex σ x τ G v hv _ ih =>
-    intro hok G' hG
+    intro hpG hok G' hG
     cases G' with
     | ex x' τ' G₁ =>
       simp only [Goal.eraseI, Goal.ex.injEq] at hG
       obtain ⟨rfl, rfl, hG⟩ := hG
-      exact .ex v hv (ih hok G₁ hG)
+      exact .ex v hv (ih hpG hok G₁ hG)
     | nil => simp [Goal.eraseI] at hG
     | unify => simp [Goal.eraseI] at hG
     | call p => cases p <;> simp [Goal.eraseI] at hG
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @builtin σ b ū G sch hb hc _ ih =>
-    intro hok G' hG
+    intro hpG hok G' hG
     cases G' with
     | call p ū' G₁ =>
       cases p with
       | builtin b' =>
         simp only [Goal.eraseI, Goal.call.injEq, PredSym.builtin.injEq] at hG
         obtain ⟨rfl, rfl, hG⟩ := hG
-        exact .builtin hb hc (ih (fun q hq => hok q hq) G₁ hG)
+        exact .builtin hb hc (ih hpG (fun q hq => hok q hq) G₁ hG)
       | user => simp [Goal.eraseI] at hG
     | nil => simp [Goal.eraseI] at hG
     | unify => simp [Goal.eraseI] at hG
@@ -146,7 +147,7 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @call σ p ū G c σ' hc hlen hpar _ _ ihb ihg =>
-    intro hok G' hG
+    intro hpG hok G' hG
     have hp : Ok p.sym := hok p.sym (Or.inl rfl)
     obtain ⟨hbc, hcalls⟩ := hcl p.sym hp c hc
     cases G' with
@@ -157,8 +158,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
           Ref.mk.injEq] at hG
         obtain ⟨⟨hsym, _⟩, rfl, hG⟩ := hG
         have hc' : c ∈ cls p'.sym := hsym ▸ hc
-        refine .call σ' hc' hlen hpar ?_ (ihg (fun q hq => hok q (Or.inr hq)) G₁ hG)
-        refine ihb (fun q hq => hcalls q ((Goal.calls_tsubst _ _ q).1 hq)) _ ?_
+        refine .call σ' hc' hlen hpar ?_ (ihg hpG (fun q hq => hok q (Or.inr hq)) G₁ hG)
+        refine ihb (Goal.positive_tsubst _ _ (hpos p.sym hp c hc)) (fun q hq => hcalls q ((Goal.calls_tsubst _ _ q).1 hq)) _ ?_
         rw [Goal.eraseI_tsubst _ hbc, Goal.eraseI_tsubst _ hbc]
       | builtin => simp [Goal.eraseI] at hG
     | nil => simp [Goal.eraseI] at hG
@@ -166,56 +167,18 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | ex => simp [Goal.eraseI] at hG
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
-  -- The outcomes of the levels below are read with the instance erased.
-  | @neg σ q ū G hn _ ih =>
-    intro hok G' hG
-    have hokG : ∀ q', G.Calls q' → Ok q' := by
-      intro q' hq'
-      cases q with
-      | user r => exact hok q' (Or.inr hq')
-      | builtin b => exact hok q' hq'
-    rw [Goal.eraseI_neg] at hG
-    cases G' with
-    | neg q₁ ū₁ G₁ =>
-      simp only [Goal.eraseI_neg, Goal.neg.injEq] at hG
-      obtain ⟨hq, rfl, hG⟩ := hG
-      refine .neg ?_ (ih hokG G₁ hG)
-      obtain ⟨h₁, h₂⟩ := hn
-      exact ⟨h₁, by rw [hq]; exact h₂⟩
-    | nil => simp [Goal.eraseI] at hG
-    | unify => simp [Goal.eraseI] at hG
-    | call p => cases p <;> simp [Goal.eraseI] at hG
-    | ex => simp [Goal.eraseI] at hG
-    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
-  | @agg σ k d zs p ū G ha _ ih =>
-    intro hok G' hG
-    have hokG : ∀ q', G.Calls q' → Ok q' := by
-      intro q' hq'
-      cases p with
-      | user r => exact hok q' (Or.inr hq')
-      | builtin b => exact hok q' hq'
-    rw [Goal.eraseI_agg] at hG
-    cases G' with
-    | agg k₁ d₁ zs₁ p₁ ū₁ G₁ =>
-      simp only [Goal.eraseI_agg, Goal.agg.injEq] at hG
-      obtain ⟨rfl, rfl, rfl, hp, rfl, hG⟩ := hG
-      refine .agg ?_ (ih hokG G₁ hG)
-      obtain ⟨hgv, S, h₁, h₂⟩ := ha
-      exact ⟨hgv, S, by rw [hp]; exact h₁, h₂⟩
-    | nil => simp [Goal.eraseI] at hG
-    | unify => simp [Goal.eraseI] at hG
-    | call p => cases p <;> simp [Goal.eraseI] at hG
-    | ex => simp [Goal.eraseI] at hG
-    | neg p => cases p <;> simp [Goal.eraseI] at hG
+  -- No negated call or aggregate: the clauses are positive.
+  | neg => intro hpG; exact hpG.elim
+  | agg => intro hpG; exact hpG.elim
 
 /-- **The model of a predicate reachable from an eligible one is the same at every
 instance**, where the clauses reachable have closed binders. -/
 theorem ModelAt.inst_inv {root : Sym}
     (hbc : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → c.2.BindersClosed)
-    {Δ : NCtx} {q : Sym} (hq : PReach cls root q) {s s' : Inst} {vs : List Term}
+    (hpos : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → c.2.Positive) {Δ : NCtx} {q : Sym} (hq : PReach cls root q) {s s' : Inst} {vs : List Term}
     (h : ModelAt P cls Δ ⟨q, s⟩ vs) : ModelAt P cls Δ ⟨q, s'⟩ vs :=
   Derives.eraseI (Ok := PReach cls root)
-    (fun q hq c hc => ⟨hbc q hq c hc, fun q' hq' => .step hq hc hq'⟩) h
+    (fun q hq c hc => ⟨hbc q hq c hc, fun q' hq' => .step hq hc hq'⟩) hpos h trivial
     (fun q' hq' => by
       simp only [Goal.Calls] at hq'
       rcases hq' with rfl | h
@@ -329,7 +292,7 @@ theorem theorem4_b_answers {Δ : NCtx} {τs τs' : List Ty} {q : Ref} {ū : List
     have hx := (hext ā).1 hā
     have hg := InExt.ground hP.clauses hP.dataWF he hx
     obtain ⟨s, hs, hm⟩ := inExt_model (Δ := Δ) hx.world
-    have hm' : ModelAt P cls Δ q ā := ModelAt.inst_inv hbc .refl hm
+    have hm' : ModelAt P cls Δ q ā := ModelAt.inst_inv hbc he.positive .refl hm
     rw [← hη'.ground_row hg] at hm'
     obtain ⟨π, η, ha, hηe⟩ := theorem5_b_tree hP h.ground h.variants hroot hm'.query
     obtain ⟨e, he', hπ⟩ := List.mem_map.1 ((hleaves π).2 (let ⟨r, hn, _⟩ := ha; ⟨r, hn⟩))
