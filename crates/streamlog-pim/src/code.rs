@@ -209,9 +209,10 @@ pub struct Code {
     /// The engine for `@gpu all` on the `cpu` device, built when it is first needed.
     engine: OnceLock<Arc<dyn Engine>>,
     /// The predicates that only specification v0.12 makes GPU-eligible, if a `tabled all`
-    /// queries one: their extensions are computed when a query asks, at the values of its
-    /// relation positions, and kept (`relations`).
-    pub relations: Option<Relations>,
+    /// or an `@gpu all` queries one: their extensions are computed when a query asks, at
+    /// the values of its relation positions, and kept (`relations`). The bulk engine reads
+    /// the instances of those that have no extension at load from here.
+    pub relations: Option<Arc<Relations>>,
 }
 
 impl Code {
@@ -245,11 +246,17 @@ impl Code {
             .get_or_init(|| {
                 let ext = self.extensions();
                 match ColumnEngine::new(Cpu, &ext) {
-                    Ok(engine) => Arc::new(engine),
-                    Err(_) => Arc::new(RowEngine::new(ext)),
+                    Ok(engine) => Arc::new(engine.with_instances(self.instances())),
+                    Err(_) => Arc::new(RowEngine::new(ext).with_instances(self.instances())),
                 }
             })
             .clone()
+    }
+
+    /// The relation instances that `@gpu all` requests may name (specification v0.12,
+    /// §3.6), for an engine: none if no bulk query of the program needs them.
+    pub fn instances(&self) -> Option<Arc<dyn streamlog_delta::Instances>> {
+        self.relations.clone().map(|r| r as Arc<dyn streamlog_delta::Instances>)
     }
 
     /// The procedure in whose body the node lies; `None` for the initial process and for
@@ -668,7 +675,7 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
             let roots = prog.preds.keys().filter(|p| {
                 streamlog_check::gpu_eligible(prog, p).is_ok() && streamlog_check::needs_v012(prog, p)
             });
-            Relations::new(prog, roots)
+            Arc::new(Relations::new(prog, roots))
         }),
     };
     let pred_ix = prog.preds.keys().enumerate().map(|(i, p)| (p.clone(), i as PredIx)).collect();

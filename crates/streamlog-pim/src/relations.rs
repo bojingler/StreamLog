@@ -48,6 +48,20 @@ enum Body {
     Clauses(Vec<PureClause>),
 }
 
+/// The bulk engine reads the instances that requests name from here: their rows are
+/// computed, or read where they are kept, on the CPU.
+impl streamlog_delta::Instances for Relations {
+    fn inputs(&self, p: &Symbol) -> Option<Vec<usize>> {
+        Relations::inputs(self, p).map(<[usize]>::to_vec)
+    }
+
+    fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<streamlog_delta::Rows, String> {
+        let mut rows: Vec<Vec<Term>> = self.ext_at(p, vs)?.iter().cloned().collect();
+        rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
+        Ok(Arc::new(rows))
+    }
+}
+
 impl std::fmt::Debug for Relations {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Relations").field("preds", &self.preds.keys().collect::<Vec<_>>()).finish()

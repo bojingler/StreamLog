@@ -463,3 +463,105 @@ fn spread_components_are_computed_on_every_site() {
     eprintln!("{same} spread evaluations equal to `cpu`; a faulty second site showed in {caught}");
     assert!(caught > 0, "no component was computed on the second site");
 }
+
+/// Relation instances made by hand: `hop[V]` holds the pairs that the value `V` stands for
+/// (`k0`: (k1, k2), (k2, k3); `k1`: (k5, k6), constants that no extension at load has; any
+/// other value: none), and `has[V]`, with no column of its own, holds the empty tuple for
+/// `k0` only. It counts the instances it computes.
+#[derive(Default)]
+struct HandMade {
+    computed: std::sync::atomic::AtomicUsize,
+}
+
+impl streamlog_delta::Instances for HandMade {
+    fn inputs(&self, p: &Symbol) -> Option<Vec<usize>> {
+        matches!(p.as_str(), "hop" | "has").then(|| vec![0])
+    }
+
+    fn rows(&self, p: &Symbol, vs: &[streamlog_core::Term]) -> Result<streamlog_delta::Rows, String> {
+        self.computed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pairs: &[(usize, usize)] = match (p.as_str(), &vs[0]) {
+            ("hop", v) if *v == constant(0) => &[(1, 2), (2, 3)],
+            ("hop", v) if *v == constant(1) => &[(5, 6)],
+            ("has", v) if *v == constant(0) => return Ok(Arc::new(vec![vec![]])),
+            _ => &[],
+        };
+        Ok(Arc::new(pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect()))
+    }
+}
+
+/// Specification v0.12 (§3.6): a request on a predicate with relation positions names an
+/// instance; the engine reads its rows from the instances, once, renumbers the request to
+/// the instance's own columns and codes its constants with the instance's own dictionary.
+#[test]
+fn requests_on_relation_instances_read_stores_of_their_own() {
+    let c = |i: usize| Arg::Const(constant(i));
+    let batch = vec![
+        req("hop", vec![c(0), Arg::Var(1), Arg::Var(2)], vec![1, 2]), // (k1,k2) (k2,k3)
+        req("hop", vec![c(1), Arg::Var(1), Arg::Var(2)], vec![1, 2]), // (k5,k6): codes of its own
+        req("hop", vec![c(0), Arg::Var(1), Arg::Var(1)], vec![1]),    // hop(k0, x, x): none
+        req("hop", vec![c(0), c(2), Arg::Var(2)], vec![2]),           // k3
+        req("hop", vec![c(1), c(2), Arg::Var(2)], vec![2]),           // k2 is not in k1's rows
+        req("hop", vec![c(7), Arg::Var(1), Arg::Var(2)], vec![1]),    // an empty instance
+        req("has", vec![c(0)], vec![]),                               // yes
+        req("has", vec![c(1)], vec![]),                               // no
+        req("edge", vec![c(0), Arg::Var(1)], vec![1]),                // at load: k1, k2
+        req("hop", vec![c(1), Arg::Var(1), Arg::Var(2)], vec![2]),    // the instance once more: k6
+    ];
+    let k = |i: usize| vec![constant(i)];
+    let pair = |i: usize, j: usize| vec![constant(i), constant(j)];
+    let expected = vec![
+        Answer { rows: vec![pair(1, 2), pair(2, 3)] },
+        Answer { rows: vec![pair(5, 6)] },
+        Answer::default(),
+        Answer { rows: vec![k(3)] },
+        Answer::default(),
+        Answer::default(),
+        Answer { rows: vec![vec![]] },
+        Answer::default(),
+        Answer { rows: vec![k(1), k(2)] },
+        Answer { rows: vec![k(6)] },
+    ];
+    let hand = Arc::new(HandMade::default());
+    let instances = || Some(hand.clone() as Arc<dyn streamlog_delta::Instances>);
+    let rows = RowEngine::new(fixture()).with_instances(instances());
+    assert_eq!(rows.evaluate(&batch).unwrap(), expected);
+    let engines: Vec<Box<dyn Engine>> = vec![
+        Box::new(ColumnEngine::new(Cpu, &fixture()).unwrap().with_instances(instances())),
+        Box::new(
+            ColumnEngine::new(streamlog_delta::Parallel(streamlog_delta::Host), &fixture())
+                .unwrap()
+                .with_instances(instances()),
+        ),
+        Box::new(
+            ColumnEngine::new(streamlog_delta::Cores::with(3, 1), &fixture())
+                .unwrap()
+                .with_instances(instances()),
+        ),
+    ];
+    for engine in &engines {
+        let before = hand.computed.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(engine.evaluate(&batch).unwrap(), expected, "{}", engine.device());
+        // Five instances, each computed once and kept: a second batch computes none.
+        let computed = hand.computed.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert_eq!(computed, 5, "{}", engine.device());
+        assert_eq!(engine.evaluate(&batch).unwrap(), expected, "{}", engine.device());
+        assert_eq!(
+            hand.computed.load(std::sync::atomic::Ordering::Relaxed) - before,
+            5,
+            "{}",
+            engine.device()
+        );
+        for (request, answer) in batch.iter().zip(&expected) {
+            assert_eq!(engine.evaluate(std::slice::from_ref(request)).unwrap(), vec![answer.clone()]);
+        }
+        // A relation argument that is not a value is an error, never an empty answer.
+        assert!(
+            engine.evaluate(&[req("hop", vec![Arg::Var(0), Arg::Var(1), Arg::Var(2)], vec![1])]).is_err()
+        );
+        assert!(engine.evaluate(&[req("hop", vec![Arg::Void, Arg::Var(1), Arg::Var(2)], vec![1])]).is_err());
+    }
+    // Without instances, a request on one is no request on these relations.
+    let without = ColumnEngine::new(Cpu, &fixture()).unwrap();
+    assert!(without.evaluate(&batch[..1]).is_err());
+}

@@ -45,7 +45,7 @@ fn main() -> ExitCode {
     // Optional: evaluate the batches of `@gpu all` on a device instead of `cpu`.
     let mut config = Config::default();
     if let Ok(device) = std::env::var("STREAMLOG_DEVICE") {
-        match streamlog_devices::engine(&device, &code.extensions()) {
+        match streamlog_devices::engine(&device, &code.extensions(), code.instances()) {
             Ok(engine) => config.engine = Some(engine),
             Err(why) => {
                 eprintln!("device {device}: {why}");

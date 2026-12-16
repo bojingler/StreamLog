@@ -173,12 +173,12 @@ Notes.
   `tabled all` over a predicate that only v0.12 makes eligible runs on both machines (the
   parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
   values of the relation positions, and keeps it for the run). An `@gpu all` over one
-  runs on both machines unless it reaches relation positions (the parallel runtime since
-  0.2.28 for negated calls, which the bulk engine evaluates as anti-joins on every device,
-  and since 0.2.29 for aggregates and computed values, whose predicates the CPU computes
-  at load and the bulk engine reads as tables); over one with relation positions it runs
-  on the reference machine only, and the parallel runtime refuses it with a message that
-  says so, until the bulk engine evaluates them. `streamlog explain` shows the derivations
+  runs on both machines (the parallel runtime since 0.2.28 for negated calls, which the
+  bulk engine evaluates as anti-joins on every device; since 0.2.29 for aggregates and
+  computed values, whose predicates the CPU computes at load and the bulk engine reads as
+  tables; and since 0.2.32 for relation positions: the CPU computes an instance when a
+  batch first names it, and the bulk engine reads it as a table of its own,
+  `docs/device-abi.md`, *Instances*). `streamlog explain` shows the derivations
   of their answers (0.2.27, *Explanations*); `streamlog plan` shows a negated call as an
   anti-join and a predicate computed on the CPU as a table.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
@@ -1592,7 +1592,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.31 (alpha), commit 28dad7b, specification v0.11
+streamlog 0.2.32 (alpha), commit 9308e52, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
@@ -1673,7 +1673,7 @@ walked without recursion everywhere.
 that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
 `Policy` of size and timeout, or `None` for no batches: `@gpu all` is then evaluated at its
 own transition), `engine` (the evaluator of the batches, from
-`streamlog_devices::engine(name, &code.extensions())`; without one, the `cpu` device),
+`streamlog_devices::engine(name, &code.extensions(), code.instances())`; without one, the `cpu` device),
 `record` (a log for the batch record of the test mode), and `budget`: the transitions the
 run may take before it pauses (`Event::Paused`), steps of pure searches included. A worker
 takes the transitions of a turn from the budget before the turn and gives back what it did

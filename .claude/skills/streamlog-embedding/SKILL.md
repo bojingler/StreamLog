@@ -91,7 +91,7 @@ Other calls on `Machine`:
 | `max_tasks` | live tasks before a resource stop | 1,000,000 |
 | `jitter` | `Some(seed)`: random turn lengths, to shake out schedule assumptions in tests | `None` |
 | `batch` | `Some(Policy { size, timeout })` batches `@gpu all`; `None` evaluates each at its own step | size 256, timeout 1 ms |
-| `engine` | `Some(streamlog_devices::engine(name, &code.extensions())?)` evaluates batches on a device | `cpu` |
+| `engine` | `Some(streamlog_devices::engine(name, &code.extensions(), code.instances())?)` evaluates batches on a device (`instances` are the relation instances that requests may name, computed at the request) | `cpu` |
 | `record` | test mode only | `None` |
 
 A complete host, which compiles against the crates and runs on `cpu` and `metal`, is in

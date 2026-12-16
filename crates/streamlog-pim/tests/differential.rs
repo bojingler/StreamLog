@@ -407,7 +407,7 @@ fn ext_is_the_relation_the_reference_computes() {
 #[test]
 fn generated_v012_queries_give_the_events_of_the_reference() {
     let (mut compared, mut tabled, mut gpu, mut failures, mut nonempty) = (0, 0, 0, 0, 0);
-    let (mut negations, mut aggregates, mut sums, mut relational) = (0, 0, 0, 0);
+    let (mut negations, mut aggregates, mut sums, mut relational, mut gpu_relational) = (0, 0, 0, 0, 0);
     for seed in 0..runs() {
         let fragment = eligible_v012(&mut Rng::new(seed));
         let derived: String = fragment.decls.lines().filter(|l| l.contains(":-")).collect();
@@ -421,14 +421,6 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                     "once" | "if" => fragment.program_first(q, op),
                     _ => fragment.program(q, op),
                 };
-                // The bulk engine does not take relation positions yet (W5, slice 4); the
-                // generator writes none.
-                if op == "@gpu all"
-                    && load_formal(&src)
-                        .is_ok_and(|p| streamlog_check::gpu_query_with_relation_positions(&p).is_some())
-                {
-                    continue;
-                }
                 let (prog, code) = load(&src, &what);
                 let depth_first = !matches!(op, "tabled all" | "@gpu all");
                 gpu += (op == "@gpu all") as usize;
@@ -439,6 +431,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                 failures += expected.contains("err(fail)") as usize;
                 tabled += (op == "tabled all") as usize;
                 relational += (op == "tabled all" && q.call.starts_with("r0(")) as usize;
+                gpu_relational += (op == "@gpu all" && q.call.starts_with("r0(")) as usize;
                 let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
@@ -475,7 +468,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
         }
     }
     println!(
-        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all` ({relational} at set values of a relation position), {gpu} with `@gpu all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written ({sums} sums); {nonempty} non-empty extensions"
+        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all` ({relational} at set values of a relation position), {gpu} with `@gpu all` ({gpu_relational} at set values); {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written ({sums} sums); {nonempty} non-empty extensions"
     );
     assert!(
         tabled > 0
@@ -486,6 +479,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
             && aggregates > 0
             && sums > 0
             && relational > 0
+            && gpu_relational > 0
             && nonempty > 0,
         "the generated v0.12 programs are not varied enough"
     );

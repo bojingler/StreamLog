@@ -173,10 +173,11 @@ fn creates_values(prog: &Program, p: &Symbol) -> bool {
     })
 }
 
-/// The GPU-eligible predicates of a program that the bulk engine takes. Those that reach
-/// relation positions are left out, since their extensions depend on the sets of each
-/// query: a `tabled all` of one is evaluated when it asks (`relations`), and no `@gpu all`
-/// names one (`load` and `rules_with_origins` refuse the program otherwise).
+/// The GPU-eligible predicates of a program whose extensions are computed at load. Those
+/// that reach relation positions are left out, since their extensions depend on the sets
+/// of each query: they are computed when a query asks (`relations`), under `tabled all` by
+/// the task, under `@gpu all` for the bulk engine, which matches the requests on the
+/// device (`streamlog_delta::Instances`).
 fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
     let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
     let (mut computed, mut derived): (Vec<&Symbol>, Vec<&Symbol>) = (Vec::new(), Vec::new());
@@ -287,11 +288,6 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_with_relation_positions(prog) {
-        return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, has relation positions (specification v0.12), whose extensions depend on the sets each query passes, which the bulk engine does not evaluate yet"
-        ));
-    }
     let Taken { tables, computed, derived } = eligible(prog)?;
     let mut origins = Vec::new();
     let mut out = Rules::default();

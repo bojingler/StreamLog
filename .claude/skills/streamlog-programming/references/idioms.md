@@ -462,5 +462,5 @@ P₀ = (∃s:set(node)) (∃x:node) (s = tabled all(x : still(x))) . stuck⟨s�
 
 `still` is GPU-eligible by specification v0.12 (a negated call outside recursion), so
 `tabled all` computes it bottom-up, on both machines; `all(x : still(x))` gives the same set
-by search. `@gpu all` over it runs on the reference machine only (`streamlog ref run`):
-`streamlog run` refuses it, with a message, until a later release.
+by search. `@gpu all` over it runs as well, on both machines and every device, where the
+negated call is an anti-join.

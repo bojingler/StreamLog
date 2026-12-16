@@ -311,7 +311,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
     };
     let mut config = options.config.clone();
     if let Some(device) = &options.device {
-        match streamlog_devices::engine(device, &code.extensions()) {
+        match streamlog_devices::engine(device, &code.extensions(), code.instances()) {
             Ok(engine) => config.engine = Some(engine),
             Err(why) => {
                 out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));

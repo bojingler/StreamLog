@@ -290,27 +290,6 @@ impl Clause<'_> {
 /// positions, or a reachable clause with a negated call, an aggregate or a built-in with an
 /// output.
 pub fn needs_v012(prog: &Program, p: &Symbol) -> bool {
-    uses_v012(prog, p, false)
-}
-
-/// Whether the extension of the GPU-eligible `p` needs, of what v0.12 added, more than
-/// negated calls of tables, predicates and tests: relation positions, an aggregate, a
-/// built-in with an output, or a negated call of another built-in. The bulk engine
-/// evaluates negated calls (since 0.2.28, W5 slice 4a), not yet the rest.
-pub fn needs_v012_beyond_negation(prog: &Program, p: &Symbol) -> bool {
-    uses_v012(prog, p, true)
-}
-
-/// Whether `p` reaches a predicate with relation positions (`+set(ρ)` parameters, §3.6),
-/// whose extension depends on the sets a query passes. The bulk engine evaluates `ext(p)`
-/// once, at load, so it does not take them yet (W5, slice 4).
-pub fn reaches_relation_positions(prog: &Program, p: &Symbol) -> bool {
-    reach(prog, p)
-        .iter()
-        .any(|q| prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In)))
-}
-
-fn uses_v012(prog: &Program, p: &Symbol, negation_allowed: bool) -> bool {
     reach(prog, p).iter().any(|q| {
         prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In))
             || prog.clauses.get(q).into_iter().flatten().any(|c| {
@@ -318,13 +297,7 @@ fn uses_v012(prog: &Program, p: &Symbol, negation_allowed: bool) -> bool {
                 loop {
                     match g {
                         Goal::True => return false,
-                        Goal::Agg(..) => return true,
-                        Goal::Not(q, rest) => {
-                            if !negation_allowed || builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
-                                return true;
-                            }
-                            g = rest;
-                        }
+                        Goal::Agg(..) | Goal::Not(..) => return true,
                         Goal::Call(q, rest) => {
                             if builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
                                 return true;
@@ -338,20 +311,21 @@ fn uses_v012(prog: &Program, p: &Symbol, negation_allowed: bool) -> bool {
     })
 }
 
+/// Whether `p` reaches a predicate with relation positions (`+set(ρ)` parameters, §3.6),
+/// whose extension depends on the sets a query passes: it is computed when a query asks,
+/// not at load.
+pub fn reaches_relation_positions(prog: &Program, p: &Symbol) -> bool {
+    reach(prog, p)
+        .iter()
+        .any(|q| prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In)))
+}
+
 /// The first predicate that a `tabled all` or `@gpu all` of the program queries and whose
 /// extension needs what v0.12 added ([`needs_v012`]), with the place of the query. A
 /// predicate that only `all`, `once` and `if` query runs as before, whatever the wider
 /// fragment says of it.
 pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
     query_needing(prog, &[AllKind::Tabled, AllKind::Gpu], needs_v012)
-}
-
-/// The first predicate that an `@gpu all` of the program queries and that reaches relation
-/// positions ([`reaches_relation_positions`]), with the place of the query: the parallel
-/// runtime evaluates `tabled all` over every GPU-eligible predicate, and the bulk engine
-/// everything of v0.12 but relation arguments (W5, slice 4).
-pub fn gpu_query_with_relation_positions(prog: &Program) -> Option<(Symbol, String)> {
-    query_needing(prog, &[AllKind::Gpu], reaches_relation_positions)
 }
 
 fn query_needing(

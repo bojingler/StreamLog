@@ -5,10 +5,11 @@
 //! one first-in first-out run queue ([`rt`]). Each task is a resumable interpreter state
 //! with its own binding store ([`task`], [`store`]); pure queries run on a trail-based
 //! depth-first engine ([`engine`]); `tabled all` and `@gpu all` read `ext(p)`, computed
-//! once at load by semi-naive iteration ([`tabled`]). A predicate that only specification
-//! v0.12 makes GPU-eligible has its extension computed when a `tabled all` first asks for
-//! it, at the values of its relation positions, by strata and components ([`relations`]),
-//! and kept for the run. The requests of `@gpu all` queries
+//! once at load by semi-naive iteration ([`tabled`]). A predicate whose extension depends
+//! on the sets a query passes (relation positions, specification v0.12) has it computed
+//! when a `tabled all` or an `@gpu all` first asks for it, at the values of its relation
+//! positions, by strata and components ([`relations`]), and kept for the run. The requests
+//! of `@gpu all` queries
 //! go through the batcher of `streamlog-delta` and are evaluated together; the annotation
 //! does not change a result (Theorem 4(a)).
 //!
@@ -119,7 +120,6 @@ pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
                 .map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))?;
             return load(&expanded);
         }
-        refuse_v012(prog)?;
         let on_cores = tabled::rules(prog).and_then(|rules| {
             let evaluation = streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules)?;
             Ok(tabled::extensions_of(rules, evaluation.ext))
@@ -141,27 +141,10 @@ pub fn load_with(
     prog: &Program,
     evaluate: &dyn Fn(&streamlog_delta::datalog::Rules) -> Result<ExtRows, String>,
 ) -> Result<Arc<Code>, String> {
-    refuse_v012(prog)?;
     let rules = tabled::rules(prog)?;
     let derived = evaluate(&rules)?;
     let extensions = tabled::extensions_of(rules, derived);
     Ok(Arc::new(code::compile(prog, extensions)?))
-}
-
-/// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), and
-/// `tabled all` evaluates `ext(p)(V̄)` of every GPU-eligible predicate ([`relations`]); the
-/// bulk engine evaluates negated calls (W5, slice 4a) and reads the predicates with
-/// aggregates and computed values as tables computed at load (4b), but until it evaluates
-/// relation arguments, whose extensions depend on the sets of each query, a program with an
-/// `@gpu all` on a predicate with relation positions is refused when it is loaded. Such a
-/// predicate still runs under `tabled all`, `all`, `once` and `if`.
-fn refuse_v012(prog: &Program) -> Result<(), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_with_relation_positions(prog) {
-        return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, has relation positions (specification v0.12), whose extensions depend on the sets each query passes, which the bulk engine does not evaluate yet; `tabled all` evaluates it"
-        ));
-    }
-    Ok(())
 }
 
 /// The rows of predicates by name.

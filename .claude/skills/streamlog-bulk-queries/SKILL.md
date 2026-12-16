@@ -50,14 +50,15 @@ built-ins, negated calls and aggregates, with values computed only outside recur
 all` over such a predicate: `streamlog run` computes its extension when the query first
 asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
 again with the same sets costs nothing. `@gpu all` over such a predicate runs on every
-device too, unless it has relation parameters: the bulk engine evaluates `¬q(…)` as an
-anti-join against the complete relation of `q`, and a predicate with aggregates or
-computed values is computed on the CPU when the program is loaded and read by the device
-as a table (`plan` shows both). Over one with relation parameters, `@gpu all` runs on the
-reference machine only (`streamlog ref run`); `streamlog run` refuses it with a message
-saying so, until a later release evaluates those on the bulk engine. `explain` takes them
-all, showing a negated call as `¬p(a)`, `no row of p`, and an aggregate with its value and
-the rows it ranges over. For relation parameters write `tabled all`. Under `all`,
+device too: the bulk engine evaluates `¬q(…)` as an anti-join against the complete
+relation of `q`; a predicate with aggregates or computed values is computed on the CPU
+when the program is loaded and read by the device as a table (`plan` shows both); and a
+predicate with relation parameters is computed on the CPU when a batch first passes its
+sets, kept, and matched on the device as a table of its own, so many requests at the same
+sets share one computation. Counts, sums and arithmetic are not yet computed on the
+devices themselves. `explain` takes them all, showing a negated call as `¬p(a)`, `no row
+of p`, and an aggregate with its value and the rows it ranges over. `plan` shows only what
+is evaluated at load: a query over relation parameters has no plan. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both
 machines.
 

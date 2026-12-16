@@ -49,6 +49,17 @@ columns from tables and puts them side by side.
 ascend lexicographically by code (the order `≺` on tuples), all in one buffer, the
 *store*. It keeps the first column of every relation on the host.
 
+**Instances.** A predicate with relation positions (specification v0.12, §3.6), or one
+that reaches such a predicate, has no extension at load: its extension depends on the sets
+a query passes. A request on it names an instance `p[V̄]`, the predicate at the values of
+its relation positions. When a batch first names an instance, the CPU computes its rows
+(the tuples at the other positions) and the engine uploads them as a store of their own,
+with a numbering of their own: a request reads one relation, so codes need to be ranks only
+within the relation it reads, and nothing on the device compares codes of two stores. The
+request is renumbered to the instance's columns (the relation arguments are values, and
+leave the pattern), its constants are coded by the instance's numbering, and the answer is
+decoded by it. The instance's store is kept for later batches (since 0.2.32).
+
 ## Requests
 
 A task at `d = @gpu all(t : p(ū))` yields a **request**. The engine classifies each argument
@@ -75,7 +86,9 @@ rows give distinct elements, but not in canonical order in general (the template
 
 A **batch** is a list of requests, on one relation or on several. A device evaluates a batch
 as a whole: the work is laid out over all (request, row) pairs at once, not request by
-request.
+request. The requests on one store form the plans of that store: the requests on the
+extensions computed at load, and those on each instance. A batch with requests on several
+stores is still one evaluation on one device, which the batch record names (G32).
 
 Some requests are answered without the device: a void request, a request with a constant
 that has no code, and a request on a relation without rows have the empty answer. A
@@ -179,7 +192,9 @@ the CPU computes its extension at load, exactly, and the device reads it as a ta
 (`Rules::computed`), coded like the others, so its values have codes in the canonical order
 like every constant (since 0.2.29). Grouped reductions and arithmetic on the device, with
 values that the dictionary does not have before the evaluation, are a later change to
-this contract.
+this contract, decided on 2026-12-16 (ROADMAP, *Decided*, item 34): first a column of type
+`int` holds the number itself, in an order-preserving 32-bit form, instead of a code; then
+the primitives `reduce` and `arith`.
 
 The derived predicates are evaluated by the strongly connected components of their
 dependency graph, each component after the components it reads, whose relations are then

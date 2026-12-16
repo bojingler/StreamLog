@@ -53,6 +53,43 @@ impl Request {
     pub fn projected(&self, row: &[Term]) -> Vec<Term> {
         self.project.iter().map(|k| row[*k].clone()).collect()
     }
+
+    /// The request as one on the relation instance `p[V̄]` (specification v0.12, §3.6),
+    /// where `inputs` are the relation positions of `p`, ascending: the values `V̄` at
+    /// them, and the request over the other columns, which are the columns of the
+    /// instance's rows, renumbered. The answer to the one is the answer to the other: the
+    /// projected columns are output columns, in the same order.
+    pub fn at_instance(&self, inputs: &[usize]) -> Result<(Vec<Term>, Request), String> {
+        let mut vs = Vec::with_capacity(inputs.len());
+        for &i in inputs {
+            match self.args.get(i) {
+                Some(Arg::Const(v)) => vs.push(v.clone()),
+                // The modes make a relation argument ground at the query (§3.6).
+                _ => {
+                    return Err(format!(
+                        "the relation argument in column {i} of `{}` is not a value",
+                        self.pred
+                    ));
+                }
+            }
+        }
+        let outputs: Vec<usize> = (0..self.args.len()).filter(|j| !inputs.contains(j)).collect();
+        let column = |k: usize| {
+            outputs
+                .iter()
+                .position(|o| *o == k)
+                .ok_or_else(|| format!("column {k} of the request on `{}` is a relation position", self.pred))
+        };
+        let mut args = Vec::with_capacity(outputs.len());
+        for &j in &outputs {
+            args.push(match &self.args[j] {
+                Arg::Var(k) => Arg::Var(column(*k)?),
+                other => other.clone(),
+            });
+        }
+        let project = self.project.iter().map(|k| column(*k)).collect::<Result<_, _>>()?;
+        Ok((vs, Request { pred: self.pred.clone(), args, project }))
+    }
 }
 
 /// The answer to a request: the distinct projections of the matching rows, ascending in

@@ -141,11 +141,11 @@ suites.
   cores, and in 1.25 s on an RTX 4090, the fastest device of its machine at every size.
   Negation, aggregates, computed values and relations passed as arguments in rules
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
-  all` on every device (an anti-join), aggregates and computed values under `@gpu all`
-  (computed on the CPU at load); tables read from files and results written to them; an
+  all` on every device (an anti-join), aggregates, computed values and relations as
+  arguments under `@gpu all` (their rows computed on the CPU, at load or at the first
+  request of an instance); tables read from files and results written to them; an
   explanation of each answer.
-- **Missing.** Relations as arguments under `@gpu all`; aggregates and arithmetic computed
-  on the devices themselves; facts that change while the program runs; the cores of a large
+- **Missing.** Aggregates and arithmetic computed on the devices themselves; facts that change while the program runs; the cores of a large
   machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
 
 ### All three at once
@@ -364,16 +364,16 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.31`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.32`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
 the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime
 since `0.2.25`, `tabled all` over the wider fragment there since `0.2.26`, `explain` of
 its derivations since `0.2.27`, negated calls on the bulk engine and every device since
-`0.2.28`, and `@gpu all` over aggregates and computed values since `0.2.29` (their values
-computed on the CPU at load); `@gpu all` over relation arguments runs on the reference
-machine only, until the bulk engine evaluates them. The
+`0.2.28`, `@gpu all` over aggregates and computed values since `0.2.29` (their values
+computed on the CPU at load), and over relation arguments since `0.2.32` (each instance
+computed on the CPU when a request first names it). The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -580,10 +580,11 @@ G22–G33 pass on it), the negated calls and aggregates of the parallel runtime 
 aggregates give the same events on both machines), `explain` of their derivations since
 `0.2.27`, negated calls on the bulk engine since `0.2.28` (anti-joins, on every device; G22–G24
 under `@gpu all` pass), aggregates and computed values under `@gpu all` since `0.2.29`
-(computed on the CPU at load and read as tables; G25–G30 pass), then relation arguments on
-the bulk engine, grouped reductions and arithmetic on the devices themselves, and the
-proofs; until the bulk engine evaluates relation arguments, the parallel runtime refuses an
-`@gpu all` over a predicate with them when the program is loaded.
+(computed on the CPU at load and read as tables; G25–G30 pass), and relation arguments on
+the bulk engine since `0.2.32` (each instance computed on the CPU at its first request, a
+store with a dictionary of its own on the device; G31–G33 pass, and with them every case of
+the suite on both machines). Grouped reductions and arithmetic on the devices themselves
+follow, as the owner decided on 2026-12-16 (*Decided*, item 34), and the proofs.
 
 ## 0.4 — Systems that stay up
 
@@ -900,6 +901,19 @@ user and, where it reached the language, by specification v0.11:
     `0.2.9`, sources in UTF-16 and UTF-32 in `0.2.10`, decimals read in `0.2.11`, sets
     written to files in `0.2.12`, `streamlog explain` in `0.2.13`, `streamlog plan` and
     `--bulk-report` in `0.2.14`.
+34. **Values on the device** (W5, slice 4), decided by the owner on 2026-12-16 from a
+    design note outside the repository. A device code stays the rank of a constant in a
+    dictionary fixed before the evaluation. Relation arguments get a dictionary per
+    instance, with no change to the device contract (`0.2.32`). The values that counts,
+    sums and arithmetic make get typed columns: a column of type `int` holds the number
+    itself, in an order-preserving 32-bit form, and a value outside 32 bits sends the
+    evaluation to the CPU with a diagnostic. Typed columns come first and alone, with no
+    new primitive, so that their risk is isolated; then a primitive `reduce` (count, sum,
+    least, greatest per group; `min` and `max` over codes are fine, since codes are ranks)
+    and a primitive `arith` (a row whose result overflows or divides by zero is dropped,
+    as a built-in without a completion has none). Of the alternatives, a value column
+    beside each code column is the only one that would also cover `rat`: it stays open in
+    case rationals matter for analytics, and is not where the work starts.
 
 ## Standing work
 

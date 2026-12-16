@@ -9,17 +9,27 @@
 //! projected columns), `sort`, `gather`, `unique`, `scan`, `compact`, `gather` (the
 //! distinct rows of every request, ascending). One download brings the rows of all
 //! requests back; the CPU splits them by request and decodes them.
+//!
+//! A predicate whose extension depends on the sets a query passes (relation positions,
+//! specification v0.12, §3.6) has no extension at load. A request on one names an instance
+//! `p[V̄]`: its rows are computed on the CPU when a batch first asks for it
+//! ([`Instances`]), and uploaded as a store of its own, numbered by a dictionary of its
+//! own. A request reads one relation, so codes need to be ranks only within the relation
+//! it reads; the requests of a batch on one store form its plans. The instances are kept,
+//! like their rows on the CPU.
 
 use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
-use crate::engine::{Engine, Rows};
+use crate::engine::{Engine, Instances, Rows, instance_of};
 use crate::request::{Answer, Arg, Request};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use streamlog_core::{Symbol, Term, canon_cmp};
 
 /// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two
 /// constants of one type. One numbering serves all types, because a column holds values of
 /// one type and only values of one column, or of two columns of one type, are compared.
+/// The relations computed at load share one; an instance has its own.
 #[derive(Clone, Debug, Default)]
 pub struct Dictionary {
     constants: Vec<Term>,
@@ -75,11 +85,56 @@ impl Relation {
 /// The most pairs one plan may have. Lengths on a device are below 2³².
 const MAX_PAIRS: usize = 1 << 28;
 
-pub struct ColumnEngine<D: Device> {
-    device: D,
+/// Relations on the device, in one buffer, and the dictionary of their codes.
+struct Store<B> {
     dictionary: Dictionary,
     relations: BTreeMap<Symbol, Relation>,
-    store: D::Buffer,
+    buffer: B,
+}
+
+impl<B> Store<B> {
+    /// The relations `ext`, coded by one dictionary and uploaded as one buffer.
+    fn new<D: Device<Buffer = B>>(device: &D, ext: &BTreeMap<Symbol, Rows>) -> Result<Store<B>, String> {
+        let dictionary = Dictionary::of(ext.values().flat_map(|rows| rows.iter()))?;
+        let mut store: Vec<u32> = Vec::new();
+        let mut relations = BTreeMap::new();
+        for (name, rows) in ext {
+            let arity = rows.first().map_or(0, Vec::len);
+            let at = store.len();
+            for j in 0..arity {
+                for row in rows.iter() {
+                    let code = row.get(j).and_then(|c| dictionary.code(c));
+                    store.push(
+                        code.ok_or_else(|| format!("a row of `{name}` does not have {arity} constants"))?,
+                    );
+                }
+            }
+            let first = if arity == 0 { Vec::new() } else { store[at..at + rows.len()].to_vec() };
+            if !first.is_sorted() {
+                return Err(format!("the rows of `{name}` do not ascend"));
+            }
+            relations.insert(name.clone(), Relation { at, rows: rows.len(), arity, first });
+        }
+        if store.len() as u64 >= u64::from(NONE) {
+            return Err("the relations do not fit in one buffer".into());
+        }
+        let buffer = device.upload(&store)?;
+        Ok(Store { dictionary, relations, buffer })
+    }
+}
+
+/// A relation instance `p[V̄]`: the predicate and the values at its relation positions.
+type Instance = (Symbol, Vec<Term>);
+
+pub struct ColumnEngine<D: Device> {
+    device: D,
+    /// The extensions computed at load.
+    load: Store<D::Buffer>,
+    /// Where the rows of relation instances come from.
+    instances: Option<Arc<dyn Instances>>,
+    /// The instances that batches asked for, each a store of its own (register C21 of the
+    /// project: they are never released).
+    kept: Mutex<BTreeMap<Instance, Arc<Store<D::Buffer>>>>,
     /// The most pairs of one plan; a larger batch is evaluated as several plans.
     pub max_pairs: usize,
 }
@@ -115,51 +170,57 @@ impl Plan {
 impl<D: Device> ColumnEngine<D> {
     /// `ext` maps every GPU-eligible predicate to its extension: distinct rows, ascending.
     pub fn new(device: D, ext: &BTreeMap<Symbol, Rows>) -> Result<ColumnEngine<D>, String> {
-        let dictionary = Dictionary::of(ext.values().flat_map(|rows| rows.iter()))?;
-        let mut store: Vec<u32> = Vec::new();
-        let mut relations = BTreeMap::new();
-        for (name, rows) in ext {
-            let arity = rows.first().map_or(0, Vec::len);
-            let at = store.len();
-            for j in 0..arity {
-                for row in rows.iter() {
-                    let code = row.get(j).and_then(|c| dictionary.code(c));
-                    store.push(
-                        code.ok_or_else(|| format!("a row of `{name}` does not have {arity} constants"))?,
-                    );
-                }
-            }
-            let first = if arity == 0 { Vec::new() } else { store[at..at + rows.len()].to_vec() };
-            if !first.is_sorted() {
-                return Err(format!("the rows of `{name}` do not ascend"));
-            }
-            relations.insert(name.clone(), Relation { at, rows: rows.len(), arity, first });
-        }
-        if store.len() as u64 >= u64::from(NONE) {
-            return Err("the relations do not fit in one buffer".into());
-        }
-        let store = device.upload(&store)?;
-        Ok(ColumnEngine { device, dictionary, relations, store, max_pairs: MAX_PAIRS })
+        let load = Store::new(&device, ext)?;
+        Ok(ColumnEngine { device, load, instances: None, kept: Mutex::default(), max_pairs: MAX_PAIRS })
     }
 
+    /// The engine that also answers requests on the relation instances of `instances`.
+    pub fn with_instances(mut self, instances: Option<Arc<dyn Instances>>) -> ColumnEngine<D> {
+        self.instances = instances;
+        self
+    }
+
+    /// The dictionary of the extensions computed at load.
     pub fn dictionary(&self) -> &Dictionary {
-        &self.dictionary
+        &self.load.dictionary
     }
 
-    /// The relations on the device, as one buffer.
+    /// The extensions computed at load, on the device, as one buffer.
     pub fn store(&self) -> &D::Buffer {
-        &self.store
+        &self.load.buffer
     }
 
-    /// The plans of a batch. A request whose answer is empty whatever the rows are (an
-    /// argument that no constant unifies with, a constant that occurs in no row, an empty
-    /// range of the first column) is in no plan.
+    /// The plans of a batch over the extensions computed at load. A request whose answer
+    /// is empty whatever the rows are (an argument that no constant unifies with, a
+    /// constant that occurs in no row, an empty range of the first column) is in no plan.
     pub fn plans(&self, batch: &[Request]) -> Result<Vec<Plan>, String> {
+        let requests: Vec<(usize, &Request)> = batch.iter().enumerate().collect();
+        self.plans_on(&self.load, &requests)
+    }
+
+    /// The store of the instance `p[V̄]`, uploaded when a batch first asks for it.
+    fn instance(&self, p: &Symbol, vs: &[Term]) -> Result<Arc<Store<D::Buffer>>, String> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let key: Instance = (p.clone(), vs.to_vec());
+        if let Some(store) = kept.get(&key) {
+            return Ok(store.clone());
+        }
+        let Some(instances) = &self.instances else {
+            return Err(format!("`{p}` has no extension: it is not GPU-eligible"));
+        };
+        let rows = instances.rows(p, vs)?;
+        let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
+        kept.insert(key, store.clone());
+        Ok(store)
+    }
+
+    /// The plans of the requests `(slot, request)` on one store.
+    fn plans_on(&self, store: &Store<D::Buffer>, batch: &[(usize, &Request)]) -> Result<Vec<Plan>, String> {
         let mut plans = Vec::new();
         let (mut heads, mut body, mut sent, mut pairs) = (Vec::new(), Vec::new(), Vec::new(), 0);
-        for (slot, request) in batch.iter().enumerate() {
+        for &(slot, request) in batch {
             let (heads_before, body_before) = (heads.len(), body.len());
-            let more = self.lower(request, &mut heads, &mut body, pairs)?;
+            let more = self.lower(store, request, &mut heads, &mut body, pairs)?;
             if more == 0 {
                 continue;
             }
@@ -172,7 +233,7 @@ impl<D: Device> ColumnEngine<D> {
                 body.truncate(body_before);
                 plans.push(Plan { data: assemble(&heads, &body), pairs, sent: std::mem::take(&mut sent) });
                 (heads, body, pairs) = (Vec::new(), Vec::new(), 0);
-                self.lower(request, &mut heads, &mut body, pairs)?;
+                self.lower(store, request, &mut heads, &mut body, pairs)?;
             }
             sent.push(Sent { slot, width: request.project.len() });
             pairs += more;
@@ -187,12 +248,13 @@ impl<D: Device> ColumnEngine<D> {
     /// whatever the device says. Returns the number of its pairs.
     fn lower(
         &self,
+        store: &Store<D::Buffer>,
         request: &Request,
         heads: &mut Vec<u32>,
         body: &mut Vec<u32>,
         pairs: usize,
     ) -> Result<usize, String> {
-        let Some(rel) = self.relations.get(&request.pred) else {
+        let Some(rel) = store.relations.get(&request.pred) else {
             return Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred));
         };
         // A relation without rows has no arity of its own; nothing matches in it.
@@ -214,7 +276,7 @@ impl<D: Device> ColumnEngine<D> {
                 Arg::Var(k) if *k < j => (SAME, rel.column(*k)),
                 Arg::Var(k) => return Err(format!("column {j} refers to the later column {k}")),
                 // A constant that occurs in no row has no code: no row can match.
-                Arg::Const(c) => match self.dictionary.code(c) {
+                Arg::Const(c) => match store.dictionary.code(c) {
                     Some(code) => (CONST, code),
                     None => return Ok(0),
                 },
@@ -257,18 +319,18 @@ impl<D: Device> ColumnEngine<D> {
     }
 
     /// Evaluates one plan and writes the answers of its requests.
-    fn run(&self, plan: &Plan, answers: &mut [Answer]) -> Result<(), String> {
+    fn run(&self, store: &Store<D::Buffer>, plan: &Plan, answers: &mut [Answer]) -> Result<(), String> {
         let d = &self.device;
         let (pairs, sent, width) = (plan.pairs, &plan.sent, plan.width());
         let cols = 1 + width;
         let plan = d.upload(&plan.data)?;
-        let flags = d.matches(&self.store, &plan, pairs)?;
+        let flags = d.matches(&store.buffer, &plan, pairs)?;
         let (positions, found) = d.scan(&flags, pairs)?;
         if found == 0 {
             return Ok(());
         }
         let matching = d.compact(&flags, &positions, pairs, found)?;
-        let rows = d.project(&self.store, &plan, &matching, found, width)?;
+        let rows = d.project(&store.buffer, &plan, &matching, found, width)?;
         let order = d.sort(&rows, found, cols)?;
         let sorted = d.gather(&rows, found, cols, &order, found)?;
         let first = d.unique(&sorted, found, cols)?;
@@ -291,7 +353,7 @@ impl<D: Device> ColumnEngine<D> {
             let mut row = Vec::with_capacity(s.width);
             for w in 0..s.width {
                 let code = data[(1 + w) * distinct + u];
-                let Some(c) = self.dictionary.constant(code) else {
+                let Some(c) = store.dictionary.constant(code) else {
                     return Err(format!("the device returned {code}, which is no code"));
                 };
                 row.push(c.clone());
@@ -326,8 +388,28 @@ impl<D: Device> Engine for ColumnEngine<D> {
 
     fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
         let mut answers = vec![Answer::default(); batch.len()];
-        for plan in self.plans(batch)? {
-            self.run(&plan, &mut answers)?;
+        // The requests by the store they read: the extensions computed at load, or an
+        // instance, each request renumbered to the instance's own columns.
+        let mut at_load = Vec::new();
+        let mut at_instances: BTreeMap<Instance, Vec<(usize, Request)>> = BTreeMap::new();
+        for (slot, request) in batch.iter().enumerate() {
+            let known = self.load.relations.contains_key(&request.pred);
+            match instance_of(request, known, self.instances.as_ref())? {
+                None => at_load.push((slot, request)),
+                Some((vs, at)) => {
+                    at_instances.entry((request.pred.clone(), vs)).or_default().push((slot, at))
+                }
+            }
+        }
+        for plan in self.plans_on(&self.load, &at_load)? {
+            self.run(&self.load, &plan, &mut answers)?;
+        }
+        for ((p, vs), requests) in &at_instances {
+            let store = self.instance(p, vs)?;
+            let requests: Vec<(usize, &Request)> = requests.iter().map(|(slot, r)| (*slot, r)).collect();
+            for plan in self.plans_on(&store, &requests)? {
+                self.run(&store, &plan, &mut answers)?;
+            }
         }
         Ok(answers)
     }

@@ -312,7 +312,7 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
     }
     if streamlog_check::reaches_relation_positions(&prog, &q) {
         eprintln!(
-            "streamlog: the query is over predicates with relation positions (specification v0.12), whose extensions depend on the sets of each query; the bulk engine does not evaluate them yet"
+            "streamlog: the query is over predicates with relation positions (specification v0.12), whose extensions depend on the sets of each query: they are computed on the CPU when a query asks, and plan shows the evaluation of ext(p) at load"
         );
         return ExitCode::from(EX_USAGE);
     }

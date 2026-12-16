@@ -552,7 +552,7 @@ fn batches(options: &Options) -> Result<(), String> {
     println!("  {:<8} {:>14} {:>10} {:>14}", "device", "answer rows", "seconds", "requests/s");
     let mut reference: Option<Vec<usize>> = None;
     for device in &devices(options) {
-        let engine = streamlog_devices::engine(device, &ext)?;
+        let engine = streamlog_devices::engine(device, &ext, None)?;
         let (mut times, mut counts) = (Vec::new(), Vec::new());
         for _ in 0..options.runs {
             let started = Instant::now();

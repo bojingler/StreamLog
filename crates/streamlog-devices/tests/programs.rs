@@ -137,7 +137,8 @@ fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, boo
     let expected = reference(&prog, what);
     let failure = expected.iter().any(|l| l == "err(fail)");
     let nonempty = expected.iter().any(|l| l.contains("!{") && !l.contains("!{}"));
-    let on_device = engine(device, &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let on_device =
+        engine(device, &code.extensions(), code.instances()).unwrap_or_else(|e| panic!("{what}: {e}"));
 
     // Under the machine's own scheduler: the flush conditions fire by themselves.
     let config =
@@ -188,26 +189,27 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
 #[test]
 fn a_generated_v012_query_gives_the_events_of_the_reference_on_every_device() {
     for device in devices() {
-        let (mut compared, mut negating, mut nonempty) = (0, 0, 0);
+        let (mut compared, mut negating, mut nonempty, mut relational) = (0, 0, 0, 0);
         for seed in 0..runs() {
             let fragment = eligible_v012(&mut Rng::new(3000 + seed));
             for (i, task) in tasks(&fragment).iter().enumerate() {
                 let src = format!("{}\nmain = {task}\n", fragment.decls);
                 let Ok(prog) = streamlog_syntax::load_formal(&src) else { panic!("{src}") };
-                if streamlog_check::gpu_query_with_relation_positions(&prog).is_some() {
-                    continue;
-                }
                 let what = format!("`{device}`, v0.12 seed {seed}, task {i}");
                 let (_, rows) = compare(device, &src, seed, &what);
                 negating += streamlog_check::bulk_query_needs_v012(&prog).is_some() as usize;
+                relational += task.contains("r0(") as usize;
                 nonempty += rows as usize;
                 compared += 1;
             }
         }
         eprintln!(
-            "`{device}`: {compared} v0.12 programs compared, {negating} of them over negated calls or aggregates; {nonempty} report rows"
+            "`{device}`: {compared} v0.12 programs compared, {negating} of them over negated calls or aggregates, {relational} over relation instances; {nonempty} report rows"
         );
-        assert!(compared > 0 && negating > 0 && nonempty > 0, "the generated queries are not varied enough");
+        assert!(
+            compared > 0 && negating > 0 && nonempty > 0 && relational > 0,
+            "the generated queries are not varied enough"
+        );
     }
 }
 
@@ -232,7 +234,8 @@ fn many_queries_at_once_are_batched_and_each_task_gets_its_own_answer_on_every_d
             let all: Vec<String> = bodies.iter().flat_map(|t| vec![format!("( {t} )"); 3]).collect();
             let src = format!("{}\nmain = {}\n", fragment.decls, all.join("\n     | "));
             let (_, code) = load(&src, device, &what);
-            let on_device = engine(device, &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let on_device = engine(device, &code.extensions(), code.instances())
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
 
             let policies = [
                 Policy::default(),
@@ -312,7 +315,8 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
             ..Config::default()
         };
 
-        let xpu = xpu_engine(&code.extensions(), Route::Each).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let xpu = xpu_engine(&code.extensions(), code.instances(), Route::Each)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
         let (mut labels, batches) = device_run(&code, config(Arc::new(xpu)), &members, &what);
         labels.sort();
         assert_eq!(labels, expected, "{what}: some task did not get the events of its own query\n{src}");
@@ -321,7 +325,8 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
         }
 
         // A failing member first, then `cores`.
-        let cores = engine("cores", &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let cores =
+            engine("cores", &code.extensions(), code.instances()).unwrap_or_else(|e| panic!("{what}: {e}"));
         let broken =
             Xpu::new(vec![(Arc::new(Failing), 1.0), (cores, 1.0)], Route::Each).expect("two members");
         let machine = Pim::start(code.clone(), config(Arc::new(broken)));

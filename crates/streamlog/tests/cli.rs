@@ -141,7 +141,8 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
         }
     }
     // A predicate with a relation position: its extension depends on the set each query
-    // passes, which the bulk engine does not take yet.
+    // passes. The bulk engine reads the instance, computed when the batch asks for it, as a
+    // relation of its own.
     let hop = program(
         "v012-hop.sl",
         "data node = a | b | c\n\
@@ -153,10 +154,14 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     );
     let ran = run(&["ref", "run"], &hop, &[], "");
     assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!{b,c}\n"), "{}", ran.stderr);
-    let ran = run(&["run"], &hop, &[], "");
-    assert_ne!(ran.status, 0, "{}", ran.stdout);
-    assert!(ran.stderr.contains("relation positions") && ran.stderr.contains("@gpu all"), "{}", ran.stderr);
-    assert_eq!(ran.stdout, "");
+    for device in ["cpu", "rows", "cores"] {
+        let ran = run(&["run"], &hop, &["--device", device], "");
+        assert_eq!(
+            (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+            (0, "out!{b,c}\n", ""),
+            "{device}"
+        );
+    }
 }
 
 /// S-NOT on the reference machine (§3.4): a negated call whose search takes more sub-steps
@@ -506,20 +511,16 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // reference machine runs them all. The parallel runtime runs B28–B34 and the ten cases
     // with `all` (0.2.25), the eleven with `tabled all` and G32's four scripts with it
     // (0.2.26), the three of negated calls, G22–G24, with `@gpu all` (0.2.28), and the six
-    // of aggregates and computed values, G25–G30 (0.2.29); not yet G31 and G33 with `@gpu
-    // all` (relation arguments, W5 slice 4), nor G32's, which would run in both batch shapes.
+    // of aggregates and computed values, G25–G30 (0.2.29), and those of relation arguments,
+    // G31 and G33 with `@gpu all` and G32's four scripts in both batch shapes (0.2.32).
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
-    let v012_pim_run = 7 + 10 + 11 + 4 + 3 + 6;
-    let v012_pim_deferred = 2 + 4 * 2;
-    for (machine, cases, deferred) in
-        [("pim", cases + 6 + v012_pim_run, v012_pim_deferred), ("psi", cases + v012_psi, 0)]
-    {
+    let v012_pim = 7 + 10 + 11 + 4 + 3 + 6 + 2 + 4 * 2;
+    for (machine, cases) in [("pim", cases + 6 + v012_pim), ("psi", cases + v012_psi)] {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
         assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);
         assert!(!ran.stdout.contains("FAIL"), "{machine}:\n{}", ran.stdout);
-        let line = format!("{deferred} cases of specification v0.12 not yet run on this machine");
-        assert_eq!(ran.stdout.contains(&line), deferred > 0, "{machine}:\n{}", ran.stdout);
+        assert!(!ran.stdout.contains("not yet run"), "{machine}:\n{}", ran.stdout);
     }
 }
 

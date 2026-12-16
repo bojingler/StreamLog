@@ -10,18 +10,58 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.31` (2026-12-16), the thirty-first push after the release `0.2.0`; `0.2.30`
-to `0.2.1` came before. The reference machine runs specification v0.12, which its author
-issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
-runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
-v0.12 makes eligible; `streamlog explain` shows their derivations. `@gpu all` runs over
-them too: the bulk engine evaluates negated calls on every device, and reads the
-predicates with aggregates and computed values as tables that the CPU computes at load.
-It does not take relation arguments yet, so the parallel runtime refuses an `@gpu all` over
-a predicate with relation positions, with a message. Work on `0.3.0` has begun: the proofs of the bulk
-layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
-(ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
-W5).
+Version `0.2.32` (2026-12-16), the thirty-second push after the release `0.2.0`; `0.2.31`
+to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
+2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
+conformance suite passes on the reference machine and on the parallel runtime, on every
+device. `streamlog explain` shows the derivations of v0.12. Under `@gpu all` the bulk engine
+evaluates negated calls on the device; the predicates with aggregates and computed values,
+and the instances of predicates with relation arguments, are computed on the CPU (at load,
+and at the first request of an instance) and read by the device as tables. Work on `0.3.0`
+has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
+decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
+slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
+values (item 34).
+
+### Added (0.2.32)
+
+- **W5, fourth slice, last part: relation arguments under `@gpu all`.** A predicate with
+  relation positions, or one that reaches such a predicate, has no extension at load: a
+  request on it names an instance `p[V̄]`, the predicate at the sets the query passes
+  (§3.6). When a batch first asks for an instance, its rows are computed on the CPU by
+  `relations.rs` (which keeps them, as for `tabled all`) and uploaded as a store of its own,
+  coded by a dictionary of its own: a request reads one relation, so codes need to be ranks
+  only within it, and the device contract is unchanged. The request is renumbered to the
+  instance's columns (`Request::at_instance`), and the requests of a batch on one store form
+  its plans, so two instances in one shared batch are one evaluation on one device (G32).
+  The instances are kept by the engine as well (register C21). The interface is the trait
+  `streamlog_delta::Instances`, which `streamlog_pim::relations::Relations` implements; the
+  engines take it (`ColumnEngine::with_instances`, `RowEngine::with_instances`). The
+  parallel runtime no longer refuses such a program: `streamlog conform` runs all 335 cases
+  on the parallel runtime, on cpu, rows, host, cores, Metal, OpenCL and xpu (Apple M4 Max),
+  0 failed, and no case is listed as not yet run. The generated v0.12 programs run their
+  queries at set values under `@gpu all` too: 300 of the 1,200 `@gpu all` runs of the
+  differential test, and 149 of 521 programs on every device. `tests/device.rs` holds
+  instances made by hand (constants that no extension at load has, an instance without
+  rows, one without a column of its own, a second batch that computes none). Six faults
+  injected into the new path (constants coded or decoded with the dictionary of the load,
+  instances kept by predicate alone, variables or the projection not renumbered, the
+  relation argument dropped) fail these tests. Verified on the Mac only: the Linux and
+  Windows machines were down, so CUDA did not run this version (CI ran the CPU devices
+  on Linux, macOS and Windows).
+
+### Changed (0.2.32)
+
+- `streamlog_devices::engine` and `xpu_engine` take the instances as an argument:
+  `engine(name, &code.extensions(), code.instances())` (`docs/syntax.md`, the embedding
+  skill and its example `host.rs`).
+- `streamlog plan` still shows the evaluation at load only; for a query over relation
+  positions it says that their extensions are computed on the CPU when a query asks.
+
+### Removed (0.2.32)
+
+- `streamlog_check::gpu_query_with_relation_positions` and `needs_v012_beyond_negation`,
+  which served the refusal and are used no longer.
 
 ### Added (0.2.31)
 

@@ -33,7 +33,7 @@ use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::engine::Rows;
-use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Parallel, RowEngine};
+use streamlog_delta::{ColumnEngine, Cores, Cpu, Engine, Host, Instances, Parallel, RowEngine};
 
 /// The names of the devices, in the order in which they are listed.
 pub const NAMES: [&str; 8] = ["cpu", "rows", "host", "cores", "metal", "opencl", "cuda", "xpu"];
@@ -160,10 +160,14 @@ fn calibration() -> Rules {
 }
 
 /// `xpu` with the given route over its members on this machine, with their speeds.
-pub fn xpu_engine(ext: &BTreeMap<Symbol, Rows>, route: xpu::Route) -> Result<xpu::Xpu, String> {
+pub fn xpu_engine(
+    ext: &BTreeMap<Symbol, Rows>,
+    instances: Option<Arc<dyn Instances>>,
+    route: xpu::Route,
+) -> Result<xpu::Xpu, String> {
     let members = xpu_speeds()
         .iter()
-        .map(|(name, speed)| engine(name, ext).map(|e| (e, *speed)))
+        .map(|(name, speed)| engine(name, ext, instances.clone()).map(|e| (e, *speed)))
         .collect::<Result<Vec<_>, _>>()?;
     xpu::Xpu::new(members, route)
 }
@@ -217,19 +221,26 @@ pub fn cores() -> Cores {
 }
 
 /// The engine that evaluates the batches of a program on the named device. `ext` is
-/// `ext(p)` for every GPU-eligible predicate of the program.
-pub fn engine(name: &str, ext: &BTreeMap<Symbol, Rows>) -> Result<Arc<dyn Engine>, String> {
+/// `ext(p)` for every GPU-eligible predicate of the program that has one at load;
+/// `instances` computes the rows of the relation instances that requests name
+/// (specification v0.12, §3.6), if the program has any.
+pub fn engine(
+    name: &str,
+    ext: &BTreeMap<Symbol, Rows>,
+    instances: Option<Arc<dyn Instances>>,
+) -> Result<Arc<dyn Engine>, String> {
+    let i = instances.clone();
     if let Some(ordinal) = cuda_ordinal(name) {
-        return Ok(Arc::new(ColumnEngine::new(cuda_at(ordinal)?, ext)?));
+        return Ok(Arc::new(ColumnEngine::new(cuda_at(ordinal)?, ext)?.with_instances(i)));
     }
     Ok(match name {
-        "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?),
-        "rows" => Arc::new(RowEngine::new(ext.clone())),
-        "host" => Arc::new(ColumnEngine::new(Parallel(Host), ext)?),
-        "cores" => Arc::new(ColumnEngine::new(cores(), ext)?),
-        "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?),
-        "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?),
-        "xpu" => Arc::new(xpu_engine(ext, xpu::Route::Finish)?),
+        "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?.with_instances(i)),
+        "rows" => Arc::new(RowEngine::new(ext.clone()).with_instances(i)),
+        "host" => Arc::new(ColumnEngine::new(Parallel(Host), ext)?.with_instances(i)),
+        "cores" => Arc::new(ColumnEngine::new(cores(), ext)?.with_instances(i)),
+        "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?.with_instances(i)),
+        "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?.with_instances(i)),
+        "xpu" => Arc::new(xpu_engine(ext, instances, xpu::Route::Finish)?),
         other => return Err(format!("there is no device `{other}`; the devices are {}", NAMES.join(", "))),
     })
 }

@@ -29,6 +29,37 @@ pub trait Engine: Send + Sync {
     }
 }
 
+/// The relation instances `p[V̄]` of specification v0.12 (§3.6). A predicate with
+/// relation positions, or one that reaches such a predicate, has no extension at load:
+/// its extension depends on the sets a query passes, and is computed when a request asks.
+/// The machine that runs the program supplies them; an engine keeps what it made of them.
+pub trait Instances: Send + Sync {
+    /// The relation positions of `p`, ascending, if its extension is computed at the
+    /// request (none for a predicate that only reaches relation positions); `None` if `p`
+    /// is not such a predicate.
+    fn inputs(&self, p: &Symbol) -> Option<Vec<usize>>;
+
+    /// `ext(p)(V̄)` at the values `vs` of its relation positions: the tuples at its other
+    /// positions, distinct and ascending in the canonical order.
+    fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<Rows, String>;
+}
+
+/// Where a request reads its rows: an extension computed at load, or an instance computed
+/// at the request (`Some` with its values and the request over its own columns).
+pub(crate) fn instance_of(
+    request: &Request,
+    at_load: bool,
+    instances: Option<&Arc<dyn Instances>>,
+) -> Result<Option<(Vec<Term>, Request)>, String> {
+    if at_load {
+        return Ok(None);
+    }
+    match instances.and_then(|i| i.inputs(&request.pred)) {
+        Some(inputs) => request.at_instance(&inputs).map(Some),
+        None => Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred)),
+    }
+}
+
 /// Of several devices, the one on which `work` more units would be finished first:
 /// `loads[i]` units are in flight on device `i`, which does `speeds[i]` units in the time
 /// the first does one. The first of equals; with equal speeds and loads, the devices in
@@ -48,12 +79,19 @@ impl std::fmt::Debug for dyn Engine {
 /// follows the definition directly and is the oracle for the engines that run on a device.
 pub struct RowEngine {
     ext: BTreeMap<Symbol, Rows>,
+    instances: Option<Arc<dyn Instances>>,
 }
 
 impl RowEngine {
     /// `ext` maps every GPU-eligible predicate to its extension.
     pub fn new(ext: BTreeMap<Symbol, Rows>) -> RowEngine {
-        RowEngine { ext }
+        RowEngine { ext, instances: None }
+    }
+
+    /// The engine that also answers requests on the relation instances of `instances`.
+    pub fn with_instances(mut self, instances: Option<Arc<dyn Instances>>) -> RowEngine {
+        self.instances = instances;
+        self
     }
 }
 
@@ -65,9 +103,15 @@ impl Engine for RowEngine {
     fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
         batch
             .iter()
-            .map(|request| match self.ext.get(&request.pred) {
-                Some(rows) => Ok(answer(request, rows)),
-                None => Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred)),
+            .map(|request| {
+                let rows = self.ext.get(&request.pred);
+                match instance_of(request, rows.is_some(), self.instances.as_ref())? {
+                    None => Ok(answer(request, rows.expect("an extension at load"))),
+                    Some((vs, at)) => {
+                        let instances = self.instances.as_ref().expect("instances");
+                        Ok(answer(&at, &instances.rows(&request.pred, &vs)?))
+                    }
+                }
             })
             .collect()
     }
