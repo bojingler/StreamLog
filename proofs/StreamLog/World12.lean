@@ -60,10 +60,10 @@ theorem HasTy.vw_subst {D : Decls} {Γ : Ctx} {t : Term} {τ : Ty}
       exact .set (fun v hv => (hvs v hv).weaken_names (fun n _ h => by simp [NCtx.empty] at h))
         hnf
 
-/-- **Inversion**: a term of a clause, typed in the empty world, whose instance is a value of
-`Δ` of its type, gives each of its variables a value of `Δ` of the variable's type. -/
-theorem HasTy.vw_inv {D : Decls} {Γ : Ctx} {t : Term} {τ : Ty}
-    (h : HasTy D NCtx.empty Γ t τ) {Δ : NCtx} {σ : Subst} (hv : VW D Δ τ (t.subst σ)) :
+/-- **Inversion**: a typed term whose instance is a value of `Δ` of its type gives each of its
+variables a value of `Δ` of the variable's type. -/
+theorem HasTy.vw_inv {D : Decls} {Δ' : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
+    (h : HasTy D Δ' Γ t τ) {Δ : NCtx} {σ : Subst} (hv : VW D Δ τ (t.subst σ)) :
     ∀ x, x ∈ t.vars → ∀ τ' m, Γ x = some (τ', m) → VW D Δ τ' (σ.app x) := by
   intro x hx τ' m hΓ
   refine ⟨fun z hz => hv.1 z ((Term.mem_vars_subst t).2 ⟨x, hx, hz⟩), ?_⟩

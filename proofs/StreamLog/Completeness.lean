@@ -729,7 +729,7 @@ theorem liftWith (hP : P.OkC cls) (hI : P.InterpGround)
             simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
           simp [Term.vars] at hc
         obtain ⟨S, h₁, h₂⟩ := hagg hpath hq hnd hfr htg hz ha
-        have hvg := (hP.aggTyped hq hres h₁ h₂).1
+        have hvg := (hP.aggTyped hq hnd hfr htg hz hres h₁ h₂).1
         have hstep : HChild P (r, h, .agg k d zs q ū' G') (r, h, .unify d (d.subst δ) G') :=
           HChild.aggVal hz h₁ h₂ hvg
         have hd' : DerivesN P' cls (WVal P Δ) (n' + 1) δ (.unify d (d.subst δ) G') :=

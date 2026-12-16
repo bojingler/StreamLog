@@ -97,14 +97,18 @@ structure PureClauseOk (D : Decls) (sig : List (IO × Ty)) (ys : List Var) (G : 
 
 /-- `agg(S)` has the result type (§3.4, v0.12): where the traversal of the atom of a
 well-typed aggregate is exhausted with the tuples `S` and `agg(S) = v`, `v` is a value of
-`res(agg, τ̄)`. True of the traversals of the levels below, whose answers are typed values
+`res(agg, τ̄)`. Well-typed means as (p-agg) and S-AGG give it: the atom is a query under the
+context extended by the tuple variables, which are new, pairwise distinct and made ground
+by it, and are its only variables. True of the traversals of the levels below, whose answers are typed values
 (Theorem 5(a) there), and of `count`, `sum`, `min` and `max`; the outcomes are parameters
 of the program, so this is a standing hypothesis, as (B1)–(B4) are for built-ins. A program
 of v0.11 has no aggregate, and its `aggregate` is never defined. -/
 def Program.AggTyped (P : Program) : Prop :=
   ∀ {Δ : NCtx} {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {p : PredSym}
     {ū : List Term} {S : List (List Term)} {v : Term} {τ : Ty},
-    Query P.D Δ (Γ.extL zs) p ū Γ₁ → AggRes P.D k (zs.map Prod.snd) τ →
+    Query P.D Δ (Γ.extL zs) p ū Γ₁ → (zs.map Prod.fst).Nodup →
+    (∀ z, z ∈ zs → Γ z.1 = none) → (∀ z, z ∈ zs → Γ₁.isG z.1 = true) →
+    (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) → AggRes P.D k (zs.map Prod.snd) τ →
     P.collects p (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
     P.aggregate k S = some v → v.vars = [] ∧ HasTy P.D Δ Γ v τ
 

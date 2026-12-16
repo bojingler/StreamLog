@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.46` (2026-12-16), the forty-sixth push after the release `0.2.0`; `0.2.45`
+Version `0.2.47` (2026-12-16), the forty-seventh push after the release `0.2.0`; `0.2.46`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,30 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.47)
+
+- **The outcomes of the sub-searches exist, in Lean** (register D4, its last step). §3.4
+  says that S-NOT and S-AGG are well-defined level by level. The new module `Outcomes` builds
+  these outcomes for every program that satisfies the standing hypotheses and has stratified
+  clauses: each level keeps the outcomes below it and takes the others from the traversals
+  of the level below. The result (`Program.leveled`) has the outcomes of its own traversals
+  in every world (`Program.leveled_subSearchOk`). Three facts carry the proof:
+  - the traversal of a query of level `L` reads only outcomes below `L`;
+  - every level satisfies the standing hypotheses, because its aggregates read typed tuples
+    from typed queries;
+  - an aggregate's outcome, read at its canonical atom, serves every atom of that form,
+    because their traversals are renamings of one another with the same ground tuples.
+
+  Theorem 5(a)(b) of v0.12 now hold without the hypothesis on the outcomes
+  (`theorem5_a_leveled`, `theorem5_b_leveled`). With this, D4 is done in Lean; Lemma 7(a),
+  finiteness, stays outside it as for v0.11.
+- **Changed:** the standing hypothesis `Program.AggTyped` is asked only of aggregates typed
+  as (p-agg) and S-AGG give them: tuple variables new, pairwise distinct, made ground by the
+  atom, and its only variables. Every use had these premises, so each result that rests on
+  it is now stronger. `HasTy.vw_inv` is stated for terms typed in any world. `lake build`
+  120 jobs, no warning; 5578 constants (2647 theorems), only the three standard axioms;
+  about 31,900 lines.
 
 ### Added (0.2.46)
 

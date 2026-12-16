@@ -415,13 +415,13 @@ theorem lemma5_b (hP : P.Ok) (hmgu : MguTyped P.D) {b : Branch} {Ξ Ξ' : Stack}
       exact ⟨[_], rfl, fun b' hb' => by
         rw [List.mem_singleton.mp hb']; exact ⟨⟨O, Γ, hU, hG', hts, hO⟩, σ, hσ⟩⟩
   | notDiv _ _ => exact ⟨[_], rfl, fun b' hb' => by rw [List.mem_singleton.mp hb']; exact ⟨hwm, σ, hσ⟩⟩
-  | aggVal _ h₂ h₃ h₄ =>
+  | aggVal hz h₂ h₃ h₄ =>
     obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
     cases hG with
-    | agg _ _ hq _ _ hres hd hG' =>
+    | agg hfr hnd hq _ htg hres hd hG' =>
       refine ⟨[_], rfl, fun b' hb' => ?_⟩
       rw [List.mem_singleton.mp hb']
-      refine ⟨⟨O, Γ, hU, .unify hd (hP.aggTyped hq hres h₂ h₃).2 ?_, hts, hO⟩, σ, hσ⟩
+      refine ⟨⟨O, Γ, hU, .unify hd (hP.aggTyped hq hnd hfr htg hz hres h₂ h₃).2 ?_, hts, hO⟩, σ, hσ⟩
       rw [Ctx.markEq_of_ground (Or.inr (fun x hx => by rw [h₄] at hx; cases hx)), h₄,
         List.append_nil]
       exact hG'
@@ -646,13 +646,13 @@ theorem lemma5_e1_step (hP : P.Ok) (hmgu : MguTyped P.D) {b b' : HBranch}
     cases hG with
     | neg _ _ hG' => exact ⟨O, Γ, hU, hG', hts, hO⟩
   | notDiv _ _ => exact hb
-  | @aggVal r h k d zs p ū G S v _ h₂ h₃ h₄ =>
+  | @aggVal r h k d zs p ū G S v hz h₂ h₃ h₄ =>
     have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.agg k d zs p ū G) := hb
     obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
     cases hG with
-    | agg _ _ hq _ _ hres hd hG' =>
+    | agg hfr hnd hq _ htg hres hd hG' =>
       show WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.unify d v G)
-      refine ⟨O, Γ, hU, .unify hd (hP.aggTyped hq hres h₂ h₃).2 ?_, hts, hO⟩
+      refine ⟨O, Γ, hU, .unify hd (hP.aggTyped hq hnd hfr htg hz hres h₂ h₃).2 ?_, hts, hO⟩
       rw [Ctx.markEq_of_ground (Or.inr (fun x hx => by rw [h₄] at hx; cases hx)), h₄,
         List.append_nil]
       exact hG'

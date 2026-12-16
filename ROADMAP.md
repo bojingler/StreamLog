@@ -364,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.46`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.47`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -555,7 +555,8 @@ the leftmost infinite branch), (d) (the query forms consume the traversal step b
 one). Since `0.2.20` Theorem 4 is complete as well: (a) over states, (b) as a weak
 bisimulation with the same traces, and (c) (a divergent `all` never halts, and its traces are
 traces of `tabled all`), and since `0.2.21` the outcome labels `✓` and `δ` in the trace
-equivalence of (b).
+equivalence of (b). From `0.2.40` to `0.2.47` Lemma 7(b) and Theorems 4 and 5 were restated
+for v0.12 (stratified rules, created values, sets given as arguments), on the perfect model.
 
 **Programs that must run.** A points-to analysis on a published set of facts; an
 authorization check over groups and resources, with rules that deny, answering requests in
@@ -600,8 +601,10 @@ agree with it; since `0.2.44` that hypothesis is proved by induction on the leve
 outcomes being those of the traversals of the sub-searches; since `0.2.45` the perfect
 model is independent of the world (Theorem 5(f), proved directly: names come from the
 inputs), and the extensions of §3.6 agree with it (Lemma 7(b)); since `0.2.46` a terminating
-`all` and the bulk forms have the same traces over it (Theorem 4(b)). The existence of the
-outcomes (the rules are well-defined level by level) comes next.
+`all` and the bulk forms have the same traces over it (Theorem 4(b)); since `0.2.47` the
+outcomes of the sub-searches are built level by level from their traversals, so the rules are
+well-defined and Theorem 5(a)(b) hold without the hypothesis on the outcomes. With that, D4 is
+done in Lean; Lemma 7(a), finiteness, stays outside it as for v0.11.
 
 ## 0.4 — Systems that stay up
 

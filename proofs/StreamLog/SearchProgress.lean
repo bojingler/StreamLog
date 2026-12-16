@@ -102,7 +102,7 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
     have hwm : WM P.D Δ r τs (.agg k d zs p ū' G) := hb.1
     obtain ⟨O, Γ, hU, hG, _, _⟩ := hwm
     cases hG with
-    | agg _ _ hq hgr _ hres _ _ =>
+    | agg hfr hnd hq hgr htg hres _ _ =>
       have hz : ∀ x, x ∈ Term.varsL ū' → x ∈ zs.map Prod.fst := by
         intro x hx
         apply Classical.byContradiction
@@ -115,7 +115,7 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
       | exhausted S =>
         cases ha : P.aggregate k S with
         | none => exact ⟨_, SStep.aggNone hz h ha⟩
-        | some v => exact ⟨_, SStep.aggVal hz h ha (hA hq hres h ha).1⟩
+        | some v => exact ⟨_, SStep.aggVal hz h ha (hA hq hnd hfr htg hz hres h ha).1⟩
       | infinite => exact ⟨_, SStep.aggDiv hz h⟩
 
 /-- **Lemma 5(b), an S-rule applies**, without the hypothesis `MguExists`
