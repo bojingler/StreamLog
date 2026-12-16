@@ -58,10 +58,15 @@ pub enum Kernel {
     /// Parameters `[rows, count]`; inputs table, tests; output: 1 if the row passes every
     /// test (`Device::filter`).
     Filter,
+    /// One index per group (`Device::reduce`). Parameters `[rows, keys, op, value,
+    /// groups]`; inputs table, the first row of every group; outputs the table of the
+    /// groups (`keys + 1` columns), and per group 1 if its count or sum is no number of 32
+    /// bits.
+    Reduce,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 14] = [
+    pub const ALL: [Kernel; 15] = [
         Kernel::Match,
         Kernel::ScanStep,
         Kernel::Minus,
@@ -76,6 +81,7 @@ impl Kernel {
         Kernel::Difference,
         Kernel::Copy,
         Kernel::Filter,
+        Kernel::Reduce,
     ];
 
     /// The name of the kernel in [`SOURCE`].
@@ -95,6 +101,7 @@ impl Kernel {
             Kernel::Difference => "sl_difference",
             Kernel::Copy => "sl_copy",
             Kernel::Filter => "sl_filter",
+            Kernel::Reduce => "sl_reduce",
         }
     }
 
@@ -115,6 +122,7 @@ impl Kernel {
             Kernel::Difference => (2, 1),
             Kernel::Copy => (1, 1),
             Kernel::Filter => (2, 1),
+            Kernel::Reduce => (2, 2),
         }
     }
 
@@ -124,7 +132,7 @@ impl Kernel {
             Kernel::Match | Kernel::Minus | Kernel::Compact | Kernel::Iota => 1,
             Kernel::ScanStep | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
             Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
-            Kernel::SortStep => 5,
+            Kernel::SortStep | Kernel::Reduce => 5,
         }
     }
 }
@@ -133,6 +141,7 @@ impl Kernel {
 pub const METAL: &str = r"#include <metal_stdlib>
 using namespace metal;
 typedef uint u32;
+typedef long i64;
 #define FN static inline
 #define RO const device u32*
 #define RO_ARG(i, name) const device u32* name [[buffer(i)]]
@@ -144,6 +153,7 @@ typedef uint u32;
 
 /// The prelude for OpenCL C.
 pub const OPENCL: &str = r"typedef uint u32;
+typedef long i64;
 #define FN static inline
 #define RO __global const u32*
 #define RO_ARG(i, name) __global const u32* name
@@ -155,6 +165,7 @@ pub const OPENCL: &str = r"typedef uint u32;
 
 /// The prelude for CUDA C++.
 pub const CUDA: &str = r#"typedef unsigned int u32;
+typedef long long i64;
 #define FN __device__ static inline
 #define RO const u32*
 #define RO_ARG(i, name) const u32* name
@@ -333,6 +344,49 @@ KERNEL(sl_filter) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, tests), RW_ARG(3, ds
         if (op == 3 && a == b) { flag = 0; }
     }
     dst[g] = flag;
+}
+
+/* reduce: one index per group. The parameters are the rows, the keys, the aggregate (0
+   the count, 1 the sum, 2 the least, 3 the greatest element), the value column and the
+   number of groups. starts holds the first row of every group. The key columns and the aggregate of the
+   group go to dst, a table of P[1] + 1 columns; over gets 1 if a count or a sum is no
+   number from -2^31 to 2^31 - 2, whose element is the number plus 2^31. */
+KERNEL(sl_reduce) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, starts), RW_ARG(3, dst), RW_ARG(4, over) END_ARGS
+{
+    u32 g = GID;
+    u32 rows = P[0];
+    u32 keys = P[1];
+    u32 op = P[2];
+    u32 groups = P[4];
+    if (g >= groups) { return; }
+    u32 start = starts[g];
+    u32 end = g + 1 < groups ? starts[g + 1] : rows;
+    for (u32 j = 0; j < keys; j++) {
+        dst[j * groups + g] = table[j * rows + start];
+    }
+    u32 at = P[3] * rows;
+    u32 result = 0;
+    u32 bad = 0;
+    if (op == 0) {
+        u32 count = end - start;
+        if (count > 2147483646u) { bad = 1; } else { result = count + 2147483648u; }
+    } else if (op == 1) {
+        i64 zero = (i64)2147483648u;
+        i64 sum = 0;
+        for (u32 i = start; i < end; i++) {
+            sum += (i64)table[at + i] - zero;
+        }
+        if (sum < -zero || sum > zero - 2) { bad = 1; } else { result = (u32)(sum + zero); }
+    } else {
+        result = table[at + start];
+        for (u32 i = start + 1; i < end; i++) {
+            u32 x = table[at + i];
+            if (op == 2 && x < result) { result = x; }
+            if (op == 3 && x > result) { result = x; }
+        }
+    }
+    dst[keys * groups + g] = result;
+    over[g] = bad;
 }
 
 KERNEL(sl_bounds) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, order), RW_ARG(4, starts), RW_ARG(5, counts) END_ARGS
@@ -645,6 +699,49 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
                 }
             }
             outs[0][at(g)] = flag;
+        }
+        Kernel::Reduce => {
+            let (table, starts) = (ins[0], ins[1]);
+            let (rows, keys, op, groups) = (p[0], p[1], p[2], p[4]);
+            if g >= groups {
+                return;
+            }
+            let start = starts[at(g)];
+            let end = if g + 1 < groups { starts[at(g + 1)] } else { rows };
+            for j in 0..keys {
+                outs[0][at(j * groups + g)] = table[at(j * rows + start)];
+            }
+            let column = p[3] * rows;
+            let (mut result, mut bad) = (0, 0);
+            if op == 0 {
+                let count = end - start;
+                if count > 2_147_483_646 {
+                    bad = 1;
+                } else {
+                    result = count + 2_147_483_648;
+                }
+            } else if op == 1 {
+                let zero = 2_147_483_648_i64;
+                let mut sum = 0_i64;
+                for i in start..end {
+                    sum += i64::from(table[at(column + i)]) - zero;
+                }
+                if sum < -zero || sum > zero - 2 {
+                    bad = 1;
+                } else {
+                    result = (sum + zero) as u32;
+                }
+            } else {
+                result = table[at(column + start)];
+                for i in start + 1..end {
+                    let x = table[at(column + i)];
+                    if (op == 2 && x < result) || (op == 3 && x > result) {
+                        result = x;
+                    }
+                }
+            }
+            outs[0][at(keys * groups + g)] = result;
+            outs[1][at(g)] = bad;
         }
     }
 }

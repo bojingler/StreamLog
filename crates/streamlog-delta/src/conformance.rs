@@ -8,7 +8,7 @@
 
 use crate::columnar::ColumnEngine;
 use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive, strata};
-use crate::device::{CODE, COLUMN, Cpu, Device};
+use crate::device::{CODE, COLUMN, Cpu, Device, SUM, ZERO};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
 use std::collections::BTreeMap;
@@ -217,6 +217,43 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     }
     let expected = cpu.filter(&t, rows, cols, &tests)?;
     same("filter", seed, &expected, &d.download(&d.filter(&up(&t)?, rows, cols, &tests)?, rows)?)?;
+
+    // reduce: groups of many rows, mostly in a table sorted by its keys; for a sum, a
+    // column of numbers near zero, or large ones of both signs or of one sign, so that
+    // many sums do not fit
+    let (cols, rows) = (1 + rng.below(3), length(rng, most));
+    let (keys, op, value) = (rng.below(cols + 1), rng.below(4) as u32, rng.below(cols));
+    let domain = [1, 2, 5, 40][rng.below(4)];
+    let mut t = table(rng, rows, cols, domain);
+    if op == SUM {
+        let (low, spread) = [
+            (ZERO - 1, 3),
+            (ZERO - 500, 1000),
+            (ZERO - (1 << 30), 1 << 31),
+            (ZERO, 1 << 30),
+            (ZERO - (1 << 30), 1 << 30),
+        ][rng.below(5)];
+        for i in 0..rows {
+            t[value * rows + i] = low + rng.below(spread) as u32;
+        }
+    }
+    if rng.chance(80) {
+        let order = cpu.sort(&t, rows, cols)?;
+        t = cpu.gather(&t, rows, cols, &order, rows)?;
+    }
+    match (cpu.reduce(&t, rows, cols, keys, op, value), d.reduce(&up(&t)?, rows, cols, keys, op, value)) {
+        (Ok((expected, groups)), Ok((found, g))) if g == groups => {
+            same("reduce", seed, &expected, &d.download(&found, (keys + 1) * groups)?)?;
+        }
+        (Err(_), Err(_)) => {}
+        (expected, found) => {
+            return Err(format!(
+                "reduce (seed {seed}, aggregate {op}): `cpu` gives {:?} groups, the device {:?}",
+                expected.map(|e| e.1),
+                found.map(|f| f.1)
+            ));
+        }
+    }
     Ok(())
 }
 

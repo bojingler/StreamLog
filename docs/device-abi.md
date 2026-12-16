@@ -153,6 +153,7 @@ accepts the length zero.
 | `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
 | `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
+| `reduce` | A table; the number of key columns; an aggregate; a value column | One row per run of rows with equal keys: the keys, then the count, the sum, the least or the greatest element; and the number of runs |
 
 **`filter`** reads a list of five elements per test: the operation (0 `<`, 1 `≤`, 2 `=`,
 3 `≠`) and two operands, each a kind and a value: kind 0 is the column of that number,
@@ -162,6 +163,20 @@ of the constants, which is what the tests `ord::lt`, `ord::le`, `ord::eq` and `o
 §1.8 ask (§3.6). The list stays on the host, so that every device checks it before a kernel
 reads a column: a list that is not of whole tests, an unknown operation or kind, or a
 column the table does not have is an error, never a flag. No tests flag every row.
+
+**`reduce`** (since 0.2.34; ROADMAP, *Decided*, item 34) groups the rows of a table of
+`cols` columns by its first `keys` columns: a group is a run of rows whose key columns
+are equal, so in a table sorted by its keys a group holds every row with its keys. Its
+result is a table of `keys + 1` columns, one row per group in the order of the groups:
+the key columns of the group, then its aggregate, chosen by one of four numbers: 0, the
+count of its rows; 1, the sum of the numbers in the value column, which is a column of
+type `int` (*typed columns*: element − 2³¹); 2 and 3, the least and the greatest element
+of the value column, which needs no type, since elements ascend with the values. A count
+and a sum are numbers, written as elements; one outside −2³¹ … 2³¹ − 2 is an error, never a
+wrapped value, and so are an unknown aggregate, more keys than columns, and a value column
+the table does not have (a count reads none). No rows give no groups; no keys give one
+group. The engine makes the rows of a group distinct before it counts or sums them:
+`reduce` counts rows, not values.
 
 The engine builds everything else from these.
 
@@ -230,15 +245,18 @@ that does not accept C ports the kernels by hand and passes the same tests.
 
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
-the result does not depend on the order of the indices. There are fourteen: `sl_match`,
+the result does not depend on the order of the indices. There are fifteen: `sl_match`,
 `sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
 `sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`,
-`sl_filter`.
+`sl_filter`, `sl_reduce`. The preludes also name a signed 64-bit integer, `i64`, in which
+`sl_reduce` adds up a sum.
 
 The algorithms built from them are data-parallel and deterministic
 (`crates/streamlog-delta/src/parallel.rs`): `scan` by doubling, `sort` by a bitonic network
 over a permutation that is padded to a power of two, `join` and `difference` by binary
-search in a sorted table, the join followed by `scan` and an expansion step. They are
+search in a sorted table, the join followed by `scan` and an expansion step, `reduce` by
+`unique` on the key columns, `scan` and `compact` (the first row of every group) and one
+index per group that reads its rows. They are
 written once, over a small interface that a GPU API implements (`Launcher`: allocate,
 upload, download, read one element, launch a kernel over a grid). A device may replace any
 of them, as long as each primitive returns exactly what the table above says.

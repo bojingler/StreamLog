@@ -51,6 +51,15 @@ pub const COLUMN: u32 = 0;
 pub const CODE: u32 = 1;
 /// The number of elements of a test of `filter`.
 pub const TEST: usize = 5;
+/// The aggregates of `reduce`: the number of rows of a group, the sum of the numbers of a
+/// column, the least and the greatest element of a column.
+pub const COUNT: u32 = 0;
+pub const SUM: u32 = 1;
+pub const LEAST: u32 = 2;
+pub const GREATEST: u32 = 3;
+/// The element that holds the number 0 in a column of type `int` (*typed columns*): the
+/// number `n` is the element `n + 2³¹`, for `n` from −2³¹ to 2³¹ − 2.
+pub const ZERO: u32 = 1 << 31;
 
 pub type Res<T> = Result<T, String>;
 
@@ -150,6 +159,66 @@ pub trait Device: Send + Sync + 'static {
     /// obligation). A list that is not of whole tests, or that names an unknown operation
     /// or kind or a column the table does not have, is an error (`check_tests`).
     fn filter(&self, table: &Self::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<Self::Buffer>;
+
+    /// One row per group of a table of `cols` columns, in the order of the groups: a group
+    /// is a run of rows whose first `keys` columns are equal (in a table sorted by them,
+    /// every row with those keys). The result has `keys + 1` columns: the key columns of
+    /// the group, then its aggregate by `op`: `COUNT`, the number of its rows; `SUM`, the
+    /// sum of the numbers in column `value`, a column of type `int`; `LEAST` and
+    /// `GREATEST`, the least and the greatest element of column `value`. A count and a sum
+    /// are numbers, written as elements (`ZERO`); one outside −2³¹ … 2³¹ − 2 is an error, as
+    /// are an unknown `op`, more keys than columns, and for `SUM`, `LEAST` and `GREATEST` a
+    /// column the table does not have (`check_reduce`). Returns the result and the number
+    /// of groups: none for no rows, one for no keys.
+    fn reduce(
+        &self,
+        table: &Self::Buffer,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Res<(Self::Buffer, usize)>;
+}
+
+/// The arguments of a `reduce` checked against the table it reads.
+pub fn check_reduce(cols: usize, keys: usize, op: u32, value: usize) -> Res<()> {
+    if op > GREATEST {
+        return Err(format!("reduce: the unknown aggregate {op}"));
+    }
+    if keys > cols {
+        return Err(format!("reduce: {keys} keys of {cols} columns"));
+    }
+    if op != COUNT && value >= cols {
+        return Err(format!("reduce: column {value} of {cols}"));
+    }
+    Ok(())
+}
+
+/// The element of the number `n`, if it has one (*typed columns*).
+pub fn number(n: i64) -> Option<u32> {
+    n.checked_add(i64::from(ZERO)).filter(|e| (0..i64::from(NONE)).contains(e)).map(|e| e as u32)
+}
+
+/// The aggregate of a group of `count` rows whose elements in the value column are
+/// `elements` (`reduce`): `None` if a count or a sum has no element. The plain reading,
+/// shared by the reference devices.
+pub fn aggregate(op: u32, count: usize, elements: impl Iterator<Item = u32>) -> Option<u32> {
+    match op {
+        COUNT => number(i64::try_from(count).ok()?),
+        // At most 2³² − 1 rows of numbers within ±2³¹: the sum stays within ±2⁶³.
+        SUM => number(elements.map(|e| i64::from(e) - i64::from(ZERO)).sum()),
+        LEAST => elements.min(),
+        _ => elements.max(),
+    }
+}
+
+/// The groups of `reduce`: the first row of every run of rows with equal first `keys`
+/// columns.
+pub fn group_starts(table: &[u32], rows: usize, keys: usize) -> Vec<usize> {
+    (0..rows)
+        .filter(|i| *i == 0 || (0..keys).any(|j| table[j * rows + i] != table[j * rows + i - 1]))
+        .collect()
 }
 
 /// The tests of a `filter` checked against the table they read: known operations and kinds,
@@ -432,5 +501,31 @@ impl Device for Cpu {
         need("filter", table, rows * cols)?;
         check_tests(tests, cols)?;
         Ok((0..rows).map(|i| u32::from(passes(table, rows, tests, i))).collect())
+    }
+
+    fn reduce(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Res<(Vec<u32>, usize)> {
+        need("reduce", table, rows * cols)?;
+        check_reduce(cols, keys, op, value)?;
+        let starts = group_starts(table, rows, keys);
+        let groups = starts.len();
+        let mut out = vec![0; (keys + 1) * groups];
+        for (g, &start) in starts.iter().enumerate() {
+            let end = starts.get(g + 1).copied().unwrap_or(rows);
+            for j in 0..keys {
+                out[j * groups + g] = table[j * rows + start];
+            }
+            let elements = (start..end).map(|i| table[value * rows + i]);
+            out[keys * groups + g] = aggregate(op, end - start, elements)
+                .ok_or("reduce: a count or a sum does not fit in 32 bits")?;
+        }
+        Ok((out, groups))
     }
 }

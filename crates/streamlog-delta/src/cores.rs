@@ -21,7 +21,10 @@
 //!   search; `difference` searches `b`, which arrives sorted, the same way.
 //! - `scan` and `compact` count per part first, then write per part.
 
-use crate::device::{ANY, CONST, Device, HEAD, Head, NONE, Res, check_tests, need, passes, request_of};
+use crate::device::{
+    ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, check_reduce, check_tests, group_starts, need,
+    passes, request_of,
+};
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -684,5 +687,37 @@ impl Device for Cores {
             }
         });
         Ok(out)
+    }
+
+    /// The groups are found in one pass; their aggregates on every core.
+    fn reduce(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Res<(Vec<u32>, usize)> {
+        need("reduce", table, rows * cols)?;
+        check_reduce(cols, keys, op, value)?;
+        let starts = group_starts(table, rows, keys);
+        let groups = starts.len();
+        let mut results: Vec<Option<u32>> = vec![None; groups];
+        self.fill(&mut results, |first, piece| {
+            for (k, slot) in piece.iter_mut().enumerate() {
+                let g = first + k;
+                let (start, end) = (starts[g], starts.get(g + 1).copied().unwrap_or(rows));
+                *slot = aggregate(op, end - start, (start..end).map(|i| table[value * rows + i]));
+            }
+        });
+        let mut out = vec![0; (keys + 1) * groups];
+        for (g, &start) in starts.iter().enumerate() {
+            for j in 0..keys {
+                out[j * groups + g] = table[j * rows + start];
+            }
+            out[keys * groups + g] = results[g].ok_or("reduce: a count or a sum does not fit in 32 bits")?;
+        }
+        Ok((out, groups))
     }
 }

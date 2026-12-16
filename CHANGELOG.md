@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.33` (2026-12-16), the thirty-third push after the release `0.2.0`; `0.2.32`
+Version `0.2.34` (2026-12-16), the thirty-fourth push after the release `0.2.0`; `0.2.33`
 to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
 2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
@@ -21,7 +21,31 @@ and at the first request of an instance) and read by the device as tables. Work 
 has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
-values (item 34), and its first step is done: typed `int` columns.
+values (item 34), and its first two steps are done: typed `int` columns, and the
+primitive `reduce`.
+
+### Added (0.2.34)
+
+- **W5, slice 4e, second step: the primitive `reduce`** (ROADMAP, *Decided*, item 34;
+  `docs/device-abi.md`). It groups the rows of a table by its first `keys` columns (a group
+  is a run of rows with equal keys) and gives one row per group: the keys, then the count of
+  its rows, the sum of the numbers in a column of type `int`, or the least or the greatest
+  element of a column. A count or a sum is written as a number (*typed columns*); one that
+  does not fit in −2³¹ … 2³¹ − 2 is an error, never a wrapped value, and the engine then
+  evaluates on the CPU. On the `cpu` device it is the plain loop; on `cores` the groups are
+  found in one pass and aggregated on every core; on the GPUs it is `unique` on the key
+  columns, `scan`, `compact` and a new kernel, `sl_reduce`, one index per group, which adds
+  a sum in 64 bits (the preludes name `i64`), with its Rust twin for `host`. The device
+  checks draw a `reduce` in every round, with sums near zero and large ones of one sign or
+  both, so that many do not fit; `tests/device.rs` works the four aggregates by hand.
+  Five faults of the faulty device (a count one too many, a sum without the offset, the
+  least for the greatest, counts one too few, an overflow not reported) are caught only by
+  the new checks, and three faults in the C text of the kernel (the last group one row
+  short, the sum without the offset, the greatest inverted) fail `streamlog device check`
+  on Metal and OpenCL in their first rounds. `streamlog device check` passes on cpu, host,
+  cores, Metal, OpenCL and xpu (Apple M4 Max); CUDA has not compiled `sl_reduce` yet (x1
+  and ds0 down until the evening). Nothing evaluates aggregates with it yet: that is the
+  next step, with `arith`.
 
 ### Added (0.2.33)
 

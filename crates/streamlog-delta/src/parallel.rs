@@ -9,7 +9,7 @@
 //!
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
-use crate::device::{Device, NONE, Res, TEST, check_tests};
+use crate::device::{COUNT, Device, NONE, Res, TEST, check_reduce, check_tests};
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
 
@@ -241,6 +241,39 @@ impl<L: Launcher> Device for Parallel<L> {
         let list = self.0.upload(if tests.is_empty() { &[0] } else { tests })?;
         self.launch(Kernel::Filter, rows, &[rows, tests.len() / TEST], &[table, &list], &[&out])?;
         Ok(out)
+    }
+
+    /// The groups are the rows that `unique` flags on the key columns, found by a scan and a
+    /// compaction; then one index per group reads its rows.
+    fn reduce(
+        &self,
+        table: &L::Buffer,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Res<(L::Buffer, usize)> {
+        check_reduce(cols, keys, op, value)?;
+        let flags = self.unique(table, rows, keys)?;
+        let (positions, groups) = self.scan(&flags, rows)?;
+        let starts = self.compact(&flags, &positions, rows, groups)?;
+        let size = (keys + 1).checked_mul(groups).ok_or("reduce: the result does not fit")?;
+        element("reduce", size)?;
+        let (out, over) = (self.0.alloc(size)?, self.0.alloc(groups)?);
+        let value = if op == COUNT { 0 } else { value };
+        self.launch(
+            Kernel::Reduce,
+            groups,
+            &[rows, keys, op as usize, value, groups],
+            &[table, &starts],
+            &[&out, &over],
+        )?;
+        let (_, bad) = self.scan(&over, groups)?;
+        if bad > 0 {
+            return Err("reduce: a count or a sum does not fit in 32 bits".into());
+        }
+        Ok((out, groups))
     }
 }
 

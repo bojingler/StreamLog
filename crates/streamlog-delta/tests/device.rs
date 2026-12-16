@@ -6,7 +6,7 @@ use std::sync::Arc;
 use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, check, constant};
 use streamlog_delta::datalog::{Site, evaluate, evaluate_spread};
-use streamlog_delta::device::{CODE, COLUMN, LE, LT, TEST};
+use streamlog_delta::device::{CODE, COLUMN, COUNT, GREATEST, LE, LEAST, LT, SUM, TEST, ZERO};
 use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
 
 #[test]
@@ -131,7 +131,7 @@ fn the_reference_device_passes_its_own_conformance_tests() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 18] = [
+const FAULTS: [&str; 23] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -150,6 +150,11 @@ const FAULTS: [&str; 18] = [
     "assemble writes the second range over the first",
     "filter takes `≤` for `<`",
     "filter applies the first test only",
+    "reduce counts one row too many",
+    "reduce sums the elements without their offset",
+    "reduce gives the least element for the greatest",
+    "reduce counts one row too few in every group but the last",
+    "reduce reports no sum that does not fit",
 ];
 
 impl Device for Faulty {
@@ -315,6 +320,87 @@ impl Device for Faulty {
         }
         Cpu.filter(table, rows, cols, &tests)
     }
+    fn reduce(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
+        let op = if self.0 == 20 && op == GREATEST { LEAST } else { op };
+        let (mut out, groups) = match Cpu.reduce(table, rows, cols, keys, op, value) {
+            Err(_) if self.0 == 22 => return Ok((vec![0; keys + 1], 1)),
+            other => other?,
+        };
+        let starts = streamlog_delta::device::group_starts(table, rows, keys);
+        for g in 0..groups {
+            let at = keys * groups + g;
+            let (start, end) = (starts[g], starts.get(g + 1).copied().unwrap_or(rows));
+            match self.0 {
+                18 if op == COUNT => out[at] += 1,
+                19 if op == SUM => {
+                    out[at] = (start..end).fold(0u32, |a, i| a.wrapping_add(table[value * rows + i]));
+                }
+                21 if op == COUNT && g + 1 < groups => out[at] -= 1,
+                _ => {}
+            }
+        }
+        Ok((out, groups))
+    }
+}
+
+#[test]
+fn reduce_aggregates_each_run_of_equal_keys() {
+    // Keys 1 1 1 2 2 5; numbers −1 2 3 10 −10 7 in the second column.
+    fn z(n: i64) -> u32 {
+        (i64::from(ZERO) + n) as u32
+    }
+    let table: Vec<u32> = [1, 1, 1, 2, 2, 5].into_iter().chain([-1, 2, 3, 10, -10, 7].map(z)).collect();
+    let cases: Vec<(usize, u32, usize, Vec<u32>)> = vec![
+        (1, COUNT, 0, vec![1, 2, 5, z(3), z(2), z(1)]),
+        (1, SUM, 1, vec![1, 2, 5, z(4), z(0), z(7)]),
+        (1, LEAST, 1, vec![1, 2, 5, z(-1), z(-10), z(7)]),
+        (1, GREATEST, 1, vec![1, 2, 5, z(3), z(10), z(7)]),
+        (0, COUNT, 9, vec![z(6)]),
+        (0, SUM, 1, vec![z(11)]),
+        (
+            2,
+            COUNT,
+            0,
+            [1, 1, 1, 2, 2, 5].into_iter().chain([-1, 2, 3, 10, -10, 7].map(z)).chain([z(1); 6]).collect(),
+        ),
+    ];
+    fn on<D: Device>(d: &D, table: &[u32], cases: &[(usize, u32, usize, Vec<u32>)]) {
+        let t = d.upload(table).unwrap();
+        for (keys, op, value, expected) in cases {
+            let (out, groups) = d.reduce(&t, 6, 2, *keys, *op, *value).unwrap();
+            assert_eq!(d.download(&out, (keys + 1) * groups).unwrap(), *expected, "{} {keys} {op}", d.name());
+        }
+        // A group is a run: unsorted keys make a group of each run.
+        let runs = d.upload(&[1, 2, 1, z(5), z(6), z(7)]).unwrap();
+        let (out, groups) = d.reduce(&runs, 3, 2, 1, SUM, 1).unwrap();
+        assert_eq!(d.download(&out, 2 * groups).unwrap(), vec![1, 2, 1, z(5), z(6), z(7)]);
+        // No rows, no groups; sums that do not fit; arguments the table does not have.
+        assert_eq!(d.reduce(&t, 0, 2, 1, COUNT, 0).unwrap().1, 0);
+        let big = d.upload(&[0, 0, z(2_147_483_646), z(1)]).unwrap();
+        assert!(d.reduce(&big, 2, 2, 1, SUM, 1).is_err(), "{}", d.name());
+        let greatest = d.upload(&[0, z(2_147_483_646)]).unwrap();
+        assert_eq!(
+            d.download(&d.reduce(&greatest, 1, 2, 1, SUM, 1).unwrap().0, 2).unwrap(),
+            vec![0, u32::MAX - 1]
+        );
+        let low = d.upload(&[0, 0, z(-2_147_483_648), z(-1)]).unwrap();
+        assert!(d.reduce(&low, 2, 2, 1, SUM, 1).is_err(), "{}", d.name());
+        for (keys, op, value) in [(1, 4, 1), (3, COUNT, 0), (1, SUM, 2), (1, LEAST, 2)] {
+            assert!(d.reduce(&t, 6, 2, keys, op, value).is_err(), "{} {keys} {op} {value}", d.name());
+        }
+        assert!(d.reduce(&t, 6, 2, 1, COUNT, 7).is_ok(), "a count reads no value column");
+    }
+    on(&Cpu, &table, &cases);
+    on(&streamlog_delta::Parallel(streamlog_delta::Host), &table, &cases);
+    on(&streamlog_delta::Cores::with(3, 1), &table, &cases);
 }
 
 #[test]
@@ -433,9 +519,17 @@ fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
     assert_eq!(SOURCE.matches("\nKERNEL(").count(), Kernel::ALL.len());
     // Every prelude defines every word the source uses.
     for prelude in [METAL, OPENCL, CUDA] {
-        for word in
-            ["u32;", "FN", "RO ", "RO_ARG(i, name)", "RW_ARG(i, name)", "KERNEL(name)", "END_ARGS", "GID"]
-        {
+        for word in [
+            "u32;",
+            "i64;",
+            "FN",
+            "RO ",
+            "RO_ARG(i, name)",
+            "RW_ARG(i, name)",
+            "KERNEL(name)",
+            "END_ARGS",
+            "GID",
+        ] {
             assert!(prelude.contains(word), "a prelude lacks `{word}`");
         }
     }
