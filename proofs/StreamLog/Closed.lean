@@ -585,6 +585,22 @@ theorem sstep_GClosed {P : Program} (hV : PredVariantsClosed P) {Ξ Ξ' : Stack}
     · obtain ⟨w, _, rfl⟩ := List.mem_map.mp hb
       exact Goal.TClosed.eqs h0.2 _ _
     · exact hΞ b' (List.mem_cons_of_mem _ hb)
+  | notYes _ _ => exact fun b hb => hΞ b (List.mem_cons_of_mem _ hb)
+  | @notNo r q ū G Ξ _ _ =>
+    have h0 : q.TClosed ∧ G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact h0.2
+    · exact hΞ b (List.mem_cons_of_mem _ hb)
+  | notDiv _ _ => exact hΞ
+  | @aggVal r k d zs p ū G Ξ S v _ _ _ _ =>
+    have h0 : (∀ z, z ∈ zs → z.2.Closed) ∧ p.TClosed ∧ G.TClosed := hΞ _ (List.mem_cons_self ..)
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact h0.2.2
+    · exact hΞ b (List.mem_cons_of_mem _ hb)
+  | aggNone _ _ _ => exact fun b hb => hΞ b (List.mem_cons_of_mem _ hb)
+  | aggDiv _ _ => exact hΞ
 
 /-- Every stack of the reference traversal of a query at a closed instance has
 goals with closed written types. -/

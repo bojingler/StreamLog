@@ -283,6 +283,11 @@ inductive PredSym where
   | user (p : Ref)
   deriving Repr
 
+/-- A predicate symbol with the instance recorded at it forgotten (Lemma 10(d)). -/
+def PredSym.erase : PredSym → PredSym
+  | .builtin b => .builtin b
+  | .user r => .user (.plain r.sym)
+
 /-- The built-in `member` (§1.6, §1.8). -/
 abbrev PredSym.member : PredSym := .builtin "member"
 

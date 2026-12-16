@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.40` (2026-12-16), the fortieth push after the release `0.2.0`; `0.2.39`
+Version `0.2.41` (2026-12-16), the forty-first push after the release `0.2.0`; `0.2.40`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,30 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.41)
+
+- **S-NOT and S-AGG in the Lean search** (register D4, step 2 of its plan, first part). The
+  search relation `SStep`, the tree's `HChild` and with them the traversal have the two
+  rules of §3.4 with their three cases each: a negated call is dropped when the traversal of
+  its atom yields an answer, goes on when it is exhausted without one, and steps to itself
+  when it is infinite; an aggregate becomes the equation `t = agg(S)` when the traversal is
+  exhausted and `agg(S)` is defined, is dropped when it is not, and steps to itself when the
+  traversal is infinite. The rules are defined level by level (§3.4), which Lean expresses as
+  the specification does for built-ins: the outcome of a traversal of the level below is a
+  parameter of the program (`Program.negates`, `Program.collects`, and `Program.aggregate`
+  for `agg(S)`), and a hypothesis, which comes with the model by strata, will say that it is
+  that traversal. The rules read it at the predicate with its instance erased (a traversal
+  does not depend on the instance, Lemma 10(d)) and, for an aggregate, at the atom with its
+  tuple variables numbered by position, so that renaming the variables of a stack renames
+  its step (`canonAtom_ren`). That `agg(S)` is a value is a premise of S-AGG. Every earlier
+  theorem holds with the new rules, with no hypothesis added: Lemma 5(b) and (e1), 5(e3),
+  Lemma 6(a) (both rules read one outcome, so two steps of a branch take one case),
+  Lemma 10(d), the renaming of the traversal, Theorem 5 on the tree. R31 and R33 (§4.5)
+  are checked: where the traversal below is infinite, every stack the search reaches is
+  the first one. `lake build` 106 jobs, no warning; 5125 constants (2396 theorems), only the
+  three standard axioms. Next: the typing rules (p-not) and (p-agg), then derivations
+  relative to the strata below.
 
 ### Added (0.2.40)
 

@@ -36,9 +36,6 @@ namespace StreamLog
 
 /-! ### Erasure -/
 
-def PredSym.erase : PredSym → PredSym
-  | .builtin b => .builtin b
-  | .user r => .user (.plain r.sym)
 
 /-- Every written type replaced by `int`, every recorded instance by the
 identity. -/
@@ -192,6 +189,35 @@ theorem Goal.erase_eq_call {G H : Goal} {p : PredSym} {ū : List Term}
   | neg => cases h
   | agg => cases h
 
+theorem Goal.erase_eq_neg {G H : Goal} {p : PredSym} {ū : List Term}
+    (h : G.erase = .neg p ū H) : ∃ p' G', G = .neg p' ū G' ∧ p'.erase = p ∧ G'.erase = H := by
+  cases G with
+  | neg p' ū' G' =>
+    simp only [Goal.erase, Goal.neg.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨p', G', rfl, rfl, rfl⟩
+  | nil => cases h
+  | unify => cases h
+  | call => cases h
+  | ex => cases h
+  | agg => cases h
+
+theorem Goal.erase_eq_agg {G H : Goal} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+    {p : PredSym} {ū : List Term} (h : G.erase = .agg k d zs p ū H) :
+    ∃ zs' p' G', G = .agg k d zs' p' ū G' ∧ zs'.map Prod.fst = zs.map Prod.fst ∧
+      p'.erase = p ∧ G'.erase = H := by
+  cases G with
+  | agg k' d' zs' p' ū' G' =>
+    simp only [Goal.erase, Goal.agg.injEq] at h
+    obtain ⟨rfl, rfl, hz, rfl, rfl, rfl⟩ := h
+    refine ⟨zs', p', G', rfl, ?_, rfl, rfl⟩
+    rw [← hz, List.map_map]; rfl
+  | nil => cases h
+  | unify => cases h
+  | call => cases h
+  | ex => cases h
+  | neg => cases h
+
 theorem Goal.erase_eq_nil {G : Goal} (h : G.erase = .nil) : G = .nil := by
   cases G with
   | nil => rfl
@@ -298,6 +324,43 @@ theorem sstep_erase {P : Program} (hU : VariantsUniform P) {Ξ₁ Ξ₁' Ξ₂ :
     simp only [Stack.erase, List.map_map]
     refine List.map_congr_left (fun w _ => ?_)
     simp only [Function.comp, Branch.erase, Goal.erase_eqs, hG']
+  | @notYes r q ū G Ξ h₁ h₂ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨q₂, G', rfl, hq, _⟩ := Goal.erase_eq_neg hG
+    exact ⟨_, .notYes h₁ (by rw [hq]; exact h₂), hΞ⟩
+  | @notNo r q ū G Ξ h₁ h₂ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨q₂, G', rfl, hq, hG'⟩ := Goal.erase_eq_neg hG
+    refine ⟨_, .notNo h₁ (by rw [hq]; exact h₂), ?_⟩
+    rw [Stack.erase_cons, Stack.erase_cons, hΞ]
+    simp only [Branch.erase, hG']
+  | @notDiv r q ū G Ξ h₁ h₂ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨q₂, G', rfl, hq, _⟩ := Goal.erase_eq_neg hG
+    exact ⟨_, .notDiv h₁ (by rw [hq]; exact h₂), he⟩
+  | @aggVal r k d zs p ū G Ξ S v h₁ h₂ h₃ h₄ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨zs₂, p₂, G', rfl, hz, hp, hG'⟩ := Goal.erase_eq_agg hG
+    have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
+      rw [hz, List.map_map]; rfl
+    have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
+    refine ⟨_, .aggVal (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂) h₃ h₄, ?_⟩
+    rw [Stack.erase_cons, Stack.erase_cons, hΞ]
+    simp only [Branch.erase, Goal.erase, hG']
+  | @aggNone r k d zs p ū G Ξ S h₁ h₂ h₃ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨zs₂, p₂, G', rfl, hz, hp, _⟩ := Goal.erase_eq_agg hG
+    have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
+      rw [hz, List.map_map]; rfl
+    have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
+    exact ⟨_, .aggNone (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂) h₃, hΞ⟩
+  | @aggDiv r k d zs p ū G Ξ h₁ h₂ =>
+    obtain ⟨G₂, Ξ₂', rfl, hG, hΞ⟩ := Stack.erase_eq_cons he
+    obtain ⟨zs₂, p₂, G', rfl, hz, hp, _⟩ := Goal.erase_eq_agg hG
+    have hz' : zs₂.map Prod.fst = zs.map Prod.fst := by
+      rw [hz, List.map_map]; rfl
+    have hl : zs₂.length = zs.length := by simpa using congrArg List.length hz'
+    exact ⟨_, .aggDiv (by rw [hz']; exact h₁) (by rw [hp, hz', hl]; exact h₂), he⟩
 
 /-- The same for the reference traversal: the answer substitutions are the
 same. -/

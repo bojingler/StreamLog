@@ -364,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.40`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.41`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -591,8 +591,9 @@ on 2026-12-16 (*Decided*, item 34): typed `int` columns since `0.2.33`, the prim
 `reduce` for grouped counts, sums, least and greatest elements since `0.2.34`, the
 primitive `arith` for the integer built-ins since `0.2.35`, and the evaluation of
 aggregates and integer built-ins with them since `0.2.36`. The proofs (register D4, planned
-in steps) have begun: since `0.2.40` the Lean goals have negated calls and aggregates, every
-earlier result still holds, and the typing and search rules of v0.12 come next.
+in steps) have begun: since `0.2.40` the Lean goals have negated calls and aggregates, since
+`0.2.41` the search has S-NOT and S-AGG, and every earlier result still holds; the typing
+rules of v0.12 and the model by strata come next.
 
 ## 0.4 — Systems that stay up
 

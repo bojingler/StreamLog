@@ -45,6 +45,10 @@ theorem HChild.child {b b' : HBranch} (hc : HChild P b b') :
     obtain ⟨i, hi, hwi⟩ := List.getElem_of_mem hw
     exact ⟨i, _, SStep.builtin (Ξ := []) hb hin,
       by simp [List.getElem?_map, List.getElem?_eq_getElem hi, hwi]⟩
+  | notNo h₁ h₂ => exact ⟨0, _, SStep.notNo (Ξ := []) h₁ h₂, rfl⟩
+  | notDiv h₁ h₂ => exact ⟨0, _, SStep.notDiv (Ξ := []) h₁ h₂, rfl⟩
+  | aggVal h₁ h₂ h₃ h₄ => exact ⟨0, _, SStep.aggVal (Ξ := []) h₁ h₂ h₃ h₄, rfl⟩
+  | aggDiv h₁ h₂ => exact ⟨0, _, SStep.aggDiv (Ξ := []) h₁ h₂, rfl⟩
 
 /-- A path with history is a path of the tree. -/
 theorem Star.node {root b : HBranch} (h : Star (HChild P) root b) :
@@ -171,6 +175,36 @@ theorem Node.hpath (hP : P.Ok) {Δ : NCtx} {τs : List Ty} {ū : List Term} {h�
     | builtin hb hin =>
       obtain ⟨w, hw, rfl⟩ := getElem?_map_append_nil hi
       exact ⟨h, hp.tail (HChild.builtin hb hin hw)⟩
+    | notYes _ _ => simp at hi
+    | aggNone _ _ _ => simp at hi
+    | notNo h₁ h₂ =>
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        exact ⟨_, hp.tail (HChild.notNo h₁ h₂)⟩
+      | succ k => simp at hi
+    | notDiv h₁ h₂ =>
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        exact ⟨_, hp.tail (HChild.notDiv h₁ h₂)⟩
+      | succ k => simp at hi
+    | aggVal h₁ h₂ h₃ h₄ =>
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        exact ⟨_, hp.tail (HChild.aggVal h₁ h₂ h₃ h₄)⟩
+      | succ k => simp at hi
+    | aggDiv h₁ h₂ =>
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        exact ⟨_, hp.tail (HChild.aggDiv h₁ h₂)⟩
+      | succ k => simp at hi
 
 /-! ### Theorem 5(a) and (b) on the tree -/
 

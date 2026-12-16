@@ -71,6 +71,11 @@ theorem HPath.snoc {b : HBranch} {us : List Subst} {b₁ : HBranch} (h : HPath P
     | ex h₁ h₂ h₃ h₄ => exact ⟨[], .step (.ex h₁ h₂ h₃ h₄) (by intro _ _ _ e; cases e) .nil⟩
     | call h₁ h₂ h₃ => exact ⟨[], .step (.call h₁ h₂ h₃) (by intro _ _ _ e; cases e) .nil⟩
     | builtin h₁ h₂ h₃ => exact ⟨[], .step (.builtin h₁ h₂ h₃) (by intro _ _ _ e; cases e) .nil⟩
+    | notNo h₁ h₂ => exact ⟨[], .step (.notNo h₁ h₂) (by intro _ _ _ e; cases e) .nil⟩
+    | notDiv h₁ h₂ => exact ⟨[], .step (.notDiv h₁ h₂) (by intro _ _ _ e; cases e) .nil⟩
+    | aggVal h₁ h₂ h₃ h₄ =>
+      exact ⟨[], .step (.aggVal h₁ h₂ h₃ h₄) (by intro _ _ _ e; cases e) .nil⟩
+    | aggDiv h₁ h₂ => exact ⟨[], .step (.aggDiv h₁ h₂) (by intro _ _ _ e; cases e) .nil⟩
   | unify hη _ ih =>
     obtain ⟨us', h'⟩ := ih hc
     exact ⟨_, .unify hη h'⟩
@@ -128,6 +133,10 @@ theorem HPath.history {b : HBranch} {us : List Subst} {b' : HBranch} (hp : HPath
         List.take_left' (substH_length _ _)]
     | call => exact ⟨he, hr⟩
     | builtin => exact ⟨he, hr⟩
+    | notNo => exact ⟨he, hr⟩
+    | notDiv => exact ⟨he, hr⟩
+    | aggVal => exact ⟨he, hr⟩
+    | aggDiv => exact ⟨he, hr⟩
 
 /-- A typed list of history entries types each entry. -/
 theorem TyL.entries {D : Decls} {Δ : NCtx} {Γ : Ctx} :
@@ -578,6 +587,18 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
       rw [pick_substL, pick_substL, heq, Term.substL_eq_self (by simp [h₂]),
         Term.substL_eq_self (by simp [hground])]
       exact hcomp
+    -- A divergent node: the path stays at the same goal.
+    | notDiv => exact ih'
+    | aggDiv => exact ih'
+    -- No typing rule of v0.11 types a negated call or an aggregate (D4, step 2 next).
+    | notNo =>
+      unfold WellModedH WM at hwm
+      obtain ⟨_, _, _, hG, _, _⟩ := hwm
+      cases hG
+    | aggVal =>
+      unfold WellModedH WM at hwm
+      obtain ⟨_, _, _, hG, _, _⟩ := hwm
+      cases hG
 
 /-- A proof tree of a single call under `σ` is one of the call with its actuals
 under `σ`. -/

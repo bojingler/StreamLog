@@ -352,6 +352,43 @@ section Traversal
 
 variable {P : Program} (ρ : Ren)
 
+theorem Subst.zip_map_inj : ∀ (xs : List Var) (ts : List Term) (x : Var),
+    Subst.zip (xs.map ρ.f) ts (ρ.f x) = Subst.zip xs ts x
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | y :: ys, t :: ts, x => by
+    show ((Subst.zip (ys.map ρ.f) ts).upd (ρ.f y) t) (ρ.f x) = ((Subst.zip ys ts).upd y t) x
+    by_cases h : x = y
+    · subst h; simp [Subst.upd]
+    · have h' : ρ.f x ≠ ρ.f y := fun e => h (ρ.f_inj e)
+      simp only [Subst.upd, h, h', ite_false]
+      exact Subst.zip_map_inj ys ts x
+
+theorem Subst.zip_some : ∀ (xs : List Var) (ts : List Term) (x : Var), x ∈ xs →
+    xs.length ≤ ts.length → ∃ t, Subst.zip xs ts x = some t
+  | [], _, _, h, _ => by cases h
+  | _ :: _, [], _, _, hl => by simp at hl
+  | y :: ys, t :: ts, x, h, hl => by
+    show ∃ t', ((Subst.zip ys ts).upd y t) x = some t'
+    by_cases e : x = y
+    · exact ⟨t, by simp [Subst.upd, e]⟩
+    · have hx : x ∈ ys := (List.mem_cons.mp h).resolve_left e
+      obtain ⟨t', ht'⟩ := Subst.zip_some ys ts x hx (Nat.le_of_succ_le_succ hl)
+      exact ⟨t', by simp [Subst.upd, e, ht']⟩
+
+/-- The atom of an aggregate in the form S-AGG reads does not change when the variables
+are renamed. -/
+theorem canonAtom_ren {xs : List Var} {ū : List Term} (h : ∀ x, x ∈ Term.varsL ū → x ∈ xs) :
+    canonAtom (xs.map ρ.f) (ū.map (Term.ren ρ Ren.id)) = canonAtom xs ū := by
+  unfold canonAtom tuplePositions
+  rw [List.length_map, Term.substL_map_ren_pull]
+  apply Term.substL_congr
+  intro x hx
+  obtain ⟨t, ht⟩ := Subst.zip_some xs ((List.range xs.length).map Term.var) x (h x hx) (by simp)
+  simp only [Subst.app, Subst.pull, Option.getD_some]
+  rw [Subst.zip_map_inj, ht]
+  rfl
+
 /-- **A step of a renamed stack is the renamed step** (§3.4). -/
 theorem SStep.ren (hV : P.VariantsRen) (hB : BuiltinsOk P) (hI : P.InterpGround)
     {Ξ Ξ' : Stack} (h : SStep P Ξ Ξ') :
@@ -419,6 +456,64 @@ theorem SStep.ren (hV : P.VariantsRen) (hB : BuiltinsOk P) (hI : P.InterpGround)
       rw [Goal.eqs_ren, pick_map, Term.map_ren_ground ρ (completions_ground hB hI hb hw)]
     rw [e]
     exact .builtin hb hin'
+
+  | @notYes r q ū G Ξ h₁ h₂ =>
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.neg q (ū.map (Term.ren ρ Ren.id))
+      (G.ren ρ Ren.id)) :: _) (_)
+    rw [Term.map_ren_ground ρ h₁]
+    exact .notYes h₁ h₂
+  | @notNo r q ū G Ξ h₁ h₂ =>
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.neg q (ū.map (Term.ren ρ Ren.id))
+      (G.ren ρ Ren.id)) :: _)
+      ((r.map (Term.ren ρ Ren.id), G.ren ρ Ren.id) :: _)
+    rw [Term.map_ren_ground ρ h₁]
+    exact .notNo h₁ h₂
+  | @notDiv r q ū G Ξ h₁ h₂ =>
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.neg q (ū.map (Term.ren ρ Ren.id))
+      (G.ren ρ Ren.id)) :: _)
+      ((r.map (Term.ren ρ Ren.id), Goal.neg q (ū.map (Term.ren ρ Ren.id)) (G.ren ρ Ren.id)) ::
+        _)
+    rw [Term.map_ren_ground ρ h₁]
+    exact .notDiv h₁ h₂
+  | @aggVal r k d zs p ū G Ξ S v h₁ h₂ h₃ h₄ =>
+    have hz : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+      rw [List.map_map, List.map_map]; rfl
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.agg k (d.ren ρ Ren.id)
+      (zs.map fun z => (ρ.f z.1, z.2)) p (ū.map (Term.ren ρ Ren.id)) (G.ren ρ Ren.id)) ::
+        _)
+      ((r.map (Term.ren ρ Ren.id), Goal.unify (d.ren ρ Ren.id) (v.ren ρ Ren.id) (G.ren ρ Ren.id)) ::
+        _)
+    rw [Term.ren_ground ρ v h₄]
+    refine .aggVal (fun x hx => ?_) ?_ h₃ h₄
+    · rw [Term.varsL_map_ren, ρ.mem_map_iff] at hx
+      rw [hz, ρ.mem_map_iff]
+      exact h₁ _ hx
+    · rw [hz, List.length_map, canonAtom_ren ρ h₁]; exact h₂
+  | @aggNone r k d zs p ū G Ξ S h₁ h₂ h₃ =>
+    have hz : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+      rw [List.map_map, List.map_map]; rfl
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.agg k (d.ren ρ Ren.id)
+      (zs.map fun z => (ρ.f z.1, z.2)) p (ū.map (Term.ren ρ Ren.id)) (G.ren ρ Ren.id)) ::
+        _) (_)
+    refine .aggNone (fun x hx => ?_) ?_ h₃
+    · rw [Term.varsL_map_ren, ρ.mem_map_iff] at hx
+      rw [hz, ρ.mem_map_iff]
+      exact h₁ _ hx
+    · rw [hz, List.length_map, canonAtom_ren ρ h₁]; exact h₂
+  | @aggDiv r k d zs p ū G Ξ h₁ h₂ =>
+    have hz : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+      rw [List.map_map, List.map_map]; rfl
+    show SStep P ((r.map (Term.ren ρ Ren.id), Goal.agg k (d.ren ρ Ren.id)
+      (zs.map fun z => (ρ.f z.1, z.2)) p (ū.map (Term.ren ρ Ren.id)) (G.ren ρ Ren.id)) ::
+        _)
+      ((r.map (Term.ren ρ Ren.id), Goal.agg k (d.ren ρ Ren.id)
+      (zs.map fun z => (ρ.f z.1, z.2)) p (ū.map (Term.ren ρ Ren.id)) (G.ren ρ Ren.id)) ::
+        _)
+    refine .aggDiv (fun x hx => ?_) ?_
+    · rw [Term.varsL_map_ren, ρ.mem_map_iff] at hx
+      rw [hz, ρ.mem_map_iff]
+      exact h₁ _ hx
+    · rw [hz, List.length_map, canonAtom_ren ρ h₁]; exact h₂
 
 /-- A step of the reference traversal, renamed. -/
 theorem DStep.ren (hV : P.VariantsRen) (hB : BuiltinsOk P) (hI : P.InterpGround)

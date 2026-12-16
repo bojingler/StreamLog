@@ -407,6 +407,16 @@ theorem lemma5_b (hP : P.Ok) (hmgu : MguTyped P.D) {b : Branch} {Ξ Ξ' : Stack}
       (fun wout => (r, Goal.eqs (pick .out sch.modes ū') wout G)), rfl, fun b' hb' => ?_⟩
     obtain ⟨wout, hw, rfl⟩ := List.mem_map.mp hb'
     exact ⟨WM.builtin hP hwm hsch hw, σ, hσ⟩
+  | notYes _ _ => exact ⟨[], rfl, fun b' hb' => by cases hb'⟩
+  | notNo _ _ =>
+    obtain ⟨_, _, _, hG, _, _⟩ := hwm
+    cases hG
+  | notDiv _ _ => exact ⟨[_], rfl, fun b' hb' => by rw [List.mem_singleton.mp hb']; exact ⟨hwm, σ, hσ⟩⟩
+  | aggVal _ _ _ _ =>
+    obtain ⟨_, _, _, hG, _, _⟩ := hwm
+    cases hG
+  | aggNone _ _ _ => exact ⟨[], rfl, fun b' hb' => by cases hb'⟩
+  | aggDiv _ _ => exact ⟨[_], rfl, fun b' hb' => by rw [List.mem_singleton.mp hb']; exact ⟨hwm, σ, hσ⟩⟩
 
 /-- Lemma 5(b) for a whole stack. -/
 theorem lemma5_b_stack (hP : P.Ok) (hmgu : MguTyped P.D) {Ξ Ξ' : Stack}
@@ -620,6 +630,16 @@ theorem lemma5_e1_step (hP : P.Ok) (hmgu : MguTyped P.D) {b b' : HBranch}
     have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd)
         (.call (.builtin p) ū G) := hb
     exact WM.builtin hP hwm hsch hw
+  | @notNo r h q ū G _ _ =>
+    have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.neg q ū G) := hb
+    obtain ⟨_, _, _, hG, _, _⟩ := hwm
+    cases hG
+  | notDiv _ _ => exact hb
+  | @aggVal r h k d zs p ū G _ _ _ _ _ _ =>
+    have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.agg k d zs p ū G) := hb
+    obtain ⟨_, _, _, hG, _, _⟩ := hwm
+    cases hG
+  | aggDiv _ _ => exact hb
 
 /-- **Lemma 5(e1) (invariant).** The node at the end of any finite path has a
 history with `O;Γ;Δ ⊢ₚ G`, `vars(r) ∪ vars(h) ⊆ O`, and every entry of `h`

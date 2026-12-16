@@ -22,7 +22,7 @@ lake build StreamLog.Open     # the statements that are formulated and not prove
 State of the build (v0.12.1, 2026-12-16): `lake build` succeeds (106 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (5037 constants, among them 2379 theorems and 2048
+with `Lean.collectAxioms` (5125 constants, among them 2396 theorems and 2100
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -51,12 +51,12 @@ statement at present (see "Open").
 | `Weaken` | Lemma 4(ii), Lemma 2ₚ(o), Lemma 9 |
 | `SubstLemma` | Lemma 1, Lemma 3, Lemma 4(i) |
 | `Compose`, `Promise`, `Expand` | Lemma 2ₚ(p), Lemma 2(i)–(iii), Lemma 4(iv) |
-| `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
+| `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN, and S-NOT and S-AGG of v0.12 with their three cases each, a divergent branch stepping to itself; they read the outcome of the traversal of the level below from the program, `Program.negates` and `Program.collects`, at the predicate with its instance erased and, for an aggregate, at the atom with its tuple variables numbered (`canonAtom`), and `agg(S)` from `Program.aggregate`), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
 | `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; closed types in a state and `Δ ⊢ S` of v0.10.1 (`Proc.TClosed`, `State.TClosed`, `TaskClosed`, `WTC`); the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
-| `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31–R34 come with S-NOT and S-AGG |
+| `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31 and R33 (§4.5): where the traversal of the level below is infinite, S-NOT and S-AGG step to themselves and to nothing else, so every stack the search reaches is the first one: it neither stops nor answers (R33: no `n = 1` from the answers so far). R32 and R34 come with the model |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |

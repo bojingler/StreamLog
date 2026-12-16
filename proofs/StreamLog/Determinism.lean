@@ -230,6 +230,12 @@ theorem SStep.head {P : Program} {b : Branch} {R Ξ' : Stack} (h : SStep P (b ::
     refine ⟨_, rfl, ?_⟩
     have := SStep.builtin (r := r) (G := G) (Ξ := []) hb hin
     rwa [List.append_nil] at this
+  | notYes h₁ h₂ => exact ⟨[], rfl, .notYes h₁ h₂⟩
+  | notNo h₁ h₂ => exact ⟨[_], rfl, .notNo h₁ h₂⟩
+  | notDiv h₁ h₂ => exact ⟨[_], rfl, .notDiv h₁ h₂⟩
+  | aggVal h₁ h₂ h₃ h₄ => exact ⟨[_], rfl, .aggVal h₁ h₂ h₃ h₄⟩
+  | aggNone h₁ h₂ h₃ => exact ⟨[], rfl, .aggNone h₁ h₂ h₃⟩
+  | aggDiv h₁ h₂ => exact ⟨[_], rfl, .aggDiv h₁ h₂⟩
 
 /-! ### From one branch, all successors are variants -/
 
@@ -393,6 +399,44 @@ theorem SStep.det (hcv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cl
       rw [hb'] at hb''
       cases hb''
       exact Stack.Variant.refl _
+  -- S-NOT and S-AGG read one outcome, so two steps of one branch take the same case.
+  | notYes _ h₂ =>
+    cases h' with
+    | notYes _ _ => trivial
+    | notNo _ h₂' => rw [h₂] at h₂'; cases h₂'
+    | notDiv _ h₂' => rw [h₂] at h₂'; cases h₂'
+  | notNo _ h₂ =>
+    cases h' with
+    | notYes _ h₂' => rw [h₂] at h₂'; cases h₂'
+    | notNo _ _ => exact Stack.Variant.refl _
+    | notDiv _ h₂' => rw [h₂] at h₂'; cases h₂'
+  | notDiv _ h₂ =>
+    cases h' with
+    | notYes _ h₂' => rw [h₂] at h₂'; cases h₂'
+    | notNo _ h₂' => rw [h₂] at h₂'; cases h₂'
+    | notDiv _ _ => exact Stack.Variant.refl _
+  | aggVal _ h₂ h₃ _ =>
+    cases h' with
+    | aggVal _ h₂' h₃' _ =>
+      rw [h₂] at h₂'; cases h₂'
+      rw [h₃] at h₃'; cases h₃'
+      exact Stack.Variant.refl _
+    | aggNone _ h₂' h₃' =>
+      rw [h₂] at h₂'; cases h₂'
+      rw [h₃] at h₃'; cases h₃'
+    | aggDiv _ h₂' => rw [h₂] at h₂'; cases h₂'
+  | aggNone _ h₂ h₃ =>
+    cases h' with
+    | aggVal _ h₂' h₃' _ =>
+      rw [h₂] at h₂'; cases h₂'
+      rw [h₃] at h₃'; cases h₃'
+    | aggNone _ _ _ => trivial
+    | aggDiv _ h₂' => rw [h₂] at h₂'; cases h₂'
+  | aggDiv _ h₂ =>
+    cases h' with
+    | aggVal _ h₂' _ _ => rw [h₂] at h₂'; cases h₂'
+    | aggNone _ h₂' _ => rw [h₂] at h₂'; cases h₂'
+    | aggDiv _ _ => exact Stack.Variant.refl _
 
 /-- **Lemma 6(a)** (search determinism, steps). If `Ξ₁ ≐ Ξ₂`, `Ξ₁ ⇝ Ξ₁'` and
 `Ξ₂ ⇝ Ξ₂'`, then `Ξ₁' ≐ Ξ₂'`; and the head of `Ξ₁` is an answer iff the head of `Ξ₂` is.

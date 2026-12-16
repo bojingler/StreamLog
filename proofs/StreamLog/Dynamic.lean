@@ -160,6 +160,22 @@ inductive Label where
 
 /-! ### Programs, as the rules see them -/
 
+/-- How the reference traversal of a ground query ends (§3.4, S-NOT): it yields an
+answer, or it is exhausted without one, or it is infinite and yields none. -/
+inductive NegOutcome where
+  | answer
+  | exhausted
+  | infinite
+  deriving DecidableEq, Repr
+
+/-- How the reference traversal of the atom of an aggregate ends (§3.4, S-AGG): exhausted,
+with the tuples `z̄η` of its answers in the order yielded (a tuple yielded twice is listed
+twice), or infinite. -/
+inductive AggOutcome where
+  | exhausted (S : List (List Term))
+  | infinite
+  deriving Repr
+
 /-- `⟨D, Cls, Tab, P₀⟩` as far as the transition rules consult it.
 
 * `predVariants p cs`: `cs` is a list of variants of the clauses of the `pred`
@@ -185,6 +201,20 @@ structure Program where
   bulkExt : Sym → List Term → Prop
   interp : Sym → List Term → Prop
   completions : Sym → List Term → List (List Term)
+  /-- How the reference traversal of the ground query `q(v̄)` ends, for S-NOT (v0.12). A
+  parameter, as the completions of the built-ins are: S-NOT and S-AGG decide by traversals
+  of the levels below (§3.4, *the rules are well-defined, level by level*), and a hypothesis
+  says that these are those traversals. The rules read it at `q` with its instance erased:
+  a traversal does not depend on the instance (Lemma 10(d), `trav_erase`). -/
+  negates : PredSym → List Term → NegOutcome := fun _ _ => .exhausted
+  /-- How the reference traversal of the atom `p(ū)` of an aggregate with a tuple of `k`
+  variables ends, for S-AGG (v0.12); a parameter like `negates`. The rule reads it at the
+  atom with the tuple variables named by their positions (`canonAtom`), since the outcome
+  does not depend on their names. -/
+  collects : PredSym → List Term → Nat → AggOutcome := fun _ _ _ => .exhausted []
+  /-- `agg(S)` of §3.4 on the tuples listed, `none` where it is undefined. A parameter like
+  the interpretations of the built-ins; the conditions of §3.4 on it are hypotheses. -/
+  aggregate : AggKind → List (List Term) → Option Term := fun _ _ => none
 
 /-- The list `vs` is strictly ascending in the canonical order `≺` of §1.2,
 i.e. it is the representation of a set value. -/
@@ -231,6 +261,15 @@ def Subst.zip : List Var → List Term → Subst
   | y :: ys, u :: ū => (Subst.zip ys ū).upd y u
   | _, _ => Subst.empty
 
+/-- The positions `0, …, k-1` of a tuple of `k` variables, as variables. -/
+def tuplePositions (xs : List Var) : List Term := (List.range xs.length).map Term.var
+
+/-- The atom `p(ū)` of an aggregate with its tuple variables `xs` named by their positions in
+the tuple (`xs[i] ↦ i`). The traversal of the atom does not depend on the names of the
+tuple variables, and S-AGG reads its outcome at this form. -/
+def canonAtom (xs : List Var) (ū : List Term) : List Term :=
+  Term.substL (Subst.zip xs (tuplePositions xs)) ū
+
 /-! ### §3.4 Pure search -/
 
 /-- `(t̄ = w̄) . G`, which abbreviates `(t₁ = w₁) . … . (tₘ = wₘ) . G`, and is
@@ -272,6 +311,38 @@ inductive SStep (P : Program) : Stack → Stack → Prop where
       SStep P ((r, .call (.builtin b) ū G) :: Ξ)
         ((P.completions b (pick .inp sch.modes ū)).map
           (fun wout => (r, Goal.eqs (pick .out sch.modes ū) wout G)) ++ Ξ)
+  /-- (S-NOT), first case: `ū` are values and the traversal of `q(ū)` yields an answer. -/
+  | notYes {r : List Term} {q : PredSym} {ū : List Term} {G : Goal} {Ξ : Stack} :
+      Term.varsL ū = [] → P.negates q.erase ū = .answer → SStep P ((r, .neg q ū G) :: Ξ) Ξ
+  /-- (S-NOT), second case: it is exhausted and has yielded none. -/
+  | notNo {r : List Term} {q : PredSym} {ū : List Term} {G : Goal} {Ξ : Stack} :
+      Term.varsL ū = [] → P.negates q.erase ū = .exhausted →
+      SStep P ((r, .neg q ū G) :: Ξ) ((r, G) :: Ξ)
+  /-- (S-NOT), third case: it is infinite and yields none; the stack steps to itself. -/
+  | notDiv {r : List Term} {q : PredSym} {ū : List Term} {G : Goal} {Ξ : Stack} :
+      Term.varsL ū = [] → P.negates q.erase ū = .infinite →
+      SStep P ((r, .neg q ū G) :: Ξ) ((r, .neg q ū G) :: Ξ)
+  /-- (S-AGG), first case: the only variables of `ū` are `z̄`, the traversal of `p(ū)` is
+  exhausted with the tuples `S`, and `agg(S) = v`, a value (§3.4; `aggregate` is a
+  parameter, so that its result has no variable is a premise here). -/
+  | aggVal {r : List Term} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} {Ξ : Stack} {S : List (List Term)} {v : Term} :
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+      P.aggregate k S = some v → v.vars = [] →
+      SStep P ((r, .agg k d zs p ū G) :: Ξ) ((r, .unify d v G) :: Ξ)
+  /-- (S-AGG), second case: it is exhausted and `agg(S)` is undefined. -/
+  | aggNone {r : List Term} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} {Ξ : Stack} {S : List (List Term)} :
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S → P.aggregate k S = none →
+      SStep P ((r, .agg k d zs p ū G) :: Ξ) Ξ
+  /-- (S-AGG), third case: it is infinite; the stack steps to itself. -/
+  | aggDiv {r : List Term} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} {Ξ : Stack} :
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .infinite →
+      SStep P ((r, .agg k d zs p ū G) :: Ξ) ((r, .agg k d zs p ū G) :: Ξ)
 
 /-- The root branch `⟨tup(ū), p(ū) . 0⟩` of the search for `p(ū)`. -/
 def rootBranch (p : PredSym) (ū : List Term) : Branch := (ū, .call p ū .nil)
@@ -344,6 +415,26 @@ inductive HChild (P : Program) : HBranch → HBranch → Prop where
       Term.varsL (pick .inp sch.modes ū) = [] →
       wout ∈ P.completions b (pick .inp sch.modes ū) →
       HChild P (r, h, .call (.builtin b) ū G) (r, h, Goal.eqs (pick .out sch.modes ū) wout G)
+  /-- (S-NOT), exhausted without an answer: the one child. -/
+  | notNo {r : List Term} {h : List (Term × Ty)} {q : PredSym} {ū : List Term} {G : Goal} :
+      Term.varsL ū = [] → P.negates q.erase ū = .exhausted → HChild P (r, h, .neg q ū G) (r, h, G)
+  /-- (S-NOT), infinite: a divergent node, whose one child carries its label. -/
+  | notDiv {r : List Term} {h : List (Term × Ty)} {q : PredSym} {ū : List Term} {G : Goal} :
+      Term.varsL ū = [] → P.negates q.erase ū = .infinite →
+      HChild P (r, h, .neg q ū G) (r, h, .neg q ū G)
+  /-- (S-AGG), exhausted with a value: the one child. -/
+  | aggVal {r : List Term} {h : List (Term × Ty)} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+      {p : PredSym} {ū : List Term} {G : Goal} {S : List (List Term)} {v : Term} :
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+      P.aggregate k S = some v → v.vars = [] →
+      HChild P (r, h, .agg k d zs p ū G) (r, h, .unify d v G)
+  /-- (S-AGG), infinite: a divergent node. -/
+  | aggDiv {r : List Term} {h : List (Term × Ty)} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+      {p : PredSym} {ū : List Term} {G : Goal} :
+      (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .infinite →
+      HChild P (r, h, .agg k d zs p ū G) (r, h, .agg k d zs p ū G)
 
 /-! ### §3.5, §3.6 Query forms -/
 
