@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.44` (2026-12-16), the forty-fourth push after the release `0.2.0`; `0.2.43`
+Version `0.2.45` (2026-12-16), the forty-fifth push after the release `0.2.0`; `0.2.44`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,27 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.45)
+
+- **Theorem 5(f) and Lemma 7(b) of v0.12 in Lean** (register D4). The perfect model does not
+  depend on the world: for `Δ ⊆ Δ'` and an atom whose inputs are values of `Δ`, it is in the
+  model of `Δ'` iff it is in that of `Δ` (`theorem5_f_v12`). It is proved directly, as §4.3
+  does ("names come from the inputs"), because for v0.12 neither monotonicity nor
+  completeness of the search gives it (R34). Following the mode derivation of each clause,
+  every variable is made ground by an equation with a ground side, by a call whose outputs
+  come from its inputs, by a built-in (B4), or by an aggregate. So every value in a
+  derivation is a value of the smaller world, and the set an aggregate ranges over is the
+  same in both worlds. The extension of §3.6 takes its witnesses from the values without
+  names, which are the values of the empty world: it is the perfect model of the empty
+  world, built level by level. So for an atom whose inputs have no names, as the relation
+  arguments of an eligible predicate do, it is in the extension iff it is in the model of
+  every world (`lemma7_v12`). One new hypothesis: `agg(S)` is a value of the aggregate's
+  result type (`Program.AggValues`). Lemma 7(a), finiteness, stays outside Lean as it did
+  for v0.11, and R34 is not checked on its own program, since `theorem5_f_v12` states its
+  claim for every program. Theorem 4 for v0.12 comes next. `lake build` 116 jobs, no
+  warning; 5493 constants (2584 theorems), only the three standard axioms; about 30,800
+  lines.
 
 ### Added (0.2.44)
 
