@@ -36,6 +36,18 @@ type, are ever compared: for two constants of one type, `c ≺ c'` exactly when
 `code(c) < code(c')`, so numeric order on codes *is* canonical order. Codes are unsigned
 32-bit integers. The value `0xFFFFFFFF` is no code and is written `NONE`.
 
+**Typed columns** (since 0.2.33; ROADMAP, *Decided*, item 34). In the evaluation of
+`ext(p)` (`datalog.rs`), a column whose type is `int` in the signature of its predicate
+holds the number `n` itself, as the element `n + 2³¹`, instead of a code: numeric order on
+the elements is the order of the numbers, which is the canonical order of `int`, so every
+primitive works on them as on codes, and a number needs no rank. The numbers from −2³¹ to
+2³¹ − 2 have elements (`NONE` is not one); a table or a rule head with a number outside
+them is evaluated on the CPU instead, with a diagnostic. Columns of every other type,
+`rat` and type parameters among them, hold codes. A variable of a rule takes the kind of
+the columns it occurs in; rules in which it would take both are evaluated on the CPU. The
+batches of `@gpu all` read relations as codes, as before: this is no change to any
+primitive.
+
 **Buffers.** A buffer is an array of unsigned 32-bit integers that lives on the device.
 Every input and output of a primitive is a buffer or a small scalar. Lengths are below
 2³². A buffer is released when the engine drops it; there is no operation for it.

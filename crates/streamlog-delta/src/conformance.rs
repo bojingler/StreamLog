@@ -13,7 +13,7 @@ use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use streamlog_core::{Ctor, Symbol, Term};
+use streamlog_core::{Ctor, Symbol, Term, Ty};
 
 /// A small deterministic generator (xorshift64*), so that a failure can be repeated from
 /// its seed.
@@ -388,6 +388,36 @@ pub fn rules(rng: &mut Rng) -> Rules {
         for rule in &mut out.rules {
             rule.body.retain(|atom| !atom.negated);
         }
+    }
+    // Typed columns (ROADMAP, *Decided*, item 34): in some rule sets every column has type
+    // `int` and the constants are numbers, among them the least and the greatest that have
+    // codes, in an order that is not the order of the constants they replace.
+    if rng.chance(30) {
+        let number = |c: &Term| -> Term {
+            let n: i64 = match c {
+                Term::Ctor(k, _) if k.idx == 1000 => 99,
+                Term::Ctor(k, _) => [-2_147_483_648, 2_147_483_646, -1, 0, 7][k.idx as usize % 5],
+                _ => 0,
+            };
+            Term::Int(n.into())
+        };
+        for rows in out.tables.values_mut() {
+            for row in rows.iter_mut() {
+                for c in row.iter_mut() {
+                    *c = number(c);
+                }
+            }
+        }
+        for rule in &mut out.rules {
+            for atom in rule.body.iter_mut().chain([&mut rule.head]) {
+                for arg in &mut atom.args {
+                    if let Slot::Const(c) = arg {
+                        *c = number(c);
+                    }
+                }
+            }
+        }
+        out.types = out.arity.iter().map(|(p, a)| (p.clone(), vec![Ty::Int; *a])).collect();
     }
     out
 }

@@ -10,7 +10,8 @@
 //! empty relations over rows of terms. [`evaluate`] is the semi-naive evaluation on a
 //! device, and is tested against it.
 //!
-//! **On the device.** The constants are numbered in the canonical order, as for batches.
+//! **On the device.** The constants are numbered in the canonical order, as for batches;
+//! a column of type `int` holds the numbers themselves instead (*typed columns*, below).
 //! Every table has a first column of zeros before its own columns. That column makes an
 //! empty key a key (a join on no variable is a join on the zeros: the product), gives a
 //! predicate without arguments a table, and is what `project` puts there anyway.
@@ -36,6 +37,17 @@
 //! whose values at those variables are none of them (`difference`, then `scan`, `compact`,
 //! `gather`). [`naive`] evaluates the strata one after the other.
 //!
+//! **Typed columns** (ROADMAP, *Decided*, item 34). A column whose type is `int` in the
+//! signature of its predicate ([`Rules::types`]) holds the number `n` itself, as the code
+//! `n + 2³¹`: the order of the codes is the order of the numbers, which is the canonical
+//! order of `int` (§1.8), so joins, sorts and tests work on them as on ranks, and a number
+//! needs no rank in the dictionary. Every other column, `rat` and type parameters among
+//! them, holds ranks. A variable takes the kind of the columns it occurs in, which typing
+//! makes one; rules in which it would take two are refused. The numbers from −2³¹ to
+//! 2³¹ − 2 have codes (2³² − 1 is `NONE`); a table or a head with a number outside them is an
+//! error, and the evaluation goes to the CPU, by terms, as on any other error. A constant
+//! outside them in a body atom matches no row, and a test against one is decided at once.
+//!
 //! **By components.** The derived predicates are evaluated by the strongly connected
 //! components of their dependency graph (`p` depends on `q` if a rule for `p` has an atom
 //! on `q`), each after the components it depends on, whose relations it then reads as
@@ -45,12 +57,12 @@
 //! inferences count per component.
 
 use crate::columnar::Dictionary;
-use crate::device::{ANY, CODE, COLUMN, CONST, Device, EQ, LE, LT, NE, Res, SAME, TEST};
+use crate::device::{ANY, CODE, COLUMN, CONST, Device, EQ, LE, LT, NE, NONE, Res, SAME, TEST};
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use streamlog_core::{Symbol, Term, canon_cmp};
+use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
 
 /// The operation of an atom on a test (§1.8): `LT`, `LE`, `EQ` or `NE` of the device
 /// contract, or `None` if the atom is on a relation.
@@ -111,6 +123,10 @@ pub struct Rules {
     /// evaluate (the aggregates and computed values of specification v0.12, on the CPU), and
     /// not written in the program: for reports only, they are tables here.
     pub computed: BTreeSet<Symbol>,
+    /// The type of every column of a predicate, from its signature. A column of type `int`
+    /// holds numbers on the device (*typed columns*); a predicate without an entry has
+    /// ranks in every column.
+    pub types: BTreeMap<Symbol, Vec<Ty>>,
 }
 
 impl Rules {
@@ -123,6 +139,11 @@ impl Rules {
     /// number of arguments, tables of constants, no rule for a table, and every variable
     /// of a head in its body.
     pub fn check(&self) -> Res<()> {
+        for (p, types) in &self.types {
+            if self.arity.get(p).is_some_and(|a| *a != types.len()) {
+                return Err(format!("`{p}` has {} column types for {} columns", types.len(), self.arity[p]));
+            }
+        }
         for (p, rows) in &self.tables {
             let arity = *self.arity.get(p).ok_or(format!("the table `{p}` has no arity"))?;
             if rows.iter().any(|row| row.len() != arity || !row.iter().all(Term::is_ground)) {
@@ -207,6 +228,67 @@ impl Rules {
             }
         }
         Ok(())
+    }
+}
+
+/// What a column holds on the device.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// The rank of the constant in the dictionary.
+    Rank,
+    /// The number itself, `n + 2³¹` (*typed columns*).
+    Int,
+}
+
+/// The kinds of the columns of `p`, by its column types.
+fn kinds(rules: &Rules, p: &Symbol) -> Vec<Kind> {
+    match rules.types.get(p) {
+        Some(types) => types.iter().map(|t| if *t == Ty::Int { Kind::Int } else { Kind::Rank }).collect(),
+        None => vec![Kind::Rank; rules.arity.get(p).copied().unwrap_or(0)],
+    }
+}
+
+/// The offset of a number's code: `n + 2³¹` is at least zero for `n ≥ −2³¹`.
+const INT_OFFSET: i64 = 1 << 31;
+
+/// The code of a number in a column of type `int`, if it has one: the numbers from −2³¹
+/// to 2³¹ − 2. `Err` for a constant that is no integer, which typing excludes.
+fn int_code(c: &Term) -> Res<Option<u32>> {
+    let Term::Int(n) = c else {
+        return Err(format!("`{c}` stands in a column of type `int`"));
+    };
+    Ok(n.small()
+        .and_then(|v| v.checked_add(INT_OFFSET))
+        .filter(|v| (0..i64::from(NONE)).contains(v))
+        .map(|v| v as u32))
+}
+
+/// The number of a code in a column of type `int`.
+fn int_of(code: u32) -> Term {
+    Term::Int(Integer::from(i64::from(code) - INT_OFFSET))
+}
+
+/// Codes and constants of one evaluation: the dictionary of the ranks, and the numbers.
+struct Coding {
+    dictionary: Dictionary,
+}
+
+impl Coding {
+    /// The code of `c` in a column of the kind, if it has one.
+    fn code(&self, kind: Kind, c: &Term) -> Res<Option<u32>> {
+        match kind {
+            Kind::Rank => Ok(self.dictionary.code(c)),
+            Kind::Int => int_code(c),
+        }
+    }
+
+    /// The constant of a code in a column of the kind, if the code is one.
+    fn constant(&self, kind: Kind, code: u32) -> Option<Term> {
+        match kind {
+            Kind::Rank => self.dictionary.constant(code).cloned(),
+            Kind::Int if code != NONE => Some(int_of(code)),
+            Kind::Int => None,
+        }
     }
 }
 
@@ -744,11 +826,29 @@ impl<D: Device> Evaluator<'_, D> {
     }
 }
 
-fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
+fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
     let mut out = Vec::new();
     'rules: for rule in &rules.rules {
         let mut steps: Vec<Step> = Vec::new();
         let mut checks = Vec::new();
+        // The kind of each variable, from the columns it occurs in (typed columns).
+        let mut kind_of: BTreeMap<usize, Kind> = BTreeMap::new();
+        let mut take = |v: usize, kind: Kind| -> Res<()> {
+            match kind_of.insert(v, kind) {
+                Some(other) if other != kind => Err(format!(
+                    "a variable of a rule of `{}` stands in a column of type `int` and in one of another type",
+                    rule.head.pred
+                )),
+                _ => Ok(()),
+            }
+        };
+        for atom in rule.body.iter().chain([&rule.head]).filter(|a| test_of(&a.pred).is_none()) {
+            for (arg, kind) in atom.args.iter().zip(kinds(rules, &atom.pred)) {
+                if let Slot::Var(v) = arg {
+                    take(*v, kind)?;
+                }
+            }
+        }
         'atoms: for atom in &rule.body {
             if let Some(op) = test_of(&atom.pred) {
                 let (left, right) = (&atom.args[0], &atom.args[1]);
@@ -759,12 +859,46 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
                     }
                     continue 'rules;
                 }
-                let operand = |s: &Slot| match s {
-                    Slot::Var(v) => Some(Operand::Var(*v)),
-                    Slot::Const(c) => dictionary.code(c).map(Operand::Code),
+                // The kind of the test: that of its variables, which typing makes one.
+                let kind = match (left, right) {
+                    (Slot::Var(v), Slot::Var(w)) if kind_of.get(v) != kind_of.get(w) => {
+                        return Err(format!(
+                            "a test of a rule of `{}` compares a number with a value of another type",
+                            rule.head.pred
+                        ));
+                    }
+                    (Slot::Var(v), _) | (_, Slot::Var(v)) => kind_of.get(v).copied().unwrap_or(Kind::Rank),
+                    _ => unreachable!("two constants are decided above"),
                 };
-                let (Some(left), Some(right)) = (operand(left), operand(right)) else {
-                    return Err(format!("a constant of a test of `{}` has no code", rule.head.pred));
+                let operand = |s: &Slot| -> Res<Option<Operand>> {
+                    Ok(match s {
+                        Slot::Var(v) => Some(Operand::Var(*v)),
+                        Slot::Const(c) => coding.code(kind, c)?.map(Operand::Code),
+                    })
+                };
+                let (left, right) = match (operand(left)?, operand(right)?) {
+                    (Some(l), Some(r)) => (l, r),
+                    _ if kind == Kind::Int => {
+                        // A number outside the codes, against numbers inside them: the
+                        // test is decided by which side of them it lies on.
+                        let (c, flipped) = match (left, right) {
+                            (_, Slot::Const(c)) => (c, false),
+                            (Slot::Const(c), _) => (c, true),
+                            _ => unreachable!("only a constant has no code"),
+                        };
+                        let above = matches!(c, Term::Int(n) if !n.is_negative());
+                        // The variable's side against the constant's.
+                        let order = if above != flipped {
+                            std::cmp::Ordering::Less
+                        } else {
+                            std::cmp::Ordering::Greater
+                        };
+                        if holds(op, order) {
+                            continue;
+                        }
+                        continue 'rules;
+                    }
+                    _ => return Err(format!("a constant of a test of `{}` has no code", rule.head.pred)),
                 };
                 // `check` saw to it that an atom before the test binds its variables.
                 let at = steps.len().checked_sub(1).ok_or("a test before every atom")?;
@@ -773,13 +907,13 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
             }
             let mut vars: Vec<(usize, usize)> = Vec::new();
             let mut pattern = Vec::new();
-            for (j, arg) in atom.args.iter().enumerate() {
+            for (j, (arg, kind)) in atom.args.iter().zip(kinds(rules, &atom.pred)).enumerate() {
                 pattern.push(match arg {
-                    Slot::Const(c) => match dictionary.code(c) {
+                    Slot::Const(c) => match coding.code(kind, c)? {
                         Some(code) => (CONST, code),
-                        // A constant that no table and no rule has: a negated atom with it
-                        // holds of every row, and a positive one makes the rule derive
-                        // nothing.
+                        // A constant that no table and no rule has, or a number outside the
+                        // codes, which no row has: a negated atom with it holds of every
+                        // row, and a positive one makes the rule derive nothing.
                         None if atom.negated => continue 'atoms,
                         None => continue 'rules,
                     },
@@ -794,11 +928,21 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
             }
             steps.push(Step { pred: atom.pred.clone(), pattern, vars, negated: atom.negated });
         }
-        let slots = rule.head.args.iter().map(|arg| match arg {
-            Slot::Var(v) => Some(HeadSlot::Var(*v)),
-            Slot::Const(c) => dictionary.code(c).map(HeadSlot::Code),
-        });
-        let Some(slots) = slots.collect::<Option<Vec<_>>>() else { continue };
+        let mut slots = Vec::with_capacity(rule.head.args.len());
+        for (arg, kind) in rule.head.args.iter().zip(kinds(rules, &rule.head.pred)) {
+            slots.push(match arg {
+                Slot::Var(v) => HeadSlot::Var(*v),
+                Slot::Const(c) => match coding.code(kind, c)? {
+                    Some(code) => HeadSlot::Code(code),
+                    None => {
+                        return Err(format!(
+                            "the head of a rule of `{}` has `{c}`, which has no code on the device",
+                            rule.head.pred
+                        ));
+                    }
+                },
+            });
+        }
         out.push(Compiled { head: rule.head.pred.clone(), slots, steps, checks });
     }
     Ok(out)
@@ -833,8 +977,14 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         return Err("there is no device to evaluate on".into());
     }
     rules.check()?;
-    // Every constant of the tables and of the rules has a code.
-    let mut constants: Vec<Vec<Term>> = rules.tables.values().flatten().cloned().collect();
+    // Every constant of the tables and of the rules has a code: a rank, or in a column of
+    // type `int` the number itself.
+    let mut constants: Vec<Vec<Term>> = Vec::new();
+    for (p, rows) in &rules.tables {
+        let ranked: Vec<usize> =
+            kinds(rules, p).iter().enumerate().filter(|(_, k)| **k == Kind::Rank).map(|(j, _)| j).collect();
+        constants.extend(rows.iter().map(|row| ranked.iter().map(|j| row[*j].clone()).collect()));
+    }
     for rule in &rules.rules {
         for atom in rule.body.iter().chain([&rule.head]) {
             constants.extend(atom.args.iter().filter_map(|s| match s {
@@ -843,21 +993,25 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
             }));
         }
     }
-    let dictionary = Dictionary::of(constants.iter())?;
-    let compiled = compile(rules, &dictionary)?;
+    let coding = Coding { dictionary: Dictionary::of(constants.iter())? };
+    let compiled = compile(rules, &coding)?;
 
     // The tables, coded on the host once: distinct rows, the zeros first. A site uploads
     // the ones its components read.
     let mut host: BTreeMap<Symbol, Arc<Coded>> = BTreeMap::new();
     for (p, rows) in &rules.tables {
         let arity = rules.arity[p];
+        let kinds = kinds(rules, p);
         let mut coded: BTreeSet<Vec<u32>> = BTreeSet::new();
         for row in rows {
-            coded.insert(
-                row.iter()
-                    .map(|c| dictionary.code(c).ok_or("a constant without a code"))
-                    .collect::<Result<_, _>>()?,
-            );
+            let mut codes = Vec::with_capacity(arity);
+            for (c, kind) in row.iter().zip(&kinds) {
+                codes.push(coding.code(*kind, c)?.ok_or_else(|| match kind {
+                    Kind::Int => format!("`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"),
+                    Kind::Rank => "a constant without a code".to_string(),
+                })?);
+            }
+            coded.insert(codes);
         }
         let n = coded.len();
         fits(n, 1 + arity, limit)?;
@@ -987,7 +1141,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
             Some(t) => t.clone(),
             None => Arc::new(sites[owner[p]].0.download(p)?),
         };
-        ext.insert(p.clone(), decode(&t, &dictionary, p)?);
+        ext.insert(p.clone(), decode(&t, &coding, &kinds(rules, p), p)?);
     }
     Ok(Evaluation { ext, rounds, inferences, components: reports })
 }
@@ -996,7 +1150,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
 /// threads as the machine has: on one, turning codes back into terms took a third of the
 /// time of a large evaluation on many cores. A number that is no code is reported first,
 /// at its first row, then a row out of order, as when the rows are decoded one by one.
-fn decode(t: &Coded, dictionary: &Dictionary, p: &Symbol) -> Res<Vec<Vec<Term>>> {
+fn decode(t: &Coded, coding: &Coding, kinds: &[Kind], p: &Symbol) -> Res<Vec<Vec<Term>>> {
     /// The fewest rows a part of the decoding is given.
     const PART: usize = 1 << 16;
     // The rows of one part, and whether they ascend.
@@ -1004,7 +1158,7 @@ fn decode(t: &Coded, dictionary: &Dictionary, p: &Symbol) -> Res<Vec<Vec<Term>>>
         let mut rows = Vec::with_capacity(range.len());
         for i in range {
             let row: Option<Vec<Term>> =
-                (1..t.cols).map(|j| dictionary.constant(t.data[j * t.rows + i]).cloned()).collect();
+                (1..t.cols).map(|j| coding.constant(*kinds.get(j - 1)?, t.data[j * t.rows + i])).collect();
             rows.push(row.ok_or_else(|| format!("the device returned a number that is no code in `{p}`"))?);
         }
         let ascending = rows.windows(2).all(|w| tuple_cmp(&w[0], &w[1]) == std::cmp::Ordering::Less);

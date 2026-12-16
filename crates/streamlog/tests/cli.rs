@@ -983,3 +983,40 @@ fn a_closed_pipe_ends_the_command_quietly() {
     assert_eq!(out.status.code(), Some(141), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+/// Typed columns (ROADMAP, *Decided*, item 34): in the evaluation of `ext(p)` on a device a
+/// column of type `int` holds the numbers themselves, in 32 bits. A table with a number
+/// outside them is evaluated on the CPU, with a diagnostic, and the answer is the same.
+#[test]
+fn a_number_outside_32_bits_sends_the_extensions_to_the_cpu() {
+    for (weight, moved) in [("2147483646", false), ("2147483647", true), ("-2147483648", false)] {
+        let src = format!(
+            "data node = a | b | c\n\
+             Ext: out : ch(set(node))\n\
+             table w : −node × −int      rows (a, -3), (b, {weight}), (c, 0)\n\
+             pred heavier : −node × −node\n\
+             heavier(x, y) :- (∃m:int) (∃n:int) w(x, m) . w(y, n) . ord::lt(n, m) . 0\n\
+             main = (∃s:set(node)) (∃x:node) (s = @gpu all(x : heavier(x, a))) . out⟨s⟩ . 0\n"
+        );
+        let file = program(&format!("typed-{moved}-{}.sl", weight.len()), &src);
+        let expected = if weight.starts_with('-') { "out!{c}\n" } else { "out!{b,c}\n" };
+        for device in ["cpu", "cores"] {
+            let ran = run(&["run"], &file, &["--device", device], "");
+            assert_eq!(
+                (ran.status, ran.stdout.as_str()),
+                (0, expected),
+                "{weight} on {device}: {}",
+                ran.stderr
+            );
+            assert_eq!(
+                ran.stderr.contains("did not compute the extensions")
+                    && ran.stderr.contains("outside the 32 bits"),
+                moved,
+                "{weight} on {device}: {}",
+                ran.stderr
+            );
+        }
+        let ran = run(&["ref", "run"], &file, &[], "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{weight}: {}", ran.stderr);
+    }
+}

@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.32` (2026-12-16), the thirty-second push after the release `0.2.0`; `0.2.31`
+Version `0.2.33` (2026-12-16), the thirty-third push after the release `0.2.0`; `0.2.32`
 to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
 2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
@@ -21,7 +21,31 @@ and at the first request of an instance) and read by the device as tables. Work 
 has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
-values (item 34).
+values (item 34), and its first step is done: typed `int` columns.
+
+### Added (0.2.33)
+
+- **W5, slice 4e, first step: typed `int` columns** (ROADMAP, *Decided*, item 34). In the
+  evaluation of `ext(p)` on a device (`datalog.rs`), a column whose type is `int` in its
+  predicate's signature holds the number itself, `n + 2³¹`, instead of its rank in the
+  dictionary: the order of the elements is the order of the numbers, so every primitive
+  works on them unchanged, and a number made during the evaluation will need no rank
+  (the ground for `reduce` and `arith`, which follow). `Rules::types` carries the column
+  types; the parallel runtime fills it from the signatures. Columns of every other type,
+  `rat` and type parameters among them, keep their ranks; a rule in which a variable stands
+  in an `int` column and in one of another type is evaluated on the CPU. The numbers from
+  −2³¹ to 2³¹ − 2 fit; a table or a rule head with a number outside them sends the
+  evaluation to the CPU, with the diagnostic `--device` already gives for a failed
+  evaluation, and the result is the same; such a number in a body atom matches no row,
+  and a test against it is decided at once. No primitive changed, and every device check
+  passes as before; 30% of the device checks' random rule sets now have every column of
+  type `int`, with the least and the greatest number that fit among their constants.
+  `tests/datalog.rs` works a case by hand (negative numbers, the extremes, an anti-join,
+  tests against a number outside the codes, the refusals), and `tests/cli.rs` runs a table
+  with 2³¹ − 1 on `cpu` and `cores`. Seven faults injected into the coding (no offset,
+  numbers decoded as ranks, constants of `int` columns coded as ranks, a test against a
+  number outside the codes inverted, `NONE` taken as a number, the column types not passed,
+  a variable of two kinds not refused) each fail at least one of these tests.
 
 ### Added (0.2.32)
 

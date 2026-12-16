@@ -293,6 +293,8 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
     let mut out = Rules::default();
     for p in tables.keys().chain(derived.iter().copied()) {
         out.arity.insert(p.clone(), prog.preds[p].params.len());
+        // The column types: a column of type `int` holds numbers on the device.
+        out.types.insert(p.clone(), prog.preds[p].params.iter().map(|(_, t)| t.clone()).collect());
     }
     out.tables = tables;
     out.computed = computed;

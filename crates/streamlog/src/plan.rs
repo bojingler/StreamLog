@@ -268,6 +268,7 @@ fn restricted(prog: &Program, p: &Symbol) -> Result<(Rules, Vec<(Symbol, usize)>
         tables: all.tables.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
         arity: all.arity.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
         computed: all.computed.into_iter().filter(|q| reach.contains(q)).collect(),
+        types: all.types.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
         ..Rules::default()
     };
     let mut kept = Vec::new();

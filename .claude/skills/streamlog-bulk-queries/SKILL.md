@@ -160,7 +160,10 @@ and the test suites check that.
 
 A device that this machine does not have ends the command with status 69 before the run
 starts. A device that fails during the run is made up for on the CPU, with a diagnostic
-on standard error, and the result is the same. A device counts as conforming on a
+on standard error, and the result is the same. So is a program whose `int` columns hold a
+number outside 32 bits (−2³¹ to 2³¹ − 2 fit): the device holds `int` values as 32-bit
+numbers, so `ext(p)` of such a program is computed on the CPU, with the diagnostic `the
+device … did not compute the extensions`. A device counts as conforming on a
 machine when `streamlog device check <name>` and `streamlog conform --device <name>` both
 pass there (the `conform` command needs the StreamLog repository's conformance directory).
 

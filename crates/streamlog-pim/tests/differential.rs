@@ -384,6 +384,15 @@ fn ext_is_the_relation_the_reference_computes() {
         // its clauses solved: their least model, by the definition and through the
         // primitives of the reference device, is the same relation again.
         let rules = streamlog_pim::tabled::rules(&prog).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{src}"));
+        // Every column carries the type of its signature (typed columns on the device).
+        for (p, arity) in &rules.arity {
+            let types: Vec<_> = prog.preds[p].params.iter().map(|(_, t)| t.clone()).collect();
+            assert_eq!(
+                (rules.types.get(p), types.len()),
+                (Some(&types), *arity),
+                "seed {seed}: `{p}`\n{src}"
+            );
+        }
         let by_definition = streamlog_delta::datalog::naive(&rules).unwrap();
         let on_device = streamlog_delta::datalog::evaluate(&streamlog_delta::Cpu, &rules).unwrap();
         assert_eq!(on_device.ext, by_definition, "seed {seed}\n{src}");

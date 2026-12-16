@@ -2,7 +2,7 @@
 //! rules, against the definition.
 
 use std::collections::BTreeMap;
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
     Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, evaluate_within, naive,
@@ -414,4 +414,98 @@ fn tests_select_by_the_canonical_order_and_bind_nothing() {
     );
     assert!(naive(&bad).is_err());
     assert!(evaluate(&Cpu, &bad).is_err());
+}
+
+fn n(i: i64) -> Term {
+    Term::Int(i.into())
+}
+
+/// Typed columns (ROADMAP, *Decided*, item 34): a column of type `int` holds the numbers
+/// themselves, so their order on the device is the order of the numbers, negative ones
+/// and the extremes included, and the dictionary does not rank them.
+#[test]
+fn columns_of_type_int_hold_numbers_in_their_order() {
+    let (least, greatest) = (-2_147_483_648, 2_147_483_646);
+    let weights = [least, -5, -1, 0, 3, greatest];
+    // w(node, weight); below(x, y) :- w(x, a), w(y, b), ord::lt(a, b).
+    // big(x) :- w(x, a), ord::le(1, a).  low(x) :- w(x, a), ord::lt(a, 10^12): every row.
+    // high(x) :- w(x, a), ord::lt(10^12, a): none.  far(x) :- w(x, a), ¬w(x, 7).
+    // same(a) :- w(x, a), w(y, a), ord::ne(x, y): weights of two nodes.
+    let mut rules = Rules::default();
+    let [w, below, big, low, high, far, same] =
+        ["w", "below", "big", "low", "high", "far", "same"].map(Symbol::new);
+    let mut rows: Vec<Vec<Term>> = weights.iter().enumerate().map(|(i, x)| vec![k(i), n(*x)]).collect();
+    rows.push(vec![k(9), n(3)]);
+    rules.tables.insert(w.clone(), rows);
+    for (p, arity) in [(&w, 2), (&below, 2), (&big, 1), (&low, 1), (&high, 1), (&far, 1), (&same, 1)] {
+        rules.arity.insert(p.clone(), arity);
+    }
+    let node = Ty::Data(Symbol::new("node"), vec![]);
+    rules.types.insert(w.clone(), vec![node.clone(), Ty::Int]);
+    for p in [&below, &big, &low, &high, &far] {
+        rules.types.insert(p.clone(), vec![node.clone(); rules.arity[p]]);
+    }
+    rules.types.insert(same.clone(), vec![Ty::Int]);
+    let huge = Slot::Const(Term::Int(streamlog_core::Integer::parse("1000000000000").unwrap()));
+    let rule = |head: Atom, body: Vec<Atom>| Rule { head, body };
+    rules.rules = vec![
+        rule(
+            atom("below", &[v(0), v(1)]),
+            vec![atom("w", &[v(0), v(2)]), atom("w", &[v(1), v(3)]), atom("ord::lt", &[v(2), v(3)])],
+        ),
+        rule(
+            atom("big", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), atom("ord::le", &[Slot::Const(n(1)), v(1)])],
+        ),
+        rule(atom("low", &[v(0)]), vec![atom("w", &[v(0), v(1)]), atom("ord::lt", &[v(1), huge.clone()])]),
+        rule(atom("high", &[v(0)]), vec![atom("w", &[v(0), v(1)]), atom("ord::lt", &[huge.clone(), v(1)])]),
+        rule(atom("far", &[v(0)]), vec![atom("w", &[v(0), v(1)]), not("w", &[v(0), Slot::Const(n(7))])]),
+        rule(
+            atom("same", &[v(1)]),
+            vec![atom("w", &[v(0), v(1)]), atom("w", &[v(2), v(1)]), atom("ord::ne", &[v(0), v(2)])],
+        ),
+    ];
+    let (ext, _, _) = ext(&rules);
+    // Every pair of nodes whose weights ascend: 7 weights (3 twice) give 21 − 1 pairs.
+    assert_eq!(ext["below"].len(), 20);
+    assert_eq!(ext["below"][0], vec![k(0), k(1)], "the least number is below every other");
+    assert_eq!(ext["big"], vec![vec![k(4)], vec![k(5)], vec![k(9)]]);
+    assert_eq!(ext["low"].len(), 7);
+    assert!(ext["high"].is_empty());
+    assert_eq!(ext["far"].len(), 7);
+    assert_eq!(ext["same"], vec![vec![n(3)]]);
+
+    // A number outside the codes in a table, or in a head, sends the evaluation away from
+    // the device; the definition still has it.
+    let mut outside = rules.clone();
+    outside.tables.get_mut(&w).unwrap().push(vec![k(8), n(greatest + 1)]);
+    assert!(evaluate(&Cpu, &outside).unwrap_err().contains("outside the 32 bits"));
+    assert!(naive(&outside).is_ok());
+    let mut head = rules.clone();
+    head.rules.push(rule(atom("same", std::slice::from_ref(&huge)), vec![atom("w", &[v(0), v(1)])]));
+    assert!(evaluate(&Cpu, &head).is_err());
+    // A body atom with such a number matches no row: the rule derives nothing.
+    let mut body = rules.clone();
+    body.rules.push(rule(atom("big", &[v(0)]), vec![atom("w", &[v(0), huge.clone()])]));
+    assert_eq!(evaluate(&Cpu, &body).unwrap().ext, naive(&body).unwrap());
+    // A variable in a column of type `int` and in one of another type is refused.
+    let mut mixed = rules.clone();
+    mixed.rules.push(rule(atom("big", &[v(1)]), vec![atom("w", &[v(0), v(1)])]));
+    assert!(evaluate(&Cpu, &mixed).unwrap_err().contains("type `int`"));
+    // Without column types every column holds ranks, with the same extension.
+    let mut untyped = rules.clone();
+    untyped.types.clear();
+    assert_eq!(evaluate(&Cpu, &untyped).unwrap().ext, evaluate(&Cpu, &rules).unwrap().ext);
+}
+
+/// The generated rule sets of the device checks have every column of type `int` in some of
+/// them.
+#[test]
+fn generated_rules_have_typed_columns_too() {
+    let typed = (0..200)
+        .map(|seed| conformance::rules(&mut Rng::new(seed)))
+        .filter(|rules| rules.types.values().flatten().any(|t| *t == Ty::Int))
+        .inspect(|rules| assert_eq!(evaluate(&Cpu, rules).unwrap().ext, naive(rules).unwrap()))
+        .count();
+    assert!(typed > 20, "{typed}");
 }
