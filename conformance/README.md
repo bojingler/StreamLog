@@ -20,8 +20,10 @@ notation (see below).
 | `notation/` | none | O1–O41: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 71 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
 
 The cases of v0.12 (B28–B34, G22–G33) run on the reference machine. The parallel runtime
-does not run what v0.12 adds yet: `conform` there lists each of these runs as *not yet run on
-this machine* and counts them apart from the cases that passed or failed.
+runs B28–B34 and the cases of G22–G33 under `all` (since `0.2.25`), but not yet those under
+`tabled all` and `@gpu all`, whose predicates only v0.12 makes eligible: `conform` there
+lists each of these runs as *not yet run on this machine* and counts them apart from the
+cases that passed or failed.
 
 ## File formats
 

@@ -60,10 +60,11 @@ fn streamlog(args: &[&str], input: &str) -> Ran {
 }
 
 /// Specification v0.12: negated calls and aggregates are read in both syntaxes, printed and
-/// checked (0.2.23); the reference machine runs them (0.2.24), the parallel runtime refuses
-/// them and says why.
+/// checked (0.2.23); the reference machine runs them (0.2.24), and so does the parallel
+/// runtime (0.2.25), which refuses only a bulk query over a predicate that v0.12 alone
+/// makes eligible, and says why.
 #[test]
-fn negation_and_aggregates_are_checked_printed_and_run_by_the_reference() {
+fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     let src = "data node = a | b | c\n\
                table move : −node × −node rows (a,b), (a,c), (b,c)\n\
                Ext: out : ch(int)\n\
@@ -99,10 +100,30 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_the_reference() {
     let ran = streamlog(&["check", &inferred], "");
     assert_eq!(ran.status, 0, "{}", ran.stderr);
 
-    // The reference machine runs them (0.2.24); the parallel runtime does not yet.
-    let ran = run(&["ref", "run"], &file, &[], "");
-    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!2\n"), "{}", ran.stderr);
-    let ran = run(&["run"], &file, &[], "");
+    // Both machines run them: the reference machine since 0.2.24, the parallel runtime
+    // since 0.2.25, and `query` asks its pure engine.
+    for machine in MACHINES {
+        let ran = run(machine, &file, &[], "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!2\n"), "{machine:?}: {}", ran.stderr);
+    }
+    // `inner(x)`: some `y` moves to `x` and `x` does not move back to it.
+    let asked = streamlog(&["query", &file, "inner(x)"], "");
+    assert_eq!(asked.status, 0, "{}", asked.stderr);
+    assert!(asked.stdout.contains("x = b") && asked.stdout.contains("x = c"), "{}", asked.stdout);
+    assert!(!asked.stdout.contains("x = a"), "{}", asked.stdout);
+
+    // `deg` is GPU-eligible by v0.12 only: the parallel runtime does not evaluate its
+    // `ext(p)` yet, and refuses a bulk query over it, saying why.
+    let bulk = program(
+        "v012-bulk.sl",
+        &src.replace("Ext: out : ch(int)", "Ext: out : ch(int), degs : ch(set(pair(node, int)))").replace(
+            "main = (∃n:int) once deg(a, n) . out⟨n⟩ . 0",
+            "main = (∃s:set(pair(node, int))) (∃x:node) (∃n:int) (s = tabled all(pair(x, n) : deg(x, n))) . degs⟨s⟩ . 0",
+        ),
+    );
+    let ran = run(&["ref", "run"], &bulk, &[], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "degs!{pair(a,2),pair(b,1)}\n"), "{}", ran.stderr);
+    let ran = run(&["run"], &bulk, &[], "");
     assert_ne!(ran.status, 0, "{}", ran.stdout);
     assert!(ran.stderr.contains("v0.12"), "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
@@ -452,11 +473,15 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // both batch shapes.
     // The cases of specification v0.12 (B28–B34; G22–G31 and G33 per operator, G24 without
     // `all`; G32 with the four scripts of G12, for `tabled all` and `@gpu all`): the
-    // reference machine runs them, the parallel runtime not yet (W5), where `@gpu all` of
-    // G32 would run in both batch shapes.
+    // reference machine runs them all. The parallel runtime runs B28–B34 and the ten cases
+    // with `all` (0.2.25), not yet those with `tabled all` and `@gpu all` (W5), where
+    // `@gpu all` of G32 would run in both batch shapes.
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
-    let v012_pim = 7 + (10 * 3 + 2) + 4 * 3;
-    for (machine, cases, deferred) in [("pim", cases + 6, v012_pim), ("psi", cases + v012_psi, 0)] {
+    let v012_pim_run = 7 + 10;
+    let v012_pim_deferred = (10 * 2 + 2) + 4 * 3;
+    for (machine, cases, deferred) in
+        [("pim", cases + 6 + v012_pim_run, v012_pim_deferred), ("psi", cases + v012_psi, 0)]
+    {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
         assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);

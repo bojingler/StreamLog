@@ -127,12 +127,13 @@ before you go on.
     the atom's other variables, which must be ground before it; `sum`, `min` and `max`
     take the values of the first tuple variable. Tuple variables stand at output positions
     of the atom. A predicate may not use its own recursive group negatively or under an
-    aggregate (stratification). `streamlog check` judges such programs, and `streamlog ref
-    run` (the reference machine) runs them; `streamlog run` refuses them, with a message,
-    until a later release. v0.12 also widened what `tabled all` and `@gpu all` accept
-    (relation arguments `+set(ρ)`, computed values outside recursion), with the same
-    proviso. A negated call needs only the first answer of its search; an aggregate needs
-    the whole search, so it must terminate, or the query runs for ever.
+    aggregate (stratification). Both machines run them (`streamlog run`, `ref run`,
+    `query`). v0.12 also widened what `tabled all` and `@gpu all` accept (relation
+    arguments `+set(ρ)`, computed values, negated calls and aggregates outside recursion):
+    such a bulk query runs on the reference machine (`streamlog ref run`), and `streamlog
+    run` refuses it, with a message, until a later release; `all` over the same predicate
+    runs on both. A negated call needs only the first answer of its search; an aggregate
+    needs the whole search, so it must terminate, or the query runs for ever.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
@@ -185,7 +186,8 @@ checker and give the stated traces on both machines:
   `numkit`, and which of their predicates enumerate;
 - the classic shapes of tasks: a pipeline that grows a stage per value (the sieve), a
   tree of tasks that sums over futures, and a rewrite system in pure code (simplifying a
-  derivative).
+  derivative);
+- negated calls and aggregates, and why a sum ranges over tuples, not values.
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -198,13 +200,12 @@ Don't invent these. Each has a usual workaround:
 | Missing | Instead |
 | --- | --- |
 | operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
-| a fold over a set (sum, product) | `set::to_list`, then `listkit::sum` or a recursion over the list |
+| a fold over a set (sum, product) | for a sum, a least or a greatest element, an aggregate over `member` (rule 18): `(t = sum{w:int \| member(w, s)})`; otherwise `set::to_list`, then `listkit::sum` or a recursion over the list |
 | closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
 | sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
-| negation, cut, assert | `if … then … else …`; tables are fixed at load time (from the program or from files) |
+| cut, assert | `if … then … else …`, or a negated call in pure code (rule 18); tables are fixed at load time (from the program or from files) |
 | a commit to the first clause that matches, in pure code | order the clauses, the most specific first and a catch-all last, and take the first answer with `once` (idioms: a rewrite system); or decide in a procedure clause set, which commits |
-| aggregates (count, sum) | collect a set with `all`, then `set::card`; a sum as above |
 | `map`, `filter`, `fold` over a list | no higher-order predicates: one recursive predicate per fold, as `listkit::sum` is |
 | floating point | `rat`, exact; there is no conversion to or from strings yet |
 | rendezvous channels | capacity 1 and a reply channel |

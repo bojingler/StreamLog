@@ -20,15 +20,27 @@
 //! match, so a predicate that is deterministic by its first equations, such as `app` on a
 //! given list, leaves none behind; and or-parallel search (`orpar`) hands over only
 //! alternatives that do more than fail at once.
+//!
+//! A negated call and an aggregate (S-NOT, S-AGG, v0.12) are decided by the whole search of
+//! their atom. That search runs in the same store, above a choice point that marks where it
+//! began (a *sub-search*): the atom's goal ends in [`CGoal::Answered`] instead of the rest
+//! of the clause. An answer of a negated call cuts its sub-search away and fails the branch;
+//! an answer of an aggregate's atom adds its tuple and backtracks for the next. When
+//! backtracking reaches the mark, the sub-search is exhausted: the negated call holds, or
+//! the aggregate takes its value, and the branch goes on. Sub-searches nest, and the steps
+//! they take are steps of the search, so a search pauses inside one like anywhere else
+//! (F1), and one that never ends keeps its task searching, as the self-loop of S-NOT and
+//! S-AGG does on the reference machine.
 
 use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
 use crate::store::{Cell, Store, Tm, View};
+use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
 use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
 use std::sync::atomic::{AtomicU64, Ordering};
-use streamlog_core::{Builtin, Kind, MEMBER, Mode, Term};
+use streamlog_core::{Builtin, Kind, MEMBER, Mode, Term, canon_cmp};
 
 const NO_KONT: u32 = u32::MAX;
 
@@ -57,6 +69,21 @@ struct Choice {
     trail: u32,
     cells: u32,
     konts: u32,
+}
+
+/// The search of a negated call or of an aggregate's atom, in progress.
+#[derive(Clone, Debug)]
+struct Sub {
+    /// The index among the choice points of the one that marks where it began: its `call`
+    /// is the `Not` or `Agg` goal.
+    at: u32,
+    /// The tuples of the answers found so far, for an aggregate.
+    tuples: Vec<Vec<Term>>,
+}
+
+/// The canonical order on tuples of values of the same types: component by component.
+fn tuple_cmp(a: &[Term], b: &[Term]) -> Order {
+    a.iter().zip(b).map(|(x, y)| canon_cmp(x, y)).find(|o| o.is_ne()).unwrap_or(a.len().cmp(&b.len()))
 }
 
 /// What a run of the engine ended with.
@@ -97,6 +124,9 @@ pub struct Search {
     backtrack: bool,
     /// The steps taken and not yet paid for by the copy of a part handed over ([`Search::split`]).
     credit: u64,
+    /// The sub-searches in progress, the innermost last: each one's mark is newer than the
+    /// marks of those before it.
+    subs: Vec<Sub>,
 }
 
 /// Whether the clause may match the call with these arguments, read in the frame at
@@ -166,6 +196,7 @@ impl Search {
             trail,
             backtrack: false,
             credit: 0,
+            subs: Vec::new(),
         }
     }
 
@@ -294,7 +325,33 @@ impl Search {
                     self.taken(store, (i + 1) as u32, i + 1 == completions.len());
                     (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
                 }
-                CGoal::True | CGoal::Unify(..) => {
+                // The mark of a sub-search: it is exhausted, and its bindings are undone.
+                CGoal::Not(_, next) => {
+                    // S-NOT: the search of the negated call found no answer, so the call
+                    // holds and the branch goes on.
+                    debug_assert_eq!(self.subs.last().map(|s| s.at as usize + 1), Some(self.choices.len()));
+                    self.pop_choice(store);
+                    self.subs.pop();
+                    (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
+                }
+                CGoal::Agg(ix, next) => {
+                    // S-AGG: the value over the set of the tuples found, equated with the
+                    // destination; without a value, or if the equation fails, the branch
+                    // fails.
+                    debug_assert_eq!(self.subs.last().map(|s| s.at as usize + 1), Some(self.choices.len()));
+                    self.pop_choice(store);
+                    let mut tuples = self.subs.pop().map(|sub| sub.tuples).unwrap_or_default();
+                    tuples.sort_by(|a, b| tuple_cmp(a, b));
+                    tuples.dedup_by(|a, b| tuple_cmp(a, b).is_eq());
+                    let agg = &code.aggs[*ix as usize];
+                    match agg.kind.apply(agg.ty.as_ref(), &tuples) {
+                        Ok(Some(v)) if store.unify_value(code, agg.dest, top.base, &v) => {
+                            (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
+                        }
+                        _ => continue,
+                    }
+                }
+                CGoal::True | CGoal::Unify(..) | CGoal::Answered => {
                     self.pop_choice(store);
                     continue;
                 }
@@ -366,27 +423,81 @@ impl Search {
                 }
                 CGoal::Call(..) | CGoal::Builtin(..) => {
                     *calls += 1;
-                    let cells = store.cells.len() as u32;
-                    self.choices.push_back(Choice {
-                        call: self.goal,
-                        base: self.base,
-                        kont: self.kont,
-                        next: 0,
-                        trail: store.trail.len() as u32,
-                        cells,
-                        konts: self.konts.len() as u32,
-                    });
-                    store.trail_limit = cells;
+                    self.push_choice(store);
                     self.backtrack = true;
                 }
+                CGoal::Not(atom, _) => {
+                    // S-NOT: the search of the negated call, above its mark.
+                    let atom = *atom;
+                    self.open_sub(store);
+                    self.goal = atom;
+                }
+                CGoal::Agg(ix, _) => {
+                    // S-AGG: the search of the aggregate's atom, above its mark.
+                    let atom = code.aggs[*ix as usize].atom;
+                    self.open_sub(store);
+                    self.goal = atom;
+                }
+                CGoal::Answered => self.answered(code, store),
             }
         }
+    }
+
+    /// A choice point for the goal at hand, with the state to return to.
+    fn push_choice(&mut self, store: &mut Store) {
+        let cells = store.cells.len() as u32;
+        self.choices.push_back(Choice {
+            call: self.goal,
+            base: self.base,
+            kont: self.kont,
+            next: 0,
+            trail: store.trail.len() as u32,
+            cells,
+            konts: self.konts.len() as u32,
+        });
+        store.trail_limit = cells;
+    }
+
+    /// Opens the sub-search of the negated call or the aggregate at hand: its mark is a
+    /// choice point with no alternative, which backtracking reaches when the sub-search is
+    /// exhausted (`retry`).
+    fn open_sub(&mut self, store: &mut Store) {
+        self.subs.push(Sub { at: self.choices.len() as u32, tuples: Vec::new() });
+        self.push_choice(store);
+    }
+
+    /// An answer of the innermost sub-search.
+    fn answered(&mut self, code: &Code, store: &mut Store) {
+        let Some(sub) = self.subs.last_mut() else {
+            unreachable!("`Answered` ends the goal of a sub-search only");
+        };
+        let mark = self.choices[sub.at as usize];
+        match code.goal(mark.call) {
+            CGoal::Agg(ix, _) => {
+                // The values of the tuple, read in the frame of the aggregate's clause. They
+                // are ground in a well-moded program (spec/ERRATA.md, E2); a tuple that is
+                // not is no answer, as an unrealized call of a built-in is none.
+                let agg = &code.aggs[*ix as usize];
+                let tuple: Option<Vec<Term>> =
+                    agg.tuple.iter().map(|slot| store.resolve(code, &Tm::Cell(mark.base + slot))).collect();
+                sub.tuples.extend(tuple);
+            }
+            _ => {
+                // The negated call has an answer: the sub-search is cut away, mark and all,
+                // and the branch fails.
+                self.choices.truncate(sub.at as usize);
+                self.subs.pop();
+                store.trail_limit = self.choices.back().map_or(self.cells, |c| c.cells);
+            }
+        }
+        self.backtrack = true;
     }
 
     /// R-ONCE-YES and R-IF-YES: the bindings of the answer are kept and the rest of the
     /// search is discarded. The bindings are made independent of the frames of the search,
     /// which are then released.
     pub fn commit(self, code: &Code, store: &mut Store) {
+        debug_assert!(self.subs.is_empty(), "an answer is found outside every sub-search");
         let bound: Vec<u32> =
             store.trail[self.trail as usize..].iter().copied().filter(|cell| *cell < self.cells).collect();
         let detached: Option<Vec<_>> =
@@ -424,11 +535,16 @@ impl Search {
     /// step makes at most one, so the copies of a search are bounded by `SMALL_PART + 1`
     /// times its steps, and a long search whose store grows, or one that leaves a choice
     /// point at every step, is not made quadratic by handing parts over at every pause.
+    ///
+    /// Only alternatives outside every sub-search are handed over (a negated call's or an
+    /// aggregate's, see the module comment): those of a sub-search belong to the decision
+    /// of its rule, which this search makes. The oldest choice point is outside all of them
+    /// unless it is the mark of the outermost one.
     pub fn split(&mut self, store: &Store) -> Option<(Search, Store)> {
         // While a backtrack is pending, the next move takes an alternative of the newest
         // choice point: handing that one over would leave this search nothing to do.
         let usable = self.choices.len().saturating_sub(usize::from(self.backtrack));
-        if usable == 0 {
+        if usable == 0 || self.subs.first().is_some_and(|sub| sub.at == 0) {
             return None;
         }
         let oldest = self.choices.front()?;
@@ -442,6 +558,9 @@ impl Search {
             self.credit -= cost;
         }
         let choice = self.choices.pop_front()?;
+        for sub in &mut self.subs {
+            sub.at -= 1;
+        }
         // The store at the choice point: the cells that existed then, with the bindings
         // made since undone. The bindings made before it are final for the new search,
         // which never backtracks past the choice point, so its trail starts empty.
@@ -462,6 +581,7 @@ impl Search {
             trail: 0,
             backtrack: true,
             credit: 0,
+            subs: Vec::new(),
         };
         Some((search, copy))
     }

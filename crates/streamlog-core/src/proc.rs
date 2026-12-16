@@ -48,6 +48,34 @@ impl AggKind {
     pub fn from_word(w: &str) -> Option<AggKind> {
         AggKind::ALL.into_iter().find(|k| k.word() == w)
     }
+
+    /// `agg(S)` for a finite set `S` of tuples of values (S-AGG, §3.4), each tuple given
+    /// once; `None` where it is undefined (`min` and `max` of no tuple). `count` is the
+    /// number of tuples, `sum` the sum of their first components, `min` and `max` the least
+    /// and the greatest first component in `≺`. `ty` is the type of the first components,
+    /// which decides the addition of `sum`: that of `rat` for `rat`, else that of `int`.
+    pub fn apply(self, ty: Option<&Ty>, tuples: &[Vec<Term>]) -> Result<Option<Term>, String> {
+        let firsts = || tuples.iter().filter_map(|t| t.first());
+        Ok(match self {
+            AggKind::Count => Some(Term::Int(crate::int::Integer::from(tuples.len() as i64))),
+            AggKind::Sum => {
+                let add = crate::builtin::builtin(if ty == Some(&Ty::Rat) { "rat::add" } else { "int::add" })
+                    .expect("a built-in");
+                let mut acc = Term::Int(crate::int::Integer::from(0i64));
+                for v in firsts() {
+                    let sum = add.completions(&[acc.clone(), v.clone()])?;
+                    acc = sum
+                        .into_iter()
+                        .next()
+                        .and_then(|w| w.into_iter().next())
+                        .ok_or_else(|| format!("S-AGG: `{acc} + {v}` has no value"))?;
+                }
+                Some(acc)
+            }
+            AggKind::Min => firsts().min_by(|a, b| crate::term::canon_cmp(a, b)).cloned(),
+            AggKind::Max => firsts().max_by(|a, b| crate::term::canon_cmp(a, b)).cloned(),
+        })
+    }
 }
 
 /// `(t = agg{z̄:τ̄ | p(ū)})` (§1.4): the tuple `z̄` is bound in the atom only; the other

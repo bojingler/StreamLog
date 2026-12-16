@@ -11,8 +11,9 @@ and an implementation that is checked against it.
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
 (StreamLog Formal Specification v0.12). That document is normative. Everything else in this
 repository implements it, tests it, or proves things about it. What v0.12 adds (negation,
-aggregates, a wider bulk fragment) is checked, and run by the reference machine; the
-parallel runtime and the bulk engine follow (*Status*).
+aggregates, a wider bulk fragment) is checked and run by the reference machine; the
+parallel runtime runs negation and aggregates, and its bulk queries over the wider fragment
+follow, with the bulk engine (*Status*).
 
 ## A taste
 
@@ -122,9 +123,9 @@ What the language has:
 
 ## Status
 
-Version `0.2.24`, twenty-four pushes after the second alpha release `0.2.0`, implementing
-specification v0.11, with the checker and the reference machine of v0.12 (`streamlog
---version` names the build). An alpha release `0.x.0`
+Version `0.2.25`, twenty-five pushes after the second alpha release `0.2.0`, implementing
+specification v0.11, with the checker and the reference machine of v0.12 and its negation
+and aggregates on the parallel runtime (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -134,7 +135,7 @@ program that is accepted keeps its meaning.
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
 | Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N55 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 included (B28–B34, G22–G33), with the typing of the state checked after every transition |
-| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and refuses what v0.12 adds with a message; every normative case of v0.11 passes on 1 to 16 workers, every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and runs the negated calls and aggregates of v0.12; a `tabled all` or `@gpu all` over a predicate that only v0.12 makes eligible is refused with a message. Every normative case of v0.11 passes on 1 to 16 workers, and of v0.12 B28–B34 and the ten cases of G22–G33 under `all`; every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |

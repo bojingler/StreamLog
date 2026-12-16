@@ -50,7 +50,8 @@ built-ins, negated calls and aggregates, with values computed only outside recur
 reference machine) evaluates them; `streamlog run`, `explain` and `plan` refuse such a
 query with a message saying so, until a later release evaluates it on the bulk engine.
 Stay inside the three conditions above for programs that must run on the parallel runtime
-or a device now.
+or a device now. Under `all`, `once` and `if` the same predicates, negated calls and
+aggregates included, run on both machines: only their bulk evaluation waits.
 
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
 must be bound by the calls before it. Written as an operator or as the built-in, it is

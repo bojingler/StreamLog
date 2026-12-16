@@ -20,6 +20,7 @@ correct as the implementation changes.
 11. The standard library
 12. Shapes of tasks: a pipeline that grows, a tree over futures
 13. A rewrite system in pure code
+14. Negation and aggregates
 
 ## 1. A result through a future
 
@@ -424,3 +425,41 @@ main :- E = add(add(mul(mul(x, x), x), mul(num(2), x)), num(7)),
 The derivative of x·x·x + 2·x + 7 comes out as (x + x)·x + x·x + 2, that is 3x² + 2:
 these rules fold constants and drop the units, and collecting like terms would be rules of
 its own.
+
+## 14. Negation and aggregates
+
+A negated call `¬moves(x)` holds when the search of `moves(x)` finds no answer; its
+arguments must be ground before it, so a call that binds `x` comes first. An aggregate
+counts, sums or takes the least or greatest of the answers of one atom, for the values of
+its other variables (here none: the whole table). It ranges over a *set of tuples*: two
+nodes that cost the same are two tuples when the node is in the tuple, and one value when
+it is not, which is why `spend` and `prices` differ. Neither may use its own recursive
+group (stratification), and an aggregate's atom must have a finite search.
+
+```sl
+% events: stuck!{dot,eve} out!2 out!11 out!6 ✓
+data node = ann | bob | cid | dot | eve
+Ext: stuck : ch(set(node)), out : ch(int)
+
+table edge : −node × −node rows (ann, bob), (ann, cid), (bob, cid), (cid, dot)
+table cost : −node × −int rows (ann, 3), (bob, 1), (cid, 3), (dot, 2), (eve, 2)
+
+pred moves : −node
+moves(x) :- (∃y:node) edge(x, y) . 0
+pred still : −node
+still(x) :- (∃w:int) cost(x, w) . ¬moves(x) . 0
+pred nstill : −int
+nstill(n) :- (n = count{x:node | still(x)}) . 0
+pred spend : −int
+spend(s) :- (s = sum{w:int, x:node | cost(x, w)}) . 0
+pred price : −int
+price(w) :- (∃x:node) cost(x, w) . 0
+pred prices : −int
+prices(s) :- (s = sum{w:int | price(w)}) . 0
+
+P₀ = (∃s:set(node)) (∃x:node) (s = all(x : still(x))) . stuck⟨s⟩ . (∃a:int) once nstill(a) . out⟨a⟩ . (∃b:int) once spend(b) . out⟨b⟩ . (∃c:int) once prices(c) . out⟨c⟩ . 0
+```
+
+`still` is GPU-eligible by specification v0.12, so `tabled all(x : still(x))` is accepted
+too, and `streamlog ref run` evaluates it; `streamlog run` refuses that bulk query, with a
+message, until a later release, and runs the `all` above.

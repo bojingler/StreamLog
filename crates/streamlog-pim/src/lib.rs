@@ -142,16 +142,11 @@ pub fn load_with(
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
 
-/// Until the runtime runs what specification v0.12 adds (W5), a program that needs it is
-/// refused when it is loaded: a negated call or an aggregate anywhere, or a `tabled all` or
-/// `@gpu all` on a predicate that only v0.12 makes eligible. A predicate of the second kind
-/// still runs under `all`, `once` and `if`.
+/// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), but
+/// until the runtime evaluates `ext(p)` as v0.12 defines it (W5), a program with a `tabled
+/// all` or `@gpu all` on a predicate that only v0.12 makes eligible is refused when it is
+/// loaded. Such a predicate still runs under `all`, `once` and `if`.
 fn refuse_v012(prog: &Program) -> Result<(), String> {
-    if prog.has_negation_or_aggregates() {
-        return Err(
-            "the parallel runtime does not run negated calls and aggregates yet (specification v0.12)".into(),
-        );
-    }
     if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
         return Err(format!(
             "`{p}`, queried in bulk in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the parallel runtime does not evaluate yet"

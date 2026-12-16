@@ -415,10 +415,13 @@ struct Suite<'o> {
 }
 
 impl Suite<'_> {
-    /// Whether this machine runs what specification v0.12 adds: the reference machine does
-    /// (since 0.2.24), the parallel runtime not yet (W5, slice 3).
-    fn runs_v012(&self) -> bool {
-        self.options.target == Target::Psi
+    /// Whether this machine runs a case of what specification v0.12 adds with the operator
+    /// `op` (empty for a case without one): the reference machine runs them all (since
+    /// 0.2.24); the parallel runtime runs negated calls and aggregates in its pure engine
+    /// (since 0.2.25), but not yet `tabled all` and `@gpu all` over the predicates that
+    /// only v0.12 makes eligible (W5, slices 3 and 4).
+    fn runs_v012(&self, op: &str) -> bool {
+        self.options.target == Target::Psi || !matches!(op, "tabled all" | "@gpu all")
     }
 
     /// The fixtures, one after the other.
@@ -602,7 +605,7 @@ impl Suite<'_> {
     fn table(&mut self, fixtures: &[&str], table: &str, v012: bool) -> Result<(), String> {
         let fixture = self.fixtures(fixtures)?;
         for (name, p0, script) in rows(&self.read(table)?)? {
-            if v012 && !self.runs_v012() {
+            if v012 && !self.runs_v012("") {
                 self.report.not_yet(&name);
                 continue;
             }
@@ -645,7 +648,7 @@ impl Suite<'_> {
         let fixture = self.fixtures(fixtures)?;
         for (name, program, events) in rows(&self.read(cases)?)? {
             for op in operators(&name, &program) {
-                if v012 && !self.runs_v012() {
+                if v012 && !self.runs_v012(op) {
                     self.report.not_yet(&if op.is_empty() {
                         name.clone()
                     } else {
@@ -717,7 +720,7 @@ impl Suite<'_> {
             };
             for (script_name, script) in named(&case, "script") {
                 for (shape_name, batching, shape) in &shapes {
-                    if v012 && !self.runs_v012() {
+                    if v012 && !self.runs_v012(op) {
                         self.report.not_yet(&format!("{name} {script_name} with {op}{shape_name}"));
                         continue;
                     }
@@ -805,7 +808,7 @@ pub fn conform(options: &Options) -> ExitCode {
     println!("{cases} cases, {failed} failed");
     if deferred > 0 {
         println!(
-            "{deferred} cases of specification v0.12 not yet run on this machine (W5: the parallel runtime and the bulk engine follow the reference machine)"
+            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `tabled all` and `@gpu all` over the predicates that only v0.12 makes eligible follow)"
         );
     }
     if options.target == Target::Psi {

@@ -96,8 +96,10 @@ suites.
   terms. Map colouring finds its first colouring and all six; naive reverse runs at
   7.95 M LIPS on one worker; the derivative of a polynomial is four clauses. Exact
   integers and rationals, comparisons, lists of any element type, patterns in clause
-  heads, a standard library, and queries asked at a prompt (`streamlog query`).
-- **Missing.** Negation; constraints; a complete search strategy.
+  heads, a standard library, and queries asked at a prompt (`streamlog query`). Negated
+  calls and the aggregates `count`, `sum`, `min` and `max` of specification v0.12, on both
+  machines.
+- **Missing.** Constraints; a complete search strategy.
 
 ### Coordinating
 
@@ -357,11 +359,12 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.24`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.25`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
-the reference machine since `0.2.24`; the parallel runtime and the bulk engine run v0.11. The
+the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime
+since `0.2.25`; bulk queries over the wider fragment run on the reference machine only. The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -560,8 +563,10 @@ need negation, aggregates or relations as values come with v0.12, which its auth
 on 2026-12-15; so does a precise dispatch for the points-to analysis, which without
 negation over-approximates. v0.12 is implemented in slices: the syntax and the checker
 since `0.2.23` (the cases N43–N55 pass), the reference machine since `0.2.24` (B28–B34 and
-G22–G33 pass on it), then the parallel runtime, the bulk engine and its devices, and the
-proofs; until a machine runs it, it refuses such a program when the program is loaded.
+G22–G33 pass on it), the negated calls and aggregates of the parallel runtime since `0.2.25`
+(B28–B34 and the cases of G22–G33 under `all` pass on it), then `tabled all` there, the bulk
+engine and its devices, and the proofs; until a machine evaluates `ext(p)` of a predicate
+that only v0.12 makes eligible, it refuses a bulk query over one when the program is loaded.
 
 ## 0.4 — Systems that stay up
 

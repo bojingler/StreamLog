@@ -4,8 +4,8 @@
 use crate::instance::{SearchTypes, instance};
 use std::collections::BTreeMap;
 use streamlog_core::{
-    AggKind, Goal, Instantiate, Integer, Mode, Program, Query, Subst, Supply, Term, Ty, Var, builtin,
-    canon_cmp, is_builtin_symbol, mgu, variant_pure_clause,
+    AggKind, Goal, Instantiate, Mode, Program, Query, Subst, Supply, Term, Ty, Var, builtin,
+    is_builtin_symbol, mgu, variant_pure_clause,
 };
 
 /// A branch `⟨r, G⟩`: the current instance of the query's argument tuple and the
@@ -290,28 +290,10 @@ fn sub_step(
 }
 
 /// `agg(S)` for a finite set `S` of tuples of values (§3.4); `None` where it is undefined.
-/// `ty` is the type of the first components, which decides the addition of `sum`.
+/// `ty` is the type of the first components, which decides the addition of `sum`
+/// ([`AggKind::apply`], which the parallel runtime uses too).
 pub fn aggregate(kind: AggKind, ty: Option<&Ty>, tuples: &[Vec<Term>]) -> Result<Option<Term>, String> {
-    let firsts = || tuples.iter().filter_map(|t| t.first());
-    Ok(match kind {
-        AggKind::Count => Some(Term::Int(Integer::from(tuples.len() as i64))),
-        AggKind::Sum => {
-            let add =
-                builtin(if ty == Some(&Ty::Rat) { "rat::add" } else { "int::add" }).expect("a built-in");
-            let mut acc = Term::Int(Integer::from(0i64));
-            for v in firsts() {
-                let sum = add.completions(&[acc.clone(), v.clone()])?;
-                acc = sum
-                    .into_iter()
-                    .next()
-                    .and_then(|w| w.into_iter().next())
-                    .ok_or_else(|| format!("S-AGG: `{acc} + {v}` has no value"))?;
-            }
-            Some(acc)
-        }
-        AggKind::Min => firsts().min_by(|a, b| canon_cmp(a, b)).cloned(),
-        AggKind::Max => firsts().max_by(|a, b| canon_cmp(a, b)).cloned(),
-    })
+    kind.apply(ty, tuples)
 }
 
 /// The answer substitution `η_r = mgu(tup(ū), r)` restricted to `vars(ū)` of a success leaf.

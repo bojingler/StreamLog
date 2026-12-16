@@ -10,13 +10,43 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.24` (2026-12-15), the twenty-fourth push after the release `0.2.0`; `0.2.23` to
+Version `0.2.25` (2026-12-16), the twenty-fifth push after the release `0.2.0`; `0.2.24` to
 `0.2.1` came before. The reference machine runs specification v0.12, which its author issued
-on 2026-12-15 and which `spec/foundation_specification.md` holds; the parallel runtime and
-the bulk engine run v0.11 and refuse what v0.12 adds, with a message. Work on `0.3.0` has
+on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel runtime
+runs its negated calls and aggregates; `ext(p)` of the predicates that only v0.12 makes
+eligible is evaluated by the reference machine alone, so the parallel runtime and the bulk
+engine refuse a `tabled all` or `@gpu all` over one, with a message. Work on `0.3.0` has
 begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5).
+
+### Added (0.2.25)
+
+- **W5, third slice, first part: the parallel runtime runs negated calls and
+  aggregates.** The pure engine searches the call of a negated call, or the atom of an
+  aggregate, in the task's own store, above a choice point that marks where that search
+  began: an answer of a negated call cuts the search away and fails the branch, an answer
+  of an aggregate's atom adds its tuple, and when backtracking reaches the mark the negated
+  call holds, or the aggregate takes its value over the set of tuples and the branch goes
+  on (S-NOT, S-AGG). The search pauses inside like anywhere else, so one that never ends
+  keeps its task searching while the others go on, as on the reference machine.
+  Or-parallel search hands over only alternatives outside these searches. `streamlog run`
+  and `query` and the embedding API (`Machine`) run such programs; a `tabled all`
+  or `@gpu all` over a predicate that only v0.12 makes eligible is still refused, and so
+  are `explain` and `plan` of one.
+- `conform` on the parallel runtime runs B28–B34 and the ten cases of G22–G33 with `all`:
+  301 cases, and 34 runs with `tabled all` and `@gpu all` not yet made.
+- `crates/streamlog-pim/tests/negation.rs`: the answers of eleven queries with negated
+  calls and aggregates are those of the reference traversal, in order, with one step, three
+  and many per turn; long searches of both span thousands of turns; a negated call whose
+  search never ends leaves its task searching while another task sends; and on 4 and 16
+  workers, with turns of one step, no part of a search inside a negated call or an
+  aggregate is handed over, while parts of the search around them are.
+
+### Changed (0.2.25)
+
+- The value of an aggregate is computed by one function, `AggKind::apply` in
+  `streamlog-core`, which both machines call.
 
 ### Added (0.2.24)
 

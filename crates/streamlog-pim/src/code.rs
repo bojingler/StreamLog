@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use streamlog_core::{
-    Action, Actual, AllKind, Builtin, Cap, Ctor, DataDecl, Goal, Mode, Name, ParamTy, PredKind, Proc,
-    Program, Query, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, AggKind, AllKind, Builtin, Cap, Ctor, DataDecl, Goal, Mode, Name, ParamTy, PredKind,
+    Proc, Program, Query, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 use streamlog_delta::{ColumnEngine, Cpu, Engine, RowEngine};
@@ -52,6 +52,29 @@ pub enum CGoal {
     Call(PredIx, Vec<TermId>, GoalId),
     /// `b(ū) . G` for a built-in `b` (§1.8), its arguments in the order of its schema.
     Builtin(&'static Builtin, Vec<TermId>, GoalId),
+    /// `¬p(ū) . G` (v0.12): the call `p(ū)` as a goal that ends in [`ANSWERED`], and `G`.
+    Not(GoalId, GoalId),
+    /// `(t = agg{z̄:τ̄ | p(ū)}) . G` (v0.12): the aggregate in [`Code::aggs`], and `G`.
+    Agg(u32, GoalId),
+    /// The end of the search of a negated call or of an aggregate's atom: an answer of it.
+    Answered,
+}
+
+/// The goal [`CGoal::Answered`].
+pub const ANSWERED: GoalId = 1;
+
+/// An aggregate `(t = agg{z̄:τ̄ | p(ū)})` (v0.12, §1.4).
+#[derive(Debug)]
+pub struct AggCode {
+    pub kind: AggKind,
+    /// The type of the first component of the tuple, which decides the addition of `sum`.
+    pub ty: Option<Ty>,
+    /// The destination `t`.
+    pub dest: TermId,
+    /// The slots of the tuple `z̄`, in the frame of the clause.
+    pub tuple: Vec<u32>,
+    /// The atom `p(ū)` as a goal that ends in [`ANSWERED`].
+    pub atom: GoalId,
 }
 
 /// A write-capability position.
@@ -167,6 +190,8 @@ pub struct PredCode {
 pub struct Code {
     pub terms: Vec<CTerm>,
     pub goals: Vec<CGoal>,
+    /// The aggregates, which [`CGoal::Agg`] refers to by index.
+    pub aggs: Vec<AggCode>,
     pub nodes: Vec<CProc>,
     pub preds: Vec<PredCode>,
     pub procs: Vec<ProcCode>,
@@ -462,10 +487,22 @@ impl Compiler<'_> {
                 let next = self.goal(rest)?;
                 self.call(q, next)
             }
-            Goal::Not(..) | Goal::Agg(..) => Err(
-                "the parallel runtime does not run negated calls and aggregates yet (specification v0.12)"
-                    .into(),
-            ),
+            Goal::Not(q, rest) => {
+                let atom = self.call(q, ANSWERED)?;
+                let next = self.goal(rest)?;
+                Ok(self.push_goal(CGoal::Not(atom, next)))
+            }
+            Goal::Agg(a, rest) => {
+                let dest = self.term(&a.dest)?;
+                // The tuple is bound in the atom only; its variables are slots of the frame.
+                let tuple: Vec<u32> = a.tuple.iter().map(|(z, _)| self.bind_var(z)).collect();
+                let atom = self.call(&a.atom, ANSWERED)?;
+                let ix = self.code.aggs.len() as u32;
+                let ty = a.tuple.first().map(|(_, ty)| ty.clone());
+                self.code.aggs.push(AggCode { kind: a.kind, ty, dest, tuple, atom });
+                let next = self.goal(rest)?;
+                Ok(self.push_goal(CGoal::Agg(ix, next)))
+            }
         }
     }
 
@@ -610,7 +647,8 @@ impl Compiler<'_> {
 pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>) -> Result<Code, String> {
     let code = Code {
         terms: Vec::new(),
-        goals: vec![CGoal::True],
+        goals: vec![CGoal::True, CGoal::Answered],
+        aggs: Vec::new(),
         nodes: vec![CProc::Nil],
         preds: Vec::new(),
         procs: Vec::new(),
