@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.45` (2026-12-16), the forty-fifth push after the release `0.2.0`; `0.2.44`
+Version `0.2.46` (2026-12-16), the forty-sixth push after the release `0.2.0`; `0.2.45`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,24 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.46)
+
+- **Theorem 4(b) of v0.12 in Lean** (register D4). When the depth-first search of a bulk
+  query terminates, its answers are exactly the rows that `tabled all` and `@gpu all` read
+  from the perfect model of the empty world (`theorem4_b_answers_v12`). An answer is in the
+  model of the query's world (Theorem 5(a) of v0.12) and so, its inputs having no names,
+  in that of the empty world (Lemma 7(b)). A row that unifies with the query is the answer
+  of a success leaf, because the alternative of Theorem 5(b), a divergent node, makes the
+  tree infinite. With it the weak bisimulation of v0.11 carries over: the same traces and
+  completed traces (`theorem4_b_traces_v12`, `theorem4_b_completed_v12`). To share the
+  proof, `Theorem4Bisim` is now stated for any program whose exhausted search collects the
+  bulk answers (`CollectsBulk`), which v0.11 (`collectsBulk_v11`) and v0.12
+  (`collectsBulk_v12`) each prove. Theorem 4(c) needed no change: a divergent negated call
+  or aggregate is one way for the tree to be infinite. One reading of the bulk engine: on
+  rows of its column types made of values without names, `bulkExt q` is the perfect model
+  of the empty world. `lake build` 118 jobs, no warning; 5511 constants (2597 theorems),
+  only the three standard axioms.
 
 ### Added (0.2.45)
 

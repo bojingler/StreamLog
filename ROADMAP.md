@@ -364,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.45`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.46`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -599,8 +599,9 @@ with the divergent nodes of v0.12's Theorem 5(b), under the hypothesis that the 
 agree with it; since `0.2.44` that hypothesis is proved by induction on the levels, from the
 outcomes being those of the traversals of the sub-searches; since `0.2.45` the perfect
 model is independent of the world (Theorem 5(f), proved directly: names come from the
-inputs), and the extensions of §3.6 agree with it (Lemma 7(b)). Theorem 4 for v0.12 and the
-existence of the outcomes (the rules are well-defined level by level) come next.
+inputs), and the extensions of §3.6 agree with it (Lemma 7(b)); since `0.2.46` a terminating
+`all` and the bulk forms have the same traces over it (Theorem 4(b)). The existence of the
+outcomes (the rules are well-defined level by level) comes next.
 
 ## 0.4 — Systems that stay up
 
