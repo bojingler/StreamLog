@@ -281,6 +281,11 @@ inductive PExit (D : Decls) (Δ : NCtx) : Ctx → Goal → Ctx → Prop where
       Query D Δ Γ p ū Γ₁ → PExit D Δ Γ₁ B Γl → PExit D Δ Γ (.call p ū B) Γl
   | ex {Γ Γl : Ctx} {x : Var} {τ : Ty} {B : Goal} :
       PExit D Δ (Γ.ext x τ .u) B Γl → PExit D Δ Γ (.ex x τ B) Γl
+  | neg {Γ Γl : Ctx} {p : PredSym} {ū : List Term} {B : Goal} :
+      PExit D Δ Γ B Γl → PExit D Δ Γ (.neg p ū B) Γl
+  | agg {Γ Γl : Ctx} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {B : Goal} :
+      PExit D Δ (Γ.mark d.vars) B Γl → PExit D Δ Γ (.agg k d zs p ū B) Γl
 
 section PureComposition
 
@@ -310,6 +315,12 @@ theorem lemma2p_p_strong (hB : PTyped D Δ OB Γ B) :
     have h₁ : PTyped D Δ OG Γl G := hexit Γl (.ex hl) (fun y hy => hg y (Or.inl hy))
     have hx' : Γl.isG x = true := hg x (Or.inr rfl)
     exact lemma2p_o h₁ (X := fun y => y = x) (fun y (hy : y = x) => by rw [hy]; exact hx')
+  | neg hq hgr _ ih =>
+    intro OG hexit
+    exact .neg hq hgr (ih (fun Γl hl hg => hexit Γl (.neg hl) hg))
+  | agg hz hnd hq hgr hgz hres hd _ ih =>
+    intro OG hexit
+    exact .agg hz hnd hq hgr hgz hres hd (ih (fun Γl hl hg => hexit Γl (.agg hl) hg))
 
 /-- **Lemma 2ₚ(p) (pure composition).** Let `O_B;Γ;Δ ⊢ₚ B`. If
 `O_G;Γ_l;Δ ⊢ₚ G` at the exit of `B`, then `O_G;Γ;Δ ⊢ₚ B ▹ G`. The obligation

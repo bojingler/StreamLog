@@ -104,6 +104,16 @@ theorem PTyped.obl_vars {D : Decls} {Δ : NCtx} {O : VSet} {Γ : Ctx} {G : Goal}
     · exact Goal.mem_vars_ex.2 (Or.inl e)
     · refine Goal.mem_vars_ex.2 (Or.inr (ih x (Or.inl hx) ?_))
       simpa [Ctx.isG, Ctx.ext, e] using hg
+  | neg _ _ _ ih =>
+    intro x hx hg
+    exact Goal.mem_vars_neg.2 (Or.inr (ih x hx hg))
+  | @agg O Γ Γ₁ k d zs p ū G τ _ _ _ _ _ _ _ _ ih =>
+    intro x hx hg
+    by_cases hm : (Γ.mark d.vars).isG x = true
+    · rcases Ctx.isG_mark.mp hm with h' | ⟨h', _⟩
+      · rw [h'] at hg; cases hg
+      · exact Goal.mem_vars_agg.2 (Or.inl h')
+    · exact Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inr (ih x hx (by simpa using hm)))))
 
 /-- In a well-moded branch every variable of its terms occurs in its goal. -/
 theorem WM.vars_goal {D : Decls} {Δ : NCtx} {ts : List Term} {τs : List Ty} {G : Goal}

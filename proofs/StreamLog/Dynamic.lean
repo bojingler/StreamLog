@@ -272,6 +272,20 @@ def canonAtom (xs : List Var) (ū : List Term) : List Term :=
 
 /-! ### §3.4 Pure search -/
 
+/-- A negated call `¬q(ū)` holds under `σ` relative to the outcomes of the levels below:
+`q(ūσ)` is a ground query whose traversal is exhausted without an answer (§3.4, S-NOT). -/
+def Program.NegHolds (P : Program) (σ : Subst) (q : PredSym) (ū : List Term) : Prop :=
+  Term.varsL (Term.substL σ ū) = [] ∧ P.negates q.erase (Term.substL σ ū) = .exhausted
+
+/-- An aggregate `(d = k{z̄ | p(ū)})` holds under `σ` relative to the outcomes of the levels
+below: its group, the variables of the atom outside the tuple, is ground under `σ`, the
+traversal of the atom with the group under `σ` is exhausted with the tuples `S`, and
+`agg(S)` is the destination under `σ` (§3.4, S-AGG). -/
+def Program.AggHolds (P : Program) (σ : Subst) (k : AggKind) (d : Term) (zs : List (Var × Ty))
+    (p : PredSym) (ū : List Term) : Prop :=
+  (∀ x, x ∈ Term.varsL ū → x ∉ zs.map Prod.fst → (σ.app x).vars = []) ∧ ∃ S, P.collects p.erase (canonAtom (zs.map Prod.fst) (Term.substL (σ.eraseL (zs.map Prod.fst)) ū))
+      zs.length = .exhausted S ∧ P.aggregate k S = some (d.subst σ)
+
 /-- `(t̄ = w̄) . G`, which abbreviates `(t₁ = w₁) . … . (tₘ = wₘ) . G`, and is
 `G` itself when `m = 0` (S-BUILTIN). -/
 def Goal.eqs : List Term → List Term → Goal → Goal

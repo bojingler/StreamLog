@@ -166,7 +166,7 @@ theorem OnLeftmost.step (h : TreeOk P cls Δ ū τs b₀) {π : List Nat} {b : B
     intro hG
     subst hG
     exact hπ.1 (finiteAt_answer h hn)
-  obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) Ξ
+  obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) h.ok.aggTyped Ξ
     (lemma5_c' h.ok h.root hn) hG
   obtain ⟨N, rfl, hs₁⟩ := SStep.head hs
   exact ⟨N, hs, hs₁⟩
@@ -424,7 +424,7 @@ theorem theorem5_c_infinite {p : PredSym} (h : TreeOk P cls Δ ū τs (rootBranc
         · subst hG
           obtain ⟨η, hη⟩ := answer_exists h hn
           exact ⟨_, DStep.yield hη⟩
-        · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) Ξ
+        · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) h.ok.aggTyped Ξ
             (lemma5_c' h.ok h.root hn) hG
           exact ⟨_, DStep.step hs⟩
   · obtain ⟨A, hA, hord, hall⟩ := yielded_left h hinf ht

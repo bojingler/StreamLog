@@ -95,6 +95,19 @@ structure PureClauseOk (D : Decls) (sig : List (IO × Ty)) (ys : List Var) (G : 
   linear : ys.Nodup
   typed : PTyped D NCtx.empty (qparamObl sig ys) (qparamCtx sig ys) G
 
+/-- `agg(S)` has the result type (§3.4, v0.12): where the traversal of the atom of a
+well-typed aggregate is exhausted with the tuples `S` and `agg(S) = v`, `v` is a value of
+`res(agg, τ̄)`. True of the traversals of the levels below, whose answers are typed values
+(Theorem 5(a) there), and of `count`, `sum`, `min` and `max`; the outcomes are parameters
+of the program, so this is a standing hypothesis, as (B1)–(B4) are for built-ins. A program
+of v0.11 has no aggregate, and its `aggregate` is never defined. -/
+def Program.AggTyped (P : Program) : Prop :=
+  ∀ {Δ : NCtx} {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {p : PredSym}
+    {ū : List Term} {S : List (List Term)} {v : Term} {τ : Ty},
+    Query P.D Δ (Γ.extL zs) p ū Γ₁ → AggRes P.D k (zs.map Prod.snd) τ →
+    P.collects p.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+    P.aggregate k S = some v → v.vars = [] ∧ HasTy P.D Δ Γ v τ
+
 /-- The standing hypotheses of §4 on the program, as far as the results of
 this development use them. Every variant of a clause is well-typed: the
 specification types a clause as an α-equivalence class, the mechanization
@@ -124,6 +137,8 @@ structure Program.Ok (P : Program) : Prop where
     TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd)
   /-- every built-in of the table satisfies (B1)–(B4) of §1.8 -/
   builtins : BuiltinsOk P
+  /-- the value of an aggregate has its result type (v0.12) -/
+  aggTyped : P.AggTyped
 
 /-! ### Realized queries and well-moded branches (§3.4, Lemma 5) -/
 

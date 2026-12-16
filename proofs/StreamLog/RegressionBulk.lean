@@ -136,6 +136,10 @@ theorem eligible : Eligible Pd clsD "p21" where
     rw [reach hq] at hc
     simp [clsD] at hc
     rcases hc with rfl | rfl <;> simp [Goal.Builtins] at hb
+  positive q hq c hc := by
+    rw [reach hq] at hc
+    simp [clsD] at hc
+    rcases hc with rfl | rfl <;> trivial
 
 /-- `p21(1)` is in `lfp(T_p21)`, by the first clause. -/
 theorem inExt (Δ : NCtx) : InExt Pd clsD "p21" Δ "p21" [lit 1] :=

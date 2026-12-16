@@ -296,7 +296,7 @@ theorem WM.call {P : Program} (hP : P.Ok) {Δ : NCtx} {ts : List Term} {τs : Li
     have hcomp : PTyped P.D Δ (fun y => y ∈ Term.varsL ts) (Γ.restrictL ks)
         ((c.2.subst (Subst.zip c.1 ū)) ▹ₚ G) := by
       refine lemma2p_p_strong hBθ (fun Γl hl hg => ?_)
-      have hnd : (c.2.subst (Subst.zip c.1 ū)).bv.Nodup := hBθ.bv_nodup
+      have hnd : (c.2.subst (Subst.zip c.1 ū)).ExApart := hBθ.exApart
       obtain ⟨hle, hdom⟩ := hl.le_dom hnd hBθ.bv_fresh
       have hle₁ : ((Γ.restrictL ks).mark (Term.varsL (qOuts sig ū))).Le Γl :=
         hle.mark_left (fun y hy _ => hg y (qOuts_covered ha c.1 hok.arity hok.linear y hy))
@@ -409,12 +409,22 @@ theorem lemma5_b (hP : P.Ok) (hmgu : MguTyped P.D) {b : Branch} {Ξ Ξ' : Stack}
     exact ⟨WM.builtin hP hwm hsch hw, σ, hσ⟩
   | notYes _ _ => exact ⟨[], rfl, fun b' hb' => by cases hb'⟩
   | notNo _ _ =>
-    obtain ⟨_, _, _, hG, _, _⟩ := hwm
-    cases hG
+    obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
+    cases hG with
+    | neg _ _ hG' =>
+      exact ⟨[_], rfl, fun b' hb' => by
+        rw [List.mem_singleton.mp hb']; exact ⟨⟨O, Γ, hU, hG', hts, hO⟩, σ, hσ⟩⟩
   | notDiv _ _ => exact ⟨[_], rfl, fun b' hb' => by rw [List.mem_singleton.mp hb']; exact ⟨hwm, σ, hσ⟩⟩
-  | aggVal _ _ _ _ =>
-    obtain ⟨_, _, _, hG, _, _⟩ := hwm
-    cases hG
+  | aggVal _ h₂ h₃ h₄ =>
+    obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
+    cases hG with
+    | agg _ _ hq _ _ hres hd hG' =>
+      refine ⟨[_], rfl, fun b' hb' => ?_⟩
+      rw [List.mem_singleton.mp hb']
+      refine ⟨⟨O, Γ, hU, .unify hd (hP.aggTyped hq hres h₂ h₃).2 ?_, hts, hO⟩, σ, hσ⟩
+      rw [Ctx.markEq_of_ground (Or.inr (fun x hx => by rw [h₄] at hx; cases hx)), h₄,
+        List.append_nil]
+      exact hG'
   | aggNone _ _ _ => exact ⟨[], rfl, fun b' hb' => by cases hb'⟩
   | aggDiv _ _ => exact ⟨[_], rfl, fun b' hb' => by rw [List.mem_singleton.mp hb']; exact ⟨hwm, σ, hσ⟩⟩
 
@@ -632,13 +642,20 @@ theorem lemma5_e1_step (hP : P.Ok) (hmgu : MguTyped P.D) {b b' : HBranch}
     exact WM.builtin hP hwm hsch hw
   | @notNo r h q ū G _ _ =>
     have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.neg q ū G) := hb
-    obtain ⟨_, _, _, hG, _, _⟩ := hwm
-    cases hG
+    obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
+    cases hG with
+    | neg _ _ hG' => exact ⟨O, Γ, hU, hG', hts, hO⟩
   | notDiv _ _ => exact hb
-  | @aggVal r h k d zs p ū G _ _ _ _ _ _ =>
+  | @aggVal r h k d zs p ū G S v _ h₂ h₃ h₄ =>
     have hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.agg k d zs p ū G) := hb
-    obtain ⟨_, _, _, hG, _, _⟩ := hwm
-    cases hG
+    obtain ⟨O, Γ, hU, hG, hts, hO⟩ := hwm
+    cases hG with
+    | agg _ _ hq _ _ hres hd hG' =>
+      show WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) (.unify d v G)
+      refine ⟨O, Γ, hU, .unify hd (hP.aggTyped hq hres h₂ h₃).2 ?_, hts, hO⟩
+      rw [Ctx.markEq_of_ground (Or.inr (fun x hx => by rw [h₄] at hx; cases hx)), h₄,
+        List.append_nil]
+      exact hG'
   | aggDiv _ _ => exact hb
 
 /-- **Lemma 5(e1) (invariant).** The node at the end of any finite path has a

@@ -201,6 +201,14 @@ theorem restrictL_ext {x : Var} (hx : x ∈ ks) (τ : Ty) (m : Mode) :
         restrictL_of_mem hk]
     · rw [restrictL_of_not_mem hk, Ctx.ext_other τ m hy, restrictL_of_not_mem hk]
 
+theorem restrictL_extL : ∀ {Γ₀ : Ctx} (zs : List (Var × Ty)), (∀ z, z ∈ zs → z.1 ∈ ks) →
+    (Γ₀.extL zs).restrictL ks = (Γ₀.restrictL ks).extL zs
+  | _, [], _ => rfl
+  | Γ₀, z :: zs, h => by
+    show ((Γ₀.ext z.1 z.2 .u).extL zs).restrictL ks = ((Γ₀.restrictL ks).ext z.1 z.2 .u).extL zs
+    rw [restrictL_extL zs (fun z' hz' => h z' (List.mem_cons_of_mem _ hz')),
+      restrictL_ext (h z List.mem_cons_self)]
+
 theorem restrictL_markEq {t₁ t₂ : Term} (h₁ : ∀ x, x ∈ t₁.vars → x ∈ ks)
     (h₂ : ∀ x, x ∈ t₂.vars → x ∈ ks) :
     (Γ.markEq t₁ t₂).restrictL ks = (Γ.restrictL ks).markEq t₁ t₂ := by
@@ -286,6 +294,29 @@ theorem PTyped.restrictL {O : VSet} {G : Goal} (h : PTyped D Δ O Γ G) :
     rw [← Ctx.restrictL_ext hxk]
     exact ih (fun y hy => hk y (Goal.mem_vars_ex.mpr (Or.inr hy)))
       (fun y hy => hy.elim (hO y) (fun e => by rw [e]; exact hxk))
+  | @neg O Γ Γ₁ p ū G hq hgr _ ih =>
+    intro ks hk hO
+    have k1 : ∀ x, x ∈ Term.varsL ū → x ∈ ks :=
+      fun x hx => hk x (Goal.mem_vars_neg.mpr (Or.inl hx))
+    exact .neg (hq.restrictL k1)
+      (fun u hu => (Ctx.gr_restrictL (fun x hx => k1 x (Term.mem_varsL.mpr ⟨u, hu, hx⟩))).mpr
+        (hgr u hu))
+      (ih (fun x hx => hk x (Goal.mem_vars_neg.mpr (Or.inr hx))) hO)
+  | @agg O Γ Γ₁ k d zs p ū G τ hz hnd hq hgr hgz hres hd _ ih =>
+    intro ks hk hO
+    have kd : ∀ x, x ∈ d.vars → x ∈ ks := fun x hx => hk x (Goal.mem_vars_agg.mpr (Or.inl hx))
+    have kz : ∀ z, z ∈ zs → z.1 ∈ ks := fun z hz' =>
+      hk z.1 (Goal.mem_vars_agg.mpr (Or.inr (Or.inl (List.mem_map.mpr ⟨z, hz', rfl⟩))))
+    have ku : ∀ x, x ∈ Term.varsL ū → x ∈ ks :=
+      fun x hx => hk x (Goal.mem_vars_agg.mpr (Or.inr (Or.inr (Or.inl hx))))
+    have hq' := hq.restrictL ku
+    rw [Ctx.restrictL_extL zs kz] at hq'
+    refine .agg (fun z hz' => Ctx.restrictL_eq_none (hz z hz')) hnd hq' (fun x hx hn => ?_)
+      (fun z hz' => ?_) hres (hd.restrictL kd) ?_
+    · rw [Ctx.isG_restrictL (ku x hx)]; exact hgr x hx hn
+    · rw [Ctx.isG_restrictL (kz z hz')]; exact hgz z hz'
+    · rw [← Ctx.restrictL_mark]
+      exact ih (fun x hx => hk x (Goal.mem_vars_agg.mpr (Or.inr (Or.inr (Or.inr hx))))) hO
 
 end Restrict
 

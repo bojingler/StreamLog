@@ -223,7 +223,7 @@ theorem traverse_finite (h : TreeOk P cls Δ ū τs b₀) : ∀ n, FinStmt P b�
         · rintro ⟨⟨r', hl⟩, τ, rfl⟩
           rw [leaf_below h hn ⟨_, hl⟩, List.append_nil]
           simp
-    · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) Ξ
+    · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) h.ok.aggTyped Ξ
         (lemma5_c' h.ok h.root hn) hG
       obtain ⟨N, rfl, hs₁⟩ := SStep.head hs
       have hπ : π ∈ L := by

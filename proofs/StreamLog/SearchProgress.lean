@@ -52,7 +52,7 @@ theorem IsMgu.unifiable {θ : Subst} {ts us : List Term} (h : IsMgu θ ts us) :
 /-- **Lemma 5(b), an S-rule applies.** If `⟨r, G⟩` is well-moded and not an
 answer, then some S-rule applies to `⟨r, G⟩ :: Ξ`, whatever `Ξ` is. -/
 theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List Ty}
-    (hex : MguExists) (hvar : VariantsExist P) {b : Branch} (Ξ : Stack)
+    (hex : MguExists) (hvar : VariantsExist P) (hA : P.AggTyped) {b : Branch} (Ξ : Stack)
     (hb : WellModed P.D Δ ū τs b) (hna : b.2 ≠ .nil) : ∃ Ξ', SStep P (b :: Ξ) Ξ' := by
   obtain ⟨r, G⟩ := b
   cases G with
@@ -81,21 +81,48 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
         obtain ⟨sig, hs, _, _⟩ := hq
         obtain ⟨cs, hcs, hfr⟩ := hvar p sig hs (Term.varsL r ++ Term.varsL ū' ++ G.vars)
         exact ⟨_, SStep.call hcs hfr⟩
-  -- No typing rule of v0.11 types a negated call or an aggregate.
+  -- (p-not) makes every argument ground; in an all-`ᵘ` context that is a value.
   | neg p ū' G =>
     have hwm : WM P.D Δ r τs (.neg p ū' G) := hb.1
-    obtain ⟨O, Γ, _, hG, _, _⟩ := hwm
-    cases hG
+    obtain ⟨O, Γ, hU, hG, _, _⟩ := hwm
+    cases hG with
+    | neg _ hgr _ =>
+      have hv : Term.varsL ū' = [] := by
+        apply List.eq_nil_iff_forall_not_mem.mpr
+        intro x hx
+        obtain ⟨u, hu, hxu⟩ := Term.mem_varsL.mp hx
+        rw [hU.gr_closed (hgr u hu)] at hxu
+        cases hxu
+      cases h : P.negates p.erase ū' with
+      | answer => exact ⟨_, SStep.notYes hv h⟩
+      | exhausted => exact ⟨_, SStep.notNo hv h⟩
+      | infinite => exact ⟨_, SStep.notDiv hv h⟩
+  -- (p-agg) makes every variable of the atom outside the tuple ground, so none is left.
   | agg k d zs p ū' G =>
     have hwm : WM P.D Δ r τs (.agg k d zs p ū' G) := hb.1
-    obtain ⟨O, Γ, _, hG, _, _⟩ := hwm
-    cases hG
+    obtain ⟨O, Γ, hU, hG, _, _⟩ := hwm
+    cases hG with
+    | agg _ _ hq hgr _ hres _ _ =>
+      have hz : ∀ x, x ∈ Term.varsL ū' → x ∈ zs.map Prod.fst := by
+        intro x hx
+        apply Classical.byContradiction
+        intro hn
+        have hgx := hgr x hx hn
+        have hc := hU.gr_closed (t := .var x) (fun y hy => by
+          simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
+        simp [Term.vars] at hc
+      cases h : P.collects p.erase (canonAtom (zs.map Prod.fst) ū') zs.length with
+      | exhausted S =>
+        cases ha : P.aggregate k S with
+        | none => exact ⟨_, SStep.aggNone hz h ha⟩
+        | some v => exact ⟨_, SStep.aggVal hz h ha (hA hq hres h ha).1⟩
+      | infinite => exact ⟨_, SStep.aggDiv hz h⟩
 
 /-- **Lemma 5(b), an S-rule applies**, without the hypothesis `MguExists`
 (proved: `mguExists`). The hypothesis `VariantsExist P` remains. -/
 theorem lemma5_b_progress' {P : Program} {Δ : NCtx} {ū : List Term} {τs : List Ty}
-    (hvar : VariantsExist P) {b : Branch} (Ξ : Stack)
+    (hvar : VariantsExist P) (hA : P.AggTyped) {b : Branch} (Ξ : Stack)
     (hb : WellModed P.D Δ ū τs b) (hna : b.2 ≠ .nil) : ∃ Ξ', SStep P (b :: Ξ) Ξ' :=
-  lemma5_b_progress mguExists hvar Ξ hb hna
+  lemma5_b_progress mguExists hvar hA Ξ hb hna
 
 end StreamLog

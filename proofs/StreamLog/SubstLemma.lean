@@ -155,7 +155,32 @@ theorem ext (hθ : SubstTyped D Δ Γ θ Γ') {x : Var} (hx : Γ x = none) (hx' 
     · rw [Ctx.ext_other _ _ hyx] at hy
       exact (Ctx.le_ext hx' τ m).gr (hθ.gr y σ hy)
 
+/-- The tuple of an aggregate (§1.4: pairwise distinct, fresh for `Γ` and for `Γ'`) may
+be added to both. -/
+theorem extL : ∀ {Γ₀ Γ₀' : Ctx} {zs : List (Var × Ty)}, SubstTyped D Δ Γ₀ θ Γ₀' →
+    (∀ z, z ∈ zs → Γ₀ z.1 = none) → (∀ z, z ∈ zs → Γ₀' z.1 = none) → (zs.map Prod.fst).Nodup →
+      SubstTyped D Δ (Γ₀.extL zs) θ (Γ₀'.extL zs)
+  | _, _, [], hθ, _, _, _ => hθ
+  | _, _, z :: zs, hθ, hz, hz', hnd => by
+    have hnd' : z.1 ∉ zs.map Prod.fst ∧ (zs.map Prod.fst).Nodup := List.nodup_cons.mp hnd
+    have hne : ∀ z', z' ∈ zs → z'.1 ≠ z.1 := fun z' hz₀ e =>
+      hnd'.1 (List.mem_map.mpr ⟨z', hz₀, e⟩)
+    exact extL (zs := zs) (hθ.ext (hz z List.mem_cons_self) (hz' z List.mem_cons_self) z.2 .u)
+      (fun z' hz₀ => by
+        rw [Ctx.ext_other _ _ (hne z' hz₀)]; exact hz z' (List.mem_cons_of_mem _ hz₀))
+      (fun z' hz₀ => by
+        rw [Ctx.ext_other _ _ (hne z' hz₀)]; exact hz' z' (List.mem_cons_of_mem _ hz₀))
+      hnd'.2
+
 end SubstTyped
+
+theorem Subst.eraseL_of_none {θ : Subst} : ∀ (xs : List Var), (∀ x, x ∈ xs → θ x = none) →
+    θ.eraseL xs = θ
+  | [], _ => rfl
+  | x :: xs, h => by
+    show (θ.erase x).eraseL xs = θ
+    rw [Subst.erase_of_none (h x List.mem_cons_self)]
+    exact Subst.eraseL_of_none xs (fun y hy => h y (List.mem_cons_of_mem _ hy))
 
 /-! ### Argument lists and queries -/
 
@@ -394,6 +419,42 @@ theorem PTyped.subst_gen {G : Goal} (h : PTyped D Δ O Γ G) :
     show PTyped D Δ (O.act θ) Γ' (.ex x τ (G.subst (θ.erase x)))
     rw [hθx]
     exact .ex hx' hG'
+  | neg hq hgr _ ih =>
+    intro θ Γ' hθ hbv
+    obtain ⟨Γ₁', hq', _⟩ := hq.subst hθ
+    refine .neg hq' (fun u hu => ?_) (ih hθ (fun x hx => hbv x hx))
+    rw [Term.substL_eq_map] at hu
+    obtain ⟨u₀, hu₀, rfl⟩ := List.mem_map.mp hu
+    exact hθ.gr_subst (hgr u₀ hu₀)
+  | @agg O Γ Γ₁ k d zs p ū G τ hz hnd hq hgr hgz hres hd _ ih =>
+    intro θ Γ' hθ hbv
+    have hbv' : ∀ x, x ∈ zs.map Prod.fst ++ G.bv → Γ' x = none := hbv
+    have hz' : ∀ z, z ∈ zs → Γ' z.1 = none := fun z hz₀ =>
+      hbv' z.1 (List.mem_append_left _ (List.mem_map.mpr ⟨z, hz₀, rfl⟩))
+    have hθz : ∀ z, z ∈ zs → θ z.1 = none := fun z hz₀ => hθ.fresh (hz z hz₀)
+    have hθe : θ.eraseL (zs.map Prod.fst) = θ := Subst.eraseL_of_none _ (fun x hx => by
+      obtain ⟨z, hz₀, rfl⟩ := List.mem_map.mp hx
+      exact hθz z hz₀)
+    obtain ⟨Γ₁', hq', hθ₁⟩ := hq.subst (hθ.extL hz hz' hnd)
+    show PTyped D Δ (O.act θ) Γ'
+      (.agg k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) (G.subst θ))
+    rw [hθe]
+    refine .agg hz' hnd hq' (fun x hx hn => ?_) (fun z hz₀ => ?_) hres (hθ.hasTy hd)
+      (ih (hθ.mark _ _ (fun x hx y hy => (Term.mem_vars_subst d).mpr ⟨x, hx, hy⟩))
+        (fun x hx => Ctx.mark_eq_none.mpr (hbv' x (List.mem_append_right _ hx))))
+    · obtain ⟨y, hy, hxy⟩ := (Term.mem_varsL_substL _).mp hx
+      by_cases hyz : y ∈ zs.map Prod.fst
+      · obtain ⟨z, hz₀, rfl⟩ := List.mem_map.mp hyz
+        rw [Subst.app_of_none (hθz z hz₀)] at hxy
+        simp only [Term.vars, List.mem_singleton] at hxy
+        subst hxy
+        exact absurd hyz hn
+      · obtain ⟨τ', hτ'⟩ := Ctx.isG_iff.mp (hgr y hy hyz)
+        exact hθ.gr y τ' hτ' x hxy
+    · obtain ⟨τ', hτ'⟩ := Ctx.isG_iff.mp (hgz z hz₀)
+      have h₁ := hθ₁.gr z.1 τ' hτ'
+      rw [Subst.app_of_none (hθz z hz₀)] at h₁
+      exact h₁ z.1 (by simp [Term.vars])
 
 end General
 

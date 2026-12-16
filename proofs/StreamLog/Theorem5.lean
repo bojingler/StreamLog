@@ -55,6 +55,22 @@ theorem PTyped.arityOk {D : Decls} {Δ : NCtx} {O : VSet} {Γ : Ctx} {G : Goal}
       rw [← QArgs.length_eq hqa]
       simp [Schema.inst]
   | ex _ _ ih => exact ih
+  | @neg O Γ Γ₁ p ū G hq _ _ ih =>
+    cases p with
+    | builtin b => exact ih
+    | user r =>
+      obtain ⟨sig, ⟨sig₀, hsig₀, _, rfl⟩, hqa, _⟩ := hq
+      refine ⟨⟨sig₀, hsig₀, ?_⟩, ih⟩
+      rw [← QArgs.length_eq hqa]
+      simp [Schema.inst]
+  | @agg O Γ Γ₁ k d zs p ū G τ _ _ hq _ _ _ _ _ ih =>
+    cases p with
+    | builtin b => exact ih
+    | user r =>
+      obtain ⟨sig, ⟨sig₀, hsig₀, _, rfl⟩, hqa, _⟩ := hq
+      refine ⟨⟨sig₀, hsig₀, ?_⟩, ih⟩
+      rw [← QArgs.length_eq hqa]
+      simp [Schema.inst]
 
 theorem Goal.ArityOk.ren {D : Decls} (ρ ν : Ren) : ∀ {G : Goal}, G.ArityOk D →
     (G.ren ρ ν).ArityOk D
@@ -143,6 +159,19 @@ theorem PTyped.names_nil {D : Decls} {O : VSet} {Γ : Ctx} {G : Goal}
       exact hqa.names_nil t ht
     · exact ih t ht
   | ex _ _ ih => exact ih
+  | neg hq _ _ ih =>
+    intro t ht
+    rcases ht with ht | ht
+    · obtain ⟨_, _, hqa, _⟩ := hq
+      exact hqa.names_nil t ht
+    · exact ih t ht
+  | agg _ _ hq _ _ _ hd _ ih =>
+    intro t ht
+    rcases ht with rfl | ht | ht
+    · exact hd.names_nil
+    · obtain ⟨_, _, hqa, _⟩ := hq
+      exact hqa.names_nil t ht
+    · exact ih t ht
 
 mutual
 theorem Term.ren_of_names (ρ ν : Ren) : ∀ t : Term, t.names = [] → t.ren ρ ν = t.ren ρ Ren.id
@@ -226,6 +255,85 @@ theorem Subst.pull_upd (ρ : Ren) (σ : Subst) (x : Var) (v : Term) :
   · have hne : ρ.f y ≠ ρ.f x := fun h => e (ρ.f_inj h)
     simp [hne, e]
 
+/-- The atom of an aggregate whose group is ground under the pulled-back environment, in
+the form S-AGG reads, is the same before and after renaming the variables. -/
+theorem aggAtom_pull (ρ : Ren) {σ : Subst} {xs : List Var} {ū : List Term}
+    (hgv : ∀ x, x ∈ Term.varsL ū → x ∉ xs → ((Subst.pull ρ σ).app x).vars = []) :
+    canonAtom (xs.map ρ.f) (Term.substL (σ.eraseL (xs.map ρ.f)) (ū.map (Term.ren ρ Ren.id))) =
+      canonAtom xs (Term.substL ((Subst.pull ρ σ).eraseL xs) ū) := by
+  have hA : Term.substL (σ.eraseL (xs.map ρ.f)) (ū.map (Term.ren ρ Ren.id)) =
+      (Term.substL ((Subst.pull ρ σ).eraseL xs) ū).map (Term.ren ρ Ren.id) := by
+    rw [Term.substL_map_ren, Term.substL_map_ren_pull, Term.substL_map_ren_pull]
+    refine Term.substL_congr ū (fun x hx => ?_)
+    simp only [Subst.app, Subst.pull, Option.getD_some]
+    rw [← Subst.app, ← Subst.app, Subst.app_ren]
+    by_cases hxz : x ∈ xs
+    · have h₁' : ρ.f x ∈ xs.map ρ.f := List.mem_map_of_mem hxz
+      have e₁ : (σ.eraseL (xs.map ρ.f)).app (ρ.f x) = .var (ρ.f x) := by
+        simp only [Subst.app, Subst.eraseL_mem h₁', Option.getD_none]
+      have e₂ : ((Subst.pull ρ σ).eraseL xs).app x = .var x := by
+        simp only [Subst.app, Subst.eraseL_mem hxz, Option.getD_none]
+      rw [e₁, e₂]; rfl
+    · have h₁' : ρ.f x ∉ xs.map ρ.f := by rw [ρ.mem_map_iff, ρ.gf]; exact hxz
+      have e₁ : (σ.eraseL (xs.map ρ.f)).app (ρ.f x) = σ.app (ρ.f x) := by
+        simp only [Subst.app, Subst.eraseL_not_mem h₁']
+      have e₂ : ((Subst.pull ρ σ).eraseL xs).app x = σ.app (ρ.f x) := by
+        simp only [Subst.app, Subst.eraseL_not_mem hxz, Subst.pull, Option.getD_some]
+      rw [e₁, e₂, Term.ren_ground ρ _ (by
+        have := hgv x hx hxz
+        simpa [Subst.app, Subst.pull] using this)]
+  have hvars : ∀ x, x ∈ Term.varsL (Term.substL ((Subst.pull ρ σ).eraseL xs) ū) → x ∈ xs := by
+    intro y hy
+    obtain ⟨x, hx, hyx⟩ := (Term.mem_varsL_substL _).mp hy
+    by_cases hxz : x ∈ xs
+    · simp [Subst.app, Subst.eraseL_mem hxz, Term.vars] at hyx
+      rw [hyx]; exact hxz
+    · simp only [Subst.app, Subst.eraseL_not_mem hxz] at hyx
+      have := hgv x hx hxz
+      simp only [Subst.app] at this
+      rw [this] at hyx
+      cases hyx
+  rw [hA, canonAtom_ren ρ hvars]
+
+theorem tuple_ren_fst (ρ : Ren) (zs : List (Var × Ty)) :
+    (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+  rw [List.map_map, List.map_map]; rfl
+
+/-- An aggregate renamed holds under `σ` iff it holds under `σ` pulled back. -/
+theorem Program.AggHolds.of_ren (ρ : Ren) {σ : Subst} {k : AggKind} {d : Term}
+    {zs : List (Var × Ty)} {p : PredSym} {ū : List Term}
+    (h : P.AggHolds σ k (d.ren ρ Ren.id) (zs.map fun z => (ρ.f z.1, z.2)) p
+      (ū.map (Term.ren ρ Ren.id))) :
+    P.AggHolds (Subst.pull ρ σ) k d zs p ū := by
+  obtain ⟨hgv, S, h₁, h₂⟩ := h
+  rw [tuple_ren_fst] at hgv h₁
+  rw [List.length_map] at h₁
+  have hgv' : ∀ x, x ∈ Term.varsL ū → x ∉ zs.map Prod.fst →
+      ((Subst.pull ρ σ).app x).vars = [] := by
+    intro x hx hn
+    have hfx : ρ.f x ∈ Term.varsL (ū.map (Term.ren ρ Ren.id)) := by
+      rw [Term.varsL_map_ren]; exact List.mem_map_of_mem hx
+    have hfn : ρ.f x ∉ (zs.map Prod.fst).map ρ.f := by rw [ρ.mem_map_iff, ρ.gf]; exact hn
+    simp only [Subst.app, Subst.pull, Option.getD_some]
+    exact hgv (ρ.f x) hfx hfn
+  rw [aggAtom_pull ρ hgv'] at h₁
+  exact ⟨hgv', S, h₁, by rw [← Term.ren_subst_pull]; exact h₂⟩
+
+theorem Program.AggHolds.to_ren (ρ : Ren) {σ : Subst} {k : AggKind} {d : Term}
+    {zs : List (Var × Ty)} {p : PredSym} {ū : List Term}
+    (h : P.AggHolds (Subst.pull ρ σ) k d zs p ū) :
+    P.AggHolds σ k (d.ren ρ Ren.id) (zs.map fun z => (ρ.f z.1, z.2)) p
+      (ū.map (Term.ren ρ Ren.id)) := by
+  obtain ⟨hgv', S, h₁, h₂⟩ := h
+  refine ⟨fun x hx hn => ?_, S, ?_, by rw [Term.ren_subst_pull]; exact h₂⟩
+  · rw [Term.varsL_map_ren] at hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    rw [tuple_ren_fst] at hn
+    have hyn : y ∉ zs.map Prod.fst := fun hm => hn (List.mem_map_of_mem hm)
+    have := hgv' y hy hyn
+    simpa [Subst.app, Subst.pull] using this
+  · rw [tuple_ren_fst, List.length_map, aggAtom_pull ρ hgv']; exact h₁
+
 /-- A derivation of a goal renamed in its variables is a derivation of the goal, under
 the environment pulled back along the renaming. The clauses called are not renamed. -/
 theorem Derives.pull {W : Ty → Term → Prop} (ρ : Ren) : ∀ {G : Goal} {σ : Subst},
@@ -261,6 +369,18 @@ theorem Derives.pull {W : Ty → Term → Prop} (ρ : Ren) : ∀ {G : Goal} {σ 
         rw [Subst.zip_map, hu]; rfl
       rw [hpar y (by rw [hz]; simp), Subst.app_of_some hz, Term.ren_subst_pull,
         Subst.app_of_some hu]
+  | .neg q ū G, σ, h => by
+    simp only [Goal.ren] at h
+    cases h with
+    | neg hn hg =>
+      refine .neg ?_ (Derives.pull ρ hg)
+      obtain ⟨hn₁, hn₂⟩ := hn
+      rw [Term.substL_map_ren_pull] at hn₁ hn₂
+      exact ⟨hn₁, hn₂⟩
+  | .agg k d zs p ū G, σ, h => by
+    simp only [Goal.ren] at h
+    cases h with
+    | agg ha hg => exact .agg (Program.AggHolds.of_ren ρ ha) (Derives.pull ρ hg)
 
 /-! ### Proof trees over variants are derivations over the clauses -/
 
@@ -273,6 +393,16 @@ theorem Holds.derives (hv : P.VariantsOf cls) (hc : P.ClausesOk cls) {Δ : NCtx}
   | unify he _ ih => intro ha; exact .unify he (ih ha)
   | ex v hv₀ hty _ ih => intro ha; exact .ex v ⟨hv₀, hty⟩ (ih ha)
   | builtin hb hcomp _ ih => intro ha; exact .builtin hb hcomp (ih ha)
+  | @neg σ q ū G hn _ ih =>
+    intro ha
+    cases q with
+    | builtin b => exact .neg hn (ih ha)
+    | user r => exact .neg hn (ih ha.2)
+  | @agg σ k d zs p ū G hag _ ih =>
+    intro ha
+    cases p with
+    | builtin b => exact .agg hag (ih ha)
+    | user r => exact .agg hag (ih ha.2)
   | @call σ p ū G cs c σ' hpv hcs hpar _ _ ihb ihg =>
     intro ha
     obtain ⟨⟨sig, hsig, hlen⟩, ha'⟩ := ha

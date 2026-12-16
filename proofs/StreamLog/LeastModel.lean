@@ -53,6 +53,14 @@ inductive Derives (P : Program) (cls : Sym → List (List Var × Goal)) (W : Ty 
       (∀ y, Subst.zip c.1 ū y ≠ none → σ'.app y = ((Subst.zip c.1 ū).app y).subst σ) →
       Derives P cls W σ' (c.2.tsubst p.inst) → Derives P cls W σ G →
       Derives P cls W σ (.call (.user p) ū G)
+  /-- v0.12: a negated call, relative to the outcome of the traversal of the level below
+  (§3.4; that it is the perfect model of the levels below is a separate step). -/
+  | neg {σ : Subst} {q : PredSym} {ū : List Term} {G : Goal} :
+      P.NegHolds σ q ū → Derives P cls W σ G → Derives P cls W σ (.neg q ū G)
+  /-- v0.12: an aggregate, relative to the outcome of the traversal of its atom. -/
+  | agg {σ : Subst} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} :
+      P.AggHolds σ k d zs p ū → Derives P cls W σ G → Derives P cls W σ (.agg k d zs p ū G)
 
 /-- More witnesses, more derivations. -/
 theorem Derives.mono {P : Program} {cls : Sym → List (List Var × Goal)} {W W' : Ty → Term → Prop}
@@ -64,6 +72,8 @@ theorem Derives.mono {P : Program} {cls : Sym → List (List Var × Goal)} {W W'
   | ex v hv _ ih => exact .ex v (hW _ _ hv) ih
   | builtin hb hc _ ih => exact .builtin hb hc ih
   | call σ' hc hlen hpar _ _ ihb ihg => exact .call σ' hc hlen hpar ihb ihg
+  | neg hn _ ih => exact .neg hn ih
+  | agg ha _ ih => exact .agg ha ih
 
 /-- The witnesses of the model `M_{Cls,Δ}`: values of the type in the world `Δ`. -/
 def WVal (P : Program) (Δ : NCtx) (τ : Ty) (v : Term) : Prop :=
@@ -190,6 +200,10 @@ structure Eligible (P : Program) (cls : Sym → List (List Var × Goal)) (root :
     (∃ x, t = .var x) ∨ t.ConstLike
   tests : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → ∀ b, c.2.Builtins b →
     ∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp
+  /-- Eligibility as v0.11 has it (§3.6 there): the goals of a reachable clause are
+  equations, calls and tests, no negated call and no aggregate. v0.12 widens it; Lemma 7 is
+  stated for this, and its v0.12 form takes the strata. -/
+  positive : ∀ q, PReach cls root q → ∀ c, c ∈ cls q → c.2.Positive
 
 /-! ### The immediate-consequence operator -/
 

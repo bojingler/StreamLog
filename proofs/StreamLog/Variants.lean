@@ -124,9 +124,9 @@ theorem variantsExist_of_clauses {P : Program} {cls : Sym → List (List Var × 
 /-- **Lemma 5(b), an S-rule applies**, without hypotheses, for a program
 whose S-CALL takes the variants of §1.7. -/
 theorem lemma5_b_progress_clauses {P : Program} {cls : Sym → List (List Var × Goal)}
-    (h : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
+    (h : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs) (hA : P.AggTyped)
     {Δ : NCtx} {ū : List Term} {τs : List Ty} {b : Branch} (Ξ : Stack)
     (hb : WellModed P.D Δ ū τs b) (hna : b.2 ≠ .nil) : ∃ Ξ', SStep P (b :: Ξ) Ξ' :=
-  lemma5_b_progress' (variantsExist_of_clauses h) Ξ hb hna
+  lemma5_b_progress' (variantsExist_of_clauses h) hA Ξ hb hna
 
 end StreamLog

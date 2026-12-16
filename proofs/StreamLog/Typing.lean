@@ -293,6 +293,20 @@ def qOuts : List (IO × Ty) → List Term → List Term
 def Query (D : Decls) (Δ : NCtx) (Γ : Ctx) (p : PredSym) (ū : List Term) (Γ₁ : Ctx) : Prop :=
   ∃ sig, HasPredSig D p sig ∧ QArgs D Δ Γ sig ū ∧ Γ₁ = Γ.mark (Term.varsL (qOuts sig ū))
 
+/-- `res(agg, τ̄) = τ` (§2.4, v0.12): `int` for `count`; for `sum` the first type of the
+tuple, if it is `int` or `rat`; for `min` and `max` the first type, if it is name-free. -/
+inductive AggRes (D : Decls) : AggKind → List Ty → Ty → Prop where
+  | count {τs : List Ty} : AggRes D .count τs (.base .int)
+  | sumInt {τs : List Ty} : AggRes D .sum (.base .int :: τs) (.base .int)
+  | sumRat {τs : List Ty} : AggRes D .sum (.base .rat :: τs) (.base .rat)
+  | min {τ : Ty} {τs : List Ty} : τ.NameFree D → AggRes D .min (τ :: τs) τ
+  | max {τ : Ty} {τs : List Ty} : τ.NameFree D → AggRes D .max (τ :: τs) τ
+
+/-- `Γ, z̄:τ̄ᵘ`: the context extended by the tuple variables of an aggregate. -/
+def Ctx.extL (Γ : Ctx) : List (Var × Ty) → Ctx
+  | [] => Γ
+  | z :: zs => (Γ.ext z.1 z.2 .u).extL zs
+
 /-! ### §2.4 Pure goal typing `O;Γ;Δ ⊢ₚ G` -/
 
 inductive PTyped (D : Decls) (Δ : NCtx) : VSet → Ctx → Goal → Prop where
@@ -306,6 +320,25 @@ inductive PTyped (D : Decls) (Δ : NCtx) : VSet → Ctx → Goal → Prop where
   | ex {O : VSet} {Γ : Ctx} {x : Var} {τ : Ty} {G : Goal} :
       Γ x = none → PTyped D Δ (fun y => O y ∨ y = x) (Γ.ext x τ .u) G →
       PTyped D Δ O Γ (.ex x τ G)
+  /-- (p-not), v0.12: the call is checked as a query, every argument is ground, and the
+  continuation is typed under `Γ`, not under the query's `Γ₁`. -/
+  | neg {O : VSet} {Γ Γ₁ : Ctx} {p : PredSym} {ū : List Term} {G : Goal} :
+      Query D Δ Γ p ū Γ₁ → (∀ u, u ∈ ū → Γ.gr u) → PTyped D Δ O Γ G →
+      PTyped D Δ O Γ (.neg p ū G)
+  /-- (p-agg), v0.12.1: the tuple variables are new (and pairwise distinct, §1.4), the atom
+  is a query under the context extended by them and grounds each of them, its other
+  variables are ground, the destination has the result type, and the continuation is typed
+  under `Γ ⊕ g(t)`. -/
+  | agg {O : VSet} {Γ Γ₁ : Ctx} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+      {p : PredSym} {ū : List Term} {G : Goal} {τ : Ty} :
+      (∀ z, z ∈ zs → Γ z.1 = none) → (zs.map Prod.fst).Nodup →
+      Query D Δ (Γ.extL zs) p ū Γ₁ →
+      (∀ x, x ∈ Term.varsL ū → x ∉ zs.map Prod.fst → Γ.isG x = true) →
+      (∀ z, z ∈ zs → Γ₁.isG z.1 = true) →
+      AggRes D k (zs.map Prod.snd) τ →
+      HasTy D Δ Γ d τ →
+      PTyped D Δ O (Γ.mark d.vars) G →
+      PTyped D Δ O Γ (.agg k d zs p ū G)
 
 /-! ### §2.5 Process typing `O;Γ;Δ;Π ⊢ P` -/
 

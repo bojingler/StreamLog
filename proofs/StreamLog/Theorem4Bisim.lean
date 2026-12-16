@@ -636,7 +636,7 @@ theorem trav_next {Δ : NCtx} {ū : List Term} {τs : List Ty} {p : PredSym}
     · subst hG
       obtain ⟨η, hη⟩ := answer_exists h hn
       exact ⟨_, DStep.yield hη⟩
-    · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) Ξ
+    · obtain ⟨Ξ', hs⟩ := lemma5_b_progress' (variantsExist_of_clauses h.variants) h.ok.aggTyped Ξ
         (lemma5_c' h.ok h.root hn) hG
       exact ⟨_, DStep.step hs⟩
 

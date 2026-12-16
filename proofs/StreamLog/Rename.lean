@@ -230,6 +230,13 @@ theorem Ctx.grB_ren (Γ : Ctx) (t : Term) : (Γ.ren ρ).grB (t.ren ρ ν) = Γ.g
   funext x
   exact Ctx.isG_ren_f ρ Γ x
 
+theorem Ctx.ren_extL : ∀ (Γ : Ctx) (zs : List (Var × Ty)),
+    (Γ.extL zs).ren ρ = (Γ.ren ρ).extL (zs.map fun z => (ρ.f z.1, z.2))
+  | _, [] => rfl
+  | Γ, z :: zs => by
+    show ((Γ.ext z.1 z.2 .u).extL zs).ren ρ = ((Γ.ren ρ).ext (ρ.f z.1) z.2 .u).extL _
+    rw [Ctx.ren_extL (Γ.ext z.1 z.2 .u) zs, Ctx.ren_ext]
+
 theorem Ctx.ren_mark (Γ : Ctx) (xs : List Var) :
     (Γ.mark xs).ren ρ = (Γ.ren ρ).mark (xs.map ρ.f) := by
   funext y
@@ -349,6 +356,28 @@ theorem PTyped.ren {Δ : NCtx} {O : VSet} {Γ : Ctx} {G : Goal} (h : PTyped D Δ
     refine .ex (by rw [Ctx.ren_apply]; exact hx) ?_
     rw [← Ctx.ren_ext, ← VSet.ren_or]
     exact ih
+  | neg hq hgr _ ih =>
+    refine .neg (hq.ren ρ ν) (fun u hu => ?_) ih
+    obtain ⟨u₀, hu₀, rfl⟩ := List.mem_map.mp hu
+    exact (Ctx.gr_ren ρ ν).mpr (hgr u₀ hu₀)
+  | @agg O Γ Γ₁ k d zs p ū G τ hz hnd hq hgr hgz hres hd _ ih =>
+    have hfst : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+      rw [List.map_map, List.map_map]; rfl
+    have hsnd : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.snd = zs.map Prod.snd := by
+      rw [List.map_map]; rfl
+    have hq' := hq.ren ρ ν
+    rw [Ctx.ren_extL] at hq'
+    refine .agg (fun z hz' => ?_) (by rw [hfst]; exact List.Pairwise.map ρ.f (fun _ _ hab e => hab (ρ.f_inj e)) hnd) hq'
+      (fun x hx hn => ?_) (fun z hz' => ?_) (by rw [hsnd]; exact hres) (hd.ren ρ ν) ?_
+    · obtain ⟨z₀, hz₀, rfl⟩ := List.mem_map.mp hz'
+      rw [Ctx.ren_apply]; exact hz z₀ hz₀
+    · rw [Term.varsL_map_ren] at hx
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      rw [Ctx.isG_ren_f]
+      exact hgr y hy (fun hyz => hn (by rw [hfst]; exact List.mem_map_of_mem hyz))
+    · obtain ⟨z₀, hz₀, rfl⟩ := List.mem_map.mp hz'
+      rw [Ctx.isG_ren_f]; exact hgz z₀ hz₀
+    · rw [Term.vars_ren, ← Ctx.ren_mark]; exact ih
 
 /-! ### Processes -/
 
@@ -602,6 +631,7 @@ structure Program.OkC (P : Program) (cls : Sym → List (List Var × Goal)) : Pr
   bulkTyped : ∀ p sig ā, HasPredSig P.D (.user p) sig → P.bulkExt p.sym ā →
     TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd)
   builtins : BuiltinsOk P
+  aggTyped : P.AggTyped
 
 /-- **A variant of a well-typed clause is well-typed** (§1.7, §4): the
 standing hypotheses on the clauses as written give those on every variant
@@ -626,6 +656,7 @@ theorem Program.OkC.ok {P : Program} {cls : Sym → List (List Var × Goal)} (h 
       (hok.ren ρ ν hν).inst h.dataWF h.extClosed hi⟩
   bulkTyped := h.bulkTyped
   builtins := h.builtins
+  aggTyped := h.aggTyped
 
 /-- **Theorem 1 (Preservation)** under the standing hypotheses on the clauses
 as written. -/

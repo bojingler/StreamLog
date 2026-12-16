@@ -20,10 +20,28 @@ theorem Subst.erase_eq_none {θ : Subst} {y : Var} (x : Var) (h : θ y = none) :
   · simp [Subst.erase, hy]
   · simp [Subst.erase, hy, h]
 
+theorem Subst.eraseL_not_mem {x : Var} : ∀ {θ : Subst} {xs : List Var}, x ∉ xs →
+    (θ.eraseL xs) x = θ x
+  | _, [], _ => rfl
+  | θ, y :: ys, h => by
+    show ((θ.erase y).eraseL ys) x = θ x
+    have hxy : x ≠ y := fun e => h (e ▸ List.mem_cons_self)
+    rw [Subst.eraseL_not_mem (θ := θ.erase y) (fun hm => h (List.mem_cons_of_mem _ hm))]
+    simp [Subst.erase, hxy]
+
 theorem Subst.eraseL_eq_none {y : Var} : ∀ {θ : Subst} (xs : List Var), θ y = none →
     (θ.eraseL xs) y = none
   | _, [], h => h
   | θ, x :: xs, h => Subst.eraseL_eq_none (θ := θ.erase x) xs (Subst.erase_eq_none x h)
+
+theorem Subst.eraseL_mem {x : Var} : ∀ {θ : Subst} {xs : List Var}, x ∈ xs → (θ.eraseL xs) x = none
+  | _, [], h => by cases h
+  | θ, y :: ys, h => by
+    show ((θ.erase y).eraseL ys) x = none
+    by_cases hx : x ∈ ys
+    · exact Subst.eraseL_mem hx
+    · have hxy : x = y := (List.mem_cons.mp h).resolve_right hx
+      exact Subst.eraseL_eq_none ys (by simp [Subst.erase, hxy])
 
 theorem Ctx.AllU.ext {Γ : Ctx} (h : Γ.AllU) (x : Var) (τ : Ty) : (Γ.ext x τ .u).AllU := by
   intro y σ m hy
@@ -292,24 +310,36 @@ section Exit
 
 variable {D : Decls} {Δ : NCtx}
 
-/-- The binders of a typed goal are pairwise distinct. -/
-theorem PTyped.bv_nodup {O : VSet} {Γ : Ctx} {G : Goal} (h : PTyped D Δ O Γ G) :
-    G.bv.Nodup := by
+/-- The binder of each `∃` of a goal is not bound again inside its scope. Before v0.12 the
+binders of a typed goal were pairwise distinct; the tuple variables of an aggregate are
+bound in its atom only (§1.4), so its continuation may bind their names again, and this is
+what remains, and what the exit contexts need. -/
+def Goal.ExApart : Goal → Prop
+  | .nil => True
+  | .unify _ _ G => G.ExApart
+  | .call _ _ G => G.ExApart
+  | .ex x _ G => x ∉ G.bv ∧ G.ExApart
+  | .neg _ _ G => G.ExApart
+  | .agg _ _ _ _ _ G => G.ExApart
+
+theorem PTyped.exApart {O : VSet} {Γ : Ctx} {G : Goal} (h : PTyped D Δ O Γ G) : G.ExApart := by
   induction h with
-  | nil _ => exact List.nodup_nil
+  | nil _ => trivial
   | unify _ _ _ ih => exact ih
   | call _ _ ih => exact ih
   | @ex O Γ x τ G hx hG ih =>
-    show (x :: G.bv).Nodup
-    refine List.nodup_cons.mpr ⟨fun hmem => ?_, ih⟩
+    show x ∉ G.bv ∧ G.ExApart
+    refine ⟨fun hmem => ?_, ih⟩
     have h' := hG.bv_fresh x hmem
     rw [Ctx.ext_same] at h'
     cases h'
+  | neg _ _ _ ih => exact ih
+  | agg _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- An exit context of `B` extends the entry context, and its domain is the
 domain of the entry context together with the binders of `B`. -/
 theorem PExit.le_dom {Γ Γl : Ctx} {B : Goal} (h : PExit D Δ Γ B Γl) :
-    B.bv.Nodup → (∀ x, x ∈ B.bv → Γ x = none) →
+    B.ExApart → (∀ x, x ∈ B.bv → Γ x = none) →
       Γ.Le Γl ∧ ∀ x, Γl x ≠ none → Γ x ≠ none ∨ x ∈ B.bv := by
   induction h with
   | nil =>
@@ -331,8 +361,7 @@ theorem PExit.le_dom {Γ Γl : Ctx} {B : Goal} (h : PExit D Δ Γ B Γl) :
     · exact Or.inr h₂
   | @ex Γ Γl x τ B _ ih =>
     intro hnd hfr
-    have hnd0 : (x :: B.bv).Nodup := hnd
-    have hnd' : x ∉ B.bv ∧ B.bv.Nodup := List.nodup_cons.mp hnd0
+    have hnd' : x ∉ B.bv ∧ B.ExApart := hnd
     have hx : Γ x = none := hfr x Goal.mem_bv_ex_self
     obtain ⟨hle, hdom⟩ := ih hnd'.2 (fun y hy => by
       have hyx : y ≠ x := fun e => hnd'.1 (by rw [← e]; exact hy)
@@ -347,6 +376,19 @@ theorem PExit.le_dom {Γ Γl : Ctx} {B : Goal} (h : PExit D Δ Γ B Γl) :
       · rw [Ctx.ext_other _ _ hyx] at h₁
         exact Or.inl h₁
     · exact Or.inr (Goal.mem_bv_ex h₂)
+  | neg _ ih =>
+    intro hnd hfr
+    exact ih hnd hfr
+  | @agg Γ Γl k d zs p ū B _ ih =>
+    intro hnd hfr
+    have hfr' : ∀ x, x ∈ zs.map Prod.fst ++ B.bv → Γ x = none := hfr
+    obtain ⟨hle, hdom⟩ := ih hnd
+      (fun x hx => Ctx.mark_eq_none.mpr (hfr' x (List.mem_append_right _ hx)))
+    refine ⟨(Ctx.le_mark Γ d.vars).trans hle, fun x hx => ?_⟩
+    show Γ x ≠ none ∨ x ∈ zs.map Prod.fst ++ B.bv
+    rcases hdom x hx with h₁ | h₂
+    · exact Or.inl (fun e => h₁ (Ctx.mark_eq_none.mpr e))
+    · exact Or.inr (List.mem_append_right _ h₂)
 
 end Exit
 

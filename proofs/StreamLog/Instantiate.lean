@@ -303,6 +303,13 @@ theorem Ctx.grB_tsubst (Γ : Ctx) (t : Term) : (Γ.tsubst σ).grB t = Γ.grB t :
   unfold Ctx.grB
   rw [show (Γ.tsubst σ).isG = Γ.isG from funext (Ctx.isG_tsubst Γ)]
 
+theorem Ctx.tsubst_extL (Γ : Ctx) : ∀ zs : List (Var × Ty),
+    (Γ.extL zs).tsubst σ = (Γ.tsubst σ).extL (zs.map fun z => (z.1, z.2.isubst σ))
+  | [] => rfl
+  | z :: zs => by
+    show ((Γ.ext z.1 z.2 .u).extL zs).tsubst σ = ((Γ.tsubst σ).ext z.1 (z.2.isubst σ) .u).extL _
+    rw [Ctx.tsubst_extL (Γ.ext z.1 z.2 .u) zs, Ctx.tsubst_ext]
+
 theorem Ctx.tsubst_mark (Γ : Ctx) (xs : List Var) :
     (Γ.mark xs).tsubst σ = (Γ.tsubst σ).mark xs := by
   funext y
@@ -482,6 +489,17 @@ theorem Query.inst (hD : D.DataWF) (hσ : InstSubst D σ) {Δ : NCtx} {Γ Γ₁ 
   obtain ⟨sig, hs, ha, rfl⟩ := h
   exact ⟨Schema.inst sig σ, hs.inst hD hσ, ha.inst hD hσ, by rw [qOuts_inst, Ctx.tsubst_mark]⟩
 
+/-- (p-agg)'s result type under an instance: `int`, `rat` and the name-free types stay
+what they are (§4, *by levels*). -/
+theorem AggRes.inst (hD : D.DataWF) (hσ : InstSubst D σ) {k : AggKind} {τs : List Ty} {τ : Ty}
+    (h : AggRes D k τs τ) : AggRes D k (τs.map (Ty.isubst σ)) (τ.isubst σ) := by
+  cases h with
+  | count => exact .count
+  | sumInt => exact .sumInt
+  | sumRat => exact .sumRat
+  | min h => exact .min (h.isubst hD hσ)
+  | max h => exact .max (h.isubst hD hσ)
+
 /-- **Lemma 10(a), pure goals.** If `O;Γ;Δ ⊢ₚ G` then `O;Γσ;Δσ ⊢ₚ Gσ`. -/
 theorem PTyped.inst (hD : D.DataWF) (hσ : InstSubst D σ) {Δ : NCtx} {O : VSet} {Γ : Ctx}
     {G : Goal} (h : PTyped D Δ O Γ G) : PTyped D (Δ.tsubst σ) O (Γ.tsubst σ) (G.tsubst σ) := by
@@ -496,6 +514,24 @@ theorem PTyped.inst (hD : D.DataWF) (hσ : InstSubst D σ) {Δ : NCtx} {O : VSet
     refine .ex (Ctx.tsubst_none hx) ?_
     rw [← Ctx.tsubst_ext]
     exact ih
+  | neg hq hgr _ ih =>
+    exact .neg (hq.inst hD hσ) (fun u hu => Ctx.gr_tsubst.mpr (hgr u hu)) ih
+  | @agg O Γ Γ₁ k d zs p ū G τ hz hnd hq hgr hgz hres hd _ ih =>
+    have hfst : (zs.map fun z => (z.1, z.2.isubst σ)).map Prod.fst = zs.map Prod.fst := by
+      rw [List.map_map]; rfl
+    have hsnd : (zs.map fun z => (z.1, z.2.isubst σ)).map Prod.snd =
+        (zs.map Prod.snd).map (Ty.isubst σ) := by
+      rw [List.map_map, List.map_map]; rfl
+    refine .agg (τ := τ.isubst σ) (Γ₁ := Γ₁.tsubst σ) (fun z hz' => ?_) (by rw [hfst]; exact hnd)
+      ?_ (fun x hx hn => ?_) (fun z hz' => ?_) ?_ (hd.inst hD hσ) ?_
+    · obtain ⟨z₀, hz₀, rfl⟩ := List.mem_map.mp hz'
+      exact Ctx.tsubst_none (hz z₀ hz₀)
+    · rw [← Ctx.tsubst_extL]; exact hq.inst hD hσ
+    · rw [Ctx.isG_tsubst]; exact hgr x hx (by rwa [hfst] at hn)
+    · obtain ⟨z₀, hz₀, rfl⟩ := List.mem_map.mp hz'
+      rw [Ctx.isG_tsubst]; exact hgz z₀ hz₀
+    · rw [hsnd]; exact hres.inst hD hσ
+    · rw [← Ctx.tsubst_mark]; exact ih
 
 theorem PArgs.inst (hD : D.DataWF) (hσ : InstSubst D σ) {Δ : NCtx} {Γ : Ctx}
     {sig : List ParamTy} {es : List Actual} (h : PArgs D Δ Γ sig es) :

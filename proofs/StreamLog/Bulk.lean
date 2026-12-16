@@ -38,11 +38,13 @@ clause body of a reachable predicate has it, and so has every rest of it. -/
 def Good (P : Program) (cls : Sym → List (List Var × Goal)) (root : Sym) (G : Goal) : Prop :=
   (∀ t, G.Terms t → (∃ x, t = .var x) ∨ Adom cls root t) ∧
   (∀ q, G.Calls q → PReach cls root q) ∧
-  (∀ b, G.Builtins b → ∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp)
+  (∀ b, G.Builtins b → ∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp) ∧
+  G.Positive
 
 theorem clause_good (he : Eligible P cls root) {q : Sym} (hq : PReach cls root q)
     {c : List Var × Goal} (hc : c ∈ cls q) : Good P cls root c.2 := by
-  refine ⟨fun t ht => ?_, fun q' hq' => .step hq hc hq', fun b hb => he.tests q hq c hc b hb⟩
+  refine ⟨fun t ht => ?_, fun q' hq' => .step hq hc hq', fun b hb => he.tests q hq c hc b hb,
+    he.positive q hq c hc⟩
   rcases he.terms q hq c hc t ht with h | h
   · exact Or.inl h
   · exact Or.inr ⟨h, q, hq, c, hc, ht⟩
@@ -51,23 +53,24 @@ theorem Good.unify {t₁ t₂ : Term} {G : Goal} (h : Good P cls root (.unify t�
     ((∃ x, t₁ = .var x) ∨ Adom cls root t₁) ∧ ((∃ x, t₂ = .var x) ∨ Adom cls root t₂) ∧
       Good P cls root G :=
   ⟨h.1 t₁ (Or.inl rfl), h.1 t₂ (Or.inr (Or.inl rfl)),
-    fun t ht => h.1 t (Or.inr (Or.inr ht)), h.2.1, h.2.2⟩
+    fun t ht => h.1 t (Or.inr (Or.inr ht)), h.2.1, h.2.2.1, h.2.2.2⟩
 
 theorem Good.ex {x : Var} {τ : Ty} {G : Goal} (h : Good P cls root (.ex x τ G)) :
     Good P cls root G :=
-  ⟨h.1, h.2.1, h.2.2⟩
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2⟩
 
 theorem Good.call_user {p : Ref} {ū : List Term} {G : Goal}
     (h : Good P cls root (.call (.user p) ū G)) :
     (∀ u, u ∈ ū → (∃ x, u = .var x) ∨ Adom cls root u) ∧ PReach cls root p.sym ∧
       Good P cls root G :=
   ⟨fun u hu => h.1 u (Or.inl hu), h.2.1 p.sym (Or.inl rfl),
-    fun t ht => h.1 t (Or.inr ht), fun q hq => h.2.1 q (Or.inr hq), h.2.2⟩
+    fun t ht => h.1 t (Or.inr ht), fun q hq => h.2.1 q (Or.inr hq), h.2.2.1, h.2.2.2⟩
 
 theorem Good.call_builtin {b : Sym} {ū : List Term} {G : Goal}
     (h : Good P cls root (.call (.builtin b) ū G)) :
     (∃ sch, P.D.builtinSig b = some sch ∧ ∀ e, e ∈ sch → e.1 = .inp) ∧ Good P cls root G :=
-  ⟨h.2.2 b (Or.inl rfl), fun t ht => h.1 t (Or.inr ht), h.2.1, fun b' hb => h.2.2 b' (Or.inr hb)⟩
+  ⟨h.2.2.1 b (Or.inl rfl), fun t ht => h.1 t (Or.inr ht), h.2.1,
+    fun b' hb => h.2.2.1 b' (Or.inr hb), h.2.2.2⟩
 
 /-- The terms, the calls and the built-ins of a goal do not change at another instance. -/
 theorem Goal.terms_tsubst (s : Inst) : ∀ (G : Goal) (t : Term), (G.tsubst s).Terms t ↔ G.Terms t
@@ -113,11 +116,20 @@ theorem Goal.builtins_tsubst (s : Inst) :
   | .agg _ _ _ (.builtin _) _ G, b => by
     simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
 
+theorem Goal.positive_tsubst (s : Inst) : ∀ G : Goal, G.Positive → (G.tsubst s).Positive
+  | .nil, _ => trivial
+  | .unify _ _ G, h => Goal.positive_tsubst s G h
+  | .call _ _ G, h => Goal.positive_tsubst s G h
+  | .ex _ _ G, h => Goal.positive_tsubst s G h
+  | .neg _ _ _, h => h.elim
+  | .agg _ _ _ _ _ _, h => h.elim
+
 theorem Good.tsubst {G : Goal} (h : Good P cls root G) (s : Inst) :
     Good P cls root (G.tsubst s) :=
   ⟨fun t ht => h.1 t ((Goal.terms_tsubst s G t).1 ht),
     fun q hq => h.2.1 q ((Goal.calls_tsubst s G q).1 hq),
-    fun b hb => h.2.2 b ((Goal.builtins_tsubst s G b).1 hb)⟩
+    fun b hb => h.2.2.1 b ((Goal.builtins_tsubst s G b).1 hb),
+    Goal.positive_tsubst s G h.2.2.2⟩
 
 /-! ### Signatures, contexts, constants -/
 
@@ -575,6 +587,9 @@ theorem derives_adom (hok : P.ClausesOk cls) (hD : P.D.DataWF) (he : Eligible P 
         rwa [params_eq_actuals hlen₀ hcok.linear hpar] at this
       · obtain ⟨m', hm'⟩ := Ctx.mark_some (xs := Term.varsL ū) hm
         exact hobl x τ m' hx hm'
+  -- Eligibility as v0.11 has it: no negated call and no aggregate in a reachable clause.
+  | neg _ _ _ => intro _ _ _ hgood _ _; exact hgood.2.2.2.elim
+  | agg _ _ _ => intro _ _ _ hgood _ _; exact hgood.2.2.2.elim
 
 /-- The parameters of a clause instance that the model derives, read at an instance
 substitution: constants of the active domain, of the types of the signature; and its body

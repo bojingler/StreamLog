@@ -54,6 +54,13 @@ def Goal.eraseI : Goal → Goal
   | .agg k d zs (.user p) ū G => .agg k d zs (.user (Ref.plain p.sym)) ū G.eraseI
   | .agg k d zs (.builtin b) ū G => .agg k d zs (.builtin b) ū G.eraseI
 
+theorem Goal.eraseI_neg (q : PredSym) (ū : List Term) (G : Goal) :
+    (Goal.neg q ū G).eraseI = .neg q.erase ū G.eraseI := by cases q <;> rfl
+
+theorem Goal.eraseI_agg (k : AggKind) (d : Term) (zs : List (Var × Ty)) (p : PredSym)
+    (ū : List Term) (G : Goal) :
+    (Goal.agg k d zs p ū G).eraseI = .agg k d zs p.erase ū G.eraseI := by cases p <;> rfl
+
 /-- With closed binders, an instance changes only the instances recorded at calls. -/
 theorem Goal.eraseI_tsubst (s : Inst) : ∀ {G : Goal}, G.BindersClosed →
     (G.tsubst s).eraseI = G.eraseI
@@ -159,6 +166,47 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | ex => simp [Goal.eraseI] at hG
     | neg p => cases p <;> simp [Goal.eraseI] at hG
     | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
+  -- The outcomes of the levels below are read with the instance erased.
+  | @neg σ q ū G hn _ ih =>
+    intro hok G' hG
+    have hokG : ∀ q', G.Calls q' → Ok q' := by
+      intro q' hq'
+      cases q with
+      | user r => exact hok q' (Or.inr hq')
+      | builtin b => exact hok q' hq'
+    rw [Goal.eraseI_neg] at hG
+    cases G' with
+    | neg q₁ ū₁ G₁ =>
+      simp only [Goal.eraseI_neg, Goal.neg.injEq] at hG
+      obtain ⟨hq, rfl, hG⟩ := hG
+      refine .neg ?_ (ih hokG G₁ hG)
+      obtain ⟨h₁, h₂⟩ := hn
+      exact ⟨h₁, by rw [hq]; exact h₂⟩
+    | nil => simp [Goal.eraseI] at hG
+    | unify => simp [Goal.eraseI] at hG
+    | call p => cases p <;> simp [Goal.eraseI] at hG
+    | ex => simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
+  | @agg σ k d zs p ū G ha _ ih =>
+    intro hok G' hG
+    have hokG : ∀ q', G.Calls q' → Ok q' := by
+      intro q' hq'
+      cases p with
+      | user r => exact hok q' (Or.inr hq')
+      | builtin b => exact hok q' hq'
+    rw [Goal.eraseI_agg] at hG
+    cases G' with
+    | agg k₁ d₁ zs₁ p₁ ū₁ G₁ =>
+      simp only [Goal.eraseI_agg, Goal.agg.injEq] at hG
+      obtain ⟨rfl, rfl, rfl, hp, rfl, hG⟩ := hG
+      refine .agg ?_ (ih hokG G₁ hG)
+      obtain ⟨hgv, S, h₁, h₂⟩ := ha
+      exact ⟨hgv, S, by rw [hp]; exact h₁, h₂⟩
+    | nil => simp [Goal.eraseI] at hG
+    | unify => simp [Goal.eraseI] at hG
+    | call p => cases p <;> simp [Goal.eraseI] at hG
+    | ex => simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
 
 /-- **The model of a predicate reachable from an eligible one is the same at every
 instance**, where the clauses reachable have closed binders. -/

@@ -44,6 +44,12 @@ inductive DerivesN (P : Program) (cls : Sym → List (List Var × Goal)) (W : Ty
       (∀ y, Subst.zip c.1 ū y ≠ none → σ'.app y = ((Subst.zip c.1 ū).app y).subst σ) →
       DerivesN P cls W m σ' (c.2.tsubst p.inst) → DerivesN P cls W n σ G →
       DerivesN P cls W (m + n + 1) σ (.call (.user p) ū G)
+  | neg {n : Nat} {σ : Subst} {q : PredSym} {ū : List Term} {G : Goal} :
+      P.NegHolds σ q ū → DerivesN P cls W n σ G → DerivesN P cls W (n + 1) σ (.neg q ū G)
+  | agg {n : Nat} {σ : Subst} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} :
+      P.AggHolds σ k d zs p ū → DerivesN P cls W n σ G →
+      DerivesN P cls W (n + 2) σ (.agg k d zs p ū G)
 
 /-- Every derivation has a size. -/
 theorem Derives.sized {σ : Subst} {G : Goal} (h : Derives P cls W σ G) :
@@ -57,6 +63,8 @@ theorem Derives.sized {σ : Subst} {G : Goal} (h : Derives P cls W σ G) :
     obtain ⟨m, hb⟩ := ihb
     obtain ⟨n, hg⟩ := ihg
     exact ⟨_, .call σ' hc hlen hpar hb hg⟩
+  | neg hn _ ih => obtain ⟨n, h⟩ := ih; exact ⟨_, .neg hn h⟩
+  | agg ha _ ih => obtain ⟨n, h⟩ := ih; exact ⟨_, .agg ha h⟩
 
 /-- A sized derivation is a derivation. -/
 theorem DerivesN.derives {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls W n σ G) :
@@ -67,6 +75,8 @@ theorem DerivesN.derives {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls W
   | ex v hv _ ih => exact .ex v hv ih
   | builtin hb hc _ ih => exact .builtin hb hc ih
   | call σ' hc hlen hpar _ _ ihb ihg => exact .call σ' hc hlen hpar ihb ihg
+  | neg hn _ ih => exact .neg hn ih
+  | agg ha _ ih => exact .agg ha ih
 
 /-- A derivation depends on the environment only at the variables of the goal. -/
 theorem DerivesN.congr {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls W n σ G) :
@@ -101,6 +111,15 @@ theorem DerivesN.congr {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls W n
     rw [Subst.app_of_some hu]
     exact Term.subst_congr u (fun x hx => hag x (Goal.mem_vars_call.2
       (Or.inl (Term.mem_varsL.2 ⟨u, Subst.zip_some_mem hu, hx⟩))))
+  | @neg n σ q ū G hn _ ih =>
+    intro σ' hag
+    exact .neg (hn.congr (fun x hx => hag x (Goal.mem_vars_neg.2 (Or.inl hx))))
+      (ih fun x hx => hag x (Goal.mem_vars_neg.2 (Or.inr hx)))
+  | @agg n σ k d zs p ū G ha _ ih =>
+    intro σ' hag
+    exact .agg (ha.congr (fun x hx => hag x (Goal.mem_vars_agg.2 (Or.inl hx)))
+        (fun x hx _ => hag x (Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inl hx))))))
+      (ih fun x hx => hag x (Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inr hx)))))
 
 /-- The free variables of a goal: those not bound by an `∃` before their occurrence. -/
 def Goal.fv : Goal → List Var
@@ -144,6 +163,15 @@ theorem DerivesN.congr_fv {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls 
     exact Term.subst_congr u (fun x hx => hag x (by
       simp only [Goal.fv, List.mem_append]
       exact Or.inl (Term.mem_varsL.2 ⟨u, Subst.zip_some_mem hu, hx⟩)))
+  | @neg n σ q ū G hn _ ih =>
+    intro σ' hag
+    exact .neg (hn.congr (fun x hx => hag x (by simp [Goal.fv, hx])))
+      (ih fun x hx => hag x (by simp [Goal.fv, hx]))
+  | @agg n σ k d zs p ū G ha _ ih =>
+    intro σ' hag
+    exact .agg (ha.congr (fun x hx => hag x (by simp [Goal.fv, hx]))
+        (fun x hx hn => hag x (by simp [Goal.fv, hx, hn])))
+      (ih fun x hx => hag x (by simp [Goal.fv, hx]))
 
 /-- The converse of `Holds.of_subst`: a goal evaluated under `θ` then `σ` holds
 substituted by `θ` under `σ`, where the binders of the goal are apart from the terms that
@@ -205,6 +233,18 @@ theorem DerivesN.subst : ∀ (G : Goal) {n : Nat} {σ θ : Subst},
             rw [Subst.app, hθ] at hz
             exact hap z List.mem_cons_self y t hθ hz
         exact (Subst.app_upd_ne _ hzx).symm
+  | .neg q ū G, _, σ, θ, h, hap => by
+    cases h with
+    | neg hn hG =>
+      refine .neg ?_ (DerivesN.subst G hG hap)
+      obtain ⟨hn₁, hn₂⟩ := hn
+      rw [← Term.substL_comp] at hn₁ hn₂
+      exact ⟨hn₁, hn₂⟩
+  | .agg k d zs p ū G, _, σ, θ, h, hap => by
+    cases h with
+    | agg ha hG =>
+      exact .agg (Program.AggHolds.subst (fun y hy => hap y (List.mem_append_left _ hy)) ha)
+        (DerivesN.subst G hG (fun y hy => hap y (List.mem_append_right _ hy)))
 
 /-- The converse of `Holds.thread`: a goal threaded before another holds when both do,
 where the binders of the first are apart from the second; the sizes add. -/
@@ -235,6 +275,16 @@ theorem DerivesN.thread : ∀ (A : Goal) {m n : Nat} {σ : Subst} {B : Goal},
         exact (Subst.app_upd_ne _ hyx).symm)
       have := DerivesN.ex v hv (DerivesN.thread A h' hB' (fun y hy => hap y (List.mem_cons_of_mem _ hy)))
       rwa [show m + n + 1 = m + 1 + n by omega] at this
+  | .neg q ū A, _, n, σ, B, hA, hB, hap => by
+    cases hA with
+    | @neg m _ _ _ _ hn h' =>
+      have := DerivesN.neg hn (DerivesN.thread A h' hB hap)
+      rwa [show m + n + 1 = m + 1 + n by omega] at this
+  | .agg k d zs p ū A, _, n, σ, B, hA, hB, hap => by
+    cases hA with
+    | @agg m _ _ _ _ _ _ _ ha h' =>
+      have := DerivesN.agg ha (DerivesN.thread A h' hB (fun y hy => hap y (List.mem_append_right _ hy)))
+      rwa [show m + n + 2 = m + 2 + n by omega] at this
 
 /-- The converse of `Holds.eqs`: the equations that S-BUILTIN puts in front hold when
 the outputs are the completion; one step each. -/
@@ -300,6 +350,24 @@ theorem DerivesN.ren (ρ : Ren) : ∀ {G : Goal} {n : Nat} {σ σ₂ : Subst},
       rw [hpar y (by rw [hu]; simp), Subst.app_of_some hz, Subst.app_of_some hu,
         Term.ren_subst_pull]
       exact Term.subst_congr u (fun x _ => (hσ x).symm)
+  | .neg q ū G, _, σ, σ₂, hσ, h => by
+    cases h with
+    | neg hn hg =>
+      have hū : Term.substL σ₂ (ū.map (Term.ren ρ Ren.id)) = Term.substL σ ū := by
+        rw [Term.substL_map_ren_pull]
+        exact Term.substL_congr ū (fun x _ => hσ x)
+      simp only [Goal.ren]
+      exact .neg (by rw [Program.NegHolds, hū]; exact hn) (DerivesN.ren ρ hσ hg)
+  | .agg k d zs p ū G, _, σ, σ₂, hσ, h => by
+    cases h with
+    | agg ha hg =>
+      have hp : ∀ x, σ.app x = (Subst.pull ρ σ₂).app x := fun x => by
+        show σ.app x = σ₂.app (ρ.f x)
+        rw [hσ x]
+      simp only [Goal.ren]
+      exact .agg (Program.AggHolds.to_ren ρ (ha.congr (fun x _ => hp x) (fun x _ _ => hp x)))
+        (DerivesN.ren ρ hσ hg)
+
 
 /-! ### Goals: binders, free variables, threading -/
 
@@ -397,6 +465,20 @@ theorem PTyped.fv_dom {D : Decls} {Δ : NCtx} {O : VSet} {Γ : Ctx} {G : Goal}
     intro y hy
     simp only [Goal.fv, List.mem_filter, decide_eq_true_eq] at hy
     exact fun e => ih y hy.1 (by simp [Ctx.ext, hy.2, e])
+  | @neg O Γ Γ₁ p ū G hq _ _ ih =>
+    intro x hx
+    simp only [Goal.fv, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact Query.vars_dom hq x hx
+    · exact ih x hx
+  | @agg O Γ Γ₁ k d zs p ū G τ _ _ _ hgr _ _ hd _ ih =>
+    intro x hx
+    simp only [Goal.fv, List.mem_append, List.mem_filter] at hx
+    rcases hx with (hx | ⟨hx, hn⟩) | hx
+    · exact hd.vars_dom x hx
+    · obtain ⟨τ', hτ'⟩ := Ctx.isG_iff.mp (hgr x hx (of_decide_eq_true hn))
+      rw [hτ']; exact Option.some_ne_none _
+    · exact fun e => ih x hx (Ctx.mark_eq_none.mpr e)
 
 theorem VariantList.mem_rev {σ : Inst} : ∀ {cs cs₀ : List (List Var × Goal)},
     VariantList σ cs cs₀ → ∀ c₀, c₀ ∈ cs₀ →
@@ -425,6 +507,7 @@ theorem pick_length_le {α : Type} (m : IO) : ∀ (ms : List IO) (as : List α),
     · simp only [List.length_cons]
       exact Nat.succ_le_succ (pick_length_le m ms as)
     · exact Nat.le_succ_of_le (pick_length_le m ms as)
+
 
 /-! ### The lifting step -/
 
@@ -588,9 +671,49 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
             · exact hqd y hyu (Ctx.mark_eq_none.mp (ht'.bv_fresh y hy)))
           obtain ⟨b', hp', hnil, hr'⟩ := ih (m + n') (by omega) _ _ _ δ (hpath.tail hstep) h5
           exact ⟨b', Star.head hstep hp', hnil, hr'⟩
-  -- A ground proof of v0.11 has no negated call and no aggregate.
-  | neg _ _ _ => cases hd
-  | agg _ _ _ _ _ _ => cases hd
+  -- S-NOT: the negated call is a value (p-not), and its traversal is exhausted.
+  | neg q ū' G' =>
+    cases hd with
+    | @neg n' _ _ _ _ hn hg =>
+      obtain ⟨O, Γ, hU, ht, _, _⟩ := hwm
+      cases ht with
+      | neg _ hgr _ =>
+        have hv : Term.varsL ū' = [] := by
+          apply List.eq_nil_iff_forall_not_mem.mpr
+          intro x hx
+          obtain ⟨u, hu, hxu⟩ := Term.mem_varsL.mp hx
+          rw [hU.gr_closed (hgr u hu)] at hxu
+          cases hxu
+        obtain ⟨_, hn₂⟩ := hn
+        rw [Term.substL_eq_self (fun x hx => by rw [hv] at hx; cases hx)] at hn₂
+        have hstep : HChild P (r, h, .neg q ū' G') (r, h, G') := HChild.notNo hv hn₂
+        obtain ⟨b', hp', hnil, hr'⟩ := ih n' (by omega) _ _ _ δ (hpath.tail hstep) hg
+        exact ⟨b', Star.head hstep hp', hnil, hr'⟩
+  -- S-AGG: the atom's only variables are the tuple (p-agg), its traversal is exhausted with
+  -- the set of the derivation, and the equation with its value holds under `δ`.
+  | agg k d zs q ū' G' =>
+    cases hd with
+    | @agg n' _ _ _ _ _ _ _ ha hg =>
+      obtain ⟨O, Γ, hU, ht, _, _⟩ := hwm
+      cases ht with
+      | agg _ _ hq hgr _ hres _ _ =>
+        have hz : ∀ x, x ∈ Term.varsL ū' → x ∈ zs.map Prod.fst := by
+          intro x hx
+          apply Classical.byContradiction
+          intro hn
+          have hgx := hgr x hx hn
+          have hc := hU.gr_closed (t := .var x) (fun y hy => by
+            simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
+          simp [Term.vars] at hc
+        obtain ⟨_, S, h₁, h₂⟩ := ha
+        rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (hz x hx))] at h₁
+        have hvg := (hP.aggTyped hq hres h₁ h₂).1
+        have hstep : HChild P (r, h, .agg k d zs q ū' G') (r, h, .unify d (d.subst δ) G') :=
+          HChild.aggVal hz h₁ h₂ hvg
+        have hd' : DerivesN P cls (WVal P Δ) (n' + 1) δ (.unify d (d.subst δ) G') :=
+          .unify (Term.subst_eq_self (fun x hx => by rw [hvg] at hx; cases hx)).symm hg
+        obtain ⟨b', hp', hnil, hr'⟩ := ih (n' + 1) (by omega) _ _ _ δ (hpath.tail hstep) hd'
+        exact ⟨b', Star.head hstep hp', hnil, hr'⟩
 
 /-! ### Theorem 5(b) -/
 

@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.41` (2026-12-16), the forty-first push after the release `0.2.0`; `0.2.40`
+Version `0.2.42` (2026-12-16), the forty-second push after the release `0.2.0`; `0.2.41`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,34 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.42)
+
+- **The typing rules of v0.12 in Lean, and Lemma 5 and Theorem 5(a)(b) for them** (register
+  D4, step 2 of its plan, second part). (p-not) and (p-agg) are rules of the pure typing
+  (`PTyped.neg`, `PTyped.agg`, with `AggRes` for the result type), and weakening, the
+  substitution lemmas, composition, strengthening, renaming and Lemma 10(a) have their
+  cases. Lemma 5 holds for programs with negated calls and aggregates: a well-moded branch
+  always has a step (S-NOT's and S-AGG's atoms are values or have only the tuple as
+  variables, by the typing), and the step keeps it well-moded. The ground proofs of Lemma
+  5(e3) and the derivations of the model read negated calls and aggregates relative to the
+  outcomes of the traversals of the levels below, which the search reads too; relative to
+  them Theorem 5(a) (every answer is in the model) and 5(b) (every atom of the model is the
+  answer of a path to a success leaf) hold as stated. What the round had to say explicitly:
+  - (p-agg) asks that the tuple variables be pairwise distinct, as §1.4 does.
+  - A typed goal's binders are no longer pairwise distinct: after an aggregate, the
+    continuation may bind a tuple variable's name again, because (p-agg) puts it in scope
+    only inside the atom. The lemma that said so (`PTyped.bv_nodup`) is replaced by what
+    still holds and what its one user needed (`Goal.ExApart`).
+  - That `agg(S)` is a value of `res(agg, τ̄)` is a standing hypothesis
+    (`Program.AggTyped`, in `Program.Ok`), as (B1)–(B4) are for built-ins; a program
+    without aggregates satisfies it.
+  - Lemma 7 is stated for eligibility as v0.11 had it, with positive clauses; v0.12's
+    eligibility comes with the strata.
+  The perfect model of a stratified program, the bridge from the outcomes of the levels
+  below to it (with the divergent nodes of v0.12's Theorem 5(b), R32, R34), Lemma 7 for
+  v0.12's eligibility and Theorem 4 restated come next. `lake build` 106 jobs, no warning;
+  5213 constants (2424 theorems), only the three standard axioms; about 28,400 lines.
 
 ### Added (0.2.41)
 

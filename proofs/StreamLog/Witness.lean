@@ -283,6 +283,12 @@ inductive Holds (P : Program) (Δ : NCtx) : Subst → Goal → Prop where
       P.predVariants p cs → c ∈ cs →
       (∀ y, Subst.zip c.1 ū y ≠ none → σ'.app y = ((Subst.zip c.1 ū).app y).subst σ) →
       Holds P Δ σ' c.2 → Holds P Δ σ G → Holds P Δ σ (.call (.user p) ū G)
+  /-- v0.12: relative to the outcome of the traversal of the level below. -/
+  | neg {σ : Subst} {q : PredSym} {ū : List Term} {G : Goal} :
+      P.NegHolds σ q ū → Holds P Δ σ G → Holds P Δ σ (.neg q ū G)
+  | agg {σ : Subst} {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+      {ū : List Term} {G : Goal} :
+      P.AggHolds σ k d zs p ū → Holds P Δ σ G → Holds P Δ σ (.agg k d zs p ū G)
 
 theorem Subst.zip_some_mem : ∀ {ys : List Var} {ū : List Term} {y : Var} {u : Term},
     Subst.zip ys ū y = some u → u ∈ ū
@@ -309,6 +315,85 @@ theorem Subst.app_erase_self (θ : Subst) (x : Var) : (θ.erase x).app x = .var 
 
 theorem Subst.app_erase_ne (θ : Subst) {x y : Var} (h : y ≠ x) : (θ.erase x).app y = θ.app y := by
   simp [Subst.app, Subst.erase, h]
+
+/-! ### Negated calls and aggregates under substitutions (v0.12) -/
+
+theorem Program.NegHolds.congr {σ σ' : Subst} {q : PredSym} {ū : List Term}
+    (h : P.NegHolds σ q ū) (hag : ∀ x, x ∈ Term.varsL ū → σ.app x = σ'.app x) :
+    P.NegHolds σ' q ū := by
+  have e : Term.substL σ ū = Term.substL σ' ū := Term.substL_congr ū hag
+  rw [Program.NegHolds, ← e]; exact h
+
+/-- An aggregate depends on the environment at its destination and its group only. -/
+theorem Program.AggHolds.congr {σ σ' : Subst} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+    {p : PredSym} {ū : List Term} (h : P.AggHolds σ k d zs p ū)
+    (hd : ∀ x, x ∈ d.vars → σ.app x = σ'.app x)
+    (hu : ∀ x, x ∈ Term.varsL ū → x ∉ zs.map Prod.fst → σ.app x = σ'.app x) :
+    P.AggHolds σ' k d zs p ū := by
+  obtain ⟨hgv, S, h₁, h₂⟩ := h
+  have eu : Term.substL (σ.eraseL (zs.map Prod.fst)) ū =
+      Term.substL (σ'.eraseL (zs.map Prod.fst)) ū := by
+    refine Term.substL_congr ū (fun x hx => ?_)
+    by_cases hz : x ∈ zs.map Prod.fst
+    · simp [Subst.app, Subst.eraseL_mem hz]
+    · simp only [Subst.app, Subst.eraseL_not_mem hz]
+      exact hu x hx hz
+  refine ⟨fun x hx hn => ?_, S, by rw [← eu]; exact h₁,
+    by rw [← Term.subst_congr d hd]; exact h₂⟩
+  rw [← hu x hx hn]; exact hgv x hx hn
+
+/-- The atom of an aggregate under `θ` and then `σ` is the atom under their composite, where
+the tuple variables are apart from the terms that `θ` puts in. -/
+theorem aggAtom_comp {θ σ : Subst} {xs : List Var} {ū : List Term}
+    (hap : ∀ y, y ∈ xs → ∀ z t, θ z = some t → y ∉ t.vars) :
+    Term.substL (σ.eraseL xs) (Term.substL (θ.eraseL xs) ū) =
+      Term.substL ((θ.comp σ).eraseL xs) ū := by
+  rw [Term.substL_comp]
+  refine Term.substL_congr ū (fun x _ => ?_)
+  rw [Subst.app_comp]
+  by_cases hz : x ∈ xs
+  · simp [Subst.app, Subst.eraseL_mem hz, Term.subst]
+  · have e₁ : (θ.eraseL xs).app x = θ.app x := by simp only [Subst.app, Subst.eraseL_not_mem hz]
+    have e₂ : ((θ.comp σ).eraseL xs).app x = (θ.comp σ).app x := by
+      simp only [Subst.app, Subst.eraseL_not_mem hz]
+    rw [e₁, e₂, Subst.app_comp]
+    refine Term.subst_congr _ (fun y hy => ?_)
+    have hyz : y ∉ xs := by
+      intro hyz
+      cases hθ : θ x with
+      | none =>
+        rw [Subst.app, hθ] at hy
+        simp [Term.vars] at hy
+        exact hz (hy ▸ hyz)
+      | some t =>
+        rw [Subst.app, hθ] at hy
+        exact hap y hyz x t hθ hy
+    simp only [Subst.app, Subst.eraseL_not_mem hyz]
+
+/-- An aggregate that holds under a composite holds, substituted, under the second part. -/
+theorem Program.AggHolds.subst {σ θ : Subst} {k : AggKind} {d : Term} {zs : List (Var × Ty)}
+    {p : PredSym} {ū : List Term}
+    (hap : ∀ y, y ∈ zs.map Prod.fst → ∀ z t, θ z = some t → y ∉ t.vars)
+    (h : P.AggHolds (θ.comp σ) k d zs p ū) :
+    P.AggHolds σ k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) := by
+  obtain ⟨hgv, S, h₁, h₂⟩ := h
+  refine ⟨fun x hx hn => ?_, S, by rw [aggAtom_comp hap]; exact h₁,
+    by rw [Term.subst_comp]; exact h₂⟩
+  obtain ⟨y, hy, hxy⟩ := (Term.mem_varsL_substL _).mp hx
+  by_cases hyz : y ∈ zs.map Prod.fst
+  · simp [Subst.app, Subst.eraseL_mem hyz, Term.vars] at hxy
+    subst hxy
+    exact absurd hyz hn
+  · have e₁ : (θ.eraseL (zs.map Prod.fst)).app y = θ.app y := by
+      simp only [Subst.app, Subst.eraseL_not_mem hyz]
+    rw [e₁] at hxy
+    have hg := hgv y hy hyz
+    rw [Subst.app_comp] at hg
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro w hw
+    have hw' : w ∈ ((θ.app y).subst σ).vars := (Term.mem_vars_subst _).mpr ⟨x, hxy, hw⟩
+    rw [hg] at hw'
+    cases hw'
 
 /-- A ground proof tree depends on the substitution only at the variables of
 the goal. -/
@@ -344,6 +429,28 @@ theorem Holds.congr {σ : Subst} {G : Goal} (h : Holds P Δ σ G) :
     rw [Subst.app_of_some hu]
     exact Term.subst_congr u (fun x hx => hag x (Goal.mem_vars_call.2
       (Or.inl (Term.mem_varsL.2 ⟨u, Subst.zip_some_mem hu, hx⟩))))
+  | @neg σ q ū G hn _ ih =>
+    intro σ' hag
+    have e : Term.substL σ ū = Term.substL σ' ū :=
+      Term.substL_congr ū (fun x hx => hag x (Goal.mem_vars_neg.2 (Or.inl hx)))
+    refine .neg (by rw [Program.NegHolds, ← e]; exact hn)
+      (ih fun x hx => hag x (Goal.mem_vars_neg.2 (Or.inr hx)))
+  | @agg σ k d zs p ū G ha _ ih =>
+    intro σ' hag
+    obtain ⟨hgv, S, h₁, h₂⟩ := ha
+    have eu : Term.substL (σ.eraseL (zs.map Prod.fst)) ū =
+        Term.substL (σ'.eraseL (zs.map Prod.fst)) ū := by
+      refine Term.substL_congr ū (fun x hx => ?_)
+      by_cases hz : x ∈ zs.map Prod.fst
+      · simp [Subst.app, Subst.eraseL_mem hz]
+      · simp only [Subst.app, Subst.eraseL_not_mem hz]
+        exact hag x (Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inl hx))))
+    have ed : d.subst σ = d.subst σ' :=
+      Term.subst_congr d (fun x hx => hag x (Goal.mem_vars_agg.2 (Or.inl hx)))
+    refine .agg ⟨fun x hx hn => ?_, S, by rw [← eu]; exact h₁, by rw [← ed]; exact h₂⟩
+      (ih fun x hx => hag x (Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inr hx)))))
+    rw [← hag x (Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inl hx))))]
+    exact hgv x hx hn
 
 /-- Substitution and evaluation commute, where the binders of the goal are apart
 from the terms that `θ` puts in. -/
@@ -399,6 +506,64 @@ theorem Holds.of_subst : ∀ (G : Goal) {σ θ : Subst}, Holds P Δ σ (G.subst 
             rw [Subst.app, hθ] at hz
             exact hap z List.mem_cons_self y t hθ hz
         exact Subst.app_upd_ne _ hzx
+  | .neg q ū G, σ, θ, h, hap => by
+    cases h with
+    | neg hn hG =>
+      refine .neg ?_ (Holds.of_subst G hG hap)
+      obtain ⟨hn₁, hn₂⟩ := hn
+      rw [Term.substL_comp] at hn₁ hn₂
+      exact ⟨hn₁, hn₂⟩
+  | .agg k d zs p ū G, σ, θ, h, hap => by
+    cases h with
+    | agg ha hG =>
+      refine .agg ?_ (Holds.of_subst G hG (fun y hy => hap y (List.mem_append_right _ hy)))
+      obtain ⟨hgv, S, h₁, h₂⟩ := ha
+      have eu : Term.substL (σ.eraseL (zs.map Prod.fst))
+            (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) =
+          Term.substL ((θ.comp σ).eraseL (zs.map Prod.fst)) ū := by
+        rw [Term.substL_comp]
+        refine Term.substL_congr ū (fun x _ => ?_)
+        rw [Subst.app_comp]
+        by_cases hz : x ∈ zs.map Prod.fst
+        · simp [Subst.app, Subst.eraseL_mem hz, Term.subst]
+        · have e₁ : (θ.eraseL (zs.map Prod.fst)).app x = θ.app x := by
+            simp only [Subst.app, Subst.eraseL_not_mem hz]
+          have e₂ : ((θ.comp σ).eraseL (zs.map Prod.fst)).app x = (θ.comp σ).app x := by
+            simp only [Subst.app, Subst.eraseL_not_mem hz]
+          rw [e₁, e₂, Subst.app_comp]
+          refine Term.subst_congr _ (fun y hy => ?_)
+          have hyz : y ∉ zs.map Prod.fst := by
+            intro hyz
+            cases hθ : θ x with
+            | none =>
+              rw [Subst.app, hθ] at hy
+              simp [Term.vars] at hy
+              exact hz (hy ▸ hyz)
+            | some t =>
+              rw [Subst.app, hθ] at hy
+              exact hap y (List.mem_append_left _ hyz) x t hθ hy
+          simp only [Subst.app, Subst.eraseL_not_mem hyz]
+      refine ⟨fun x hx hn => ?_, S, by rw [← eu]; exact h₁, by rw [← Term.subst_comp]; exact h₂⟩
+      rw [Subst.app_comp]
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro y hy
+      obtain ⟨w, hw, hyw⟩ := (Term.mem_vars_subst _).mp hy
+      have hwz : w ∉ zs.map Prod.fst := by
+        intro hwz
+        cases hθ : θ x with
+        | none =>
+          rw [Subst.app, hθ] at hw
+          simp [Term.vars] at hw
+          exact hn (hw ▸ hwz)
+        | some t =>
+          rw [Subst.app, hθ] at hw
+          exact hap w (List.mem_append_left _ hwz) x t hθ hw
+      have hwu : w ∈ Term.varsL (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) := by
+        refine (Term.mem_varsL_substL _).mpr ⟨x, hx, ?_⟩
+        simp only [Subst.app, Subst.eraseL_not_mem hn]
+        exact hw
+      rw [hgv w hwu hwz] at hyw
+      cases hyw
 
 /-- A threaded goal holds when both parts do, where the binders of the first are
 apart from the second. -/
@@ -427,6 +592,16 @@ theorem Holds.thread : ∀ (A : Goal) {σ : Subst} {B : Goal}, Holds P Δ σ (A 
       refine ⟨.ex v hv ht h₁, Holds.congr h₂ (fun y hy => ?_)⟩
       have hyx : y ≠ x := fun e => hap x List.mem_cons_self (e ▸ hy)
       exact Subst.app_upd_ne _ hyx
+  | .neg q ū A, σ, B, h, hap => by
+    cases h with
+    | neg hn h' =>
+      obtain ⟨h₁, h₂⟩ := Holds.thread A h' hap
+      exact ⟨.neg hn h₁, h₂⟩
+  | .agg k d zs p ū A, σ, B, h, hap => by
+    cases h with
+    | agg ha h' =>
+      obtain ⟨h₁, h₂⟩ := Holds.thread A h' (fun y hy => hap y (List.mem_append_right _ hy))
+      exact ⟨.agg ha h₁, h₂⟩
 
 /-- The equations that S-BUILTIN puts in front, of a completion as long as the
 outputs. -/
@@ -590,15 +765,18 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
     -- A divergent node: the path stays at the same goal.
     | notDiv => exact ih'
     | aggDiv => exact ih'
-    -- No typing rule of v0.11 types a negated call or an aggregate (D4, step 2 next).
-    | notNo =>
-      unfold WellModedH WM at hwm
-      obtain ⟨_, _, _, hG, _, _⟩ := hwm
-      cases hG
-    | aggVal =>
-      unfold WellModedH WM at hwm
-      obtain ⟨_, _, _, hG, _, _⟩ := hwm
-      cases hG
+    -- The path supplies the outcome of the sub-search: exhausted, without an answer.
+    | notNo h₁ h₂ =>
+      refine .neg ⟨?_, ?_⟩ ih'
+      · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₁
+      · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₂
+    -- Exhausted with the tuples `S`, and the equation with `agg(S)` holds below.
+    | @aggVal r h k d zs p ū G S v h₁ h₂ h₃ h₄ =>
+      cases ih' with
+      | unify he hG =>
+        refine .agg ⟨fun x hx hn => absurd (h₁ x hx) hn, S, ?_, ?_⟩ hG
+        · rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (h₁ x hx))]; exact h₂
+        · rw [he, Term.subst_eq_self (fun x hx => by rw [h₄] at hx; cases hx)]; exact h₃
 
 /-- A proof tree of a single call under `σ` is one of the call with its actuals
 under `σ`. -/

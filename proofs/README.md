@@ -22,7 +22,7 @@ lake build StreamLog.Open     # the statements that are formulated and not prove
 State of the build (v0.12.1, 2026-12-16): `lake build` succeeds (106 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (5125 constants, among them 2396 theorems and 2100
+with `Lean.collectAxioms` (5213 constants, among them 2424 theorems and 2133
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -250,6 +250,49 @@ closed types types (`R30.not_wt_closed`, from `R30.not_typed_closed`, under
 any context); and without the closedness of `Δ` the successor's task is
 typed in the world `c : ch(⋄α)`. That dropping every closedness condition
 restores preservation is, in general, Theorem 1 for `WT` (`theorem1'`).
+
+## Specification v0.12 (register D4, in progress)
+
+What holds of negated calls and aggregates so far (0.2.40 to 0.2.42), in the order of the
+plan (`plans/0.3-w5-d4-proofs.md` in the project, outside the repository):
+
+- **Goals** (§1.4): `Goal.neg`, `Goal.agg` with `AggKind`; the tuple variables of an
+  aggregate are binders of its atom only (`Subst.eraseL`).
+- **Typing** (§2.4): (p-not) and (p-agg) are `PTyped.neg` and `PTyped.agg`, with `AggRes` for
+  `res(agg, τ̄)`; (p-agg) asks, as §1.4 does, that the tuple variables be pairwise distinct.
+  Weakening, obligations (Lemma 2ₚ(o)), substitution (Lemma 1, `PTyped.subst_gen`),
+  composition (Lemma 2ₚ(p)), strengthening, renaming and Lemma 10(a) hold with them. The
+  binders of a typed goal are no longer pairwise distinct (an aggregate's continuation may
+  bind a tuple variable's name again); what the exit contexts need, and what holds, is
+  `Goal.ExApart` (the binder of each `∃` is not bound again in its scope).
+- **Search** (§3.4): S-NOT and S-AGG with their three cases each (`SStep`, `HChild`); a
+  divergent branch steps to itself (R31, R33 checked). The outcome of a traversal of the
+  levels below is a parameter of the program (`negates`, `collects`, `aggregate`), as the
+  completions of built-ins are: the rules are defined level by level (§3.4), and a
+  hypothesis that comes with the perfect model will say that the parameters are those
+  traversals. They are read with the instance erased and, for an aggregate, at the atom
+  with its tuple variables numbered (`canonAtom`), so Lemma 10(d), the renaming of the
+  traversal and Lemma 6(a) need nothing new.
+- **Lemma 5**: (a), (b) both parts, (e1), (e2), (e3) hold for v0.12 programs. Preservation
+  across S-AGG needs that `agg(S)` is a value of `res(agg, τ̄)`: `Program.AggTyped`, a
+  standing hypothesis in `Program.Ok` and `Program.OkC` as (B1)–(B4) are for built-ins
+  (true of every program without aggregates, whose `aggregate` is never defined), and a
+  hypothesis of `lemma5_b_progress` and its two forms.
+- **The model relative to the outcomes** (`LeastModel`, `Witness`, `Completeness`): a
+  negated call holds where the traversal of its atom is exhausted without an answer
+  (`Program.NegHolds`), an aggregate where its group is ground and the traversal of its
+  atom is exhausted with tuples `S` whose `agg(S)` is the destination (`Program.AggHolds`).
+  Relative to these, **Theorem 5(a) and 5(b) hold as stated**: every answer is in the model,
+  and every atom of the model is the answer of a path to a success leaf (the lifting passes
+  S-NOT and S-AGG; a sized aggregate counts two steps, for the equation S-AGG leaves).
+  Theorems 4 and 5 otherwise unchanged.
+- **Lemma 7** is the statement for eligibility as v0.11 has it (§3.6 there): `Eligible`
+  asks that reachable clauses be positive (`positive`).
+
+Still to do: the perfect model of a stratified program and the bridge from the outcomes to
+it (where a traversal below is infinite, the node is divergent: the dichotomy of v0.12's
+Theorem 5(b), R32, R34), Lemma 7 for the eligibility of v0.12 (by strata, with relation
+arguments), and Theorem 4 restated with them.
 
 ## Hypotheses and readings made explicit
 

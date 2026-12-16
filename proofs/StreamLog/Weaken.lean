@@ -234,6 +234,11 @@ theorem Le.ext {Γ Γp : Ctx} (h : Γ.Le Γp) (x : Var) (τ : Ty) (m : Mode) :
     rw [Ctx.ext_other _ _ hyx]
     exact h''
 
+theorem Le.extL {Γ Γp : Ctx} (h : Γ.Le Γp) : ∀ zs : List (Var × Ty),
+    (Γ.extL zs).Le (Γp.extL zs)
+  | [] => h
+  | z :: zs => Le.extL (h.ext z.1 z.2 .u) zs
+
 end Ctx
 
 namespace NCtx
@@ -418,6 +423,14 @@ theorem PTyped.bv_fresh {G : Goal} (h : PTyped D Δ O Γ G) : ∀ y, y ∈ G.bv 
     rcases List.mem_cons.mp hy with hy' | hy'
     · rw [hy']; exact hx
     · exact (Ctx.ext_eq_none (ih y hy')).1
+  | neg _ _ _ ih => intro y hy; exact ih y hy
+  | @agg O Γ Γ₁ k d zs p ū G τ hz _ _ _ _ _ _ _ ih =>
+    intro y hy
+    have hy' : y ∈ zs.map Prod.fst ++ G.bv := hy
+    rcases List.mem_append.mp hy' with h | h
+    · obtain ⟨z, hz', rfl⟩ := List.mem_map.mp h
+      exact hz z hz'
+    · exact Ctx.mark_eq_none.mp (ih y h)
 
 end Fresh
 
@@ -568,6 +581,18 @@ theorem PTyped.weaken {G : Goal} (h : PTyped D Δ O Γ G) {Δp : NCtx} (hΔ : Δ
     refine .ex hx' (ih (hΓ.ext x τ .u) (fun y hy => ?_))
     rw [Ctx.ext_other _ _ (Ctx.ext_eq_none (hG.bv_fresh y hy)).2]
     exact hbv y (Goal.mem_bv_ex hy)
+  | neg hq hgr _ ih =>
+    intro Γp hΓ hbv
+    obtain ⟨Γ₁p, hq', _⟩ := hq.weaken hΓ hΔ
+    exact .neg hq' (fun u hu => hΓ.gr (hgr u hu)) (ih hΓ (fun x hx => hbv x hx))
+  | @agg O Γ Γ₁ k d zs p ū G τ hz hnd hq hgr hgz hres hd _ ih =>
+    intro Γp hΓ hbv
+    have hbv' : ∀ x, x ∈ zs.map Prod.fst ++ G.bv → Γp x = none := hbv
+    obtain ⟨Γ₁p, hq', hΓ₁⟩ := hq.weaken (hΓ.extL zs) hΔ
+    refine .agg (fun z hz' => hbv' z.1 (List.mem_append_left _ (List.mem_map.mpr ⟨z, hz', rfl⟩)))
+      hnd hq' (fun x hx hn => hΓ.isG (hgr x hx hn)) (fun z hz' => hΓ₁.isG (hgz z hz')) hres
+      ((hd.weaken hΓ).weaken_names hΔ) (ih (hΓ.mark _) (fun x hx => ?_))
+    exact Ctx.mark_eq_none.mpr (hbv' x (List.mem_append_right _ hx))
 
 /-- Lemma 4(ii), last sentence: a realization under `Δ` is a realization
 under `Δ⁺`. -/
@@ -631,6 +656,10 @@ theorem lemma2p_o (h : PTyped D Δ O Γ G) :
       · exact Or.inl (Or.inl h)
       · exact Or.inr h
       · exact Or.inl (Or.inr h)
+  | neg hq hgr _ ih => intro X hX; exact .neg hq hgr (ih hX)
+  | agg hz hnd hq hgr hgz hres hd _ ih =>
+    intro X hX
+    exact .agg hz hnd hq hgr hgz hres hd (ih (fun x hx => (Ctx.le_mark _ _).isG (hX x hx)))
 
 /-- Lemma 2ₚ(o), the converse direction: obligations may be removed. -/
 theorem PTyped.anti_obl (h : PTyped D Δ O Γ G) :
@@ -651,6 +680,9 @@ theorem PTyped.anti_obl (h : PTyped D Δ O Γ G) :
     rcases hy with hy | hy
     · exact Or.inl (hs y hy)
     · exact Or.inr hy
+  | neg hq hgr _ ih => intro O' hs; exact .neg hq hgr (ih hs)
+  | agg hz hnd hq hgr hgz hres hd _ ih =>
+    intro O' hs; exact .agg hz hnd hq hgr hgz hres hd (ih hs)
 
 end Obligations
 
