@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.12.1, 2026-12-16): `lake build` succeeds (106 jobs)
+State of the build (v0.12.1, 2026-12-16): `lake build` succeeds (112 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (5213 constants, among them 2424 theorems and 2133
+with `Lean.collectAxioms` (5337 constants, among them 2499 theorems and 2179
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -56,7 +56,7 @@ statement at present (see "Open").
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
-| `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31 and R33 (§4.5): where the traversal of the level below is infinite, S-NOT and S-AGG step to themselves and to nothing else, so every stack the search reaches is the first one: it neither stops nor answers (R33: no `n = 1` from the answers so far). R32 and R34 come with the model |
+| `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31 and R33 (§4.5): where the traversal of the level below is infinite, S-NOT and S-AGG step to themselves and to nothing else, so every stack the search reaches is the first one: it neither stops nor answers (R33: no `n = 1` from the answers so far). R32 is in `RegressionPerfect`; R34 comes with Theorem 5(f) of v0.12 |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |
@@ -66,7 +66,7 @@ statement at present (see "Open").
 | `Closed` | Lemma 10(b); Theorem 1 for `Δ ⊢ S` of v0.10.1 (`theorem1_closed`); closed search goals |
 | `Observe` | Lemma 10(d) for the pure search |
 | `Instances` | Lemma 10(c): the dependency graph of §1.9 as data (`DepGraph`: declarations, their type parameters, their uses with instances), groups as mutual reachability, the rule on recursive groups (`DepGraph.WF`); `Inst` as the least set closed under uses (`InInst`) is finite (`lemma10_c`), by induction on the number of reachable declarations, which falls when a use leaves its group (`reachCount_lt`); R28 (`r28Graph`, `r28_wf`, `r28_inst`, `r28_inst_all`, `r28_ints`) |
-| `Witness` | Lemma 5(e2) at its final instances and Lemma 5(e3): paths with history head first with the unifiers of their S-UNIFY steps (`HPath`, `finSubst`); the final history begins with every earlier history under the later unifiers (`HPath.history`); at a success leaf every earlier entry has a value of its type as final instance (`lemma5_e2_final`, `lemma5_e2_intro`, `lemma5_e2_terms`); ground proof trees (`Holds`) and the soundness of a successful path (`lemma5_e3`, `lemma5_e3_answer`) |
+| `Witness` | Lemma 5(e2) at its final instances and Lemma 5(e3): paths with history head first with the unifiers of their S-UNIFY steps (`HPath`, `finSubst`); the final history begins with every earlier history under the later unifiers (`HPath.history`); at a success leaf every earlier entry has a value of its type as final instance (`lemma5_e2_final`, `lemma5_e2_intro`, `lemma5_e2_terms`); ground proof trees (`Holds`) and the soundness of a successful path (`lemma5_e3`, `lemma5_e3_answer`); `lemma5_e3_with`: the proof tree over a program with the declarations, variants and built-ins that decides negated calls and aggregates otherwise, where the path passes them exhausted (`lemma5_e3` is its case for the program itself) |
 | `ObserveProc` | Lemma 10(d) for the rules of §3.3 to §3.6: erasure of processes, statuses, tasks and states (`Proc.erase`, `Status.erase`, `Task.erase`, `State.erase`); a variant `Bσ` has the erasure of `B` (`Proc.erase_tsubst`); every rule is matched on a state of the same erasure (`lstep_erase`, `raises_erase`, `tstep_erase`, `step_erase`), and so is every finite execution, with the same labels (`exec_erase`, `lemma10_d`) |
 | `Rename` | Renamings (bijections of the variables and of the names, `Ren`) on terms, goals, processes and contexts; typing is invariant under them (`HasTy.ren`, `Query.ren`, `PTyped.ren`, `Typed.ren`); a variant of a well-typed clause is well-typed (`PureClauseOk.ren`, `ProcClauseOk.ren`); the standing hypotheses on the clauses as written (`Program.OkC`) imply `Program.Ok` (`Program.OkC.ok`) and `VariantsClosed`; Theorem 1 under them (`theorem1_clauses`, `theorem1_closed_clauses`) |
 | `MguVariant` | Lemma 6, its lemma on mgus: a finite injective assignment extends to a renaming (`Ren.extend`); two mgus of one problem differ by a renaming that leaves the variables outside the problem alone (`IsMgu.variant`), so what they make of a tuple and of a goal are variants (`IsMgu.substL_variant`, `IsMgu.goal_variant`) |
@@ -79,9 +79,12 @@ statement at present (see "Open").
 | `LeastModel` | §3.4 *Declarative semantics* and §3.6, from the clauses as written: derivations by ground clause instances, a call reading the clauses of the called predicate at the instance recorded at the call (`Derives`, with the witnesses of `∃` as a parameter), the least model `M_{Cls,Δ}` at an instance (`ModelAt`) and at some instance (`Model`), `Reach(p)` (`PReach`), the active domain (`Adom`), `lfp(T_p)` (`InExtAt`, `InExt`), the instances of `T_p` (`TBody`, `TClosed`), and GPU eligibility (`Eligible`) |
 | `RegressionBulk` | §4.5, the cases about the least model: R25's model half (`FxB.R25.not_model`, and `p25` is not eligible), R12's model half (`FxB.R12.model`); `p21` of R21 is eligible with `p21(1)` in `lfp(T_p21)`, so `Eligible` is not vacuous |
 | `Bulk` | Lemma 7 (`lemma7`, `lemma7_rows`, `lemma7_world`); `InExtAt` is the least set closed under `T_p` (`inExt_closed`, `inExt_least`); `bulkTyped` from `ext(p)` (`bulkTyped_of_ext`) |
-| `Completeness` | Theorem 5(b), completeness by lifting: derivations with their size (`DerivesN`), the converses of the lemmas of Lemma 5(e3) (`DerivesN.congr`, `congr_fv`, `subst`, `thread`, `eqs`, `ren`), free variables of goals (`Goal.fv`), the lifting step (`lift`), `theorem5_b`, `theorem5_b_model`, `theorem5_b_clauses` |
+| `Completeness` | Theorem 5(b), completeness by lifting: derivations with their size (`DerivesN`), the converses of the lemmas of Lemma 5(e3) (`DerivesN.congr`, `congr_fv`, `subst`, `thread`, `eqs`, `ren`), free variables of goals (`Goal.fv`), the lifting step (`liftWith`, for a ground proof over a program that decides negated calls and aggregates otherwise, where it passes them with an exhausted outcome; `lift`, the program itself), `theorem5_b`, `theorem5_b_model`, `theorem5_b_clauses` |
 | `Theorem5Tree` | Theorem 5 on the ordered search tree: a step with history is a step of the tree (`HChild.child`, `Star.node`), a node of the tree is the end of a path with history (`Node.hpath`, since every variable of a well-moded branch occurs in its goal, `WM.vars_goal`, `PTyped.obl_vars`); `theorem5_a_tree`, `theorem5_a_answer`, `theorem5_b_tree`, `theorem5_c_finite`; Theorem 5(f), world independence (`theorem5_f`, `theorem5_f_model`, through `WM.weaken_names` and `WVal.weaken`) |
 | `Leftmost` | Theorem 5(c) for an infinite tree: the leftmost infinite branch (`OnLeftmost`), a node of it at every depth by König's step (`OnLeftmost.extend`, `leftmost_exists`), all on one chain (`OnLeftmost.chain`, `OnLeftmost.unique`); the traversal reaches every node of it with exactly the leaves to its left yielded (`traverse_leftmost`) and never yields another (`yielded_left`); `theorem5_c_infinite` |
+| `Perfect` | §1.6, §3.4 of v0.12: atoms and tuples read in an interpretation (`Program.AtomIn`, `Program.TupleIn`); the program that decides negated calls and aggregates in it (`Program.withModel`, `negatesIn`, `collectsIn`); stratification (`Goal.Strat`, `Stratified`); the perfect model built level by level (`Perf`, `PerfectModel`), a derivation at a level reading only the levels below (`Derives.level`, `Model.level`), each level stable once built (`Perf.stable`), the model a fixpoint read in itself (`PerfectModel.fixpoint`) and the least model for a program without the two goals (`PerfectModel.positive`); the hypothesis that the outcomes agree with a model (`Program.OutcomesAgree`), `agg(S)` a function of the set (`Program.AggSet`), divergent nodes (`Program.Divergent`, `Program.Divergent.self`) |
+| `RegressionPerfect` | R32 (§4.5): stratified with `late` at level 0 and `nlate` at 1; `late(1)` in the perfect model, `late(2)` not (`R32.late_one`, `late_two_not`); so `nlate(1)` not and `nlate(2)` in it (`nlate_one_not`, `nlate_two`); with the true outcomes the branch at `¬late(1)` is divergent and its only child is itself (`divergent`, `only_itself`); those outcomes agree with the perfect model (`R32.agree`), so `Program.OutcomesAgree` is not vacuous |
+| `Theorem5Perfect` | Theorem 5(a) and (b) of v0.12 for the perfect model under `Program.OutcomesAgree`: `theorem5_a_perfect`, `theorem5_a_perfect_model`, `theorem5_b_perfect`, `theorem5_b_perfect_model`; a divergent node makes the tree infinite (`Program.Divergent.not_finite`), so for a finite tree completeness is unconditional (`theorem5_b_perfect_finite`) |
 | `Consumers` | Theorem 5(d) and (e) at the level of tasks: a search step of a task (`SearchStep`) is a step of the traversal; for `all` the search configurations are those of the traversal with the answers projected (`theorem5_d_all`, `theorem5_d_all_exhausted`, `theorem5_d_all_set`), for `once` and `if` those before the first yield (`theorem5_d_first`, `theorem5_d_no`); a search reads neither `Φ`, `M` nor the other tasks (`theorem5_e_local`, `theorem5_e_raises`), another task never changes it (`TStep.other_unchanged`), and its steps are the same in every state (`theorem5_e`) |
 | `Theorem4b` | Theorem 4(b) at the level of results (`theorem4_b_answers`, `theorem4_b_collection`); the model of an eligible predicate is the same at every instance (`ModelAt.inst_inv`, through `Goal.eraseI` and `Derives.eraseI`); substitutions that agree on the query (`subst_eq_of_agree`) |
 | `Theorem4` | Theorem 4(a) at the level of the task (`theorem4_a_step`, `theorem4_a_raises`, from `LStep.bulk_inv`, `Raises.bulk_inv`) and over states (`Swap`, `theorem4_a_tstep`, `theorem4_a_halt`, `theorem4_a_bisim`) |
@@ -178,6 +181,7 @@ section; **part** partly; **—** not formulated.
 | Theorem 5(a) | `theorem5_a`: at the success leaf of every path of the search tree of a well-moded query `p(ū)`, whether depth-first search reaches it or not, the answer `r` is ground, is `ū` under the unifiers of the path, and `p(r)` is derived by ground instances of the clauses as written (`Derives`), so it is in `⟦p⟧` for a built-in and in the model at the instance of the query for a declared `p` (`theorem5_a_model`: `ModelAt`, `Model`). Since `r` is ground, `p(r)` is the only ground instance of `p(ū)η`. From Lemma 5(e3) (`Holds.derives`) | `Theorem5` | P\* (`Program.OkC`, `InterpGround`) |
 | Theorem 5(b) | `theorem5_b`: for a well-moded query `p(ū)` and a substitution `γ` under which `p(ū)` has a ground proof (for a declared `p`: `p(ū)γ` is in the model at the instance of the query, `theorem5_b_model`), the search tree has a path to a success leaf whose answer is `ūγ`, so an answer substitution that is `γ` on `vars(ū)`. The lifting step (`lift`) is the sketch's: strong induction on the size of the ground proof (`DerivesN`), S-UNIFY by the mgu through which the proof factors (`IsMgu.mg`), S-EXISTS by a fresh variable taking the witness, S-CALL by the variant of the clause the proof used, its proof renamed into the variant and threaded before the rest, S-BUILTIN by the completion the proof gives and its equations. No traversal order enters; whether depth-first search reaches the leaf is (c) | `Completeness` | P\* (`Program.OkC`, `InterpGround`; S-CALL takes the variants of §1.7, `clauseVariants`, and variants apart from any finite set exist, `VariantsExist`; with `predVariants` exactly `clauseVariants` the two become one hypothesis, `theorem5_b_clauses`) |
 | Theorem 5(a), (b) on the search tree `𝒯(p(ū))` | `theorem5_a_tree`: every success leaf of the tree has a ground answer `r` with `p(r)` derived; `theorem5_a_answer`: for an answer substitution `η` of a leaf (`AnswerAt`), `p(ū)η` is derived; `theorem5_b_tree`: for every `γ` under which the query has a ground proof, a success leaf has an answer substitution `η` with `ūη = ūγ`. The paths of the tree (`Node`) and the paths with history of Lemma 5(e) (`HChild`) are the same paths (`Star.node`, `Node.hpath`) | `Theorem5Tree` | P\* (`Program.OkC`, `InterpGround`; for (b) S-CALL takes exactly the variants of §1.7) |
+| Theorem 5(a), (b) of v0.12, for the perfect model | `theorem5_a_perfect`, `theorem5_a_perfect_model`: the answer of every success leaf is in the perfect model `M_{Cls,Δ}` of §3.4 (`PerfectModel`): a path passes a negated call only by the exhausted case of S-NOT and an aggregate only by the exhausted case of S-AGG, and where the outcomes agree with the model these hold in it too (`lemma5_e3_with` for `Program.withModel`). `theorem5_b_perfect`, `theorem5_b_perfect_model`: if `p(ū)γ` has a ground proof in the perfect model, the tree has a success leaf with answer `ūγ` **or a divergent node** (`Program.Divergent`): without one, every negated call and aggregate the lifting meets has an exhausted outcome (an answer would put the negated atom in the model), and `liftWith` goes through. `theorem5_b_perfect_finite`: a finite tree has no divergent node (`Program.Divergent.not_finite`: a divergent node is its own child), so there completeness is unconditional, as §4.3 says | `Theorem5Perfect` | P\* (`Program.OkC`, `InterpGround`, `Program.OutcomesAgree` for the model, `Program.AggSet`; for (b) S-CALL takes exactly the variants of §1.7) |
 | Theorem 5(c), a finite tree | `theorem5_c_finite`: if the tree is finite, the traversal ends in `([], Y)` with `Y` the answers of all success leaves in left-to-right order (Lemma 8, `lemma8_finite_root`), and these are exactly the instances of the query in the model | `Theorem5Tree` | P\* (`TreeOk`, `Program.OkC`) |
 | Theorem 5(c), an infinite tree | `theorem5_c_infinite`: the tree has a leftmost infinite branch, a node of it at every depth and all on one chain (`OnLeftmost`: an infinite subtree, and at every ancestor finite subtrees to the left of the way down; it exists because the tree is finitely branching, `finiteAt_of_kids`); every configuration of the traversal has a nonempty stack and a successor; every answer yielded so far belongs to a success leaf to the left of the branch, in left-to-right order, so none to its right (a node of the branch is never to the left of the stack, by (I3)); and every success leaf to the left of the branch is yielded after finitely many steps (`traverse_leftmost`: the configuration with the node of the branch on top has yielded exactly the leaves to its left) | `Leftmost` | P\* (`TreeOk`) |
 | Theorem 5(d) | `theorem5_d_all`: the search configurations of a task `all(t : p(ū))` are exactly the configurations `(Ξ, Y)` of the traversal, with `A` the projections `tη` of `Y` (R-SEARCH is D-STEP, R-ALL-ANS is D-YIELD and the projection); `theorem5_d_all_exhausted`: it reaches the empty stack, where R-ALL-DONE or R-ALL-FAIL fires, iff the tree is finite; `theorem5_d_all_set`: then `A = { tη \| η ∈ Ans(p(ū)) }`. `theorem5_d_first`: for `once` and `if` the search configurations are those of the traversal before its first yield, so at an answer on top R-ONCE-YES / R-IF-YES take the first answer; `theorem5_d_no`: the empty stack, where the NO rules fire, is reached iff the tree is finite with no success leaf. Divergence is the remaining case. Stated for the task's own steps; by (e) the surroundings do not matter | `Consumers` | P (`theorem5_d_all`, `theorem5_d_first`), P\* (`TreeOk`) for the rest |
@@ -216,7 +220,11 @@ R25 is checked in both columns: `⟦int::div⟧` has no tuple `(1, 0, v)`,
 exhausted without an answer (`trav_p25`, `RegressionDyn`); and no `p25(v)` is
 in `M_{Cls,Δ}`, in any world (`FxB.R25.not_model`, `RegressionBulk`, since
 2026-12-15, on the least model of `LeastModel`). R12's ground clause instance
-`p12(0) :- item(1)` puts `p12(0)` into the model (`FxB.R12.model`). R23 (restated
+`p12(0) :- item(1)` puts `p12(0)` into the model (`FxB.R12.model`). R31 and R33 are
+checked in `RegressionV12`, R32 in `RegressionPerfect` (since 2026-12-16, on the perfect
+model of `Perfect`): `late(1)` is in the model and its traversal infinite, so the node
+`¬late(1)` is divergent, steps to itself only, and `nlate(1)` is not in the model. R34 waits
+for Theorem 5(f) of v0.12. R23 (restated
 in v0.10) is checked as: ascriptions are removed before §3 and §4 (§1.3), so
 the three calls are the one call `set::card({}, n)`; both instances
 `+set(int) × −int` and `+set(string) × −int` type it ((query)), the
@@ -253,7 +261,7 @@ restores preservation is, in general, Theorem 1 for `WT` (`theorem1'`).
 
 ## Specification v0.12 (register D4, in progress)
 
-What holds of negated calls and aggregates so far (0.2.40 to 0.2.42), in the order of the
+What holds of negated calls and aggregates so far (0.2.40 to 0.2.43), in the order of the
 plan (`plans/0.3-w5-d4-proofs.md` in the project, outside the repository):
 
 - **Goals** (§1.4): `Goal.neg`, `Goal.agg` with `AggKind`; the tuple variables of an
@@ -289,10 +297,25 @@ plan (`plans/0.3-w5-d4-proofs.md` in the project, outside the repository):
 - **Lemma 7** is the statement for eligibility as v0.11 has it (§3.6 there): `Eligible`
   asks that reachable clauses be positive (`positive`).
 
-Still to do: the perfect model of a stratified program and the bridge from the outcomes to
-it (where a traversal below is infinite, the node is divergent: the dichotomy of v0.12's
-Theorem 5(b), R32, R34), Lemma 7 for the eligibility of v0.12 (by strata, with relation
-arguments), and Theorem 4 restated with them.
+- **The perfect model** (`Perfect`, 0.2.43): stratification by levels (`Stratified`), the
+  model built level by level with negated calls and aggregates read in the levels below
+  (`Perf`, `PerfectModel`); it is a fixpoint read in itself (`PerfectModel.fixpoint`: the
+  two conditions of §3.4 may be read in the model itself) and the least model of v0.11 for a
+  program without the two goals (`PerfectModel.positive`). R32 is checked on it
+  (`RegressionPerfect`).
+- **Theorem 5(a) and (b) for the perfect model** (`Theorem5Perfect`, 0.2.43), under the
+  hypothesis that the outcomes of the sub-searches agree with the model where the rules
+  read them (`Program.OutcomesAgree`) and that `agg(S)` is a function of the set
+  (`Program.AggSet`): every answer is in the perfect model; an atom of the perfect model is
+  the answer of a success leaf **or the tree has a divergent node**, the dichotomy of v0.12's
+  Theorem 5(b); a finite tree has none, so there completeness is unconditional. The R32
+  fixture satisfies the hypothesis with its true outcomes.
+
+Still to do: discharging `Program.OutcomesAgree` from the traversals of the levels below
+(the induction on levels of §4.3, "it uses (a) and (b) for the levels below"); Theorem 5(f)
+for the perfect model, proved directly ("names come from the inputs"), with R34; Lemma 7 for
+the eligibility of v0.12 (by strata, with relation arguments); and Theorem 4 restated with
+them.
 
 ## Hypotheses and readings made explicit
 
@@ -374,6 +397,17 @@ well-formed judgments, identification of tasks up to renaming).
 | `Eligible P cls p` is GPU eligibility as §3.6 states it, on the clauses as written: every predicate reachable from `p` is declared with outputs only, at closed types; every term of a reachable clause is a variable or a constant (`.const`; no constructor, no set value); every built-in called there is a test (all its positions inputs). The static layer's `Decls.gpuEligible` stays abstract; that it implies `Eligible` is not stated | `LeastModel` | States (§3.6) |
 | A clause instance has the arity of its clause (`Derives.call` asks `c.1.length = ū.length`), so the model holds atoms of the declared arity only | `LeastModel` | States (§3.4) |
 | The model is typed "by some closed instance of its signature" (§3.4). `ModelAt` derives at the instance of the call, `Model` at some instance substitution (`InstSubst`), open parameters allowed; a derivation at an instance with open parameters gives one at a closed instance by Lemma 10(a), which is not mechanized. Soundness is stated at the instance of a realized query, which is closed in a well-typed state (Lemma 10(b)) | `LeastModel`, `Theorem5` | States (§3.4, §1.9) |
+
+### Negated calls and aggregates (v0.12)
+
+| Reading or hypothesis | Where | Specification |
+| --- | --- | --- |
+| The outcome of a sub-search is a parameter of the program (`negates`, `collects`), as the completions of a built-in are; S-NOT and S-AGG read it with the instance erased and, for an aggregate, at the atom with its tuple variables numbered (`canonAtom`) | `Dynamic` | States the rules level by level (§3.4); that the parameters are the traversals of the levels below is the hypothesis of the next row, to be discharged |
+| `Program.OutcomesAgree Δ M`: where the rules read an outcome, at a well-typed negated call with ground arguments and at a well-typed aggregate whose atom has no variable outside its tuple, an answer puts the atom in `M`, an exhausted traversal keeps it out, and an exhausted aggregate lists exactly the tuples of `M`; an infinite traversal says nothing. A hypothesis of Theorem 5(a) and (b) for the perfect model; R32's fixture satisfies it | `Perfect`, `Theorem5Perfect` | States the argument: "it uses (a) and (b) for the levels below" (§4.3); its proof by levels is not yet mechanized |
+| `Program.AggSet`: `agg(S)` depends on the members of `S` only, not on the order or repetition in which a traversal lists them | `Perfect` | States (`agg(S)` of a set `S`, §3.4) |
+| The atoms of the perfect model are untyped, as those of `Model`; so is the set `S` of an aggregate, the tuples of terms `w̄` of its length at which the atom holds, where §3.4 takes values of the types `τ̄`. The two agree where the tuples of the model are values of their types, as the answers of a traversal are (Lemma 5(e2)); that every tuple of the model is one is not mechanized | `Perfect` (`Program.TupleIn`) | Silent on untyped atoms; values of `τ̄` stated |
+| Levels are any stratification `ℓ` (`Stratified cls ℓ`), not necessarily the least numbers of §1.6; the theorems hold for each. A table's row clauses have no calls; a built-in is below every level (`PredSym.Below`) | `Perfect` | States the least levels; one exists iff the program is stratified (§1.6) |
+| A divergent node is a branch whose goal is a negated call or an aggregate with an infinite outcome (`Program.Divergent`); that its one child is itself is `Program.Divergent.self` | `Perfect` | States (§3.4) |
 
 ## Findings and remarks against the specification
 

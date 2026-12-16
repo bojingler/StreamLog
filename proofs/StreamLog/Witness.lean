@@ -685,17 +685,35 @@ hold syntactically, the witness of each `∃` is the final instance of the
 variable its S-EXISTS step chose, a value of the binder's type, its built-in
 atoms are in their interpretations, and each call of a declared predicate is
 the head of an instance of the clause variant its S-CALL step selected, whose
-body holds in turn. -/
-theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Subst}
-    {b' : HBranch} (hp : HPath P b us b') :
-    b'.2.2 = .nil → WellModedH P.D Δ τs b → Holds P Δ (finSubst us) b.2.2 := by
+body holds in turn.
+
+The proof tree is over a program `P'` that has the declarations, variants and built-ins of
+`P` and may decide negated calls and aggregates otherwise: at each well-typed negated call
+and aggregate the path passes, `hneg` and `hagg` say that `P'` decides as the path did. With
+`P' = P` this is `lemma5_e3`; with the outcomes read in an interpretation it gives the
+soundness of Theorem 5 for the perfect model (`Theorem5Perfect.lean`). -/
+theorem lemma5_e3_with (hP : P.Ok) (hI : P.InterpGround) {P' : Program} (hD : P'.D = P.D)
+    (hv : ∀ p cs, P.predVariants p cs → P'.predVariants p cs) (hint : P'.interp = P.interp)
+    (hneg : ∀ {Γ Γ₁ : Ctx} {q : PredSym} {ū : List Term}, Query P.D Δ Γ q ū Γ₁ →
+      Term.varsL ū = [] → P.negates q.erase ū = .exhausted → P'.negates q.erase ū = .exhausted)
+    (hagg : ∀ {Γ Γ₁ : Ctx} {k : AggKind} {zs : List (Var × Ty)} {q : PredSym} {ū : List Term}
+      {S : List (List Term)} {v : Term}, Query P.D Δ (Γ.extL zs) q ū Γ₁ →
+      (zs.map Prod.fst).Nodup → (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects q.erase (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+      P.aggregate k S = some v → ∃ S', P'.collects q.erase (canonAtom (zs.map Prod.fst) ū)
+        zs.length = .exhausted S' ∧ P'.aggregate k S' = some v)
+    {b : HBranch} {us : List Subst} {b' : HBranch} (hp : HPath P b us b') :
+    b'.2.2 = .nil → WellModedH P.D Δ τs b → Holds P' Δ (finSubst us) b.2.2 := by
+  have hC : P'.Completes = P.Completes := by
+    funext b sch vin wout
+    simp only [Program.Completes, hint]
   induction hp with
   | nil => intro hleaf _; rw [hleaf]; exact .nil
   | @unify r h t₁ t₂ G η us b' hη hp' ih =>
     intro hleaf hwm
     have hwm' := lemma5_e1_step' hP hwm (HChild.unify hη)
     have ih' := ih hleaf hwm'
-    show Holds P Δ (η.comp (finSubst us)) (.unify t₁ t₂ G)
+    show Holds P' Δ (η.comp (finSubst us)) (.unify t₁ t₂ G)
     refine .unify ?_ (Holds.of_subst G ih' (fun y hy z t hzt hyt => ?_))
     · rw [← Term.subst_comp, ← Term.subst_comp, IsMgu.unif_single hη]
     · have hap := WM.unifyApart (D := P.D) hwm y hy
@@ -709,7 +727,7 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
     | unify => exact absurd rfl (hn _ _ _)
     | @ex r h x τ G x' h₁ h₂ h₃ h₄ =>
       obtain ⟨_, hground, htyped⟩ := lemma5_e2_intro hP hwm' hp' hleaf
-      refine .ex ((Term.var x').subst _) hground htyped ?_
+      refine .ex ((Term.var x').subst _) hground (by rw [hD]; exact htyped) ?_
       have h₅ := Holds.of_subst G ih' (fun y hy z t hzt hyt => by
         simp only [Subst.single] at hzt
         split at hzt
@@ -740,7 +758,7 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
         | none => rfl
         | some t =>
           exact absurd hx (hfG x (Subst.zip_dom c.1 ū x (hθ' x (by rw [hθ]; simp))))
-      have ih'' : Holds P Δ (finSubst us) ((c.2.subst (Subst.zip c.1 ū)) ▹ₚ G) := by
+      have ih'' : Holds P' Δ (finSubst us) ((c.2.subst (Subst.zip c.1 ū)) ▹ₚ G) := by
         rw [← e₁]; exact ih'
       obtain ⟨hA, hB⟩ := Holds.thread _ ih'' (fun y hy => by
         rw [Goal.bv_subst] at hy
@@ -748,7 +766,7 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
       have hbody := Holds.of_subst c.2 hA (fun y hy z t hzt hyt => by
         exact hfu y (Goal.mem_vars_of_mem_bv hy)
           (Term.mem_varsL.2 ⟨t, Subst.zip_some_mem hzt, hyt⟩))
-      exact .call _ h₁ h₃ (fun y _ => Subst.app_comp _ _ y) hbody hB
+      exact .call _ (hv _ _ h₁) h₃ (fun y _ => Subst.app_comp _ _ y) hbody hB
     | @builtin r h b ū G sch wout h₁ h₂ h₃ =>
       have hground := completions_ground hP.builtins hI h₁ h₃
       have hcomp := ((hP.builtins b sch h₁).complete _ wout).1 h₃
@@ -758,7 +776,8 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
         refine pick_length .out sch.modes ū tup ?_
         rw [htl, WM.builtin_length (hwm : WM P.D Δ (r ++ h.map Prod.fst) (τs ++ h.map Prod.snd) _) h₁]
       obtain ⟨heq, hG⟩ := Holds.eqs _ _ hlen ih'
-      refine .builtin h₁ ?_ hG
+      refine .builtin (by rw [hD]; exact h₁) ?_ hG
+      rw [hC]
       rw [pick_substL, pick_substL, heq, Term.substL_eq_self (by simp [h₂]),
         Term.substL_eq_self (by simp [hground])]
       exact hcomp
@@ -767,16 +786,32 @@ theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Sub
     | aggDiv => exact ih'
     -- The path supplies the outcome of the sub-search: exhausted, without an answer.
     | notNo h₁ h₂ =>
-      refine .neg ⟨?_, ?_⟩ ih'
-      · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₁
-      · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₂
+      obtain ⟨_, _, _, ht, _, _⟩ := hwm
+      cases ht with
+      | neg hq _ _ =>
+        refine .neg ⟨?_, ?_⟩ ih'
+        · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]; exact h₁
+        · rw [Term.substL_eq_self (fun x hx => by rw [h₁] at hx; cases hx)]
+          exact hneg hq h₁ h₂
     -- Exhausted with the tuples `S`, and the equation with `agg(S)` holds below.
     | @aggVal r h k d zs p ū G S v h₁ h₂ h₃ h₄ =>
-      cases ih' with
-      | unify he hG =>
-        refine .agg ⟨fun x hx hn => absurd (h₁ x hx) hn, S, ?_, ?_⟩ hG
-        · rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (h₁ x hx))]; exact h₂
-        · rw [he, Term.subst_eq_self (fun x hx => by rw [h₄] at hx; cases hx)]; exact h₃
+      obtain ⟨_, _, _, ht, _, _⟩ := hwm
+      cases ht with
+      | agg _ hnd hq _ _ _ _ _ =>
+        obtain ⟨S', h₂', h₃'⟩ := hagg hq hnd h₁ h₂ h₃
+        cases ih' with
+        | unify he hG =>
+          refine .agg ⟨fun x hx hn => absurd (h₁ x hx) hn, S', ?_, ?_⟩ hG
+          · rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (h₁ x hx))]; exact h₂'
+          · rw [he, Term.subst_eq_self (fun x hx => by rw [h₄] at hx; cases hx)]; exact h₃'
+
+/-- **Lemma 5(e3)**, with the negated calls and aggregates read in the outcomes the program
+supplies. -/
+theorem lemma5_e3 (hP : P.Ok) (hI : P.InterpGround) {b : HBranch} {us : List Subst}
+    {b' : HBranch} (hp : HPath P b us b') :
+    b'.2.2 = .nil → WellModedH P.D Δ τs b → Holds P Δ (finSubst us) b.2.2 :=
+  lemma5_e3_with hP hI rfl (fun _ _ h => h) rfl (fun _ _ h => h)
+    (fun _ _ _ h₂ h₃ => ⟨_, h₂, h₃⟩) hp
 
 /-- A proof tree of a single call under `σ` is one of the call with its actuals
 under `σ`. -/

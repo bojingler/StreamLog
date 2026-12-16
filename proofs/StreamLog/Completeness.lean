@@ -517,13 +517,34 @@ success leaf whose first component is the branch's under `δ`. By strong inducti
 by cases on the goal: S-UNIFY with the mgu, which the ground proof factors through;
 S-EXISTS with a fresh variable that takes the witness; S-CALL on the variant of the clause
 that the proof used, whose proof is the callee's threaded before the rest's; S-BUILTIN
-on the completion the proof gives, then its equations. -/
-theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
+on the completion the proof gives, then its equations; S-NOT and S-AGG on the outcome the
+program gives, which `hneg` and `hagg` say is the exhausted one.
+
+The ground proof is over a program `P'` with the declarations and built-ins of `P` that may
+decide negated calls and aggregates otherwise. With `P' = P` this is `lift`; with the
+outcomes read in an interpretation it gives completeness for the perfect model
+(`Theorem5Perfect.lean`), where `hneg` and `hagg` hold at every node that is not
+divergent. -/
+theorem liftWith (hP : P.OkC cls) (hI : P.InterpGround)
     (hcv : ∀ p cs, P.predVariants p cs → clauseVariants P.D cls p cs) (hve : VariantsExist P)
-    {Δ : NCtx} {τs : List Ty} {root : HBranch} (hroot : WellModedH P.D Δ τs root) :
+    {P' : Program} (hD : P'.D = P.D) (hint : P'.interp = P.interp)
+    {Δ : NCtx} {τs : List Ty} {root : HBranch} (hroot : WellModedH P.D Δ τs root)
+    (hneg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {q : PredSym}
+      {ū : List Term} {G : Goal} {δ : Subst}, Star (HChild P) root (r, h, .neg q ū G) →
+      Query P.D Δ Γ q ū Γ₁ → Term.varsL ū = [] → P'.NegHolds δ q ū →
+      P.negates q.erase ū = .exhausted)
+    (hagg : ∀ {Γ Γ₁ : Ctx} {r : List Term} {h : List (Term × Ty)} {k : AggKind} {d : Term}
+      {zs : List (Var × Ty)} {q : PredSym} {ū : List Term} {G : Goal} {δ : Subst},
+      Star (HChild P) root (r, h, .agg k d zs q ū G) → Query P.D Δ (Γ.extL zs) q ū Γ₁ →
+      (zs.map Prod.fst).Nodup → (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P'.AggHolds δ k d zs q ū → ∃ S, P.collects q.erase (canonAtom (zs.map Prod.fst) ū)
+        zs.length = .exhausted S ∧ P.aggregate k S = some (d.subst δ)) :
     ∀ (n : Nat) (r : List Term) (h : List (Term × Ty)) (G : Goal) (δ : Subst),
-      Star (HChild P) root (r, h, G) → DerivesN P cls (WVal P Δ) n δ G →
+      Star (HChild P) root (r, h, G) → DerivesN P' cls (WVal P Δ) n δ G →
       ∃ b', Star (HChild P) (r, h, G) b' ∧ b'.2.2 = .nil ∧ b'.1 = Term.substL δ r := by
+  have hC : P'.Completes = P.Completes := by
+    funext b sch vin wout
+    simp only [Program.Completes, hint]
   intro n
   induction n using Nat.strongRecOn with
   | _ n ih =>
@@ -541,7 +562,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
       obtain ⟨O, Γ, _, ht, _, _⟩ := hwm
       cases ht with
       | unify hty₁ hty₂ ht' =>
-        have hd' : DerivesN P cls (WVal P Δ) n' δ (G'.subst η) := by
+        have hd' : DerivesN P' cls (WVal P Δ) n' δ (G'.subst η) := by
           refine DerivesN.subst G' (hg.congr (fun x _ => by rw [Subst.app_comp, hfac]))
             (fun y hy z t hzt hyt => ?_)
           have hfresh : Γ y = none := Ctx.markEq_none.mp (ht'.bv_fresh y hy)
@@ -567,7 +588,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
       have hstep : HChild P (r, h, .ex x τ G')
           (r, h ++ [(.var x', τ)], G'.subst (Subst.single x (.var x'))) :=
         HChild.ex hxr hxh hxx hxG
-      have hd' : DerivesN P cls (WVal P Δ) n' (δ.upd x' v)
+      have hd' : DerivesN P' cls (WVal P Δ) n' (δ.upd x' v)
           (G'.subst (Subst.single x (.var x'))) := by
         refine DerivesN.subst G' (hg.congr (fun z hz => ?_)) (fun y hy z t hzt hyt => ?_)
         · rw [Subst.app_comp]
@@ -594,6 +615,8 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
     | builtin bsym =>
       cases hd with
       | @builtin n' _ _ _ _ sch hb hc hg =>
+        rw [hD] at hb
+        rw [hC] at hc
         obtain ⟨sch', hsch', hin⟩ := WM.builtin_values hwm
         rw [hb] at hsch'
         cases hsch'
@@ -608,7 +631,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
         have hstep : HChild P (r, h, .call (.builtin bsym) ū G')
             (r, h, Goal.eqs (pick .out sch.modes ū) wout G') := HChild.builtin hb hin hw
         have hground : Term.varsL wout = [] := completions_ground hP.builtins hI hb hw
-        have hd' := DerivesN.eqs (P := P) (cls := cls) (W := WVal P Δ) (σ := δ) (G := G')
+        have hd' := DerivesN.eqs (P := P') (cls := cls) (W := WVal P Δ) (σ := δ) (G := G')
           (pick .out sch.modes ū) wout
           (by rw [hwdef]; exact pick_length _ _ _ _ (Term.length_substL δ ū).symm)
           (by rw [Term.substL_of_ground (ts := wout) (fun x hx => by rw [hground] at hx; cases hx),
@@ -641,7 +664,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
             rw [ρ.gf]
           have h1 := DerivesN.ren ρ hσ₂ hbody
           rw [Goal.tsubst_ren] at h1
-          have h2 : DerivesN P cls (WVal P Δ) m ((Subst.zip (c₀.1.map ρ.f) ū).comp δ)
+          have h2 : DerivesN P' cls (WVal P Δ) m ((Subst.zip (c₀.1.map ρ.f) ū).comp δ)
               ((c₀.2.ren ρ Ren.id).tsubst p.inst) := by
             refine h1.congr_fv (fun z hz => ?_)
             obtain ⟨⟨τz, mz⟩, hzc⟩ := Option.ne_none_iff_exists'.mp (hvok.typed.fv_dom z hz)
@@ -649,7 +672,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
             obtain ⟨u, hu⟩ := Option.ne_none_iff_exists'.mp (Subst.zip_ne_none hlen₀ hy)
             rw [hσ₂, Subst.app_comp, hpar y (Subst.zip_ne_none hlen₀ hy)]
             simp only [Subst.app, Subst.zip_ren_params, hu, Option.getD_some]
-          have h3 : DerivesN P cls (WVal P Δ) n' ((Subst.zip (c₀.1.map ρ.f) ū).comp δ) G' := by
+          have h3 : DerivesN P' cls (WVal P Δ) n' ((Subst.zip (c₀.1.map ρ.f) ū).comp δ) G' := by
             refine hg.congr_fv (fun z hz => ?_)
             have hzG := Goal.fv_sub_vars G' z hz
             have hnone : Subst.zip (c₀.1.map ρ.f) ū z = none := by
@@ -677,15 +700,14 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
     | @neg n' _ _ _ _ hn hg =>
       obtain ⟨O, Γ, hU, ht, _, _⟩ := hwm
       cases ht with
-      | neg _ hgr _ =>
+      | neg hq hgr _ =>
         have hv : Term.varsL ū' = [] := by
           apply List.eq_nil_iff_forall_not_mem.mpr
           intro x hx
           obtain ⟨u, hu, hxu⟩ := Term.mem_varsL.mp hx
           rw [hU.gr_closed (hgr u hu)] at hxu
           cases hxu
-        obtain ⟨_, hn₂⟩ := hn
-        rw [Term.substL_eq_self (fun x hx => by rw [hv] at hx; cases hx)] at hn₂
+        have hn₂ := hneg hpath hq hv hn
         have hstep : HChild P (r, h, .neg q ū' G') (r, h, G') := HChild.notNo hv hn₂
         obtain ⟨b', hp', hnil, hr'⟩ := ih n' (by omega) _ _ _ δ (hpath.tail hstep) hg
         exact ⟨b', Star.head hstep hp', hnil, hr'⟩
@@ -696,7 +718,7 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
     | @agg n' _ _ _ _ _ _ _ ha hg =>
       obtain ⟨O, Γ, hU, ht, _, _⟩ := hwm
       cases ht with
-      | agg _ _ hq hgr _ hres _ _ =>
+      | agg _ hnd hq hgr _ hres _ _ =>
         have hz : ∀ x, x ∈ Term.varsL ū' → x ∈ zs.map Prod.fst := by
           intro x hx
           apply Classical.byContradiction
@@ -705,15 +727,31 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
           have hc := hU.gr_closed (t := .var x) (fun y hy => by
             simp only [Term.vars, List.mem_singleton] at hy; rw [hy]; exact hgx)
           simp [Term.vars] at hc
-        obtain ⟨_, S, h₁, h₂⟩ := ha
-        rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (hz x hx))] at h₁
+        obtain ⟨S, h₁, h₂⟩ := hagg hpath hq hnd hz ha
         have hvg := (hP.aggTyped hq hres h₁ h₂).1
         have hstep : HChild P (r, h, .agg k d zs q ū' G') (r, h, .unify d (d.subst δ) G') :=
           HChild.aggVal hz h₁ h₂ hvg
-        have hd' : DerivesN P cls (WVal P Δ) (n' + 1) δ (.unify d (d.subst δ) G') :=
+        have hd' : DerivesN P' cls (WVal P Δ) (n' + 1) δ (.unify d (d.subst δ) G') :=
           .unify (Term.subst_eq_self (fun x hx => by rw [hvg] at hx; cases hx)).symm hg
         obtain ⟨b', hp', hnil, hr'⟩ := ih (n' + 1) (by omega) _ _ _ δ (hpath.tail hstep) hd'
         exact ⟨b', Star.head hstep hp', hnil, hr'⟩
+
+/-- The lifting step with the negated calls and aggregates of the ground proof read in the
+outcomes the program supplies. -/
+theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
+    (hcv : ∀ p cs, P.predVariants p cs → clauseVariants P.D cls p cs) (hve : VariantsExist P)
+    {Δ : NCtx} {τs : List Ty} {root : HBranch} (hroot : WellModedH P.D Δ τs root) :
+    ∀ (n : Nat) (r : List Term) (h : List (Term × Ty)) (G : Goal) (δ : Subst),
+      Star (HChild P) root (r, h, G) → DerivesN P cls (WVal P Δ) n δ G →
+      ∃ b', Star (HChild P) (r, h, G) b' ∧ b'.2.2 = .nil ∧ b'.1 = Term.substL δ r :=
+  liftWith hP hI hcv hve rfl rfl hroot
+    (fun _ _ hv hn => by
+      obtain ⟨_, hn₂⟩ := hn
+      rwa [Term.substL_eq_self (fun x hx => by rw [hv] at hx; cases hx)] at hn₂)
+    (fun _ _ _ hz ha => by
+      obtain ⟨_, S, h₁, h₂⟩ := ha
+      rw [Term.substL_eq_self (fun x hx => Subst.eraseL_mem (hz x hx))] at h₁
+      exact ⟨S, h₁, h₂⟩)
 
 /-! ### Theorem 5(b) -/
 

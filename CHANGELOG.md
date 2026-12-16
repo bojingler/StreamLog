@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.42` (2026-12-16), the forty-second push after the release `0.2.0`; `0.2.41`
+Version `0.2.43` (2026-12-16), the forty-third push after the release `0.2.0`; `0.2.42`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,32 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.43)
+
+- **The perfect model in Lean, and Theorem 5(a)(b) for it** (register D4, step 3 of its
+  plan, first part). A program with negated calls and aggregates means its perfect model
+  (§3.4): with levels as §1.6 gives them (`Stratified`), each level is the least model of
+  its clauses, with negated calls and aggregates read in the levels below
+  (`PerfectModel`). The model is a fixpoint read in itself, as §3.4 says, and for a program
+  without the two goals it is the least model of v0.11. R32 is checked on it: `late(1)` is
+  in the model and `nlate(1)` is not, and with the true outcomes the node `¬late(1)` is
+  divergent and its own only child. Theorem 5 holds for the perfect model under one named
+  hypothesis, that the outcomes of the sub-searches agree with the model where the rules
+  read them (`Program.OutcomesAgree`; R32's fixture satisfies it), and with `agg(S)` a
+  function of the set (`Program.AggSet`):
+  - (a) every answer of a query is in the perfect model;
+  - (b) every atom of the perfect model is the answer of a success leaf, or the search tree
+    has a divergent node; a finite tree has none, so there completeness is unconditional.
+  Lemma 5(e3) and the lifting step of 5(b) now take the ground proof over a second program
+  that decides negated calls and aggregates otherwise (`lemma5_e3_with`, `liftWith`); the
+  earlier statements are their special case. Two readings are stated in
+  `proofs/README.md`: the set `S` of an aggregate ranges over tuples of terms, where §3.4
+  takes values of their types (the model's atoms were untyped before too), and any
+  stratification serves, not only the least levels. Proving the hypothesis by induction on
+  the levels, Theorem 5(f) for v0.12 with R34, Lemma 7 for v0.12's eligibility and
+  Theorem 4 come next. `lake build` 112 jobs, no warning; 5337 constants (2499 theorems),
+  only the three standard axioms; about 29,300 lines.
 
 ### Added (0.2.42)
 

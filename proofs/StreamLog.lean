@@ -49,3 +49,6 @@ import StreamLog.Consumers
 import StreamLog.Theorem4Bisim
 import StreamLog.Theorem4
 import StreamLog.Theorem4b
+import StreamLog.Perfect
+import StreamLog.RegressionPerfect
+import StreamLog.Theorem5Perfect

@@ -364,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.42`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.43`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -594,7 +594,10 @@ aggregates and integer built-ins with them since `0.2.36`. The proofs (register 
 in steps) have begun: since `0.2.40` the Lean goals have negated calls and aggregates, since
 `0.2.41` the search has S-NOT and S-AGG, since `0.2.42` the typing rules (p-not) and (p-agg)
 and Lemma 5 and Theorem 5(a)(b) hold for them, relative to the outcomes of the levels below;
-the perfect model by strata and its bridge to those outcomes come next.
+since `0.2.43` the perfect model is built level by level and Theorem 5(a)(b) hold for it,
+with the divergent nodes of v0.12's Theorem 5(b), under the hypothesis that the outcomes
+agree with it. Proving that hypothesis by induction on the levels, Theorem 5(f) for v0.12,
+Lemma 7 for v0.12's eligibility and Theorem 4 come next.
 
 ## 0.4 — Systems that stay up
 
