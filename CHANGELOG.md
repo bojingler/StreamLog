@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.47` (2026-12-16), the forty-seventh push after the release `0.2.0`; `0.2.46`
+Version `0.2.48` (2026-12-16), the forty-eighth push after the release `0.2.0`; `0.2.47`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,24 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Verified (0.2.48)
+
+- `0.2.46` (`0ea7485`) on both machines with NVIDIA GPUs, on 2026-12-16. On the Linux
+  machine x1 (RTX 4090, driver 620.73.04), `verify-linux.sh full devices` was green from
+  20:11 to 20:16. On the Windows machine ds0 (two RTX 5090, driver 621.01, CUDA 13.0),
+  `verify-windows.ps1 full devices` was green from 20:07 to 20:13. On each machine:
+  - 348 tests passed;
+  - all 336 conformance cases passed on the parallel runtime and on `cpu`, `rows`, `host`,
+    `cores`, `opencl` and `xpu`, and on `cuda` (x1) or `cuda` and `cuda:1` (ds0);
+  - `device check` passed on each device, and the generated programs on every device
+    (14 tests).
+
+  So the device kernels of `0.2.34` and `0.2.35`, `sl_reduce` and `sl_arith`, now compile
+  under NVRTC and agree with `cpu` bit for bit on all three GPUs; since `0.2.36` they
+  evaluate aggregates and integer built-ins there, and the relation arguments of `0.2.32`
+  run there too. CUDA had last run on x1 with `0.2.31`, on ds0 with `0.2.22`. Only the
+  documents change in `0.2.48`.
 
 ### Added (0.2.47)
 
