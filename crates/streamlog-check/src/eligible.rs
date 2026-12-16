@@ -288,8 +288,20 @@ impl Clause<'_> {
 
 /// Whether the extension of the GPU-eligible `p` needs what v0.12 added (§3.6): relation
 /// positions, or a reachable clause with a negated call, an aggregate or a built-in with an
-/// output. The machines refuse such programs until they evaluate them (W5).
+/// output.
 pub fn needs_v012(prog: &Program, p: &Symbol) -> bool {
+    uses_v012(prog, p, false)
+}
+
+/// Whether the extension of the GPU-eligible `p` needs, of what v0.12 added, more than
+/// negated calls of tables, predicates and tests: relation positions, an aggregate, a
+/// built-in with an output, or a negated call of another built-in. The bulk engine
+/// evaluates negated calls (since 0.2.28, W5 slice 4a), not yet the rest.
+pub fn needs_v012_beyond_negation(prog: &Program, p: &Symbol) -> bool {
+    uses_v012(prog, p, true)
+}
+
+fn uses_v012(prog: &Program, p: &Symbol, negation_allowed: bool) -> bool {
     reach(prog, p).iter().any(|q| {
         prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In))
             || prog.clauses.get(q).into_iter().flatten().any(|c| {
@@ -297,7 +309,13 @@ pub fn needs_v012(prog: &Program, p: &Symbol) -> bool {
                 loop {
                     match g {
                         Goal::True => return false,
-                        Goal::Not(..) | Goal::Agg(..) => return true,
+                        Goal::Agg(..) => return true,
+                        Goal::Not(q, rest) => {
+                            if !negation_allowed || builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
+                                return true;
+                            }
+                            g = rest;
+                        }
                         Goal::Call(q, rest) => {
                             if builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
                                 return true;
@@ -316,21 +334,26 @@ pub fn needs_v012(prog: &Program, p: &Symbol) -> bool {
 /// predicate that only `all`, `once` and `if` query runs as before, whatever the wider
 /// fragment says of it.
 pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
-    query_needs_v012(prog, &[AllKind::Tabled, AllKind::Gpu])
+    query_needing(prog, &[AllKind::Tabled, AllKind::Gpu], needs_v012)
 }
 
-/// As [`bulk_query_needs_v012`], for the `@gpu all` queries alone: the parallel runtime
-/// evaluates `tabled all` over every GPU-eligible predicate, and the bulk engine does not
-/// yet evaluate what v0.12 added (W5, slice 4).
-pub fn gpu_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
-    query_needs_v012(prog, &[AllKind::Gpu])
+/// The first predicate that an `@gpu all` of the program queries and whose extension needs
+/// what the bulk engine does not evaluate yet ([`needs_v012_beyond_negation`]), with the
+/// place of the query: the parallel runtime evaluates `tabled all` over every GPU-eligible
+/// predicate, and the bulk engine negated calls but not yet the rest of v0.12 (W5, slice 4).
+pub fn gpu_query_beyond_negation(prog: &Program) -> Option<(Symbol, String)> {
+    query_needing(prog, &[AllKind::Gpu], needs_v012_beyond_negation)
 }
 
-fn query_needs_v012(prog: &Program, kinds: &[AllKind]) -> Option<(Symbol, String)> {
+fn query_needing(
+    prog: &Program,
+    kinds: &[AllKind],
+    needs: fn(&Program, &Symbol) -> bool,
+) -> Option<(Symbol, String)> {
     let walk = |p: &Proc, place: &str| -> Option<(Symbol, String)> {
         let mut found = None;
         let mut visit = |q: &Query| {
-            if found.is_none() && !is_builtin_symbol(q.pred.as_str()) && needs_v012(prog, &q.pred) {
+            if found.is_none() && !is_builtin_symbol(q.pred.as_str()) && needs(prog, &q.pred) {
                 found = Some((q.pred.clone(), place.to_string()));
             }
         };

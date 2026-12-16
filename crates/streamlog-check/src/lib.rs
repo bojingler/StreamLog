@@ -6,7 +6,10 @@ mod elaborate;
 mod eligible;
 mod typing;
 
-pub use eligible::{bulk_query_needs_v012, gpu_eligible, gpu_query_needs_v012, needs_v012, reach};
+pub use eligible::{
+    bulk_query_needs_v012, gpu_eligible, gpu_query_beyond_negation, needs_v012, needs_v012_beyond_negation,
+    reach,
+};
 pub use typing::{
     CallInstance, Caps, Checker, Delta, Gamma, Notes, Obligations, Sigma, cap_name, ground, mark_ground,
     mark_unify, sig_params,

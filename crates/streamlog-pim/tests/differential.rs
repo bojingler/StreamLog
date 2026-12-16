@@ -398,13 +398,15 @@ fn ext_is_the_relation_the_reference_computes() {
 }
 
 /// Generated stratified programs with negated calls and aggregates (specification v0.12,
-/// register C19): every query gives the events of the reference under `tabled all`, which
-/// the runtime evaluates with `relations.rs`, and under `all`, `once` and `if`, which run
-/// the engine's sub-searches; and `ext(p)` of every predicate, as `relations.rs` computes
-/// it, is the reference's. (`@gpu all` over such predicates is refused by the runtime.)
+/// register C19): every query gives the events of the reference under `tabled all` (with
+/// `relations.rs`, or the extension computed at load where the bulk engine evaluates the
+/// predicate), under `@gpu all` where the predicate has negated calls and no aggregate
+/// (the bulk engine's anti-joins, since 0.2.28; the runtime refuses the others), and under
+/// `all`, `once` and `if`, which run the engine's sub-searches; and `ext(p)` of every
+/// predicate, as `relations.rs` computes it, is the reference's.
 #[test]
 fn generated_v012_queries_give_the_events_of_the_reference() {
-    let (mut compared, mut tabled, mut failures, mut nonempty) = (0, 0, 0, 0);
+    let (mut compared, mut tabled, mut gpu, mut failures, mut nonempty) = (0, 0, 0, 0, 0);
     let (mut negations, mut aggregates) = (0, 0);
     for seed in 0..runs() {
         let fragment = eligible_v012(&mut Rng::new(seed));
@@ -412,20 +414,28 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
         negations += derived.matches('¬').count();
         aggregates += derived.matches("{").count();
         for (i, q) in fragment.queries.iter().enumerate() {
-            for op in ["tabled all", "all", "once", "if"] {
+            for op in ["tabled all", "@gpu all", "all", "once", "if"] {
                 let what = format!("v0.12 seed {seed}, query {i}, `{op}`");
                 let src = match op {
                     "once" | "if" => fragment.program_first(q, op),
                     _ => fragment.program(q, op),
                 };
+                // The bulk engine evaluates negated calls, not yet aggregates (W5, slice 4).
+                if op == "@gpu all"
+                    && load_formal(&src)
+                        .is_ok_and(|p| streamlog_check::gpu_query_beyond_negation(&p).is_some())
+                {
+                    continue;
+                }
                 let (prog, code) = load(&src, &what);
-                let depth_first = op != "tabled all";
+                let depth_first = !matches!(op, "tabled all" | "@gpu all");
+                gpu += (op == "@gpu all") as usize;
                 let Some(expected) = reference_trace(&prog, if depth_first { 600 } else { 10_000 }) else {
                     assert!(depth_first, "{what}: the reference has no outcome\n{src}");
                     continue;
                 };
                 failures += expected.contains("err(fail)") as usize;
-                tabled += !depth_first as usize;
+                tabled += (op == "tabled all") as usize;
                 let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
@@ -436,7 +446,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                 if depth_first {
                     or_parallel(&code, &expected, &what, &src);
                 }
-                if matches!(op, "tabled all" | "all") {
+                if matches!(op, "tabled all" | "@gpu all" | "all") {
                     let mut test_mode = ControlledRun::new(code.clone(), &[])
                         .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
                     let controlled =
@@ -462,10 +472,16 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
         }
     }
     println!(
-        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written; {nonempty} non-empty extensions"
+        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all`, {gpu} with `@gpu all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written; {nonempty} non-empty extensions"
     );
     assert!(
-        tabled > 0 && compared > tabled && failures > 0 && negations > 0 && aggregates > 0 && nonempty > 0,
+        tabled > 0
+            && gpu > 0
+            && compared > tabled + gpu
+            && failures > 0
+            && negations > 0
+            && aggregates > 0
+            && nonempty > 0,
         "the generated v0.12 programs are not varied enough"
     );
 }

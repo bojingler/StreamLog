@@ -10,16 +10,46 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.27` (2026-12-16), the twenty-seventh push after the release `0.2.0`; `0.2.26`
+Version `0.2.28` (2026-12-16), the twenty-eighth push after the release `0.2.0`; `0.2.27`
 to `0.2.1` came before. The reference machine runs specification v0.12, which its author
 issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
 runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
-v0.12 makes eligible; `streamlog explain` shows their derivations. The bulk engine does not
-evaluate those predicates yet, so the parallel runtime refuses an `@gpu all` over one, with
-a message, and `streamlog plan` refuses them. Work on `0.3.0` has begun: the proofs of the bulk
+v0.12 makes eligible; `streamlog explain` shows their derivations. The bulk engine
+evaluates negated calls, on every device; it does not evaluate aggregates, computed values
+and relation arguments yet, so the parallel runtime refuses an `@gpu all` over a predicate
+with those, with a message, and `streamlog plan` refuses them. Work on `0.3.0` has begun: the proofs of the bulk
 layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
 W5).
+
+### Added (0.2.28)
+
+- **W5, fourth slice, first part: negated calls on the bulk engine.** A rule of
+  `streamlog_delta::datalog` may have negated atoms (`Atom::negated`): their variables are
+  bound by the atoms before them, their relations lie in components below, and they keep
+  the rows so far whose values match no row. On a device a negated atom is an anti-join
+  made of the existing primitives (its rows sorted and made distinct, then `difference` on
+  the key columns), so no device needed a new kernel and `docs/device-abi.md` changed only
+  in its description of `ext(p)`. A negated test becomes the inverse test. The definition,
+  `naive`, evaluates the strata one after the other (`datalog::strata`); a rule that
+  negates a predicate of its own component is refused. The parallel runtime now evaluates
+  `@gpu all` over a predicate whose only addition of v0.12 is negated calls
+  (`streamlog_check::needs_v012_beyond_negation`; `gpu_query_beyond_negation` finds the
+  queries still refused), computes such predicates at load like the others, and `plan`
+  shows a negated call as an anti-join. `conform` on the parallel runtime: 319 cases (G22,
+  G23 and G24 under `@gpu all` now run), 16 runs not yet made, on every device.
+- Tests: `device check` draws negated atoms into its random rules (292 in the 600 rule sets
+  of `tests/datalog.rs`), so every device's check compares its anti-joins with the
+  definition; `tests/datalog.rs` has worked cases (a recursive predicate negated, repeated
+  variables, ground negated atoms, a constant no table has) and the refusals;
+  `tests/differential.rs` runs the generated v0.12 queries under `@gpu all` too (787 of
+  4,233 runs); `streamlog-devices/tests/programs.rs` runs generated v0.12 programs with
+  negated calls on every device; `tests/plan.rs` shows the anti-join and the inverse test.
+  Faults injected on 2026-12-16 (the anti-join keeping every row; the negation of `naive`
+  inverted) fail `device check` on every device, and the first also G22–G24. Run on
+  2026-12-16: `cpu`, `cores`, `opencl` and `cuda` on an RTX 4090 under Linux, `metal` and
+  `opencl` on the M4 Max (`device check`, `conform` with 319 cases, the generated programs);
+  not on the two RTX 5090 under Windows.
 
 ### Added (0.2.27)
 

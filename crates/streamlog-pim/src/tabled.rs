@@ -5,6 +5,10 @@
 //! of its calls restricted to the facts that the previous round added, so no derivation is
 //! repeated from old facts alone. The result is the least fixpoint of `T_p`, the same set
 //! that the reference machine obtains by naive iteration.
+//!
+//! The predicates with negated calls (specification v0.12) and nothing else of v0.12 are
+//! part of the rules for the bulk engine ([`rules`]), which evaluates them by strata; by
+//! terms ([`extensions`]) they are evaluated by `relations`, by instances and components.
 
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
@@ -131,16 +135,18 @@ fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String>
     }
 }
 
-/// The GPU-eligible predicates of a program: the tables with their rows, and the derived
-/// predicates.
+/// The GPU-eligible predicates of a program that the bulk engine evaluates: the tables
+/// with their rows, and the derived predicates.
 fn eligible(prog: &Program) -> (BTreeMap<Symbol, Vec<Vec<Term>>>, Vec<&Symbol>) {
     let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
     let mut derived: Vec<&Symbol> = Vec::new();
-    // A predicate that is eligible only by v0.12 is left out: a `tabled all` of it is
-    // evaluated when it asks (`relations`), and no `@gpu all` names it (`load` and
+    // A predicate that needs more of v0.12 than negated calls is left out: a `tabled all` of
+    // it is evaluated when it asks (`relations`), and no `@gpu all` names it (`load` and
     // `rules_with_origins` refuse the program otherwise).
-    for p in
-        prog.preds.keys().filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012(prog, p))
+    for p in prog
+        .preds
+        .keys()
+        .filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012_beyond_negation(prog, p))
     {
         if prog.preds[p].kind == PredKind::Table {
             tables.insert(p.clone(), prog.tables.get(p).cloned().unwrap_or_default());
@@ -234,9 +240,9 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_needs_v012(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_beyond_negation(prog) {
         return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet"
+            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates, which the bulk engine does not evaluate yet"
         ));
     }
     let (tables, derived) = eligible(prog);
@@ -249,7 +255,11 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
     for p in derived {
         'clauses: for (index, clause) in prog.clauses.get(p).into_iter().flatten().enumerate() {
             let mut classes = Classes::default();
+            // The calls and tests, each with whether its two arguments are swapped, and the
+            // negated calls, which come after them: a negated call binds nothing, so where it
+            // stands among the others changes no row.
             let mut calls = Vec::new();
+            let mut negated = Vec::new();
             let mut goal = &clause.body;
             loop {
                 goal = match goal {
@@ -262,29 +272,64 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
                         rest
                     }
                     Goal::Call(q, rest) => {
-                        calls.push(q);
+                        calls.push((q.pred.clone(), &q.args, false));
                         rest
                     }
-                    Goal::Not(..) | Goal::Agg(..) => {
+                    // A negated test is the inverse test, its arguments swapped where the
+                    // order is strict: ¬(a < b) is b ≤ a.
+                    Goal::Not(q, rest) => {
+                        let inverse = match q.pred.as_str() {
+                            "ord::lt" => Some(("ord::le", true)),
+                            "ord::le" => Some(("ord::lt", true)),
+                            "ord::eq" => Some(("ord::ne", false)),
+                            "ord::ne" => Some(("ord::eq", false)),
+                            _ => None,
+                        };
+                        match inverse {
+                            Some((test, swapped)) => {
+                                calls.push((Symbol::new(test), &q.args, swapped));
+                            }
+                            None if builtin(q.pred.as_str()).is_some() => {
+                                return Err(format!(
+                                    "in a clause of `{p}`: the bulk engine does not evaluate the negated call of `{}` (specification v0.12)",
+                                    q.pred
+                                ));
+                            }
+                            None => negated.push(q),
+                        }
+                        rest
+                    }
+                    Goal::Agg(..) => {
                         return Err(format!(
-                            "in a clause of `{p}`: the bulk engine does not evaluate negated calls and aggregates yet (specification v0.12)"
+                            "in a clause of `{p}`: the bulk engine does not evaluate aggregates yet (specification v0.12)"
                         ));
                     }
                 };
             }
             // The atoms are made when every equation is known.
-            let mut atom = |pred: &Symbol, args: &mut dyn Iterator<Item = Term>| -> Result<Atom, String> {
+            let mut atom = |pred: &Symbol,
+                            args: &mut dyn Iterator<Item = Term>,
+                            negated: bool|
+             -> Result<Atom, String> {
                 let args: Result<Vec<Slot>, String> = args.map(|t| classes.slot(&t)).collect();
                 Ok(Atom {
                     pred: pred.clone(),
                     args: args.map_err(|why| format!("in a clause of `{p}`, {why}"))?,
+                    negated,
                 })
             };
             let mut body = Vec::new();
-            for q in calls {
-                body.push(atom(&q.pred, &mut q.args.iter().cloned())?);
+            for (pred, args, swapped) in calls {
+                let mut args: Vec<Term> = args.clone();
+                if swapped {
+                    args.reverse();
+                }
+                body.push(atom(&pred, &mut args.into_iter(), false)?);
             }
-            let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())))?;
+            for q in negated {
+                body.push(atom(&q.pred, &mut q.args.iter().cloned(), true)?);
+            }
+            let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())), false)?;
             out.rules.push(Rule { head, body });
             origins.push((p.clone(), index));
         }
@@ -310,9 +355,12 @@ pub fn extensions_from(
 
 /// `ext(p)` for every GPU-eligible predicate of the program, each in ascending canonical
 /// order. The eligible predicates are closed under reachability (§3.6), so one fixpoint
-/// over all of them gives each its own.
+/// over all of them gives each its own; those with negated calls are not monotone and are
+/// evaluated by `relations`, by components, after it.
 pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
-    let (tables, derived) = eligible(prog);
+    let (tables, all) = eligible(prog);
+    let (derived, negating): (Vec<&Symbol>, Vec<&Symbol>) =
+        all.into_iter().partition(|p| !streamlog_check::needs_v012(prog, p));
 
     let mut full: BTreeMap<Symbol, Rows> = derived.iter().map(|p| ((*p).clone(), Rows::new())).collect();
     let mut delta: BTreeMap<Symbol, Rows> = full.clone();
@@ -355,10 +403,21 @@ pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, St
     }
 
     let mut out = tables;
+    let ascending = |rows: &mut Vec<Vec<Term>>| {
+        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+    };
     for (p, rows) in full {
         let mut rows: Vec<Vec<Term>> = rows.into_iter().collect();
-        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+        ascending(&mut rows);
         out.insert(p, rows);
+    }
+    if !negating.is_empty() {
+        let relations = crate::relations::Relations::new(prog, negating.iter().copied());
+        for p in negating {
+            let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
+            ascending(&mut rows);
+            out.insert(p.clone(), rows);
+        }
     }
     Ok(out)
 }

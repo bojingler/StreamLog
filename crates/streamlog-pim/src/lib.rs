@@ -147,14 +147,15 @@ pub fn load_with(
 }
 
 /// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), and
-/// `tabled all` evaluates `ext(p)(V̄)` of every GPU-eligible predicate ([`relations`]), but
-/// until the bulk engine evaluates what v0.12 added (W5, slice 4), a program with an `@gpu
-/// all` on a predicate that only v0.12 makes eligible is refused when it is loaded. Such a
-/// predicate still runs under `tabled all`, `all`, `once` and `if`.
+/// `tabled all` evaluates `ext(p)(V̄)` of every GPU-eligible predicate ([`relations`]); the
+/// bulk engine evaluates negated calls (W5, slice 4a), but until it evaluates the rest of
+/// what v0.12 added, a program with an `@gpu all` on a predicate that needs it is refused
+/// when it is loaded. Such a predicate still runs under `tabled all`, `all`, `once` and
+/// `if`.
 fn refuse_v012(prog: &Program) -> Result<(), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_needs_v012(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_beyond_negation(prog) {
         return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet; `tabled all` evaluates it"
+            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates, which the bulk engine does not evaluate yet; `tabled all` evaluates it"
         ));
     }
     Ok(())

@@ -23,7 +23,7 @@ use streamlog_core::{Label, Program};
 use streamlog_delta::{Answer, Engine, Request};
 use streamlog_devices::xpu::{Route, Xpu};
 use streamlog_devices::{engine, extensions, probe, xpu_engine, xpu_members};
-use streamlog_gen::{Eligible, Rng, eligible};
+use streamlog_gen::{Eligible, Rng, eligible, eligible_v012};
 use streamlog_harness::{Shape, SharedLog, check_record, run_default};
 use streamlog_pim::code::Code;
 use streamlog_pim::{Batching, Config, ControlledRun, Event, Machine as Pim, Policy};
@@ -129,6 +129,36 @@ fn tasks(fragment: &Eligible) -> Vec<String> {
     out
 }
 
+/// One program of a single task on `device`, under the machine's own scheduler and under
+/// the controlled harness, against the reference: whether it ends in `err(fail)`, and
+/// whether it reports rows.
+fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, bool) {
+    let (prog, code) = load(src, device, what);
+    let expected = reference(&prog, what);
+    let failure = expected.iter().any(|l| l == "err(fail)");
+    let nonempty = expected.iter().any(|l| l.contains("!{") && !l.contains("!{}"));
+    let on_device = engine(device, &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
+
+    // Under the machine's own scheduler: the flush conditions fire by themselves.
+    let config =
+        Config { workers: 1 + (seed % 4) as usize, engine: Some(on_device.clone()), ..Config::default() };
+    let (labels, _) = device_run(&code, config, &named(device), what);
+    assert_eq!(labels, expected, "{what}: the runtime differs from the reference\n{src}");
+
+    // Under the controlled harness, every request in a batch of its own.
+    let mut test_mode = ControlledRun::on(code.clone(), &[], Batching::Separate, Some(on_device))
+        .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+    let controlled = run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+    let mut expected_trace = expected.clone();
+    expected_trace.push("✓".into());
+    assert_eq!(controlled.trace(), expected_trace.join(" "), "{what}: the harness differs\n{src}");
+    assert_eq!(test_mode.device_diagnostics(), Vec::<String>::new(), "{what}: the device failed");
+    let log = test_mode.test_log().expect("a record");
+    check_record(&log, &Shape::Separate(vec![])).unwrap_or_else(|e| panic!("{what}: {e}\n{log}"));
+    assert!(log.batches.iter().all(|b| named(device).contains(&b.device.as_str())), "{what}\n{log}");
+    (failure, nonempty)
+}
+
 #[test]
 fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
     for device in devices() {
@@ -138,40 +168,9 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
             for (i, task) in tasks(&fragment).iter().enumerate() {
                 let what = format!("`{device}`, seed {seed}, task {i}");
                 let src = format!("{}\nmain = {task}\n", fragment.decls);
-                let (prog, code) = load(&src, device, &what);
-                let expected = reference(&prog, &what);
-                failures += expected.iter().any(|l| l == "err(fail)") as usize;
-                nonempty += expected.iter().any(|l| l.contains("!{") && !l.contains("!{}")) as usize;
-                let on_device = engine(device, &code.extensions()).unwrap_or_else(|e| panic!("{what}: {e}"));
-
-                // Under the machine's own scheduler: the flush conditions fire by themselves.
-                let config = Config {
-                    workers: 1 + (seed % 4) as usize,
-                    engine: Some(on_device.clone()),
-                    ..Config::default()
-                };
-                let (labels, _) = device_run(&code, config, &named(device), &what);
-                assert_eq!(labels, expected, "{what}: the runtime differs from the reference\n{src}");
-
-                // Under the controlled harness, every request in a batch of its own.
-                let mut test_mode = ControlledRun::on(code.clone(), &[], Batching::Separate, Some(on_device))
-                    .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-                let controlled =
-                    run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-                let mut expected_trace = expected.clone();
-                expected_trace.push("✓".into());
-                assert_eq!(
-                    controlled.trace(),
-                    expected_trace.join(" "),
-                    "{what}: the harness differs\n{src}"
-                );
-                assert_eq!(test_mode.device_diagnostics(), Vec::<String>::new(), "{what}: the device failed");
-                let log = test_mode.test_log().expect("a record");
-                check_record(&log, &Shape::Separate(vec![])).unwrap_or_else(|e| panic!("{what}: {e}\n{log}"));
-                assert!(
-                    log.batches.iter().all(|b| named(device).contains(&b.device.as_str())),
-                    "{what}\n{log}"
-                );
+                let (failure, rows) = compare(device, &src, seed, &what);
+                failures += failure as usize;
+                nonempty += rows as usize;
                 compared += 1;
             }
         }
@@ -179,6 +178,36 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
             "`{device}`: {compared} programs compared; {failures} end in err(fail), {nonempty} report rows"
         );
         assert!(compared > 0 && failures > 0 && nonempty > 0, "the generated queries are not varied enough");
+    }
+}
+
+/// Specification v0.12: generated stratified programs, their queries of predicates with
+/// negated calls (and no aggregate, which the bulk engine does not evaluate yet), on every
+/// device: `ext(p)` by anti-joins on the device, the same as on `cores` at load, and the
+/// events of the reference.
+#[test]
+fn a_generated_query_with_negated_calls_gives_the_events_of_the_reference_on_every_device() {
+    for device in devices() {
+        let (mut compared, mut negating, mut nonempty) = (0, 0, 0);
+        for seed in 0..runs() {
+            let fragment = eligible_v012(&mut Rng::new(3000 + seed));
+            for (i, task) in tasks(&fragment).iter().enumerate() {
+                let src = format!("{}\nmain = {task}\n", fragment.decls);
+                let Ok(prog) = streamlog_syntax::load_formal(&src) else { panic!("{src}") };
+                if streamlog_check::gpu_query_beyond_negation(&prog).is_some() {
+                    continue;
+                }
+                let what = format!("`{device}`, v0.12 seed {seed}, task {i}");
+                let (_, rows) = compare(device, &src, seed, &what);
+                negating += streamlog_check::bulk_query_needs_v012(&prog).is_some() as usize;
+                nonempty += rows as usize;
+                compared += 1;
+            }
+        }
+        eprintln!(
+            "`{device}`: {compared} v0.12 programs compared, {negating} with negated calls; {nonempty} report rows"
+        );
+        assert!(compared > 0 && negating > 0 && nonempty > 0, "the generated queries are not varied enough");
     }
 }
 

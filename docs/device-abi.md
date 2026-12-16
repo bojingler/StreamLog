@@ -165,6 +165,15 @@ with that atom reading the delta and the others the full relations. The iteratio
 when a round adds nothing. A table that would exceed 2²⁶ rows is an error, never a wrong
 relation.
 
+A negated atom (specification v0.12, since 0.2.28) is an anti-join, made of the primitives
+above, so no device needs a kernel of its own for it: the rows of its relation that fit it
+(`matches`, `scan`, `compact`, `project`), as columns of its variables, sorted and made
+distinct (`sort`, `gather`, `unique`), and the rows so far whose values at those variables
+are none of them (`difference` on their key columns, then `scan`, `compact`, `gather`). Its
+variables are bound by the atoms before it, and its relation belongs to a component below,
+complete; the rules are stratified, and a rule that negates a predicate of its own
+component is refused. A negated test is the inverse test, decided like any other.
+
 The derived predicates are evaluated by the strongly connected components of their
 dependency graph, each component after the components it reads, whose relations are then
 complete and read like tables. "An atom on a derived predicate" above means an atom on a

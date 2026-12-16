@@ -415,13 +415,17 @@ struct Suite<'o> {
 }
 
 impl Suite<'_> {
-    /// Whether this machine runs a case of what specification v0.12 adds with the operator
-    /// `op` (empty for a case without one): the reference machine runs them all (since
-    /// 0.2.24); the parallel runtime runs negated calls and aggregates in its pure engine
-    /// (since 0.2.25) and `tabled all` over the predicates that only v0.12 makes eligible
-    /// (since 0.2.26), but not yet `@gpu all` over them (W5, slice 4).
-    fn runs_v012(&self, op: &str) -> bool {
-        self.options.target == Target::Psi || op != "@gpu all"
+    /// Whether this machine runs a case of what specification v0.12 adds, the program `src`
+    /// with the operator `op` (empty for a case without one): the reference machine runs
+    /// them all (since 0.2.24); the parallel runtime runs negated calls and aggregates in its
+    /// pure engine (since 0.2.25), `tabled all` over the predicates that only v0.12 makes
+    /// eligible (since 0.2.26), and `@gpu all` over those whose only addition is negated
+    /// calls (since 0.2.28), but not yet over the others (W5, slice 4).
+    fn runs_v012(&self, op: &str, src: &str) -> bool {
+        self.options.target == Target::Psi
+            || op != "@gpu all"
+            || streamlog_syntax::load_formal(src)
+                .is_ok_and(|prog| streamlog_check::gpu_query_beyond_negation(&prog).is_none())
     }
 
     /// The fixtures, one after the other.
@@ -605,7 +609,7 @@ impl Suite<'_> {
     fn table(&mut self, fixtures: &[&str], table: &str, v012: bool) -> Result<(), String> {
         let fixture = self.fixtures(fixtures)?;
         for (name, p0, script) in rows(&self.read(table)?)? {
-            if v012 && !self.runs_v012("") {
+            if v012 && !self.runs_v012("", "") {
                 self.report.not_yet(&name);
                 continue;
             }
@@ -648,7 +652,8 @@ impl Suite<'_> {
         let fixture = self.fixtures(fixtures)?;
         for (name, program, events) in rows(&self.read(cases)?)? {
             for op in operators(&name, &program) {
-                if v012 && !self.runs_v012(op) {
+                let src = format!("{fixture}\nmain = {prefix} {}\n", program.replace("OP", op));
+                if v012 && !self.runs_v012(op, &src) {
                     self.report.not_yet(&if op.is_empty() {
                         name.clone()
                     } else {
@@ -656,7 +661,6 @@ impl Suite<'_> {
                     });
                     continue;
                 }
-                let src = format!("{fixture}\nmain = {prefix} {}\n", program.replace("OP", op));
                 let result = self.subject(&src).and_then(|subject| {
                     let required = subject.events(&events)?;
                     let (trace, batched) = subject.default_script(&[], &[])?;
@@ -720,7 +724,7 @@ impl Suite<'_> {
             };
             for (script_name, script) in named(&case, "script") {
                 for (shape_name, batching, shape) in &shapes {
-                    if v012 && !self.runs_v012(op) {
+                    if v012 && !self.runs_v012(op, &format!("{fixture}\n{}", case.replace("OP", op))) {
                         self.report.not_yet(&format!("{name} {script_name} with {op}{shape_name}"));
                         continue;
                     }
@@ -808,7 +812,7 @@ pub fn conform(options: &Options) -> ExitCode {
     println!("{cases} cases, {failed} failed");
     if deferred > 0 {
         println!(
-            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `@gpu all` over the predicates that only v0.12 makes eligible follows, with the bulk engine)"
+            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `@gpu all` over predicates with aggregates, computed values or relation positions follows, with the bulk engine)"
         );
     }
     if options.target == Target::Psi {

@@ -172,11 +172,14 @@ Notes.
   negated call or an aggregate whose search never ends leaves its task searching. A
   `tabled all` over a predicate that only v0.12 makes eligible runs on both machines (the
   parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
-  values of the relation positions, and keeps it for the run); an `@gpu all` over one runs
-  on the reference machine only, and the parallel runtime refuses it with a message that
-  says so, until the bulk engine evaluates it. `streamlog explain` shows the derivations of
-  their answers (0.2.27, *Explanations*); `streamlog plan`, which shows the bulk engine's
-  evaluation, refuses them until that engine evaluates them.
+  values of the relation positions, and keeps it for the run). An `@gpu all` over one
+  runs on both machines if what it adds is negated calls (the parallel runtime since
+  0.2.28: the bulk engine evaluates a negated call as an anti-join, on every device); over
+  one with aggregates, computed values or relation positions it runs on the reference
+  machine only, and the parallel runtime refuses it with a message that says so, until the
+  bulk engine evaluates those. `streamlog explain` shows the derivations of their answers
+  (0.2.27, *Explanations*); `streamlog plan`, which shows the bulk engine's evaluation,
+  shows a negated call as an anti-join and refuses the others.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1198,7 +1201,10 @@ it: after its equations are solved, so equal variables are one, numbered `x1`, `
 a constant stands where a variable was equated to it. Its atoms are evaluated in the order
 they are written, there being no optimizer: the first is scanned, each later one joined to
 the rows so far on the variables they share (a product if they share none); constants and
-repeated variables select rows; a test is applied as soon as its variables are bound. In a
+repeated variables select rows; a test is applied as soon as its variables are bound; a
+negated call (v0.12, since 0.2.28) is an anti-join, `¬path(a, x1)  anti-join on x1: keeps
+the rows that match no row; complete, from an earlier component`, and a negated test is
+shown as the inverse test (`¬(b < x)` as `ord::le(x1, b)`). In a
 recursive component a rule is evaluated in the first round as written, and from the second
 round once for each of its atoms on a predicate of the component, that atom reading only
 the rows the last round added (semi-naive evaluation), so a rule that reads no predicate
@@ -1581,7 +1587,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.27 (alpha), commit ed2034c, specification v0.11
+streamlog 0.2.28 (alpha), commit a868d38, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

@@ -491,11 +491,12 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // `all`; G32 with the four scripts of G12, for `tabled all` and `@gpu all`): the
     // reference machine runs them all. The parallel runtime runs B28–B34 and the ten cases
     // with `all` (0.2.25), the eleven with `tabled all` and G32's four scripts with it
-    // (0.2.26), not yet those with `@gpu all` (W5, slice 4), where `@gpu all` of G32 would
-    // run in both batch shapes.
+    // (0.2.26), and the three of negated calls, G22–G24, with `@gpu all` (0.2.28); not yet
+    // the other eight with `@gpu all` (W5, slice 4), nor G32's, which would run in both
+    // batch shapes.
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
-    let v012_pim_run = 7 + 10 + 11 + 4;
-    let v012_pim_deferred = 11 + 4 * 2;
+    let v012_pim_run = 7 + 10 + 11 + 4 + 3;
+    let v012_pim_deferred = 8 + 4 * 2;
     for (machine, cases, deferred) in
         [("pim", cases + 6 + v012_pim_run, v012_pim_deferred), ("psi", cases + v012_psi, 0)]
     {

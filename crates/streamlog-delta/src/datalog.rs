@@ -27,6 +27,15 @@
 //! that atom reading the delta and the others the full relations, so no derivation is
 //! repeated from old rows alone.
 //!
+//! **Negated atoms** (specification v0.12, §3.6). An atom may be negated: it holds of the
+//! rows so far whose values at its variables are no row of its relation. Its variables are
+//! bound by the atoms before it, and it binds nothing, as a test does. Its relation belongs
+//! to a component below (the rules are stratified), so it is read complete. On the device it
+//! is an anti-join: the rows of the relation that fit the atom, as columns of its
+//! variables, sorted and made distinct (`sort`, `gather`, `unique`), and the rows so far
+//! whose values at those variables are none of them (`difference`, then `scan`, `compact`,
+//! `gather`). [`naive`] evaluates the strata one after the other.
+//!
 //! **By components.** The derived predicates are evaluated by the strongly connected
 //! components of their dependency graph (`p` depends on `q` if a rule for `p` has an atom
 //! on `q`), each after the components it depends on, whose relations it then reads as
@@ -78,6 +87,9 @@ pub enum Slot {
 pub struct Atom {
     pub pred: Symbol,
     pub args: Vec<Slot>,
+    /// A negated atom `¬q(ū)` of the body (specification v0.12): its relation has no row
+    /// of its values. Never a test, never the head.
+    pub negated: bool,
 }
 
 /// `head :- body`. Every variable of the head occurs in the body.
@@ -121,7 +133,36 @@ impl Rules {
             if test_of(&rule.head.pred).is_some() {
                 return Err(format!("a rule for the test `{}`", rule.head.pred));
             }
+            if rule.head.negated {
+                return Err(format!("the head of a rule of `{}` is negated", rule.head.pred));
+            }
             for atom in rule.body.iter().chain([&rule.head]) {
+                if atom.negated {
+                    if test_of(&atom.pred).is_some() {
+                        return Err(format!("the test `{}` is negated: write the inverse test", atom.pred));
+                    }
+                    let arity = *self.arity.get(&atom.pred).ok_or(format!("`{}` has no arity", atom.pred))?;
+                    if atom.args.len() != arity {
+                        return Err(format!(
+                            "`{}` has {arity} arguments, not {}",
+                            atom.pred,
+                            atom.args.len()
+                        ));
+                    }
+                    for arg in &atom.args {
+                        match arg {
+                            Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                            Slot::Var(v) if !bound.contains(v) => {
+                                return Err(format!(
+                                    "a negated atom of a rule of `{}` reads a variable that no atom before it binds",
+                                    rule.head.pred
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
                 if test_of(&atom.pred).is_some() {
                     if atom.args.len() != 2 {
                         return Err(format!("the test `{}` has two arguments", atom.pred));
@@ -176,6 +217,20 @@ fn satisfy(
     found: &mut dyn FnMut(&[Option<Term>]),
 ) {
     let Some(atom) = body.get(at) else { return found(env) };
+    if atom.negated {
+        let row: Option<Vec<Term>> = atom
+            .args
+            .iter()
+            .map(|s| match s {
+                Slot::Const(c) => Some(c.clone()),
+                Slot::Var(v) => env[*v].clone(),
+            })
+            .collect();
+        if row.is_some_and(|row| !relations.get(&atom.pred).is_some_and(|rows| rows.contains(&row))) {
+            satisfy(body, at + 1, env, relations, found);
+        }
+        return;
+    }
     if let Some(op) = test_of(&atom.pred) {
         let value = |s: &Slot| match s {
             Slot::Const(c) => Some(c.clone()),
@@ -218,20 +273,65 @@ fn ascending(rows: BTreeSet<Vec<Term>>) -> Vec<Vec<Term>> {
     rows
 }
 
-/// The definition: `T_p` iterated from the empty relations until nothing is added. The
-/// derived predicates with their rows, ascending in the canonical order.
+/// The stratum of every derived predicate: the least numbers with `s(p) ≥ s(q)` where a
+/// rule for `p` has an atom on `q`, and `s(p) > s(q)` where that atom is negated (§1.6).
+/// Without negated atoms every stratum is 0. An error if there are none: a negated atom on
+/// a predicate that depends on the rule's own.
+pub fn strata(rules: &Rules) -> Res<BTreeMap<Symbol, usize>> {
+    let mut strata: BTreeMap<Symbol, usize> = rules.derived().map(|p| (p.clone(), 0)).collect();
+    let most = strata.len();
+    loop {
+        let mut changed = false;
+        for rule in &rules.rules {
+            for atom in &rule.body {
+                let Some(&below) = strata.get(&atom.pred) else { continue };
+                let need = below + usize::from(atom.negated);
+                let head = strata
+                    .get_mut(&rule.head.pred)
+                    .ok_or(format!("`{}` is no derived predicate", rule.head.pred))?;
+                if *head < need {
+                    if need > most {
+                        return Err(format!(
+                            "`{}` depends on its own negation: the rules are not stratified",
+                            rule.head.pred
+                        ));
+                    }
+                    *head = need;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(strata);
+        }
+    }
+}
+
+/// The definition: the strata one after the other, each by `T_p` iterated until nothing is
+/// added, with the strata below complete (the perfect model of §3.6; without negated atoms
+/// one stratum, the least model). The derived predicates with their rows, ascending in the
+/// canonical order.
 pub fn naive(rules: &Rules) -> Res<BTreeMap<Symbol, Vec<Vec<Term>>>> {
     rules.check()?;
+    let strata = strata(rules)?;
     let mut relations: Relations =
         rules.tables.iter().map(|(p, rows)| (p.clone(), rows.iter().cloned().collect())).collect();
     for p in rules.derived() {
         relations.insert(p.clone(), BTreeSet::new());
     }
+    for stratum in 0..=strata.values().max().copied().unwrap_or(0) {
+        naive_stratum(rules, &strata, stratum, &mut relations);
+    }
+    Ok(rules.derived().map(|p| (p.clone(), ascending(relations.remove(p).unwrap_or_default()))).collect())
+}
+
+/// `T_p` of the rules of one stratum, iterated until nothing is added.
+fn naive_stratum(rules: &Rules, strata: &BTreeMap<Symbol, usize>, stratum: usize, relations: &mut Relations) {
     loop {
         let mut added: Vec<(Symbol, Vec<Term>)> = Vec::new();
-        for rule in &rules.rules {
+        for rule in rules.rules.iter().filter(|r| strata.get(&r.head.pred) == Some(&stratum)) {
             let mut env = vec![None; variables(rule)];
-            satisfy(&rule.body, 0, &mut env, &relations, &mut |env| {
+            satisfy(&rule.body, 0, &mut env, relations, &mut |env| {
                 let row: Vec<Term> = rule
                     .head
                     .args
@@ -247,13 +347,12 @@ pub fn naive(rules: &Rules) -> Res<BTreeMap<Symbol, Vec<Vec<Term>>>> {
             });
         }
         if added.is_empty() {
-            break;
+            return;
         }
         for (p, row) in added {
             relations.get_mut(&p).expect("a derived predicate").insert(row);
         }
     }
-    Ok(rules.derived().map(|p| (p.clone(), ascending(relations.remove(p).unwrap_or_default()))).collect())
 }
 
 // -- on a device ------------------------------------------------------------------------
@@ -323,6 +422,8 @@ struct Step {
     pattern: Vec<(u32, u32)>,
     /// The distinct variables, each with the column of its first occurrence.
     vars: Vec<(usize, usize)>,
+    /// An anti-join: the rows so far whose values at `vars` are no row that fits.
+    negated: bool,
 }
 
 enum HeadSlot {
@@ -433,6 +534,12 @@ impl<D: Device> Evaluator<'_, D> {
                     || rule.checks.iter().any(|c| c.at >= i && c.reads(v))
             };
             let selected = self.select(source, step)?;
+            if step.negated {
+                if !self.without(&mut acc, &selected, step)? || !self.tested(rule, i, &mut acc)? {
+                    return Ok(None);
+                }
+                continue;
+            }
             if selected.rows == 0 {
                 return Ok(None);
             }
@@ -535,6 +642,41 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(Some(head))
     }
 
+    /// A negated atom, with `selected` the rows of its relation that fit it: keeps the rows
+    /// so far whose values at its variables are none of them; `false` if no row is left.
+    /// Before every positive atom (no rows so far) the atom is ground: it holds if no row
+    /// fits.
+    fn without(
+        &self,
+        acc: &mut Option<(Table<D>, Vec<usize>)>,
+        selected: &Table<D>,
+        step: &Step,
+    ) -> Res<bool> {
+        let Some((rows, vars)) = acc.as_mut() else { return Ok(selected.rows == 0) };
+        if selected.rows == 0 {
+            return Ok(true);
+        }
+        // Both sides as the atom's variables, in its order; the zeros make a ground atom a
+        // key of one column, which every row has when the atom holds of nothing.
+        let cols: Vec<usize> = step
+            .vars
+            .iter()
+            .map(|(v, _)| {
+                vars.iter()
+                    .position(|w| w == v)
+                    .map(|c| 1 + c)
+                    .ok_or("a variable of a negated atom was dropped")
+            })
+            .collect::<Result<_, _>>()?;
+        let key = self.columns(rows, &cols)?;
+        let sorted = self.sorted(selected)?;
+        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
+        let absent = self.flagged(&sorted, &first)?;
+        let flags = self.device.difference(&key.data, key.rows, &absent.data, absent.rows, key.cols)?;
+        *rows = self.flagged(rows, &flags)?;
+        Ok(rows.rows > 0)
+    }
+
     /// Applies the tests of the rule that are due after step `i` to the rows so far;
     /// `false` if no row is left.
     fn tested(&self, rule: &Compiled, i: usize, acc: &mut Option<(Table<D>, Vec<usize>)>) -> Res<bool> {
@@ -603,7 +745,7 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
     'rules: for rule in &rules.rules {
         let mut steps: Vec<Step> = Vec::new();
         let mut checks = Vec::new();
-        for atom in &rule.body {
+        'atoms: for atom in &rule.body {
             if let Some(op) = test_of(&atom.pred) {
                 let (left, right) = (&atom.args[0], &atom.args[1]);
                 if let (Slot::Const(a), Slot::Const(b)) = (left, right) {
@@ -631,7 +773,10 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
                 pattern.push(match arg {
                     Slot::Const(c) => match dictionary.code(c) {
                         Some(code) => (CONST, code),
-                        // A constant that no table and no rule has: the rule derives nothing.
+                        // A constant that no table and no rule has: a negated atom with it
+                        // holds of every row, and a positive one makes the rule derive
+                        // nothing.
+                        None if atom.negated => continue 'atoms,
                         None => continue 'rules,
                     },
                     Slot::Var(v) => match vars.iter().find(|(w, _)| w == v) {
@@ -643,7 +788,7 @@ fn compile(rules: &Rules, dictionary: &Dictionary) -> Res<Vec<Compiled>> {
                     },
                 });
             }
-            steps.push(Step { pred: atom.pred.clone(), pattern, vars });
+            steps.push(Step { pred: atom.pred.clone(), pattern, vars, negated: atom.negated });
         }
         let slots = rule.head.args.iter().map(|arg| match arg {
             Slot::Var(v) => Some(HeadSlot::Var(*v)),
@@ -728,6 +873,17 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
     let mut of: BTreeMap<&Symbol, usize> = BTreeMap::new();
     for (c, component) in components.iter().enumerate() {
         of.extend(component.preds.iter().map(|p| (p, c)));
+    }
+    // A negated atom reads a component below its rule's, which is then complete.
+    for rule in &compiled {
+        for step in rule.steps.iter().filter(|s| s.negated) {
+            if of.get(&step.pred).is_some_and(|c| of.get(&rule.head) == Some(c)) {
+                return Err(format!(
+                    "a rule of `{}` negates `{}` of its own component: the rules are not stratified",
+                    rule.head, step.pred
+                ));
+            }
+        }
     }
     let mut own: Vec<Vec<&Compiled>> = vec![Vec::new(); components.len()];
     for rule in &compiled {
@@ -1102,8 +1258,11 @@ fn component<D: Device>(
         // The head rows of the round, per predicate.
         let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
         for &rule in own {
-            let inside: Vec<usize> =
-                (0..rule.steps.len()).filter(|i| full.contains_key(&rule.steps[*i].pred)).collect();
+            // A negated atom reads a component below, complete (`evaluate_spread_within`
+            // refuses one inside its own).
+            let inside: Vec<usize> = (0..rule.steps.len())
+                .filter(|i| !rule.steps[*i].negated && full.contains_key(&rule.steps[*i].pred))
+                .collect();
             // In the first round a rule is evaluated once; the relations of the component
             // are empty then. Later, once for each atom on a predicate of the component,
             // which reads the delta; atoms on other predicates read complete relations.
@@ -1120,7 +1279,9 @@ fn component<D: Device>(
                             .ok_or(format!("`{}` was read before it was computed", step.pred))?,
                     );
                 }
-                if sources.iter().any(|t| t.rows == 0) {
+                // An empty relation of a positive atom makes the rule derive nothing; one of a
+                // negated atom removes nothing.
+                if rule.steps.iter().zip(&sources).any(|(step, t)| !step.negated && t.rows == 0) {
                     continue;
                 }
                 if let Some(rows) = run.fire(rule, &sources)? {

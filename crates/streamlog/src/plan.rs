@@ -38,8 +38,9 @@ fn inferences(n: u64) -> String {
 }
 
 fn atom_text(printer: &mut Printer, atom: &Atom) -> String {
+    let not = if atom.negated { "¬" } else { "" };
     if atom.args.is_empty() {
-        return atom.pred.to_string();
+        return format!("{not}{}", atom.pred);
     }
     let args: Vec<String> = atom
         .args
@@ -49,7 +50,7 @@ fn atom_text(printer: &mut Printer, atom: &Atom) -> String {
             Slot::Const(c) => printer.term(c),
         })
         .collect();
-    format!("{}({})", atom.pred, args.join(", "))
+    format!("{not}{}({})", atom.pred, args.join(", "))
 }
 
 /// What the engine does with each atom of a rule, in order.
@@ -76,6 +77,14 @@ fn steps(
                     if names.len() == 1 { "is" } else { "are" }
                 ),
             ));
+            continue;
+        }
+        if atom.negated {
+            let names: Vec<String> = vars.iter().map(|v| format!("x{}", v + 1)).collect();
+            let on = if names.is_empty() { "no variable".to_string() } else { names.join(", ") };
+            let from =
+                if tables.contains(&atom.pred) { "a table" } else { "complete, from an earlier component" };
+            out.push((text, format!("anti-join on {on}: keeps the rows that match no row; {from}")));
             continue;
         }
         let mut what = Vec::new();
@@ -170,7 +179,9 @@ pub fn report(
         let own: Vec<usize> =
             (0..rules.rules.len()).filter(|i| members.contains(&rules.rules[*i].head.pred)).collect();
         let recursive = members.len() > 1
-            || own.iter().any(|i| rules.rules[*i].body.iter().any(|a| members.contains(&a.pred)));
+            || own
+                .iter()
+                .any(|i| rules.rules[*i].body.iter().any(|a| !a.negated && members.contains(&a.pred)));
         let names: Vec<String> = component.preds.iter().map(shown_name).collect();
         let _ = writeln!(
             out,
@@ -190,7 +201,7 @@ pub fn report(
                 format!("{place}{}", spot(&place).unwrap_or_default())
             };
             let body: Vec<String> = rule.body.iter().map(|a| atom_text(&mut printer, a)).collect();
-            let own_atoms = rule.body.iter().filter(|a| members.contains(&a.pred)).count();
+            let own_atoms = rule.body.iter().filter(|a| !a.negated && members.contains(&a.pred)).count();
             let when = match own_atoms {
                 0 if recursive => " (round 1 only: it reads no predicate of its component)",
                 0 | 1 => "",
@@ -292,9 +303,9 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         );
         return ExitCode::from(EX_USAGE);
     }
-    if streamlog_check::needs_v012(&prog, &q) {
+    if streamlog_check::needs_v012_beyond_negation(&prog, &q) {
         eprintln!(
-            "streamlog: the query is over predicates that are GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates); the bulk engine does not evaluate them yet"
+            "streamlog: the query is over predicates that are GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates; the bulk engine does not evaluate them yet"
         );
         return ExitCode::from(EX_USAGE);
     }

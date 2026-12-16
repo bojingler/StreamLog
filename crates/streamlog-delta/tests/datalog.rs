@@ -14,7 +14,11 @@ fn k(i: usize) -> Term {
 }
 
 fn atom(pred: &str, args: &[Slot]) -> Atom {
-    Atom { pred: Symbol::new(pred), args: args.to_vec() }
+    Atom { pred: Symbol::new(pred), args: args.to_vec(), negated: false }
+}
+
+fn not(pred: &str, args: &[Slot]) -> Atom {
+    Atom { negated: true, ..atom(pred, args) }
 }
 
 fn v(i: usize) -> Slot {
@@ -267,9 +271,10 @@ fn rules_that_are_not_evaluated_are_refused() {
 
 #[test]
 fn generated_rules_give_the_least_model() {
-    let (mut nonempty, mut recursive_rounds, mut inferences) = (0, 0, 0);
+    let (mut nonempty, mut recursive_rounds, mut inferences, mut negated) = (0, 0, 0, 0);
     for seed in 0..600 {
         let rules = conformance::rules(&mut Rng::new(seed));
+        negated += rules.rules.iter().flat_map(|r| &r.body).filter(|a| a.negated).count();
         let definition = naive(&rules).unwrap();
         let found = evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}\n{rules:?}"));
         assert_eq!(found.ext, definition, "seed {seed}\n{rules:?}");
@@ -285,9 +290,70 @@ fn generated_rules_give_the_least_model() {
         inferences += found.inferences;
     }
     eprintln!(
-        "{nonempty} relations with rows; {recursive_rounds} evaluations of more than two rounds; {inferences} inferences"
+        "{nonempty} relations with rows; {recursive_rounds} evaluations of more than two rounds; {inferences} inferences; {negated} negated atoms"
     );
-    assert!(nonempty > 100 && recursive_rounds > 20, "the generated rules are not varied enough");
+    assert!(
+        nonempty > 100 && recursive_rounds > 20 && negated > 100,
+        "the generated rules are not varied enough"
+    );
+}
+
+/// Specification v0.12: a negated atom keeps the rows so far that match no row of its
+/// relation, which is complete, from a component below; before every positive atom it is
+/// ground and holds if no row fits. Rules that negate within their own component, negated
+/// heads and tests, and negated atoms on unbound variables are refused.
+#[test]
+fn negated_atoms_are_anti_joins_on_complete_strata() {
+    let tables: &[(&str, usize, &[&[usize]])] =
+        &[("node", 1, &[&[0], &[1], &[2], &[3]]), ("edge", 2, &[&[0, 1], &[1, 2], &[2, 3], &[3, 3]])];
+    let path = vec![
+        Rule { head: atom("path", &[v(0), v(1)]), body: vec![atom("edge", &[v(0), v(1)])] },
+        Rule {
+            head: atom("path", &[v(0), v(2)]),
+            body: vec![atom("edge", &[v(0), v(1)]), atom("path", &[v(1), v(2)])],
+        },
+    ];
+    let mut rules = path.clone();
+    rules.extend([
+        Rule { head: atom("far", &[v(0)]), body: vec![atom("node", &[v(0)]), not("path", &[c(0), v(0)])] },
+        // Two variables, one of them repeated: the nodes without a loop.
+        Rule { head: atom("still", &[v(0)]), body: vec![atom("node", &[v(0)]), not("edge", &[v(0), v(0)])] },
+        Rule { head: atom("lone", &[]), body: vec![not("edge", &[c(3), c(0)])] },
+        Rule { head: atom("none", &[]), body: vec![not("edge", &[c(0), c(1)])] },
+        // A constant no table has: the negated atom holds of every row.
+        Rule { head: atom("all", &[v(0)]), body: vec![atom("node", &[v(0)]), not("edge", &[v(0), c(9)])] },
+    ]);
+    let derived = [("path", 2), ("far", 1), ("still", 1), ("lone", 0), ("none", 0), ("all", 1)];
+    let (ext, _, _) = ext(&program(tables, &derived, rules));
+    assert_eq!(ext["far"], self::rows(&[&[0]]));
+    assert_eq!(ext["still"], self::rows(&[&[0], &[1], &[2]]));
+    assert_eq!((ext["lone"].len(), ext["none"].len()), (1, 0));
+    assert_eq!(ext["all"].len(), 4);
+
+    let refused = |rules: Vec<Rule>, derived: &[(&str, usize)], why: &str| {
+        let rules = program(tables, derived, rules);
+        let naive_says = naive(&rules).unwrap_err();
+        assert!(naive_says.contains(why), "{naive_says}");
+        let device_says = evaluate(&Cpu, &rules).unwrap_err();
+        assert!(device_says.contains(why), "{device_says}");
+    };
+    let odd = vec![
+        Rule { head: atom("p", &[v(0)]), body: vec![atom("node", &[v(0)]), not("q", &[v(0)])] },
+        Rule { head: atom("q", &[v(0)]), body: vec![atom("node", &[v(0)]), not("p", &[v(0)])] },
+    ];
+    refused(odd, &[("p", 1), ("q", 1)], "not stratified");
+    let head = vec![Rule { head: not("p", &[v(0)]), body: vec![atom("node", &[v(0)])] }];
+    refused(head, &[("p", 1)], "negated");
+    let test = vec![Rule {
+        head: atom("p", &[v(0)]),
+        body: vec![atom("node", &[v(0)]), not("ord::lt", &[v(0), c(1)])],
+    }];
+    refused(test, &[("p", 1)], "write the inverse test");
+    let unbound = vec![Rule {
+        head: atom("p", &[v(0)]),
+        body: vec![not("edge", &[v(1), v(0)]), atom("node", &[v(0)])],
+    }];
+    refused(unbound, &[("p", 1)], "no atom before it binds");
 }
 
 #[test]

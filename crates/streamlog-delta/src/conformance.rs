@@ -7,7 +7,7 @@
 //! test suite and from the command line on the hardware at hand.
 
 use crate::columnar::ColumnEngine;
-use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive};
+use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive, strata};
 use crate::device::{CODE, COLUMN, Cpu, Device};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
@@ -307,7 +307,9 @@ fn batches_once<D: Device + Clone>(d: &D, seed: u64, most: usize) -> Result<(), 
 
 /// Random rules: a few tables and derived predicates of zero to three arguments over a
 /// small domain, and rules with joins, constants, repeated variables, constants that no
-/// table has, bodies without atoms, recursion through any predicate, and tests.
+/// table has, bodies without atoms, recursion through any predicate, tests, and negated
+/// atoms on any predicate (specification v0.12). Where the negated atoms make the rules
+/// unstratified, they are left out.
 pub fn rules(rng: &mut Rng) -> Rules {
     let domain = [1, 2, 3, 5][rng.below(4)];
     let mut out = Rules::default();
@@ -340,7 +342,7 @@ pub fn rules(rng: &mut Rng) -> Rules {
                         }
                     })
                     .collect();
-                body.push(Atom { pred, args });
+                body.push(Atom { pred, args, negated: false });
                 // A test on what the atoms so far bind, or on a constant (§3.6).
                 if !bound.is_empty() && rng.chance(30) {
                     let test = ["ord::lt", "ord::le", "ord::eq", "ord::ne"][rng.below(4)];
@@ -353,8 +355,22 @@ pub fn rules(rng: &mut Rng) -> Rules {
                             }
                         })
                         .collect();
-                    body.push(Atom { pred: Symbol::new(test), args });
+                    body.push(Atom { pred: Symbol::new(test), args, negated: false });
                 }
+            }
+            // A negated atom on what the atoms so far bind, or on constants.
+            if rng.chance(30) {
+                let pred = names[rng.below(names.len())].clone();
+                let args = (0..out.arity[&pred])
+                    .map(|_| {
+                        if bound.is_empty() || rng.chance(25) {
+                            Slot::Const(any(rng))
+                        } else {
+                            Slot::Var(bound[rng.below(bound.len())])
+                        }
+                    })
+                    .collect();
+                body.push(Atom { pred, args, negated: true });
             }
             let args = (0..out.arity[d])
                 .map(|_| {
@@ -365,7 +381,12 @@ pub fn rules(rng: &mut Rng) -> Rules {
                     }
                 })
                 .collect();
-            out.rules.push(Rule { head: Atom { pred: d.clone(), args }, body });
+            out.rules.push(Rule { head: Atom { pred: d.clone(), args, negated: false }, body });
+        }
+    }
+    if strata(&out).is_err() {
+        for rule in &mut out.rules {
+            rule.body.retain(|atom| !atom.negated);
         }
     }
     out

@@ -152,6 +152,7 @@ fn calibration() -> Rules {
     let atom = |pred: &Symbol, a: usize, b: usize| Atom {
         pred: pred.clone(),
         args: vec![Slot::Var(a), Slot::Var(b)],
+        negated: false,
     };
     rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
     rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] });

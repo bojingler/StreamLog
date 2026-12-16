@@ -1,6 +1,6 @@
 //! `streamlog plan` and `run --bulk-report` (docs/syntax.md, *Plans*): the components in
 //! the order of evaluation, the steps of each rule, the rows of each round, the same on
-//! every device but for the times; and the statuses.
+//! every device but for the times; and the statuses; negated calls of specification v0.12.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,4 +132,62 @@ fn queries_outside_ext_and_unknown_devices_are_refused() {
     let (status, _, err) = run(&d, &["plan", "reach.sl", "path(a, Y)", "--device", "abacus"]);
     assert_eq!(status, Some(64), "{err}");
     assert!(err.contains("there is no device `abacus`"), "{err}");
+}
+
+/// Specification v0.12: `far` negates a recursive predicate of a component below, `low` a
+/// test (the inverse test, its arguments swapped), and `many` counts, which the bulk engine
+/// does not evaluate yet.
+const FAR: &str = "data node = a | b | c | d
+Ext: out : ch(set(node))
+table edge : −node × −node rows (a,b), (b,c), (c,d), (d,d)
+table node : −node rows (a), (b), (c), (d)
+pred path : −node × −node
+path(x, y) :- edge(x, y) . 0
+path(x, y) :- (∃z:node) edge(x, z) . path(z, y) . 0
+pred far : −node
+far(x) :- node(x) . ¬path(a, x) . 0
+pred low : −node
+low(x) :- node(x) . ¬ord::lt(b, x) . 0
+pred many : −node × −int
+many(x, n) :- node(x) . (n = count{y:node | edge(x, y)}) . 0
+P₀ = (∃s:set(node)) (∃y:node) (s = @gpu all(y : far(y))) . out⟨s⟩ . 0
+";
+
+#[test]
+fn negated_calls_are_anti_joins_and_aggregates_are_refused() {
+    let d = dir("far");
+    std::fs::write(d.join("far.sl"), FAR).unwrap();
+    let (status, out, err) = run(&d, &["plan", "far.sl", "far(Y)"]);
+    assert_eq!((status, err.as_str()), (Some(0), ""));
+    assert_eq!(untimed(&out), "component 1 of 3, recursive: path
+  clause 1 of path, far.sl:6: path(x1, x2) :- edge(x1, x2) (round 1 only: it reads no predicate of its component)
+    1. edge(x1, x2)  scan; a table
+  clause 2 of path, far.sl:7: path(x1, x3) :- edge(x1, x2), path(x2, x3)
+    1. edge(x1, x2)  scan; a table
+    2. path(x2, x3)  join on x2; of this component: from round 2, the rows the last round added
+  round 1: path +4 (4); 4 inferences
+  round 2: path +2 (6); 4 inferences
+  round 3: path +1 (7); 1 inference
+  round 4: path +0 (7); 0 inferences
+component 2 of 3: far
+  clause 1 of far, far.sl:9: far(x1) :- node(x1), ¬path(a, x1)
+    1. node(x1)      scan; a table
+    2. ¬path(a, x1)  anti-join on x1: keeps the rows that match no row; complete, from an earlier component
+  round 1: far +1 (1); 1 inference
+  round 2: far +0 (1); 0 inferences
+component 3 of 3: the query (query)
+  the query: query(x1) :- far(x1)
+    1. far(x1)  scan; complete, from an earlier component
+  round 1: query +1 (1); 1 inference
+  round 2: query +0 (1); 0 inferences
+cores: 3 components, 8 rounds, 9 rows derived, 11 inferences");
+    let (status, out, err) = run(&d, &["plan", "far.sl", "low(Y)"]);
+    assert_eq!((status, err.as_str()), (Some(0), ""));
+    assert!(out.contains("low(x1) :- node(x1), ord::le(x1, b)\n"), "{out}");
+    assert!(out.contains("\n  round 1: low +2 (2); "), "{out}");
+    let (status, out, _) = run(&d, &["run", "far.sl", "--device", "cores"]);
+    assert_eq!((status, out.as_str()), (Some(0), "out!{a}\n"));
+    let (status, _, err) = run(&d, &["plan", "far.sl", "many(X, N)"]);
+    assert_eq!(status, Some(64), "{err}");
+    assert!(err.contains("aggregates; the bulk engine does not evaluate them yet"), "{err}");
 }
