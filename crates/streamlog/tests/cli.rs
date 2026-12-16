@@ -951,3 +951,34 @@ fn a_test_file_can_turn_off_the_check_of_configuration_typing() {
     assert_eq!(ran.status, 1, "{}", ran.stdout);
     assert!(ran.stdout.contains("`% validate: maybe` is neither `on` nor `off`"), "{}", ran.stdout);
 }
+
+/// A reader that closes standard output early ends the command quietly with status 141,
+/// not with a panic (register C24). The program prints about 2 MB, more than a pipe holds,
+/// so some of its writes come after the reader is gone.
+#[test]
+fn a_closed_pipe_ends_the_command_quietly() {
+    let file = program(
+        "pipe.sl",
+        "Ext: out : ch(int)\n\
+         proc count : +int\n\
+         count(n) :- if ord::lt(n, 200000) then (out⟨n⟩ . (∃m:int) once int::add(n, 1, m) . count(m) . 0) else 0\n\
+         main = count(0) . 0\n",
+    );
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_streamlog"))
+        .args(["run", &file])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Read;
+        let mut first = [0u8; 16];
+        child.stdout.as_mut().unwrap().read_exact(&mut first).unwrap();
+        assert!(first.starts_with(b"out!0\nout!1\n"), "{}", String::from_utf8_lossy(&first));
+    }
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(141), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}

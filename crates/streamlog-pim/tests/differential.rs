@@ -407,12 +407,13 @@ fn ext_is_the_relation_the_reference_computes() {
 #[test]
 fn generated_v012_queries_give_the_events_of_the_reference() {
     let (mut compared, mut tabled, mut gpu, mut failures, mut nonempty) = (0, 0, 0, 0, 0);
-    let (mut negations, mut aggregates) = (0, 0);
+    let (mut negations, mut aggregates, mut sums) = (0, 0, 0);
     for seed in 0..runs() {
         let fragment = eligible_v012(&mut Rng::new(seed));
         let derived: String = fragment.decls.lines().filter(|l| l.contains(":-")).collect();
         negations += derived.matches('¬').count();
         aggregates += derived.matches("{").count();
+        sums += derived.matches("sum{").count();
         for (i, q) in fragment.queries.iter().enumerate() {
             for op in ["tabled all", "@gpu all", "all", "once", "if"] {
                 let what = format!("v0.12 seed {seed}, query {i}, `{op}`");
@@ -473,7 +474,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
         }
     }
     println!(
-        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all`, {gpu} with `@gpu all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written; {nonempty} non-empty extensions"
+        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all`, {gpu} with `@gpu all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written ({sums} sums); {nonempty} non-empty extensions"
     );
     assert!(
         tabled > 0
@@ -482,6 +483,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
             && failures > 0
             && negations > 0
             && aggregates > 0
+            && sums > 0
             && nonempty > 0,
         "the generated v0.12 programs are not varied enough"
     );

@@ -10,8 +10,8 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.29` (2026-12-16), the twenty-ninth push after the release `0.2.0`; `0.2.28`
-to `0.2.1` came before. The reference machine runs specification v0.12, which its author
+Version `0.2.30` (2026-12-16), the thirtieth push after the release `0.2.0`; `0.2.29` to
+`0.2.1` came before. The reference machine runs specification v0.12, which its author
 issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
 runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
 v0.12 makes eligible; `streamlog explain` shows their derivations. `@gpu all` runs over
@@ -22,6 +22,21 @@ a predicate with relation positions, with a message. Work on `0.3.0` has begun: 
 layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
 W5).
+
+### Added (0.2.30)
+
+- The generator of v0.12 programs (`streamlog_gen::eligible_v012`) writes `sum` too, over a
+  table of weights (`w : −n × −int`): for one node, or over all rows with the node in the
+  tuple, so equal weights of different nodes are summed apart (§5.1, item 14). The
+  differential test draws 25 sums in its 150 programs; both machines and every device agree
+  on all of them (register C22: `sum` done; relation positions remain).
+
+### Fixed (0.2.30)
+
+- A command whose reader closes standard output early (`streamlog run p.sl | head -1`) no
+  longer panics with `failed printing to stdout: Broken pipe`: it ends quietly with status
+  141, as a shell reports a process that a broken pipe ended (register C24; `tests/cli.rs`,
+  which fails with status 101 without the fix).
 
 ### Added (0.2.29)
 

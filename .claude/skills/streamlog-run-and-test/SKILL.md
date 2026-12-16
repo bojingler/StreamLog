@@ -98,6 +98,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 | 69 | the requested device is not available on this machine |
 | 70 | an internal check failed: a bug in StreamLog, worth reporting with the program |
 | 73 | a file of `--write` could not be written (no such directory, no permission, disk full) |
+| 141 | the reader of standard output closed it early (`streamlog run p.sl \| head -1`): the command ended quietly, as after a broken pipe |
 
 A program, or an input line, that nests more than 10,000 levels (a list of 10,000
 elements written out as `cons(…)`, say) is rejected with status 65 and a message saying so;

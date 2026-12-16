@@ -1416,7 +1416,9 @@ A run that neither halts nor waits goes on (X3): `run` has no time or step limit
 `ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
 to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
 that this machine does not have, a failed internal check, and a file that cannot be written
-(*Sets written to files*).
+(*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
+| head -1`) ends any command quietly with status 141, as a shell reports a process that a
+broken pipe ended (since 0.2.30).
 
 Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
 cores); `--quantum <n>`, the transitions a task may take before it goes to the back of the
@@ -1590,7 +1592,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.29 (alpha), commit 8b987c3, specification v0.11
+streamlog 0.2.30 (alpha), commit edd354c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

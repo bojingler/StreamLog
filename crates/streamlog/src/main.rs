@@ -703,7 +703,29 @@ fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
 /// Every command runs on a stack that holds the deepest program the parsers accept
 /// (`streamlog_core::deep`).
 fn main() -> ExitCode {
+    quiet_on_broken_pipe();
     streamlog_core::deep(command)
+}
+
+/// A reader that closes the output early (`streamlog run p.sl | head -1`) makes the next
+/// write fail with a broken pipe, which the printing of the standard library turns into a
+/// panic. The command then ends quietly, with the status a shell reports for a process
+/// that SIGPIPE ended, 141; every other panic is reported as before.
+fn quiet_on_broken_pipe() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        let broken = message.contains("Broken pipe") || message.contains("(os error 232)");
+        if message.starts_with("failed printing to") && broken {
+            std::process::exit(141);
+        }
+        report(info);
+    }));
 }
 
 fn command() -> ExitCode {

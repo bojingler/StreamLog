@@ -124,7 +124,7 @@ What the language has:
 
 ## Status
 
-Version `0.2.29`, twenty-nine pushes after the second alpha release `0.2.0`, implementing
+Version `0.2.30`, thirty pushes after the second alpha release `0.2.0`, implementing
 specification v0.11, with the checker and the reference machine of v0.12, its negation,
 aggregates and `tabled all` on the parallel runtime, `explain` of its derivations, and
 `@gpu all` over it on every device but for relation arguments (`streamlog --version` names the build). An alpha release `0.x.0`

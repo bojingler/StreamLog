@@ -1054,7 +1054,26 @@ fn negation_or_aggregate(
         let args: Vec<String> = (0..arity).map(|_| operand(rng, grounded)).collect();
         return format!("¬{p}({}) . ", args.join(", "));
     }
-    let kind = *rng.pick(&["count", "count", "min", "max"]);
+    let kind = *rng.pick(&["count", "count", "min", "max", "sum"]);
+    if kind == "sum" {
+        // `sum` adds the first tuple variable's values, the weights of the table `w`: for one
+        // node, or over all rows, where the node in the tuple keeps equal weights apart.
+        let c = format!("c{}", counts.len());
+        counts.push(c.clone());
+        let (v, y) = (format!("a{}", *tuple_vars), format!("a{}", *tuple_vars + 1));
+        *tuple_vars += 2;
+        let aggregate = if rng.chance(1, 2) {
+            format!("sum{{{v}:int, {y}:n | w({y}, {v})}}")
+        } else {
+            format!("sum{{{v}:int | w({}, {v})}}", operand(rng, grounded))
+        };
+        let test = if rng.chance(1, 2) {
+            format!("ord::{}({c}, {}) . ", rng.pick(&["lt", "le", "eq", "ne"]), rng.below(8))
+        } else {
+            String::new()
+        };
+        return format!("({c} = {aggregate}) . {test}");
+    }
     // `count` may have no tuple variable (it then gives 1 or 0); `min` and `max` take the
     // values of the first.
     let least = usize::from(kind != "count");
@@ -1125,6 +1144,13 @@ fn fragment(rng: &mut Rng, v012: bool) -> Eligible {
         let signature = vec!["−n"; arity].join(" × ");
         decls.push_str(&format!("table t{i} : {signature}{}\n", rows(rng, arity)));
         preds.push((format!("t{i}"), arity));
+    }
+    if v012 {
+        // Weights for `sum`, read by aggregates only: its second column is an integer.
+        let weights: Vec<String> =
+            (0..rng.below(6)).map(|_| format!("({},{})", rng.pick(&NODES), rng.below(4))).collect();
+        let rows = if weights.is_empty() { String::new() } else { format!(" rows {}", weights.join(", ")) };
+        decls.push_str(&format!("table w : −n × −int{rows}\n"));
     }
     let mut derived = Vec::new();
     let count = 1 + rng.below(3);
