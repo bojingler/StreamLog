@@ -457,9 +457,10 @@ price(w) :- (∃x:node) cost(x, w) . 0
 pred prices : −int
 prices(s) :- (s = sum{w:int | price(w)}) . 0
 
-P₀ = (∃s:set(node)) (∃x:node) (s = all(x : still(x))) . stuck⟨s⟩ . (∃a:int) once nstill(a) . out⟨a⟩ . (∃b:int) once spend(b) . out⟨b⟩ . (∃c:int) once prices(c) . out⟨c⟩ . 0
+P₀ = (∃s:set(node)) (∃x:node) (s = tabled all(x : still(x))) . stuck⟨s⟩ . (∃a:int) once nstill(a) . out⟨a⟩ . (∃b:int) once spend(b) . out⟨b⟩ . (∃c:int) once prices(c) . out⟨c⟩ . 0
 ```
 
-`still` is GPU-eligible by specification v0.12, so `tabled all(x : still(x))` is accepted
-too, and `streamlog ref run` evaluates it; `streamlog run` refuses that bulk query, with a
-message, until a later release, and runs the `all` above.
+`still` is GPU-eligible by specification v0.12 (a negated call outside recursion), so
+`tabled all` computes it bottom-up, on both machines; `all(x : still(x))` gives the same set
+by search. `@gpu all` over it runs on the reference machine only (`streamlog ref run`):
+`streamlog run` refuses it, with a message, until a later release.

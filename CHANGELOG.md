@@ -10,15 +10,55 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.25` (2026-12-16), the twenty-fifth push after the release `0.2.0`; `0.2.24` to
+Version `0.2.26` (2026-12-16), the twenty-sixth push after the release `0.2.0`; `0.2.25` to
 `0.2.1` came before. The reference machine runs specification v0.12, which its author issued
 on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel runtime
-runs its negated calls and aggregates; `ext(p)` of the predicates that only v0.12 makes
-eligible is evaluated by the reference machine alone, so the parallel runtime and the bulk
-engine refuse a `tabled all` or `@gpu all` over one, with a message. Work on `0.3.0` has
-begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
-decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
-slices (ROADMAP, *0.3.0*, W5).
+runs its negated calls and aggregates and `tabled all` over the predicates that only v0.12
+makes eligible; the bulk engine does not evaluate those yet, so the parallel runtime refuses
+an `@gpu all` over one, with a message. Work on `0.3.0` has begun: the proofs of the bulk
+layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
+(ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
+W5).
+
+### Added (0.2.26)
+
+- **W5, third slice, second part: the parallel runtime runs `tabled all` over the
+  predicates that only v0.12 makes eligible.** Their extensions are computed when a query
+  first asks for them, at the values of the query's relation positions (R-TAB-ALL at
+  `in(ū)`, §3.6), by an evaluator of its own (`crates/streamlog-pim/src/relations.rs`): the
+  relation instances the query reaches, their strongly connected components in an order of
+  use, each by semi-naive iteration, with negated calls and aggregates reading the
+  components below. Every instance computed is kept for the rest of the run, so a later
+  query of it, or of an instance that uses it, reads it. `@gpu all` over such a predicate
+  is still refused (W5, slice 4).
+- `conform` on the parallel runtime runs the eleven cases of G22–G33 with `tabled all` and
+  G32's four scripts with it: 316 cases, and 19 runs with `@gpu all` not yet made.
+- `crates/streamlog-pim/tests/relations.rs`: the evaluator gives the extensions of the
+  reference machine's naive iteration (`streamlog_psi::ext::ext_at`) for eighteen relation
+  instances of the v0.12 fixture and of the test's own predicates (a component of two
+  instances, aggregates and negated calls over a recursive instance with a relation
+  argument), and kept instances serve later queries.
+- **Generated programs with negated calls and aggregates** (register C19):
+  `streamlog_gen::eligible_v012` writes stratified programs of the fragment v0.12 makes
+  eligible (derived predicates in strata; `¬p(…)` over the tables and the strata below,
+  and in predicates outside recursion `count`, `min` and `max` too, since only those create
+  values, §3.6). `tests/differential.rs` runs each of their queries under `tabled all`,
+  `all`, `once` and `if` on both machines and in the controlled harness, and compares
+  `ext(p)` of every predicate as `relations.rs` computes it with the reference's: at the
+  default 150 programs, 3,446 runs, 900 of them with `tabled all`, 452 ending in
+  `err(fail)`, over 191 negated calls and 118 aggregates. `eligible` draws exactly the
+  programs it drew before. Faults injected into `relations.rs` on 2026-12-16 (one round of
+  the semi-naive iteration only, the negated call inverted, the components in reverse
+  order) fail both this test and `tests/relations.rs`; counting a tuple twice (a list for
+  the set) fails neither and is equivalent: rule (p-agg) makes the group ground, so
+  distinct rows give distinct tuples.
+- The reference machine takes the number of sub-steps one step of S-NOT or S-AGG may take
+  (`Machine::with_sub_steps`, default 100,000): it changes no label and no outcome, only
+  how many self-loops a sub-search takes and how much work one step may do. The
+  differential tests give it 8, so their step budget bounds a left-recursive sub-search
+  that never ends; with 100,000 one step of one grew the goal deep enough to overflow a
+  test thread's stack (`streamlog ref run` ends such a program at the memory limit, status
+  5, as specified).
 
 ### Added (0.2.25)
 
@@ -32,8 +72,8 @@ slices (ROADMAP, *0.3.0*, W5).
   keeps its task searching while the others go on, as on the reference machine.
   Or-parallel search hands over only alternatives outside these searches. `streamlog run`
   and `query` and the embedding API (`Machine`) run such programs; a `tabled all`
-  or `@gpu all` over a predicate that only v0.12 makes eligible is still refused, and so
-  are `explain` and `plan` of one.
+  or `@gpu all` over a predicate that only v0.12 makes eligible was still refused (the
+  first is run since 0.2.26), and so are `explain` and `plan` of one.
 - `conform` on the parallel runtime runs B28–B34 and the ten cases of G22–G33 with `all`:
   301 cases, and 34 runs with `tabled all` and `@gpu all` not yet made.
 - `crates/streamlog-pim/tests/negation.rs`: the answers of eleven queries with negated

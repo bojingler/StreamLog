@@ -5,7 +5,10 @@
 //! one first-in first-out run queue ([`rt`]). Each task is a resumable interpreter state
 //! with its own binding store ([`task`], [`store`]); pure queries run on a trail-based
 //! depth-first engine ([`engine`]); `tabled all` and `@gpu all` read `ext(p)`, computed
-//! once at load by semi-naive iteration ([`tabled`]). The requests of `@gpu all` queries
+//! once at load by semi-naive iteration ([`tabled`]). A predicate that only specification
+//! v0.12 makes GPU-eligible has its extension computed when a `tabled all` first asks for
+//! it, at the values of its relation positions, by strata and components ([`relations`]),
+//! and kept for the run. The requests of `@gpu all` queries
 //! go through the batcher of `streamlog-delta` and are evaluated together; the annotation
 //! does not change a result (Theorem 4(a)).
 //!
@@ -18,6 +21,7 @@ pub mod controlled;
 pub mod engine;
 pub mod orpar;
 pub mod query;
+pub mod relations;
 pub mod report;
 pub mod rt;
 pub mod store;
@@ -142,14 +146,15 @@ pub fn load_with(
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
 
-/// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), but
-/// until the runtime evaluates `ext(p)` as v0.12 defines it (W5), a program with a `tabled
-/// all` or `@gpu all` on a predicate that only v0.12 makes eligible is refused when it is
-/// loaded. Such a predicate still runs under `all`, `once` and `if`.
+/// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), and
+/// `tabled all` evaluates `ext(p)(V̄)` of every GPU-eligible predicate ([`relations`]), but
+/// until the bulk engine evaluates what v0.12 added (W5, slice 4), a program with an `@gpu
+/// all` on a predicate that only v0.12 makes eligible is refused when it is loaded. Such a
+/// predicate still runs under `tabled all`, `all`, `once` and `if`.
 fn refuse_v012(prog: &Program) -> Result<(), String> {
-    if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_needs_v012(prog) {
         return Err(format!(
-            "`{p}`, queried in bulk in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the parallel runtime does not evaluate yet"
+            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet; `tabled all` evaluates it"
         ));
     }
     Ok(())

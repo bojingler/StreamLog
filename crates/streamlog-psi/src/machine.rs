@@ -3,7 +3,7 @@
 
 use crate::ext::{ext, ext_at, relation_positions};
 use crate::instance::{SearchTypes, instance};
-use crate::search::{Branch, Pending, Stack, Traversal, answer_subst, root, s_step};
+use crate::search::{Branch, Pending, SUB_STEPS, Stack, Traversal, answer_subst, root, s_step};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use streamlog_check::{Checker, Delta, Gamma, gpu_eligible};
 use streamlog_core::{
@@ -166,6 +166,9 @@ pub struct Machine<'p> {
     checker: Checker<'p>,
     /// `ext(p)` for every GPU-eligible predicate, computed when the program is loaded (§5).
     ext: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    /// The sub-steps one step of S-NOT or S-AGG may take before it is the rule's self-loop
+    /// ([`crate::search::SUB_STEPS`] unless set by [`Machine::with_sub_steps`]).
+    sub_steps: u64,
 }
 
 /// The query form at the head of a process, if any (§3.5).
@@ -216,7 +219,15 @@ impl<'p> Machine<'p> {
             };
             table.insert(p.clone(), rows);
         }
-        Ok(Machine { prog, checker: Checker::new(prog), ext: table })
+        Ok(Machine { prog, checker: Checker::new(prog), ext: table, sub_steps: SUB_STEPS })
+    }
+
+    /// The machine with at most `n` sub-steps per step of S-NOT or S-AGG ([`SUB_STEPS`]):
+    /// the same labels and outcomes, but a bounded number of steps then bounds the work of
+    /// a negated call or an aggregate whose traversal never ends. At least one.
+    pub fn with_sub_steps(mut self, n: u64) -> Machine<'p> {
+        self.sub_steps = n.max(1);
+        self
     }
 
     /// The instance of a procedure call, found from the types of its actuals in the task and
@@ -669,9 +680,11 @@ impl<'p> Machine<'p> {
             }
             (Rule::Search, p) => {
                 let Status::Srch(stack, _) = &mut task.status else { unreachable!() };
-                s_step(self.prog, stack, &mut task.supply, &mut task.search_types, &mut task.pending)?;
+                let (supply, types, pending) = (&mut task.supply, &mut task.search_types, &mut task.pending);
+                s_step(self.prog, stack, supply, types, pending, self.sub_steps)?;
                 if let Some(w) = &mut task.witness {
-                    w.advance(self.prog)?;
+                    // The witness takes the same sub-steps, so it stays the search's traversal.
+                    w.advance_with(self.prog, self.sub_steps)?;
                 }
                 p
             }

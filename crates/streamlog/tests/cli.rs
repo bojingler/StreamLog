@@ -61,8 +61,8 @@ fn streamlog(args: &[&str], input: &str) -> Ran {
 
 /// Specification v0.12: negated calls and aggregates are read in both syntaxes, printed and
 /// checked (0.2.23); the reference machine runs them (0.2.24), and so does the parallel
-/// runtime (0.2.25), which refuses only a bulk query over a predicate that v0.12 alone
-/// makes eligible, and says why.
+/// runtime (0.2.25), which evaluates `tabled all` over a predicate that v0.12 alone makes
+/// eligible (0.2.26) and refuses only `@gpu all` over one, saying why.
 #[test]
 fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     let src = "data node = a | b | c\n\
@@ -112,20 +112,36 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     assert!(asked.stdout.contains("x = b") && asked.stdout.contains("x = c"), "{}", asked.stdout);
     assert!(!asked.stdout.contains("x = a"), "{}", asked.stdout);
 
-    // `deg` is GPU-eligible by v0.12 only: the parallel runtime does not evaluate its
-    // `ext(p)` yet, and refuses a bulk query over it, saying why.
-    let bulk = program(
-        "v012-bulk.sl",
-        &src.replace("Ext: out : ch(int)", "Ext: out : ch(int), degs : ch(set(pair(node, int)))").replace(
-            "main = (∃n:int) once deg(a, n) . out⟨n⟩ . 0",
-            "main = (∃s:set(pair(node, int))) (∃x:node) (∃n:int) (s = tabled all(pair(x, n) : deg(x, n))) . degs⟨s⟩ . 0",
-        ),
-    );
-    let ran = run(&["ref", "run"], &bulk, &[], "");
+    // `deg` is GPU-eligible by v0.12 only: both machines evaluate its `ext(p)` for `tabled
+    // all` (the parallel runtime since 0.2.26), and the parallel runtime refuses an `@gpu
+    // all` over it, saying why, until the bulk engine evaluates it.
+    let with = |op: &str| {
+        program(
+            &format!("v012-{}.sl", if op == "tabled all" { "tabled" } else { "gpu" }),
+            &src.replace("Ext: out : ch(int)", "Ext: out : ch(int), degs : ch(set(pair(node, int)))").replace(
+                "main = (∃n:int) once deg(a, n) . out⟨n⟩ . 0",
+                &format!(
+                    "main = (∃s:set(pair(node, int))) (∃x:node) (∃n:int) (s = {op}(pair(x, n) : deg(x, n))) . degs⟨s⟩ . 0"
+                ),
+            ),
+        )
+    };
+    let tabled = with("tabled all");
+    for machine in MACHINES {
+        let ran = run(machine, &tabled, &[], "");
+        assert_eq!(
+            (ran.status, ran.stdout.as_str()),
+            (0, "degs!{pair(a,2),pair(b,1)}\n"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+    }
+    let gpu = with("@gpu all");
+    let ran = run(&["ref", "run"], &gpu, &[], "");
     assert_eq!((ran.status, ran.stdout.as_str()), (0, "degs!{pair(a,2),pair(b,1)}\n"), "{}", ran.stderr);
-    let ran = run(&["run"], &bulk, &[], "");
+    let ran = run(&["run"], &gpu, &[], "");
     assert_ne!(ran.status, 0, "{}", ran.stdout);
-    assert!(ran.stderr.contains("v0.12"), "{}", ran.stderr);
+    assert!(ran.stderr.contains("v0.12") && ran.stderr.contains("@gpu all"), "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
 }
 
@@ -474,11 +490,12 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // The cases of specification v0.12 (B28–B34; G22–G31 and G33 per operator, G24 without
     // `all`; G32 with the four scripts of G12, for `tabled all` and `@gpu all`): the
     // reference machine runs them all. The parallel runtime runs B28–B34 and the ten cases
-    // with `all` (0.2.25), not yet those with `tabled all` and `@gpu all` (W5), where
-    // `@gpu all` of G32 would run in both batch shapes.
+    // with `all` (0.2.25), the eleven with `tabled all` and G32's four scripts with it
+    // (0.2.26), not yet those with `@gpu all` (W5, slice 4), where `@gpu all` of G32 would
+    // run in both batch shapes.
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
-    let v012_pim_run = 7 + 10;
-    let v012_pim_deferred = (10 * 2 + 2) + 4 * 3;
+    let v012_pim_run = 7 + 10 + 11 + 4;
+    let v012_pim_deferred = 11 + 4 * 2;
     for (machine, cases, deferred) in
         [("pim", cases + 6 + v012_pim_run, v012_pim_deferred), ("psi", cases + v012_psi, 0)]
     {

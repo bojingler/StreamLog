@@ -418,10 +418,10 @@ impl Suite<'_> {
     /// Whether this machine runs a case of what specification v0.12 adds with the operator
     /// `op` (empty for a case without one): the reference machine runs them all (since
     /// 0.2.24); the parallel runtime runs negated calls and aggregates in its pure engine
-    /// (since 0.2.25), but not yet `tabled all` and `@gpu all` over the predicates that
-    /// only v0.12 makes eligible (W5, slices 3 and 4).
+    /// (since 0.2.25) and `tabled all` over the predicates that only v0.12 makes eligible
+    /// (since 0.2.26), but not yet `@gpu all` over them (W5, slice 4).
     fn runs_v012(&self, op: &str) -> bool {
-        self.options.target == Target::Psi || !matches!(op, "tabled all" | "@gpu all")
+        self.options.target == Target::Psi || op != "@gpu all"
     }
 
     /// The fixtures, one after the other.
@@ -808,7 +808,7 @@ pub fn conform(options: &Options) -> ExitCode {
     println!("{cases} cases, {failed} failed");
     if deferred > 0 {
         println!(
-            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `tabled all` and `@gpu all` over the predicates that only v0.12 makes eligible follow)"
+            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `@gpu all` over the predicates that only v0.12 makes eligible follows, with the bulk engine)"
         );
     }
     if options.target == Target::Psi {

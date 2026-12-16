@@ -13,6 +13,7 @@ use streamlog_core::{
     Proc, Program, Query, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
+use crate::relations::Relations;
 use streamlog_delta::{ColumnEngine, Cpu, Engine, RowEngine};
 
 pub type TermId = u32;
@@ -207,6 +208,10 @@ pub struct Code {
     pub root: TaskId,
     /// The engine for `@gpu all` on the `cpu` device, built when it is first needed.
     engine: OnceLock<Arc<dyn Engine>>,
+    /// The predicates that only specification v0.12 makes GPU-eligible, if a `tabled all`
+    /// queries one: their extensions are computed when a query asks, at the values of its
+    /// relation positions, and kept (`relations`).
+    pub relations: Option<Relations>,
 }
 
 impl Code {
@@ -659,6 +664,12 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
         datas: prog.datas.clone(),
         root: TaskId::root(),
         engine: OnceLock::new(),
+        relations: streamlog_check::bulk_query_needs_v012(prog).map(|_| {
+            let roots = prog.preds.keys().filter(|p| {
+                streamlog_check::gpu_eligible(prog, p).is_ok() && streamlog_check::needs_v012(prog, p)
+            });
+            Relations::new(prog, roots)
+        }),
     };
     let pred_ix = prog.preds.keys().enumerate().map(|(i, p)| (p.clone(), i as PredIx)).collect();
     let proc_ix = prog.procs.keys().enumerate().map(|(i, q)| (q.clone(), i as ProcIx)).collect();

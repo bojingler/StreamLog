@@ -101,9 +101,10 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
                 }
             }
         }
-        // `crate::load` refuses programs with these goals until the runtime evaluates
-        // extensions by strata (v0.12, W5 slice 3).
-        Goal::Not(..) | Goal::Agg(..) => unreachable!("refused at load: v0.12 is not run yet"),
+        // The predicates whose clauses have these goals are evaluated by `relations`.
+        Goal::Not(..) | Goal::Agg(..) => {
+            unreachable!("a predicate eligible by v0.12 only is evaluated by `relations`")
+        }
     }
 }
 
@@ -135,8 +136,9 @@ fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String>
 fn eligible(prog: &Program) -> (BTreeMap<Symbol, Vec<Vec<Term>>>, Vec<&Symbol>) {
     let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
     let mut derived: Vec<&Symbol> = Vec::new();
-    // A predicate that is eligible only by v0.12 is left out: no bulk query names it
-    // (`rules_with_origins` refuses the program otherwise).
+    // A predicate that is eligible only by v0.12 is left out: a `tabled all` of it is
+    // evaluated when it asks (`relations`), and no `@gpu all` names it (`load` and
+    // `rules_with_origins` refuse the program otherwise).
     for p in
         prog.preds.keys().filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012(prog, p))
     {
@@ -232,9 +234,9 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
-    if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_needs_v012(prog) {
         return Err(format!(
-            "`{p}`, queried in bulk in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet"
+            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates), which the bulk engine does not evaluate yet"
         ));
     }
     let (tables, derived) = eligible(prog);

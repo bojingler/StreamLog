@@ -130,9 +130,10 @@ before you go on.
     aggregate (stratification). Both machines run them (`streamlog run`, `ref run`,
     `query`). v0.12 also widened what `tabled all` and `@gpu all` accept (relation
     arguments `+set(ρ)`, computed values, negated calls and aggregates outside recursion):
-    such a bulk query runs on the reference machine (`streamlog ref run`), and `streamlog
-    run` refuses it, with a message, until a later release; `all` over the same predicate
-    runs on both. A negated call needs only the first answer of its search; an aggregate
+    `tabled all` over such a predicate runs on both machines, and `@gpu all` over one on
+    the reference machine only (`streamlog ref run`); `streamlog run` refuses it, with a
+    message, until a later release, so write `tabled all` there. A negated call needs only
+    the first answer of its search; an aggregate
     needs the whole search, so it must terminate, or the query runs for ever.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit

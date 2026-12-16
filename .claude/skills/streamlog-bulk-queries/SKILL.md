@@ -46,12 +46,16 @@ That is the fragment both machines and every device run today. Specification v0.
 it to *flat* predicates: inputs of type `+set(ρ)` for a row type `ρ` (relation
 parameters, read only with `member` or passed on), arithmetic and other computing
 built-ins, negated calls and aggregates, with values computed only outside recursion.
-`streamlog check` judges programs by the wider rule, and `streamlog ref run` (the
-reference machine) evaluates them; `streamlog run`, `explain` and `plan` refuse such a
-query with a message saying so, until a later release evaluates it on the bulk engine.
-Stay inside the three conditions above for programs that must run on the parallel runtime
-or a device now. Under `all`, `once` and `if` the same predicates, negated calls and
-aggregates included, run on both machines: only their bulk evaluation waits.
+`streamlog check` judges programs by the wider rule, and both machines evaluate `tabled
+all` over such a predicate: `streamlog run` computes its extension when the query first
+asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
+again with the same sets costs nothing. `@gpu all` over one runs on the reference machine
+only (`streamlog ref run`); `streamlog run` refuses it with a message saying so, until a
+later release evaluates it on the bulk engine, and `explain` and `plan` do not take such
+predicates yet. Stay inside the three
+conditions above for programs whose bulk queries must run on a device now. Under `all`,
+`once` and `if` the same predicates, negated calls and aggregates included, run on both
+machines.
 
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
 must be bound by the calls before it. Written as an operator or as the built-in, it is
@@ -69,7 +73,8 @@ outputs where that works, so it is eligible when `path` is: the bound `x` select
 rows. `+`, `-` and `*` on values bound before the form are computed before it and are
 fine (`path(n + 1, y)`); `/`, `div` and `mod` in the query make the generated predicate
 call a built-in with an output, which only v0.12's wider fragment allows: the program is
-checked, and refused when it runs, until the bulk engine evaluates it.
+checked, and `tabled all` runs it on both machines, `@gpu all` on the reference machine
+only, until the bulk engine evaluates it.
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:

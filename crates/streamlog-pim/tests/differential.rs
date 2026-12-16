@@ -8,12 +8,12 @@
 //!
 //! The number of generated programs per test is `STREAMLOG_PROPERTY_RUNS` (default 150).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible, eligible_v012};
 use streamlog_harness::run_default;
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, ControlledRun, Event, Machine as Pim};
@@ -154,15 +154,24 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
 }
 
 /// The visible trace of a single-task program on the reference machine, or `None` if it
-/// has no outcome within the step budget.
+/// has no outcome within the step budget. A step of a negated call or an aggregate takes at
+/// most `SUB_STEPS` sub-steps, so the budget bounds the work of a sub-search that never
+/// ends too (the machine's default lets one step take 100,000, and a left-recursive
+/// sub-search grows its goal with each). The goals are nested terms, which the machine and
+/// its validator walk recursively, so it runs on the deep stack the command line uses.
 fn reference_trace(prog: &Program, budget: usize) -> Option<String> {
-    let machine = Psi::new(prog).unwrap();
-    let mut state = machine.initial();
-    let mut observe = |_: &State, _: &Fired| Ok(());
-    let (trace, end) =
-        run(&machine, &mut state, &Schedule::RoundRobin, &mut Silent, budget, &mut observe).unwrap();
-    matches!(end, End::Halted(_)).then(|| show_trace(&trace))
+    streamlog_core::deep(|| {
+        let machine = Psi::new(prog).unwrap().with_sub_steps(SUB_STEPS);
+        let mut state = machine.initial();
+        let mut observe = |_: &State, _: &Fired| Ok(());
+        let (trace, end) =
+            run(&machine, &mut state, &Schedule::RoundRobin, &mut Silent, budget, &mut observe).unwrap();
+        matches!(end, End::Halted(_)).then(|| show_trace(&trace))
+    })
 }
+
+/// The sub-steps of the reference machine per step of S-NOT or S-AGG in these tests.
+const SUB_STEPS: u64 = 8;
 
 /// A generated program as a function of the query operator.
 type Case = Box<dyn Fn(&str) -> String>;
@@ -386,6 +395,79 @@ fn ext_is_the_relation_the_reference_computes() {
         assert_eq!(from_rules, extensions, "seed {seed}\n{src}");
     }
     assert!(nonempty > 0);
+}
+
+/// Generated stratified programs with negated calls and aggregates (specification v0.12,
+/// register C19): every query gives the events of the reference under `tabled all`, which
+/// the runtime evaluates with `relations.rs`, and under `all`, `once` and `if`, which run
+/// the engine's sub-searches; and `ext(p)` of every predicate, as `relations.rs` computes
+/// it, is the reference's. (`@gpu all` over such predicates is refused by the runtime.)
+#[test]
+fn generated_v012_queries_give_the_events_of_the_reference() {
+    let (mut compared, mut tabled, mut failures, mut nonempty) = (0, 0, 0, 0);
+    let (mut negations, mut aggregates) = (0, 0);
+    for seed in 0..runs() {
+        let fragment = eligible_v012(&mut Rng::new(seed));
+        let derived: String = fragment.decls.lines().filter(|l| l.contains(":-")).collect();
+        negations += derived.matches('¬').count();
+        aggregates += derived.matches("{").count();
+        for (i, q) in fragment.queries.iter().enumerate() {
+            for op in ["tabled all", "all", "once", "if"] {
+                let what = format!("v0.12 seed {seed}, query {i}, `{op}`");
+                let src = match op {
+                    "once" | "if" => fragment.program_first(q, op),
+                    _ => fragment.program(q, op),
+                };
+                let (prog, code) = load(&src, &what);
+                let depth_first = op != "tabled all";
+                let Some(expected) = reference_trace(&prog, if depth_first { 600 } else { 10_000 }) else {
+                    assert!(depth_first, "{what}: the reference has no outcome\n{src}");
+                    continue;
+                };
+                failures += expected.contains("err(fail)") as usize;
+                tabled += !depth_first as usize;
+                let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
+                let (trace, ending) = pim_run(&code, config, 0, &what);
+                assert_eq!(
+                    show(&trace, ending),
+                    expected,
+                    "{what}: the runtime differs from the reference\n{src}"
+                );
+                if depth_first {
+                    or_parallel(&code, &expected, &what, &src);
+                }
+                if matches!(op, "tabled all" | "all") {
+                    let mut test_mode = ControlledRun::new(code.clone(), &[])
+                        .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                    let controlled =
+                        run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+                    assert_eq!(controlled.trace(), expected, "{what}: the harness changes the events\n{src}");
+                }
+                compared += 1;
+            }
+        }
+
+        let src = fragment.program(&fragment.queries[0], "tabled all");
+        let (prog, _) = load(&src, &format!("v0.12 seed {seed}"));
+        let preds: Vec<Symbol> = fragment.preds.iter().map(|(p, _)| Symbol::new(p)).collect();
+        let relations = streamlog_pim::relations::Relations::new(&prog, &preds);
+        for p in &preds {
+            let expected: BTreeSet<Vec<Term>> = streamlog_psi::ext::ext_at(&prog, p, &[])
+                .unwrap_or_else(|e| panic!("v0.12 seed {seed}: {e}\n{src}"))
+                .into_iter()
+                .collect();
+            let found = relations.ext_at(p, &[]).unwrap_or_else(|e| panic!("v0.12 seed {seed}: {e}\n{src}"));
+            assert_eq!(*found, expected, "v0.12 seed {seed}: ext({p}) differs from the reference\n{src}");
+            nonempty += !expected.is_empty() as usize;
+        }
+    }
+    println!(
+        "{compared} runs of v0.12 programs compared, {tabled} with `tabled all`; {failures} end in err(fail); {negations} negated calls and {aggregates} aggregates written; {nonempty} non-empty extensions"
+    );
+    assert!(
+        tabled > 0 && compared > tabled && failures > 0 && negations > 0 && aggregates > 0 && nonempty > 0,
+        "the generated v0.12 programs are not varied enough"
+    );
 }
 
 /// The generated program of a seed: every other one written with notation (operators,

@@ -956,14 +956,34 @@ fn rows(rng: &mut Rng, arity: usize) -> String {
 /// One function-free clause of an all-output predicate. Every head variable and every
 /// local variable is grounded by a call or by an equation with a constant, which is what
 /// the mode discipline of §2.4 requires; a test reads only what is ground before it.
-fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)]) -> String {
+///
+/// With `lower` not empty (specification v0.12), a step may also be a negated call, or
+/// with `aggregates` an aggregate, whose atom calls one of `lower`: the tables and the
+/// derived predicates of lower strata, so that the program stays stratified (§1.6). Only a
+/// predicate outside recursion may aggregate, since an aggregate creates a value (§3.6).
+/// Without `lower` the clause is drawn exactly as before v0.12, so a seed gives the same
+/// program as it always did.
+fn clause(
+    rng: &mut Rng,
+    head: &str,
+    arity: usize,
+    callable: &[(String, usize)],
+    lower: &[(String, usize)],
+    aggregates: bool,
+) -> String {
     let head_vars: Vec<String> = (0..arity).map(|i| format!("h{i}")).collect();
     let locals: Vec<String> = (0..rng.below(3)).map(|i| format!("l{i}")).collect();
     let all: Vec<String> = head_vars.iter().chain(&locals).cloned().collect();
     let mut grounded: Vec<String> = Vec::new();
     let mut body = String::new();
+    // The integer locals that `count` binds, and the tuple variables named so far.
+    let (mut counts, mut tuple_vars) = (Vec::new(), 0);
     for _ in 0..1 + rng.below(3) {
-        if !grounded.is_empty() && rng.chance(1, 5) {
+        if !lower.is_empty() && rng.chance(1, 3) {
+            let mut written =
+                Written { grounded: &mut grounded, counts: &mut counts, tuple_vars: &mut tuple_vars };
+            body.push_str(&negation_or_aggregate(rng, lower, aggregates, &all, &mut written));
+        } else if !grounded.is_empty() && rng.chance(1, 5) {
             // A test on what is ground so far, or on a constant (§3.6): it selects by the
             // canonical order and binds nothing.
             let mut operand =
@@ -989,8 +1009,92 @@ fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)])
             body.push_str(&format!("({v} = {}) . ", rng.pick(&NODES)));
         }
     }
-    let binders: String = locals.iter().map(|l| format!("(∃{l}:n) ")).collect();
+    let binders: String = locals
+        .iter()
+        .map(|l| format!("(∃{l}:n) "))
+        .chain(counts.iter().map(|c| format!("(∃{c}:int) ")))
+        .collect();
     format!("{head}({}) :- {binders}{body}0\n", head_vars.join(", "))
+}
+
+/// A variable ground so far or, sometimes and always when there is none, a constant.
+fn operand(rng: &mut Rng, grounded: &[String]) -> String {
+    if grounded.is_empty() || rng.chance(1, 3) {
+        rng.pick(&NODES).to_string()
+    } else {
+        rng.pick(grounded).clone()
+    }
+}
+
+/// What a clause has written so far: the variables ground, the integer locals that
+/// `count` binds, and how many tuple variables were named.
+struct Written<'a> {
+    grounded: &'a mut Vec<String>,
+    counts: &'a mut Vec<String>,
+    tuple_vars: &'a mut usize,
+}
+
+/// A negated call or, if `aggregates`, sometimes an aggregate (specification v0.12, §1.4)
+/// over one of `lower`. The arguments of a negated call, and those of an aggregate's atom
+/// that are not its tuple variables (its group), are constants and variables ground before
+/// it. Each tuple variable stands at an output position of the atom at least once, so every
+/// answer gives it a value. `count` binds a new integer local, which a comparison may then
+/// test; `min` and `max` bind or test a variable of the clause.
+fn negation_or_aggregate(
+    rng: &mut Rng,
+    lower: &[(String, usize)],
+    aggregates: bool,
+    all: &[String],
+    written: &mut Written<'_>,
+) -> String {
+    let (grounded, counts, tuple_vars) =
+        (&mut *written.grounded, &mut *written.counts, &mut *written.tuple_vars);
+    let (p, arity) = rng.pick(lower).clone();
+    if !aggregates || rng.chance(1, 3) {
+        let args: Vec<String> = (0..arity).map(|_| operand(rng, grounded)).collect();
+        return format!("¬{p}({}) . ", args.join(", "));
+    }
+    let kind = *rng.pick(&["count", "count", "min", "max"]);
+    // `count` may have no tuple variable (it then gives 1 or 0); `min` and `max` take the
+    // values of the first.
+    let least = usize::from(kind != "count");
+    let k = least + rng.below(arity.min(2) + 1 - least);
+    let tuple: Vec<String> = (0..k).map(|i| format!("a{}", *tuple_vars + i)).collect();
+    *tuple_vars += k;
+    let mut positions: Vec<usize> = (0..arity).collect();
+    for i in 0..k {
+        let j = i + rng.below(arity - i);
+        positions.swap(i, j);
+    }
+    let mut args = vec![String::new(); arity];
+    for (i, &position) in positions.iter().enumerate() {
+        args[position] = if i < k {
+            tuple[i].clone()
+        } else if k > 0 && rng.chance(1, 4) {
+            rng.pick(&tuple).clone()
+        } else {
+            operand(rng, grounded)
+        };
+    }
+    let vars: String = tuple.iter().map(|a| format!("{a}:n, ")).collect();
+    let vars = vars.strip_suffix(", ").map(|v| format!("{v} ")).unwrap_or_default();
+    let aggregate = format!("{kind}{{{vars}| {p}({})}}", args.join(", "));
+    if kind == "count" {
+        let c = format!("c{}", counts.len());
+        counts.push(c.clone());
+        let test = if rng.chance(1, 2) {
+            format!("ord::{}({c}, {}) . ", rng.pick(&["lt", "le", "eq", "ne"]), rng.below(4))
+        } else {
+            String::new()
+        };
+        format!("({c} = {aggregate}) . {test}")
+    } else {
+        let dest = rng.pick(all).clone();
+        if !grounded.contains(&dest) {
+            grounded.push(dest.clone());
+        }
+        format!("({dest} = {aggregate}) . ")
+    }
 }
 
 /// A random program of the GPU-eligible fragment: tables over a four-element data type,
@@ -998,6 +1102,20 @@ fn clause(rng: &mut Rng, head: &str, arity: usize, callable: &[(String, usize)])
 /// queries whose arguments mix constants, distinct variables and repeated variables, with
 /// variable, constant and constructed templates.
 pub fn eligible(rng: &mut Rng) -> Eligible {
+    fragment(rng, false)
+}
+
+/// A random program of the fragment that specification v0.12 makes GPU-eligible beyond
+/// that of `eligible`: its clauses also hold negated calls and aggregates (`count`, `min`,
+/// `max`), stratified. The derived predicates `d0`, `d1`, … form the strata in this order:
+/// a clause of `dᵢ` negates or aggregates over the tables and `d0` … `dᵢ₋₁` only. About
+/// half of them may call themselves and then do not aggregate (only a predicate outside
+/// recursion creates values, §3.6); the others call the tables and lower strata only.
+pub fn eligible_v012(rng: &mut Rng) -> Eligible {
+    fragment(rng, true)
+}
+
+fn fragment(rng: &mut Rng, v012: bool) -> Eligible {
     let mut decls = String::from(
         "data n = n0 | n1 | n2 | n3\ndata pr = mk(n, n)\nExt: rn : ch(set(n)), rp : ch(set(pr)), on : ch(n), op : ch(pr)\n\n",
     );
@@ -1014,11 +1132,19 @@ pub fn eligible(rng: &mut Rng) -> Eligible {
     let signatures: Vec<(String, usize)> = (0..count).map(|i| (format!("d{i}"), 1 + rng.below(2))).collect();
     let mut callable = preds.clone();
     callable.extend(signatures.iter().cloned());
-    for (name, arity) in &signatures {
+    for (i, (name, arity)) in signatures.iter().enumerate() {
         let signature = vec!["−n"; *arity].join(" × ");
         decls.push_str(&format!("pred {name} : {signature}\n"));
+        // Before v0.12 every predicate may call every other; with it, the strata.
+        let (callable, lower, aggregates) = if v012 {
+            let recursive = rng.chance(1, 2);
+            let lower = &callable[..preds.len() + i];
+            (if recursive { &callable[..preds.len() + i + 1] } else { lower }, lower, !recursive)
+        } else {
+            (&callable[..], &[][..], false)
+        };
         for _ in 0..rng.below(4) {
-            decls.push_str(&clause(rng, name, *arity, &callable));
+            decls.push_str(&clause(rng, name, *arity, callable, lower, aggregates));
         }
         derived.push(name.clone());
     }

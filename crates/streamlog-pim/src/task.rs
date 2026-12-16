@@ -341,9 +341,40 @@ impl Task {
             return Err("a bulk query on a built-in predicate".into());
         };
         let pred = code.pred(*p);
-        let Some(rows) = &pred.ext else {
+        let base = self.base;
+        if let Some(rows) = &pred.ext {
+            return self.answers_from(code, args, rows.iter().map(Vec::as_slice), template);
+        }
+        // A predicate that only v0.12 makes GPU-eligible: `ext(p)(V̄)` at the values of its
+        // relation positions, which are ground here (§3.6, R-TAB-ALL), computed or kept.
+        let Some(relations) = &code.relations else {
             return Err(format!("`{}` has no extension: it is not GPU-eligible", pred.name));
         };
+        let Some(inputs) = relations.inputs(&pred.name) else {
+            return Err(format!("`{}` has no extension: it is not GPU-eligible", pred.name));
+        };
+        let mut vs = Vec::with_capacity(inputs.len());
+        for &i in inputs {
+            match self.store.resolve(code, &Tm::Code(args[i], base)) {
+                Some(v) => vs.push(v),
+                None => return Err(format!("a relation argument of `{}` is not a value", pred.name)),
+            }
+        }
+        let rows = relations.ext_at(&pred.name, &vs)?;
+        let columns: Vec<TermId> =
+            args.iter().enumerate().filter(|(i, _)| !inputs.contains(i)).map(|(_, a)| *a).collect();
+        self.answers_from(code, &columns, rows.iter().map(Vec::as_slice), template)
+    }
+
+    /// `{ tη | ā ∈ rows, η = mgu(ū, ā) exists }`, where `columns` are the arguments `ū` that
+    /// the rows give values to. The bindings of a row do not outlast it.
+    fn answers_from<'r>(
+        &mut self,
+        code: &Code,
+        columns: &[TermId],
+        rows: impl Iterator<Item = &'r [Term]>,
+        template: TermId,
+    ) -> Result<Vec<Term>, String> {
         let base = self.base;
         let store = &mut self.store;
         let limit = store.trail_limit;
@@ -351,8 +382,10 @@ impl Task {
         let mark = store.trail.len();
         let mut answers = Vec::new();
         let mut open = false;
-        for row in rows.iter() {
-            if args.iter().zip(row).all(|(a, v)| store.unify_value(code, *a, base, v)) {
+        for row in rows {
+            if columns.len() == row.len()
+                && columns.iter().zip(row).all(|(a, v)| store.unify_value(code, *a, base, v))
+            {
                 match store.resolve(code, &Tm::Code(template, base)) {
                     Some(v) => answers.push(v),
                     None => open = true,

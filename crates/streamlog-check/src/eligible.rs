@@ -316,7 +316,18 @@ pub fn needs_v012(prog: &Program, p: &Symbol) -> bool {
 /// predicate that only `all`, `once` and `if` query runs as before, whatever the wider
 /// fragment says of it.
 pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
-    fn walk(prog: &Program, p: &Proc, place: &str) -> Option<(Symbol, String)> {
+    query_needs_v012(prog, &[AllKind::Tabled, AllKind::Gpu])
+}
+
+/// As [`bulk_query_needs_v012`], for the `@gpu all` queries alone: the parallel runtime
+/// evaluates `tabled all` over every GPU-eligible predicate, and the bulk engine does not
+/// yet evaluate what v0.12 added (W5, slice 4).
+pub fn gpu_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
+    query_needs_v012(prog, &[AllKind::Gpu])
+}
+
+fn query_needs_v012(prog: &Program, kinds: &[AllKind]) -> Option<(Symbol, String)> {
+    let walk = |p: &Proc, place: &str| -> Option<(Symbol, String)> {
         let mut found = None;
         let mut visit = |q: &Query| {
             if found.is_none() && !is_builtin_symbol(q.pred.as_str()) && needs_v012(prog, &q.pred) {
@@ -329,7 +340,7 @@ pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
                 Proc::Nil => {}
                 Proc::Act(act, rest) => {
                     if let Action::All(kind, _, _, q) = act {
-                        if *kind != AllKind::Dfs {
+                        if kinds.contains(kind) {
                             visit(q);
                         }
                     }
@@ -345,14 +356,14 @@ pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
             }
         }
         found
-    }
-    if let Some(found) = walk(prog, &prog.main, "main") {
+    };
+    if let Some(found) = walk(&prog.main, "main") {
         return Some(found);
     }
     prog.proc_clauses
         .iter()
         .flat_map(|(q, clauses)| clauses.iter().map(move |c| (q, c)))
-        .find_map(|(q, c)| walk(prog, &c.body, &format!("clause of {q}")))
+        .find_map(|(q, c)| walk(&c.body, &format!("clause of {q}")))
 }
 
 /// Whether `p` is GPU-eligible, and if not, why (§3.6).

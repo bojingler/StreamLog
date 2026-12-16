@@ -170,8 +170,11 @@ Notes.
   (0.2.23), the reference machine runs them (`streamlog ref run`, 0.2.24), and so does the
   parallel runtime (`streamlog run`, `streamlog query`, the embedding API; 0.2.25): a
   negated call or an aggregate whose search never ends leaves its task searching. A
-  `tabled all` or `@gpu all` over a predicate that only v0.12 makes eligible runs on the
-  reference machine only; the parallel runtime refuses it with a message that says so.
+  `tabled all` over a predicate that only v0.12 makes eligible runs on both machines (the
+  parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
+  values of the relation positions, and keeps it for the run); an `@gpu all` over one runs
+  on the reference machine only, and the parallel runtime refuses it with a message that
+  says so, until the bulk engine evaluates it.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1547,7 +1550,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.25 (alpha), commit 17b666f, specification v0.11
+streamlog 0.2.26 (alpha), commit 17f1d63, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

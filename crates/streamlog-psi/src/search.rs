@@ -48,7 +48,9 @@ pub enum SRule {
 }
 
 /// The sub-steps that one step of S-NOT or S-AGG may take, nested sub-traversals included,
-/// before the step is taken as the rule's self-loop.
+/// before the step is taken as the rule's self-loop, unless the machine is given another
+/// number (`Machine::with_sub_steps`). The number changes no label and no outcome, only how
+/// many self-loops a traversal that ends takes, and how much work one step may do.
 pub const SUB_STEPS: u64 = 100_000;
 
 /// The reference traversal of a negated call or of the atom of an aggregate (§3.4), carried
@@ -78,15 +80,17 @@ pub struct Pending {
 /// the call that these types give (§1.7, v0.10.1); no rule reads them otherwise.
 ///
 /// `pending` carries the sub-traversal of S-NOT or S-AGG from one step to the next
-/// ([`Pending`]); each search keeps its own.
+/// ([`Pending`]); each search keeps its own. `sub_steps` bounds the sub-steps the step may
+/// take ([`SUB_STEPS`]).
 pub fn s_step(
     prog: &Program,
     stack: &mut Stack,
     supply: &mut Supply,
     types: &mut SearchTypes,
     pending: &mut Option<Box<Pending>>,
+    sub_steps: u64,
 ) -> Result<SRule, String> {
-    let mut budget = SUB_STEPS;
+    let mut budget = sub_steps;
     s_step_within(prog, stack, supply, types, pending, &mut budget)
 }
 
@@ -450,7 +454,12 @@ impl Traversal {
     /// One step `↦`: D-YIELD if the top is an answer, D-STEP otherwise. Returns `false`
     /// if the configuration has no step (the iterator is exhausted).
     pub fn advance(&mut self, prog: &Program) -> Result<bool, String> {
-        let mut budget = SUB_STEPS;
+        self.advance_with(prog, SUB_STEPS)
+    }
+
+    /// [`Self::advance`], with at most `sub_steps` sub-steps of S-NOT and S-AGG.
+    pub fn advance_with(&mut self, prog: &Program, sub_steps: u64) -> Result<bool, String> {
+        let mut budget = sub_steps;
         self.advance_within(prog, &mut budget)
     }
 
