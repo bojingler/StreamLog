@@ -159,7 +159,7 @@ P₀ = (∃s:set(node)) (∃y:node) (s = @gpu all(y : far(y))) . out⟨s⟩ . 0
 ";
 
 #[test]
-fn negated_calls_are_anti_joins_and_aggregates_are_computed_tables() {
+fn negated_calls_are_anti_joins_and_aggregates_are_reductions() {
     let d = dir("far");
     std::fs::write(d.join("far.sl"), FAR).unwrap();
     let (status, out, err) = run(&d, &["plan", "far.sl", "far(Y)"]);
@@ -194,8 +194,14 @@ cores: 3 components, 8 rounds, 9 rows derived, 11 inferences");
     assert_eq!((status, out.as_str()), (Some(0), "out!{a}\n"));
     let (status, out, err) = run(&d, &["plan", "far.sl", "busy(X)"]);
     assert_eq!((status, err.as_str()), (Some(0), ""));
+    // The aggregate is a reduction on the device (`reduce`), with 0 for the nodes without
+    // an edge; `busy` reads `many` as an earlier component.
     assert!(
-        out.contains("    1. many(x1, 1)  scan; select column 2 = 1; a table computed at load on the CPU (aggregates or computed values)\n"),
+        out.contains("    2. x3 = count{x2 | edge(x1, x2)}  reduce per x1 over distinct tuples, 0 where no row matches, then join; a table\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("    1. many(x1, 1)  scan; select column 2 = 1; complete, from an earlier component\n"),
         "{out}"
     );
     assert!(out.contains("\n  round 1: busy +4 (4); "), "{out}");

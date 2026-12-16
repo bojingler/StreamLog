@@ -57,12 +57,30 @@
 //! inferences count per component.
 
 use crate::columnar::Dictionary;
-use crate::device::{ANY, CODE, COLUMN, CONST, Device, EQ, LE, LT, NE, NONE, Res, SAME, TEST};
+use crate::device::{
+    ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, NE, NONE, Res,
+    SAME, SUB, SUM, ZERO,
+};
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
+
+/// The operation of an atom on an integer built-in with an output (§1.8): `ADD`, `SUB`,
+/// `MUL`, `DIV` or `MOD` of the device contract (`arith`), or `None`. Such an atom
+/// `int::add(a, b, c)` computes `c` from `a` and `b`, which atoms before it bind; it is no
+/// relation and reads none.
+pub fn computed_of(pred: &Symbol) -> Option<u32> {
+    match pred.as_str() {
+        "int::add" => Some(ADD),
+        "int::sub" => Some(SUB),
+        "int::mul" => Some(MUL),
+        "int::div" => Some(DIV),
+        "int::mod" => Some(MOD),
+        _ => None,
+    }
+}
 
 /// The operation of an atom on a test (§1.8): `LT`, `LE`, `EQ` or `NE` of the device
 /// contract, or `None` if the atom is on a relation.
@@ -102,6 +120,34 @@ pub struct Atom {
     /// A negated atom `¬q(ū)` of the body (specification v0.12): its relation has no row
     /// of its values. Never a test, never the head.
     pub negated: bool,
+    /// An aggregate over the atom (specification v0.12): `result = op{tuple | q(ū)}`.
+    /// Never negated, never a test or a computation, never the head.
+    pub aggregate: Option<Aggregate>,
+}
+
+/// `result = op{z̄ | q(ū)}` (specification v0.12, §1.4, S-AGG): the variables `z̄` of the
+/// tuple occur in the atom only, and the other variables of the atom are its group, which
+/// the atoms before it bind. The value is taken over the distinct tuples of the rows of
+/// `q` that fit the atom under the group: `COUNT`, their number; `SUM`, the sum of their
+/// first components, which are integers; `LEAST` and `GREATEST`, the least and the
+/// greatest first component in `≺`, which a group without rows has not, so it derives
+/// nothing (a count and a sum of no rows are 0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Aggregate {
+    /// `COUNT`, `SUM`, `LEAST` or `GREATEST` of the device contract (`reduce`).
+    pub op: u32,
+    /// Where the value goes: a variable, which the aggregate binds unless an atom before
+    /// it does, or a constant.
+    pub result: Slot,
+    /// The variables of the tuple.
+    pub tuple: Vec<usize>,
+}
+
+impl Atom {
+    /// The atom `pred(args)`, neither negated nor aggregated.
+    pub fn new(pred: &Symbol, args: Vec<Slot>) -> Atom {
+        Atom { pred: pred.clone(), args, negated: false, aggregate: None }
+    }
 }
 
 /// `head :- body`. Every variable of the head occurs in the body.
@@ -162,6 +208,90 @@ impl Rules {
                 return Err(format!("the head of a rule of `{}` is negated", rule.head.pred));
             }
             for atom in rule.body.iter().chain([&rule.head]) {
+                let head = std::ptr::eq(atom, &rule.head);
+                if atom.aggregate.is_some() && (head || atom.negated) {
+                    return Err(format!(
+                        "an aggregate of a rule of `{}` is negated or the head",
+                        rule.head.pred
+                    ));
+                }
+                if computed_of(&atom.pred).is_some() {
+                    if head || atom.negated || atom.args.len() != 3 {
+                        return Err(format!(
+                            "`{}` in a rule of `{}` is not a computation",
+                            atom.pred, rule.head.pred
+                        ));
+                    }
+                    for arg in &atom.args[..2] {
+                        match arg {
+                            Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                            Slot::Var(v) if !bound.contains(v) => {
+                                return Err(format!(
+                                    "`{}` in a rule of `{}` reads a variable that no atom before it binds",
+                                    atom.pred, rule.head.pred
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    match &atom.args[2] {
+                        Slot::Var(v) => {
+                            bound.insert(*v);
+                        }
+                        Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                        Slot::Const(_) => {}
+                    }
+                    continue;
+                }
+                if let Some(aggregate) = &atom.aggregate {
+                    if aggregate.op > GREATEST {
+                        return Err(format!("an aggregate of a rule of `{}` is not one", rule.head.pred));
+                    }
+                    let arity = *self.arity.get(&atom.pred).ok_or(format!("`{}` has no arity", atom.pred))?;
+                    if atom.args.len() != arity {
+                        return Err(format!(
+                            "`{}` has {arity} arguments, not {}",
+                            atom.pred,
+                            atom.args.len()
+                        ));
+                    }
+                    for arg in &atom.args {
+                        match arg {
+                            Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                            Slot::Var(v) if aggregate.tuple.contains(v) => {}
+                            Slot::Var(v) if !bound.contains(v) => {
+                                return Err(format!(
+                                    "the group of an aggregate of a rule of `{}` has a variable that no atom before it binds",
+                                    rule.head.pred
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    // The tuple is bound in the atom only.
+                    let elsewhere =
+                        rule.body.iter().chain([&rule.head]).filter(|a| !std::ptr::eq(*a, atom)).any(|a| {
+                            a.args
+                                .iter()
+                                .chain(a.aggregate.iter().map(|g| &g.result))
+                                .any(|s| matches!(s, Slot::Var(v) if aggregate.tuple.contains(v)))
+                        });
+                    let in_atom = aggregate.tuple.iter().all(|v| atom.args.contains(&Slot::Var(*v)));
+                    if elsewhere || !in_atom || bound.iter().any(|v| aggregate.tuple.contains(v)) {
+                        return Err(format!(
+                            "the tuple of an aggregate of a rule of `{}` is not bound in its atom only",
+                            rule.head.pred
+                        ));
+                    }
+                    match &aggregate.result {
+                        Slot::Var(v) => {
+                            bound.insert(*v);
+                        }
+                        Slot::Const(c) if !c.is_ground() => return Err(format!("`{c}` is no constant")),
+                        Slot::Const(_) => {}
+                    }
+                    continue;
+                }
                 if atom.negated {
                     if test_of(&atom.pred).is_some() {
                         return Err(format!("the test `{}` is negated: write the inverse test", atom.pred));
@@ -303,6 +433,74 @@ fn satisfy(
     found: &mut dyn FnMut(&[Option<Term>]),
 ) {
     let Some(atom) = body.get(at) else { return found(env) };
+    // A variable bound to `c`, or checked against it; then the atoms after.
+    let mut bind = |slot: &Slot, c: Term, env: &mut Vec<Option<Term>>| match slot {
+        Slot::Const(d) => {
+            if *d == c {
+                satisfy(body, at + 1, env, relations, found);
+            }
+        }
+        Slot::Var(v) => match env[*v].clone() {
+            Some(bound) => {
+                if bound == c {
+                    satisfy(body, at + 1, env, relations, found);
+                }
+            }
+            None => {
+                env[*v] = Some(c);
+                satisfy(body, at + 1, env, relations, found);
+                env[*v] = None;
+            }
+        },
+    };
+    if computed_of(&atom.pred).is_some() {
+        let value = |s: &Slot| match s {
+            Slot::Const(c) => Some(c.clone()),
+            Slot::Var(v) => env[*v].clone(),
+        };
+        let (Some(a), Some(b)) = (value(&atom.args[0]), value(&atom.args[1])) else { return };
+        let builtin = streamlog_core::builtin(atom.pred.as_str()).expect("a built-in");
+        // A division by zero has no completion (§1.8).
+        for out in builtin.completions(&[a, b]).unwrap_or_default() {
+            if let Some(c) = out.into_iter().next() {
+                bind(&atom.args[2], c, env);
+            }
+        }
+        return;
+    }
+    if let Some(aggregate) = &atom.aggregate {
+        // The distinct tuples of the rows that fit the atom under the group (S-AGG).
+        let mut tuples: BTreeSet<Vec<Term>> = BTreeSet::new();
+        for row in relations.get(&atom.pred).into_iter().flatten() {
+            let mut local = env.clone();
+            let fits = atom.args.iter().zip(row).all(|(arg, value)| match arg {
+                Slot::Const(c) => c == value,
+                Slot::Var(v) => match &local[*v] {
+                    Some(bound) => bound == value,
+                    None => {
+                        local[*v] = Some(value.clone());
+                        true
+                    }
+                },
+            });
+            if fits {
+                tuples.insert(
+                    aggregate.tuple.iter().map(|v| local[*v].clone().expect("bound by the atom")).collect(),
+                );
+            }
+        }
+        let kind = match aggregate.op {
+            COUNT => streamlog_core::AggKind::Count,
+            SUM => streamlog_core::AggKind::Sum,
+            LEAST => streamlog_core::AggKind::Min,
+            _ => streamlog_core::AggKind::Max,
+        };
+        let tuples: Vec<Vec<Term>> = tuples.into_iter().collect();
+        if let Ok(Some(value)) = kind.apply(None, &tuples) {
+            bind(&aggregate.result, value, env);
+        }
+        return;
+    }
     if atom.negated {
         let row: Option<Vec<Term>> = atom
             .args
@@ -349,7 +547,11 @@ fn satisfy(
 }
 
 fn variables(rule: &Rule) -> usize {
-    let all = rule.body.iter().chain([&rule.head]).flat_map(|a| &a.args);
+    let all = rule
+        .body
+        .iter()
+        .chain([&rule.head])
+        .flat_map(|a| a.args.iter().chain(a.aggregate.iter().map(|g| &g.result)));
     all.filter_map(|s| if let Slot::Var(v) = s { Some(v + 1) } else { None }).max().unwrap_or(0)
 }
 
@@ -360,7 +562,8 @@ fn ascending(rows: BTreeSet<Vec<Term>>) -> Vec<Vec<Term>> {
 }
 
 /// The stratum of every derived predicate: the least numbers with `s(p) ≥ s(q)` where a
-/// rule for `p` has an atom on `q`, and `s(p) > s(q)` where that atom is negated (§1.6).
+/// rule for `p` has an atom on `q`, and `s(p) > s(q)` where that atom is negated or under
+/// an aggregate (§1.6).
 /// Without negated atoms every stratum is 0. An error if there are none: a negated atom on
 /// a predicate that depends on the rule's own.
 pub fn strata(rules: &Rules) -> Res<BTreeMap<Symbol, usize>> {
@@ -371,7 +574,8 @@ pub fn strata(rules: &Rules) -> Res<BTreeMap<Symbol, usize>> {
         for rule in &rules.rules {
             for atom in &rule.body {
                 let Some(&below) = strata.get(&atom.pred) else { continue };
-                let need = below + usize::from(atom.negated);
+                // A negated atom and an aggregate read their relation complete (§3.6).
+                let need = below + usize::from(atom.negated || atom.aggregate.is_some());
                 let head = strata
                     .get_mut(&rule.head.pred)
                     .ok_or(format!("`{}` is no derived predicate", rule.head.pred))?;
@@ -510,6 +714,54 @@ struct Step {
     vars: Vec<(usize, usize)>,
     /// An anti-join: the rows so far whose values at `vars` are no row that fits.
     negated: bool,
+    /// An aggregate over the rows that fit (`reduce`).
+    aggregate: Option<AggStep>,
+}
+
+/// An aggregate of a rule, ready for the device.
+struct AggStep {
+    op: u32,
+    /// The variable or the code of the value.
+    result: HeadSlot,
+    /// The variables of the tuple, bound in the atom only.
+    tuple: Vec<usize>,
+    /// The atom has a constant that no row has: it fits no row.
+    empty: bool,
+}
+
+/// A computation of a rule (`arith`), applied after the step `at`, the last atom before
+/// it: the result of `op` on two operands goes to a new variable, or is compared with a
+/// bound one or a code.
+struct Compute {
+    op: u32,
+    left: Operand,
+    right: Operand,
+    out: HeadSlot,
+    at: usize,
+}
+
+/// What a rule does to its rows after a step, in the order of the body.
+enum Post {
+    Test(Check),
+    Compute(Compute),
+}
+
+impl Post {
+    fn at(&self) -> usize {
+        match self {
+            Post::Test(c) => c.at,
+            Post::Compute(c) => c.at,
+        }
+    }
+
+    fn reads(&self, v: usize) -> bool {
+        let operands = match self {
+            Post::Test(c) => [&c.left, &c.right],
+            Post::Compute(c) => [&c.left, &c.right],
+        };
+        let out = matches!(self, Post::Compute(Compute { out: HeadSlot::Var(w), .. }) if *w == v);
+        out || operands.iter().any(|o| matches!(o, Operand::Var(w) if *w == v))
+    }
 }
 
 enum HeadSlot {
@@ -532,17 +784,11 @@ struct Check {
     at: usize,
 }
 
-impl Check {
-    fn reads(&self, v: usize) -> bool {
-        [&self.left, &self.right].iter().any(|o| matches!(o, Operand::Var(w) if *w == v))
-    }
-}
-
 struct Compiled {
     head: Symbol,
     slots: Vec<HeadSlot>,
     steps: Vec<Step>,
-    checks: Vec<Check>,
+    posts: Vec<Post>,
 }
 
 /// The most rows a table may have on the device during an evaluation.
@@ -617,72 +863,29 @@ impl<D: Device> Evaluator<'_, D> {
             let needed = |v: usize| {
                 rule.slots.iter().any(|s| matches!(s, HeadSlot::Var(h) if *h == v))
                     || rule.steps[i + 1..].iter().any(|s| s.vars.iter().any(|(w, _)| *w == v))
-                    || rule.checks.iter().any(|c| c.at >= i && c.reads(v))
+                    || rule.posts.iter().any(|c| c.at() >= i && c.reads(v))
             };
-            let selected = self.select(source, step)?;
-            if step.negated {
-                if !self.without(&mut acc, &selected, step)? || !self.tested(rule, i, &mut acc)? {
+            let selected = match &step.aggregate {
+                Some(a) if a.empty => self.columns(&self.table(self.device.upload(&[])?, 0, 1), &[])?,
+                _ => self.select(source, step)?,
+            };
+            if let Some(aggregate) = &step.aggregate {
+                if !self.aggregated(&mut acc, &selected, step, aggregate, &needed)?
+                    || !self.posted(rule, i, &mut acc)?
+                {
                     return Ok(None);
                 }
                 continue;
             }
-            if selected.rows == 0 {
-                return Ok(None);
+            if step.negated {
+                if !self.without(&mut acc, &selected, step)? || !self.posted(rule, i, &mut acc)? {
+                    return Ok(None);
+                }
+                continue;
             }
             let vars: Vec<usize> = step.vars.iter().map(|(v, _)| *v).collect();
-            let Some((left, left_vars)) = acc.take() else {
-                let keep: Vec<usize> = (0..vars.len()).filter(|k| needed(vars[*k])).collect();
-                let kept = self.columns(&selected, &keep.iter().map(|k| k + 1).collect::<Vec<_>>())?;
-                acc = Some((kept, keep.iter().map(|k| vars[*k]).collect()));
-                if !self.tested(rule, i, &mut acc)? {
-                    return Ok(None);
-                }
-                continue;
-            };
-            // The key: the variables on both sides, as columns in the same order.
-            let shared: Vec<usize> = left_vars.iter().copied().filter(|v| vars.contains(v)).collect();
-            let column =
-                |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
-            let key_left =
-                self.columns(&left, &shared.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
-            let key_right =
-                self.columns(&selected, &shared.iter().map(|v| column(&vars, *v)).collect::<Vec<_>>())?;
-            let (rows_left, rows_right, total) = self.device.join(
-                &key_left.data,
-                left.rows,
-                &key_right.data,
-                selected.rows,
-                1 + shared.len(),
-            )?;
-            if total == 0 {
-                return Ok(None);
-            }
-            let keep_left: Vec<usize> = left_vars.iter().copied().filter(|v| needed(*v)).collect();
-            let keep_right: Vec<usize> =
-                vars.iter().copied().filter(|v| !left_vars.contains(v) && needed(*v)).collect();
-            self.sized(total, 1 + keep_left.len() + keep_right.len())?;
-            let from_left =
-                self.columns(&left, &keep_left.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
-            let mut data =
-                self.device.gather(&from_left.data, left.rows, from_left.cols, &rows_left, total)?;
-            if !keep_right.is_empty() {
-                let from_right = self
-                    .columns(&selected, &keep_right.iter().map(|v| column(&vars, *v)).collect::<Vec<_>>())?;
-                let right = self.device.gather(
-                    &from_right.data,
-                    selected.rows,
-                    from_right.cols,
-                    &rows_right,
-                    total,
-                )?;
-                data = self.device.assemble(&[
-                    (&data, 0, from_left.cols * total),
-                    (&right, total, keep_right.len() * total),
-                ])?;
-            }
-            let cols = 1 + keep_left.len() + keep_right.len();
-            acc = Some((self.table(data, total, cols), keep_left.into_iter().chain(keep_right).collect()));
-            if !self.tested(rule, i, &mut acc)? {
+            acc = self.joined(acc.take(), &selected, &vars, &needed)?;
+            if acc.is_none() || !self.posted(rule, i, &mut acc)? {
                 return Ok(None);
             }
         }
@@ -728,6 +931,165 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(Some(head))
     }
 
+    /// The rows so far joined with `right`, whose columns after the zeros are the variables
+    /// `vars`, on the variables they share; only the columns of variables that are
+    /// `needed` stay. Without rows so far, `right` itself. `None` if no row is left.
+    fn joined(
+        &self,
+        acc: Option<(Table<D>, Vec<usize>)>,
+        right: &Table<D>,
+        vars: &[usize],
+        needed: &dyn Fn(usize) -> bool,
+    ) -> Res<Option<(Table<D>, Vec<usize>)>> {
+        if right.rows == 0 {
+            return Ok(None);
+        }
+        let Some((left, left_vars)) = acc else {
+            let keep: Vec<usize> = (0..vars.len()).filter(|k| needed(vars[*k])).collect();
+            let kept = self.columns(right, &keep.iter().map(|k| k + 1).collect::<Vec<_>>())?;
+            return Ok(Some((kept, keep.iter().map(|k| vars[*k]).collect())));
+        };
+        // The key: the variables on both sides, as columns in the same order.
+        let shared: Vec<usize> = left_vars.iter().copied().filter(|v| vars.contains(v)).collect();
+        let column = |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
+        let key_left =
+            self.columns(&left, &shared.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
+        let key_right = self.columns(right, &shared.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())?;
+        let (rows_left, rows_right, total) =
+            self.device.join(&key_left.data, left.rows, &key_right.data, right.rows, 1 + shared.len())?;
+        if total == 0 {
+            return Ok(None);
+        }
+        let keep_left: Vec<usize> = left_vars.iter().copied().filter(|v| needed(*v)).collect();
+        let keep_right: Vec<usize> =
+            vars.iter().copied().filter(|v| !left_vars.contains(v) && needed(*v)).collect();
+        self.sized(total, 1 + keep_left.len() + keep_right.len())?;
+        let from_left =
+            self.columns(&left, &keep_left.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
+        let mut data = self.device.gather(&from_left.data, left.rows, from_left.cols, &rows_left, total)?;
+        if !keep_right.is_empty() {
+            let from_right =
+                self.columns(right, &keep_right.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())?;
+            let gathered =
+                self.device.gather(&from_right.data, right.rows, from_right.cols, &rows_right, total)?;
+            data = self.device.assemble(&[
+                (&data, 0, from_left.cols * total),
+                (&gathered, total, keep_right.len() * total),
+            ])?;
+        }
+        let cols = 1 + keep_left.len() + keep_right.len();
+        Ok(Some((self.table(data, total, cols), keep_left.into_iter().chain(keep_right).collect())))
+    }
+
+    /// An aggregate, with `selected` the rows of its relation that fit its atom: the
+    /// distinct (group, tuple) rows, reduced per group (`reduce`); for a count and a sum,
+    /// the groups of the rows so far that no row has get 0 (`difference`); the value then
+    /// joins the rows so far on the group, or is compared with the variable or the code of
+    /// the result. `false` if no row is left.
+    fn aggregated(
+        &self,
+        acc: &mut Option<(Table<D>, Vec<usize>)>,
+        selected: &Table<D>,
+        step: &Step,
+        aggregate: &AggStep,
+        needed: &dyn Fn(usize) -> bool,
+    ) -> Res<bool> {
+        let vars: Vec<usize> = step.vars.iter().map(|(v, _)| *v).collect();
+        let group: Vec<usize> = vars.iter().copied().filter(|v| !aggregate.tuple.contains(v)).collect();
+        let column = |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
+        let cols: Vec<usize> = group.iter().chain(&aggregate.tuple).map(|v| column(&vars, *v)).collect();
+        let sorted = self.sorted(&self.columns(selected, &cols)?)?;
+        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
+        let distinct = self.flagged(&sorted, &first)?;
+        let keys = 1 + group.len();
+        let (data, groups) =
+            self.device.reduce(&distinct.data, distinct.rows, distinct.cols, keys, aggregate.op, keys)?;
+        let mut reduced = self.table(data, groups, keys + 1);
+        if aggregate.op == COUNT || aggregate.op == SUM {
+            let wanted = match acc.as_ref() {
+                Some((rows, of)) => {
+                    self.columns(rows, &group.iter().map(|v| column(of, *v)).collect::<Vec<_>>())?
+                }
+                None => self.table(self.device.upload(&[0])?, 1, 1),
+            };
+            let sorted = self.sorted(&wanted)?;
+            let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
+            let wanted = self.flagged(&sorted, &first)?;
+            let have = self.columns(&reduced, &(1..keys).collect::<Vec<_>>())?;
+            let flags = self.device.difference(&wanted.data, wanted.rows, &have.data, have.rows, keys)?;
+            let missing = self.flagged(&wanted, &flags)?;
+            if missing.rows > 0 {
+                let zeros = self.device.upload(&vec![ZERO; missing.rows])?;
+                let padded = self.table(
+                    self.device
+                        .assemble(&[(&missing.data, 0, keys * missing.rows), (&zeros, 0, missing.rows)])?,
+                    missing.rows,
+                    keys + 1,
+                );
+                reduced = self.union(&[&reduced, &padded], keys + 1)?;
+            }
+        }
+        // The value as the result: a new variable, or compared with a bound one or a code.
+        let compared = |other: [u32; 2]| -> Res<Table<D>> {
+            let list = [EQ, COLUMN, keys as u32, other[0], other[1]];
+            let flags = self.device.filter(&reduced.data, reduced.rows, reduced.cols, &list)?;
+            let same = self.flagged(&reduced, &flags)?;
+            self.columns(&same, &(1..keys).collect::<Vec<_>>())
+        };
+        let (right, right_vars) = match &aggregate.result {
+            HeadSlot::Code(code) => (compared([CODE, *code])?, group.clone()),
+            HeadSlot::Var(v) if group.contains(v) => {
+                (compared([COLUMN, column(&group, *v) as u32])?, group.clone())
+            }
+            HeadSlot::Var(v) => (reduced, group.iter().copied().chain([*v]).collect()),
+        };
+        *acc = self.joined(acc.take(), &right, &right_vars, needed)?;
+        Ok(acc.is_some())
+    }
+
+    /// A computation on the rows so far (`arith`): a row that divides by zero has no
+    /// result and goes; the result is a new column, or is compared with a bound variable or
+    /// a code.
+    fn computed(&self, rows: &mut Table<D>, vars: &mut Vec<usize>, c: &Compute) -> Res<()> {
+        let at = |v: &usize| -> Res<u32> {
+            vars.iter()
+                .position(|w| w == v)
+                .map(|p| 1 + p as u32)
+                .ok_or("a variable of a computation was dropped".into())
+        };
+        let operand = |o: &Operand| -> Res<[u32; 2]> {
+            Ok(match o {
+                Operand::Var(v) => [COLUMN, at(v)?],
+                Operand::Code(code) => [CODE, *code],
+            })
+        };
+        let operands = [operand(&c.left)?, operand(&c.right)?].concat();
+        let (results, flags) = self.device.arith(&rows.data, rows.rows, rows.cols, c.op, &operands)?;
+        let widened = self.table(
+            self.device.assemble(&[(&rows.data, 0, rows.cols * rows.rows), (&results, 0, rows.rows)])?,
+            rows.rows,
+            rows.cols + 1,
+        );
+        let kept = self.flagged(&widened, &flags)?;
+        match &c.out {
+            HeadSlot::Var(v) if !vars.contains(v) => {
+                *rows = kept;
+                vars.push(*v);
+            }
+            out => {
+                let other = match out {
+                    HeadSlot::Var(v) => [COLUMN, at(v)?],
+                    HeadSlot::Code(code) => [CODE, *code],
+                };
+                let list = [EQ, COLUMN, rows.cols as u32, other[0], other[1]];
+                let flags = self.device.filter(&kept.data, kept.rows, kept.cols, &list)?;
+                let same = self.flagged(&kept, &flags)?;
+                *rows = self.columns(&same, &(1..rows.cols).collect::<Vec<_>>())?;
+            }
+        }
+        Ok(())
+    }
+
     /// A negated atom, with `selected` the rows of its relation that fit it: keeps the rows
     /// so far whose values at its variables are none of them; `false` if no row is left.
     /// Before every positive atom (no rows so far) the atom is ground: it holds if no row
@@ -763,31 +1125,43 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(rows.rows > 0)
     }
 
-    /// Applies the tests of the rule that are due after step `i` to the rows so far;
-    /// `false` if no row is left.
-    fn tested(&self, rule: &Compiled, i: usize, acc: &mut Option<(Table<D>, Vec<usize>)>) -> Res<bool> {
+    /// Applies the tests and computations of the rule that are due after step `i` to the rows
+    /// so far, in the order of the body; `false` if no row is left.
+    fn posted(&self, rule: &Compiled, i: usize, acc: &mut Option<(Table<D>, Vec<usize>)>) -> Res<bool> {
         let Some((rows, vars)) = acc.as_mut() else { return Ok(true) };
-        let due: Vec<&Check> = rule.checks.iter().filter(|c| c.at == i).collect();
-        if due.is_empty() {
-            return Ok(rows.rows > 0);
-        }
-        let mut list = Vec::with_capacity(TEST * due.len());
-        for check in due {
-            list.push(check.op);
-            for operand in [&check.left, &check.right] {
-                match operand {
-                    Operand::Var(v) => {
-                        let col =
-                            vars.iter().position(|w| w == v).ok_or("a variable of a test was dropped")?;
-                        list.extend([COLUMN, 1 + col as u32]);
+        let mut list: Vec<u32> = Vec::new();
+        for post in rule.posts.iter().filter(|p| p.at() == i) {
+            match post {
+                Post::Test(check) => {
+                    list.push(check.op);
+                    for operand in [&check.left, &check.right] {
+                        match operand {
+                            Operand::Var(v) => {
+                                let col = vars
+                                    .iter()
+                                    .position(|w| w == v)
+                                    .ok_or("a variable of a test was dropped")?;
+                                list.extend([COLUMN, 1 + col as u32]);
+                            }
+                            Operand::Code(code) => list.extend([CODE, *code]),
+                        }
                     }
-                    Operand::Code(code) => list.extend([CODE, *code]),
+                }
+                Post::Compute(c) => {
+                    // The tests before it first, on fewer rows.
+                    if !list.is_empty() {
+                        let flags = self.device.filter(&rows.data, rows.rows, rows.cols, &list)?;
+                        *rows = self.flagged(rows, &flags)?;
+                        list.clear();
+                    }
+                    self.computed(rows, vars, c)?;
                 }
             }
         }
-        let flags = self.device.filter(&rows.data, rows.rows, rows.cols, &list)?;
-        let kept = self.flagged(rows, &flags)?;
-        *rows = kept;
+        if !list.is_empty() {
+            let flags = self.device.filter(&rows.data, rows.rows, rows.cols, &list)?;
+            *rows = self.flagged(rows, &flags)?;
+        }
         Ok(rows.rows > 0)
     }
 
@@ -830,7 +1204,7 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
     let mut out = Vec::new();
     'rules: for rule in &rules.rules {
         let mut steps: Vec<Step> = Vec::new();
-        let mut checks = Vec::new();
+        let mut posts = Vec::new();
         // The kind of each variable, from the columns it occurs in (typed columns).
         let mut kind_of: BTreeMap<usize, Kind> = BTreeMap::new();
         let mut take = |v: usize, kind: Kind| -> Res<()> {
@@ -843,13 +1217,69 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
             }
         };
         for atom in rule.body.iter().chain([&rule.head]).filter(|a| test_of(&a.pred).is_none()) {
-            for (arg, kind) in atom.args.iter().zip(kinds(rules, &atom.pred)) {
+            // The arguments of a computation are integers.
+            let of =
+                if computed_of(&atom.pred).is_some() { vec![Kind::Int; 3] } else { kinds(rules, &atom.pred) };
+            for (arg, kind) in atom.args.iter().zip(&of) {
                 if let Slot::Var(v) = arg {
+                    take(*v, *kind)?;
+                }
+            }
+            // A count and a sum are integers; the least and the greatest are of the kind of
+            // the first component of the tuple, and a sum adds integers.
+            if let Some(aggregate) = &atom.aggregate {
+                let first = aggregate
+                    .tuple
+                    .first()
+                    .and_then(|z| atom.args.iter().position(|a| *a == Slot::Var(*z)))
+                    .map(|j| of[j]);
+                let kind = match aggregate.op {
+                    LEAST | GREATEST if first.is_none() => {
+                        return Err(format!(
+                            "a least or greatest of a rule of `{}` has no tuple",
+                            rule.head.pred
+                        ));
+                    }
+                    LEAST | GREATEST => first.unwrap_or(Kind::Rank),
+                    SUM if first != Some(Kind::Int) => {
+                        return Err(format!(
+                            "a sum of a rule of `{}` adds values of no type `int`",
+                            rule.head.pred
+                        ));
+                    }
+                    _ => Kind::Int,
+                };
+                if let Slot::Var(v) = &aggregate.result {
                     take(*v, kind)?;
                 }
             }
         }
         'atoms: for atom in &rule.body {
+            if let Some(op) = computed_of(&atom.pred) {
+                let operand = |s: &Slot| -> Res<Operand> {
+                    Ok(match s {
+                        Slot::Var(v) => Operand::Var(*v),
+                        Slot::Const(c) => Operand::Code(coding.code(Kind::Int, c)?.ok_or_else(|| {
+                            format!(
+                                "a computation of a rule of `{}` has `{c}`, which has no code",
+                                rule.head.pred
+                            )
+                        })?),
+                    })
+                };
+                let (left, right) = (operand(&atom.args[0])?, operand(&atom.args[1])?);
+                let out = match &atom.args[2] {
+                    Slot::Var(v) => HeadSlot::Var(*v),
+                    // A number outside the codes is no result of a computation on the device.
+                    Slot::Const(c) => match coding.code(Kind::Int, c)? {
+                        Some(code) => HeadSlot::Code(code),
+                        None => continue 'rules,
+                    },
+                };
+                let at = steps.len().checked_sub(1).ok_or("a computation before every atom")?;
+                posts.push(Post::Compute(Compute { op, left, right, out, at }));
+                continue;
+            }
             if let Some(op) = test_of(&atom.pred) {
                 let (left, right) = (&atom.args[0], &atom.args[1]);
                 if let (Slot::Const(a), Slot::Const(b)) = (left, right) {
@@ -902,19 +1332,25 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
                 };
                 // `check` saw to it that an atom before the test binds its variables.
                 let at = steps.len().checked_sub(1).ok_or("a test before every atom")?;
-                checks.push(Check { op, left, right, at });
+                posts.push(Post::Test(Check { op, left, right, at }));
                 continue;
             }
             let mut vars: Vec<(usize, usize)> = Vec::new();
             let mut pattern = Vec::new();
+            let mut empty = false;
             for (j, (arg, kind)) in atom.args.iter().zip(kinds(rules, &atom.pred)).enumerate() {
                 pattern.push(match arg {
                     Slot::Const(c) => match coding.code(kind, c)? {
                         Some(code) => (CONST, code),
                         // A constant that no table and no rule has, or a number outside the
                         // codes, which no row has: a negated atom with it holds of every
-                        // row, and a positive one makes the rule derive nothing.
+                        // row, an aggregate ranges over no row, and a positive one makes
+                        // the rule derive nothing.
                         None if atom.negated => continue 'atoms,
+                        None if atom.aggregate.is_some() => {
+                            empty = true;
+                            (CONST, 0)
+                        }
                         None => continue 'rules,
                     },
                     Slot::Var(v) => match vars.iter().find(|(w, _)| w == v) {
@@ -926,7 +1362,27 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
                     },
                 });
             }
-            steps.push(Step { pred: atom.pred.clone(), pattern, vars, negated: atom.negated });
+            let aggregate = match &atom.aggregate {
+                None => None,
+                Some(a) => {
+                    let first =
+                        a.tuple.first().and_then(|z| atom.args.iter().position(|s| *s == Slot::Var(*z)));
+                    let kind = match a.op {
+                        LEAST | GREATEST => first.map_or(Kind::Rank, |j| kinds(rules, &atom.pred)[j]),
+                        _ => Kind::Int,
+                    };
+                    let result = match &a.result {
+                        Slot::Var(v) => HeadSlot::Var(*v),
+                        Slot::Const(c) => match coding.code(kind, c)? {
+                            Some(code) => HeadSlot::Code(code),
+                            // A value no row and no count has: the rule derives nothing.
+                            None => continue 'rules,
+                        },
+                    };
+                    Some(AggStep { op: a.op, result, tuple: a.tuple.clone(), empty })
+                }
+            };
+            steps.push(Step { pred: atom.pred.clone(), pattern, vars, negated: atom.negated, aggregate });
         }
         let mut slots = Vec::with_capacity(rule.head.args.len());
         for (arg, kind) in rule.head.args.iter().zip(kinds(rules, &rule.head.pred)) {
@@ -943,7 +1399,7 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
                 },
             });
         }
-        out.push(Compiled { head: rule.head.pred.clone(), slots, steps, checks });
+        out.push(Compiled { head: rule.head.pred.clone(), slots, steps, posts });
     }
     Ok(out)
 }
@@ -987,10 +1443,12 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
     }
     for rule in &rules.rules {
         for atom in rule.body.iter().chain([&rule.head]) {
-            constants.extend(atom.args.iter().filter_map(|s| match s {
-                Slot::Const(c) => Some(vec![c.clone()]),
-                Slot::Var(_) => None,
-            }));
+            constants.extend(atom.args.iter().chain(atom.aggregate.iter().map(|g| &g.result)).filter_map(
+                |s| match s {
+                    Slot::Const(c) => Some(vec![c.clone()]),
+                    Slot::Var(_) => None,
+                },
+            ));
         }
     }
     let coding = Coding { dictionary: Dictionary::of(constants.iter())? };
@@ -1034,10 +1492,10 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
     }
     // A negated atom reads a component below its rule's, which is then complete.
     for rule in &compiled {
-        for step in rule.steps.iter().filter(|s| s.negated) {
+        for step in rule.steps.iter().filter(|s| s.negated || s.aggregate.is_some()) {
             if of.get(&step.pred).is_some_and(|c| of.get(&rule.head) == Some(c)) {
                 return Err(format!(
-                    "a rule of `{}` negates `{}` of its own component: the rules are not stratified",
+                    "a rule of `{}` negates or aggregates `{}` of its own component: the rules are not stratified",
                     rule.head, step.pred
                 ));
             }
@@ -1419,7 +1877,10 @@ fn component<D: Device>(
             // A negated atom reads a component below, complete (`evaluate_spread_within`
             // refuses one inside its own).
             let inside: Vec<usize> = (0..rule.steps.len())
-                .filter(|i| !rule.steps[*i].negated && full.contains_key(&rule.steps[*i].pred))
+                .filter(|i| {
+                    let step = &rule.steps[*i];
+                    !step.negated && step.aggregate.is_none() && full.contains_key(&step.pred)
+                })
                 .collect();
             // In the first round a rule is evaluated once; the relations of the component
             // are empty then. Later, once for each atom on a predicate of the component,
@@ -1439,7 +1900,12 @@ fn component<D: Device>(
                 }
                 // An empty relation of a positive atom makes the rule derive nothing; one of a
                 // negated atom removes nothing.
-                if rule.steps.iter().zip(&sources).any(|(step, t)| !step.negated && t.rows == 0) {
+                if rule
+                    .steps
+                    .iter()
+                    .zip(&sources)
+                    .any(|(s, t)| !s.negated && s.aggregate.is_none() && t.rows == 0)
+                {
                     continue;
                 }
                 if let Some(rows) = run.fire(rule, &sources)? {

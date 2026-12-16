@@ -226,14 +226,20 @@ variables are bound by the atoms before it, and its relation belongs to a compon
 complete; the rules are stratified, and a rule that negates a predicate of its own
 component is refused. A negated test is the inverse test, decided like any other.
 
-A predicate with aggregates or computed values (v0.12) is not evaluated on the device yet:
-the CPU computes its extension at load, exactly, and the device reads it as a table
-(`Rules::computed`), coded like the others, so its values have codes in the canonical order
-like every constant (since 0.2.29). Grouped reductions and arithmetic on the device, with
-values that the dictionary does not have before the evaluation, are a later change to
-this contract, decided on 2026-12-16 (ROADMAP, *Decided*, item 34): first a column of type
-`int` holds the number itself, in an order-preserving 32-bit form, instead of a code; then
-the primitives `reduce` and `arith`.
+**Aggregates and computations** (v0.12, on the device since 0.2.36; ROADMAP, *Decided*,
+item 34). An aggregate `n = op{z̄ | q(ū)}` reads its relation complete, from a component
+below, as a negated atom does. Its rows that fit the atom, as columns of the group and the
+tuple, are sorted and made distinct (`sort`, `gather`, `unique`) and reduced per group
+(`reduce`); for a count and a sum, the groups of the rows so far that no row has get 0
+(`difference` against the groups reduced, and a column of the element of 0); the value
+then joins the rows so far on the group, or is compared with a bound variable or a constant
+(`filter`). An integer built-in `int::add(a, b, c)` and its four kin are applied to the
+rows so far once `a` and `b` are bound (`arith`): a row that divides by zero goes, and `c`
+is a new column or is compared. Counts and sums are of type `int`, so their columns hold
+numbers (*typed columns*); a count, a sum or a result outside 32 bits sends the evaluation
+to the CPU. A predicate that makes values the devices do not compute (rationals, strings,
+sets, a negated built-in with an output) is computed by the CPU at load, exactly, and read
+by the device as a table (`Rules::computed`, since 0.2.29).
 
 The derived predicates are evaluated by the strongly connected components of their
 dependency graph, each component after the components it reads, whose relations are then

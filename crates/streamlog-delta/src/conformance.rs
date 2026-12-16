@@ -7,7 +7,7 @@
 //! test suite and from the command line on the hardware at hand.
 
 use crate::columnar::ColumnEngine;
-use crate::datalog::{Atom, Rule, Rules, Slot, evaluate, naive, strata};
+use crate::datalog::{Aggregate, Atom, Rule, Rules, Slot, evaluate, naive, strata};
 use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
@@ -417,7 +417,7 @@ pub fn rules(rng: &mut Rng) -> Rules {
                         }
                     })
                     .collect();
-                body.push(Atom { pred, args, negated: false });
+                body.push(Atom { pred, args, negated: false, aggregate: None });
                 // A test on what the atoms so far bind, or on a constant (§3.6).
                 if !bound.is_empty() && rng.chance(30) {
                     let test = ["ord::lt", "ord::le", "ord::eq", "ord::ne"][rng.below(4)];
@@ -430,7 +430,7 @@ pub fn rules(rng: &mut Rng) -> Rules {
                             }
                         })
                         .collect();
-                    body.push(Atom { pred: Symbol::new(test), args, negated: false });
+                    body.push(Atom { pred: Symbol::new(test), args, negated: false, aggregate: None });
                 }
             }
             // A negated atom on what the atoms so far bind, or on constants.
@@ -445,7 +445,7 @@ pub fn rules(rng: &mut Rng) -> Rules {
                         }
                     })
                     .collect();
-                body.push(Atom { pred, args, negated: true });
+                body.push(Atom { pred, args, negated: true, aggregate: None });
             }
             let args = (0..out.arity[d])
                 .map(|_| {
@@ -456,7 +456,8 @@ pub fn rules(rng: &mut Rng) -> Rules {
                     }
                 })
                 .collect();
-            out.rules.push(Rule { head: Atom { pred: d.clone(), args, negated: false }, body });
+            out.rules
+                .push(Rule { head: Atom { pred: d.clone(), args, negated: false, aggregate: None }, body });
         }
     }
     if strata(&out).is_err() {
@@ -465,12 +466,16 @@ pub fn rules(rng: &mut Rng) -> Rules {
         }
     }
     // Typed columns (ROADMAP, *Decided*, item 34): in some rule sets every column has type
-    // `int` and the constants are numbers, among them the least and the greatest that have
-    // codes, in an order that is not the order of the constants they replace.
+    // `int` and the constants are numbers, in an order that is not the order of the constants
+    // they replace: among them the least and the greatest that have codes, or small ones,
+    // with which a predicate `v0` that no rule reads computes values (`arith`) and
+    // aggregates (`reduce`).
     if rng.chance(30) {
+        let small = rng.chance(50);
         let number = |c: &Term| -> Term {
             let n: i64 = match c {
                 Term::Ctor(k, _) if k.idx == 1000 => 99,
+                Term::Ctor(k, _) if small => [-3, 5, -1, 0, 2][k.idx as usize % 5],
                 Term::Ctor(k, _) => [-2_147_483_648, 2_147_483_646, -1, 0, 7][k.idx as usize % 5],
                 _ => 0,
             };
@@ -492,9 +497,92 @@ pub fn rules(rng: &mut Rng) -> Rules {
                 }
             }
         }
+        if small {
+            values(rng, &mut out);
+        }
         out.types = out.arity.iter().map(|(p, a)| (p.clone(), vec![Ty::Int; *a])).collect();
     }
     out
+}
+
+/// Rules for a new predicate `v0` of two columns that compute values: an integer built-in
+/// on what an atom binds (`int::add` … `int::mod`, its result a new variable, a bound one or
+/// a number), and an aggregate of any kind over any predicate, grouped by variables an atom
+/// before it binds, or over all of it. No rule reads `v0`, so no value is made in
+/// recursion (§3.6).
+fn values(rng: &mut Rng, out: &mut Rules) {
+    let names: Vec<Symbol> = out.arity.iter().filter(|(_, a)| **a > 0).map(|(p, _)| p.clone()).collect();
+    if names.is_empty() {
+        return;
+    }
+    let v0 = Symbol::new("v0");
+    let number = |rng: &mut Rng| Term::Int([-3i64, -1, 0, 2, 5, 99][rng.below(6)].into());
+    let atom =
+        |pred: &Symbol, args: Vec<Slot>| Atom { pred: pred.clone(), args, negated: false, aggregate: None };
+    for _ in 0..1 + rng.below(3) {
+        // An atom that binds the variables 0, 1, …, and what a rule does with them.
+        let first = names[rng.below(names.len())].clone();
+        let arity = out.arity[&first];
+        let bound: Vec<usize> = (0..arity).collect();
+        let mut body = vec![atom(&first, bound.iter().map(|v| Slot::Var(*v)).collect())];
+        let operand = |rng: &mut Rng| {
+            if rng.chance(70) { Slot::Var(bound[rng.below(bound.len())]) } else { Slot::Const(number(rng)) }
+        };
+        let head_var;
+        if rng.chance(50) {
+            let op = ["int::add", "int::sub", "int::mul", "int::div", "int::mod"][rng.below(5)];
+            let (a, b) = (operand(rng), operand(rng));
+            let result = match rng.below(10) {
+                0 => Slot::Const(number(rng)),
+                1 => Slot::Var(bound[rng.below(bound.len())]),
+                _ => Slot::Var(10),
+            };
+            head_var = if let Slot::Var(v) = &result { *v } else { 0 };
+            body.push(atom(&Symbol::new(op), vec![a, b, result]));
+        } else {
+            // An aggregate over a predicate: each argument a group variable or a variable of
+            // the tuple (at least one), the group bound by the first atom or empty.
+            let over = names[rng.below(names.len())].clone();
+            let grouped = rng.chance(60);
+            let mut tuple = Vec::new();
+            let args: Vec<Slot> = (0..out.arity[&over])
+                .map(|j| {
+                    if grouped && j > 0 && rng.chance(50) {
+                        Slot::Var(bound[rng.below(bound.len())])
+                    } else {
+                        tuple.push(20 + j);
+                        Slot::Var(20 + j)
+                    }
+                })
+                .collect();
+            let op = rng.below(4) as u32;
+            let result = if rng.chance(10) { Slot::Const(number(rng)) } else { Slot::Var(10) };
+            head_var = if let Slot::Var(v) = &result { *v } else { 0 };
+            if !grouped {
+                body.clear();
+            }
+            body.push(Atom {
+                pred: over,
+                args,
+                negated: false,
+                aggregate: Some(Aggregate { op, result, tuple }),
+            });
+        }
+        let first_var = if body.len() > 1 || body[0].aggregate.is_none() {
+            Slot::Var(0)
+        } else {
+            Slot::Const(number(rng))
+        };
+        let head_var = if body.iter().any(|a| a.args.contains(&Slot::Var(head_var)))
+            || body.iter().any(|a| a.aggregate.as_ref().is_some_and(|g| g.result == Slot::Var(head_var)))
+        {
+            Slot::Var(head_var)
+        } else {
+            Slot::Const(number(rng))
+        };
+        out.rules.push(Rule { head: atom(&v0, vec![first_var, head_var]), body });
+    }
+    out.arity.insert(v0, 2);
 }
 
 /// One round on rules: `ext(p)` on the device against the definition, and the number of

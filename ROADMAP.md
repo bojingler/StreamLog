@@ -141,11 +141,11 @@ suites.
   cores, and in 1.25 s on an RTX 4090, the fastest device of its machine at every size.
   Negation, aggregates, computed values and relations passed as arguments in rules
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
-  all` on every device (an anti-join), aggregates, computed values and relations as
-  arguments under `@gpu all` (their rows computed on the CPU, at load or at the first
-  request of an instance); tables read from files and results written to them; an
-  explanation of each answer.
-- **Missing.** Aggregates and arithmetic computed on the devices themselves; facts that change while the program runs; the cores of a large
+  all` on every device (an anti-join), aggregates and integer arithmetic computed on the
+  devices themselves (since 0.2.36), relations as arguments under `@gpu all` (each
+  instance computed on the CPU at its first request); tables read from files and results
+  written to them; an explanation of each answer.
+- **Missing.** Rationals computed on the devices (they run on the CPU); facts that change while the program runs; the cores of a large
   machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
 
 ### All three at once
@@ -200,9 +200,9 @@ of its own.
   on every device; a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** Arithmetic and aggregates computed on the devices themselves (they run under
-  `tabled all` since 0.2.26, and under `@gpu all` since 0.2.29, computed on the CPU), facts
-  that arrive and change (0.3); the host with timers and sockets, groups of tasks,
+- **Missing.** Facts that arrive and change (0.3; aggregates and integer arithmetic run
+  under `tabled all` since 0.2.26, and under `@gpu all` on the devices themselves since
+  0.2.36); the host with timers and sockets, groups of tasks,
   record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
   model. With a host that reaches a real one it is the same program, and through a bridge
   to the Model Context Protocol the tools that assistants already have become its channels.
@@ -364,7 +364,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.35`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.36`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -586,8 +586,8 @@ store with a dictionary of its own on the device; G31–G33 pass, and with them 
 the suite on both machines). Values on the devices themselves follow, as the owner decided
 on 2026-12-16 (*Decided*, item 34): typed `int` columns since `0.2.33`, the primitive
 `reduce` for grouped counts, sums, least and greatest elements since `0.2.34`, the
-primitive `arith` for the integer built-ins since `0.2.35`, then the evaluation of
-aggregates and arithmetic with them; and the proofs.
+primitive `arith` for the integer built-ins since `0.2.35`, and the evaluation of
+aggregates and integer built-ins with them since `0.2.36`; the proofs remain.
 
 ## 0.4 — Systems that stay up
 

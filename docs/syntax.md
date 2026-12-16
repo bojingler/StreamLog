@@ -175,12 +175,16 @@ Notes.
   values of the relation positions, and keeps it for the run). An `@gpu all` over one
   runs on both machines (the parallel runtime since 0.2.28 for negated calls, which the
   bulk engine evaluates as anti-joins on every device; since 0.2.29 for aggregates and
-  computed values, whose predicates the CPU computes at load and the bulk engine reads as
-  tables; and since 0.2.32 for relation positions: the CPU computes an instance when a
+  computed values, which the devices compute themselves since 0.2.36 when they are counts,
+  least and greatest values, sums of integers and the five integer built-ins `int::add`,
+  `int::sub`, `int::mul`, `int::div`, `int::mod`, while the CPU computes the predicates
+  that make other values (rationals, strings, sets) at load and the bulk engine reads them
+  as tables; and since 0.2.32 for relation positions: the CPU computes an instance when a
   batch first names it, and the bulk engine reads it as a table of its own,
   `docs/device-abi.md`, *Instances*). `streamlog explain` shows the derivations
   of their answers (0.2.27, *Explanations*); `streamlog plan` shows a negated call as an
-  anti-join and a predicate computed on the CPU as a table.
+  anti-join, an aggregate as a reduction, a built-in as a computation, and a predicate
+  computed on the CPU as a table.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1205,9 +1209,12 @@ the rows so far on the variables they share (a product if they share none); cons
 repeated variables select rows; a test is applied as soon as its variables are bound; a
 negated call (v0.12, since 0.2.28) is an anti-join, `¬path(a, x1)  anti-join on x1: keeps
 the rows that match no row; complete, from an earlier component`, and a negated test is
-shown as the inverse test (`¬(b < x)` as `ord::le(x1, b)`); a predicate with aggregates or
-computed values is read as `a table computed at load on the CPU (aggregates or computed
-values)` (since 0.2.29). In a
+shown as the inverse test (`¬(b < x)` as `ord::le(x1, b)`); an aggregate (since 0.2.36)
+is a reduction, `x3 = count{x2 | edge(x1, x2)}  reduce per x1 over distinct tuples, 0
+where no row matches, then join; a table`; an integer built-in is a computation per row,
+`int::add(x2, 10, x3)  x3 computed per row (arith; a row that divides by zero goes)`; and a
+predicate that makes values the devices do not compute (rationals, strings, sets) is read
+as `a table computed at load on the CPU (values the device does not compute)`. In a
 recursive component a rule is evaluated in the first round as written, and from the second
 round once for each of its atoms on a predicate of the component, that atom reading only
 the rows the last round added (semi-naive evaluation), so a rule that reads no predicate
@@ -1592,7 +1599,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.35 (alpha), commit e539567, specification v0.11
+streamlog 0.2.36 (alpha), commit 82788d5, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

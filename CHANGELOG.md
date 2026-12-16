@@ -10,19 +10,53 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.35` (2026-12-16), the thirty-fifth push after the release `0.2.0`; `0.2.34`
+Version `0.2.36` (2026-12-16), the thirty-sixth push after the release `0.2.0`; `0.2.35`
 to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
 2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
 device. `streamlog explain` shows the derivations of v0.12. Under `@gpu all` the bulk engine
-evaluates negated calls on the device; the predicates with aggregates and computed values,
-and the instances of predicates with relation arguments, are computed on the CPU (at load,
-and at the first request of an instance) and read by the device as tables. Work on `0.3.0`
+evaluates negated calls, aggregates and the integer built-ins on the device; the predicates
+that make other values (rationals, strings, sets), and the instances of predicates with
+relation arguments, are computed on the CPU (at load, and at the first request of an
+instance) and read by the device as tables. Work on `0.3.0`
 has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
-values (item 34), and its first three steps are done: typed `int` columns, and the
-primitives `reduce` and `arith`.
+values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
+`arith`, and the evaluation of aggregates and integer built-ins with them.
+
+### Added (0.2.36)
+
+- **W5, slice 4e, last step: aggregates and integer built-ins evaluated on the device**
+  (ROADMAP, *Decided*, item 34; register C23 closed). The rules of the bulk engine
+  (`datalog::Rules`) take two new kinds of atom: an aggregate, `n = op{z̄ | q(ū)}`
+  (`Atom::aggregate`, `count`, `sum`, `min`, `max`), and a computation, `int::add(a, b, c)`
+  and its four kin (`computed_of`). On the device an aggregate is the rows of `q` that fit
+  its atom, as distinct (group, tuple) rows, reduced per group (`reduce`); a count and a sum
+  give 0 to the groups of the rows so far that no row has (`difference`), and the value
+  joins the rows so far on the group or is compared with a bound variable or a constant. A
+  computation is `arith` on the rows so far: a row that divides by zero goes, and the result
+  is a new column or is compared. The definition (`naive`) evaluates both on terms, with
+  the built-ins and the aggregate functions of `streamlog-core`; an aggregate reads its
+  relation complete, so it counts in the strata as a negated atom does. The parallel
+  runtime translates aggregates and the five integer built-ins into these rules
+  (`tabled::rules`), so `@gpu all` over them runs on the device; only the predicates that
+  make other values (rationals, strings, sets, a sum of rationals, a negated built-in with
+  an output) are still computed on the CPU at load and read as tables. `streamlog plan`
+  shows an aggregate as `reduce per x1 over distinct tuples, 0 where no row matches, then
+  join` and a computation as `x3 computed per row (arith; …)`. A count, a sum or a result
+  outside 32 bits sends the evaluation to the CPU, with the diagnostic `--device` gives.
+  On the Apple M4 Max, `conform` (335 cases) and `device check` pass on cpu, host, cores,
+  Metal, OpenCL and xpu, G25–G30 now with their aggregates on the device; the authorization
+  and triangles examples give their traces on Metal and OpenCL, their counts reduced
+  there. The device checks' random rule sets compute values and aggregate in a predicate
+  that no rule reads (half of the all-`int` ones), and `tests/datalog.rs` works every kind
+  by hand (empty groups, a constant that no row has, the empty tuple, constant and bound
+  results, a division by zero, a sum that does not fit, an aggregate over its own
+  component refused). Six faults injected into the new evaluation (empty groups not given
+  0 or given 1, a division by zero keeping its row, a constant result not compared,
+  aggregates not strict in the strata, `min` translated as `max`) each fail at least one
+  test. CUDA did not run this version (x1 and ds0 down until the evening).
 
 ### Added (0.2.35)
 

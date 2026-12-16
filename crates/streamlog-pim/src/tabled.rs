@@ -9,15 +9,20 @@
 //! Of specification v0.12, the predicates with negated calls are part of the rules for the
 //! bulk engine ([`rules`]), which evaluates them by strata; by terms ([`extensions`]) they
 //! are evaluated by `relations`, by instances and components. A predicate whose clauses
-//! create values (an aggregate, a built-in with an output) is computed on the CPU by
-//! `relations` and given to the bulk engine as a table (`Rules::computed`), until the
-//! devices compute grouped reductions and arithmetic themselves. Predicates with relation
-//! positions are not taken.
+//! create values is part of the rules too when the device computes them (since 0.2.36): its
+//! aggregates (`count`, `min`, `max`, and `sum` over integers, by `reduce`) and its
+//! integer built-ins (`int::add`, `int::sub`, `int::mul`, `int::div`, `int::mod`, by
+//! `arith`). One that creates other values (rationals, strings, sets) or negates such a
+//! built-in is computed on the CPU by `relations` and given to the bulk engine as a table
+//! (`Rules::computed`). Predicates with relation positions are not taken.
 
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
-use streamlog_core::{Goal, PredKind, Program, PureClause, Symbol, Term, Var, builtin, canon_cmp};
-use streamlog_delta::datalog::{Atom, Rule, Rules, Slot};
+use streamlog_core::{
+    AggKind, Goal, PredKind, Program, PureClause, Symbol, Term, Ty, Var, builtin, canon_cmp,
+};
+use streamlog_delta::datalog::{Aggregate, Atom, Rule, Rules, Slot, computed_of};
+use streamlog_delta::device::{COUNT, GREATEST, LEAST, SUM};
 
 type Rows = BTreeSet<Vec<Term>>;
 
@@ -152,16 +157,30 @@ struct Taken<'p> {
     derived: Vec<&'p Symbol>,
 }
 
-/// Whether a clause of `p` itself creates values: an aggregate, or a built-in with an
-/// output, called or negated.
-fn creates_values(prog: &Program, p: &Symbol) -> bool {
+/// Whether the clauses of `p` create values that the device cannot compute: a built-in
+/// with an output other than the five of `int` (`arith`), a negated one, or a sum that does
+/// not add integers. The other aggregates and the integer built-ins are rules for the
+/// device.
+fn values_beyond_the_device(prog: &Program, p: &Symbol) -> bool {
     prog.clauses.get(p).into_iter().flatten().any(|c| {
         let mut g = &c.body;
         loop {
             match g {
                 Goal::True => return false,
-                Goal::Agg(..) => return true,
-                Goal::Call(q, rest) | Goal::Not(q, rest) => {
+                Goal::Agg(a, rest) => {
+                    if a.kind == AggKind::Sum && a.tuple.first().map(|(_, ty)| ty) != Some(&Ty::Int) {
+                        return true;
+                    }
+                    g = rest;
+                }
+                Goal::Call(q, rest) => {
+                    let value = builtin(q.pred.as_str()).is_some_and(|b| !b.is_test());
+                    if value && computed_of(&q.pred).is_none() {
+                        return true;
+                    }
+                    g = rest;
+                }
+                Goal::Not(q, rest) => {
                     if builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
                         return true;
                     }
@@ -188,7 +207,7 @@ fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
     {
         if prog.preds[p].kind == PredKind::Table {
             tables.insert(p.clone(), prog.tables.get(p).cloned().unwrap_or_default());
-        } else if creates_values(prog, p) {
+        } else if values_beyond_the_device(prog, p) {
             computed.push(p);
         } else {
             derived.push(p);
@@ -285,6 +304,13 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
     rules_with_origins(prog).map(|(rules, _)| rules)
 }
 
+/// A goal of a clause body as the rules take it: a call or a test, with whether its two
+/// arguments are swapped, or an aggregate.
+enum Item<'c> {
+    Call(Symbol, &'c Vec<Term>, bool),
+    Agg(&'c streamlog_core::Aggregate),
+}
+
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
@@ -304,7 +330,7 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
             // The calls and tests, each with whether its two arguments are swapped, and the
             // negated calls, which come after them: a negated call binds nothing, so where it
             // stands among the others changes no row.
-            let mut calls = Vec::new();
+            let mut calls: Vec<Item> = Vec::new();
             let mut negated = Vec::new();
             let mut goal = &clause.body;
             loop {
@@ -318,7 +344,7 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
                         rest
                     }
                     Goal::Call(q, rest) => {
-                        calls.push((q.pred.clone(), &q.args, false));
+                        calls.push(Item::Call(q.pred.clone(), &q.args, false));
                         rest
                     }
                     // A negated test is the inverse test, its arguments swapped where the
@@ -333,7 +359,7 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
                         };
                         match inverse {
                             Some((test, swapped)) => {
-                                calls.push((Symbol::new(test), &q.args, swapped));
+                                calls.push(Item::Call(Symbol::new(test), &q.args, swapped));
                             }
                             None if builtin(q.pred.as_str()).is_some() => {
                                 return Err(format!(
@@ -345,37 +371,69 @@ pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>
                         }
                         rest
                     }
-                    Goal::Agg(..) => {
-                        return Err(format!(
-                            "in a clause of `{p}`: the bulk engine does not evaluate aggregates yet (specification v0.12)"
-                        ));
+                    // An aggregate stays where it stands: it binds its destination.
+                    Goal::Agg(a, rest) => {
+                        calls.push(Item::Agg(a));
+                        rest
                     }
                 };
             }
             // The atoms are made when every equation is known.
             let mut atom = |pred: &Symbol,
                             args: &mut dyn Iterator<Item = Term>,
-                            negated: bool|
+                            negated: bool,
+                            aggregate: Option<&streamlog_core::Aggregate>|
              -> Result<Atom, String> {
                 let args: Result<Vec<Slot>, String> = args.map(|t| classes.slot(&t)).collect();
+                let aggregate = match aggregate {
+                    None => None,
+                    Some(a) => {
+                        let mut tuple = Vec::with_capacity(a.tuple.len());
+                        for (z, _) in &a.tuple {
+                            match classes.slot(&Term::Var(z.clone()))? {
+                                Slot::Var(v) => tuple.push(v),
+                                Slot::Const(_) => {
+                                    return Err(format!(
+                                        "in a clause of `{p}`, a tuple variable is a constant"
+                                    ));
+                                }
+                            }
+                        }
+                        let op = match a.kind {
+                            AggKind::Count => COUNT,
+                            AggKind::Sum => SUM,
+                            AggKind::Min => LEAST,
+                            AggKind::Max => GREATEST,
+                        };
+                        Some(Aggregate { op, result: classes.slot(&a.dest)?, tuple })
+                    }
+                };
                 Ok(Atom {
                     pred: pred.clone(),
                     args: args.map_err(|why| format!("in a clause of `{p}`, {why}"))?,
                     negated,
+                    aggregate,
                 })
             };
             let mut body = Vec::new();
-            for (pred, args, swapped) in calls {
-                let mut args: Vec<Term> = args.clone();
-                if swapped {
-                    args.reverse();
+            for item in calls {
+                match item {
+                    Item::Call(pred, args, swapped) => {
+                        let mut args: Vec<Term> = args.clone();
+                        if swapped {
+                            args.reverse();
+                        }
+                        body.push(atom(&pred, &mut args.into_iter(), false, None)?);
+                    }
+                    Item::Agg(a) => {
+                        body.push(atom(&a.atom.pred, &mut a.atom.args.iter().cloned(), false, Some(a))?)
+                    }
                 }
-                body.push(atom(&pred, &mut args.into_iter(), false)?);
             }
             for q in negated {
-                body.push(atom(&q.pred, &mut q.args.iter().cloned(), true)?);
+                body.push(atom(&q.pred, &mut q.args.iter().cloned(), true, None)?);
             }
-            let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())), false)?;
+            let head = atom(p, &mut clause.params.iter().map(|y| Term::Var(y.clone())), false, None)?;
             out.rules.push(Rule { head, body });
             origins.push((p.clone(), index));
         }

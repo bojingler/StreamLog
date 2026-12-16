@@ -51,12 +51,14 @@ all` over such a predicate: `streamlog run` computes its extension when the quer
 asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
 again with the same sets costs nothing. `@gpu all` over such a predicate runs on every
 device too: the bulk engine evaluates `¬q(…)` as an anti-join against the complete
-relation of `q`; a predicate with aggregates or computed values is computed on the CPU
-when the program is loaded and read by the device as a table (`plan` shows both); and a
-predicate with relation parameters is computed on the CPU when a batch first passes its
+relation of `q`; counts, least and greatest values, sums of integers and the integer
+built-ins (`int::add`, `int::sub`, `int::mul`, `int::div`, `int::mod`) are computed on
+the device too, while a predicate that makes rationals, strings or sets is computed on the
+CPU when the program is loaded and read by the device as a table (`plan` shows each); and
+a predicate with relation parameters is computed on the CPU when a batch first passes its
 sets, kept, and matched on the device as a table of its own, so many requests at the same
-sets share one computation. Counts, sums and arithmetic are not yet computed on the
-devices themselves. `explain` takes them all, showing a negated call as `¬p(a)`, `no row
+sets share one computation. On a device, integers hold 32 bits: a count, a sum or a result
+outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all, showing a negated call as `¬p(a)`, `no row
 of p`, and an aggregate with its value and the rows it ranges over. `plan` shows only what
 is evaluated at load: a query over relation parameters has no plan. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both

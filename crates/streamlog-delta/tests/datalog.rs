@@ -14,7 +14,7 @@ fn k(i: usize) -> Term {
 }
 
 fn atom(pred: &str, args: &[Slot]) -> Atom {
-    Atom { pred: Symbol::new(pred), args: args.to_vec(), negated: false }
+    Atom { pred: Symbol::new(pred), args: args.to_vec(), negated: false, aggregate: None }
 }
 
 fn not(pred: &str, args: &[Slot]) -> Atom {
@@ -508,4 +508,130 @@ fn generated_rules_have_typed_columns_too() {
         .inspect(|rules| assert_eq!(evaluate(&Cpu, rules).unwrap().ext, naive(rules).unwrap()))
         .count();
     assert!(typed > 20, "{typed}");
+}
+
+fn agg(op: u32, result: Slot, tuple: &[usize], pred: &str, args: &[Slot]) -> Atom {
+    Atom {
+        aggregate: Some(streamlog_delta::datalog::Aggregate { op, result, tuple: tuple.to_vec() }),
+        ..atom(pred, args)
+    }
+}
+
+/// Specification v0.12 on the device (ROADMAP, *Decided*, item 34): aggregates by
+/// `reduce`, with 0 for the groups no row has; integer built-ins by `arith`, a division by
+/// zero leaving no row; results as new variables, bound ones and constants.
+#[test]
+fn aggregates_and_computations_are_evaluated_on_the_device() {
+    use streamlog_delta::device::{COUNT, GREATEST, LEAST, SUM};
+    let node = Ty::Data(Symbol::new("node"), vec![]);
+    let mut rules = Rules::default();
+    rules.tables.insert(Symbol::new("e"), rows(&[&[0, 1], &[0, 2], &[1, 2]]));
+    let weights: Vec<Vec<Term>> =
+        [(0, 3), (1, -2), (2, 7), (3, 0)].iter().map(|(x, a)| vec![k(*x), n(*a)]).collect();
+    rules.tables.insert(Symbol::new("w"), weights);
+    let int = |cols: usize| vec![Ty::Int; cols];
+    let typed: Vec<(&str, Vec<Ty>)> = vec![
+        ("e", vec![node.clone(), node.clone()]),
+        ("w", vec![node.clone(), Ty::Int]),
+        ("deg", vec![node.clone(), Ty::Int]),
+        ("total", int(1)),
+        ("top", int(1)),
+        ("least", int(1)),
+        ("none", vec![node.clone()]),
+        ("cnone", int(1)),
+        ("plus", vec![node.clone(), Ty::Int]),
+        ("ratio", vec![node.clone(), Ty::Int]),
+        ("seven", vec![node.clone()]),
+        ("same", vec![node.clone()]),
+        ("busy", vec![node.clone()]),
+        ("holds", int(1)),
+        ("fails", int(1)),
+    ];
+    for (p, types) in typed {
+        rules.arity.insert(Symbol::new(p), types.len());
+        rules.types.insert(Symbol::new(p), types);
+    }
+    let int_c = |i: i64| Slot::Const(n(i));
+    let rule = |head: Atom, body: Vec<Atom>| Rule { head, body };
+    rules.rules = vec![
+        // deg(x, n) :- w(x, a), n = count{y | e(x, y)}.
+        rule(
+            atom("deg", &[v(0), v(2)]),
+            vec![atom("w", &[v(0), v(1)]), agg(COUNT, v(2), &[3], "e", &[v(0), v(3)])],
+        ),
+        // total(s) :- s = sum{a, x | w(x, a)}.
+        rule(atom("total", &[v(0)]), vec![agg(SUM, v(0), &[2, 1], "w", &[v(1), v(2)])]),
+        rule(atom("top", &[v(0)]), vec![agg(GREATEST, v(0), &[2, 1], "w", &[v(1), v(2)])]),
+        rule(atom("least", &[v(0)]), vec![agg(LEAST, v(0), &[2, 1], "w", &[v(1), v(2)])]),
+        // Over an atom with a constant that no row has: no greatest, a count of 0.
+        rule(atom("none", &[v(0)]), vec![agg(GREATEST, v(0), &[1], "e", &[c(9), v(1)])]),
+        rule(atom("cnone", &[v(0)]), vec![agg(COUNT, v(0), &[1], "e", &[c(9), v(1)])]),
+        // plus(x, z) :- w(x, a), int::add(a, 10, z).
+        rule(
+            atom("plus", &[v(0), v(2)]),
+            vec![atom("w", &[v(0), v(1)]), atom("int::add", &[v(1), int_c(10), v(2)])],
+        ),
+        // ratio(x, q) :- w(x, a), int::div(100, a, q): no row for a = 0.
+        rule(
+            atom("ratio", &[v(0), v(2)]),
+            vec![atom("w", &[v(0), v(1)]), atom("int::div", &[int_c(100), v(1), v(2)])],
+        ),
+        // seven(x) :- w(x, a), int::add(a, 4, 7); same(x) :- w(x, a), int::mul(a, 1, a).
+        rule(
+            atom("seven", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), atom("int::add", &[v(1), int_c(4), int_c(7)])],
+        ),
+        rule(
+            atom("same", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), atom("int::mul", &[v(1), int_c(1), v(1)])],
+        ),
+        // busy(x) :- w(x, a), 2 = count{y | e(x, y)}.
+        rule(
+            atom("busy", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), agg(COUNT, int_c(2), &[3], "e", &[v(0), v(3)])],
+        ),
+        // A count of the empty tuple: 1 if the atom holds, else 0.
+        rule(atom("holds", &[v(0)]), vec![agg(COUNT, v(0), &[], "e", &[c(0), c(1)])]),
+        rule(atom("fails", &[v(0)]), vec![agg(COUNT, v(0), &[], "e", &[c(0), c(0)])]),
+    ];
+    let (ext, _, _) = ext(&rules);
+    let pair = |x: usize, i: i64| vec![k(x), n(i)];
+    assert_eq!(ext["deg"], vec![pair(0, 2), pair(1, 1), pair(2, 0), pair(3, 0)]);
+    assert_eq!(ext["total"], vec![vec![n(8)]]);
+    assert_eq!(ext["top"], vec![vec![n(7)]]);
+    assert_eq!(ext["least"], vec![vec![n(-2)]]);
+    assert!(ext["none"].is_empty());
+    assert_eq!(ext["cnone"], vec![vec![n(0)]]);
+    assert_eq!(ext["plus"], vec![pair(0, 13), pair(1, 8), pair(2, 17), pair(3, 10)]);
+    assert_eq!(ext["ratio"], vec![pair(0, 33), pair(1, -50), pair(2, 14)]);
+    assert_eq!(ext["seven"], vec![vec![k(0)]]);
+    assert_eq!(ext["same"].len(), 4);
+    assert_eq!(ext["busy"], vec![vec![k(0)]]);
+    assert_eq!((&ext["holds"], &ext["fails"]), (&vec![vec![n(1)]], &vec![vec![n(0)]]));
+
+    // A sum that does not fit in 32 bits is computed on the CPU instead; the definition
+    // has it.
+    let mut big = rules.clone();
+    big.tables.get_mut(&Symbol::new("w")).unwrap().push(vec![k(4), n(2_147_483_640)]);
+    assert!(evaluate(&Cpu, &big).unwrap_err().contains("does not fit"));
+    assert_eq!(naive(&big).unwrap()[&Symbol::new("total")], vec![vec![n(2_147_483_648)]]);
+    // An aggregate over its own component is refused, as a negated atom is.
+    let mut own = rules.clone();
+    own.rules.push(rule(atom("deg", &[v(0), v(1)]), vec![agg(COUNT, v(1), &[2], "deg", &[v(0), v(2)])]));
+    assert!(evaluate(&Cpu, &own).is_err());
+}
+
+/// The generated rule sets of the device checks compute values and aggregate in some.
+#[test]
+fn generated_rules_compute_values_too() {
+    let mut computing = 0;
+    for seed in 0..300 {
+        let rules = conformance::rules(&mut Rng::new(seed));
+        if rules.arity.contains_key(&Symbol::new("v0")) {
+            assert_eq!(evaluate(&Cpu, &rules).unwrap().ext, naive(&rules).unwrap(), "seed {seed}: {rules:?}");
+            assert_eq!(evaluate(&Parallel(Host), &rules).unwrap().ext, naive(&rules).unwrap(), "seed {seed}");
+            computing += 1;
+        }
+    }
+    assert!(computing > 15, "{computing}");
 }

@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::time::Duration;
 use streamlog_core::{Printer, Program, Style, Symbol};
-use streamlog_delta::datalog::{Atom, Evaluation, Rules, Slot, test_of};
+use streamlog_delta::datalog::{Atom, Evaluation, Rules, Slot, computed_of, test_of};
 use streamlog_syntax::QUERY_FILE;
 
 #[derive(Default)]
@@ -39,18 +39,24 @@ fn inferences(n: u64) -> String {
 
 fn atom_text(printer: &mut Printer, atom: &Atom) -> String {
     let not = if atom.negated { "¬" } else { "" };
-    if atom.args.is_empty() {
-        return format!("{not}{}", atom.pred);
+    let mut slot = |s: &Slot| match s {
+        Slot::Var(v) => format!("x{}", v + 1),
+        Slot::Const(c) => printer.term(c),
+    };
+    let text = if atom.args.is_empty() {
+        format!("{not}{}", atom.pred)
+    } else {
+        let args: Vec<String> = atom.args.iter().map(&mut slot).collect();
+        format!("{not}{}({})", atom.pred, args.join(", "))
+    };
+    match &atom.aggregate {
+        None => text,
+        Some(a) => {
+            let word = ["count", "sum", "min", "max"][a.op as usize % 4];
+            let tuple: Vec<String> = a.tuple.iter().map(|v| format!("x{}", v + 1)).collect();
+            format!("{} = {word}{{{} | {text}}}", slot(&a.result), tuple.join(", "))
+        }
     }
-    let args: Vec<String> = atom
-        .args
-        .iter()
-        .map(|s| match s {
-            Slot::Var(v) => format!("x{}", v + 1),
-            Slot::Const(c) => printer.term(c),
-        })
-        .collect();
-    format!("{not}{}({})", atom.pred, args.join(", "))
 }
 
 /// What the engine does with each atom of a rule, in order.
@@ -63,7 +69,7 @@ fn steps(
     // Where an atom outside the component reads its rows.
     let source = |p: &Symbol| {
         if rules.computed.contains(p) {
-            "a table computed at load on the CPU (aggregates or computed values)"
+            "a table computed at load on the CPU (values the device does not compute)"
         } else if rules.tables.contains_key(p) {
             "a table"
         } else {
@@ -94,6 +100,33 @@ fn steps(
             let on = if names.is_empty() { "no variable".to_string() } else { names.join(", ") };
             let from = source(&atom.pred);
             out.push((text, format!("anti-join on {on}: keeps the rows that match no row; {from}")));
+            continue;
+        }
+        if computed_of(&atom.pred).is_some() {
+            let what = match &atom.args[2] {
+                Slot::Var(v) if !bound.contains(v) => {
+                    bound.insert(*v);
+                    format!("x{} computed per row", v + 1)
+                }
+                _ => "computed per row and compared".to_string(),
+            };
+            out.push((text, format!("{what} (arith; a row that divides by zero goes)")));
+            continue;
+        }
+        if let Some(a) = &atom.aggregate {
+            let group: Vec<String> =
+                vars.iter().filter(|v| !a.tuple.contains(v)).map(|v| format!("x{}", v + 1)).collect();
+            let by = if group.is_empty() {
+                "to one value".to_string()
+            } else {
+                format!("per {}", group.join(", "))
+            };
+            let zero = if a.op < 2 { ", 0 where no row matches" } else { "" };
+            let from = source(&atom.pred);
+            if let Slot::Var(v) = &a.result {
+                bound.insert(*v);
+            }
+            out.push((text, format!("reduce {by} over distinct tuples{zero}, then join; {from}")));
             continue;
         }
         let mut what = Vec::new();
