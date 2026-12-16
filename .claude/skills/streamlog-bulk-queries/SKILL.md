@@ -113,9 +113,53 @@ How to restructure:
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays
   GPU-eligible.
-- **Sets, `member` or arithmetic** → not expressible in the eligible fragment, since
-  arithmetic could make new values without end; use `all`. Comparisons are fine:
-  `x < y`, `x == y` or the `ord::` tests.
+- **Sets, `member` or arithmetic** → a set may be a relation argument, `+set(ρ)`, read with
+  `member` or passed on; arithmetic and aggregates may make values outside recursion
+  (specification v0.12, above). Arithmetic inside recursion could make new values without
+  end, so it is refused there; use `all`. Comparisons are fine anywhere: `x < y`, `x == y`
+  or the `ord::` tests.
+
+## Knowledge that changes
+
+There is no store of facts that tasks share. Knowledge that changes is a set value: a task
+holds it, makes a new set when a fact arrives or goes (`set::insert`, `set::diff`), and
+passes the current set to the bulk query as a relation argument. Each answer is computed
+for the set it was given, so a later change cannot alter an answer already given.
+
+```kl1
+% input: req?add(a,b)
+% input: req?add(b,c)
+% input: req?ask(a)
+% input: req?drop(a,b)
+% input: req?ask(a)
+% input: req?stop
+% events: req?add(a,b) req?add(b,c) req?ask(a) reach!{b,c} req?drop(a,b) req?ask(a) reach!{} req?stop ✓
+:- data node = a | b | c.
+:- data request = add(node, node) | drop(node, node) | ask(node) | stop.
+:- ext req : ch(request).
+:- ext reach : ch(set(node)).
+
+:- pred link(+set(pair(node, node)), -node, -node).
+link(E, X, Y) :- member(pair(X, Y), E).
+link(E, X, Y) :- member(pair(X, Z), E), link(E, Z, Y).
+
+:- proc service(+set(pair(node, node))).
+service(E) :- req ? R, serve(R, E).
+
+:- proc serve(+request, +set(pair(node, node))).
+serve(add(X, Y), E) :- once set::insert(pair(X, Y), E, F), service(F).
+serve(drop(X, Y), E) :- once set::insert(pair(X, Y), {}, D), once set::diff(E, D, F), service(F).
+serve(ask(X), E) :- S = @gpu all(Y : link(E, X, Y)), reach ! S, service(E).
+serve(stop, _).
+
+main :- service({}).
+```
+
+The extension of `link` is computed for each set when a query first passes it, on the CPU,
+and matched on the device; it is kept for the rest of the run, so asking again about the
+same links costs nothing, and a service that runs long with ever new links grows (the
+runtime does not release them yet). `examples/knowledge/reachability.kl1` in the StreamLog
+repository is the same service with four nodes.
 
 ## Results
 
@@ -124,9 +168,11 @@ the same template instance count once. The destination is *unified* with the set
 fresh variable is bound; an equal set succeeds without effect (so `all` can serve as an
 equality test); any other value makes the task fail with `err(fail)`.
 
-There are no aggregates in the query forms. Count the result with `set::card(S, N)`; for
-a sum, turn the set into a list with `set::to_list` and add it up with `listkit::sum` (the
-**streamlog-programming** skill has the idiom).
+The query forms themselves have no aggregates: count a result with `set::card(S, N)`, or
+write the aggregate in a rule (`N = count{Y | path(X, Y)}`, specification v0.12), which
+the devices compute themselves. For a sum over a set you hold, turn it into a list with
+`set::to_list` and add it up with `listkit::sum` (the **streamlog-programming** skill has
+the idiom).
 
 ## Devices and batching
 

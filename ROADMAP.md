@@ -145,7 +145,9 @@ suites.
   devices themselves (since 0.2.36), relations as arguments under `@gpu all` (each
   instance computed on the CPU at its first request); tables read from files and results
   written to them; an explanation of each answer.
-- **Missing.** Rationals computed on the devices (they run on the CPU); facts that change while the program runs; the cores of a large
+- **Missing.** Rationals computed on the devices (they run on the CPU); the release of
+  what is computed for sets no longer asked about (facts that change while the program
+  runs are set values since 0.2.37, and a service that runs long grows); the cores of a large
   machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
 
 ### All three at once
@@ -200,9 +202,9 @@ of its own.
   on every device; a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** Facts that arrive and change (0.3; aggregates and integer arithmetic run
-  under `tabled all` since 0.2.26, and under `@gpu all` on the devices themselves since
-  0.2.36); the host with timers and sockets, groups of tasks,
+- **Missing.** The release of what a service whose facts change has computed (0.3; such a
+  service runs since 0.2.37, and aggregates and integer arithmetic run under `tabled all`
+  since 0.2.26, and under `@gpu all` on the devices themselves since 0.2.36); the host with timers and sockets, groups of tasks,
   record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
   model. With a host that reaches a real one it is the same program, and through a bridge
   to the Model Context Protocol the tools that assistants already have become its channels.
@@ -343,7 +345,7 @@ through the control room and the laboratory.
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
 | Patterns, clause sets, a library, an interactive query (all four there since `0.1.15`) | Writing more than a page | 0.2 |
-| Facts from files; comparison, negation and aggregates in rules; facts that change; explanations | Every knowledge base beyond reachability over fixed facts | 0.3 |
+| Facts from files; comparison, negation and aggregates in rules; facts that change; explanations (all there since `0.2.37`) | Every knowledge base beyond reachability over fixed facts | 0.3 |
 | `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; the GPU devices on Windows, one CUDA device per GPU, since `0.2.1`; continuous integration on Linux, macOS and Windows since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
@@ -364,7 +366,7 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.36`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.37`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
@@ -571,8 +573,11 @@ vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. Sinc
 the authorization check (with rules that deny, requests answered in batches) and the counted
 triangles run on small data sets written by hand (`examples/knowledge/`), and the points-to
 analysis dispatches precisely, a subclass's method hiding its superclass's: all three
-needed v0.12, which its author issued on 2026-12-15. The reachability service, whose facts
-change while it answers, remains. v0.12 is implemented in slices: the syntax and the checker
+needed v0.12, which its author issued on 2026-12-15. Since `0.2.37` the reachability
+service runs too (`examples/knowledge/reachability.kl1`): its links arrive and go as inputs
+while it answers, held by one task as a set value, each question an `@gpu all` over the set
+it was given; every set it is asked about stays computed for the rest of the run, so a
+service that runs long grows until the runtime releases them. v0.12 is implemented in slices: the syntax and the checker
 since `0.2.23` (the cases N43–N55 pass), the reference machine since `0.2.24` (B28–B34 and
 G22–G33 pass on it), the negated calls and aggregates of the parallel runtime since `0.2.25`
 (B28–B34 and the cases of G22–G33 under `all` pass on it), `tabled all` there since `0.2.26`

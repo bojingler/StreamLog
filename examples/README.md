@@ -48,8 +48,9 @@ printf 'given %s\n' 530070000 600195000 098000060 800060003 400803001 \
 
 The programs of `knowledge/` are the first of release 0.3 (ROADMAP, *0.3 — Knowledge at
 scale*): rules over tables read from files (`knowledge/data/`), evaluated bottom-up by
-`tabled all` and `@gpu all`; positive rules, and since 0.2.29 two with the negated calls and
-aggregates of specification v0.12. Their data sets are small and mostly written by hand, so that
+`tabled all` and `@gpu all`; positive rules, since 0.2.29 two with the negated calls and
+aggregates of specification v0.12, and since 0.2.37 a service whose facts change while it
+answers, with the links as a relation argument (v0.12 as well). Their data sets are small and mostly written by hand, so that
 the results can be checked by eye; the FOAF vocabulary is public, converted from RDF/XML by
 [`knowledge/tools/triples.py`](knowledge/tools/triples.py). Larger public data sets, whose
 licences keep them out of the repository, are fetched by [`../public-data/`](../public-data/README.md).
@@ -63,6 +64,7 @@ licences keep them out of the repository, are fetched by [`../public-data/`](../
 | [`knowledge/chart.kl1`](knowledge/chart.kl1) | A chart parser (CYK) for a left-recursive grammar in Chomsky normal form: the chart is `ext(span)`, and "the dog saw a cat in a box" has two parses |
 | [`knowledge/authorization.kl1`](knowledge/authorization.kl1) | An authorization check over groups and folders, with rules that deny (a negated call, specification v0.12): requests as tasks whose `@gpu all` queries meet in batches, and how many resources each user may read (`count`) |
 | [`knowledge/triangles.kl1`](knowledge/triangles.kl1) | The triangles of a friendship graph, counted once however they are derived (`count` over corner triples), and per person, 0 for one in none |
+| [`knowledge/reachability.kl1`](knowledge/reachability.kl1) | A reachability service whose links arrive and go as inputs while it answers: the service task holds the links as a set value and replaces it as they change, and each question is an `@gpu all` over the set it was given, a relation argument of `link` |
 
 `streamlog explain` shows why an answer holds, and for the chart parser that is the parse
 tree, with every word located at its line of the sentence's file (here of the first five

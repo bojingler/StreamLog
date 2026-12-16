@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.36` (2026-12-16), the thirty-sixth push after the release `0.2.0`; `0.2.35`
+Version `0.2.37` (2026-12-16), the thirty-seventh push after the release `0.2.0`; `0.2.36`
 to `0.2.1` came before. Both machines run specification v0.12, which its author issued on
 2026-12-15 and which `spec/foundation_specification.md` holds: every case of the
 conformance suite passes on the reference machine and on the parallel runtime, on every
@@ -23,7 +23,24 @@ has begun: the proofs of the bulk layer came first, the tools of 0.3 followed, a
 decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
 slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices will compute
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
-`arith`, and the evaluation of aggregates and integer built-ins with them.
+`arith`, and the evaluation of aggregates and integer built-ins with them. The programs
+W5 names all run, the reachability service last.
+
+### Added (0.2.37)
+
+- **The reachability service** (`examples/knowledge/reachability.kl1`), the last of the
+  programs W5 names: a service whose links arrive and go as inputs (`add`, `drop`) while it
+  answers questions (`ask`). One task holds the links as a set value and replaces it as
+  they change (ROADMAP, *Decided*, item 7: no store shared by all tasks); each question is
+  an `@gpu all` over the set it was given, a relation argument of `link` (specification
+  v0.12), so a later change cannot alter an answer already given. Its trace was worked out
+  by hand; `streamlog test` holds both machines to it (16 runs), and so it runs with
+  `--device` metal, opencl and cores. Every set the service was asked about stays computed
+  for the rest of the run, which the example says: a long-running service grows until the
+  runtime releases them.
+- The bulk-queries skill teaches the idiom, *Knowledge that changes*, with a shorter service
+  as a tested program, and no longer says that sets, `member` and arithmetic are outside the
+  eligible fragment, or that counts can be taken only of a result.
 
 ### Added (0.2.36)
 
