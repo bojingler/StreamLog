@@ -31,6 +31,18 @@ theorem Goal.mem_vars_call {p : PredSym} {ū : List Term} {G : Goal} {x : Var} :
   show x ∈ Term.varsL ū ++ G.vars ↔ _
   exact List.mem_append
 
+theorem Goal.mem_vars_neg {p : PredSym} {ū : List Term} {G : Goal} {x : Var} :
+    x ∈ (Goal.neg p ū G).vars ↔ x ∈ Term.varsL ū ∨ x ∈ G.vars := by
+  show x ∈ Term.varsL ū ++ G.vars ↔ _
+  exact List.mem_append
+
+theorem Goal.mem_vars_agg {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+    {ū : List Term} {G : Goal} {x : Var} :
+    x ∈ (Goal.agg k d zs p ū G).vars ↔
+      x ∈ d.vars ∨ x ∈ zs.map Prod.fst ∨ x ∈ Term.varsL ū ∨ x ∈ G.vars := by
+  show x ∈ d.vars ++ zs.map Prod.fst ++ Term.varsL ū ++ G.vars ↔ _
+  simp only [List.mem_append, or_assoc]
+
 theorem Goal.mem_vars_ex {y : Var} {τ : Ty} {G : Goal} {x : Var} :
     x ∈ (Goal.ex y τ G).vars ↔ x = y ∨ x ∈ G.vars := by
   show x ∈ y :: G.vars ↔ _
@@ -49,6 +61,12 @@ theorem Goal.mem_vars_of_mem_bv {x : Var} : ∀ {G : Goal}, x ∈ G.bv → x ∈
     rcases List.mem_cons.mp h' with e | h''
     · exact Goal.mem_vars_ex.mpr (Or.inl e)
     · exact Goal.mem_vars_ex.mpr (Or.inr (Goal.mem_vars_of_mem_bv h''))
+  | .neg _ _ G, h => Goal.mem_vars_neg.mpr (Or.inr (Goal.mem_vars_of_mem_bv (G := G) h))
+  | .agg _ _ zs _ _ G, h => by
+    have h' : x ∈ zs.map Prod.fst ++ G.bv := h
+    rcases List.mem_append.mp h' with hz | hg
+    · exact Goal.mem_vars_agg.mpr (Or.inr (Or.inl hz))
+    · exact Goal.mem_vars_agg.mpr (Or.inr (Or.inr (Or.inr (Goal.mem_vars_of_mem_bv hg))))
 
 theorem Action.mem_vars_of_mem_bvL {a : Action} {x : Var} (h : x ∈ a.bvL) : x ∈ a.vars := by
   cases a with

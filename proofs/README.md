@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (v0.11, 2026-12-15): `lake build` succeeds (104 jobs)
+State of the build (v0.12.1, 2026-12-16): `lake build` succeeds (106 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (4934 constants, among them 2324 theorems and 2008
+with `Lean.collectAxioms` (5037 constants, among them 2379 theorems and 2048
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -45,7 +45,7 @@ statement at present (see "Open").
 
 | Module | Content |
 | --- | --- |
-| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`); built-in symbols, signature schemas, name-free types and instances (§1.2, §1.8); type parameters, unrestricted or name-free (`TParam`), data types with parameters, instance substitutions (`Inst`, `InstSubst`), the instance of a call recorded at the call (`Ref`), `τσ`, `Gσ`, `Pσ`, `Γσ` (`Ty.isubst`, `Goal.tsubst`, `Proc.tsubst`, `Ctx.tsubst`), constants with integer literals at `rat` (`Decls.ConstTy`) (§1.2, §1.9) |
+| `Syntax`, `Typing`, `Subst`, `Basic` | §1, §2, the definitions of §4.2 (admissible substitution, `Γθ`, `Oθ`, realization, `ρ ; θ`); built-in symbols, signature schemas, name-free types and instances (§1.2, §1.8); type parameters, unrestricted or name-free (`TParam`), data types with parameters, instance substitutions (`Inst`, `InstSubst`), the instance of a call recorded at the call (`Ref`), `τσ`, `Gσ`, `Pσ`, `Γσ` (`Ty.isubst`, `Goal.tsubst`, `Proc.tsubst`, `Ctx.tsubst`), constants with integer literals at `rat` (`Decls.ConstTy`) (§1.2, §1.9); the goals of v0.12 (§1.4): a negated call `Goal.neg p ū G` and an aggregate `Goal.agg k d zs p ū G`, its tuple variables `zs` binders of the atom only (`Subst.eraseL`), and `Goal.Positive` for the goals of v0.11. No typing rule and no search rule has them yet, so every result about typed goals or derivations holds of them vacuously (register D4, step 1) |
 | `Regression` | §4.5, the cases about the static layer: R1–R6, R9–R11, R14, R17, R18, R22 |
 | `Facts` | (F1)–(F7), (U1)–(U3) |
 | `Weaken` | Lemma 4(ii), Lemma 2ₚ(o), Lemma 9 |
@@ -56,6 +56,7 @@ statement at present (see "Open").
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
+| `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31–R34 come with S-NOT and S-AGG |
 | `DynBasic`, `Strengthen`, `PureAux` | auxiliary: fresh variables, restriction of a context to the variables of a process (strengthening), typed lists, composition of substitutions on terms and goals |
 | `Unify` | §1.7, §4.2: first-order unification with occurs check; existence of mgus (`exists_mgu`) and (A3) for every mgu (`mguTyped`), which discharge `MguExists` and `MguTyped` |
 | `Search`, `SearchProgress` | Lemma 5, Lemma 6(b) as far as it does not rest on 6(a) |

@@ -108,6 +108,8 @@ def Goal.fv : Goal → List Var
   | .unify t₁ t₂ G => t₁.vars ++ t₂.vars ++ G.fv
   | .call _ ū G => Term.varsL ū ++ G.fv
   | .ex x _ G => G.fv.filter (fun y => y ≠ x)
+  | .neg _ ū G => Term.varsL ū ++ G.fv
+  | .agg _ d zs _ ū G => d.vars ++ (Term.varsL ū).filter (fun y => y ∉ zs.map Prod.fst) ++ G.fv
 
 /-- A derivation depends on the environment only at the free variables of the goal. -/
 theorem DerivesN.congr_fv {n : Nat} {σ : Subst} {G : Goal} (h : DerivesN P cls W n σ G) :
@@ -309,6 +311,12 @@ theorem Goal.bv_sub_vars : ∀ (G : Goal) (y : Var), y ∈ G.bv → y ∈ G.vars
     rcases List.mem_cons.1 h with rfl | h
     · exact Goal.mem_vars_ex.2 (Or.inl rfl)
     · exact Goal.mem_vars_ex.2 (Or.inr (Goal.bv_sub_vars G y h))
+  | .neg _ _ G, y, h => Goal.mem_vars_neg.2 (Or.inr (Goal.bv_sub_vars G y h))
+  | .agg _ _ zs _ _ G, y, h => by
+    have h' : y ∈ zs.map Prod.fst ++ G.bv := h
+    rcases List.mem_append.1 h' with hz | h
+    · exact Goal.mem_vars_agg.2 (Or.inr (Or.inl hz))
+    · exact Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inr (Goal.bv_sub_vars G y h))))
 
 theorem Goal.fv_sub_vars : ∀ (G : Goal) (y : Var), y ∈ G.fv → y ∈ G.vars
   | .nil, _, h => by simp [Goal.fv] at h
@@ -326,6 +334,17 @@ theorem Goal.fv_sub_vars : ∀ (G : Goal) (y : Var), y ∈ G.fv → y ∈ G.vars
   | .ex x _ G, y, h => by
     simp only [Goal.fv, List.mem_filter] at h
     exact Goal.mem_vars_ex.2 (Or.inr (Goal.fv_sub_vars G y h.1))
+  | .neg _ ū G, y, h => by
+    simp only [Goal.fv, List.mem_append] at h
+    rcases h with h | h
+    · exact Goal.mem_vars_neg.2 (Or.inl h)
+    · exact Goal.mem_vars_neg.2 (Or.inr (Goal.fv_sub_vars G y h))
+  | .agg _ d zs _ ū G, y, h => by
+    simp only [Goal.fv, List.mem_append, List.mem_filter] at h
+    rcases h with (h | ⟨h, _⟩) | h
+    · exact Goal.mem_vars_agg.2 (Or.inl h)
+    · exact Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inl h)))
+    · exact Goal.mem_vars_agg.2 (Or.inr (Or.inr (Or.inr (Goal.fv_sub_vars G y h))))
 
 theorem Goal.bv_thread : ∀ (A B : Goal) (y : Var), y ∈ (A ▹ₚ B).bv → y ∈ A.bv ∨ y ∈ B.bv
   | .nil, _, _, h => Or.inr h
@@ -337,6 +356,15 @@ theorem Goal.bv_thread : ∀ (A B : Goal) (y : Var), y ∈ (A ▹ₚ B).bv → y
     · exact Or.inl List.mem_cons_self
     · rcases Goal.bv_thread A B y h with h | h
       · exact Or.inl (List.mem_cons_of_mem _ h)
+      · exact Or.inr h
+  | .neg _ _ A, B, y, h => Goal.bv_thread A B y h
+  | .agg _ _ zs _ _ A, B, y, h => by
+    have h' : y ∈ zs.map Prod.fst ++ (A ▹ₚ B).bv := h
+    show y ∈ zs.map Prod.fst ++ A.bv ∨ y ∈ B.bv
+    rcases List.mem_append.1 h' with hz | h
+    · exact Or.inl (List.mem_append_left _ hz)
+    · rcases Goal.bv_thread A B y h with h | h
+      · exact Or.inl (List.mem_append_right _ h)
       · exact Or.inr h
 
 theorem Ctx.markEq_none {Γ : Ctx} {t₁ t₂ : Term} {y : Var} :
@@ -560,6 +588,9 @@ theorem lift (hP : P.OkC cls) (hI : P.InterpGround)
             · exact hqd y hyu (Ctx.mark_eq_none.mp (ht'.bv_fresh y hy)))
           obtain ⟨b', hp', hnil, hr'⟩ := ih (m + n') (by omega) _ _ _ δ (hpath.tail hstep) h5
           exact ⟨b', Star.head hstep hp', hnil, hr'⟩
+  -- A ground proof of v0.11 has no negated call and no aggregate.
+  | neg _ _ _ => cases hd
+  | agg _ _ _ _ _ _ => cases hd
 
 /-! ### Theorem 5(b) -/
 

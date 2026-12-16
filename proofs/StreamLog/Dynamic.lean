@@ -56,6 +56,8 @@ def Goal.vars : Goal → List Var
   | .unify t₁ t₂ G => t₁.vars ++ t₂.vars ++ G.vars
   | .call _ ū G => Term.varsL ū ++ G.vars
   | .ex x _ G => x :: G.vars
+  | .neg _ ū G => Term.varsL ū ++ G.vars
+  | .agg _ d zs _ ū G => d.vars ++ zs.map Prod.fst ++ Term.varsL ū ++ G.vars
 
 def Actual.vars : Actual → List Var
   | .tm t => t.vars

@@ -75,6 +75,8 @@ theorem Goal.terms_tsubst (s : Inst) : ∀ (G : Goal) (t : Term), (G.tsubst s).T
   | .unify _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
   | .call _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
   | .ex _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
+  | .neg _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
+  | .agg _ _ _ _ _ G, t => by simp only [Goal.tsubst, Goal.Terms, Goal.terms_tsubst s G t]
 
 theorem Goal.calls_tsubst (s : Inst) : ∀ (G : Goal) (q : Sym), (G.tsubst s).Calls q ↔ G.Calls q
   | .nil, _ => Iff.rfl
@@ -84,6 +86,14 @@ theorem Goal.calls_tsubst (s : Inst) : ∀ (G : Goal) (q : Sym), (G.tsubst s).Ca
   | .call (.builtin _) _ G, q => by
     simp only [Goal.tsubst, PredSym.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
   | .ex _ _ G, q => by simp only [Goal.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .neg (.user _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .neg (.builtin _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .agg _ _ _ (.user _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
+  | .agg _ _ _ (.builtin _) _ G, q => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Calls, Goal.calls_tsubst s G q]
 
 theorem Goal.builtins_tsubst (s : Inst) :
     ∀ (G : Goal) (b : Sym), (G.tsubst s).Builtins b ↔ G.Builtins b
@@ -94,6 +104,14 @@ theorem Goal.builtins_tsubst (s : Inst) :
   | .call (.builtin _) _ G, b => by
     simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
   | .ex _ _ G, b => by simp only [Goal.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .neg (.user _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .neg (.builtin _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .agg _ _ _ (.user _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
+  | .agg _ _ _ (.builtin _) _ G, b => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.Builtins, Goal.builtins_tsubst s G b]
 
 theorem Good.tsubst {G : Goal} (h : Good P cls root G) (s : Inst) :
     Good P cls root (G.tsubst s) :=

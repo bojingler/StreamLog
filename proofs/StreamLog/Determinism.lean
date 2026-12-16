@@ -47,6 +47,11 @@ theorem Term.renL_id : ∀ ts : List Term, Term.renL Ren.id Ren.id ts = ts
   | t :: ts => by simp only [Term.renL]; rw [Term.ren_id t, Term.renL_id ts]
 end
 
+/-- The tuple of an aggregate, its variables renamed by `π`, is unchanged where `π` fixes them. -/
+theorem Ren.tuple_fixed (π : Ren) {zs : List (Var × Ty)}
+    (h : ∀ x, x ∈ zs.map Prod.fst → π.f x = x) : (zs.map fun z => (π.f z.1, z.2)) = zs :=
+  (List.map_congr_left (fun z hz => by rw [h z.1 (List.mem_map.mpr ⟨z, hz, rfl⟩)])).trans (by simp)
+
 theorem Goal.ren_id : ∀ G : Goal, G.ren Ren.id Ren.id = G
   | .nil => rfl
   | .unify t₁ t₂ G => by simp only [Goal.ren]; rw [Term.ren_id, Term.ren_id, Goal.ren_id G]
@@ -54,6 +59,13 @@ theorem Goal.ren_id : ∀ G : Goal, G.ren Ren.id Ren.id = G
     simp only [Goal.ren]
     rw [Goal.ren_id G, ← Term.renL_eq_map, Term.renL_id]
   | .ex x τ G => by simp only [Goal.ren]; rw [Goal.ren_id G]; rfl
+  | .neg p ū G => by
+    simp only [Goal.ren]
+    rw [Goal.ren_id G, ← Term.renL_eq_map, Term.renL_id]
+  | .agg k d zs p ū G => by
+    simp only [Goal.ren]
+    rw [Goal.ren_id G, ← Term.renL_eq_map, Term.renL_id, Term.ren_id,
+      Ren.tuple_fixed Ren.id (fun _ _ => rfl)]
 
 theorem Branch.ren_ren (π ρ : Ren) (b : Branch) : (b.ren π).ren ρ = b.ren (π.comp ρ) := by
   obtain ⟨r, G⟩ := b
@@ -140,6 +152,17 @@ theorem Goal.ren_fixed (π : Ren) :
   | .ex x τ G, h => by
     simp only [Goal.ren]
     rw [h x (by simp [Goal.vars]), Goal.ren_fixed π G (fun y hy => h y (by simp [Goal.vars, hy]))]
+  | .neg p ū G, h => by
+    simp only [Goal.ren]
+    rw [Term.map_ren_fixed π (fun y hy => h y (by simp [Goal.vars, hy])),
+      Goal.ren_fixed π G (fun y hy => h y (by simp [Goal.vars, hy]))]
+  | .agg k d zs p ū G, h => by
+    simp only [Goal.ren]
+    rw [Term.ren_fixed π d (fun y hy => h y (by simp [Goal.vars, hy])),
+      Ren.tuple_fixed π (fun y hy => h y (by
+        simp only [Goal.vars, List.mem_append]; exact Or.inl (Or.inl (Or.inr hy)))),
+      Term.map_ren_fixed π (fun y hy => h y (by simp [Goal.vars, hy])),
+      Goal.ren_fixed π G (fun y hy => h y (by simp [Goal.vars, hy]))]
 
 mutual
 theorem Term.ren_congr (ρ ρ' ν : Ren) :
@@ -175,6 +198,20 @@ theorem Goal.ren_congr (ρ ρ' ν : Ren) :
   | .ex x τ G, h => by
     simp only [Goal.ren]
     rw [h x (by simp [Goal.vars]), Goal.ren_congr ρ ρ' ν G (fun y hy => h y (by simp [Goal.vars, hy]))]
+  | .neg p ū G, h => by
+    simp only [Goal.ren]
+    rw [Goal.ren_congr ρ ρ' ν G (fun y hy => h y (by simp [Goal.vars, hy])), ← Term.renL_eq_map,
+      ← Term.renL_eq_map, Term.renL_congr ρ ρ' ν ū (fun y hy => h y (by simp [Goal.vars, hy]))]
+  | .agg k d zs p ū G, h => by
+    simp only [Goal.ren]
+    rw [Goal.ren_congr ρ ρ' ν G (fun y hy => h y (by simp [Goal.vars, hy])), ← Term.renL_eq_map,
+      ← Term.renL_eq_map, Term.renL_congr ρ ρ' ν ū (fun y hy => h y (by simp [Goal.vars, hy])),
+      Term.ren_congr ρ ρ' ν d (fun y hy => h y (by simp [Goal.vars, hy]))]
+    congr 1
+    exact List.map_congr_left (fun z hz => by
+      rw [h z.1 (by
+        simp only [Goal.vars, List.mem_append]
+        exact Or.inl (Or.inl (Or.inr (List.mem_map.mpr ⟨z, hz, rfl⟩))))])
 
 /-! ### One step replaces the head -/
 

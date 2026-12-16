@@ -39,6 +39,8 @@ def Goal.BindersClosed : Goal → Prop
   | .unify _ _ G => G.BindersClosed
   | .call _ _ G => G.BindersClosed
   | .ex _ τ G => τ.Closed ∧ G.BindersClosed
+  | .neg _ _ G => G.BindersClosed
+  | .agg _ _ zs _ _ G => (∀ z, z ∈ zs → z.2.Closed) ∧ G.BindersClosed
 
 /-- The goal with the instances recorded at its calls forgotten. -/
 def Goal.eraseI : Goal → Goal
@@ -47,6 +49,10 @@ def Goal.eraseI : Goal → Goal
   | .call (.user p) ū G => .call (.user (Ref.plain p.sym)) ū G.eraseI
   | .call (.builtin b) ū G => .call (.builtin b) ū G.eraseI
   | .ex x τ G => .ex x τ G.eraseI
+  | .neg (.user p) ū G => .neg (.user (Ref.plain p.sym)) ū G.eraseI
+  | .neg (.builtin b) ū G => .neg (.builtin b) ū G.eraseI
+  | .agg k d zs (.user p) ū G => .agg k d zs (.user (Ref.plain p.sym)) ū G.eraseI
+  | .agg k d zs (.builtin b) ū G => .agg k d zs (.builtin b) ū G.eraseI
 
 /-- With closed binders, an instance changes only the instances recorded at calls. -/
 theorem Goal.eraseI_tsubst (s : Inst) : ∀ {G : Goal}, G.BindersClosed →
@@ -61,6 +67,20 @@ theorem Goal.eraseI_tsubst (s : Inst) : ∀ {G : Goal}, G.BindersClosed →
     simp only [Goal.tsubst, PredSym.tsubst, Goal.eraseI, Goal.eraseI_tsubst s (G := G) h]
   | .ex _ τ G, h => by
     simp only [Goal.tsubst, Goal.eraseI, h.1.isubst_eq, Goal.eraseI_tsubst s (G := G) h.2]
+  | .neg (.user _) _ G, h => by
+    simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst, Goal.eraseI,
+      Goal.eraseI_tsubst s (G := G) h]
+  | .neg (.builtin _) _ G, h => by
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.eraseI, Goal.eraseI_tsubst s (G := G) h]
+  | .agg _ _ zs (.user _) _ G, h => by
+    have hz : (zs.map fun z => (z.1, z.2.isubst s)) = zs :=
+      (List.map_congr_left (fun z hz => by rw [(h.1 z hz).isubst_eq])).trans (by simp)
+    simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst, Goal.eraseI, hz,
+      Goal.eraseI_tsubst s (G := G) h.2]
+  | .agg _ _ zs (.builtin _) _ G, h => by
+    have hz : (zs.map fun z => (z.1, z.2.isubst s)) = zs :=
+      (List.map_congr_left (fun z hz => by rw [(h.1 z hz).isubst_eq])).trans (by simp)
+    simp only [Goal.tsubst, PredSym.tsubst, Goal.eraseI, hz, Goal.eraseI_tsubst s (G := G) h.2]
 
 /-- A derivation depends on the instances recorded at the calls of its goal only through
 the clauses they read; where those have closed binders, not at all. `Ok` is a set of
@@ -77,6 +97,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | unify => simp [Goal.eraseI] at hG
     | call p => cases p <;> simp [Goal.eraseI] at hG
     | ex => simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @unify σ t₁ t₂ G he _ ih =>
     intro hok G' hG
     cases G' with
@@ -87,6 +109,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | nil => simp [Goal.eraseI] at hG
     | call p => cases p <;> simp [Goal.eraseI] at hG
     | ex => simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @ex σ x τ G v hv _ ih =>
     intro hok G' hG
     cases G' with
@@ -97,6 +121,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | nil => simp [Goal.eraseI] at hG
     | unify => simp [Goal.eraseI] at hG
     | call p => cases p <;> simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @builtin σ b ū G sch hb hc _ ih =>
     intro hok G' hG
     cases G' with
@@ -110,6 +136,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | nil => simp [Goal.eraseI] at hG
     | unify => simp [Goal.eraseI] at hG
     | ex => simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
   | @call σ p ū G c σ' hc hlen hpar _ _ ihb ihg =>
     intro hok G' hG
     have hp : Ok p.sym := hok p.sym (Or.inl rfl)
@@ -129,6 +157,8 @@ theorem Derives.eraseI {W : Ty → Term → Prop} {Ok : Sym → Prop}
     | nil => simp [Goal.eraseI] at hG
     | unify => simp [Goal.eraseI] at hG
     | ex => simp [Goal.eraseI] at hG
+    | neg p => cases p <;> simp [Goal.eraseI] at hG
+    | agg _ _ _ p => cases p <;> simp [Goal.eraseI] at hG
 
 /-- **The model of a predicate reachable from an eligible one is the same at every
 instance**, where the clauses reachable have closed binders. -/

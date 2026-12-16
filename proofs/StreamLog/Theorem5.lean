@@ -34,6 +34,12 @@ def Goal.ArityOk (D : Decls) : Goal → Prop
       G.ArityOk D
   | .call (.builtin _) _ G => G.ArityOk D
   | .ex _ _ G => G.ArityOk D
+  | .neg (.user p) ū G => (∃ sig, D.predSig p.sym = some sig ∧ ū.length = sig.length) ∧
+      G.ArityOk D
+  | .neg (.builtin _) _ G => G.ArityOk D
+  | .agg _ _ _ (.user p) ū G => (∃ sig, D.predSig p.sym = some sig ∧ ū.length = sig.length) ∧
+      G.ArityOk D
+  | .agg _ _ _ (.builtin _) _ G => G.ArityOk D
 
 theorem PTyped.arityOk {D : Decls} {Δ : NCtx} {O : VSet} {Γ : Ctx} {G : Goal}
     (h : PTyped D Δ O Γ G) : G.ArityOk D := by
@@ -59,6 +65,14 @@ theorem Goal.ArityOk.ren {D : Decls} (ρ ν : Ren) : ∀ {G : Goal}, G.ArityOk D
     exact ⟨⟨sig, hs, by rw [List.length_map]; exact hl⟩, Goal.ArityOk.ren ρ ν h'⟩
   | .call (.builtin _) _ G, h => Goal.ArityOk.ren ρ ν (G := G) h
   | .ex _ _ G, h => Goal.ArityOk.ren ρ ν (G := G) h
+  | .neg (.user _) ū G, h => by
+    obtain ⟨⟨sig, hs, hl⟩, h'⟩ := h
+    exact ⟨⟨sig, hs, by rw [List.length_map]; exact hl⟩, Goal.ArityOk.ren ρ ν h'⟩
+  | .neg (.builtin _) _ G, h => Goal.ArityOk.ren ρ ν (G := G) h
+  | .agg _ _ _ (.user _) ū G, h => by
+    obtain ⟨⟨sig, hs, hl⟩, h'⟩ := h
+    exact ⟨⟨sig, hs, by rw [List.length_map]; exact hl⟩, Goal.ArityOk.ren ρ ν h'⟩
+  | .agg _ _ _ (.builtin _) _ G, h => Goal.ArityOk.ren ρ ν (G := G) h
 
 theorem Goal.ArityOk.tsubst {D : Decls} (s : Inst) : ∀ {G : Goal}, G.ArityOk D →
     (G.tsubst s).ArityOk D
@@ -67,6 +81,10 @@ theorem Goal.ArityOk.tsubst {D : Decls} (s : Inst) : ∀ {G : Goal}, G.ArityOk D
   | .call (.user _) _ _, h => ⟨h.1, Goal.ArityOk.tsubst s h.2⟩
   | .call (.builtin _) _ G, h => Goal.ArityOk.tsubst s (G := G) h
   | .ex _ _ G, h => Goal.ArityOk.tsubst s (G := G) h
+  | .neg (.user _) _ _, h => ⟨h.1, Goal.ArityOk.tsubst s h.2⟩
+  | .neg (.builtin _) _ G, h => Goal.ArityOk.tsubst s (G := G) h
+  | .agg _ _ _ (.user _) _ _, h => ⟨h.1, Goal.ArityOk.tsubst s h.2⟩
+  | .agg _ _ _ (.builtin _) _ G, h => Goal.ArityOk.tsubst s (G := G) h
 
 /-! ### A well-typed clause has no names -/
 
@@ -162,6 +180,17 @@ theorem Goal.ren_of_names (ρ ν : Ren) : ∀ {G : Goal}, (∀ t, G.Terms t → 
   | .ex x τ G, h => by
     simp only [Goal.ren]
     rw [Goal.ren_of_names ρ ν (G := G) h]
+  | .neg p ū G, h => by
+    simp only [Goal.ren]
+    rw [Goal.ren_of_names ρ ν (G := G) (fun t ht => h t (Or.inr ht))]
+    congr 1
+    exact List.map_congr_left (fun u hu => Term.ren_of_names ρ ν u (h u (Or.inl hu)))
+  | .agg k d zs p ū G, h => by
+    simp only [Goal.ren]
+    rw [Goal.ren_of_names ρ ν (G := G) (fun t ht => h t (Or.inr (Or.inr ht))),
+      Term.ren_of_names ρ ν d (h d (Or.inl rfl))]
+    congr 1
+    exact List.map_congr_left (fun u hu => Term.ren_of_names ρ ν u (h u (Or.inr (Or.inl hu))))
 
 /-! ### Derivations under a renaming of variables -/
 

@@ -15,6 +15,7 @@ import StreamLog.Builtin
 import StreamLog.DynBasic
 import StreamLog.RegressionDyn
 import StreamLog.RegressionTP
+import StreamLog.RegressionV12
 import StreamLog.Instantiate
 import StreamLog.Strengthen
 import StreamLog.PureAux

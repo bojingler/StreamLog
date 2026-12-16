@@ -510,6 +510,8 @@ def Goal.TClosed : Goal → Prop
   | .unify _ _ G => G.TClosed
   | .call p _ G => p.TClosed ∧ G.TClosed
   | .ex _ τ G => τ.Closed ∧ G.TClosed
+  | .neg p _ G => p.TClosed ∧ G.TClosed
+  | .agg _ _ zs p _ G => (∀ z, z ∈ zs → z.2.Closed) ∧ p.TClosed ∧ G.TClosed
 
 /-- The goals of a stack have closed written types. -/
 def Stack.GClosed (Ξ : Stack) : Prop := ∀ b, b ∈ Ξ → b.2.TClosed
@@ -524,12 +526,18 @@ theorem Goal.tsubst_TClosed {σ : Inst} (h : σ.Closed) : ∀ G : Goal, (G.tsubs
   | .unify _ _ G => Goal.tsubst_TClosed h G
   | .call p _ G => ⟨PredSym.tsubst_TClosed h p, Goal.tsubst_TClosed h G⟩
   | .ex _ τ G => ⟨Ty.isubst_closed h τ, Goal.tsubst_TClosed h G⟩
+  | .neg p _ G => ⟨PredSym.tsubst_TClosed h p, Goal.tsubst_TClosed h G⟩
+  | .agg _ _ zs p _ G => ⟨fun z hz => by
+      obtain ⟨z', _, rfl⟩ := List.mem_map.mp hz
+      exact Ty.isubst_closed h z'.2, PredSym.tsubst_TClosed h p, Goal.tsubst_TClosed h G⟩
 
 theorem Goal.TClosed.subst : ∀ {G : Goal}, G.TClosed → ∀ θ : Subst, (G.subst θ).TClosed
   | .nil, _, _ => trivial
   | .unify _ _ G, h, θ => Goal.TClosed.subst (G := G) h θ
   | .call _ _ G, ⟨hp, h⟩, θ => ⟨hp, Goal.TClosed.subst (G := G) h θ⟩
   | .ex x _ G, ⟨hτ, h⟩, θ => ⟨hτ, Goal.TClosed.subst (G := G) h (θ.erase x)⟩
+  | .neg _ _ G, ⟨hp, h⟩, θ => ⟨hp, Goal.TClosed.subst (G := G) h θ⟩
+  | .agg _ _ _ _ _ G, ⟨hz, hp, h⟩, θ => ⟨hz, hp, Goal.TClosed.subst (G := G) h θ⟩
 
 theorem Goal.TClosed.thread {H : Goal} (hH : H.TClosed) :
     ∀ {G : Goal}, G.TClosed → (G ▹ₚ H).TClosed
@@ -537,6 +545,8 @@ theorem Goal.TClosed.thread {H : Goal} (hH : H.TClosed) :
   | .unify _ _ G, h => Goal.TClosed.thread hH (G := G) h
   | .call _ _ G, ⟨hp, h⟩ => ⟨hp, Goal.TClosed.thread hH (G := G) h⟩
   | .ex _ _ G, ⟨hτ, h⟩ => ⟨hτ, Goal.TClosed.thread hH (G := G) h⟩
+  | .neg _ _ G, ⟨hp, h⟩ => ⟨hp, Goal.TClosed.thread hH (G := G) h⟩
+  | .agg _ _ _ _ _ G, ⟨hz, hp, h⟩ => ⟨hz, hp, Goal.TClosed.thread hH (G := G) h⟩
 
 theorem Goal.TClosed.eqs {G : Goal} (h : G.TClosed) :
     ∀ ts ws : List Term, (Goal.eqs ts ws G).TClosed

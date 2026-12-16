@@ -134,6 +134,13 @@ theorem Subst.ren_erase (θ : Subst) (x : Var) :
   · have h' : ρ.g y ≠ x := fun e => h (ρ.g_eq_iff.mp e)
     simp [Subst.ren, Subst.erase, h, h']
 
+theorem Subst.ren_eraseL : ∀ (θ : Subst) (xs : List Var),
+    (θ.eraseL xs).ren ρ = (θ.ren ρ).eraseL (xs.map ρ.f)
+  | _, [] => rfl
+  | θ, x :: xs => by
+    show ((θ.erase x).eraseL xs).ren ρ = ((θ.ren ρ).erase (ρ.f x)).eraseL (xs.map ρ.f)
+    rw [Subst.ren_eraseL (θ.erase x) xs, Subst.ren_erase]
+
 theorem Subst.ren_upd (θ : Subst) (x : Var) (t : Term) :
     (θ.upd x t).ren ρ = (θ.ren ρ).upd (ρ.f x) (t.ren ρ Ren.id) := by
   funext y
@@ -176,6 +183,13 @@ theorem Goal.vars_ren (ν : Ren) : ∀ G : Goal, (G.ren ρ ν).vars = G.vars.map
   | .ex x _ G => by
     simp only [Goal.ren, Goal.vars, List.map_cons]
     rw [Goal.vars_ren ν G]
+  | .neg _ ū G => by
+    simp only [Goal.ren, Goal.vars, List.map_append]
+    rw [Term.varsL_map_ren, Goal.vars_ren ν G]
+  | .agg _ d zs _ ū G => by
+    simp only [Goal.ren, Goal.vars, List.map_append, List.map_map]
+    rw [Term.vars_ren, Term.varsL_map_ren, Goal.vars_ren ν G]
+    rfl
 
 theorem Goal.subst_ren : ∀ (G : Goal) (θ : Subst),
     (G.subst θ).ren ρ Ren.id = (G.ren ρ Ren.id).subst (θ.ren ρ)
@@ -189,6 +203,14 @@ theorem Goal.subst_ren : ∀ (G : Goal) (θ : Subst),
   | .ex x τ G, θ => by
     simp only [Goal.subst, Goal.ren]
     rw [Goal.subst_ren G (θ.erase x), Subst.ren_erase]
+  | .neg p ū G, θ => by
+    simp only [Goal.subst, Goal.ren]
+    rw [Term.substL_map_ren, Goal.subst_ren G θ]
+  | .agg k d zs p ū G, θ => by
+    have hz : (zs.map fun z => (ρ.f z.1, z.2)).map Prod.fst = (zs.map Prod.fst).map ρ.f := by
+      rw [List.map_map, List.map_map]; rfl
+    simp only [Goal.subst, Goal.ren]
+    rw [Term.subst_ren, Term.substL_map_ren, Goal.subst_ren G θ, Subst.ren_eraseL, hz]
 
 theorem Goal.thread_ren (ν : Ren) : ∀ B G : Goal, (B ▹ₚ G).ren ρ ν = B.ren ρ ν ▹ₚ G.ren ρ ν
   | .nil, _ => rfl
@@ -200,6 +222,12 @@ theorem Goal.thread_ren (ν : Ren) : ∀ B G : Goal, (B ▹ₚ G).ren ρ ν = B.
     rw [Goal.thread_ren ν B G]
   | .ex x τ B, G => by
     show Goal.ex _ _ _ = Goal.ex _ _ _
+    rw [Goal.thread_ren ν B G]
+  | .neg p ū B, G => by
+    show Goal.neg _ _ _ = Goal.neg _ _ _
+    rw [Goal.thread_ren ν B G]
+  | .agg k d zs p ū B, G => by
+    show Goal.agg _ _ _ _ _ _ = Goal.agg _ _ _ _ _ _
     rw [Goal.thread_ren ν B G]
 
 theorem Goal.eqs_ren (ν : Ren) : ∀ (ts ws : List Term) (G : Goal),
@@ -467,6 +495,16 @@ theorem Goal.ren_ren (ρ ν ρ' ν' : Ren) :
     simp only [Goal.ren]
     rw [Goal.ren_ren ρ ν ρ' ν' G]
     rfl
+  | .neg p ū G => by
+    simp only [Goal.ren, List.map_map]
+    rw [Goal.ren_ren ρ ν ρ' ν' G]
+    congr 1
+    exact List.map_congr_left (fun t _ => Term.ren_ren ρ ν ρ' ν' t)
+  | .agg k d zs p ū G => by
+    simp only [Goal.ren, List.map_map]
+    rw [Goal.ren_ren ρ ν ρ' ν' G, Term.ren_ren]
+    congr 1
+    exact List.map_congr_left (fun t _ => Term.ren_ren ρ ν ρ' ν' t)
 
 theorem Goal.tsubst_ren (σ : Inst) (ρ ν : Ren) :
     ∀ G : Goal, (G.tsubst σ).ren ρ ν = (G.ren ρ ν).tsubst σ
@@ -480,6 +518,13 @@ theorem Goal.tsubst_ren (σ : Inst) (ρ ν : Ren) :
   | .ex x τ G => by
     simp only [Goal.tsubst, Goal.ren]
     rw [Goal.tsubst_ren σ ρ ν G]
+  | .neg p ū G => by
+    simp only [Goal.tsubst, Goal.ren]
+    rw [Goal.tsubst_ren σ ρ ν G]
+  | .agg k d zs p ū G => by
+    simp only [Goal.tsubst, Goal.ren, List.map_map]
+    rw [Goal.tsubst_ren σ ρ ν G]
+    rfl
 
 theorem Ren.id_comp_id : Ren.id.comp Ren.id = Ren.id := rfl
 

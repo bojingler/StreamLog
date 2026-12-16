@@ -100,6 +100,29 @@ theorem Term.substL_agree {σ σ' : Subst} :
       Term.substL_agree ts (fun x hx => h x (List.mem_append.mpr (Or.inr hx)))]
 end
 
+/-- Two substitutions that agree up to `π` still agree without a variable `π` fixes. -/
+theorem Subst.agree_erase {σ σ' : Subst} {x : Var} (hx : π.f x = x)
+    (h : ∀ y, σ'.app y = (σ.app y).ren π Ren.id) :
+    ∀ y, (σ'.erase x).app y = ((σ.erase x).app y).ren π Ren.id := by
+  intro y
+  by_cases hy : y = x
+  · rw [hy]
+    show ((σ'.erase x) x).getD (.var x) = (((σ.erase x) x).getD (.var x)).ren π Ren.id
+    simp [Subst.erase, Term.ren, hx]
+  · have e₁ : σ'.erase x y = σ' y := by simp [Subst.erase, hy]
+    have e₂ : σ.erase x y = σ y := by simp [Subst.erase, hy]
+    show (σ'.erase x y).getD (.var y) = ((σ.erase x y).getD (.var y)).ren π Ren.id
+    rw [e₁, e₂]
+    exact h y
+
+theorem Subst.agree_eraseL : ∀ (xs : List Var) {σ σ' : Subst}, (∀ x, x ∈ xs → π.f x = x) →
+    (∀ y, σ'.app y = (σ.app y).ren π Ren.id) →
+    ∀ y, (σ'.eraseL xs).app y = ((σ.eraseL xs).app y).ren π Ren.id
+  | [], _, _, _, h => h
+  | x :: xs, _, _, hxs, h =>
+    Subst.agree_eraseL xs (fun z hz => hxs z (List.mem_cons_of_mem _ hz))
+      (Subst.agree_erase π (hxs x List.mem_cons_self) h)
+
 /-- The same for a goal whose binders `π` leaves alone. -/
 theorem Goal.subst_agree :
     ∀ (G : Goal) (σ σ' : Subst), (∀ x, x ∈ G.bv → π.f x = x) →
@@ -129,6 +152,23 @@ theorem Goal.subst_agree :
       show (σ'.erase x y).getD (.var y) = ((σ.erase x y).getD (.var y)).ren π Ren.id
       rw [e₁, e₂]
       exact h y
+  | .neg p ū G, σ, σ', hb, h => by
+    simp only [Goal.subst, Goal.ren]
+    rw [Term.substL_eq_map, Term.substL_eq_map, List.map_map, Goal.subst_agree G σ σ' hb h]
+    congr 1
+    exact List.map_congr_left (fun t _ => Term.subst_agree π t (fun x _ => h x))
+  | .agg k d zs p ū G, σ, σ', hb, h => by
+    have hz : ∀ x, x ∈ zs.map Prod.fst → π.f x = x := fun x hx => hb x (List.mem_append_left _ hx)
+    have hzs : (zs.map fun z => (π.f z.1, z.2)) = zs := by
+      have e : ∀ z, z ∈ zs → (π.f z.1, z.2) = z := fun z hz' => by
+        rw [hz z.1 (List.mem_map.mpr ⟨z, hz', rfl⟩)]
+      exact (List.map_congr_left e).trans (by simp)
+    simp only [Goal.subst, Goal.ren]
+    rw [hzs, Term.subst_agree π d (fun x _ => h x), Term.substL_eq_map, Term.substL_eq_map,
+      List.map_map, Goal.subst_agree G σ σ' (fun y hy => hb y (List.mem_append_right _ hy)) h]
+    congr 1
+    exact List.map_congr_left
+      (fun t _ => Term.subst_agree π t (fun x _ => Subst.agree_eraseL π _ hz h x))
 
 end Agree
 

@@ -47,6 +47,8 @@ def Goal.erase : Goal → Goal
   | .unify t₁ t₂ G => .unify t₁ t₂ G.erase
   | .call p ū G => .call p.erase ū G.erase
   | .ex x _ G => .ex x (.base .int) G.erase
+  | .neg p ū G => .neg p.erase ū G.erase
+  | .agg k d zs p ū G => .agg k d (zs.map fun z => (z.1, .base .int)) p.erase ū G.erase
 
 def Branch.erase (b : Branch) : Branch := (b.1, b.2.erase)
 
@@ -70,6 +72,15 @@ theorem Goal.erase_tsubst (σ : Inst) : ∀ G : Goal, (G.tsubst σ).erase = G.er
   | .ex x τ G => by
     show Goal.ex x (.base .int) (G.tsubst σ).erase = _
     rw [Goal.erase_tsubst σ G]; rfl
+  | .neg p ū G => by
+    show Goal.neg (p.tsubst σ).erase ū (G.tsubst σ).erase = _
+    rw [Goal.erase_tsubst σ G]
+    cases p <;> rfl
+  | .agg k d zs p ū G => by
+    show Goal.agg k d ((zs.map fun z => (z.1, z.2.isubst σ)).map fun z => (z.1, .base .int))
+      (p.tsubst σ).erase ū (G.tsubst σ).erase = _
+    rw [Goal.erase_tsubst σ G, List.map_map]
+    cases p <;> rfl
 
 theorem Goal.erase_subst : ∀ (G : Goal) (θ : Subst), (G.subst θ).erase = G.erase.subst θ
   | .nil, _ => rfl
@@ -82,6 +93,18 @@ theorem Goal.erase_subst : ∀ (G : Goal) (θ : Subst), (G.subst θ).erase = G.e
   | .ex x τ G, θ => by
     show Goal.ex x _ (G.subst (θ.erase x)).erase = Goal.ex x _ (G.erase.subst (θ.erase x))
     rw [Goal.erase_subst G (θ.erase x)]
+  | .neg p ū G, θ => by
+    show Goal.neg _ _ (G.subst θ).erase = Goal.neg _ _ (G.erase.subst θ)
+    rw [Goal.erase_subst G θ]
+  | .agg k d zs p ū G, θ => by
+    have hf : (zs.map fun z => (z.1, Ty.base .int)).map Prod.fst = zs.map Prod.fst := by
+      rw [List.map_map]; rfl
+    show Goal.agg k (d.subst θ) _ p.erase (Term.substL (θ.eraseL (zs.map Prod.fst)) ū)
+        (G.subst θ).erase =
+      Goal.agg k (d.subst θ) _ p.erase
+        (Term.substL (θ.eraseL ((zs.map fun z => (z.1, Ty.base .int)).map Prod.fst)) ū)
+        (G.erase.subst θ)
+    rw [hf, Goal.erase_subst G θ]
 
 theorem Goal.erase_thread (H : Goal) : ∀ G : Goal, (G ▹ₚ H).erase = G.erase ▹ₚ H.erase
   | .nil => rfl
@@ -93,6 +116,12 @@ theorem Goal.erase_thread (H : Goal) : ∀ G : Goal, (G ▹ₚ H).erase = G.eras
     rw [Goal.erase_thread H G]
   | .ex x τ G => by
     show Goal.ex x _ (G ▹ₚ H).erase = Goal.ex x _ (G.erase ▹ₚ H.erase)
+    rw [Goal.erase_thread H G]
+  | .neg p ū G => by
+    show Goal.neg _ ū (G ▹ₚ H).erase = Goal.neg _ ū (G.erase ▹ₚ H.erase)
+    rw [Goal.erase_thread H G]
+  | .agg k d zs p ū G => by
+    show Goal.agg k d _ _ ū (G ▹ₚ H).erase = Goal.agg k d _ _ ū (G.erase ▹ₚ H.erase)
     rw [Goal.erase_thread H G]
 
 theorem Goal.erase_eqs (G : Goal) : ∀ (ts ws : List Term),
@@ -114,6 +143,13 @@ theorem Goal.vars_erase : ∀ G : Goal, G.erase.vars = G.vars
   | .ex x τ G => by
     show x :: G.erase.vars = x :: G.vars
     rw [Goal.vars_erase G]
+  | .neg p ū G => by
+    show Term.varsL ū ++ G.erase.vars = Term.varsL ū ++ G.vars
+    rw [Goal.vars_erase G]
+  | .agg k d zs p ū G => by
+    show d.vars ++ (zs.map fun z => (z.1, Ty.base .int)).map Prod.fst ++ Term.varsL ū ++ G.erase.vars =
+      d.vars ++ zs.map Prod.fst ++ Term.varsL ū ++ G.vars
+    rw [Goal.vars_erase G, List.map_map]; rfl
 
 /-! ### Inversion -/
 
@@ -127,6 +163,8 @@ theorem Goal.erase_eq_unify {G H : Goal} {t₁ t₂ : Term} (h : G.erase = .unif
     exact ⟨G', rfl, rfl⟩
   | call => cases h
   | ex => cases h
+  | neg => cases h
+  | agg => cases h
 
 theorem Goal.erase_eq_ex {G H : Goal} {x : Var} {τ : Ty} (h : G.erase = .ex x τ H) :
     ∃ τ' G', G = .ex x τ' G' ∧ G'.erase = H := by
@@ -138,6 +176,8 @@ theorem Goal.erase_eq_ex {G H : Goal} {x : Var} {τ : Ty} (h : G.erase = .ex x �
     simp only [Goal.erase, Goal.ex.injEq] at h
     obtain ⟨rfl, -, rfl⟩ := h
     exact ⟨τ', G', rfl, rfl⟩
+  | neg => cases h
+  | agg => cases h
 
 theorem Goal.erase_eq_call {G H : Goal} {p : PredSym} {ū : List Term}
     (h : G.erase = .call p ū H) : ∃ p' G', G = .call p' ū G' ∧ p'.erase = p ∧ G'.erase = H := by
@@ -149,6 +189,8 @@ theorem Goal.erase_eq_call {G H : Goal} {p : PredSym} {ū : List Term}
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact ⟨p', G', rfl, rfl, rfl⟩
   | ex => cases h
+  | neg => cases h
+  | agg => cases h
 
 theorem Goal.erase_eq_nil {G : Goal} (h : G.erase = .nil) : G = .nil := by
   cases G with
@@ -156,6 +198,8 @@ theorem Goal.erase_eq_nil {G : Goal} (h : G.erase = .nil) : G = .nil := by
   | unify => cases h
   | call => cases h
   | ex => cases h
+  | neg => cases h
+  | agg => cases h
 
 theorem PredSym.erase_eq_user {p : PredSym} {r : Ref} (h : p.erase = (PredSym.user r).erase) :
     ∃ r', p = .user r' ∧ r'.sym = r.sym := by

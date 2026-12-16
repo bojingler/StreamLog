@@ -205,6 +205,10 @@ def empty : Subst := fun _ => none
 def single (x : Var) (t : Term) : Subst := fun y => if y = x then some t else none
 def erase (θ : Subst) (x : Var) : Subst := fun y => if y = x then none else θ y
 def upd (θ : Subst) (x : Var) (t : Term) : Subst := fun y => if y = x then some t else θ y
+/-- `θ` without the variables `xs`: the binders of an aggregate's tuple (v0.12). -/
+def eraseL (θ : Subst) : List Var → Subst
+  | [] => θ
+  | x :: xs => (θ.erase x).eraseL xs
 end Subst
 
 namespace Term
@@ -282,13 +286,31 @@ inductive PredSym where
 /-- The built-in `member` (§1.6, §1.8). -/
 abbrev PredSym.member : PredSym := .builtin "member"
 
-/-- Pure goals (§1.4). -/
+/-- The aggregates of v0.12 (§1.4). -/
+inductive AggKind where
+  | count | sum | min | max
+  deriving DecidableEq, Repr
+
+/-- Pure goals (§1.4). Since v0.12 also a negated call `¬p(ū)` and an aggregate
+`(d = k{z̄:τ̄ | p(ū)})`, whose tuple variables `z̄` are bound in the atom only. The results
+proved for v0.11 are about goals without them (`Goal.Positive`). -/
 inductive Goal where
   | nil
   | unify (t₁ t₂ : Term) (G : Goal)
   | call (p : PredSym) (args : List Term) (G : Goal)
   | ex (x : Var) (τ : Ty) (G : Goal)
+  | neg (p : PredSym) (args : List Term) (G : Goal)
+  | agg (k : AggKind) (d : Term) (zs : List (Var × Ty)) (p : PredSym) (args : List Term) (G : Goal)
   deriving Repr
+
+/-- A goal of v0.11: no negated call and no aggregate. -/
+def Goal.Positive : Goal → Prop
+  | .nil => True
+  | .unify _ _ G => G.Positive
+  | .call _ _ G => G.Positive
+  | .ex _ _ G => G.Positive
+  | .neg _ _ _ => False
+  | .agg _ _ _ _ _ _ => False
 
 inductive AllKind where
   | dfs | tabled | gpu
@@ -352,6 +374,8 @@ def Goal.bv : Goal → List Var
   | .unify _ _ G => G.bv
   | .call _ _ G => G.bv
   | .ex x _ G => x :: G.bv
+  | .neg _ _ G => G.bv
+  | .agg _ _ zs _ _ G => zs.map Prod.fst ++ G.bv
 
 /-- A sequential body contains no `|` (§1.6). -/
 def Proc.Seq : Proc → Prop
@@ -406,6 +430,9 @@ def Goal.subst (θ : Subst) : Goal → Goal
   | .unify t₁ t₂ G => .unify (t₁.subst θ) (t₂.subst θ) (G.subst θ)
   | .call p ū G => .call p (Term.substL θ ū) (G.subst θ)
   | .ex x τ G => .ex x τ (G.subst (θ.erase x))
+  | .neg p ū G => .neg p (Term.substL θ ū) (G.subst θ)
+  | .agg k d zs p ū G =>
+      .agg k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) (G.subst θ)
 
 /-! ### Parameters of a type; closed types (§1.2) -/
 
@@ -463,6 +490,8 @@ def Goal.tsubst (σ : Inst) : Goal → Goal
   | .unify t₁ t₂ G => .unify t₁ t₂ (G.tsubst σ)
   | .call p ū G => .call (p.tsubst σ) ū (G.tsubst σ)
   | .ex x τ G => .ex x (τ.isubst σ) (G.tsubst σ)
+  | .neg p ū G => .neg (p.tsubst σ) ū (G.tsubst σ)
+  | .agg k d zs p ū G => .agg k d (zs.map fun z => (z.1, z.2.isubst σ)) (p.tsubst σ) ū (G.tsubst σ)
 
 /-! ### Capability substitution
 
@@ -517,6 +546,8 @@ def Goal.thread : Goal → Goal → Goal
   | .unify t₁ t₂ B, G => .unify t₁ t₂ (B.thread G)
   | .call p ū B, G => .call p ū (B.thread G)
   | .ex x τ B, G => .ex x τ (B.thread G)
+  | .neg p ū B, G => .neg p ū (B.thread G)
+  | .agg k d zs p ū B, G => .agg k d zs p ū (B.thread G)
 
 infixr:65 " ▹ " => Proc.thread
 infixr:65 " ▹ₚ " => Goal.thread

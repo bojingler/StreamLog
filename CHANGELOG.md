@@ -10,7 +10,7 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.39` (2026-12-16), the thirty-ninth push after the release `0.2.0`; `0.2.38`
+Version `0.2.40` (2026-12-16), the fortieth push after the release `0.2.0`; `0.2.39`
 to `0.2.1` came before. Both machines run specification v0.12.1, which its author issued on
 2026-12-16 (v0.12 of 2026-12-15 with three errata corrected) and which
 `spec/foundation_specification.md` holds: every case of the
@@ -26,6 +26,28 @@ slices (ROADMAP, *0.3.0*, W5); the owner decided on 2026-12-16 how the devices w
 values (item 34), and it is done: typed `int` columns, the primitives `reduce` and
 `arith`, and the evaluation of aggregates and integer built-ins with them. The programs
 W5 names all run, the reachability service last.
+
+### Added (0.2.40)
+
+- **The Lean goals of specification v0.12** (register D4, step 1 of its plan; the owner put
+  D4 into 0.3.0 on 2026-12-16). `Goal` has a negated call `neg p ū G` and an aggregate
+  `agg k d zs p ū G` (§1.4), with `AggKind` (`count`, `sum`, `min`, `max`); the tuple
+  variables `zs` are binders with their types, bound in the atom only (`Subst.eraseL`), as
+  v0.12 has it against its proposal (item 9(b)). Every function on goals has its two cases
+  (variables, free and bound variables, substitution, instances, renaming, threading,
+  closedness, the calls and terms of a goal, erasure), and every lemma about them is proved
+  for the new goals too (39 lemmas in 14 modules, with 7 new helper lemmas; 17 modules
+  changed in all). The plan expected the earlier theorems to
+  need a hypothesis that their goals are positive (`Goal.Positive`, defined); none does, since
+  neither the typing of v0.11 nor the derivations of the least model have a rule for the new
+  goals, so those theorems hold of them without one. `RegressionV12` checks that a
+  substitution leaves an aggregate's tuple variables alone and replaces its destination and
+  group variables. The development: 52 modules, about 27,000 lines; `lake build` 106 jobs,
+  no warning; the axiom scan finds 5037 constants (2379 theorems), with only `propext`,
+  `Classical.choice` and `Quot.sound`. Built on a second Mac (studio1, 32 cores) in 12 s from
+  scratch, which the owner offered for D4. Next (step 2): the typing rules (p-not), (p-agg)
+  and the search rules S-NOT, S-AGG with R31–R34, then derivations relative to the strata
+  below.
 
 ### Added (0.2.39)
 

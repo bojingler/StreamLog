@@ -87,6 +87,13 @@ theorem Goal.vars_tsubst (σ : Inst) : ∀ G : Goal, (G.tsubst σ).vars = G.vars
   | .ex x τ G => by
     simp only [Goal.tsubst, Goal.vars]
     rw [Goal.vars_tsubst σ G]
+  | .neg p ū G => by
+    simp only [Goal.tsubst, Goal.vars]
+    rw [Goal.vars_tsubst σ G]
+  | .agg k d zs p ū G => by
+    simp only [Goal.tsubst, Goal.vars, List.map_map]
+    rw [Goal.vars_tsubst σ G]
+    rfl
 
 /-- The clauses `cs₀`, each renamed by `ρ`, at the instance `σ`, are a list
 of variants of them. -/

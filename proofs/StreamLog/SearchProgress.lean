@@ -81,6 +81,15 @@ theorem lemma5_b_progress {P : Program} {Δ : NCtx} {ū : List Term} {τs : List
         obtain ⟨sig, hs, _, _⟩ := hq
         obtain ⟨cs, hcs, hfr⟩ := hvar p sig hs (Term.varsL r ++ Term.varsL ū' ++ G.vars)
         exact ⟨_, SStep.call hcs hfr⟩
+  -- No typing rule of v0.11 types a negated call or an aggregate.
+  | neg p ū' G =>
+    have hwm : WM P.D Δ r τs (.neg p ū' G) := hb.1
+    obtain ⟨O, Γ, _, hG, _, _⟩ := hwm
+    cases hG
+  | agg k d zs p ū' G =>
+    have hwm : WM P.D Δ r τs (.agg k d zs p ū' G) := hb.1
+    obtain ⟨O, Γ, _, hG, _, _⟩ := hwm
+    cases hG
 
 /-- **Lemma 5(b), an S-rule applies**, without the hypothesis `MguExists`
 (proved: `mguExists`). The hypothesis `VariantsExist P` remains. -/

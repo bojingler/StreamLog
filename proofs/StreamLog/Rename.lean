@@ -156,6 +156,9 @@ def Goal.ren (ρ ν : Ren) : Goal → Goal
   | .unify t₁ t₂ G => .unify (t₁.ren ρ ν) (t₂.ren ρ ν) (G.ren ρ ν)
   | .call p ū G => .call p (ū.map (Term.ren ρ ν)) (G.ren ρ ν)
   | .ex x τ G => .ex (ρ.f x) τ (G.ren ρ ν)
+  | .neg p ū G => .neg p (ū.map (Term.ren ρ ν)) (G.ren ρ ν)
+  | .agg k d zs p ū G =>
+      .agg k (d.ren ρ ν) (zs.map fun z => (ρ.f z.1, z.2)) p (ū.map (Term.ren ρ ν)) (G.ren ρ ν)
 
 theorem Proc.seq_ren (ρ ν : Ren) : ∀ {P : Proc}, P.Seq → (P.ren ρ ν).Seq
   | .nil, _ => trivial

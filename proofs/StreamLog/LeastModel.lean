@@ -95,6 +95,11 @@ theorem Ref.tsubst_id (r : Ref) : r.tsubst Inst.id = r := by
   | .call (.builtin _) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Goal.tsubst_id G]
   | .call (.user r) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst_id, Goal.tsubst_id G]
   | .ex _ τ G => by simp only [Goal.tsubst, Ty.isubst_id, Goal.tsubst_id G]
+  | .neg (.builtin _) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Goal.tsubst_id G]
+  | .neg (.user r) _ G => by simp only [Goal.tsubst, PredSym.tsubst, Ref.tsubst_id, Goal.tsubst_id G]
+  | .agg _ _ _ (.builtin _) _ G => by simp [Goal.tsubst, PredSym.tsubst, Ty.isubst_id, Goal.tsubst_id G]
+  | .agg _ _ _ (.user r) _ G => by
+    simp [Goal.tsubst, PredSym.tsubst, Ref.tsubst_id, Ty.isubst_id, Goal.tsubst_id G]
 
 /-! ### Reachability, function-free clauses, the active domain -/
 
@@ -105,6 +110,10 @@ def Goal.Calls : Goal → Sym → Prop
   | .call (.user p) _ G, q => p.sym = q ∨ G.Calls q
   | .call (.builtin _) _ G, q => G.Calls q
   | .ex _ _ G, q => G.Calls q
+  | .neg (.user p) _ G, q => p.sym = q ∨ G.Calls q
+  | .neg (.builtin _) _ G, q => G.Calls q
+  | .agg _ _ _ (.user p) _ G, q => p.sym = q ∨ G.Calls q
+  | .agg _ _ _ (.builtin _) _ G, q => G.Calls q
 
 /-- The built-ins that a goal calls. -/
 def Goal.Builtins : Goal → Sym → Prop
@@ -113,6 +122,10 @@ def Goal.Builtins : Goal → Sym → Prop
   | .call (.user _) _ G, b => G.Builtins b
   | .call (.builtin b') _ G, b => b' = b ∨ G.Builtins b
   | .ex _ _ G, b => G.Builtins b
+  | .neg (.user _) _ G, b => G.Builtins b
+  | .neg (.builtin b') _ G, b => b' = b ∨ G.Builtins b
+  | .agg _ _ _ (.user _) _ G, b => G.Builtins b
+  | .agg _ _ _ (.builtin b') _ G, b => b' = b ∨ G.Builtins b
 
 /-- The terms of a goal: the sides of its equations and the arguments of its calls. -/
 def Goal.Terms : Goal → Term → Prop
@@ -120,6 +133,8 @@ def Goal.Terms : Goal → Term → Prop
   | .unify t₁ t₂ G, t => t = t₁ ∨ t = t₂ ∨ G.Terms t
   | .call _ ū G, t => t ∈ ū ∨ G.Terms t
   | .ex _ _ G, t => G.Terms t
+  | .neg _ ū G, t => t ∈ ū ∨ G.Terms t
+  | .agg _ d _ _ ū G, t => t = d ∨ t ∈ ū ∨ G.Terms t
 
 /-- `Reach(root)` (§3.6): the predicates reachable from `root` through clause bodies. -/
 inductive PReach (cls : Sym → List (List Var × Goal)) (root : Sym) : Sym → Prop where

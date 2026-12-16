@@ -20,6 +20,11 @@ theorem Subst.erase_eq_none {θ : Subst} {y : Var} (x : Var) (h : θ y = none) :
   · simp [Subst.erase, hy]
   · simp [Subst.erase, hy, h]
 
+theorem Subst.eraseL_eq_none {y : Var} : ∀ {θ : Subst} (xs : List Var), θ y = none →
+    (θ.eraseL xs) y = none
+  | _, [], h => h
+  | θ, x :: xs, h => Subst.eraseL_eq_none (θ := θ.erase x) xs (Subst.erase_eq_none x h)
+
 theorem Ctx.AllU.ext {Γ : Ctx} (h : Γ.AllU) (x : Var) (τ : Ty) : (Γ.ext x τ .u).AllU := by
   intro y σ m hy
   by_cases hyx : y = x
@@ -217,6 +222,12 @@ theorem Goal.bv_subst : ∀ (G : Goal) (θ : Subst), (G.subst θ).bv = G.bv
   | .ex x _ G, θ => by
     show x :: (G.subst (θ.erase x)).bv = x :: G.bv
     rw [Goal.bv_subst G (θ.erase x)]
+  | .neg _ _ G, θ => by
+    show (G.subst θ).bv = G.bv
+    exact Goal.bv_subst G θ
+  | .agg _ _ zs _ _ G, θ => by
+    show zs.map Prod.fst ++ (G.subst θ).bv = zs.map Prod.fst ++ G.bv
+    rw [Goal.bv_subst G θ]
 
 /-- A substitution that is undefined on the variables of `G` leaves `G` alone. -/
 theorem Goal.subst_eq_self : ∀ (G : Goal) (θ : Subst),
@@ -236,6 +247,17 @@ theorem Goal.subst_eq_self : ∀ (G : Goal) (θ : Subst),
     show Goal.ex x τ (G.subst (θ.erase x)) = Goal.ex x τ G
     rw [Goal.subst_eq_self G (θ.erase x)
       (fun y hy => Subst.erase_eq_none x (h y (Goal.mem_vars_ex.mpr (Or.inr hy))))]
+  | .neg p ū G, θ, h => by
+    show Goal.neg p (Term.substL θ ū) (G.subst θ) = Goal.neg p ū G
+    rw [Term.substL_eq_self (ts := ū) (fun x hx => h x (Goal.mem_vars_neg.mpr (Or.inl hx))),
+      Goal.subst_eq_self G θ (fun x hx => h x (Goal.mem_vars_neg.mpr (Or.inr hx)))]
+  | .agg k d zs p ū G, θ, h => by
+    show Goal.agg k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) (G.subst θ) =
+      Goal.agg k d zs p ū G
+    rw [Term.subst_eq_self (t := d) (fun x hx => h x (Goal.mem_vars_agg.mpr (Or.inl hx))),
+      Term.substL_eq_self (ts := ū) (fun x hx => Subst.eraseL_eq_none _
+        (h x (Goal.mem_vars_agg.mpr (Or.inr (Or.inr (Or.inl hx)))))),
+      Goal.subst_eq_self G θ (fun x hx => h x (Goal.mem_vars_agg.mpr (Or.inr (Or.inr (Or.inr hx)))))]
 
 /-- `(B ▹ G)θ = Bθ ▹ G` when no part of `θ` reaches `G`. -/
 theorem Goal.thread_subst (G : Goal) : ∀ (B : Goal) (θ : Subst),
@@ -255,6 +277,14 @@ theorem Goal.thread_subst (G : Goal) : ∀ (B : Goal) (θ : Subst),
       Goal.ex x τ ((B.subst (θ.erase x)) ▹ₚ G)
     rw [Goal.thread_subst G B (θ.erase x)
       (fun θ' hθ' => h θ' (fun y hy => Subst.erase_dom_sub (hθ' y hy)))]
+  | .neg p ū B, θ, h => by
+    show Goal.neg p (Term.substL θ ū) ((B ▹ₚ G).subst θ) =
+      Goal.neg p (Term.substL θ ū) ((B.subst θ) ▹ₚ G)
+    rw [Goal.thread_subst G B θ h]
+  | .agg k d zs p ū B, θ, h => by
+    show Goal.agg k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) ((B ▹ₚ G).subst θ) =
+      Goal.agg k (d.subst θ) zs p (Term.substL (θ.eraseL (zs.map Prod.fst)) ū) ((B.subst θ) ▹ₚ G)
+    rw [Goal.thread_subst G B θ h]
 
 /-! ### Exit contexts of a typed goal -/
 
