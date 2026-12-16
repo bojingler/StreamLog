@@ -1198,5 +1198,55 @@ fn fragment(rng: &mut Rng, v012: bool) -> Eligible {
         };
         queries.push(BulkQuery { template, call: format!("{p}({})", args.join(", ")), constructed });
     }
+    if v012 {
+        let tables: Vec<(String, usize)> =
+            preds.iter().filter(|(p, _)| p.starts_with('t')).cloned().collect();
+        relation_argument(rng, &tables, &mut decls, &mut queries);
+    }
     Eligible { decls, derived, preds, queries }
+}
+
+/// A predicate with a relation position (specification v0.12), `r0 : +set(n) × −n`: its
+/// clauses read the set with `member`, join it with a table, pass it on through recursion
+/// and negate `member` of it (§5.1, item 16); and two queries of it at set values, the
+/// empty set among them. It is not in `preds`: its extension depends on the set a query
+/// passes, and no other predicate can call it (a relation argument is a relation
+/// parameter of the calling clause).
+fn relation_argument(
+    rng: &mut Rng,
+    tables: &[(String, usize)],
+    decls: &mut String,
+    queries: &mut Vec<BulkQuery>,
+) {
+    decls.push_str("pred r0 : +set(n) × −n\nr0(s, h) :- member(h, s) . 0\n");
+    let unary: Vec<&String> = tables.iter().filter(|(_, a)| *a == 1).map(|(t, _)| t).collect();
+    let binary: Vec<&String> = tables.iter().filter(|(_, a)| *a == 2).map(|(t, _)| t).collect();
+    if !binary.is_empty() && rng.chance(1, 2) {
+        let t = rng.pick(&binary);
+        decls.push_str(&format!("r0(s, h) :- (∃l:n) member(l, s) . {t}(l, h) . 0\n"));
+    }
+    if !binary.is_empty() && rng.chance(1, 2) {
+        let t = rng.pick(&binary);
+        decls.push_str(&format!("r0(s, h) :- (∃l:n) r0(s, l) . {t}(l, h) . 0\n"));
+    }
+    if rng.chance(1, 2) {
+        if !unary.is_empty() && (binary.is_empty() || rng.chance(1, 2)) {
+            let u = rng.pick(&unary);
+            decls.push_str(&format!("r0(s, h) :- {u}(h) . ¬member(h, s) . 0\n"));
+        } else if !binary.is_empty() {
+            let b = rng.pick(&binary);
+            decls.push_str(&format!("r0(s, h) :- (∃l:n) {b}(h, l) . ¬member(h, s) . 0\n"));
+        }
+    }
+    for _ in 0..2 {
+        let members: Vec<&str> = NODES.iter().copied().filter(|_| rng.chance(1, 2)).collect();
+        let set = format!("{{{}}}", members.join(", "));
+        let (template, call) = if rng.chance(1, 4) {
+            let c = rng.pick(&NODES);
+            ("n0".to_string(), format!("r0({set}, {c})"))
+        } else {
+            ("x".to_string(), format!("r0({set}, x)"))
+        };
+        queries.push(BulkQuery { template, call, constructed: false });
+    }
 }

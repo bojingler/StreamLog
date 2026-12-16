@@ -10,8 +10,8 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.30` (2026-12-16), the thirtieth push after the release `0.2.0`; `0.2.29` to
-`0.2.1` came before. The reference machine runs specification v0.12, which its author
+Version `0.2.31` (2026-12-16), the thirty-first push after the release `0.2.0`; `0.2.30`
+to `0.2.1` came before. The reference machine runs specification v0.12, which its author
 issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
 runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
 v0.12 makes eligible; `streamlog explain` shows their derivations. `@gpu all` runs over
@@ -22,6 +22,17 @@ a predicate with relation positions, with a message. Work on `0.3.0` has begun: 
 layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
 W5).
+
+### Added (0.2.31)
+
+- The generated v0.12 programs have a predicate with a relation position, `r0 : +set(n) ×
+  −n`, whose clauses read the set with `member`, join it with a table, pass it on through
+  recursion and negate `member` of it, and two queries of it at set values, the empty set
+  among them (§5.1, item 16). The differential test runs them under `tabled all`, `all`,
+  `once` and `if` on both machines and in the controlled harness: 300 of its 1,200 runs of
+  `tabled all` are at set values (register C22 closed). Faults injected into
+  `relations.rs` (the relation parameters of a clause left unbound; the negated `member`
+  inverted) fail this test and `tests/relations.rs`.
 
 ### Added (0.2.30)
 
