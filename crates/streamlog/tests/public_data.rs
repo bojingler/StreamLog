@@ -40,7 +40,7 @@ fn points_to_on_the_doop_facts_of_antlr() {
     let Some(out) = run_if_fetched("points-to-doop.kl1", "points-to-antlr/alloc.tsv") else { return };
     assert_eq!(
         out,
-        "sizes!pair(24340,10233)\ntool!{\"<antlr.Tool: void main(java.lang.String[])>/new antlr.Tool/0\",\
+        "sizes!pair(23779,9659)\ntool!{\"<antlr.Tool: void main(java.lang.String[])>/new antlr.Tool/0\",\
          \"<antlr.build.Tool: void antlr(java.lang.String)>/new antlr.Tool/0\"}\n"
     );
 }

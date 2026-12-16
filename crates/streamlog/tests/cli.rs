@@ -62,7 +62,9 @@ fn streamlog(args: &[&str], input: &str) -> Ran {
 /// Specification v0.12: negated calls and aggregates are read in both syntaxes, printed and
 /// checked (0.2.23); the reference machine runs them (0.2.24), and so does the parallel
 /// runtime (0.2.25), which evaluates `tabled all` over a predicate that v0.12 alone makes
-/// eligible (0.2.26) and refuses only `@gpu all` over one, saying why.
+/// eligible (0.2.26) and `@gpu all` over one with negated calls (0.2.28) or aggregates
+/// (0.2.29); it refuses `@gpu all` only over a predicate with relation positions, saying
+/// why.
 #[test]
 fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     let src = "data node = a | b | c\n\
@@ -113,8 +115,8 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
     assert!(!asked.stdout.contains("x = a"), "{}", asked.stdout);
 
     // `deg` is GPU-eligible by v0.12 only: both machines evaluate its `ext(p)` for `tabled
-    // all` (the parallel runtime since 0.2.26), and the parallel runtime refuses an `@gpu
-    // all` over it, saying why, until the bulk engine evaluates it.
+    // all` (the parallel runtime since 0.2.26) and for `@gpu all` (since 0.2.29, the count
+    // on the CPU at load, read by the bulk engine as a table).
     let with = |op: &str| {
         program(
             &format!("v012-{}.sl", if op == "tabled all" { "tabled" } else { "gpu" }),
@@ -126,22 +128,34 @@ fn negation_and_aggregates_are_checked_printed_and_run_by_both_machines() {
             ),
         )
     };
-    let tabled = with("tabled all");
-    for machine in MACHINES {
-        let ran = run(machine, &tabled, &[], "");
-        assert_eq!(
-            (ran.status, ran.stdout.as_str()),
-            (0, "degs!{pair(a,2),pair(b,1)}\n"),
-            "{machine:?}: {}",
-            ran.stderr
-        );
+    for op in ["tabled all", "@gpu all"] {
+        let file = with(op);
+        for machine in MACHINES {
+            let ran = run(machine, &file, &[], "");
+            assert_eq!(
+                (ran.status, ran.stdout.as_str()),
+                (0, "degs!{pair(a,2),pair(b,1)}\n"),
+                "{op}, {machine:?}: {}",
+                ran.stderr
+            );
+        }
     }
-    let gpu = with("@gpu all");
-    let ran = run(&["ref", "run"], &gpu, &[], "");
-    assert_eq!((ran.status, ran.stdout.as_str()), (0, "degs!{pair(a,2),pair(b,1)}\n"), "{}", ran.stderr);
-    let ran = run(&["run"], &gpu, &[], "");
+    // A predicate with a relation position: its extension depends on the set each query
+    // passes, which the bulk engine does not take yet.
+    let hop = program(
+        "v012-hop.sl",
+        "data node = a | b | c\n\
+         Ext: out : ch(set(node))\n\
+         pred hop : +set(pair(node, node)) × −node × −node\n\
+         hop(e, x, y) :- member(pair(x, y), e) . 0\n\
+         hop(e, x, y) :- (∃z:node) member(pair(x, z), e) . hop(e, z, y) . 0\n\
+         main = (∃s:set(node)) (∃y:node) (s = @gpu all(y : hop({pair(a,b), pair(b,c)}, a, y))) . out⟨s⟩ . 0\n",
+    );
+    let ran = run(&["ref", "run"], &hop, &[], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!{b,c}\n"), "{}", ran.stderr);
+    let ran = run(&["run"], &hop, &[], "");
     assert_ne!(ran.status, 0, "{}", ran.stdout);
-    assert!(ran.stderr.contains("v0.12") && ran.stderr.contains("@gpu all"), "{}", ran.stderr);
+    assert!(ran.stderr.contains("relation positions") && ran.stderr.contains("@gpu all"), "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
 }
 
@@ -491,12 +505,12 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // `all`; G32 with the four scripts of G12, for `tabled all` and `@gpu all`): the
     // reference machine runs them all. The parallel runtime runs B28–B34 and the ten cases
     // with `all` (0.2.25), the eleven with `tabled all` and G32's four scripts with it
-    // (0.2.26), and the three of negated calls, G22–G24, with `@gpu all` (0.2.28); not yet
-    // the other eight with `@gpu all` (W5, slice 4), nor G32's, which would run in both
-    // batch shapes.
+    // (0.2.26), the three of negated calls, G22–G24, with `@gpu all` (0.2.28), and the six
+    // of aggregates and computed values, G25–G30 (0.2.29); not yet G31 and G33 with `@gpu
+    // all` (relation arguments, W5 slice 4), nor G32's, which would run in both batch shapes.
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
-    let v012_pim_run = 7 + 10 + 11 + 4 + 3;
-    let v012_pim_deferred = 8 + 4 * 2;
+    let v012_pim_run = 7 + 10 + 11 + 4 + 3 + 6;
+    let v012_pim_deferred = 2 + 4 * 2;
     for (machine, cases, deferred) in
         [("pim", cases + 6 + v012_pim_run, v012_pim_deferred), ("psi", cases + v012_psi, 0)]
     {

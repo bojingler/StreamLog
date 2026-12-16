@@ -1,0 +1,61 @@
+% An authorization check over groups and resources, with rules that deny. Users belong to
+% groups, and groups to groups; a group is granted a permission on a resource, or on a
+% folder and so on everything inside it, folders within folders included. A deny takes a
+% permission away from one user on a resource or a folder, whatever the groups grant: the
+% rule `allowed` negates `denied`, a recursive predicate of a lower stratum (specification
+% v0.12). Requests are tasks, each asking what one user may do with one permission; their
+% `@gpu all` queries meet in batches, and each task gets its own answer, which the initial
+% task reports in the order it asked. Last, how many resources each user may read: an
+% aggregate.
+%
+% bob may read the documents but not the plan, which a deny takes from him; cid, an admin,
+% may write everything shared but the folder hr and what is in it; eve, a guest, may read
+% the lobby only.
+%
+% events: may!{"docs","report.pdf"} may!{"docs","plan.txt","report.pdf","shared"} may!{"lobby.txt"} counts!{pair("ann",3),pair("bob",2),pair("cid",6),pair("eve",1)} ✓
+
+:- table user(-string) from "data/auth-users.tsv".
+:- table belongs(-string, -string) from "data/auth-members.tsv".
+:- table inside(-string, -string) from "data/auth-folders.tsv".
+:- table grant(-string, -string, -string) from "data/auth-grants.tsv".
+:- table deny(-string, -string, -string) from "data/auth-denies.tsv".
+
+% Who is in a group: directly, or through a group that is.
+:- pred in_group(-string, -string).
+in_group(U, G) :- belongs(U, G).
+in_group(U, G) :- belongs(U, H), in_group(H, G).
+
+% What is inside a folder, at any depth.
+:- pred within(-string, -string).
+within(R, F) :- inside(R, F).
+within(R, F) :- inside(R, E), within(E, F).
+
+% A grant to a group, on the resource or on a folder around it.
+:- pred granted(-string, -string, -string).
+granted(U, P, R) :- in_group(U, G), grant(G, P, R).
+granted(U, P, R) :- in_group(U, G), grant(G, P, F), within(R, F).
+
+% A deny to the user, on the resource or on a folder around it.
+:- pred denied(-string, -string, -string).
+denied(U, P, R) :- deny(U, P, R).
+denied(U, P, R) :- deny(U, P, F), within(R, F).
+
+:- pred allowed(-string, -string, -string).
+allowed(U, P, R) :- granted(U, P, R), not denied(U, P, R).
+
+% How many resources a user may read.
+:- pred reads(-string, -int).
+reads(U, N) :- user(U), N = count{R | allowed(U, "read", R)}.
+
+:- ext may : ch(set(string)).
+:- ext counts : ch(set(pair(string, int))).
+
+% One request: what `U` may do with the permission `P`.
+:- proc ask(+string, +string, prom(set(string))).
+ask(U, P, A) :- S = @gpu all(R : allowed(U, P, R)), A := S.
+
+main :-
+    new A : fut(set(string)), new B : fut(set(string)), new C : fut(set(string)),
+    spawn ask("bob", "read", A!), spawn ask("cid", "write", B!), spawn ask("eve", "read", C!),
+    wait(A, SA), may ! SA, wait(B, SB), may ! SB, wait(C, SC), may ! SC,
+    N = @gpu all(pair(U, K) : reads(U, K)), counts ! N.

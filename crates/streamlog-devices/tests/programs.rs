@@ -181,12 +181,12 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
     }
 }
 
-/// Specification v0.12: generated stratified programs, their queries of predicates with
-/// negated calls (and no aggregate, which the bulk engine does not evaluate yet), on every
-/// device: `ext(p)` by anti-joins on the device, the same as on `cores` at load, and the
-/// events of the reference.
+/// Specification v0.12: generated stratified programs with negated calls and aggregates, on
+/// every device: `ext(p)` by anti-joins on the device, with the predicates that aggregate
+/// computed on the CPU at load and read as tables, the same as on `cores`, and the events
+/// of the reference.
 #[test]
-fn a_generated_query_with_negated_calls_gives_the_events_of_the_reference_on_every_device() {
+fn a_generated_v012_query_gives_the_events_of_the_reference_on_every_device() {
     for device in devices() {
         let (mut compared, mut negating, mut nonempty) = (0, 0, 0);
         for seed in 0..runs() {
@@ -194,7 +194,7 @@ fn a_generated_query_with_negated_calls_gives_the_events_of_the_reference_on_eve
             for (i, task) in tasks(&fragment).iter().enumerate() {
                 let src = format!("{}\nmain = {task}\n", fragment.decls);
                 let Ok(prog) = streamlog_syntax::load_formal(&src) else { panic!("{src}") };
-                if streamlog_check::gpu_query_beyond_negation(&prog).is_some() {
+                if streamlog_check::gpu_query_with_relation_positions(&prog).is_some() {
                     continue;
                 }
                 let what = format!("`{device}`, v0.12 seed {seed}, task {i}");
@@ -205,7 +205,7 @@ fn a_generated_query_with_negated_calls_gives_the_events_of_the_reference_on_eve
             }
         }
         eprintln!(
-            "`{device}`: {compared} v0.12 programs compared, {negating} with negated calls; {nonempty} report rows"
+            "`{device}`: {compared} v0.12 programs compared, {negating} of them over negated calls or aggregates; {nonempty} report rows"
         );
         assert!(compared > 0 && negating > 0 && nonempty > 0, "the generated queries are not varied enough");
     }

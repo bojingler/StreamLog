@@ -86,11 +86,13 @@ rm -rf $W ~/.gradle
 ```
 
 **The analysis.** [`points-to-doop.kl1`](points-to-doop.kl1) is context-insensitive and
-builds its call graph as it goes: 24,340 points-to pairs and 10,233 call edges, in one second
-on `cores` (the whole run, reading 19 MB of tables included). Dispatch cannot yet exclude
-the methods a subclass overrides (that takes negation, v0.12), so the result
-over-approximates; the facts cover antlr's own classes, and calls into the platform library
-are not followed.
+builds its call graph as it goes: 23,779 points-to pairs and 9,659 call edges, in one second
+on `cores` (the whole run, reading 19 MB of tables included), the same on the reference
+device `cpu` and on `metal`. Dispatch finds the method a type declares, or else the one its
+superclass dispatches to, with a negated call (specification v0.12, since 0.2.30): a
+subclass's method hides its superclass's. Before 0.2.30 a call also reached the overridden
+methods, which gave 24,340 pairs and 10,233 edges. The facts cover antlr's own classes, and
+calls into the platform library are not followed.
 
 ## Vulnerable Rust packages
 

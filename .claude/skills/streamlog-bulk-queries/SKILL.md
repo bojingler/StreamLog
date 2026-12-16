@@ -49,16 +49,15 @@ built-ins, negated calls and aggregates, with values computed only outside recur
 `streamlog check` judges programs by the wider rule, and both machines evaluate `tabled
 all` over such a predicate: `streamlog run` computes its extension when the query first
 asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
-again with the same sets costs nothing. `@gpu all` over one whose only addition is
-negated calls runs on every device too: the bulk engine evaluates `¬q(…)` as an anti-join
-against the complete relation of `q` (`plan` shows it as one). Over one with aggregates,
-computed values or relation parameters, `@gpu all` runs on the reference machine only
-(`streamlog ref run`); `streamlog run` refuses it with a message saying so, until a later
-release evaluates those on the bulk engine, and `plan` does not take such predicates yet.
-`explain` takes them all, showing a negated call as `¬p(a)`, `no row of p`, and an
-aggregate with its value and the rows it ranges over. For programs whose bulk queries must
-run on a device now, stay inside the three conditions above, adding negated calls if you
-need them. Under `all`,
+again with the same sets costs nothing. `@gpu all` over such a predicate runs on every
+device too, unless it has relation parameters: the bulk engine evaluates `¬q(…)` as an
+anti-join against the complete relation of `q`, and a predicate with aggregates or
+computed values is computed on the CPU when the program is loaded and read by the device
+as a table (`plan` shows both). Over one with relation parameters, `@gpu all` runs on the
+reference machine only (`streamlog ref run`); `streamlog run` refuses it with a message
+saying so, until a later release evaluates those on the bulk engine. `explain` takes them
+all, showing a negated call as `¬p(a)`, `no row of p`, and an aggregate with its value and
+the rows it ranges over. For relation parameters write `tabled all`. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both
 machines.
 

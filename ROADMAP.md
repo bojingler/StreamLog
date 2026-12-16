@@ -141,10 +141,11 @@ suites.
   cores, and in 1.25 s on an RTX 4090, the fastest device of its machine at every size.
   Negation, aggregates, computed values and relations passed as arguments in rules
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
-  all` on every device (an anti-join); tables read from files and results written to
-  them; an explanation of each answer.
-- **Missing.** Aggregates, computed values and relations as arguments in rules on the
-  devices (`@gpu all`); facts that change while the program runs; the cores of a large
+  all` on every device (an anti-join), aggregates and computed values under `@gpu all`
+  (computed on the CPU at load); tables read from files and results written to them; an
+  explanation of each answer.
+- **Missing.** Relations as arguments under `@gpu all`; aggregates and arithmetic computed
+  on the devices themselves; facts that change while the program runs; the cores of a large
   machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
 
 ### All three at once
@@ -199,9 +200,9 @@ of its own.
   on every device; a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** Arithmetic and aggregates in the rules on the devices (under `tabled all`
-  and with negation on the devices they run since 0.2.26 and 0.2.28), facts that arrive and
-  change (0.3); the host with timers and sockets, groups of tasks,
+- **Missing.** Arithmetic and aggregates computed on the devices themselves (they run under
+  `tabled all` since 0.2.26, and under `@gpu all` since 0.2.29, computed on the CPU), facts
+  that arrive and change (0.3); the host with timers and sockets, groups of tasks,
   record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
   model. With a host that reaches a real one it is the same program, and through a bridge
   to the Model Context Protocol the tools that assistants already have become its channels.
@@ -363,15 +364,16 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.28`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.29`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
 the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime
 since `0.2.25`, `tabled all` over the wider fragment there since `0.2.26`, `explain` of
-its derivations since `0.2.27`, and negated calls on the bulk engine and every device since
-`0.2.28`; `@gpu all` over the rest of it (aggregates, computed values, relation arguments)
-runs on the reference machine only, until the bulk engine evaluates it. The
+its derivations since `0.2.27`, negated calls on the bulk engine and every device since
+`0.2.28`, and `@gpu all` over aggregates and computed values since `0.2.29` (their values
+computed on the CPU at load); `@gpu all` over relation arguments runs on the reference
+machine only, until the bulk engine evaluates them. The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim
 takes.
@@ -565,19 +567,23 @@ queries are answered. Since `0.2.16` four of them run on small data sets written
 `0.2.17` the RDFS closure runs on public data: the FOAF vocabulary (committed, CC BY 1.0) and
 schema.org 30.1 (fetched by `public-data/fetch.sh`, CC BY-SA 3.0). Since `0.2.18` the
 points-to analysis runs on the facts Doop generates from antlr (DaCapo 2006), and the
-vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. The three that
-need negation, aggregates or relations as values come with v0.12, which its author issued
-on 2026-12-15; so does a precise dispatch for the points-to analysis, which without
-negation over-approximates. v0.12 is implemented in slices: the syntax and the checker
+vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. Since `0.2.29`
+the authorization check (with rules that deny, requests answered in batches) and the counted
+triangles run on small data sets written by hand (`examples/knowledge/`), and the points-to
+analysis dispatches precisely, a subclass's method hiding its superclass's: all three
+needed v0.12, which its author issued on 2026-12-15. The reachability service, whose facts
+change while it answers, remains. v0.12 is implemented in slices: the syntax and the checker
 since `0.2.23` (the cases N43–N55 pass), the reference machine since `0.2.24` (B28–B34 and
 G22–G33 pass on it), the negated calls and aggregates of the parallel runtime since `0.2.25`
 (B28–B34 and the cases of G22–G33 under `all` pass on it), `tabled all` there since `0.2.26`
 (G22–G33 under `tabled all` pass as well, and generated programs with negated calls and
 aggregates give the same events on both machines), `explain` of their derivations since
 `0.2.27`, negated calls on the bulk engine since `0.2.28` (anti-joins, on every device; G22–G24
-under `@gpu all` pass), then aggregates, computed values and relation arguments on the bulk
-engine, and the proofs; until the bulk engine evaluates `ext(p)` of a predicate with those,
-the parallel runtime refuses an `@gpu all` over one when the program is loaded.
+under `@gpu all` pass), aggregates and computed values under `@gpu all` since `0.2.29`
+(computed on the CPU at load and read as tables; G25–G30 pass), then relation arguments on
+the bulk engine, grouped reductions and arithmetic on the devices themselves, and the
+proofs; until the bulk engine evaluates relation arguments, the parallel runtime refuses an
+`@gpu all` over a predicate with them when the program is loaded.
 
 ## 0.4 — Systems that stay up
 

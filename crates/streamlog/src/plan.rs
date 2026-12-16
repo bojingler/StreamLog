@@ -58,8 +58,18 @@ fn steps(
     printer: &mut Printer,
     body: &[Atom],
     component: &BTreeSet<&Symbol>,
-    tables: &BTreeSet<&Symbol>,
+    rules: &Rules,
 ) -> Vec<(String, String)> {
+    // Where an atom outside the component reads its rows.
+    let source = |p: &Symbol| {
+        if rules.computed.contains(p) {
+            "a table computed at load on the CPU (aggregates or computed values)"
+        } else if rules.tables.contains_key(p) {
+            "a table"
+        } else {
+            "complete, from an earlier component"
+        }
+    };
     let mut bound: BTreeSet<usize> = BTreeSet::new();
     let mut relations = 0;
     let mut out = Vec::new();
@@ -82,8 +92,7 @@ fn steps(
         if atom.negated {
             let names: Vec<String> = vars.iter().map(|v| format!("x{}", v + 1)).collect();
             let on = if names.is_empty() { "no variable".to_string() } else { names.join(", ") };
-            let from =
-                if tables.contains(&atom.pred) { "a table" } else { "complete, from an earlier component" };
+            let from = source(&atom.pred);
             out.push((text, format!("anti-join on {on}: keeps the rows that match no row; {from}")));
             continue;
         }
@@ -125,10 +134,8 @@ fn steps(
         what.insert(0, op);
         if component.contains(&atom.pred) {
             what.push("of this component: from round 2, the rows the last round added".to_string());
-        } else if tables.contains(&atom.pred) {
-            what.push("a table".to_string());
         } else {
-            what.push("complete, from an earlier component".to_string());
+            what.push(source(&atom.pred).to_string());
         }
         relations += 1;
         bound.extend(vars);
@@ -150,7 +157,6 @@ pub fn report(
     let mut printer = Printer::new(Style::Unicode);
     printer.lists = true;
     let mut out = String::new();
-    let tables: BTreeSet<&Symbol> = rules.tables.keys().collect();
     let spot = |place: &str| {
         prog.sources
             .spots
@@ -213,7 +219,7 @@ pub fn report(
                 atom_text(&mut printer, &rule.head),
                 body.join(", ")
             );
-            let steps = steps(&mut printer, &rule.body, &members, &tables);
+            let steps = steps(&mut printer, &rule.body, &members, rules);
             let width = steps.iter().map(|(t, _)| t.chars().count()).max().unwrap_or(0) + 2;
             for (k, (text, what)) in steps.iter().enumerate() {
                 let pad = width - text.chars().count();
@@ -261,6 +267,7 @@ fn restricted(prog: &Program, p: &Symbol) -> Result<(Rules, Vec<(Symbol, usize)>
     let mut rules = Rules {
         tables: all.tables.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
         arity: all.arity.into_iter().filter(|(q, _)| reach.contains(q)).collect(),
+        computed: all.computed.into_iter().filter(|q| reach.contains(q)).collect(),
         ..Rules::default()
     };
     let mut kept = Vec::new();
@@ -303,9 +310,9 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         );
         return ExitCode::from(EX_USAGE);
     }
-    if streamlog_check::needs_v012_beyond_negation(&prog, &q) {
+    if streamlog_check::reaches_relation_positions(&prog, &q) {
         eprintln!(
-            "streamlog: the query is over predicates that are GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates; the bulk engine does not evaluate them yet"
+            "streamlog: the query is over predicates with relation positions (specification v0.12), whose extensions depend on the sets of each query; the bulk engine does not evaluate them yet"
         );
         return ExitCode::from(EX_USAGE);
     }

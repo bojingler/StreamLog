@@ -174,6 +174,13 @@ variables are bound by the atoms before it, and its relation belongs to a compon
 complete; the rules are stratified, and a rule that negates a predicate of its own
 component is refused. A negated test is the inverse test, decided like any other.
 
+A predicate with aggregates or computed values (v0.12) is not evaluated on the device yet:
+the CPU computes its extension at load, exactly, and the device reads it as a table
+(`Rules::computed`), coded like the others, so its values have codes in the canonical order
+like every constant (since 0.2.29). Grouped reductions and arithmetic on the device, with
+values that the dictionary does not have before the evaluation, are a later change to
+this contract.
+
 The derived predicates are evaluated by the strongly connected components of their
 dependency graph, each component after the components it reads, whose relations are then
 complete and read like tables. "An atom on a derived predicate" above means an atom on a

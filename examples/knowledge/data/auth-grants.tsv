@@ -1,0 +1,6 @@
+# group	permission	resource
+staff	read	docs
+admins	read	shared
+admins	write	shared
+guests	read	lobby.txt
+staff	write	plan.txt

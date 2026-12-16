@@ -301,6 +301,15 @@ pub fn needs_v012_beyond_negation(prog: &Program, p: &Symbol) -> bool {
     uses_v012(prog, p, true)
 }
 
+/// Whether `p` reaches a predicate with relation positions (`+set(ρ)` parameters, §3.6),
+/// whose extension depends on the sets a query passes. The bulk engine evaluates `ext(p)`
+/// once, at load, so it does not take them yet (W5, slice 4).
+pub fn reaches_relation_positions(prog: &Program, p: &Symbol) -> bool {
+    reach(prog, p)
+        .iter()
+        .any(|q| prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In)))
+}
+
 fn uses_v012(prog: &Program, p: &Symbol, negation_allowed: bool) -> bool {
     reach(prog, p).iter().any(|q| {
         prog.preds.get(q).is_some_and(|sig| sig.params.iter().any(|(m, _)| *m == Mode::In))
@@ -337,12 +346,12 @@ pub fn bulk_query_needs_v012(prog: &Program) -> Option<(Symbol, String)> {
     query_needing(prog, &[AllKind::Tabled, AllKind::Gpu], needs_v012)
 }
 
-/// The first predicate that an `@gpu all` of the program queries and whose extension needs
-/// what the bulk engine does not evaluate yet ([`needs_v012_beyond_negation`]), with the
-/// place of the query: the parallel runtime evaluates `tabled all` over every GPU-eligible
-/// predicate, and the bulk engine negated calls but not yet the rest of v0.12 (W5, slice 4).
-pub fn gpu_query_beyond_negation(prog: &Program) -> Option<(Symbol, String)> {
-    query_needing(prog, &[AllKind::Gpu], needs_v012_beyond_negation)
+/// The first predicate that an `@gpu all` of the program queries and that reaches relation
+/// positions ([`reaches_relation_positions`]), with the place of the query: the parallel
+/// runtime evaluates `tabled all` over every GPU-eligible predicate, and the bulk engine
+/// everything of v0.12 but relation arguments (W5, slice 4).
+pub fn gpu_query_with_relation_positions(prog: &Program) -> Option<(Symbol, String)> {
+    query_needing(prog, &[AllKind::Gpu], reaches_relation_positions)
 }
 
 fn query_needing(

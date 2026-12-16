@@ -21,11 +21,11 @@ notation (see below).
 
 The cases of v0.12 (B28–B34, G22–G33) run on the reference machine. The parallel runtime
 runs B28–B34 and the cases of G22–G33 under `all` (since `0.2.25`) and under `tabled all`
-(since `0.2.26`), and those of negated calls, G22–G24, under `@gpu all` on every device
-(since `0.2.28`), but not yet the other eight and G32 under `@gpu all`, whose predicates
-have aggregates, computed values or relation arguments, which the bulk engine does not
-evaluate yet: `conform` there lists each of these sixteen runs as *not yet run on this
-machine* and counts them apart from the cases that passed or failed.
+(since `0.2.26`), and under `@gpu all` on every device those of negated calls, G22–G24
+(since `0.2.28`), and of aggregates and computed values, G25–G30 (since `0.2.29`), but not
+yet G31, G33 and G32 under `@gpu all`, whose predicates have relation arguments, which the
+bulk engine does not evaluate yet: `conform` there lists each of these ten runs as *not yet
+run on this machine* and counts them apart from the cases that passed or failed.
 
 ## File formats
 

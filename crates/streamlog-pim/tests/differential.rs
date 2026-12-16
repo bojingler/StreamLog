@@ -420,10 +420,11 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                     "once" | "if" => fragment.program_first(q, op),
                     _ => fragment.program(q, op),
                 };
-                // The bulk engine evaluates negated calls, not yet aggregates (W5, slice 4).
+                // The bulk engine does not take relation positions yet (W5, slice 4); the
+                // generator writes none.
                 if op == "@gpu all"
                     && load_formal(&src)
-                        .is_ok_and(|p| streamlog_check::gpu_query_beyond_negation(&p).is_some())
+                        .is_ok_and(|p| streamlog_check::gpu_query_with_relation_positions(&p).is_some())
                 {
                     continue;
                 }

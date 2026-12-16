@@ -107,6 +107,10 @@ pub struct Rules {
     /// The number of arguments of every predicate, tables and derived predicates.
     pub arity: BTreeMap<Symbol, usize>,
     pub rules: Vec<Rule>,
+    /// The tables whose rows were computed elsewhere from rules this module does not
+    /// evaluate (the aggregates and computed values of specification v0.12, on the CPU), and
+    /// not written in the program: for reports only, they are tables here.
+    pub computed: BTreeSet<Symbol>,
 }
 
 impl Rules {

@@ -419,13 +419,14 @@ impl Suite<'_> {
     /// with the operator `op` (empty for a case without one): the reference machine runs
     /// them all (since 0.2.24); the parallel runtime runs negated calls and aggregates in its
     /// pure engine (since 0.2.25), `tabled all` over the predicates that only v0.12 makes
-    /// eligible (since 0.2.26), and `@gpu all` over those whose only addition is negated
-    /// calls (since 0.2.28), but not yet over the others (W5, slice 4).
+    /// eligible (since 0.2.26), and `@gpu all` over those with negated calls (since 0.2.28)
+    /// and with aggregates and computed values (since 0.2.29), but not yet over those with
+    /// relation positions (W5, slice 4).
     fn runs_v012(&self, op: &str, src: &str) -> bool {
         self.options.target == Target::Psi
             || op != "@gpu all"
             || streamlog_syntax::load_formal(src)
-                .is_ok_and(|prog| streamlog_check::gpu_query_beyond_negation(&prog).is_none())
+                .is_ok_and(|prog| streamlog_check::gpu_query_with_relation_positions(&prog).is_none())
     }
 
     /// The fixtures, one after the other.
@@ -812,7 +813,7 @@ pub fn conform(options: &Options) -> ExitCode {
     println!("{cases} cases, {failed} failed");
     if deferred > 0 {
         println!(
-            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `@gpu all` over predicates with aggregates, computed values or relation positions follows, with the bulk engine)"
+            "{deferred} cases of specification v0.12 not yet run on this machine (W5: `@gpu all` over predicates with relation positions follows, with the bulk engine)"
         );
     }
     if options.target == Target::Psi {

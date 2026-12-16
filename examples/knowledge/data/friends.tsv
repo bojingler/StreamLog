@@ -1,0 +1,10 @@
+# person	person
+ann	bob
+bob	ann
+bob	cid
+ann	cid
+cid	dan
+dan	eve
+eve	cid
+bob	dan
+eve	fay

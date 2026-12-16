@@ -10,17 +10,50 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.28` (2026-12-16), the twenty-eighth push after the release `0.2.0`; `0.2.27`
+Version `0.2.29` (2026-12-16), the twenty-ninth push after the release `0.2.0`; `0.2.28`
 to `0.2.1` came before. The reference machine runs specification v0.12, which its author
 issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
 runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
-v0.12 makes eligible; `streamlog explain` shows their derivations. The bulk engine
-evaluates negated calls, on every device; it does not evaluate aggregates, computed values
-and relation arguments yet, so the parallel runtime refuses an `@gpu all` over a predicate
-with those, with a message, and `streamlog plan` refuses them. Work on `0.3.0` has begun: the proofs of the bulk
+v0.12 makes eligible; `streamlog explain` shows their derivations. `@gpu all` runs over
+them too: the bulk engine evaluates negated calls on every device, and reads the
+predicates with aggregates and computed values as tables that the CPU computes at load.
+It does not take relation arguments yet, so the parallel runtime refuses an `@gpu all` over
+a predicate with relation positions, with a message. Work on `0.3.0` has begun: the proofs of the bulk
 layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
 W5).
+
+### Added (0.2.29)
+
+- **W5, fourth slice, second part: aggregates and computed values under `@gpu all`, the
+  values computed on the CPU.** A GPU-eligible predicate whose own clauses create values
+  (an aggregate, or a built-in with an output; outside recursion, by §3.6) is computed at
+  load by `relations.rs`, exactly, and given to the bulk engine as a table
+  (`Rules::computed`); the predicates that read it, and the queries of `@gpu all`, still run
+  on the device. `streamlog plan` shows such an atom as `a table computed at load on the CPU
+  (aggregates or computed values)`. The parallel runtime now refuses an `@gpu all` only
+  over a predicate that reaches relation positions (`streamlog_check::
+  gpu_query_with_relation_positions`), whose extension depends on the sets each query
+  passes. Grouped reductions and arithmetic on the devices themselves remain (register
+  C23). `conform` on the parallel runtime: 325 cases (G25–G30 under `@gpu all` now run), 10
+  runs not yet made (G31, G33, G32), on every device.
+- **Programs of 0.3 that this makes possible** (ROADMAP, *0.3*, *Programs that must run*):
+  `examples/knowledge/authorization.kl1`, an authorization check over groups and folders
+  with rules that deny (a negated call of a recursive predicate), requests as tasks whose
+  `@gpu all` queries meet in batches, and a `count` per user; and
+  `examples/knowledge/triangles.kl1`, the triangles of a graph counted once however they are
+  derived, and per person (0 for one in none). `streamlog test examples` holds both to their
+  traces on both machines.
+- **Precise dispatch in the points-to analysis on public data** (register C15):
+  `public-data/points-to-doop.kl1` finds the method a type declares, or else the one its
+  superclass dispatches to, with a negated call, so a subclass's method hides its
+  superclass's: on the Doop facts of antlr 23,779 points-to pairs and 9,659 call edges
+  (before, 24,340 and 10,233, an over-approximation), the same on `cores`, `cpu` and `metal`.
+- Tests: the CLI test runs `@gpu all` over `count` on both machines and checks the refusal
+  of a relation position; `tests/plan.rs` shows the computed table; the v0.12 differential
+  test runs all 900 generated queries under `@gpu all` (4,346 runs); the generated v0.12
+  programs run on every device (369 per device). Run on 2026-12-16: `cpu`, `cores`,
+  `opencl`, `cuda` on an RTX 4090 under Linux, `metal` and `opencl` on the M4 Max.
 
 ### Added (0.2.28)
 

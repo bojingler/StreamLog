@@ -6,9 +6,13 @@
 //! repeated from old facts alone. The result is the least fixpoint of `T_p`, the same set
 //! that the reference machine obtains by naive iteration.
 //!
-//! The predicates with negated calls (specification v0.12) and nothing else of v0.12 are
-//! part of the rules for the bulk engine ([`rules`]), which evaluates them by strata; by
-//! terms ([`extensions`]) they are evaluated by `relations`, by instances and components.
+//! Of specification v0.12, the predicates with negated calls are part of the rules for the
+//! bulk engine ([`rules`]), which evaluates them by strata; by terms ([`extensions`]) they
+//! are evaluated by `relations`, by instances and components. A predicate whose clauses
+//! create values (an aggregate, a built-in with an output) is computed on the CPU by
+//! `relations` and given to the bulk engine as a table (`Rules::computed`), until the
+//! devices compute grouped reductions and arithmetic themselves. Predicates with relation
+//! positions are not taken.
 
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
@@ -135,26 +139,69 @@ fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String>
     }
 }
 
-/// The GPU-eligible predicates of a program that the bulk engine evaluates: the tables
-/// with their rows, and the derived predicates.
-fn eligible(prog: &Program) -> (BTreeMap<Symbol, Vec<Vec<Term>>>, Vec<&Symbol>) {
+/// The GPU-eligible predicates of a program as the bulk engine takes them.
+struct Taken<'p> {
+    /// The tables with their rows, and the predicates of `computed` with theirs.
+    tables: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    /// The predicates that create values (specification v0.12: an aggregate or a built-in
+    /// with an output in a clause of their own), outside recursion by §3.6. Their extensions
+    /// are computed here, on the CPU (`relations`), and the bulk engine reads them as
+    /// tables.
+    computed: BTreeSet<Symbol>,
+    /// The derived predicates the bulk engine evaluates, negated calls included.
+    derived: Vec<&'p Symbol>,
+}
+
+/// Whether a clause of `p` itself creates values: an aggregate, or a built-in with an
+/// output, called or negated.
+fn creates_values(prog: &Program, p: &Symbol) -> bool {
+    prog.clauses.get(p).into_iter().flatten().any(|c| {
+        let mut g = &c.body;
+        loop {
+            match g {
+                Goal::True => return false,
+                Goal::Agg(..) => return true,
+                Goal::Call(q, rest) | Goal::Not(q, rest) => {
+                    if builtin(q.pred.as_str()).is_some_and(|b| !b.is_test()) {
+                        return true;
+                    }
+                    g = rest;
+                }
+                Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => g = rest,
+            }
+        }
+    })
+}
+
+/// The GPU-eligible predicates of a program that the bulk engine takes. Those that reach
+/// relation positions are left out, since their extensions depend on the sets of each
+/// query: a `tabled all` of one is evaluated when it asks (`relations`), and no `@gpu all`
+/// names one (`load` and `rules_with_origins` refuse the program otherwise).
+fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
     let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
-    let mut derived: Vec<&Symbol> = Vec::new();
-    // A predicate that needs more of v0.12 than negated calls is left out: a `tabled all` of
-    // it is evaluated when it asks (`relations`), and no `@gpu all` names it (`load` and
-    // `rules_with_origins` refuse the program otherwise).
+    let (mut computed, mut derived): (Vec<&Symbol>, Vec<&Symbol>) = (Vec::new(), Vec::new());
     for p in prog
         .preds
         .keys()
-        .filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012_beyond_negation(prog, p))
+        .filter(|p| gpu_eligible(prog, p).is_ok() && !streamlog_check::reaches_relation_positions(prog, p))
     {
         if prog.preds[p].kind == PredKind::Table {
             tables.insert(p.clone(), prog.tables.get(p).cloned().unwrap_or_default());
+        } else if creates_values(prog, p) {
+            computed.push(p);
         } else {
             derived.push(p);
         }
     }
-    (tables, derived)
+    if !computed.is_empty() {
+        let relations = crate::relations::Relations::new(prog, computed.iter().copied());
+        for p in &computed {
+            let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
+            rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+            tables.insert((*p).clone(), rows);
+        }
+    }
+    Ok(Taken { tables, computed: computed.into_iter().cloned().collect(), derived })
 }
 
 /// The variables of a clause as classes of equal variables, each with the constant it is
@@ -240,18 +287,19 @@ pub fn rules(prog: &Program) -> Result<Rules, String> {
 /// As [`rules`], with the clause each rule comes from: its predicate and its index among
 /// the predicate's clauses (a clause whose equations cannot hold gives no rule).
 pub fn rules_with_origins(prog: &Program) -> Result<(Rules, Vec<(Symbol, usize)>), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_beyond_negation(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_with_relation_positions(prog) {
         return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates, which the bulk engine does not evaluate yet"
+            "`{p}`, queried by `@gpu all` in {place}, has relation positions (specification v0.12), whose extensions depend on the sets each query passes, which the bulk engine does not evaluate yet"
         ));
     }
-    let (tables, derived) = eligible(prog);
+    let Taken { tables, computed, derived } = eligible(prog)?;
     let mut origins = Vec::new();
     let mut out = Rules::default();
     for p in tables.keys().chain(derived.iter().copied()) {
         out.arity.insert(p.clone(), prog.preds[p].params.len());
     }
     out.tables = tables;
+    out.computed = computed;
     for p in derived {
         'clauses: for (index, clause) in prog.clauses.get(p).into_iter().flatten().enumerate() {
             let mut classes = Classes::default();
@@ -345,7 +393,7 @@ pub fn extensions_from(
     prog: &Program,
     mut derived_rows: BTreeMap<Symbol, Vec<Vec<Term>>>,
 ) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
-    let (mut out, derived) = eligible(prog);
+    let Taken { tables: mut out, derived, .. } = eligible(prog)?;
     for p in derived {
         let rows = derived_rows.remove(p).ok_or(format!("no extension was computed for `{p}`"))?;
         out.insert(p.clone(), rows);
@@ -353,12 +401,24 @@ pub fn extensions_from(
     Ok(out)
 }
 
+/// `ext(p)` for every GPU-eligible predicate the rules have: their tables (the predicates
+/// computed on the CPU among them) and the derived predicates with the rows given, from
+/// an evaluation of these rules.
+pub fn extensions_of(
+    rules: Rules,
+    derived_rows: BTreeMap<Symbol, Vec<Vec<Term>>>,
+) -> BTreeMap<Symbol, Vec<Vec<Term>>> {
+    let mut out = rules.tables;
+    out.extend(derived_rows);
+    out
+}
+
 /// `ext(p)` for every GPU-eligible predicate of the program, each in ascending canonical
 /// order. The eligible predicates are closed under reachability (§3.6), so one fixpoint
 /// over all of them gives each its own; those with negated calls are not monotone and are
 /// evaluated by `relations`, by components, after it.
 pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
-    let (tables, all) = eligible(prog);
+    let Taken { tables, derived: all, .. } = eligible(prog)?;
     let (derived, negating): (Vec<&Symbol>, Vec<&Symbol>) =
         all.into_iter().partition(|p| !streamlog_check::needs_v012(prog, p));
 

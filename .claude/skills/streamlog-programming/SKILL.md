@@ -131,10 +131,10 @@ before you go on.
     `query`). v0.12 also widened what `tabled all` and `@gpu all` accept (relation
     arguments `+set(ρ)`, computed values, negated calls and aggregates outside recursion):
     `tabled all` over such a predicate runs on both machines, and so does `@gpu all` over
-    one whose only addition is negated calls (on every device); `@gpu all` over one with
-    aggregates, computed values or relation arguments runs on the reference machine only
-    (`streamlog ref run`), and `streamlog run` refuses it, with a message, until a later
-    release, so write `tabled all` there. A negated call needs only
+    one without relation arguments (on every device; aggregates and computed values are
+    computed on the CPU at load); `@gpu all` over one with relation arguments runs on the
+    reference machine only (`streamlog ref run`), and `streamlog run` refuses it, with a
+    message, until a later release, so write `tabled all` there. A negated call needs only
     the first answer of its search; an aggregate
     needs the whole search, so it must terminate, or the query runs for ever.
 

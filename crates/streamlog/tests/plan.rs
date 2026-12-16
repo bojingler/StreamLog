@@ -135,8 +135,9 @@ fn queries_outside_ext_and_unknown_devices_are_refused() {
 }
 
 /// Specification v0.12: `far` negates a recursive predicate of a component below, `low` a
-/// test (the inverse test, its arguments swapped), and `many` counts, which the bulk engine
-/// does not evaluate yet.
+/// test (the inverse test, its arguments swapped); `many` counts, which is computed on the
+/// CPU at load and read by `busy` as a table; `hop` has a relation position, which a query
+/// cannot pass.
 const FAR: &str = "data node = a | b | c | d
 Ext: out : ch(set(node))
 table edge : −node × −node rows (a,b), (b,c), (c,d), (d,d)
@@ -150,11 +151,15 @@ pred low : −node
 low(x) :- node(x) . ¬ord::lt(b, x) . 0
 pred many : −node × −int
 many(x, n) :- node(x) . (n = count{y:node | edge(x, y)}) . 0
+pred busy : −node
+busy(x) :- many(x, 1) . 0
+pred hop : +set(pair(node, node)) × −node × −node
+hop(e, x, y) :- member(pair(x, y), e) . 0
 P₀ = (∃s:set(node)) (∃y:node) (s = @gpu all(y : far(y))) . out⟨s⟩ . 0
 ";
 
 #[test]
-fn negated_calls_are_anti_joins_and_aggregates_are_refused() {
+fn negated_calls_are_anti_joins_and_aggregates_are_computed_tables() {
     let d = dir("far");
     std::fs::write(d.join("far.sl"), FAR).unwrap();
     let (status, out, err) = run(&d, &["plan", "far.sl", "far(Y)"]);
@@ -187,7 +192,14 @@ cores: 3 components, 8 rounds, 9 rows derived, 11 inferences");
     assert!(out.contains("\n  round 1: low +2 (2); "), "{out}");
     let (status, out, _) = run(&d, &["run", "far.sl", "--device", "cores"]);
     assert_eq!((status, out.as_str()), (Some(0), "out!{a}\n"));
-    let (status, _, err) = run(&d, &["plan", "far.sl", "many(X, N)"]);
+    let (status, out, err) = run(&d, &["plan", "far.sl", "busy(X)"]);
+    assert_eq!((status, err.as_str()), (Some(0), ""));
+    assert!(
+        out.contains("    1. many(x1, 1)  scan; select column 2 = 1; a table computed at load on the CPU (aggregates or computed values)\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n  round 1: busy +4 (4); "), "{out}");
+    let (status, _, err) = run(&d, &["plan", "far.sl", "hop({pair(a,b)}, a, Y)"]);
     assert_eq!(status, Some(64), "{err}");
-    assert!(err.contains("aggregates; the bulk engine does not evaluate them yet"), "{err}");
+    assert!(err.contains("is not a relation parameter of the clause"), "{err}");
 }

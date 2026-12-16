@@ -4,13 +4,13 @@
 % on the fly: a virtual call goes to the methods its receiver's objects dispatch to, and
 % arguments, results and receivers flow along the calls it makes.
 %
-% Dispatch looks up a method by name and descriptor in the type of the object and in its
-% superclasses. Saying that a subclass's method hides its superclass's takes negation, which
-% comes with v0.12; until then a call may also reach the overridden methods, so the result
-% over-approximates the precise one (it is sound for the program's own code, which is all the
-% facts cover: calls into the platform library are not followed). The program sends the
-% sizes of the points-to relation and of the call graph, and what `this` may be in one of
-% antlr.Tool's methods: the Tool that main allocates, which reaches it through the calls.
+% Dispatch looks up a method by name and descriptor in the type of the object and, if the
+% type does not declare one, in its superclass, and so on up: a subclass's method hides its
+% superclass's. That takes a negated call (specification v0.12, since 0.2.30 here; before, a
+% call also reached the overridden methods and the result over-approximated). The analysis
+% is sound for the program's own code, which is all the facts cover: calls into the
+% platform library are not followed. The program sends the sizes of the points-to relation
+% and of the call graph, and what `this` may be in one of antlr.Tool's methods.
 
 :- table alloc(-string, -string) from "cache/points-to-antlr/alloc.tsv".
 :- table assign(-string, -string) from "cache/points-to-antlr/assign.tsv".
@@ -31,10 +31,15 @@
 :- table heap_type(-string, -string) from "cache/points-to-antlr/heap_type.tsv".
 :- table superclass(-string, -string) from "cache/points-to-antlr/superclass.tsv".
 
-% The methods of a type and of its superclasses, by name and descriptor.
+% Whether a type declares a method of this name and descriptor.
+:- pred declares(-string, -string, -string).
+declares(T, N, D) :- method(_, N, D, T).
+
+% The method a type dispatches a name and descriptor to: its own, or else the one its
+% superclass dispatches to.
 :- pred dispatch(-string, -string, -string, -string).
 dispatch(T, N, D, M) :- method(M, N, D, T).
-dispatch(T, N, D, M) :- superclass(T, S), dispatch(S, N, D, M).
+dispatch(T, N, D, M) :- superclass(T, S), dispatch(S, N, D, M), not declares(T, N, D).
 
 % pt(V, H): variable V may point to the object allocated at H; fpt for fields of objects,
 % spt for static fields.

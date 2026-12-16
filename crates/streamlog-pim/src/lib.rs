@@ -120,9 +120,10 @@ pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
             return load(&expanded);
         }
         refuse_v012(prog)?;
-        let on_cores = tabled::rules(prog)
-            .and_then(|rules| streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules))
-            .and_then(|evaluation| tabled::extensions_from(prog, evaluation.ext));
+        let on_cores = tabled::rules(prog).and_then(|rules| {
+            let evaluation = streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules)?;
+            Ok(tabled::extensions_of(rules, evaluation.ext))
+        });
         let extensions = match on_cores {
             Ok(extensions) => extensions,
             Err(_) => tabled::extensions(prog)?,
@@ -142,20 +143,22 @@ pub fn load_with(
 ) -> Result<Arc<Code>, String> {
     refuse_v012(prog)?;
     let rules = tabled::rules(prog)?;
-    let extensions = tabled::extensions_from(prog, evaluate(&rules)?)?;
+    let derived = evaluate(&rules)?;
+    let extensions = tabled::extensions_of(rules, derived);
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
 
 /// The pure engine runs negated calls and aggregates (specification v0.12; `engine`), and
 /// `tabled all` evaluates `ext(p)(V̄)` of every GPU-eligible predicate ([`relations`]); the
-/// bulk engine evaluates negated calls (W5, slice 4a), but until it evaluates the rest of
-/// what v0.12 added, a program with an `@gpu all` on a predicate that needs it is refused
-/// when it is loaded. Such a predicate still runs under `tabled all`, `all`, `once` and
-/// `if`.
+/// bulk engine evaluates negated calls (W5, slice 4a) and reads the predicates with
+/// aggregates and computed values as tables computed at load (4b), but until it evaluates
+/// relation arguments, whose extensions depend on the sets of each query, a program with an
+/// `@gpu all` on a predicate with relation positions is refused when it is loaded. Such a
+/// predicate still runs under `tabled all`, `all`, `once` and `if`.
 fn refuse_v012(prog: &Program) -> Result<(), String> {
-    if let Some((p, place)) = streamlog_check::gpu_query_beyond_negation(prog) {
+    if let Some((p, place)) = streamlog_check::gpu_query_with_relation_positions(prog) {
         return Err(format!(
-            "`{p}`, queried by `@gpu all` in {place}, is GPU-eligible by specification v0.12 only with relation positions, computed values or aggregates, which the bulk engine does not evaluate yet; `tabled all` evaluates it"
+            "`{p}`, queried by `@gpu all` in {place}, has relation positions (specification v0.12), whose extensions depend on the sets each query passes, which the bulk engine does not evaluate yet; `tabled all` evaluates it"
         ));
     }
     Ok(())

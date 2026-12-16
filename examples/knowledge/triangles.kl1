@@ -1,0 +1,36 @@
+% The triangles of a graph, counted: three people who all know one another. An edge is
+% written in one direction or in both; `knows` makes it symmetric, and a triangle is found
+% with its corners in order (`X < Y < Z`). `count` counts the set of corner triples, so a
+% triangle is counted once however it was derived (specification v0.12, an aggregate);
+% `each` counts the triangles a person is a corner of, and gives 0 to one who is in none.
+%
+% events: found!{3} corners!{pair("ann",1),pair("bob",2),pair("cid",3),pair("dan",2),pair("eve",1),pair("fay",0)} ✓
+
+:- table edge(-string, -string) from "data/friends.tsv".
+
+:- pred knows(-string, -string).
+knows(X, Y) :- edge(X, Y).
+knows(X, Y) :- edge(Y, X).
+
+:- pred person(-string).
+person(X) :- knows(X, _).
+
+:- pred triangle(-string, -string, -string).
+triangle(X, Y, Z) :- knows(X, Y), X < Y, knows(Y, Z), Y < Z, knows(X, Z).
+
+:- pred triangles(-int).
+triangles(N) :- N = count{X, Y, Z | triangle(X, Y, Z)}.
+
+% The triangles a person is a corner of.
+:- pred corner(-string, -string, -string, -string).
+corner(P, X, Y, Z) :- triangle(X, Y, Z), P = X.
+corner(P, X, Y, Z) :- triangle(X, Y, Z), P = Y.
+corner(P, X, Y, Z) :- triangle(X, Y, Z), P = Z.
+
+:- pred each(-string, -int).
+each(P, N) :- person(P), N = count{X, Y, Z | corner(P, X, Y, Z)}.
+
+:- ext found : ch(set(int)).
+:- ext corners : ch(set(pair(string, int))).
+
+main :- T = @gpu all(N : triangles(N)), found ! T, E = @gpu all(pair(P, K) : each(P, K)), corners ! E.
