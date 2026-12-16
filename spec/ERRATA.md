@@ -88,17 +88,22 @@ recursive (as N52 is) to keep a rejection.
 
 **Status.** Found and reported to the author on 2026-12-15; open.
 
-## E4 (v0.12, §2.6): N46 and N53 use constants of `node` as variables
+## E4 (v0.12, §2.6, §5.1): N46, N53 and G30 use constants of `node` as variables
 
 **Found by** the conformance suite (`0.2.23`, 2026-12-15).
 
 **Statement.** The declarations for N19 to N55 have `data node = a | b | c | d`. N46 writes
 `dist(x, d)` and N53 `cost(x, c)` with `d` and `c` as variables of type `int`; by §1.1 the
 classes of symbols are disjoint, so in a program with those declarations `d` and `c` are
-constants. The intended verdicts are clear (N46 is not stratified, N53 is eligible).
+constants. The intended verdicts are clear (N46 is not stratified, N53 is eligible). The
+same holds for G30 of §5.1, whose program `(sn = OP(pair(x, c) : dbl(x, c)))` and whose
+clause `dbl(x, c) :- …` use `c` as a variable of type `int` under the fixture's `data node =
+a | b | c | d` (found with `0.2.24`). Unrelated but close: G27 and G28 both use `m`, at
+`node` and at `string`, which one prefix of binders cannot give both.
 
-**Consequence.** None for the verdicts. The case files rename the variables to `k`.
+**Consequence.** None for the verdicts or the required events. The case files rename the
+variables to `k`, and G28 collects `w`.
 
-**Suggested correction.** Another letter for the variables of N46 and N53.
+**Suggested correction.** Another letter for the variables of N46, N53 and G30.
 
 **Status.** Found and reported to the author on 2026-12-15; open.

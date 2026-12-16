@@ -120,17 +120,19 @@ before you go on.
     (numbers). Their names are qualified, `listkit::append`, so yours never clash. Before
     writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
     map lookup, use the library's.
-18. **Negation and aggregates (specification v0.12; checked, not yet run).** In a pure
+18. **Negation and aggregates (specification v0.12).** In a pure
     clause, `¬item(x)` (ASCII and KL1: `not item(X)`) holds when the call has no answer;
     every argument must be ground before it, and it binds nothing. `(n = count{y:node |
     move(x, y)})` (KL1: `N = count{Y | move(X, Y)}`) counts the answers for the group,
     the atom's other variables, which must be ground before it; `sum`, `min` and `max`
     take the values of the first tuple variable. Tuple variables stand at output positions
     of the atom. A predicate may not use its own recursive group negatively or under an
-    aggregate (stratification). `streamlog check` accepts and rejects such programs as the
-    specification says; the machines refuse to run them, with a message, until a later
-    release. The same release widened what `tabled all` and `@gpu all` accept (relation
-    arguments `+set(ρ)`, computed values outside recursion), with the same proviso.
+    aggregate (stratification). `streamlog check` judges such programs, and `streamlog ref
+    run` (the reference machine) runs them; `streamlog run` refuses them, with a message,
+    until a later release. v0.12 also widened what `tabled all` and `@gpu all` accept
+    (relation arguments `+set(ρ)`, computed values outside recursion), with the same
+    proviso. A negated call needs only the first answer of its search; an aggregate needs
+    the whole search, so it must terminate, or the query runs for ever.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing

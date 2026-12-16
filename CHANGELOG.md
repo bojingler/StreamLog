@@ -10,12 +10,40 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.23` (2026-12-15), the twenty-third push after the release `0.2.0`; `0.2.22` to
-`0.2.1` came before. Runs specification v0.11; checks programs by specification v0.12,
-which its author issued on 2026-12-15 and which `spec/foundation_specification.md` now
-holds. Work on `0.3.0` has begun: the proofs of the bulk layer came first, the tools of 0.3
-followed, as the owner decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12
-is being implemented in slices (ROADMAP, *0.3.0*, W5).
+Version `0.2.24` (2026-12-15), the twenty-fourth push after the release `0.2.0`; `0.2.23` to
+`0.2.1` came before. The reference machine runs specification v0.12, which its author issued
+on 2026-12-15 and which `spec/foundation_specification.md` holds; the parallel runtime and
+the bulk engine run v0.11 and refuse what v0.12 adds, with a message. Work on `0.3.0` has
+begun: the proofs of the bulk layer came first, the tools of 0.3 followed, as the owner
+decided them on 2026-12-15 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in
+slices (ROADMAP, *0.3.0*, W5).
+
+### Added (0.2.24)
+
+- **W5, second slice: the reference machine runs v0.12.** S-NOT and S-AGG (§3.4): a
+  negated call is decided by the reference traversal of its call, at its first answer or
+  when it is exhausted, and an aggregate by the whole traversal of its atom, over the set of
+  tuples its answers give (`count`, `sum` exact over `int` and `rat`, `min` and `max` in the
+  canonical order). One step of the machine runs at most 100,000 steps of that traversal;
+  until it decides, the step is the rule's self-loop, the traversal is carried to the next
+  step, and other tasks go on, so a negated call whose search never ends leaves its task
+  searching for ever, as the rule says. `tabled all` and `@gpu all` read `ext(p)(V̄)` (§3.6):
+  the relation instances reached from the query, their components in order, each to its
+  fixpoint, negated calls and aggregates read in the components below; a relation argument
+  is the set value the query passes. `streamlog ref run` and `ref explore` run such
+  programs; `run`, `query` (which asks the pure engine of the parallel runtime), `explain`
+  and `plan` refuse them, with a message.
+- **The cases of v0.12 in `conformance/`**: B28–B34 (`controls/cases-v012.txt`,
+  `fixtures/controls-v012.sl`) and G22–G33 (`bulk/cases-v012.txt`, `bulk/G32.sl`,
+  `fixtures/bulk-v012.sl`). `conform --machine psi` runs them, 325 cases in all;
+  `conform` on the parallel runtime lists the 51 runs it does not make yet and passes its 284.
+- The evaluation by components agrees with the extension of v0.11 on every generated
+  eligible program (`lemma_7_ext_is_the_least_fixpoint`).
+
+### Changed (0.2.24)
+
+- Erratum E4 also covers G30, whose variable `c` is a constant of `node`; the case renames
+  it `k`, and G28 collects `w` in place of `m`, which G27 uses at another type.
 
 ### Added (0.2.23)
 

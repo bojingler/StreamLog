@@ -11,13 +11,17 @@ notation (see below).
 | Directory | Specification | Contents |
 | --- | --- | --- |
 | `examples/` | §3.8–§3.10 | The three worked examples, in both concrete syntaxes, with their traces |
-| `static/` | §2.6 | N1–N55: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`), 78 files. N43–N55 (specification v0.12: negation, aggregates, stratification, the flat fragment) are judged by the checker only; no machine runs their programs yet. `N18.sl` expects *accept*, against the verdict of §2.6 and with §3.6 (erratum E3); `N46.sl` and `N53.sl` rename two variables that the specification spells like constants (E4) |
+| `static/` | §2.6 | N1–N55: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`), 78 files. N43–N55 (specification v0.12: negation, aggregates, stratification, the flat fragment) are judged by the checker. `N18.sl` expects *accept*, against the verdict of §2.6 and with §3.6 (erratum E3); `N46.sl` and `N53.sl` rename two variables that the specification spells like constants (E4) |
 | `fixtures/` | §5.1–§5.3 | The declarations shared by the cases of a suite, without an initial process |
-| `controls/` | §5.3 | B1–B27: behavioural controls. Every run must produce exactly the given trace |
+| `controls/` | §5.3 | B1–B34: behavioural controls. Every run must produce exactly the given trace. B28–B34 (v0.12) are in `cases-v012.txt`, over `fixtures/controls-v012.sl` as well |
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
-| `bulk/` | §5.1 | G1–G21: backend conformance, under the controlled harness |
+| `bulk/` | §5.1 | G1–G33: backend conformance, under the controlled harness. G22–G33 (v0.12) are in `cases-v012.txt` and `G32.sl`, over `fixtures/bulk-v012.sl` as well; G28 and G30 rename a variable (E4) |
 | `contract/` | none | C1–C12: cases of this implementation on the contract of §5; see below |
 | `notation/` | none | O1–O41: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 71 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
+
+The cases of v0.12 (B28–B34, G22–G33) run on the reference machine. The parallel runtime
+does not run what v0.12 adds yet: `conform` there lists each of these runs as *not yet run on
+this machine* and counts them apart from the cases that passed or failed.
 
 ## File formats
 

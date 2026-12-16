@@ -166,9 +166,11 @@ Notes.
   Neither stands in a process or in a condition: give the question a predicate of its own.
   `not`, `count`, `sum`, `min` and `max` are not reserved: `not` is the negation only where
   a goal begins and a name and `(` follow it, and the four words are aggregates only right
-  after `t =` and before `{`. Both machines and the bulk engine do not run these goals yet
-  and say so when a program has them; the checker accepts and rejects them as the
-  specification says (0.2.23).
+  after `t =` and before `{`. The checker accepts and rejects them as the specification says
+  (0.2.23), and the reference machine runs them (`streamlog ref run`, 0.2.24): a negated
+  call or an aggregate whose search never ends leaves its task searching. The parallel
+  runtime (`streamlog run`) and the bulk engine do not run them yet and say so when a
+  program has them.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1544,7 +1546,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.23 (alpha), commit 435892c, specification v0.11
+streamlog 0.2.24 (alpha), commit 7a9f517, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

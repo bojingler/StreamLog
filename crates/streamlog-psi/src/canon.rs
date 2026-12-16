@@ -23,16 +23,19 @@
 //!   variables of its own).
 //! - **Bookkeeping is left out**: the traversal witness, which grows with every answer, the
 //!   types of a search's goals, and the counters from which fresh variables, names and
-//!   identities are drawn. No rule reads them (§4.1).
+//!   identities are drawn. No rule reads them (§4.1). Of the sub-traversal that S-NOT or
+//!   S-AGG has not yet decided only the number of its sub-steps is kept, which identifies it.
 
 use crate::machine::{State, Status};
 use crate::search::Branch;
 use std::collections::HashMap;
 use streamlog_core::{Cap, FutState, Mapper, Name, Proc, TaskId, Term, Ty, Var};
 
-/// A task up to renaming: its process, its status, and the types of the variables of its
-/// process.
-type CanonicalTask = (Proc, Status, Vec<(Var, Ty)>);
+/// A task up to renaming: its process, its status, the types of the variables of its
+/// process, and how far the undecided sub-traversal of S-NOT or S-AGG at the top of its
+/// search has come (`crate::search::Pending`: determined by its start, so its count of
+/// sub-steps identifies it; without it a long sub-traversal would look like a cycle).
+type CanonicalTask = (Proc, Status, Vec<(Var, Ty)>, u64);
 
 /// A state up to renaming.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -142,7 +145,7 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
                 Status::Srch(stack, answers.iter().map(|a| r.term(a)).collect())
             }
         };
-        out.push((proc, status, types));
+        out.push((proc, status, types, task.pending.as_ref().map_or(0, |p| p.steps)));
     }
     // The store, breadth first from what the tasks name; what is not reached is dropped.
     let (mut mailboxes, mut futures) = (Vec::new(), Vec::new());

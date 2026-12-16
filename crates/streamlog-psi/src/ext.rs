@@ -504,3 +504,310 @@ pub fn ext_literal(prog: &Program, p: &Symbol, limit: usize) -> Result<Vec<Vec<T
         Ok(next)
     })
 }
+
+// ---------------------------------------------------------------------------------------
+// Specification v0.12: relation instances, components and their extensions (§3.6)
+
+/// A relation instance `q[W̄]`: a table or flat predicate with the set values `W̄` at its
+/// relation positions, in order (none for a predicate without them).
+pub type Instance = (Symbol, Vec<Term>);
+
+/// `Rel(q[W̄])` of the instances computed so far: tuples at the output positions.
+type Rels = BTreeMap<Instance, BTreeSet<Vec<Term>>>;
+
+/// The relation positions of `q` (§3.6). In a GPU-eligible predicate every `+` position is
+/// one, so they are its `+` positions; a table has none.
+pub fn relation_positions(prog: &Program, q: &Symbol) -> Vec<usize> {
+    prog.preds
+        .get(q)
+        .map(|sig| {
+            sig.params.iter().enumerate().filter(|(_, (m, _))| *m == Mode::In).map(|(i, _)| i).collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The instance an atom of `q` names under `env`: its relation arguments, which are
+/// relation parameters of the clause and so values under `env`.
+fn instance_of(prog: &Program, q: &streamlog_core::Query, env: &Subst) -> Result<Instance, String> {
+    let ws: Vec<Term> = relation_positions(prog, &q.pred).iter().map(|&i| env.apply(&q.args[i])).collect();
+    if let Some(w) = ws.iter().find(|w| !w.is_ground()) {
+        return Err(format!("the relation argument `{w}` of a call of `{}` is not a value", q.pred));
+    }
+    Ok((q.pred.clone(), ws))
+}
+
+/// The atoms of a body that name relation instances: calls, negated calls and the atoms of
+/// aggregates, of tables and declared predicates.
+fn instance_atoms(g: &Goal) -> Vec<&streamlog_core::Query> {
+    let mut out = Vec::new();
+    let mut g = g;
+    loop {
+        let (q, rest) = match g {
+            Goal::True => return out,
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => {
+                g = rest;
+                continue;
+            }
+            Goal::Call(q, rest) | Goal::Not(q, rest) => (q, rest),
+            Goal::Agg(a, rest) => (&a.atom, rest),
+        };
+        if builtin(q.pred.as_str()).is_none() {
+            out.push(q);
+        }
+        g = rest;
+    }
+}
+
+/// The environment of a clause of `q[W̄]`: its relation parameters bound to `W̄`.
+fn clause_env(prog: &Program, clause: &PureClause, inst: &Instance) -> Subst {
+    let positions = relation_positions(prog, &inst.0);
+    Subst(positions.iter().zip(&inst.1).map(|(&i, w)| (clause.params[i].clone(), w.clone())).collect())
+}
+
+/// The output positions of `q`: all others than its relation positions.
+fn outputs(prog: &Program, q: &Symbol, arity: usize) -> Vec<usize> {
+    let rel = relation_positions(prog, q);
+    (0..arity).filter(|i| !rel.contains(i)).collect()
+}
+
+/// Where the atoms of a clause body are read: the instances of the component being
+/// computed in `inner`, all others in `below`, which are complete.
+struct Reading<'a> {
+    prog: &'a Program,
+    component: &'a BTreeSet<Instance>,
+    inner: &'a Rels,
+    below: &'a Rels,
+}
+
+impl Reading<'_> {
+    fn rows(&self, inst: &Instance, negative: bool) -> Result<&BTreeSet<Vec<Term>>, String> {
+        if self.component.contains(inst) {
+            if negative {
+                return Err(format!(
+                    "`{}` is used negatively within its own component: the program is not stratified",
+                    inst.0
+                ));
+            }
+            return self.inner.get(inst).ok_or_else(|| format!("no relation for `{}`", inst.0));
+        }
+        self.below.get(inst).ok_or_else(|| format!("`{}` is used before its component is computed", inst.0))
+    }
+
+    /// Whether the atom `q(ū)`, ground under `env`, holds: in `⟦b⟧` for a built-in, in
+    /// `Rel` of its instance otherwise. A negated call and an aggregate read the latter
+    /// below the component only.
+    fn holds(&self, q: &streamlog_core::Query, env: &Subst) -> Result<bool, String> {
+        let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+        if let Some(a) = args.iter().find(|a| !a.is_ground()) {
+            return Err(format!("the negated call of `{}` is reached with `{a}` unbound", q.pred));
+        }
+        if let Some(b) = builtin(q.pred.as_str()) {
+            let (ins, outs): (Vec<_>, Vec<_>) =
+                b.params.iter().zip(args).partition(|((m, _), _)| *m == Mode::In);
+            let ins: Vec<Term> = ins.into_iter().map(|(_, a)| a).collect();
+            let outs: Vec<Term> = outs.into_iter().map(|(_, a)| a).collect();
+            return Ok(b.completions(&ins)?.contains(&outs));
+        }
+        let inst = instance_of(self.prog, q, env)?;
+        let out: Vec<Term> =
+            outputs(self.prog, &q.pred, args.len()).into_iter().map(|i| args[i].clone()).collect();
+        Ok(self.rows(&inst, true)?.contains(&out))
+    }
+
+    /// The solutions of a clause body: every extension of `env` under which each goal holds
+    /// (§3.6, the conditions of `T_C`), found from left to right.
+    fn solve(&self, goal: &Goal, env: Subst, out: &mut Vec<Subst>) -> Result<(), String> {
+        match goal {
+            Goal::True => out.push(env),
+            Goal::Unify(a, b, rest) => {
+                if let Some(eta) = mgu(&env.apply(a), &env.apply(b)) {
+                    self.solve(rest, compose(&env, &eta), out)?;
+                }
+            }
+            Goal::Exists(_, _, rest) => self.solve(rest, env, out)?,
+            Goal::Call(q, rest) => {
+                let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+                if let Some(b) = builtin(q.pred.as_str()) {
+                    // A test, a computing built-in, or `member` on a relation parameter.
+                    let mut ins = Vec::new();
+                    let mut outs = Vec::new();
+                    for ((m, _), a) in b.params.iter().zip(&args) {
+                        match m {
+                            Mode::In => ins.push(a.clone()),
+                            Mode::Out => outs.push(a.clone()),
+                        }
+                    }
+                    if let Some(a) = ins.iter().find(|a| !a.is_ground()) {
+                        return Err(format!(
+                            "`{}` is reached with the input `{a}` unbound: not well-moded",
+                            q.pred
+                        ));
+                    }
+                    for w in b.completions(&ins)? {
+                        if let Some(eta) = mgu(&Term::Tup(outs.clone()), &Term::Tup(w)) {
+                            self.solve(rest, compose(&env, &eta), out)?;
+                        }
+                    }
+                } else {
+                    let inst = instance_of(self.prog, q, &env)?;
+                    let at: Vec<Term> = outputs(self.prog, &q.pred, args.len())
+                        .into_iter()
+                        .map(|i| args[i].clone())
+                        .collect();
+                    for row in self.rows(&inst, false)? {
+                        if let Some(eta) = mgu(&Term::Tup(at.clone()), &Term::Tup(row.clone())) {
+                            self.solve(rest, compose(&env, &eta), out)?;
+                        }
+                    }
+                }
+            }
+            Goal::Not(q, rest) => {
+                if !self.holds(q, &env)? {
+                    self.solve(rest, env, out)?;
+                }
+            }
+            Goal::Agg(a, rest) => {
+                // S = { z̄γ' | γ' agrees with γ outside z̄, and the atom holds }, read below
+                // the component (or in a relation argument, for `member`).
+                if let Some(inst) = (builtin(a.atom.pred.as_str()).is_none())
+                    .then(|| instance_of(self.prog, &a.atom, &env))
+                    .transpose()?
+                {
+                    if self.component.contains(&inst) {
+                        return Err(format!(
+                            "`{}` is aggregated over within its own component: the program is not stratified",
+                            inst.0
+                        ));
+                    }
+                }
+                let mut answers = Vec::new();
+                self.solve(&Goal::Call(a.atom.clone(), Box::new(Goal::True)), env.clone(), &mut answers)?;
+                let mut tuples: Vec<Vec<Term>> = Vec::new();
+                for gamma in answers {
+                    let tuple: Vec<Term> =
+                        a.tuple.iter().map(|(z, _)| gamma.apply(&Term::Var(z.clone()))).collect();
+                    if !tuple.iter().all(Term::is_ground) {
+                        return Err(format!(
+                            "an answer of `{}` leaves a tuple variable without a value (spec/ERRATA.md, E2)",
+                            a.atom.pred
+                        ));
+                    }
+                    if !tuples.contains(&tuple) {
+                        tuples.push(tuple);
+                    }
+                }
+                if let Some(v) = crate::search::aggregate(a.kind, a.tuple.first().map(|(_, t)| t), &tuples)? {
+                    if let Some(eta) = mgu(&env.apply(&a.dest), &v) {
+                        self.solve(rest, compose(&env, &eta), out)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `Inst(p[V̄])` and the *uses* between its instances.
+fn instances(prog: &Program, root: &Instance) -> Result<BTreeMap<Instance, BTreeSet<Instance>>, String> {
+    let mut uses: BTreeMap<Instance, BTreeSet<Instance>> = BTreeMap::new();
+    let mut todo = vec![root.clone()];
+    while let Some(inst) = todo.pop() {
+        if uses.contains_key(&inst) {
+            continue;
+        }
+        let mut used = BTreeSet::new();
+        for clause in clauses_of(prog, &inst.0) {
+            let env = clause_env(prog, &clause, &inst);
+            for q in instance_atoms(&clause.body) {
+                used.insert(instance_of(prog, q, &env)?);
+            }
+        }
+        todo.extend(used.iter().cloned());
+        uses.insert(inst, used);
+    }
+    Ok(uses)
+}
+
+/// The components of `Inst(p[V̄])` in an order in which each comes after those it uses.
+fn components(uses: &BTreeMap<Instance, BTreeSet<Instance>>) -> Vec<BTreeSet<Instance>> {
+    let reach = |from: &Instance| -> BTreeSet<Instance> {
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<Instance> = uses[from].iter().cloned().collect();
+        while let Some(i) = todo.pop() {
+            if seen.insert(i.clone()) {
+                todo.extend(uses[&i].iter().cloned());
+            }
+        }
+        seen
+    };
+    let reaches: BTreeMap<&Instance, BTreeSet<Instance>> = uses.keys().map(|i| (i, reach(i))).collect();
+    let mut comps: Vec<BTreeSet<Instance>> = Vec::new();
+    for i in uses.keys() {
+        if comps.iter().any(|c| c.contains(i)) {
+            continue;
+        }
+        let mut c: BTreeSet<Instance> =
+            reaches[i].iter().filter(|j| reaches[*j].contains(i)).cloned().collect();
+        c.insert(i.clone());
+        comps.push(c);
+    }
+    // Each after those it uses: a component is ready when every instance its members use
+    // outside it belongs to a component already placed.
+    let mut ordered: Vec<BTreeSet<Instance>> = Vec::new();
+    let mut placed: BTreeSet<Instance> = BTreeSet::new();
+    while ordered.len() < comps.len() {
+        let next = comps
+            .iter()
+            .find(|c| {
+                !ordered.contains(c)
+                    && c.iter().all(|i| uses[i].iter().all(|j| c.contains(j) || placed.contains(j)))
+            })
+            .expect("the components of a finite graph can be ordered")
+            .clone();
+        placed.extend(next.iter().cloned());
+        ordered.push(next);
+    }
+    ordered
+}
+
+/// `ext(p)(V̄) = Rel(p[V̄])` (§3.6), in ascending canonical order: the components of
+/// `Inst(p[V̄])` are computed one after the other, each by naive iteration of `T_C` from
+/// `∅` with the components it uses complete. `p` must be GPU-eligible and `vs` the set
+/// values at its relation positions.
+pub fn ext_at(prog: &Program, p: &Symbol, vs: &[Term]) -> Result<Vec<Vec<Term>>, String> {
+    let root: Instance = (p.clone(), vs.to_vec());
+    let uses = instances(prog, &root)?;
+    let mut below = Rels::new();
+    for component in components(&uses) {
+        let mut inner: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
+        loop {
+            // T_C is monotone in the relations of C: iterate until nothing changes.
+            let reading = Reading { prog, component: &component, inner: &inner, below: &below };
+            let mut next: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
+            for inst in &component {
+                for clause in clauses_of(prog, &inst.0) {
+                    let mut envs = Vec::new();
+                    reading.solve(&clause.body, clause_env(prog, &clause, inst), &mut envs)?;
+                    let outs = outputs(prog, &inst.0, clause.params.len());
+                    for env in envs {
+                        let row: Vec<Term> =
+                            outs.iter().map(|&i| env.apply(&Term::Var(clause.params[i].clone()))).collect();
+                        if !row.iter().all(Term::is_ground) {
+                            return Err(format!(
+                                "a clause of `{}` derives a non-ground atom: it is not well-moded",
+                                inst.0
+                            ));
+                        }
+                        next.get_mut(inst).expect("an instance of the component").insert(row);
+                    }
+                }
+            }
+            if next == inner {
+                break;
+            }
+            inner = next;
+        }
+        below.extend(inner);
+    }
+    Ok(sorted(&below.remove(&root).unwrap_or_default()))
+}

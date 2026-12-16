@@ -4,8 +4,8 @@
 use crate::instance::{SearchTypes, instance};
 use std::collections::BTreeMap;
 use streamlog_core::{
-    Goal, Instantiate, Mode, Program, Query, Subst, Supply, Term, Var, builtin, is_builtin_symbol, mgu,
-    variant_pure_clause,
+    AggKind, Goal, Instantiate, Integer, Mode, Program, Query, Subst, Supply, Term, Ty, Var, builtin,
+    canon_cmp, is_builtin_symbol, mgu, variant_pure_clause,
 };
 
 /// A branch `⟨r, G⟩`: the current instance of the query's argument tuple and the
@@ -38,6 +38,34 @@ pub enum SRule {
     Exists,
     Call,
     Builtin,
+    /// S-NOT, decided: the branch is dropped or goes on.
+    Not,
+    /// S-AGG, decided: the branch goes on with the value, or is dropped.
+    Agg,
+    /// S-NOT or S-AGG with its sub-traversal not decided within the step: the stack steps
+    /// to itself, as in the rules' last cases.
+    Undecided,
+}
+
+/// The sub-steps that one step of S-NOT or S-AGG may take, nested sub-traversals included,
+/// before the step is taken as the rule's self-loop.
+pub const SUB_STEPS: u64 = 100_000;
+
+/// The reference traversal of a negated call or of the atom of an aggregate (§3.4), carried
+/// from one step of the search to the next while it is not decided. S-NOT and S-AGG decide
+/// by the whole traversal; the reference machine runs it in parts of [`SUB_STEPS`] and,
+/// until it decides, takes the rule's self-loop, which leaves the stack unchanged: the step
+/// the specification prescribes for a traversal that does not end, and for one that ends
+/// later, an extra `τ` step of the task that changes nothing. This is bookkeeping, as the
+/// traversal witness is (§4.1): no rule reads it, and since a traversal is determined by
+/// its start, `steps` identifies it.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Pending {
+    /// The branch whose goal begins with the negated call or the aggregate.
+    pub branch: Branch,
+    pub traversal: Traversal,
+    /// The sub-steps taken so far.
+    pub steps: u64,
 }
 
 /// One step `Ξ ⇝ Ξ'` on the top branch, which must not be an answer. Exactly one rule
@@ -48,12 +76,33 @@ pub enum SRule {
 /// `types` holds the types of the variables and names the goals mention. S-EXISTS adds the
 /// type of the variable it opens, and S-CALL takes its variants at the closed instance of
 /// the call that these types give (§1.7, v0.10.1); no rule reads them otherwise.
+///
+/// `pending` carries the sub-traversal of S-NOT or S-AGG from one step to the next
+/// ([`Pending`]); each search keeps its own.
 pub fn s_step(
     prog: &Program,
     stack: &mut Stack,
     supply: &mut Supply,
     types: &mut SearchTypes,
+    pending: &mut Option<Box<Pending>>,
 ) -> Result<SRule, String> {
+    let mut budget = SUB_STEPS;
+    s_step_within(prog, stack, supply, types, pending, &mut budget)
+}
+
+/// [`s_step`] with the sub-steps it may still take.
+fn s_step_within(
+    prog: &Program,
+    stack: &mut Stack,
+    supply: &mut Supply,
+    types: &mut SearchTypes,
+    pending: &mut Option<Box<Pending>>,
+    budget: &mut u64,
+) -> Result<SRule, String> {
+    if matches!(stack.last(), Some(Branch { goal: Goal::Not(..) | Goal::Agg(..), .. })) {
+        let branch = stack.pop().expect("a branch");
+        return sub_step(prog, stack, branch, supply, types, pending, budget);
+    }
     let Some(Branch { r, goal }) = stack.pop() else {
         return Err("no search step on the empty stack".into());
     };
@@ -141,13 +190,128 @@ pub fn s_step(
             stack.extend(branches.into_iter().rev());
             Ok(SRule::Call)
         }
-        // `Machine::new` refuses programs with these goals until the reference machine has
-        // S-NOT and S-AGG (v0.12, W5 slice 2).
-        Goal::Not(..) | Goal::Agg(..) => {
-            Err("S-NOT and S-AGG are not implemented by the reference machine yet (specification v0.12)"
-                .into())
-        }
+        Goal::Not(..) | Goal::Agg(..) => unreachable!("taken by `sub_step`"),
     }
+}
+
+/// S-NOT and S-AGG (§3.4) for the branch `branch`, taken off the stack: the reference
+/// traversal of the negated call, or of the aggregate's atom, run within `budget`.
+fn sub_step(
+    prog: &Program,
+    stack: &mut Stack,
+    branch: Branch,
+    supply: &Supply,
+    types: &SearchTypes,
+    pending: &mut Option<Box<Pending>>,
+    budget: &mut u64,
+) -> Result<SRule, String> {
+    let query = match &branch.goal {
+        Goal::Not(q, _) => {
+            if let Some(u) = q.args.iter().find(|u| !u.is_ground()) {
+                return Err(format!("S-NOT has no instance: the argument `{u}` is not a value"));
+            }
+            q.clone()
+        }
+        Goal::Agg(a, _) => a.atom.clone(),
+        _ => unreachable!("a negated call or an aggregate"),
+    };
+    // The traversal carried from the step before, if it is this branch's; else a new one.
+    let mut current = match pending.take() {
+        Some(p) if p.branch == branch => *p,
+        _ => {
+            let mut sub_types = types.clone();
+            if let Goal::Agg(a, _) = &branch.goal {
+                for (z, ty) in &a.tuple {
+                    sub_types.vars.insert(z.clone(), ty.clone());
+                }
+            }
+            Pending {
+                traversal: Traversal::start_typed(&query, supply.clone(), sub_types),
+                branch: branch.clone(),
+                steps: 0,
+            }
+        }
+    };
+    let negated = matches!(branch.goal, Goal::Not(..));
+    let start = *budget;
+    // Run the traversal until it decides the rule, or the budget is spent.
+    let decided = loop {
+        let t = &current.traversal;
+        if negated && !t.yielded.is_empty() || t.exhausted() {
+            break true;
+        }
+        if *budget == 0 {
+            break false;
+        }
+        *budget -= 1;
+        current.traversal.advance_within(prog, budget)?;
+    };
+    current.steps += start - *budget;
+    if !decided {
+        *pending = Some(Box::new(current));
+        stack.push(branch);
+        return Ok(SRule::Undecided);
+    }
+    let Pending { traversal, .. } = current;
+    match branch.goal {
+        Goal::Not(_, rest) => {
+            // An answer drops the branch; an exhausted traversal without one lets it go on.
+            if traversal.yielded.is_empty() {
+                stack.push(Branch { r: branch.r, goal: *rest });
+            }
+            Ok(SRule::Not)
+        }
+        Goal::Agg(a, rest) => {
+            let mut tuples: Vec<Vec<Term>> = Vec::new();
+            for eta in &traversal.yielded {
+                let tuple: Option<Vec<Term>> = a
+                    .tuple
+                    .iter()
+                    .map(|(z, _)| eta.iter().find(|(x, _)| x == z).map(|(_, v)| v.clone()))
+                    .collect();
+                let Some(tuple) = tuple.filter(|t| t.iter().all(Term::is_ground)) else {
+                    return Err(format!(
+                        "S-AGG: an answer of `{}` leaves a tuple variable without a value (spec/ERRATA.md, E2)",
+                        a.atom.pred
+                    ));
+                };
+                // `S` is a set of tuples: an answer yielded twice counts once.
+                if !tuples.contains(&tuple) {
+                    tuples.push(tuple);
+                }
+            }
+            if let Some(v) = aggregate(a.kind, a.tuple.first().map(|(_, t)| t), &tuples)? {
+                stack.push(Branch { r: branch.r, goal: Goal::Unify(a.dest, v, rest) });
+            }
+            Ok(SRule::Agg)
+        }
+        _ => unreachable!("a negated call or an aggregate"),
+    }
+}
+
+/// `agg(S)` for a finite set `S` of tuples of values (§3.4); `None` where it is undefined.
+/// `ty` is the type of the first components, which decides the addition of `sum`.
+pub fn aggregate(kind: AggKind, ty: Option<&Ty>, tuples: &[Vec<Term>]) -> Result<Option<Term>, String> {
+    let firsts = || tuples.iter().filter_map(|t| t.first());
+    Ok(match kind {
+        AggKind::Count => Some(Term::Int(Integer::from(tuples.len() as i64))),
+        AggKind::Sum => {
+            let add =
+                builtin(if ty == Some(&Ty::Rat) { "rat::add" } else { "int::add" }).expect("a built-in");
+            let mut acc = Term::Int(Integer::from(0i64));
+            for v in firsts() {
+                let sum = add.completions(&[acc.clone(), v.clone()])?;
+                acc = sum
+                    .into_iter()
+                    .next()
+                    .and_then(|w| w.into_iter().next())
+                    .ok_or_else(|| format!("S-AGG: `{acc} + {v}` has no value"))?;
+            }
+            Some(acc)
+        }
+        AggKind::Min => firsts().min_by(|a, b| canon_cmp(a, b)).cloned(),
+        AggKind::Max => firsts().max_by(|a, b| canon_cmp(a, b)).cloned(),
+    })
 }
 
 /// The answer substitution `η_r = mgu(tup(ū), r)` restricted to `vars(ū)` of a success leaf.
@@ -280,6 +444,8 @@ pub struct Traversal {
     pub supply: Supply,
     /// The types of the variables and names of its goals (§1.7).
     pub types: SearchTypes,
+    /// The sub-traversal of S-NOT or S-AGG at its top, while undecided ([`Pending`]).
+    pub pending: Option<Box<Pending>>,
 }
 
 impl Traversal {
@@ -292,7 +458,7 @@ impl Traversal {
     /// is then taken at the closed instance of each call (§1.7). Without types, an instance
     /// is closed with `int`, which changes no answer (Lemma 10(d)).
     pub fn start_typed(q: &Query, supply: Supply, types: SearchTypes) -> Traversal {
-        Traversal { query: q.clone(), stack: root(q), yielded: Vec::new(), supply, types }
+        Traversal { query: q.clone(), stack: root(q), yielded: Vec::new(), supply, types, pending: None }
     }
 
     pub fn exhausted(&self) -> bool {
@@ -302,6 +468,12 @@ impl Traversal {
     /// One step `↦`: D-YIELD if the top is an answer, D-STEP otherwise. Returns `false`
     /// if the configuration has no step (the iterator is exhausted).
     pub fn advance(&mut self, prog: &Program) -> Result<bool, String> {
+        let mut budget = SUB_STEPS;
+        self.advance_within(prog, &mut budget)
+    }
+
+    /// [`Self::advance`], with the sub-steps that S-NOT and S-AGG may still take.
+    fn advance_within(&mut self, prog: &Program, budget: &mut u64) -> Result<bool, String> {
         match self.stack.last() {
             None => Ok(false),
             Some(top) if top.is_answer() => {
@@ -312,7 +484,14 @@ impl Traversal {
                 Ok(true)
             }
             Some(_) => {
-                s_step(prog, &mut self.stack, &mut self.supply, &mut self.types)?;
+                s_step_within(
+                    prog,
+                    &mut self.stack,
+                    &mut self.supply,
+                    &mut self.types,
+                    &mut self.pending,
+                    budget,
+                )?;
                 Ok(true)
             }
         }

@@ -14,7 +14,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | --- | --- |
 | `streamlog check <file>` | parse and type-check; status 0 or 65. Also warns, on standard error, about a named variable that occurs only once in its clause (`file:line:col: warning: …`); warnings leave the status at 0. A program of several files is checked from the file with `main`; a message about another file starts with its name |
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
-| `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each |
+| `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each. It also runs what specification v0.12 adds (negated calls, aggregates, the wider `tabled all`), which `run` refuses for now |
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and a fair run that never ends if there is one, as a schedule into a cycle and the cycle |
 | `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |

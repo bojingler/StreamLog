@@ -1,9 +1,9 @@
 //! The operational semantics of specification §3, executed literally: one function arm per
 //! rule, one task step per transition.
 
-use crate::ext::ext;
+use crate::ext::{ext, ext_at, relation_positions};
 use crate::instance::{SearchTypes, instance};
-use crate::search::{Branch, Stack, Traversal, answer_subst, root, s_step};
+use crate::search::{Branch, Pending, Stack, Traversal, answer_subst, root, s_step};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use streamlog_check::{Checker, Delta, Gamma, gpu_eligible};
 use streamlog_core::{
@@ -39,6 +39,9 @@ pub struct Task {
     /// During a search, the types of the variables and names of its goals (§1.7); empty
     /// otherwise.
     pub search_types: SearchTypes,
+    /// The undecided sub-traversal of S-NOT or S-AGG at the top of the search, carried from
+    /// one R-SEARCH step to the next (`crate::search::Pending`); bookkeeping, as the witness.
+    pub pending: Option<Box<Pending>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -185,10 +188,6 @@ fn set_of(a: &BTreeSet<Term>) -> Term {
     Term::set(a.iter().cloned().collect())
 }
 
-/// What the reference machine says of a program that uses what v0.12 added, until it runs
-/// it (W5, slice 2).
-const NOT_YET: &str = "the reference machine does not run what specification v0.12 adds yet: negated calls, aggregates, and relation arguments and computed values in GPU-eligible predicates";
-
 impl<'p> Machine<'p> {
     /// Loads a well-typed program, elaborated if it was written with operator notation
     /// (`streamlog_check::elaborate`): computes `ext(p)` for its GPU-eligible predicates.
@@ -199,23 +198,23 @@ impl<'p> Machine<'p> {
                     .into(),
             );
         }
-        if prog.has_negation_or_aggregates() {
-            return Err(NOT_YET.into());
-        }
-        if let Some((p, place)) = streamlog_check::bulk_query_needs_v012(prog) {
-            return Err(format!("{NOT_YET} (`{p}`, queried in bulk in {place})"));
-        }
         let mut table = BTreeMap::new();
         for (p, sig) in &prog.preds {
-            // A predicate that is eligible only by v0.12 is never queried in bulk here.
-            if gpu_eligible(prog, p).is_ok() && !streamlog_check::needs_v012(prog, p) {
-                let rows = if sig.kind == PredKind::Table {
-                    prog.tables.get(p).cloned().unwrap_or_default()
-                } else {
-                    ext(prog, p)?
-                };
-                table.insert(p.clone(), rows);
+            if gpu_eligible(prog, p).is_err() {
+                continue;
             }
+            let rows = if sig.kind == PredKind::Table {
+                prog.tables.get(p).cloned().unwrap_or_default()
+            } else if !streamlog_check::needs_v012(prog, p) {
+                ext(prog, p)?
+            } else if relation_positions(prog, p).is_empty() {
+                // Eligible by v0.12 (§3.6): by components, with the perfect model.
+                ext_at(prog, p, &[])?
+            } else {
+                // With relation positions: at the sets of each query (R-TAB-ALL).
+                continue;
+            };
+            table.insert(p.clone(), rows);
         }
         Ok(Machine { prog, checker: Checker::new(prog), ext: table })
     }
@@ -273,6 +272,7 @@ impl<'p> Machine<'p> {
             var_types: BTreeMap::new(),
             witness: None,
             search_types: SearchTypes::default(),
+            pending: None,
         };
         State {
             futures: BTreeMap::new(),
@@ -282,16 +282,33 @@ impl<'p> Machine<'p> {
         }
     }
 
-    /// `A = { tη | ā ∈ ext(p), η = mgu(ū, ā) exists }` of R-TAB-ALL and R-GPU-ALL.
+    /// `A = { tη | ā ∈ ext(p)(in(ū)), η = mgu(out(ū), ā) exists }` of R-TAB-ALL and
+    /// R-GPU-ALL (§3.6). The relation arguments `in(ū)` are values, since the query is
+    /// realized; for a predicate without relation positions `out(ū)` is `ū`, and its
+    /// extension was computed at load.
     fn bulk_answers(&self, template: &Term, q: &Query) -> Result<BTreeSet<Term>, String> {
-        let rows = self
-            .ext
-            .get(&q.pred)
-            .ok_or_else(|| format!("`{}` has no extension: it is not GPU-eligible", q.pred))?;
-        let args = q.tuple();
+        let positions = relation_positions(self.prog, &q.pred);
+        let computed;
+        let rows = if positions.is_empty() {
+            self.ext
+                .get(&q.pred)
+                .ok_or_else(|| format!("`{}` has no extension: it is not GPU-eligible", q.pred))?
+        } else {
+            let vs: Vec<Term> = positions.iter().map(|&i| q.args[i].clone()).collect();
+            computed = ext_at(self.prog, &q.pred, &vs)?;
+            &computed
+        };
+        let out = Term::Tup(
+            q.args
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !positions.contains(i))
+                .map(|(_, u)| u.clone())
+                .collect(),
+        );
         Ok(rows
             .iter()
-            .filter_map(|row| mgu(&args, &Term::Tup(row.clone())).map(|eta| eta.apply(template)))
+            .filter_map(|row| mgu(&out, &Term::Tup(row.clone())).map(|eta| eta.apply(template)))
             .collect())
     }
 
@@ -479,6 +496,7 @@ impl<'p> Machine<'p> {
                     var_types: task.var_types.clone(),
                     witness: None,
                     search_types: SearchTypes::default(),
+                    pending: None,
                 };
                 s.tasks.insert(id.left(), child(*p));
                 s.tasks.insert(id.right(), child(*q));
@@ -615,6 +633,7 @@ impl<'p> Machine<'p> {
                     var_types: BTreeMap::new(),
                     witness: None,
                     search_types: SearchTypes::default(),
+                    pending: None,
                 };
                 spawned_task = Some((id.spawned(task.spawned), child));
                 task.spawned += 1;
@@ -643,13 +662,14 @@ impl<'p> Machine<'p> {
                     }
                 }
                 task.status = Status::Srch(root(&q), BTreeSet::new());
+                task.pending = None;
                 task.witness = Some(Traversal::start_typed(&q, task.supply.clone(), types.clone()));
                 task.search_types = types;
                 p
             }
             (Rule::Search, p) => {
                 let Status::Srch(stack, _) = &mut task.status else { unreachable!() };
-                s_step(self.prog, stack, &mut task.supply, &mut task.search_types)?;
+                s_step(self.prog, stack, &mut task.supply, &mut task.search_types, &mut task.pending)?;
                 if let Some(w) = &mut task.witness {
                     w.advance(self.prog)?;
                 }

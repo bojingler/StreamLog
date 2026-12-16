@@ -9,7 +9,7 @@ use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Name, Outcome, Proc, Program, Query, Supply, Symbol, Term};
 use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible};
 use streamlog_harness::run_default;
-use streamlog_psi::ext::{ext, ext_literal};
+use streamlog_psi::ext::{ext, ext_at, ext_literal};
 use streamlog_psi::search::{Traversal, stack_variant};
 use streamlog_psi::{
     ControlledRun, End, Environment, Fired, Machine, Schedule, Silent, State, run, show_trace, validate,
@@ -221,6 +221,10 @@ fn lemma_7_ext_is_the_least_fixpoint() {
             let iterated = ext(&prog, &p).unwrap();
             let literal = ext_literal(&prog, &p, 1_000_000).unwrap();
             assert_eq!(iterated, literal, "seed {seed}: ext({p}) differs between the two evaluators\n{src}");
+            // The evaluation of v0.12 by relation instances and components (§3.6) gives the
+            // same extension where v0.11 defines one.
+            let by_components = ext_at(&prog, &p, &[]).unwrap();
+            assert_eq!(iterated, by_components, "seed {seed}: ext({p}) differs by components\n{src}");
             // In ascending canonical order, without duplicates.
             assert!(iterated.windows(2).all(|w| w[0] != w[1]), "seed {seed}: ext({p}) has duplicates");
             nonempty += !iterated.is_empty() as usize;

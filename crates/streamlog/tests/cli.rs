@@ -59,10 +59,11 @@ fn streamlog(args: &[&str], input: &str) -> Ran {
     }
 }
 
-/// Specification v0.12, first slice (0.2.23): negated calls and aggregates are read in both
-/// syntaxes, printed, and checked; the machines refuse to run them, and say why.
+/// Specification v0.12: negated calls and aggregates are read in both syntaxes, printed and
+/// checked (0.2.23); the reference machine runs them (0.2.24), the parallel runtime refuses
+/// them and says why.
 #[test]
-fn negation_and_aggregates_are_checked_printed_and_not_yet_run() {
+fn negation_and_aggregates_are_checked_printed_and_run_by_the_reference() {
     let src = "data node = a | b | c\n\
                table move : −node × −node rows (a,b), (a,c), (b,c)\n\
                Ext: out : ch(int)\n\
@@ -98,12 +99,37 @@ fn negation_and_aggregates_are_checked_printed_and_not_yet_run() {
     let ran = streamlog(&["check", &inferred], "");
     assert_eq!(ran.status, 0, "{}", ran.stderr);
 
-    for machine in MACHINES {
-        let ran = run(machine, &file, &[], "");
-        assert_ne!(ran.status, 0, "{machine:?}: {}", ran.stdout);
-        assert!(ran.stderr.contains("v0.12"), "{machine:?}: {}", ran.stderr);
-        assert_eq!(ran.stdout, "", "{machine:?}");
-    }
+    // The reference machine runs them (0.2.24); the parallel runtime does not yet.
+    let ran = run(&["ref", "run"], &file, &[], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!2\n"), "{}", ran.stderr);
+    let ran = run(&["run"], &file, &[], "");
+    assert_ne!(ran.status, 0, "{}", ran.stdout);
+    assert!(ran.stderr.contains("v0.12"), "{}", ran.stderr);
+    assert_eq!(ran.stdout, "");
+}
+
+/// S-NOT on the reference machine (§3.4): a negated call whose search takes more sub-steps
+/// than one step may take is decided after the steps it needs, and one whose search never
+/// ends leaves its task searching, by the rule's self-loop, while another task goes on.
+#[test]
+fn a_negated_call_is_decided_by_its_whole_search_and_a_divergent_one_searches_on() {
+    let src = "Ext: out : ch(int)\n\
+               pred down : +int\n\
+               down(n) :- ord::lt(0, n) . (∃m:int) int::sub(n, 1, m) . down(m) . 0\n\
+               pred nd : +int\n\
+               nd(n) :- ¬down(n) . 0\n\
+               pred spin : +int\n\
+               spin(x) :- spin(x) . 0\n\
+               pred nspin : +int\n\
+               nspin(x) :- ¬spin(x) . 0\n";
+    // The search of `down(40000)` fails after some 200,000 sub-steps, two steps' worth.
+    let long = program("nd.sl", &format!("{src}main = if nd(40000) then out⟨1⟩ . 0 else out⟨2⟩ . 0\n"));
+    let ran = streamlog(&["ref", "run", &long, "--max-steps", "1000"], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!1\n"), "{}", ran.stderr);
+    let main = "main = (if nspin(1) then out⟨1⟩ . 0 else out⟨2⟩ . 0) | out⟨3⟩ . 0\n";
+    let forever = program("nspin.sl", &format!("{src}{main}"));
+    let ran = streamlog(&["ref", "run", &forever, "--max-steps", "20"], "");
+    assert_eq!((ran.status, ran.stdout.as_str()), (5, "out!3\n"), "{}", ran.stderr);
 }
 
 #[test]
@@ -424,11 +450,19 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     let cases = 78 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
-    for (machine, cases) in [("pim", cases + 6), ("psi", cases)] {
+    // The cases of specification v0.12 (B28–B34; G22–G31 and G33 per operator, G24 without
+    // `all`; G32 with the four scripts of G12, for `tabled all` and `@gpu all`): the
+    // reference machine runs them, the parallel runtime not yet (W5), where `@gpu all` of
+    // G32 would run in both batch shapes.
+    let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
+    let v012_pim = 7 + (10 * 3 + 2) + 4 * 3;
+    for (machine, cases, deferred) in [("pim", cases + 6, v012_pim), ("psi", cases + v012_psi, 0)] {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
         assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);
         assert!(!ran.stdout.contains("FAIL"), "{machine}:\n{}", ran.stdout);
+        let line = format!("{deferred} cases of specification v0.12 not yet run on this machine");
+        assert_eq!(ran.stdout.contains(&line), deferred > 0, "{machine}:\n{}", ran.stdout);
     }
 }
 

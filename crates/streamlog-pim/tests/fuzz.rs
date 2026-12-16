@@ -64,6 +64,15 @@ const OPS: [&str; 3] = ["all", "tabled all", "@gpu all"];
 /// The local variables that the bulk cases of a case table use (as in `batching.rs`).
 const BULK_PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pair(node, node))) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
 
+/// The further local variables of the bulk cases of v0.12 (`bulk/cases-v012.txt`).
+const BULK_PREFIX_V012: &str = "(∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node) (∃k:int)";
+
+/// The fixture of the v0.12 cases of a suite (`fixtures/<suite>-v012.sl`), after a line break.
+fn fixture_v012(root: &Path, suite: &str) -> String {
+    let text = std::fs::read_to_string(root.join("fixtures").join(format!("{suite}-v012.sl"))).unwrap();
+    format!("\n{text}")
+}
+
 /// A program, once for each operator if it has `OP`.
 fn push(out: &mut Vec<(String, String)>, name: String, src: String) {
     if src.contains("OP") {
@@ -101,25 +110,34 @@ fn conformance(root: &Path, out: &mut Vec<(String, String)>) {
             }
             match path.extension().and_then(|e| e.to_str()) {
                 Some("sl" | "kl1") => {
-                    let over = text
-                        .split("over fixtures/")
-                        .nth(1)
-                        .and_then(|rest| rest.split(".sl").next())
-                        .and_then(fixture);
-                    let src = match over {
-                        Some(fixture) => format!("{fixture}\n{text}"),
-                        None => text,
-                    };
-                    push(out, file, src);
+                    // The fixtures its first line names (`over fixtures/bulk.sl and
+                    // fixtures/bulk-v012.sl`), in order.
+                    let head = text.lines().next().unwrap_or_default();
+                    let over: Vec<String> = head
+                        .split("fixtures/")
+                        .skip(1)
+                        .filter_map(|rest| rest.split(".sl").next())
+                        .filter_map(fixture)
+                        .collect();
+                    push(out, file, format!("{}\n{text}", over.join("\n")));
                 }
                 Some("txt") => {
-                    let Some(fixture) = fixture(&suite) else { continue };
+                    let Some(mut fixture) = fixture(&suite) else { continue };
+                    // The cases of v0.12 have a fixture of their own besides the suite's.
+                    let v012 = file.ends_with("-v012.txt");
+                    if v012 {
+                        fixture.push_str(&fixture_v012(root, &suite));
+                    }
                     for line in text.lines().filter(|l| !l.starts_with('%') && !l.trim().is_empty()) {
                         let fields: Vec<&str> = line.split(" | ").collect();
                         if fields.len() < 3 {
                             continue;
                         }
-                        let prefix = if suite == "bulk" { BULK_PREFIX } else { "" };
+                        let prefix = match (suite.as_str(), v012) {
+                            ("bulk", false) => BULK_PREFIX.to_string(),
+                            ("bulk", true) => format!("{BULK_PREFIX} {BULK_PREFIX_V012}"),
+                            _ => String::new(),
+                        };
                         let src = format!("{fixture}\nmain = {prefix} {}\n", fields[2]);
                         push(out, format!("{file}, case {}", fields[0]), src);
                     }
@@ -384,13 +402,19 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
 fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
     let code = match streamlog_pim::load(prog) {
         Ok(code) => code,
-        // What specification v0.12 adds is checked and not yet run (W5): both machines must
-        // refuse it, and say so; such a run has no conclusion.
+        // What specification v0.12 adds the runtime does not run yet (W5) and says so; the
+        // reference machine runs it, with the validator after every transition. Such a run
+        // has no conclusion about the runtime.
         Err(e) if e.to_string().contains("v0.12") => {
-            return match streamlog_core::deep(|| Psi::new(prog).err()) {
-                Some(why) if why.contains("v0.12") => Ok(None),
-                _ => Err(format!("the runtime refuses what v0.12 adds, and the reference does not: {e}")),
-            };
+            return streamlog_core::deep(|| {
+                let reference =
+                    Psi::new(prog).map_err(|e| format!("accepted, but the reference refuses it: {e}"))?;
+                let mut state = reference.initial();
+                let mut observe = |s: &State, _: &Fired| validate(&reference, s);
+                run(&reference, &mut state, &Schedule::Random(seed), &mut Silent, 3_000, &mut observe)
+                    .map_err(|e| format!("the reference machine: {e}"))?;
+                Ok(None)
+            });
         }
         Err(e) => return Err(format!("accepted, but the runtime refuses it: {e}")),
     };

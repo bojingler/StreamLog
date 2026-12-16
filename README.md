@@ -10,9 +10,9 @@ and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
 (StreamLog Formal Specification v0.12). That document is normative. Everything else in this
-repository implements it, tests it, or proves things about it. The machines run v0.11;
-what v0.12 adds (negation, aggregates, a wider bulk fragment) is checked and not yet run
-(*Status*).
+repository implements it, tests it, or proves things about it. What v0.12 adds (negation,
+aggregates, a wider bulk fragment) is checked, and run by the reference machine; the
+parallel runtime and the bulk engine follow (*Status*).
 
 ## A taste
 
@@ -122,8 +122,9 @@ What the language has:
 
 ## Status
 
-Version `0.2.23`, twenty-three pushes after the second alpha release `0.2.0`, implementing
-specification v0.11, with the checker of v0.12 (`streamlog --version` names the build). An alpha release `0.x.0`
+Version `0.2.24`, twenty-four pushes after the second alpha release `0.2.0`, implementing
+specification v0.11, with the checker and the reference machine of v0.12 (`streamlog
+--version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -131,10 +132,10 @@ program that is accepted keeps its meaning.
 | Part | State |
 | --- | --- |
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
-| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N55 of §2.6 and the notation cases O1–O41 pass. Negated calls, aggregates, stratification and the flat fragment of v0.12 are checked; no machine runs them yet, and a program that needs them is refused at load with a message |
-| **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, with the typing of the state checked after every transition |
-| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works; every normative case passes on 1 to 16 workers, every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
-| **Delta**, the bulk engine, and its devices | works; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
+| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N55 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12 |
+| **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 included (B28–B34, G22–G33), with the typing of the state checked after every transition |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and refuses what v0.12 adds with a message; every normative case of v0.11 passes on 1 to 16 workers, every run of the generated programs is an execution of the reference machine, and the wake protocol is model-checked |
+| **Delta**, the bulk engine, and its devices | works for v0.11; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`), under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |

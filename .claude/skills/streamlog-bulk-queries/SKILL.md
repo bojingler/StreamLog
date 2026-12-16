@@ -46,9 +46,11 @@ That is the fragment both machines and every device run today. Specification v0.
 it to *flat* predicates: inputs of type `+set(ρ)` for a row type `ρ` (relation
 parameters, read only with `member` or passed on), arithmetic and other computing
 built-ins, negated calls and aggregates, with values computed only outside recursion.
-`streamlog check` already judges programs by the wider rule, but a program that needs it
-is refused when it is run, with a message saying so, until a later release evaluates it.
-Stay inside the three conditions above for programs that must run now.
+`streamlog check` judges programs by the wider rule, and `streamlog ref run` (the
+reference machine) evaluates them; `streamlog run`, `explain` and `plan` refuse such a
+query with a message saying so, until a later release evaluates it on the bulk engine.
+Stay inside the three conditions above for programs that must run on the parallel runtime
+or a device now.
 
 A test keeps or drops a row by the canonical order and binds nothing, so its variables
 must be bound by the calls before it. Written as an operator or as the built-in, it is

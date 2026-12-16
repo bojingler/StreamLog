@@ -79,6 +79,10 @@ impl Default for Options {
 const OPERATORS: [&str; 3] = ["all", "tabled all", "@gpu all"];
 /// The binders the single-component cases of §5.1 are written under.
 const PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node)) (∃sp:set(pair(node, node))) (∃ss:set(string)) (∃w:string) (∃x:node) (∃y:node) (∃z:node)";
+/// The binders the cases G22–G33 of §5.1 (specification v0.12) are written under, besides
+/// [`PREFIX`]: their sets of pairs with numbers and of numbers, and their variables `n`,
+/// `m` and `k` (`bulk/cases-v012.txt`).
+const PREFIX_V012: &str = "(∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node) (∃k:int)";
 /// The bound on the exploration of the reference machine, in states.
 const STATES: usize = 2_000_000;
 /// The bound on a run of the reference machine under its fair scheduler, in transitions.
@@ -118,7 +122,7 @@ fn rows(table: &str) -> Result<Vec<(String, String, String)>, String> {
 fn operators(name: &str, program: &str) -> Vec<&'static str> {
     if !program.contains("OP") {
         vec![""] // G16: written with `all`
-    } else if name == "G11" {
+    } else if name == "G11" || name == "G24" || name == "G32" {
         vec!["tabled all", "@gpu all"] // no completed trace under `all` (Theorem 4(c))
     } else {
         OPERATORS.to_vec()
@@ -383,9 +387,16 @@ fn fair_run(machine: &streamlog_psi::Machine<'_>, items: &[Item]) -> Result<Stri
 struct Report {
     cases: usize,
     failed: usize,
+    /// Cases of what specification v0.12 adds, which this machine does not run yet (W5).
+    deferred: usize,
 }
 
 impl Report {
+    fn not_yet(&mut self, name: &str) {
+        self.deferred += 1;
+        println!("--    {name:<42} not yet run on this machine (specification v0.12)");
+    }
+
     fn case(&mut self, name: &str, result: Result<String, String>) {
         self.cases += 1;
         match result {
@@ -404,6 +415,22 @@ struct Suite<'o> {
 }
 
 impl Suite<'_> {
+    /// Whether this machine runs what specification v0.12 adds: the reference machine does
+    /// (since 0.2.24), the parallel runtime not yet (W5, slice 3).
+    fn runs_v012(&self) -> bool {
+        self.options.target == Target::Psi
+    }
+
+    /// The fixtures, one after the other.
+    fn fixtures(&self, names: &[&str]) -> Result<String, String> {
+        let mut out = String::new();
+        for name in names {
+            out.push_str(&self.read(name)?);
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
     fn read(&self, name: &str) -> Result<String, String> {
         let path = self.options.dir.join(name);
         streamlog_syntax::read_source(&path).map_err(|e| format!("{}: {e}", path.display()))
@@ -572,9 +599,13 @@ impl Suite<'_> {
     }
 
     /// A case table whose cases run under the uncontrolled harness: B (§5.3), S (§5.2).
-    fn table(&mut self, fixture: &str, table: &str) -> Result<(), String> {
-        let fixture = self.read(fixture)?;
+    fn table(&mut self, fixtures: &[&str], table: &str, v012: bool) -> Result<(), String> {
+        let fixture = self.fixtures(fixtures)?;
         for (name, p0, script) in rows(&self.read(table)?)? {
+            if v012 && !self.runs_v012() {
+                self.report.not_yet(&name);
+                continue;
+            }
             let result = self
                 .subject(&format!("{fixture}\nmain = {p0}\n"))
                 .and_then(|subject| subject.uncontrolled(&script));
@@ -610,11 +641,19 @@ impl Suite<'_> {
 
     /// The single-component cases of §5.1: the default script of the controlled harness
     /// gives the required events, and so does every run under the machine's own scheduling.
-    fn bulk_table(&mut self) -> Result<(), String> {
-        let fixture = self.read("fixtures/bulk.sl")?;
-        for (name, program, events) in rows(&self.read("bulk/cases.txt")?)? {
+    fn bulk_table(&mut self, fixtures: &[&str], cases: &str, prefix: &str, v012: bool) -> Result<(), String> {
+        let fixture = self.fixtures(fixtures)?;
+        for (name, program, events) in rows(&self.read(cases)?)? {
             for op in operators(&name, &program) {
-                let src = format!("{fixture}\nmain = {PREFIX} {}\n", program.replace("OP", op));
+                if v012 && !self.runs_v012() {
+                    self.report.not_yet(&if op.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name} with {op}")
+                    });
+                    continue;
+                }
+                let src = format!("{fixture}\nmain = {prefix} {}\n", program.replace("OP", op));
                 let result = self.subject(&src).and_then(|subject| {
                     let required = subject.events(&events)?;
                     let (trace, batched) = subject.default_script(&[], &[])?;
@@ -657,8 +696,8 @@ impl Suite<'_> {
 
     /// A case with scripts of its own and a batch-shape set: G12, G17. A backend that
     /// batches runs each script in both shapes; that is `@gpu all` on the parallel runtime.
-    fn scripted(&mut self, name: &str, file: &str) -> Result<(), String> {
-        let fixture = self.read("fixtures/bulk.sl")?;
+    fn scripted(&mut self, name: &str, fixtures: &[&str], file: &str, v012: bool) -> Result<(), String> {
+        let fixture = self.fixtures(fixtures)?;
         let case = self.read(file)?;
         let labels = directive(&case, "labels").ok_or(format!("{file}: no `% labels:` directive"))?;
         let labels: Vec<&str> = labels.split_whitespace().collect();
@@ -666,7 +705,7 @@ impl Suite<'_> {
             .ok_or(format!("{file}: no `% batch-shape:` directive"))
             .and_then(|set| parse_queries(&set))?;
         let events = named(&case, "events");
-        for op in OPERATORS {
+        for op in operators(name, &case) {
             let batching = self.options.target == Target::Pim && op == "@gpu all";
             let shapes: Vec<(&str, Batching, Shape)> = if batching {
                 vec![
@@ -678,6 +717,10 @@ impl Suite<'_> {
             };
             for (script_name, script) in named(&case, "script") {
                 for (shape_name, batching, shape) in &shapes {
+                    if v012 && !self.runs_v012() {
+                        self.report.not_yet(&format!("{name} {script_name} with {op}{shape_name}"));
+                        continue;
+                    }
                     let result =
                         self.subject(&format!("{fixture}\n{}", case.replace("OP", op))).and_then(|subject| {
                             let required = events
@@ -705,16 +748,20 @@ impl Suite<'_> {
     fn all(&mut self) -> Result<(), String> {
         self.static_cases()?;
         self.examples()?;
-        self.table("fixtures/controls.sl", "controls/cases.txt")?;
-        self.table("fixtures/spawn.sl", "spawn/cases.txt")?;
+        self.table(&["fixtures/controls.sl"], "controls/cases.txt", false)?;
+        self.table(&["fixtures/controls.sl", "fixtures/controls-v012.sl"], "controls/cases-v012.txt", true)?;
+        self.table(&["fixtures/spawn.sl"], "spawn/cases.txt", false)?;
         self.per_operator("S7", "spawn/S7.sl")?;
-        self.table("fixtures/contract.sl", "contract/cases.txt")?;
+        self.table(&["fixtures/contract.sl"], "contract/cases.txt", false)?;
         self.file("C7", "fixtures/contract.sl", "contract/C7.sl")?;
         self.file("C8", "fixtures/contract.sl", "contract/C8.sl")?;
-        self.bulk_table()?;
+        self.bulk_table(&["fixtures/bulk.sl"], "bulk/cases.txt", PREFIX, false)?;
+        let v012 = ["fixtures/bulk.sl", "fixtures/bulk-v012.sl"];
+        self.bulk_table(&v012, "bulk/cases-v012.txt", &format!("{PREFIX} {PREFIX_V012}"), true)?;
         self.g10()?;
-        self.scripted("G12", "bulk/G12.sl")?;
-        self.scripted("G17", "bulk/G17.sl")?;
+        self.scripted("G12", &["fixtures/bulk.sl"], "bulk/G12.sl", false)?;
+        self.scripted("G17", &["fixtures/bulk.sl"], "bulk/G17.sl", false)?;
+        self.scripted("G32", &v012, "bulk/G32.sl", true)?;
         self.file("G19", "fixtures/bulk.sl", "bulk/G19.sl")?;
         self.notation()
     }
@@ -749,13 +796,18 @@ pub fn conform(options: &Options) -> ExitCode {
             }
         }
     }
-    let mut suite = Suite { options, report: Report { cases: 0, failed: 0 } };
+    let mut suite = Suite { options, report: Report { cases: 0, failed: 0, deferred: 0 } };
     if let Err(why) = suite.all() {
         eprintln!("streamlog: {why}");
         return ExitCode::from(66);
     }
-    let Report { cases, failed } = suite.report;
+    let Report { cases, failed, deferred } = suite.report;
     println!("{cases} cases, {failed} failed");
+    if deferred > 0 {
+        println!(
+            "{deferred} cases of specification v0.12 not yet run on this machine (W5: the parallel runtime and the bulk engine follow the reference machine)"
+        );
+    }
     if options.target == Target::Psi {
         println!(
             "note: the reference machine evaluates each bulk query when its task is committed and \
