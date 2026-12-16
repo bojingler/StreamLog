@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::reach;
 use streamlog_core::{
-    Goal, Mode, PredKind, Program, PureClause, Subst, Symbol, Term, Ty, Var, builtin, canon_cmp, mgu,
+    AggKind, Goal, Mode, PredKind, Program, PureClause, Query, Subst, Symbol, Term, Ty, Var, builtin,
+    canon_cmp, mgu,
 };
 
 /// An interpretation `I ⊆ B_p`: for each predicate of `Reach(p)`, a set of constant tuples.
@@ -61,8 +62,9 @@ fn solve(goal: &Goal, env: Subst, interp: &Interp, out: &mut Vec<Subst>) -> Resu
     Ok(())
 }
 
-/// Until the reference machine evaluates extensions by strata (v0.12, W5 slice 2).
-const V012: &str = "the reference machine does not evaluate negated calls and aggregates in `ext(p)` yet (specification v0.12)";
+/// `ext` and `ext_literal` evaluate the fragment of v0.11 by `T_p`; a predicate that needs
+/// v0.12 is evaluated by components ([`ext_at`]).
+const V012: &str = "a negated call or an aggregate is evaluated by components (`ext_at`), not by `T_p` (specification v0.12)";
 
 /// `env` followed by `eta`, where `eta` binds variables that `env` leaves free.
 fn compose(env: &Subst, eta: &Subst) -> Subst {
@@ -157,6 +159,9 @@ pub fn stages_within(
     budget: u64,
     stop: &mut dyn FnMut() -> bool,
 ) -> Result<Staged, String> {
+    if streamlog_check::needs_v012(prog, p) {
+        return stages_by_components(prog, p, budget, stop);
+    }
     let preds = reach(prog, p);
     let mut interp: Interp = preds.iter().map(|q| (q.clone(), BTreeSet::new())).collect();
     let mut stages: Stages = preds.iter().map(|q| (q.clone(), BTreeMap::new())).collect();
@@ -185,11 +190,29 @@ pub fn stages_within(
 }
 
 /// A premise of a step of a derivation: an atom of a predicate, derived in turn, or a test
-/// of a built-in, which holds.
+/// of a built-in, which holds; and with specification v0.12, a negated call, whose atom has
+/// no row, and an aggregate.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Premise {
     Atom(Symbol, Vec<Term>),
+    /// A built-in under the clause instance, outputs included: it holds.
     Test(Symbol, Vec<Term>),
+    /// The atom of a negated call: it is not in the extension of its predicate.
+    Absent(Symbol, Vec<Term>),
+    Aggregate(Aggregated),
+}
+
+/// An aggregate `(t = agg{z̄ | q(ū)})` under a clause instance: `args` is `ū` with the
+/// tuple variables `z̄` free, `value` what the aggregate gives, and `members` the rows of
+/// `q` its tuples come from, each an atom derived in turn (for `member`, none).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Aggregated {
+    pub kind: AggKind,
+    pub tuple: Vec<Var>,
+    pub atom: Symbol,
+    pub args: Vec<Term>,
+    pub value: Term,
+    pub members: Vec<Vec<Term>>,
 }
 
 /// How an atom is derived: the clause (its index among the predicate's clauses, for a table
@@ -219,9 +242,8 @@ fn solve_below(
         }
         Goal::Exists(_, _, rest) => solve_below(rest, env, stages, below, out)?,
         Goal::Call(q, rest) if builtin(q.pred.as_str()).is_some() => {
-            let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
-            if test_holds(&q.pred, &args)? {
-                solve_below(rest, env, stages, below, out)?;
+            for eta in builtin_answers(q, &env)? {
+                solve_below(rest, compose(&env, &eta), stages, below, out)?;
             }
         }
         Goal::Call(q, rest) => {
@@ -232,20 +254,130 @@ fn solve_below(
                 }
             }
         }
-        Goal::Not(..) | Goal::Agg(..) => return Err(V012.into()),
+        // A negated call and an aggregate read predicates of components below, which are
+        // complete and of lower stages (`stages_by_components`): every row counts.
+        Goal::Not(q, rest) => {
+            if absent(q, &env, stages)? {
+                solve_below(rest, env, stages, below, out)?;
+            }
+        }
+        Goal::Agg(a, rest) => {
+            if let Some(found) = aggregated(a, &env, stages)? {
+                if let Some(eta) = mgu(&env.apply(&a.dest), &found.value) {
+                    solve_below(rest, compose(&env, &eta), stages, below, out)?;
+                }
+            }
+        }
     }
     Ok(())
 }
 
+/// The answers of a built-in under `env`, whose inputs are values there: a substitution of
+/// its outputs per completion (one, empty, for a test that holds).
+fn builtin_answers(q: &Query, env: &Subst) -> Result<Vec<Subst>, String> {
+    let b = builtin(q.pred.as_str()).ok_or_else(|| format!("`{}` is not a built-in", q.pred))?;
+    let (mut ins, mut outs) = (Vec::new(), Vec::new());
+    for ((m, _), a) in b.params.iter().zip(&q.args) {
+        match m {
+            Mode::In => ins.push(env.apply(a)),
+            Mode::Out => outs.push(env.apply(a)),
+        }
+    }
+    if let Some(a) = ins.iter().find(|a| !a.is_ground()) {
+        return Err(format!("`{}` is reached with the input `{a}` unbound: not well-moded", q.pred));
+    }
+    Ok(b.completions(&ins)?
+        .into_iter()
+        .filter_map(|w| mgu(&Term::Tup(outs.clone()), &Term::Tup(w)))
+        .collect())
+}
+
+/// Whether the atom of a negated call, ground under `env`, has no row (or, for a built-in,
+/// does not hold).
+fn absent(q: &Query, env: &Subst, stages: &Stages) -> Result<bool, String> {
+    let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+    if let Some(a) = args.iter().find(|a| !a.is_ground()) {
+        return Err(format!("the negated call of `{}` is reached with `{a}` unbound", q.pred));
+    }
+    if builtin(q.pred.as_str()).is_some() {
+        return Ok(builtin_answers(q, env)?.is_empty());
+    }
+    Ok(!stages.get(&q.pred).is_some_and(|rows| rows.contains_key(&args)))
+}
+
+/// The aggregate under `env`: its tuples are those of the rows of its atom's predicate (or
+/// the answers of `member`) that agree with `env` outside the tuple variables. `None` where
+/// the aggregate has no value (`min` and `max` of no tuple).
+fn aggregated(
+    a: &streamlog_core::Aggregate,
+    env: &Subst,
+    stages: &Stages,
+) -> Result<Option<Aggregated>, String> {
+    // The tuple variables are bound in the atom only: free there, whatever `env` says.
+    let inner = Subst(
+        env.0
+            .iter()
+            .filter(|(x, _)| !a.tuple.iter().any(|(z, _)| z == *x))
+            .map(|(x, t)| (x.clone(), t.clone()))
+            .collect(),
+    );
+    let args: Vec<Term> = a.atom.args.iter().map(|u| inner.apply(u)).collect();
+    let mut answers: Vec<(Subst, Option<Vec<Term>>)> = Vec::new();
+    if builtin(a.atom.pred.as_str()).is_some() {
+        answers.extend(builtin_answers(&a.atom, &inner)?.into_iter().map(|eta| (eta, None)));
+    } else {
+        for row in stages.get(&a.atom.pred).into_iter().flatten().map(|(row, _)| row) {
+            if let Some(eta) = mgu(&Term::Tup(args.clone()), &Term::Tup(row.clone())) {
+                answers.push((eta, Some(row.clone())));
+            }
+        }
+    }
+    let mut tuples: Vec<Vec<Term>> = Vec::new();
+    let mut members = Vec::new();
+    for (eta, row) in answers {
+        let tuple: Vec<Term> = a.tuple.iter().map(|(z, _)| eta.apply(&Term::Var(z.clone()))).collect();
+        if !tuple.iter().all(Term::is_ground) {
+            return Err(format!(
+                "an answer of `{}` leaves a tuple variable without a value (spec/ERRATA.md, E2)",
+                a.atom.pred
+            ));
+        }
+        if !tuples.contains(&tuple) {
+            tuples.push(tuple);
+        }
+        members.extend(row);
+    }
+    let Some(value) = crate::search::aggregate(a.kind, a.tuple.first().map(|(_, t)| t), &tuples)? else {
+        return Ok(None);
+    };
+    members.sort_by(|x, y| canon_cmp(&Term::Tup(x.clone()), &Term::Tup(y.clone())));
+    Ok(Some(Aggregated {
+        kind: a.kind,
+        tuple: a.tuple.iter().map(|(z, _)| z.clone()).collect(),
+        atom: a.atom.pred.clone(),
+        args,
+        value,
+        members,
+    }))
+}
+
 /// The premises of a clause body under `env`, in the order of the body.
-fn premises(goal: &Goal, env: &Subst, out: &mut Vec<Premise>) {
+fn premises(goal: &Goal, env: &Subst, stages: &Stages, out: &mut Vec<Premise>) -> Result<(), String> {
     let mut at = goal;
     loop {
         match at {
-            Goal::True => return,
-            // Not reached: `explain` refuses programs with these goals (v0.12, W5 slice 2).
-            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
-                at = rest
+            Goal::True => return Ok(()),
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => at = rest,
+            Goal::Not(q, rest) => {
+                out.push(Premise::Absent(q.pred.clone(), q.args.iter().map(|a| env.apply(a)).collect()));
+                at = rest;
+            }
+            Goal::Agg(a, rest) => {
+                let found = aggregated(a, env, stages)?.ok_or_else(|| {
+                    format!("an aggregate of `{}` has no value: an internal error", a.atom.pred)
+                })?;
+                out.push(Premise::Aggregate(found));
+                at = rest;
             }
             Goal::Call(q, rest) => {
                 let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
@@ -270,25 +402,27 @@ fn step(prog: &Program, stages: &Stages, q: &Symbol, row: &[Term], k: usize) -> 
         let Some(env) = mgu(&head, &head_row) else { continue };
         let mut envs = Vec::new();
         solve_below(&clause.body, env, stages, k, &mut envs)?;
-        let least = envs
-            .iter()
-            .map(|env| {
-                let mut ps = Vec::new();
-                premises(&clause.body, env, &mut ps);
-                ps
-            })
-            .min_by(|a, b| {
-                let tup = |ps: &[Premise]| {
-                    Term::Tup(
-                        ps.iter()
-                            .map(|p| match p {
-                                Premise::Atom(_, args) | Premise::Test(_, args) => Term::Tup(args.clone()),
-                            })
-                            .collect(),
-                    )
-                };
-                canon_cmp(&tup(a), &tup(b))
-            });
+        let mut candidates = Vec::with_capacity(envs.len());
+        for env in &envs {
+            let mut ps = Vec::new();
+            premises(&clause.body, env, stages, &mut ps)?;
+            candidates.push(ps);
+        }
+        let least = candidates.into_iter().min_by(|a, b| {
+            let tup = |ps: &[Premise]| {
+                Term::Tup(
+                    ps.iter()
+                        .map(|p| match p {
+                            Premise::Atom(_, args) | Premise::Test(_, args) | Premise::Absent(_, args) => {
+                                Term::Tup(args.clone())
+                            }
+                            Premise::Aggregate(found) => found.value.clone(),
+                        })
+                        .collect(),
+                )
+            };
+            canon_cmp(&tup(a), &tup(b))
+        });
         if let Some(premises) = least {
             return Ok(Step { clause: i, stage: k, premises });
         }
@@ -316,8 +450,12 @@ pub fn derivations(
         };
         let step = step(prog, stages, &q, &row, k)?;
         for p in &step.premises {
-            if let Premise::Atom(r, args) = p {
-                work.push((r.clone(), args.clone()));
+            match p {
+                Premise::Atom(r, args) => work.push((r.clone(), args.clone())),
+                Premise::Aggregate(found) => {
+                    work.extend(found.members.iter().map(|row| (found.atom.clone(), row.clone())));
+                }
+                Premise::Test(..) | Premise::Absent(..) => {}
             }
         }
         out.insert((q, row), step);
@@ -782,26 +920,7 @@ pub fn ext_at(prog: &Program, p: &Symbol, vs: &[Term]) -> Result<Vec<Vec<Term>>,
         let mut inner: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
         loop {
             // T_C is monotone in the relations of C: iterate until nothing changes.
-            let reading = Reading { prog, component: &component, inner: &inner, below: &below };
-            let mut next: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
-            for inst in &component {
-                for clause in clauses_of(prog, &inst.0) {
-                    let mut envs = Vec::new();
-                    reading.solve(&clause.body, clause_env(prog, &clause, inst), &mut envs)?;
-                    let outs = outputs(prog, &inst.0, clause.params.len());
-                    for env in envs {
-                        let row: Vec<Term> =
-                            outs.iter().map(|&i| env.apply(&Term::Var(clause.params[i].clone()))).collect();
-                        if !row.iter().all(Term::is_ground) {
-                            return Err(format!(
-                                "a clause of `{}` derives a non-ground atom: it is not well-moded",
-                                inst.0
-                            ));
-                        }
-                        next.get_mut(inst).expect("an instance of the component").insert(row);
-                    }
-                }
-            }
+            let next = component_step(prog, &component, &inner, &below)?;
             if next == inner {
                 break;
             }
@@ -810,4 +929,86 @@ pub fn ext_at(prog: &Program, p: &Symbol, vs: &[Term]) -> Result<Vec<Vec<Term>>,
         below.extend(inner);
     }
     Ok(sorted(&below.remove(&root).unwrap_or_default()))
+}
+
+/// One application of `T_C` to the relations `inner` of the component, with the
+/// components below complete in `below`.
+fn component_step(
+    prog: &Program,
+    component: &BTreeSet<Instance>,
+    inner: &Rels,
+    below: &Rels,
+) -> Result<Rels, String> {
+    let reading = Reading { prog, component, inner, below };
+    let mut next: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
+    for inst in component {
+        for clause in clauses_of(prog, &inst.0) {
+            let mut envs = Vec::new();
+            reading.solve(&clause.body, clause_env(prog, &clause, inst), &mut envs)?;
+            let outs = outputs(prog, &inst.0, clause.params.len());
+            for env in envs {
+                let row: Vec<Term> =
+                    outs.iter().map(|&i| env.apply(&Term::Var(clause.params[i].clone()))).collect();
+                if !row.iter().all(Term::is_ground) {
+                    return Err(format!(
+                        "a clause of `{}` derives a non-ground atom: it is not well-moded",
+                        inst.0
+                    ));
+                }
+                next.get_mut(inst).expect("an instance of the component").insert(row);
+            }
+        }
+    }
+    Ok(next)
+}
+
+/// [`stages_within`] for a predicate that only v0.12 makes eligible (`streamlog explain`):
+/// the components of its instances in an order of use, each by naive iteration with the
+/// components below complete, its stages counted on from where the components before it
+/// ended. A positive premise then always has a lower stage than its conclusion, and a
+/// negated call or an aggregate reads complete components of lower stages, so a step of a
+/// derivation exists for every atom ([`step`]). The root, the query's predicate, has no
+/// relation positions, and a relation argument is a relation parameter of its clause, so
+/// no instance it reaches has relation arguments: an atom is a predicate and a row of all
+/// its arguments, as before v0.12.
+fn stages_by_components(
+    prog: &Program,
+    p: &Symbol,
+    budget: u64,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Staged, String> {
+    let uses = instances(prog, &(p.clone(), Vec::new()))?;
+    if let Some((q, _)) = uses.keys().find(|(_, ws)| !ws.is_empty()) {
+        return Err(format!("`{q}` is reached with relation arguments, which derivations do not show"));
+    }
+    let mut stages: Stages = uses.keys().map(|(q, _)| (q.clone(), BTreeMap::new())).collect();
+    let (mut below, mut offset, mut spent) = (Rels::new(), 0, 0u64);
+    for component in components(&uses) {
+        let mut inner: Rels = component.iter().map(|i| (i.clone(), BTreeSet::new())).collect();
+        let mut k = 0;
+        loop {
+            if stop() {
+                return Ok(Staged::Stopped);
+            }
+            let next = component_step(prog, &component, &inner, &below)?;
+            spent = spent.saturating_add(next.values().map(|rows| rows.len() as u64).sum());
+            if spent > budget {
+                return Ok(Staged::Budget);
+            }
+            if next == inner {
+                break;
+            }
+            k += 1;
+            for ((q, _), rows) in &next {
+                let staged = stages.entry(q.clone()).or_default();
+                for row in rows {
+                    staged.entry(row.clone()).or_insert(offset + k);
+                }
+            }
+            inner = next;
+        }
+        offset += k;
+        below.extend(inner);
+    }
+    Ok(Staged::Done(stages))
 }

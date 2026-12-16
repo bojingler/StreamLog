@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use streamlog_core::{PredKind, Printer, Program, Style, Symbol, Term, Ty, canon_cmp};
-use streamlog_psi::ext::{Premise, Staged, Stages, Step, derivations, stages_within};
+use streamlog_psi::ext::{Aggregated, Premise, Staged, Stages, Step, derivations, stages_within};
 use streamlog_syntax::QUERY_FILE;
 use streamlog_syntax::data::{Column, Encoding, Format, decode};
 
@@ -134,21 +134,45 @@ fn node(
     if !step.premises.is_empty() && !shown.insert(key) {
         return Node { atom, by, at, repeated: true, premises: Vec::new() };
     }
-    let premises = step
-        .premises
-        .iter()
-        .map(|p| match p {
-            Premise::Atom(r, args) => node(places, steps, printer, shown, r, args),
-            Premise::Test(b, args) => Node {
-                atom: atom_text(printer, b, args),
-                by: "built-in".into(),
-                at: None,
-                repeated: false,
-                premises: Vec::new(),
-            },
-        })
-        .collect();
+    let premises = step.premises.iter().map(|p| premise_node(places, steps, printer, shown, p)).collect();
     Node { atom, by, at, repeated: false, premises }
+}
+
+/// The node of a premise: an atom with its derivation, a built-in that holds, a negated
+/// call whose atom has no row, or an aggregate with the rows its tuples come from.
+fn premise_node(
+    places: &mut Places,
+    steps: &BTreeMap<(Symbol, Vec<Term>), Step>,
+    printer: &mut Printer,
+    shown: &mut BTreeSet<(Symbol, Vec<Term>)>,
+    p: &Premise,
+) -> Node {
+    let leaf = |atom: String, by: String| Node { atom, by, at: None, repeated: false, premises: Vec::new() };
+    match p {
+        Premise::Atom(r, args) => node(places, steps, printer, shown, r, args),
+        Premise::Test(b, args) => leaf(atom_text(printer, b, args), "built-in".into()),
+        Premise::Absent(r, args) => {
+            leaf(format!("¬{}", atom_text(printer, r, args)), format!("no row of {r}"))
+        }
+        Premise::Aggregate(found) => {
+            let Aggregated { kind, tuple, atom, args, value, members } = found;
+            let vars: Vec<String> = tuple.iter().map(|z| printer.term(&Term::Var(z.clone()))).collect();
+            let vars = if vars.is_empty() { String::new() } else { format!("{} ", vars.join(", ")) };
+            let text = format!(
+                "{}{{{vars}| {}}} = {}",
+                kind.word(),
+                atom_text(printer, atom, args),
+                printer.term(value)
+            );
+            let by = match members.len() {
+                _ if streamlog_core::builtin(atom.as_str()).is_some() => format!("aggregate over {atom}"),
+                1 => format!("aggregate over 1 row of {atom}"),
+                n => format!("aggregate over {n} rows of {atom}"),
+            };
+            let premises = members.iter().map(|row| node(places, steps, printer, shown, atom, row)).collect();
+            Node { atom: text, by, at: None, repeated: false, premises }
+        }
+    }
 }
 
 /// The lines of a tree: the atom on the left, drawn with `├─`, `└─` and `│`, and what
@@ -298,16 +322,7 @@ pub(crate) fn explained(
         let roots: Vec<Node> = top
             .premises
             .iter()
-            .map(|p| match p {
-                Premise::Atom(r, args) => node(&mut places, &steps, &mut printer, &mut shown, r, args),
-                Premise::Test(b, args) => Node {
-                    atom: atom_text(&mut printer, b, args),
-                    by: "built-in".into(),
-                    at: None,
-                    repeated: false,
-                    premises: Vec::new(),
-                },
-            })
+            .map(|p| premise_node(&mut places, &steps, &mut printer, &mut shown, p))
             .collect();
         let values = vars.iter().zip(answer.iter()).map(|(x, v)| (x.clone(), printer.term(v))).collect();
         out.push(Answer { values, roots });
@@ -368,12 +383,6 @@ pub(crate) fn eligible_query(prog: &Program) -> Result<Symbol, String> {
             "explain shows derivations in ext(p), and the query is not over GPU-eligible predicates: {why}"
         )
     })?;
-    if streamlog_check::needs_v012(prog, &q) {
-        return Err(
-            "the query is over predicates that are GPU-eligible by specification v0.12 only (relation positions, computed values, negated calls or aggregates); ext(p) of those is not evaluated yet"
-                .to_string(),
-        );
-    }
     Ok(q)
 }
 

@@ -51,8 +51,9 @@ all` over such a predicate: `streamlog run` computes its extension when the quer
 asks, at the sets passed to its relation parameters, and keeps it for the run, so asking
 again with the same sets costs nothing. `@gpu all` over one runs on the reference machine
 only (`streamlog ref run`); `streamlog run` refuses it with a message saying so, until a
-later release evaluates it on the bulk engine, and `explain` and `plan` do not take such
-predicates yet. Stay inside the three
+later release evaluates it on the bulk engine, and `plan` (the bulk engine's evaluation)
+does not take such predicates yet; `explain` does, showing a negated call as `¬p(a)`, `no
+row of p`, and an aggregate with its value and the rows it ranges over. Stay inside the three
 conditions above for programs whose bulk queries must run on a device now. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both
 machines.

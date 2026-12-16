@@ -4,12 +4,12 @@
 //!
 //! The number of generated programs per property is `STREAMLOG_PROPERTY_RUNS` (default 150).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Name, Outcome, Proc, Program, Query, Supply, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible, eligible_v012};
 use streamlog_harness::run_default;
-use streamlog_psi::ext::{ext, ext_at, ext_literal};
+use streamlog_psi::ext::{Premise, Staged, derivations, ext, ext_at, ext_literal, stages_within};
 use streamlog_psi::search::{Traversal, stack_variant};
 use streamlog_psi::{
     ControlledRun, End, Environment, Fired, Machine, Schedule, Silent, State, run, show_trace, validate,
@@ -231,6 +231,66 @@ fn lemma_7_ext_is_the_least_fixpoint() {
         }
     }
     assert!(nonempty > 0);
+}
+
+/// `streamlog explain` of specification v0.12: on generated stratified programs with
+/// negated calls and aggregates, the atoms that get stages are exactly the extensions by
+/// components, and every atom has a derivation whose positive premises have lower stages,
+/// whose negated calls have no row, and whose aggregates range over rows that have stages.
+#[test]
+fn every_atom_of_a_v012_extension_has_a_derivation() {
+    let (mut atoms, mut negated, mut aggregated) = (0, 0, 0);
+    for seed in 0..runs() {
+        let fragment = eligible_v012(&mut Rng::new(seed));
+        let src = fragment.program(&fragment.queries[0], "tabled all");
+        let what = format!("v0.12 seed {seed}");
+        let prog = load(&src, &what);
+        for (p, _) in &fragment.preds {
+            let p = Symbol::new(p);
+            let Ok(Staged::Done(stages)) = stages_within(&prog, &p, u64::MAX, &mut || false) else {
+                panic!("{what}: no stages for `{p}`\n{src}")
+            };
+            let staged: BTreeSet<Vec<Term>> = stages[&p].keys().cloned().collect();
+            let expected: BTreeSet<Vec<Term>> = ext_at(&prog, &p, &[]).unwrap().into_iter().collect();
+            assert_eq!(staged, expected, "{what}: the atoms of `{p}` with stages are not ext({p})\n{src}");
+            for row in &staged {
+                let steps = derivations(&prog, &stages, &p, row)
+                    .unwrap_or_else(|e| panic!("{what}: `{p}` {row:?} has no derivation: {e}\n{src}"));
+                for ((q, r), step) in &steps {
+                    atoms += 1;
+                    assert_eq!(stages[q][r], step.stage, "{what}: the stage of `{q}` {r:?}");
+                    for premise in &step.premises {
+                        match premise {
+                            Premise::Atom(q2, r2) => assert!(
+                                stages[q2][r2] < step.stage,
+                                "{what}: a premise of `{q}` {r:?} has no lower stage\n{src}"
+                            ),
+                            Premise::Absent(q2, r2) => {
+                                negated += 1;
+                                assert!(
+                                    !stages.get(q2).is_some_and(|rows| rows.contains_key(r2)),
+                                    "{what}: a negated premise of `{q}` {r:?} has a row\n{src}"
+                                );
+                            }
+                            Premise::Aggregate(found) => {
+                                aggregated += 1;
+                                for m in &found.members {
+                                    assert!(
+                                        stages[&found.atom][m] < step.stage,
+                                        "{what}: `{}` {m:?}\n{src}",
+                                        found.atom
+                                    );
+                                }
+                            }
+                            Premise::Test(..) => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{atoms} steps of derivations checked, {negated} negated premises, {aggregated} aggregates");
+    assert!(atoms > 0 && negated > 0 && aggregated > 0, "the generated programs are not varied enough");
 }
 
 fn query_of(p: &Proc) -> Option<&Query> {

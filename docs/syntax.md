@@ -174,7 +174,9 @@ Notes.
   parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
   values of the relation positions, and keeps it for the run); an `@gpu all` over one runs
   on the reference machine only, and the parallel runtime refuses it with a message that
-  says so, until the bulk engine evaluates it.
+  says so, until the bulk engine evaluates it. `streamlog explain` shows the derivations of
+  their answers (0.2.27, *Explanations*); `streamlog plan`, which shows the bulk engine's
+  evaluation, refuses them until that engine evaluates them.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1126,13 +1128,42 @@ the file it is read from (*Tables read from files*), at its line there. A test o
 built-in is marked `built-in`. Files are named as the command was given them, so a
 relative root gives relative names.
 
+**Negated calls and aggregates** (specification v0.12, since 0.2.27). A negated call is a
+leaf: `¬dst(a)`, marked `no row of dst`. An aggregate shows its value and, below it, the
+rows its tuples come from, each derived in turn:
+
+```text
+$ streamlog explain graph.sl 'fan(a, n)'
+n = 3
+fan(a, 3)                      clause 1 of fan, graph.sl:14
+├─ src(a)                      clause 1 of src, graph.sl:8
+│  └─ edge(a, b)               table edge, graph.sl:3
+└─ count{y | path(a, y)} = 3   aggregate over 3 rows of path
+   ├─ path(a, b)               clause 1 of path, graph.sl:5
+   │  └─ edge(a, b)            table edge, graph.sl:3
+   ├─ path(a, c)               clause 1 of path, graph.sl:5
+   │  └─ edge(a, c)            table edge, graph.sl:3
+   └─ path(a, d)               clause 2 of path, graph.sl:6
+      ├─ edge(a, c)            table edge, graph.sl:3
+      └─ path(c, d)            clause 1 of path, graph.sl:5
+         └─ edge(c, d)         table edge, graph.sl:3
+```
+
+Such a program is evaluated by components (§3.6), each after those it reads, and the
+stages of a component are counted on from where those of the components before it ended:
+a negated call and an aggregate read components that are complete and of lower stages, and
+"least stage" means least in this count. A predicate with relation positions cannot be
+asked about directly (its relation arguments would have to be written in the query), so
+the derivations shown never pass one.
+
 **JSON.** `--json` prints one line per answer, `{"answer": {"Y": "c"}, "derivation":
 [node, …]}`, each node `{"atom": "path(a, c)", "by": "clause 2 of path", "at":
 "reach.sl:6", "premises": [node, …]}`, with `"as_above": true` for a repeated atom; values
 are written as in the text.
 
-The derivations are computed on the CPU by the reference machine's iteration of `T_p`,
-which keeps the stage of each atom; for a large table that takes as long as the iteration.
+The derivations are computed on the CPU by the reference machine's iteration of `T_p` (by
+components for v0.12), which keeps the stage of each atom; for a large table that takes as
+long as the iteration.
 
 ## Plans
 
@@ -1550,7 +1581,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.26 (alpha), commit 17f1d63, specification v0.11
+streamlog 0.2.27 (alpha), commit ed2034c, specification v0.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

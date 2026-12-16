@@ -1,6 +1,7 @@
 //! `streamlog explain` (docs/syntax.md, *Explanations*): one derivation per answer, of least
 //! stage, then the first clause, then the least premises; tables written and read from
-//! files located by their lines; repeated subtrees; tests of built-ins; JSON; statuses.
+//! files located by their lines; repeated subtrees; tests of built-ins; JSON; statuses;
+//! negated calls and aggregates of specification v0.12.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,4 +121,109 @@ fn json_lines_no_answer_and_queries_outside_ext() {
     let (status, _, err) = explain(&d, &["lists.kl1", "len([1, 2], N)"]);
     assert_eq!(status, Some(64), "{err}");
     assert!(err.contains("not over GPU-eligible predicates"), "{err}");
+}
+
+/// Specification v0.12: `root` negates a call, `fan` counts and `last` takes the greatest
+/// of the rows of a recursive predicate, which is complete before they read it.
+const V012: &str = "data node = a | b | c | d
+Ext: out : ch(int)
+table edge : −node × −node rows (a,b), (b,c), (c,d), (a,c)
+pred path : −node × −node
+path(x, y) :- edge(x, y) . 0
+path(x, y) :- (∃z:node) edge(x, z) . path(z, y) . 0
+pred src : −node
+src(x) :- (∃y:node) edge(x, y) . 0
+pred dst : −node
+dst(y) :- (∃x:node) edge(x, y) . 0
+pred root : −node
+root(x) :- src(x) . ¬dst(x) . 0
+pred fan : −node × −int
+fan(x, n) :- src(x) . (n = count{y:node | path(x, y)}) . 0
+pred last : −node × −node
+last(x, m) :- src(x) . (m = max{y:node | path(x, y)}) . 0
+P₀ = out⟨1⟩ . 0
+";
+
+#[test]
+fn negated_calls_and_aggregates_are_explained_by_what_they_read() {
+    let d = dir("v012");
+    std::fs::write(d.join("v012.sl"), V012).unwrap();
+    let (status, out, err) = explain(&d, &["v012.sl", "root(x)"]);
+    assert_eq!((status, err.as_str()), (Some(0), ""));
+    assert_eq!(
+        out,
+        "x = a
+root(a)            clause 1 of root, v012.sl:12
+├─ src(a)          clause 1 of src, v012.sl:8
+│  └─ edge(a, b)   table edge, v012.sl:3
+└─ ¬dst(a)         no row of dst
+"
+    );
+    let (status, out, _) = explain(&d, &["v012.sl", "fan(a, n)"]);
+    assert_eq!(status, Some(0));
+    assert_eq!(
+        out,
+        "n = 3
+fan(a, 3)                      clause 1 of fan, v012.sl:14
+├─ src(a)                      clause 1 of src, v012.sl:8
+│  └─ edge(a, b)               table edge, v012.sl:3
+└─ count{y | path(a, y)} = 3   aggregate over 3 rows of path
+   ├─ path(a, b)               clause 1 of path, v012.sl:5
+   │  └─ edge(a, b)            table edge, v012.sl:3
+   ├─ path(a, c)               clause 1 of path, v012.sl:5
+   │  └─ edge(a, c)            table edge, v012.sl:3
+   └─ path(a, d)               clause 2 of path, v012.sl:6
+      ├─ edge(a, c)            table edge, v012.sl:3
+      └─ path(c, d)            clause 1 of path, v012.sl:5
+         └─ edge(c, d)         table edge, v012.sl:3
+"
+    );
+    let (status, out, _) = explain(&d, &["v012.sl", "last(x, m)", "--answers", "2"]);
+    assert_eq!(status, Some(0));
+    assert_eq!(
+        out,
+        "x = a, m = d
+last(a, d)                   clause 1 of last, v012.sl:16
+├─ src(a)                    clause 1 of src, v012.sl:8
+│  └─ edge(a, b)             table edge, v012.sl:3
+└─ max{y | path(a, y)} = d   aggregate over 3 rows of path
+   ├─ path(a, b)             clause 1 of path, v012.sl:5
+   │  └─ edge(a, b)          table edge, v012.sl:3
+   ├─ path(a, c)             clause 1 of path, v012.sl:5
+   │  └─ edge(a, c)          table edge, v012.sl:3
+   └─ path(a, d)             clause 2 of path, v012.sl:6
+      ├─ edge(a, c)          table edge, v012.sl:3
+      └─ path(c, d)          clause 1 of path, v012.sl:5
+         └─ edge(c, d)       table edge, v012.sl:3
+
+x = b, m = d
+last(b, d)                   clause 1 of last, v012.sl:16
+├─ src(b)                    clause 1 of src, v012.sl:8
+│  └─ edge(b, c)             table edge, v012.sl:3
+└─ max{y | path(b, y)} = d   aggregate over 2 rows of path
+   ├─ path(b, c)             clause 1 of path, v012.sl:5
+   │  └─ edge(b, c)          table edge, v012.sl:3
+   └─ path(b, d)             clause 2 of path, v012.sl:6
+      ├─ edge(b, c)          table edge, v012.sl:3
+      └─ path(c, d)          clause 1 of path, v012.sl:5
+         └─ edge(c, d)       table edge, v012.sl:3
+"
+    );
+    let (status, out, _) = explain(&d, &["v012.sl", "fan(x, n)", "--json"]);
+    assert_eq!(status, Some(0));
+    assert_eq!(out.lines().count(), 3, "{out}");
+    for line in out.lines() {
+        assert!(streamlog_syntax::data::parse_json(line, 0).is_ok(), "{line}");
+    }
+    assert!(
+        out.contains(
+            r#"{"atom": "count{y | path(a, y)} = 3", "by": "aggregate over 3 rows of path", "premises": ["#
+        ),
+        "{out}"
+    );
+    // No answer: `d` is a destination.
+    assert_eq!(
+        explain(&d, &["v012.sl", "root(d)"]),
+        (Some(1), "no\n".into(), "streamlog: root(d) matches no row of root\n".into())
+    );
 }

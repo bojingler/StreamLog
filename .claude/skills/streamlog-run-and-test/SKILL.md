@@ -167,7 +167,9 @@ Use it when a `tabled all` or `@gpu all` returns a row you did not expect: the t
 which clause and which facts produced it. With variables (`'path(a, Y)'`) every answer is
 explained in order (`--answers <n>` for the first n); `--json` gives one JSON line per
 answer for tools. No answer prints `no` (status 1) and, on standard error, why: the atom
-that matches no row, or that the atoms match rows separately but never together. A query
+that matches no row, or that the atoms match rows separately but never together. A negated
+call in a derivation is a leaf, `¬dst(a)` with `no row of dst`; an aggregate shows its
+value, `count{y | path(a, y)} = 3`, with the rows it ranges over below it. A query
 over other predicates is refused (status 64): step through those with `ref explore` or the
 workspace server instead. The workspace server has the same as its tool `explain`, bounded
 by a `budget` of derived atoms.

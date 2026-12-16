@@ -327,6 +327,47 @@ fn explain_gives_one_derivation_per_answer_within_a_budget() {
     assert_eq!(result.get("isError").and_then(Json::as_bool), Some(true), "{}", reply.to_line());
 }
 
+/// Specification v0.12 through the server: a query, an explanation, and a run whose
+/// `tabled all` reads a negated call and an aggregate.
+const STRATA: &str = ":- data node = a | b | c.
+:- ext out : ch(set(node)).
+:- table edge(-node, -node) = {(a, b), (b, c)}.
+:- pred src(-node).
+src(X) :- edge(X, _).
+:- pred dst(-node).
+dst(Y) :- edge(_, Y).
+:- pred root(-node).
+root(X) :- src(X), not dst(X).
+:- pred wide(-node).
+wide(X) :- src(X), N = count{Y | edge(X, Y)}, N > 0.
+main :- S = tabled all(X : root(X)), out ! S.
+";
+
+#[test]
+fn queries_explanations_and_runs_of_negated_calls_and_aggregates() {
+    let root = workspace("strata", &[("strata.kl1", STRATA)]);
+    let mut s = Server::start(&root, &[]);
+    let (data, text) = s.call("check", r#"{"program":"strata.kl1"}"#);
+    assert_eq!(data.get("ok").and_then(Json::as_bool), Some(true), "{text}");
+    let (data, text) = s.call("query", r#"{"program":"strata.kl1","query":"wide(X)"}"#);
+    assert_eq!(str_of(&data, "state"), "exhausted", "{text}");
+    assert_eq!(text, "X = a\nX = b\n(no further answer)");
+    let (data, text) = s.call("explain", r#"{"program":"strata.kl1","query":"root(X)"}"#);
+    assert_eq!((str_of(&data, "state"), num_of(&data, "total")), ("explained", 1), "{text}");
+    assert!(text.contains("¬dst(a)") && text.contains("no row of dst"), "{text}");
+    let (data, text) = s.call("explain", r#"{"program":"strata.kl1","query":"wide(b)"}"#);
+    assert!(
+        text.contains("count{Y | edge(b, Y)} = 1") && text.contains("aggregate over 1 row of edge"),
+        "{text}"
+    );
+    assert_eq!(str_of(&data, "state"), "explained");
+    for machine in ["pim", "psi"] {
+        let (data, text) = s.call("run", &format!(r#"{{"program":"strata.kl1","machine":"{machine}"}}"#));
+        assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("halted", 0), "{text}");
+        assert_eq!(events(&data), ["out!{a}", "✓"], "{machine}: {text}");
+    }
+}
+
 #[test]
 fn an_open_query_keeps_the_program_it_was_asked_of() {
     let root = workspace("snapshot", &[("family.kl1", FAMILY)]);

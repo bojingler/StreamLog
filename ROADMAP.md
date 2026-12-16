@@ -361,12 +361,13 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.26`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
+`0.2.27`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
 at v0.12 (2026-12-15): negated calls and aggregates in pure clauses, stratification, and a
 wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
 computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
 the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime
-since `0.2.25`, and `tabled all` over the wider fragment there since `0.2.26`; `@gpu all`
+since `0.2.25`, `tabled all` over the wider fragment there since `0.2.26`, and `explain` of
+its derivations since `0.2.27`; `@gpu all`
 over it runs on the reference machine only, until the bulk engine evaluates it. The
 path below would take it through more versions to a closed one; how they are cut is
 its author's decision. No release has a date, and Beta takes the time that its claim

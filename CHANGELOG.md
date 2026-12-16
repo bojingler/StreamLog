@@ -10,15 +10,38 @@ the specification version it implements. The specification keeps its own change 
 
 ## [Unreleased]
 
-Version `0.2.26` (2026-12-16), the twenty-sixth push after the release `0.2.0`; `0.2.25` to
-`0.2.1` came before. The reference machine runs specification v0.12, which its author issued
-on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel runtime
-runs its negated calls and aggregates and `tabled all` over the predicates that only v0.12
-makes eligible; the bulk engine does not evaluate those yet, so the parallel runtime refuses
-an `@gpu all` over one, with a message. Work on `0.3.0` has begun: the proofs of the bulk
+Version `0.2.27` (2026-12-16), the twenty-seventh push after the release `0.2.0`; `0.2.26`
+to `0.2.1` came before. The reference machine runs specification v0.12, which its author
+issued on 2026-12-15 and which `spec/foundation_specification.md` holds, and the parallel
+runtime runs its negated calls and aggregates and `tabled all` over the predicates that only
+v0.12 makes eligible; `streamlog explain` shows their derivations. The bulk engine does not
+evaluate those predicates yet, so the parallel runtime refuses an `@gpu all` over one, with
+a message, and `streamlog plan` refuses them. Work on `0.3.0` has begun: the proofs of the bulk
 layer came first, the tools of 0.3 followed, as the owner decided them on 2026-12-15
 (ROADMAP, *Decided*, item 33), and v0.12 is being implemented in slices (ROADMAP, *0.3.0*,
 W5).
+
+### Added (0.2.27)
+
+- **`streamlog explain` of specification v0.12** (register C20, first part). A derivation
+  may pass negated calls, shown as leaves (`¬dst(a)`, `no row of dst`), and aggregates,
+  shown with their value and, below, the rows their tuples come from, each derived in turn
+  (`count{y | path(a, y)} = 3`, `aggregate over 3 rows of path`); the same in `--json` and
+  in the workspace server's tool `explain`. The reference machine computes the stages by
+  components (`streamlog_psi::ext::stages_within`), counting each component's stages on
+  from where those below it ended, so a positive premise always has a lower stage and the
+  derivation shown is still the one of least stage, first clause, least premises.
+  `streamlog plan` still refuses such predicates: it shows the bulk engine's evaluation,
+  which comes with W5 slice 4.
+- Tests: `tests/explain.rs` (`root`, `fan`, `last` of a graph: exact trees, JSON, no
+  answer); `tests/mcp.rs` (a KL1 program with `not` and `count` through the server's
+  `check`, `query`, `explain`, and `run` on both machines, whose `tabled all` reads both);
+  `streamlog-psi/tests/properties.rs` (on generated v0.12 programs, the atoms with stages are
+  exactly the extensions by components, and every atom has a derivation whose positive
+  premises have lower stages, whose negated calls have no row and whose aggregates range
+  over rows with lower stages: 1,347 steps at the default 150 programs). Faults injected
+  (stages not counted on across components; the absent check inverted) fail the property
+  and the explain tests.
 
 ### Added (0.2.26)
 
