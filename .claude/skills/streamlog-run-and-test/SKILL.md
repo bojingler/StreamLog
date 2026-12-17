@@ -55,11 +55,14 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
 ```
 
 `host::now(K, T)`, `host::after(K, Ms, F!)` (spawn it to race a timer), `host::random(K,
-N, X)`, `host::args(K, L)` and `host::env(K, Name, Y)` all go through the one server that
-`host::start(K)` spawns; pass `K` to every task that asks. Options: `--seed n` repeats the
-random numbers (the run prints the seed it used), `-- a b` passes arguments, and
-`--allow-env` lets the program read environment variables (otherwise the reply is
-`host::failed("not allowed")`). Replies are inputs: they arrive when the run waits, or
+N, X)`, `host::args(K, L)`, `host::env(K, Name, Y)`, `host::read_file(K, Path, Y)`,
+`host::write_file(K, Path, Text, Y)`, `host::append_file` and `host::list_dir` all go
+through the one server that `host::start(K)` spawns; pass `K` to every task that asks.
+Options: `--seed n` repeats the random numbers (the run prints the seed it used), `-- a b`
+passes arguments, `--allow-env` lets the program read environment variables, and
+`--allow-read dir` / `--allow-write dir` grant files inside a directory (neither `..` nor
+a symbolic link leads out). Without a grant the reply is `host::failed("not allowed")`:
+match it like any other reply, `host::text(S)` or `host::failed(Why)`. Replies are inputs: they arrive when the run waits, or
 at once with `--inputs eager`, which a timeout needs. `streamlog test` has no host: give
 the replies as `% input: host_in?host::rep(0, host::time(1000))` lines, numbered in the
 order the requests are made.

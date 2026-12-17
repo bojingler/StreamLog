@@ -1,21 +1,108 @@
 //! The host's side of the library module `host` (`lib/host.kl1`; `docs/syntax.md`,
 //! *Services of the host*): `run` and `ref run` answer each request a program sends on
 //! `host_out` with a reply on `host_in`. The clock, timers, random numbers, the
-//! program's arguments, and environment variables when `--allow-env` grants them. Replies
+//! program's arguments, environment variables when `--allow-env` grants them, and files
+//! in the directories `--allow-read` and `--allow-write` grant. Replies
 //! are inputs of the run (§3.2): delivered when the run waits, or as soon as the requester
 //! receives with `--inputs eager`.
 
 use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use streamlog_core::{Program, Symbol, Term};
 
 /// What the command line grants the host: the arguments after `--`, environment
-/// variables, and the seed of the random numbers.
+/// variables, the directories it may read and write, and the seed of the random numbers.
 #[derive(Clone, Debug, Default)]
 pub struct HostConfig {
     pub args: Vec<String>,
     pub allow_env: bool,
     pub seed: Option<u64>,
+    pub read: Vec<Grant>,
+    pub write: Vec<Grant>,
+}
+
+/// A directory granted by `--allow-read` or `--allow-write`: as given, made absolute, and
+/// resolved (symbolic links followed).
+#[derive(Clone, Debug)]
+pub struct Grant {
+    given: PathBuf,
+    real: PathBuf,
+}
+
+impl Grant {
+    /// The grant of a directory that exists; otherwise why not.
+    pub fn of(dir: &str) -> Result<Grant, String> {
+        let real = Path::new(dir).canonicalize().map_err(|e| format!("`{dir}`: {e}"))?;
+        if !real.is_dir() {
+            return Err(format!("`{dir}` is not a directory"));
+        }
+        Ok(Grant { given: absolute(Path::new(dir)), real })
+    }
+}
+
+/// The path made absolute against the working directory, with `.` and `..` taken out as
+/// written (no link is followed).
+fn absolute(path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Why an operation on a file failed, as the program sees it.
+fn why(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "not found".into(),
+        std::io::ErrorKind::PermissionDenied => "permission denied".into(),
+        std::io::ErrorKind::IsADirectory => "a directory".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// The file `path` names, if it lies inside one of the `grants`, links followed; for a
+/// write (`create`), the file may not exist yet, and its directory must. A path outside
+/// is refused before anything about it is looked up, so that the reply does not tell
+/// whether it exists.
+fn granted(path: &str, grants: &[Grant], create: bool) -> Result<PathBuf, String> {
+    let inside = |p: &Path, real: bool| {
+        grants.iter().any(|g| p.starts_with(if real { &g.real } else { &g.given }) || p.starts_with(&g.real))
+    };
+    let written = absolute(Path::new(path));
+    if !inside(&written, false) {
+        return Err("not allowed".into());
+    }
+    let real = if create {
+        let (Some(dir), Some(name)) = (written.parent(), written.file_name()) else {
+            return Err("not allowed".into());
+        };
+        let target = dir.canonicalize().map_err(|e| why(&e))?.join(name);
+        // An existing file may be a link: what it leads to must be inside too. A link that
+        // leads nowhere would have the write create its target wherever it points, so it
+        // is refused.
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                target.canonicalize().map_err(|_| "not allowed".to_string())?
+            }
+            Ok(_) => target.canonicalize().map_err(|e| why(&e))?,
+            Err(_) => target,
+        }
+    } else {
+        written.canonicalize().map_err(|e| why(&e))?
+    };
+    if inside(&real, true) { Ok(real) } else { Err("not allowed".into()) }
 }
 
 /// The host of one run.
@@ -127,6 +214,57 @@ impl Host {
                     format!("host::failed({})", quote("the value is not Unicode"))
                 }
             },
+            ("host::read", [Term::Str(path)]) => {
+                let read = granted(path, &self.config.read, false).and_then(|file| {
+                    if file.is_dir() {
+                        return Err("a directory".into());
+                    }
+                    let bytes = std::fs::read(&file).map_err(|e| why(&e))?;
+                    String::from_utf8(bytes).map_err(|_| "not UTF-8".to_string())
+                });
+                match read {
+                    Ok(text) => format!("host::text({})", quote(&text)),
+                    Err(w) => format!("host::failed({})", quote(&w)),
+                }
+            }
+            ("host::write" | "host::append", [Term::Str(path), Term::Str(text)]) => {
+                let append = kind.name.as_str() == "host::append";
+                let done = granted(path, &self.config.write, true).and_then(|file| {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .append(append)
+                        .truncate(!append)
+                        .open(&file)
+                        .map_err(|e| why(&e))?;
+                    f.write_all(text.as_bytes()).map_err(|e| why(&e))
+                });
+                match done {
+                    Ok(()) => "host::done".to_string(),
+                    Err(w) => format!("host::failed({})", quote(&w)),
+                }
+            }
+            ("host::list", [Term::Str(path)]) => {
+                let listed = granted(path, &self.config.read, false).and_then(|dir| {
+                    let mut names: Vec<String> = std::fs::read_dir(&dir)
+                        .map_err(|e| why(&e))?
+                        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                        .collect();
+                    names.sort();
+                    Ok(names)
+                });
+                match listed {
+                    Ok(names) => {
+                        let mut list = String::from("nil");
+                        for n in names.iter().rev() {
+                            list = format!("cons({}, {list})", quote(n));
+                        }
+                        format!("host::strings({list})")
+                    }
+                    Err(w) => format!("host::failed({})", quote(&w)),
+                }
+            }
             _ => format!("host::failed({})", quote("no such request")),
         };
         if let Some(answer) = Host::answer(prog, &number, &reply) {

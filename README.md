@@ -104,8 +104,8 @@ What the language has:
   module of the standard library, written in StreamLog and built into the binary:
   `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
   as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …), and
-  `host` for the clock, timers, random numbers, arguments and environment variables of a
-  run (`host::now`, `host::after`, …), which `run` and `ref run` answer.
+  `host` for the clock, timers, random numbers, arguments, environment variables and
+  files of a run (`host::now`, `host::read_file`, …), which `run` and `ref run` answer.
 - **Tables from files, results to files.** `table edge : −node × −node from "edges.tsv"` reads a table's
   rows when the program is loaded, decimals such as `12.50` read exactly as rationals:
   tab-separated, JSON or JSON Lines by the extension, in
@@ -125,8 +125,9 @@ What the language has:
   (`{"channel": "out", "value": 42}`, rationals that are no decimal as `{"rat": "1/3"}`).
   Inputs are read when the run waits, so that a run is reproducible from them, or with
   `--inputs eager` as soon as a task receives. The module `host` (above) asks the
-  command line for the time, timers and the rest; environment variables only with
-  `--allow-env`.
+  command line for the time, timers, random numbers, arguments and files; environment
+  variables only with `--allow-env`, files only inside the directories of
+  `--allow-read` and `--allow-write`.
 - **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
@@ -143,7 +144,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.14`, fourteen pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.15`, fifteen pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer

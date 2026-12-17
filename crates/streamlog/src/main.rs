@@ -148,7 +148,8 @@ rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e
 --inputs eager: an input line is offered as soon as a task receives on its channel, and not only when the run waits
 (the default, --inputs quiescent, keeps runs reproducible from their inputs).
 The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
-its arguments (those after --) and environment variables (only with --allow-env) from `run` and `ref run`.
+its arguments (those after --), environment variables (only with --allow-env) and files (only inside the directories of
+--allow-read <dir> and --allow-write <dir>, each repeatable) from `run` and `ref run`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.

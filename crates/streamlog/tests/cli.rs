@@ -1198,3 +1198,94 @@ fn the_host_module_is_answered_by_both_machines() {
         }
     }
 }
+
+/// Files through the module `host` (0.3.14, W3 slice 4): read, written and listed only inside
+/// the directories that `--allow-read` and `--allow-write` grant. A path outside them is
+/// refused before it is looked up, `..` does not lead out, and neither does a symbolic link.
+#[test]
+fn files_are_read_and_written_only_where_the_run_allows() {
+    let src = ":- include(host).\n\
+               :- ext out : ch(host::reply).\n\
+               main :- host::start(K),\n\
+               \x20   host::read_file(K, \"files/a.txt\", Y1), out ! Y1,\n\
+               \x20   host::read_file(K, \"secret.txt\", Y2), out ! Y2,\n\
+               \x20   host::read_file(K, \"files/../secret.txt\", Y3), out ! Y3,\n\
+               \x20   host::read_file(K, \"files/link.txt\", Y4), out ! Y4,\n\
+               \x20   host::read_file(K, \"files/latin1.txt\", Y5), out ! Y5,\n\
+               \x20   host::read_file(K, \"files/none.txt\", Y6), out ! Y6,\n\
+               \x20   host::write_file(K, \"files/new.txt\", \"one \", Y7), out ! Y7,\n\
+               \x20   host::append_file(K, \"files/new.txt\", \"two\", Y8), out ! Y8,\n\
+               \x20   host::read_file(K, \"files/new.txt\", Y9), out ! Y9,\n\
+               \x20   host::write_file(K, \"files/link.txt\", \"x\", Y10), out ! Y10,\n\
+               \x20   host::write_file(K, \"secret.txt\", \"x\", Y11), out ! Y11,\n\
+               \x20   host::write_file(K, \"files/dangling.txt\", \"x\", Y12), out ! Y12,\n\
+               \x20   host::list_dir(K, \"files\", Y13), out ! Y13.\n";
+    // A link leads out of the granted directory where the system lets a test make one.
+    let link =
+        if cfg!(unix) { "out!host::failed(\"not allowed\")" } else { "out!host::failed(\"not found\")" };
+    let expected = [
+        "out!host::text(\"hello\")",
+        "out!host::failed(\"not allowed\")",
+        "out!host::failed(\"not allowed\")",
+        link,
+        "out!host::failed(\"not UTF-8\")",
+        "out!host::failed(\"not found\")",
+        "out!host::done",
+        "out!host::done",
+        "out!host::text(\"one two\")",
+        if cfg!(unix) { "out!host::failed(\"not allowed\")" } else { "out!host::done" },
+        "out!host::failed(\"not allowed\")",
+        // A link to a file that does not exist yet, outside: the write would create it there.
+        if cfg!(unix) { "out!host::failed(\"not allowed\")" } else { "out!host::done" },
+    ]
+    .join("\n")
+        // Without a link (Windows), the write of `files/link.txt` makes the file, so the
+        // listing is the same everywhere.
+        + "\nout!host::strings(cons(\"a.txt\",cons(\"dangling.txt\",cons(\"latin1.txt\",cons(\"link.txt\",cons(\"new.txt\",nil))))))\n";
+    for machine in MACHINES {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("host-files-{}", machine.len()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("files")).unwrap();
+        fs::write(dir.join("files/a.txt"), "hello").unwrap();
+        fs::write(dir.join("files/latin1.txt"), b"\xe9t\xe9").unwrap();
+        fs::write(dir.join("secret.txt"), "secret").unwrap();
+        fs::write(dir.join("files.kl1"), src).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../secret.txt", dir.join("files/link.txt")).unwrap();
+            std::os::unix::fs::symlink("../planted.txt", dir.join("files/dangling.txt")).unwrap();
+        }
+        let ran = |options: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+                .args(machine)
+                .arg("files.kl1")
+                .args(options)
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            (
+                out.status.code(),
+                String::from_utf8(out.stdout).unwrap(),
+                String::from_utf8(out.stderr).unwrap(),
+            )
+        };
+        let (status, stdout, stderr) = ran(&["--allow-read", "files", "--allow-write", "files"]);
+        assert_eq!(status, Some(0), "{machine:?}: {stderr}");
+        assert_eq!(stdout, expected, "{machine:?}");
+        assert_eq!(fs::read_to_string(dir.join("secret.txt")).unwrap(), "secret", "{machine:?}");
+        assert!(!dir.join("planted.txt").exists(), "{machine:?}");
+        // Nothing granted: every request is refused, and nothing is written.
+        fs::remove_file(dir.join("files/new.txt")).unwrap();
+        let (status, stdout, _) = ran(&[]);
+        assert_eq!(status, Some(0), "{machine:?}");
+        assert_eq!(stdout.matches("not allowed").count(), 13, "{machine:?}: {stdout}");
+        assert!(!dir.join("files/new.txt").exists(), "{machine:?}");
+        // Writing does not grant reading.
+        let (_, stdout, _) = ran(&["--allow-write", "files"]);
+        assert!(stdout.starts_with("out!host::failed(\"not allowed\")\n"), "{machine:?}: {stdout}");
+        // A grant of a directory that does not exist is a usage error.
+        let (status, _, stderr) = ran(&["--allow-read", "nowhere"]);
+        assert_eq!(status, Some(64), "{machine:?}: {stderr}");
+    }
+}

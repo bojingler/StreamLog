@@ -1071,7 +1071,7 @@ built-in, which is the specification's matter.
 | `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
 | `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
 
-**host** (0.3.13): the services of the host, for programs run by `streamlog run` and
+**host** (0.3.14): the services of the host, for programs run by `streamlog run` and
 `streamlog ref run` (*Services of the host*, below). `K` is the server's channel, of type
 `snd(host::message)`; start the server once and pass `K` to every task that asks.
 
@@ -1083,6 +1083,10 @@ built-in, which is the specification's matter.
 | `random(+K, +int, −int)` | a random integer `x` with `0 ≤ x < n`, for `n > 0` |
 | `args(+K, −list(string))` | the arguments given after `--` on the command line |
 | `env(+K, +string, −host::reply)` | the environment variable: `host::text(v)`, `host::unset`, or `host::failed("not allowed")` without `--allow-env` |
+| `read_file(+K, +string, −host::reply)` | the text of a file: `host::text(s)`, or `host::failed(why)` (0.3.15) |
+| `write_file(+K, +string, +string, −host::reply)` | replaces a file's text, creating the file: `host::done`, or `host::failed(why)` |
+| `append_file(+K, +string, +string, −host::reply)` | adds text at the end of a file, creating it: `host::done`, or `host::failed(why)` |
+| `list_dir(+K, +string, −host::reply)` | the names in a directory, sorted: `host::strings(names)`, or `host::failed(why)` |
 | `ask(+K, +host::request, −host::reply)` | any request, with its reply: what the others are built on |
 
 ## Queries
@@ -1484,7 +1488,7 @@ program (`Ext`) to the standard streams by the same line protocol.
 ### Services of the host
 
 A program that includes the module `host` (*The standard library*) asks the host for the
-time, timers, random numbers, its arguments and environment variables. The module sends
+time, timers, random numbers, its arguments, environment variables and files. The module sends
 each request on its environment channel `host_out` as `host::req(n, r)`, numbered by its
 server, and `run` and `ref run` answer it, instead of printing the line, with
 `host::rep(n, y)` on `host_in`. Replies are inputs of the run (§3.2): they are delivered
@@ -1509,6 +1513,19 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
 - **`--allow-env`**: environment variables may be read. Without it the reply is
   `host::failed("not allowed")`, which is data and no error: environment variables often
   hold secrets.
+- **`--allow-read <dir>`, `--allow-write <dir>`** (0.3.15, each repeatable): files may be
+  read (and directories listed), written and appended to inside the directory and below
+  it. Nothing is granted without them, and writing does not grant reading. A path is
+  relative to the run's working directory. It is allowed if it lies inside a granted
+  directory both as written, with `.` and `..` taken out, and with symbolic links
+  followed, so neither `..` nor a link leads out. A write through a link that leads
+  nowhere is refused too, since it would create the file wherever the link points. A path
+  outside is refused before it is looked up, so the reply does not tell whether it
+  exists. A granted directory that does
+  not exist is a usage error (status 64).
+- **Files are text in UTF-8, whole.** A failure is `host::failed(why)`, data again:
+  `"not allowed"`, `"not found"`, `"not UTF-8"`, `"a directory"`, `"permission denied"`,
+  or the system's message.
 - A program without the module `host` is not affected: `host_out` and `host_in` are then
   ordinary channels of the line protocol. The test runner `streamlog test` and the
   workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines
@@ -1746,7 +1763,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.14 (alpha), commit 4c72b38, specification v0.13.1
+streamlog 0.3.15 (alpha), commit 42f5e0c, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

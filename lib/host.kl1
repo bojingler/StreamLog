@@ -5,7 +5,8 @@
 %
 % `streamlog run` and `streamlog ref run` answer the requests a program sends on the
 % channel host_out with replies on host_in: the clock and timers, random numbers, the
-% program's arguments, and environment variables when the run allows them (--allow-env).
+% program's arguments, environment variables when the run allows them (--allow-env), and
+% files in the directories it grants (--allow-read, --allow-write).
 % Start the server once and ask through it from any number of tasks:
 %
 %   main :- host::start(K), host::now(K, T), out ! T.
@@ -20,10 +21,11 @@
 % docs/syntax.md, *Services of the host*, is the reference.
 
 :- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
-                      | host::variable(string).
+                      | host::variable(string) | host::read(string) | host::write(string, string)
+                      | host::append(string, string) | host::list(string).
 :- data host::reply = host::time(int) | host::fired(int) | host::number(int)
                     | host::strings(list(string)) | host::text(string) | host::unset
-                    | host::failed(string).
+                    | host::done | host::failed(string).
 :- data host::numbered = host::req(int, host::request).
 :- data host::answer = host::rep(int, host::reply).
 :- data host::entry = host::entry(int, snd(host::reply)).
@@ -80,6 +82,24 @@ host::args(K, L) :- host::ask(K, host::arguments, Y), once host::strings_of(Y, L
 % host::failed("not allowed") without --allow-env.
 :- proc host::env(+snd(host::message), +string, -host::reply).
 host::env(K, Name, Y) :- host::ask(K, host::variable(Name), Y).
+
+% The text of a file, in UTF-8: host::text(S), or host::failed(Why), Why one of
+% "not allowed" (outside the directories of --allow-read), "not found", "not UTF-8",
+% "a directory", or the system's message.
+:- proc host::read_file(+snd(host::message), +string, -host::reply).
+host::read_file(K, Path, Y) :- host::ask(K, host::read(Path), Y).
+
+% Writes S to a file, replacing it (--allow-write): host::done, or host::failed(Why).
+:- proc host::write_file(+snd(host::message), +string, +string, -host::reply).
+host::write_file(K, Path, S, Y) :- host::ask(K, host::write(Path, S), Y).
+
+% Adds S at the end of a file, creating it (--allow-write): host::done, or host::failed(Why).
+:- proc host::append_file(+snd(host::message), +string, +string, -host::reply).
+host::append_file(K, Path, S, Y) :- host::ask(K, host::append(Path, S), Y).
+
+% The names in a directory (--allow-read), sorted: host::strings(Names), or host::failed(Why).
+:- proc host::list_dir(+snd(host::message), +string, -host::reply).
+host::list_dir(K, Path, Y) :- host::ask(K, host::list(Path), Y).
 
 :- pred host::time_of(+host::reply, -int).
 host::time_of(host::time(S), T) :- T = S.

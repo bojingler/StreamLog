@@ -17,14 +17,52 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.14` (2026-12-17), the fourteenth push after the release `0.3.0`; `0.3.13` to
+Version `0.3.15` (2026-12-17), the fifteenth push after the release `0.3.0`; `0.3.14` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
 v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
 the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
-random numbers, arguments and environment variables.
+random numbers, arguments and environment variables. `0.3.15` adds files.
+
+### Added (0.3.15)
+
+- **Files through the module `host`** (W3, slice 4): `host::read_file`,
+  `host::write_file`, `host::append_file` and `host::list_dir`. Files are whole and in
+  UTF-8, and a directory's names come sorted, so that runs agree.
+  - Every failure is data: `host::failed("not allowed")`, `"not found"`, `"not UTF-8"`,
+    `"a directory"`, `"permission denied"`, or the system's message.
+  - **Nothing is granted by default.** `--allow-read <dir>` and `--allow-write <dir>`,
+    each repeatable, grant a directory and everything below it. Writing does not grant
+    reading.
+  - A path must lie inside a grant both as written (`..` taken out) and with symbolic
+    links followed, for reads and writes alike, so neither `..` nor a link leads out.
+    A write through a link that leads nowhere is refused too, since it would create the
+    file wherever the link points. A review of the check found that case before the
+    push.
+  - A path outside the grants is refused before it is looked up, so the reply does not
+    tell whether it exists.
+  - A granted directory that does not exist is a usage error (status 64).
+  - A CLI test on both machines covers a granted read, a refusal outside, an escape by
+    `..` and by a link (where the system lets a test make one), a write through a link,
+    a write through a link that leads nowhere, a file that is not UTF-8, write, append
+    and read back, a sorted listing, nothing granted, and writing without reading. `lib/tests/host.kl1` covers the shapes of the
+    requests.
+
+### Verified (0.3.15)
+
+On Apple silicon under macOS:
+- The full run, before the fix for links that lead nowhere: 369 tests passed, and
+  `streamlog conform` judged PIM 365 and PSI 355 cases with 0 failed.
+- After the fix: `cargo fmt --check` and `clippy -D warnings` clean, and the CLI tests
+  (36) pass.
+- The old fallback, put back, makes the file test fail. It writes a file outside the
+  granted directory, through the link.
+
+### Fixed (0.3.15)
+
+- `docs/syntax.md` dated the module `host` 0.3.13; it came in 0.3.14.
 
 ### Added (0.3.14)
 
