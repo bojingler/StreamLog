@@ -88,6 +88,9 @@ pub struct ChanInner {
     pub receivers: VecDeque<Box<Task>>,
     /// The tasks in status `blk`, first-in first-out.
     pub senders: VecDeque<Box<Task>>,
+    /// Record and replay (`Config::recording`): the R-SEND (`true`) and R-RECV steps on the
+    /// channel, in their order, with the task of each.
+    pub log: Vec<(streamlog_core::TaskId, bool)>,
 }
 
 #[derive(Clone)]
@@ -201,6 +204,8 @@ struct RunQueue {
 struct Events {
     /// Every visible label so far, inputs included, in order.
     trace: Vec<Label>,
+    /// With `Config::recording`: the task of each label of `trace`.
+    by: Vec<streamlog_core::TaskId>,
     /// What the host has not taken yet.
     pending: VecDeque<Event>,
 }
@@ -210,6 +215,9 @@ pub struct Shared {
     pub config: Config,
     /// What the workers counted, added as each ends (`crate::counters`).
     pub counters: Mutex<crate::counters::Counters>,
+    /// With `Config::recording`: the channels each task allocated, in the order of the
+    /// allocations (record and replay, W4).
+    pub allocations: Mutex<Vec<(streamlog_core::TaskId, u32)>>,
     resources: RwLock<Vec<Resource>>,
     pub ext: Vec<Mutex<ExtChan>>,
     census: Mutex<Census>,
@@ -280,6 +288,7 @@ impl Shared {
                 code,
                 config,
                 counters: Mutex::new(crate::counters::Counters::default()),
+                allocations: Mutex::new(Vec::new()),
                 resources: RwLock::new(Vec::new()),
                 ext,
                 census: Mutex::new(Census::default()),
@@ -340,6 +349,7 @@ impl Shared {
                     mark: None,
                     receivers: VecDeque::new(),
                     senders: VecDeque::new(),
+                    log: Vec::new(),
                 }),
             }))
         })
@@ -402,7 +412,7 @@ impl Shared {
         task.status = Status::Run;
         task.input = Some(value.clone());
         self.unparked();
-        self.emit(Label::In(channel.clone(), value.clone()));
+        self.emit(&task.path, Label::In(channel.clone(), value.clone()));
         drop(ext);
         self.dispatch(task);
         Ok(())
@@ -1024,7 +1034,8 @@ impl Shared {
 
     /// A visible label of a task. Inputs are recorded in the trace and not reported back
     /// to the host that supplied them.
-    pub fn emit(&self, label: Label) {
+    /// `who` is the task whose step it is (`Task::path`), for record and replay.
+    pub fn emit(&self, who: &streamlog_core::TaskId, label: Label) {
         if matches!(label, Label::Err(_)) {
             lock(&self.census).errors = true;
         }
@@ -1032,13 +1043,40 @@ impl Shared {
         if !matches!(label, Label::In(..)) {
             events.pending.push_back(Event::Label(label.clone()));
         }
+        if self.config.recording {
+            events.by.push(who.clone());
+        }
         events.trace.push(label);
         drop(events);
         self.events_ready.notify_all();
     }
 
-    pub fn emit_error(&self, e: &ErrorValue) {
-        self.emit(Label::Err(e.clone()));
+    pub fn emit_error(&self, who: &streamlog_core::TaskId, e: &ErrorValue) {
+        self.emit(who, Label::Err(e.clone()));
+    }
+
+    /// The record of the run for `streamlog replay` (W4), once the workers have stopped:
+    /// the allocations of channels by each task, the steps on each channel in order, and
+    /// the visible labels with their tasks. `docs/syntax.md`, *Record and replay*.
+    pub fn record(&self) -> String {
+        let mut out = String::new();
+        for (who, id) in lock(&self.allocations).iter() {
+            out.push_str(&format!("alloc {who} {id}\n"));
+        }
+        let resources = self.resources.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for r in resources.iter() {
+            if let Resource::Chan(c) = r {
+                for (who, send) in &lock(&c.inner).log {
+                    out.push_str(&format!("chan {} {} {who}\n", c.id, if *send { "send" } else { "recv" }));
+                }
+            }
+        }
+        drop(resources);
+        let events = lock(&self.events);
+        for (who, label) in events.by.iter().zip(&events.trace) {
+            out.push_str(&format!("event {who} {label}\n"));
+        }
+        out
     }
 
     /// The visible labels so far, in order, inputs included; the outcome is not a member.

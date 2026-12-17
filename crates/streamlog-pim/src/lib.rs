@@ -89,6 +89,9 @@ pub struct Config {
     pub counters: bool,
     /// Keep a line per batch of `@gpu all` requests (C28): read with [`Machine::batches`].
     pub batches: bool,
+    /// Record the run for replay on the reference machine (W4): read with
+    /// [`Machine::record`] at its end.
+    pub recording: bool,
 }
 
 impl Default for Config {
@@ -104,6 +107,7 @@ impl Default for Config {
             budget: None,
             counters: false,
             batches: false,
+            recording: false,
         }
     }
 }
@@ -379,6 +383,13 @@ impl Machine {
     pub fn counters(&mut self) -> Option<counters::Counters> {
         self.join();
         self.rt.config.counters.then(|| lock(&self.rt.counters).clone())
+    }
+
+    /// The record of the run (`Config::recording`): text for `streamlog replay`, without the
+    /// outcome, which the host adds. Stops the workers.
+    pub fn record(&mut self) -> String {
+        self.join();
+        self.rt.record()
     }
 
     /// The batches of `@gpu all` requests evaluated so far (`Config::batches`, C28): a line

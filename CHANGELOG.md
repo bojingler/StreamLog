@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.18` (2026-12-17), the eighteenth push after the release `0.3.0`; `0.3.17` to
+Version `0.3.19` (2026-12-17), the nineteenth push after the release `0.3.0`; `0.3.18` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -26,7 +26,49 @@ v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with
 the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
-`0.3.18` names the tasks of the parallel runtime as the reference machine does.
+`0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
+records runs and replays them on the reference machine.
+
+### Added (0.3.19)
+
+- **Record and replay** (W4; `docs/syntax.md`, *Record and replay*).
+  `streamlog run --record <rec>` writes what the parallel runtime did, and `streamlog
+  replay <file> <rec>` runs the reference machine along it. It checks that the run is
+  one of the specification's executions, and validates every state.
+  - **The record is text.** It holds:
+    - the order of the R-SEND and R-RECV steps on each channel, with the task of each;
+    - the visible events in their order, each with its task;
+    - the channels each task allocated;
+    - the exit status.
+    Tasks are named by their paths (0.3.18). No other step needs an entry: every other
+    step commutes with the other tasks' steps, and futures are bound once.
+  - **Recording appends under locks the runtime already takes:** the channel's for its
+    steps, the trace's for events (`Shared::emit` now names its task). Nothing is added
+    to a run without `--record`.
+  - **The replay** takes local steps freely, task by task, and channel steps and visible
+    events only in the recorded order. It pairs the runtime's channel numbers with the
+    reference machine's names by each task's allocations, which a sequential task makes
+    in program order on both machines. It ends at the recorded outcome, or at the wait
+    of a run that ended for want of input.
+  - **Shown to catch faults:** a last-in-first-out mailbox injected into the runtime makes
+    the replays of `sieve.kl1` and `bank.kl1` fail. Both faulty runs had printed wrong
+    results with status 0. (`hamming.kl1` replays anyway: its mailboxes never hold two
+    messages.)
+  - **Not yet:** programs with v0.13's ends, capabilities in messages or groups are
+    refused (status 69). The differential test does not replay its generated programs
+    yet, since the replay lives in the command line's crate. Both are in the register
+    (C39, C40).
+  - **Tests:** runs that complete, fail, deadlock and wait for input, three times each,
+    all replay. A record with two events swapped fails. A v0.13 program is refused.
+
+### Verified (0.3.19)
+
+On Apple silicon under macOS, with Rust 1.100.1:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and 374 tests passed.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- The loom model check passes: 13 programs.
+- Six examples, three recorded runs each, all replay. With the LIFO fault injected, the
+  replays of two of them fail.
 
 ### Changed (0.3.18)
 

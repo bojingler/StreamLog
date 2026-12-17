@@ -1580,6 +1580,33 @@ the path by which it came to exist (§3.1): `0` is the initial task, R-PAR makes
 spawned. The names do not depend on the schedule, and `run` and `ref run` give the same
 task the same name (since 0.3.18; `run` numbered its tasks before).
 
+**Record and replay** (0.3.19). `streamlog run <file> --record <rec>` writes a record of the
+run, and `streamlog replay <file> <rec>` runs the reference machine along it and checks
+that the run of the parallel runtime is one of its executions, validating every state as
+`ref run` does (`--no-validate` skips that; `--max-steps <n>`, default 10,000,000, bounds
+the replay). Status 0 and a line on standard output if it is; status 1 and the first step
+the reference machine cannot follow if not.
+
+The record is text, one entry per line after the header `% streamlog record 1`:
+`alloc <task> <n>`, the channels each task allocated, in order, by the runtime's numbers;
+`chan <n> send|recv <task>`, the steps on each channel in their order; `event <task>
+<label>`, the visible events in their order, inputs and errors included; and `status <s>`,
+the exit status. Tasks are named as in the reports (*Task names*). Nothing else is needed:
+every other step of a task is its own and commutes with every other task's, and a future is
+bound once, before anyone reads it. A task runs its allocations in program order on both
+machines, so the replay pairs the runtime's numbers with the reference machine's names.
+
+Programs with v0.13's ends, capabilities in messages or groups are not recorded yet
+(status 69): whether a channel is closed or abandoned depends on every task's holdings at
+the moment, which needs entries of its own. A run that waited for input at its end (status
+4) replays to the same wait.
+
+```text
+$ streamlog run sieve.kl1 --record run.rec <<< 'limit?30'
+$ streamlog replay sieve.kl1 run.rec
+the run is an execution of the reference machine: 1744 steps, outcome ✓
+```
+
 **Memory.** Every command takes `--max-memory <MiB>` (default 8192) or `--max-memory none`:
 the memory the process may ask of the system allocator. A run that passes seven eighths of
 it stops at its next safe point, a transition of a task or a turn of a part of a search,
@@ -1795,7 +1822,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.18 (alpha), commit cde9534, specification v0.13.1
+streamlog 0.3.19 (alpha), commit 522843b, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

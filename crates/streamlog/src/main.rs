@@ -86,6 +86,7 @@ mod loading;
 mod mcp;
 mod plan;
 mod query;
+mod replay;
 mod runs;
 mod write;
 
@@ -104,7 +105,8 @@ const USAGE: &str = "usage:
   streamlog check <file>
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [--counters] [--batches] [writing]
+                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [--counters] [--batches] [--record <file>]
+                       [writing]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate] [--steps]
                            [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
@@ -151,6 +153,9 @@ rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e
 per procedure, messages per channel, outputs per environment channel, and how turns ended (waiting, parked, staged).
 `run --batches` lists, at the end, every batch of @gpu all requests: its device, its requests by predicate, and why it
 was formed (when full, after the timeout, when the workers were idle).
+`run --record <file>` writes a record of the run: the order of the steps on each channel, the visible events with their
+tasks, and the channels each task allocated. `replay <file> <record>` runs the reference machine along it and checks
+that the run is one of its executions (status 0), or says at which step it is not (status 1).
 The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
 its arguments (those after --), environment variables (only with --allow-env) and files (only inside the directories of
 --allow-read <dir> and --allow-write <dir>, each repeatable) from `run` and `ref run`.
@@ -276,7 +281,8 @@ fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode 
 }
 
 fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
-    let mut options = PimOptions { config: Config::default(), trace: false, device: None, bulk_report: None };
+    let mut options =
+        PimOptions { config: Config::default(), trace: false, device: None, bulk_report: None, record: None };
     let mut policy = Policy::default();
     let mut i = 0;
     while i < args.len() {
@@ -294,6 +300,12 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
             "--bulk-report" => options.bulk_report = Some(String::new()),
             "--counters" => options.config.counters = true,
             "--batches" => options.config.batches = true,
+            "--record" => {
+                i += 1;
+                let file = args.get(i).ok_or("--record needs a value, the file of the record")?;
+                options.record = Some(file.to_string());
+                options.config.recording = true;
+            }
             "--workers" => {
                 i += 1;
                 options.config.workers = number(i)?;
@@ -821,6 +833,46 @@ fn command() -> ExitCode {
             },
             Err(why) => usage(&why),
         },
+        ["replay", path, record, rest @ ..] => {
+            let mut max_steps = 10_000_000usize;
+            let mut validating = true;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--no-validate" => validating = false,
+                    "--max-steps" => {
+                        i += 1;
+                        match rest.get(i).and_then(|n| n.parse().ok()) {
+                            Some(n) => max_steps = n,
+                            None => return usage("--max-steps needs a positive number"),
+                        }
+                    }
+                    other => return usage(&format!("unknown option for `replay`: {other}")),
+                }
+                i += 1;
+            }
+            let prog = match load_program(path) {
+                Ok(prog) => prog,
+                Err(code) => return code,
+            };
+            let text = match std::fs::read_to_string(record) {
+                Ok(text) => text,
+                Err(e) => {
+                    eprintln!("streamlog: {record}: {e}");
+                    return ExitCode::from(66);
+                }
+            };
+            match streamlog_core::deep(|| replay::replay(&prog, &text, max_steps, validating)) {
+                Ok(summary) => {
+                    println!("{summary}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("streamlog: replay failed: {why}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         ["ref", "explore", path, rest @ ..] => match parse_explore_options(rest) {
             Ok(options) => explore::explore(path, &options),
             Err(why) => usage(&why),

@@ -558,7 +558,8 @@ layer follow.
 - **Record and replay:** a run of the parallel runtime recorded as text, with its
   schedule and every input. Timer replies, clock readings and random numbers from the
   system count as inputs. The record is checked to be an execution of the reference
-  machine, as the tests check every generated program today.
+  machine, as the tests check every generated program today. `run --record` and
+  `streamlog replay` since `0.3.19`, for programs without v0.13's ends and groups.
 - **An inspector** of tasks and mailboxes.
 - **Counters**, and with them a view of the batches on the command line: which request
   went into which batch, on which device: `run --counters` and `run --batches`, since

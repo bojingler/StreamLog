@@ -516,7 +516,7 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
             }
             groups::mark(&group, &mut inner, &e)
         };
-        rt.emit(Label::Caught(e.clone()));
+        rt.emit(&task.path, Label::Caught(e.clone()));
         for f in &task.owned {
             rt.resolve(*f, FutState::Err(e.clone()));
         }
@@ -530,7 +530,7 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
         rt.gone();
         return Ran::Failed;
     }
-    rt.emit_error(&e);
+    rt.emit_error(&task.path, &e);
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(e.clone()));
     }
@@ -698,6 +698,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             // R-NEWC
             CProc::NewChan { slot, capacity, base: name, next } => {
                 let id = rt.new_channel(name, *capacity);
+                if rt.config.recording {
+                    lock(&rt.allocations).push((task.path.clone(), id));
+                }
                 let c = Name::Alloc(name.clone(), code.root.clone(), id);
                 // `c⁺` and `c⁻` (v0.13) are the next two slots.
                 task.set_slot(*slot + 1, Term::End(c.clone(), streamlog_core::Pole::Send));
@@ -743,7 +746,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         if rt.config.counters {
                             crate::counters::count(|n| *n.outputs.entry(c.clone()).or_default() += 1);
                         }
-                        rt.emit(Label::Out(c, v));
+                        rt.emit(&task.path, Label::Out(c, v));
                         task.node = *next;
                     }
                     Name::Alloc(sent_on, _, id) => {
@@ -768,6 +771,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             // capabilities leave the task and are held by the mailbox.
                             task.owned.retain(|f| !caps.contains(f));
                             inner.queue.push_back(Message { value: v, caps });
+                            if rt.config.recording {
+                                inner.log.push((task.path.clone(), true));
+                            }
                             if rt.config.counters {
                                 crate::counters::count(|n| {
                                     *n.messages.entry(sent_on.clone()).or_default() += 1
@@ -830,7 +836,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
-                        match inner.queue.pop_front() {
+                        let popped = inner.queue.pop_front();
+                        if popped.is_some() && rt.config.recording {
+                            inner.log.push((task.path.clone(), false));
+                        }
+                        match popped {
                             // R-RECV; the free slot enables the wake of one blocked sender.
                             Some(msg) => {
                                 if let Err(why) = task.received(*slot, ys, msg) {

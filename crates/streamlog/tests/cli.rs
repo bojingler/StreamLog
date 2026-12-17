@@ -1399,3 +1399,60 @@ fn both_machines_name_the_tasks_of_a_deadlock_alike() {
         }
     }
 }
+
+/// Record and replay (0.3.19, W4): `run --record` writes what the parallel runtime did, and
+/// `replay` runs the reference machine along it. Runs that complete, fail, deadlock or wait
+/// at the end of their input replay; a record whose events were swapped does not; a
+/// program with v0.13 channel features is not recorded yet.
+#[test]
+fn a_recorded_run_replays_on_the_reference_machine() {
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let record = dir.join("run.record");
+    let record = record.to_str().unwrap();
+    let error = program("fails.sl", "Ext: out : ch(int)\nP₀ = out⟨1⟩ . (1 = 2) . out⟨2⟩ . 0\n");
+    let deadlock = program(
+        "deadlock.kl1",
+        ":- proc pass(prom(int), +fut(int)).\n\
+         pass(P, G) :- wait(G, X), P := X.\n\
+         main :- new F : fut(int), new G : fut(int), (pass(F!, G) | pass(G!, F)).\n",
+    );
+    let bank = examples.join("bank.kl1");
+    let sieve = examples.join("sieve.kl1");
+    let ring = examples.join("ring.kl1");
+    for (file, input, status) in [
+        (bank.to_str().unwrap(), "", 0),
+        (sieve.to_str().unwrap(), "limit?30\n", 0),
+        (error.as_str(), "", 1),
+        (deadlock.as_str(), "", 2),
+        (ring.to_str().unwrap(), "", 4),
+    ] {
+        for _ in 0..3 {
+            let ran = run(&["run"], file, &["--record", record], input);
+            assert_eq!(ran.status, status, "{file}: {}", ran.stderr);
+            let replayed = streamlog(&["replay", file, record], "");
+            assert_eq!(replayed.status, 0, "{file}: {}{}", replayed.stdout, replayed.stderr);
+            assert!(
+                replayed.stdout.starts_with("the run is an execution of the reference machine"),
+                "{file}: {}",
+                replayed.stdout
+            );
+        }
+    }
+    // Two events of a record swapped: the reference machine cannot follow it.
+    let ran = run(&["run"], sieve.to_str().unwrap(), &["--record", record], "limit?30\n");
+    assert_eq!(ran.status, 0);
+    let text = fs::read_to_string(record).unwrap();
+    let mut lines: Vec<&str> = text.lines().collect();
+    let events: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].contains("primes!")).collect();
+    lines.swap(events[0], events[1]);
+    fs::write(record, lines.join("\n") + "\n").unwrap();
+    let replayed = streamlog(&["replay", sieve.to_str().unwrap(), record], "");
+    assert_eq!(replayed.status, 1, "{}", replayed.stdout);
+    assert!(replayed.stderr.contains("streamlog: replay failed: "), "{}", replayed.stderr);
+    // Not yet for v0.13's ends, capabilities and groups.
+    let ends = program("ends.sl", "Ext: out : ch(int)\nP₀ = (νc:int, 1) c⁺⟨1⟩ . c⁻(x) . out⟨x⟩ . 0\n");
+    let refused = run(&["run"], &ends, &["--record", record], "");
+    assert_eq!(refused.status, 69, "{}", refused.stderr);
+    assert!(refused.stderr.contains("--record does not record programs with"), "{}", refused.stderr);
+}

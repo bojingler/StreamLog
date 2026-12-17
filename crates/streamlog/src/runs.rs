@@ -583,6 +583,8 @@ pub struct PimOptions {
     /// With `--bulk-report`: the name of the root file, for the places of the report of
     /// the evaluation of `ext(p)` at load (`crate::plan`), which goes to standard error.
     pub bulk_report: Option<String>,
+    /// `--record <file>`: where the record of the run goes (`crate::replay`).
+    pub record: Option<String>,
 }
 
 /// A run on PIM, the parallel runtime, of a checked and elaborated program. Returns the
@@ -655,6 +657,12 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 return EX_UNAVAILABLE;
             }
         }
+    }
+    if options.record.is_some()
+        && let Some(feature) = prog.v013_feature()
+    {
+        out.diagnostic(&format!("streamlog: --record does not record programs with {feature} (v0.13) yet\n"));
+        return EX_UNAVAILABLE;
     }
     let mut env = Lines::new(prog, input, out, host.as_ref());
     let mut machine = streamlog_pim::Machine::start(code, config);
@@ -749,6 +757,13 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     })();
     if let Some(counters) = machine.counters() {
         out.diagnostic(&counters_report(&counters));
+    }
+    if let Some(file) = &options.record {
+        let text = format!("{}\n{}status {status}\n", crate::replay::HEADER, machine.record());
+        if let Err(e) = std::fs::write(file, text) {
+            out.diagnostic(&format!("streamlog: the record cannot be written to {file}: {e}\n"));
+            return crate::write::EX_CANTCREAT as u8;
+        }
     }
     if options.config.batches {
         let batches = machine.batches();

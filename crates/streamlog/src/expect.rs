@@ -297,7 +297,13 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         }
         config.batch = Some(Policy::default());
         config.budget = options.budget;
-        let options = PimOptions { config, trace: true, device: options.device.clone(), bulk_report: None };
+        let options = PimOptions {
+            config,
+            trace: true,
+            device: options.device.clone(),
+            bulk_report: None,
+            record: None,
+        };
         let out = Captured::default();
         let status = runs::parallel(&prog, &options, runs::Feed::lines(lines()), &out);
         (status, out)
