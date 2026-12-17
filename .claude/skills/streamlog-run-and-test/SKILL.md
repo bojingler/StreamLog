@@ -295,9 +295,14 @@ file, `<listkit>` a library module, and `<query>` the query of `streamlog query`
 
 ```text
 streamlog: deadlock: 1 task remains, and none can move
-  task 1: waitc(inbox#0) at a receive in `server`
+  task 0.s0: waitc(inbox#0) at a receive in `server`
     the mailbox of `inbox#0` holds 0 of 4 messages
 ```
+
+Tasks are named by how they came to exist: `0` is the initial task, `0.L` and `0.R` the
+two sides of a `|`, `0.s0` the first task that task `0` spawned, `0.s0.s1` the second
+that `0.s0` spawned. Both machines name them alike, whatever the schedule, so a report of
+`run` and one of `ref run` can be compared line by line.
 
 `waitc(c)`: receiving on an empty mailbox. `blk(c)`: sending to a full one.
 `waitf(φ)`: waiting for an unresolved future, and the report says which task owns `φ!`.

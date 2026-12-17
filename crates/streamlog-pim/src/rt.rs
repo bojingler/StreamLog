@@ -131,7 +131,9 @@ pub enum Stop {
 /// What the diagnostics say about one task that exists.
 #[derive(Clone, Debug)]
 pub struct Remaining {
-    pub id: u64,
+    /// The task's identity as the reference machine has it (`Task::path`), so that the
+    /// reports of the two machines name the same task the same way.
+    pub id: streamlog_core::TaskId,
     pub status: Status,
     pub node: NodeId,
     /// The futures whose write capability the task holds.
@@ -140,7 +142,7 @@ pub struct Remaining {
 
 impl Remaining {
     fn of(task: &Task) -> Remaining {
-        Remaining { id: task.id, status: task.status, node: task.node, owned: task.owned.clone() }
+        Remaining { id: task.path.clone(), status: task.status, node: task.node, owned: task.owned.clone() }
     }
 }
 
@@ -897,7 +899,7 @@ impl Shared {
                 }
             });
         }
-        out.sort_by_key(|t| t.id);
+        out.sort_by(|a, b| a.id.cmp(&b.id));
         out
     }
 

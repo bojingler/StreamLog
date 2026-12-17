@@ -78,7 +78,7 @@ pub fn deadlock_report(rt: &Shared) -> String {
     // A cycle through futures: each task waits on a future that the next one owns.
     let owner = |f: u32| tasks.iter().find(|t| t.owned.contains(&f));
     for start in &tasks {
-        let mut path = vec![start.id];
+        let mut path = vec![start.id.clone()];
         let mut current = start;
         while let Status::WaitF(f) = current.status {
             let Some(next) = owner(f) else { break };
@@ -91,7 +91,7 @@ pub fn deadlock_report(rt: &Shared) -> String {
             if path.contains(&next.id) {
                 break;
             }
-            path.push(next.id);
+            path.push(next.id.clone());
             current = next;
         }
     }

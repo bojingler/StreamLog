@@ -1573,6 +1573,13 @@ Exit status (§5, X1 to X5):
 | 4 | Terminated from outside: standard input ended while the run was waiting. No outcome is reported, since the run has none |
 | 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached, or the process of a task, or a goal of its search, nested more than 50,000 levels (it grows with every call that is not the last of its body). Both: the memory limit was reached (`--max-memory`). A diagnostic precedes the exit |
 
+**Task names.** The deadlock report and the report of an interrupted run name each task by
+the path by which it came to exist (§3.1): `0` is the initial task, R-PAR makes `0.L` and
+`0.R` of it, and the k-th task that a task spawns (or makes in a new group) is its
+`s<k-1>`, so `0.s0.s1` is the second task spawned by the first task the initial task
+spawned. The names do not depend on the schedule, and `run` and `ref run` give the same
+task the same name (since 0.3.18; `run` numbered its tasks before).
+
 **Memory.** Every command takes `--max-memory <MiB>` (default 8192) or `--max-memory none`:
 the memory the process may ask of the system allocator. A run that passes seven eighths of
 it stops at its next safe point, a transition of a task or a turn of a part of a search,
@@ -1788,7 +1795,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.17 (alpha), commit 91cb2ac, specification v0.13.1
+streamlog 0.3.18 (alpha), commit cde9534, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

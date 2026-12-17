@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.17` (2026-12-17), the seventeenth push after the release `0.3.0`; `0.3.16` to
+Version `0.3.18` (2026-12-17), the eighteenth push after the release `0.3.0`; `0.3.17` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -25,7 +25,31 @@ runtime, and `0.3.11` its ends and capabilities in messages: both machines run a
 v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
 the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
-the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches.
+the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
+`0.3.18` names the tasks of the parallel runtime as the reference machine does.
+
+### Changed (0.3.18)
+
+- **The parallel runtime names its tasks as the reference machine does**, by the path by
+  which each came to exist (§3.1): `0`, `0.L` and `0.R` from R-PAR, `s<k>` for the k-th
+  task a task spawned or made in a new group. The deadlock report and the report of an
+  interrupted run use these names, so the reports of `run` and `ref run` name the same
+  task alike; before, `run` numbered its tasks in the order it made them.
+  - `Task::path` and `Task::spawned`; `Remaining::id` is the path.
+  - This is the first step of record and replay (W4, `plans/0.4-w4-tools.md`), which
+    names tasks so on both machines.
+  - A test runs a deadlock with tasks from R-PAR, R-SPAWN and a spawn in a spawned task
+    five times on each machine: the names agree every time.
+  - The run-and-test skill's example report and `docs/syntax.md` (*Task names*) say
+    how to read them.
+
+### Verified (0.3.18)
+
+On Apple silicon under macOS, with Rust 1.100.1:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and 373 tests passed.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- The loom model check of the wake protocol passes: 13 programs. It is now part of every
+  verification, after 0.3.17's miss.
 
 ### Added (0.3.17)
 

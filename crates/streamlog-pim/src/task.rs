@@ -17,7 +17,7 @@ use crate::rt::{Message, Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
-use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
+use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, TaskId, Term};
 use streamlog_delta::{Answer, Arg, Request};
 
 /// The status of a task (§3.1). `srch` is `Run` with a search in progress.
@@ -46,6 +46,12 @@ pub struct Frame {
 pub struct Task {
     /// For diagnostics only; identities are not observable (§3.1).
     pub id: u64,
+    /// The identity the reference machine gives the same task: the path by which it came
+    /// to exist (`TaskId`; R-PAR gives `L` and `R`, the k-th R-SPAWN or R-GROUP `s<k>`),
+    /// independent of the schedule. Record and replay name tasks by it (W4).
+    pub path: TaskId,
+    /// The tasks this one has spawned so far, for the path of the next.
+    pub spawned: u32,
     /// The component of the initial process, under the controlled harness.
     pub label: Option<usize>,
     /// The initial task before it splits: the futures it allocates are the `ν` prefix.
@@ -116,6 +122,8 @@ impl Task {
     pub fn new(id: u64, node: NodeId) -> Task {
         Task {
             id,
+            path: TaskId::root(),
+            spawned: 0,
             label: None,
             root: false,
             node,
@@ -612,6 +620,9 @@ pub fn split(mut task: Box<Task>, rt: &Shared) -> Result<(Box<Task>, Box<Task>),
     let left_owned: Vec<u32> = left_caps.iter().filter_map(|w| task.cap_at(code, *w)).collect();
     let mut other = task.clone();
     other.id = rt.next_task_id();
+    // R-PAR: the components are `L` and `R` of the task, each with spawns of its own.
+    (task.path, other.path) = (task.path.left(), task.path.right());
+    (task.spawned, other.spawned) = (0, 0);
     other.owned.retain(|f| !left_owned.contains(f));
     task.owned.retain(|f| left_owned.contains(f));
     (task.node, other.node) = (*left, *right);
@@ -986,6 +997,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 task.owned.retain(|f| !moved.contains(f));
                 cells.resize(callee.slots as usize, Cell::Unbound);
                 let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
+                child.path = task.path.spawned(task.spawned);
+                task.spawned += 1;
                 child.store.cells = cells;
                 child.owned = moved;
                 // The new task is a member of the spawner's group.
@@ -1038,6 +1051,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let group = Group::new(parent, f);
                 drop(guard);
                 let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
+                child.path = task.path.spawned(task.spawned);
+                task.spawned += 1;
                 child.store.cells = cells;
                 child.owned = moved;
                 child.group = Some(group);

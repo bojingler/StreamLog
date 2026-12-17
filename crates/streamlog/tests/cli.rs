@@ -1355,3 +1355,47 @@ fn batches_are_listed_with_their_requests() {
     }
     assert!(!run(&["run"], &file, &[], "").stderr.contains("batch"));
 }
+
+/// The deadlock reports of the two machines name each task the same way (0.3.18): by the
+/// path by which it came to exist, `0.L` and `0.R` from R-PAR and `s<k>` for the k-th task
+/// a task spawned, whatever the schedule. Record and replay (W4) name tasks so too.
+#[test]
+fn both_machines_name_the_tasks_of_a_deadlock_alike() {
+    let file = program(
+        "names.kl1",
+        ":- ext out : ch(int).\n\
+         :- proc waiter(+fut(int)).\n\
+         waiter(F) :- wait(F, X), out ! X.\n\
+         :- proc twice(+fut(int)).\n\
+         twice(F) :- spawn waiter(F), spawn waiter(F), wait(F, _).\n\
+         :- proc pass(prom(int), +fut(int)).\n\
+         pass(P, G) :- wait(G, X), P := X.\n\
+         main :- new F : fut(int), new G : fut(int), (spawn twice(F), pass(F!, G) | pass(G!, F)).\n",
+    );
+    let names = |stderr: &str| {
+        let mut names: Vec<String> = stderr
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("task "))
+            .map(|l| l.split(':').next().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    for machine in MACHINES {
+        for _ in 0..5 {
+            let ran = run(machine, &file, &[], "");
+            assert_eq!(ran.status, 2, "{machine:?}: {}", ran.stderr);
+            assert_eq!(
+                names(&ran.stderr),
+                ["0.L", "0.L.s0", "0.L.s0.s0", "0.L.s0.s1", "0.R"],
+                "{machine:?}: {}",
+                ran.stderr
+            );
+            assert!(
+                ran.stderr.contains("cycle: task 0.L → task 0.R → task 0.L"),
+                "{machine:?}: {}",
+                ran.stderr
+            );
+        }
+    }
+}
