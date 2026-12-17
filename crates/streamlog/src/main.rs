@@ -105,7 +105,7 @@ const USAGE: &str = "usage:
   streamlog check <file>
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [--counters] [--batches] [--record <file>]
+                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [--counters] [--batches] [--record <file>] [--inspect <ms>]
                        [writing]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate] [--steps]
                            [writing]
@@ -281,8 +281,14 @@ fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode 
 }
 
 fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
-    let mut options =
-        PimOptions { config: Config::default(), trace: false, device: None, bulk_report: None, record: None };
+    let mut options = PimOptions {
+        config: Config::default(),
+        trace: false,
+        device: None,
+        bulk_report: None,
+        record: None,
+        inspect: None,
+    };
     let mut policy = Policy::default();
     let mut i = 0;
     while i < args.len() {
@@ -300,6 +306,10 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
             "--bulk-report" => options.bulk_report = Some(String::new()),
             "--counters" => options.config.counters = true,
             "--batches" => options.config.batches = true,
+            "--inspect" => {
+                i += 1;
+                options.inspect = Some(number(i)? as u64);
+            }
             "--record" => {
                 i += 1;
                 let file = args.get(i).ok_or("--record needs a value, the file of the record")?;

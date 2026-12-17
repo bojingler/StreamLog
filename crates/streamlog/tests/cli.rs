@@ -1320,6 +1320,34 @@ fn counters_report_what_the_run_did() {
     assert!(!run(&["run"], bank, &[], "").stderr.contains("counters"));
 }
 
+/// `run --inspect <ms>` (W4, the inspector): every so many milliseconds the run is held at
+/// its safe points, its tasks go to standard error, and it goes on to its own end.
+#[test]
+fn inspect_lists_the_tasks_of_a_run_as_it_goes() {
+    let file = program(
+        "inspect.sl",
+        "Ext: out : ch(int)
+proc count : +int
+count(n) :- if ord::eq(n, 0) then out⟨0⟩ . 0 else (∃m:int) once int::sub(n, 1, m) . count(m) . 0
+P₀ = count(5000000) . 0
+",
+    );
+    for options in [&["--inspect", "10"][..], &["--inspect", "10", "--workers", "4"]] {
+        let ran = run(&["run"], &file, options, "");
+        assert_eq!(ran.status, 0, "{options:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout, "out!0\n", "{options:?}");
+        let looks = ran.stderr.matches("streamlog: inspect after ").count();
+        assert!(looks >= 1, "{options:?}: no inspection in\n{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("1 task(s)") && ran.stderr.contains("count"),
+            "{options:?}: {}",
+            ran.stderr
+        );
+    }
+    let ran = run(&["run"], &file, &["--inspect", "0"], "");
+    assert_eq!(ran.status, 64, "{}", ran.stderr);
+}
+
 /// `run --batches` (C28, 0.3.17): at the end, a line per batch of `@gpu all` requests, with
 /// its device, its requests by predicate and why it was formed. Which requests share a
 /// batch depends on timing; that every request is in exactly one batch does not.

@@ -564,7 +564,7 @@ layer follow.
   runtime keeps the order of its losses of names and of what it read from them since
   `0.3.21`; the replay that follows that order is next.
 - **An inspector** of tasks and mailboxes: the workspace server's tool `inspect` for live
-  runs, since `0.3.20`; on the command line still to come.
+  runs, since `0.3.20`; on the command line `run --inspect <ms>`, since `0.3.22`.
 - **Counters**, and with them a view of the batches on the command line: which request
   went into which batch, on which device: `run --counters` and `run --batches`, since
   `0.3.17`; through the MCP server's live runs, in the reply of `stop`, since `0.3.20`.

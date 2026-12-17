@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.21` (2026-12-17), the twenty-first push after the release `0.3.0`; `0.3.20` to
+Version `0.3.22` (2026-12-17), the twenty-second push after the release `0.3.0`; `0.3.21` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -31,6 +31,15 @@ records runs and replays them on the reference machine. `0.3.20` adds five of 0.
 programs that must run (W7), and cancellable timers to the module `host`.
 `0.3.21` brings the README up to date with them, and builds the parallel runtime's half of
 the record of programs with v0.13's ends and groups (C39).
+`0.3.22` adds the inspector on the command line.
+
+### Added (0.3.22)
+
+- **`run --inspect <ms>`**, the inspector on the command line (W4): every `<ms>`
+  milliseconds, at least, the run is held at its workers' safe points (`Machine::hold`),
+  standard error gets every task with its status, where it stands and what it waits for,
+  and the run goes on. No signal is needed, so the command line keeps its zero
+  dependencies and no `unsafe` code. Test `inspect_lists_the_tasks_of_a_run_as_it_goes`.
 
 ### Changed (0.3.21)
 
@@ -52,6 +61,11 @@ the record of programs with v0.13's ends and groups (C39).
 - README: a paragraph on runs you can check (record and replay, task names, counters, the
   batches), the inspector of the workspace server, and two rows of the status table for
   the tools of 0.4 so far and its programs.
+
+### Verified (0.3.22)
+
+- With `run --inspect`, on studio1: fmt, clippy, 377 tests, PIM 365 and PSI 355 cases,
+  loom 13, all green.
 
 ### Verified (0.3.21)
 

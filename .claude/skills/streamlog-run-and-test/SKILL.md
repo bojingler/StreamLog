@@ -37,7 +37,9 @@ programs with v0.13 ends or groups (status 69).
 `run --counters` reports at the end what the run did: calls and spawns per procedure,
 messages per channel, outputs, transitions, and how turns ended. Use it to find the
 procedure that does the work or the channel that carries the traffic; `run --batches`
-lists the batches of `@gpu all` requests (streamlog-bulk-queries).
+lists the batches of `@gpu all` requests (streamlog-bulk-queries). `run --inspect <ms>`
+lists every task and what it waits for, every `<ms>` milliseconds while the run goes on:
+use it on a run that seems stuck or slow, to see where its tasks stand.
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
 (default 8192).

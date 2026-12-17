@@ -303,6 +303,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             device: options.device.clone(),
             bulk_report: None,
             record: None,
+            inspect: None,
         };
         let out = Captured::default();
         let status = runs::parallel(&prog, &options, runs::Feed::lines(lines()), &out);

@@ -585,6 +585,9 @@ pub struct PimOptions {
     pub bulk_report: Option<String>,
     /// `--record <file>`: where the record of the run goes (`crate::replay`).
     pub record: Option<String>,
+    /// `--inspect <ms>`: every so many milliseconds the run pauses at its next safe points,
+    /// its tasks go to standard error, and it goes on (W4, the inspector).
+    pub inspect: Option<u64>,
 }
 
 /// A run on PIM, the parallel runtime, of a checked and elaborated program. Returns the
@@ -664,10 +667,18 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         out.diagnostic(&format!("streamlog: --record does not record programs with {feature} (v0.13) yet\n"));
         return EX_UNAVAILABLE;
     }
+    // A run is held only if it has a budget: the inspector gives it one without a limit.
+    if options.inspect.is_some() && config.budget.is_none() {
+        config.budget = Some(u64::MAX);
+    }
     let mut env = Lines::new(prog, input, out, host.as_ref());
     let mut machine = streamlog_pim::Machine::start(code, config);
     let trace = options.trace;
     let mut told = 0;
+    let started = std::time::Instant::now();
+    let every = options.inspect.map(std::time::Duration::from_millis);
+    let mut next_look = every.map(|d| started + d);
+    let mut holding = false;
     // The loop ends the run in several ways; the counters are told after each.
     let status = (|| -> u8 {
         loop {
@@ -692,10 +703,25 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                     Some(event) => event,
                     None => continue,
                 }
+            } else if let Some(at) = next_look.filter(|_| !holding) {
+                // `--inspect`: wait for the next event until the next look, then hold the run.
+                let now = std::time::Instant::now();
+                match machine.next_event(at.saturating_duration_since(now)) {
+                    Some(event) => event,
+                    None => {
+                        machine.hold();
+                        holding = true;
+                        continue;
+                    }
+                }
             } else {
                 // The run is not timed: the host waits for the next event as long as it takes.
                 machine.wait_event()
             };
+            if env.is_eager() && !holding && next_look.is_some_and(|at| std::time::Instant::now() >= at) {
+                machine.hold();
+                holding = true;
+            }
             match event {
                 Event::Label(label) => match &label {
                     Label::Out(..) => out.send(&label),
@@ -742,6 +768,18 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 Event::Stopped(Stop::Fault(why)) => {
                     out.diagnostic(&format!("streamlog: internal error: {why}\n"));
                     return EX_INTERNAL;
+                }
+                // `--inspect`: the run is held at its safe points; its tasks, and on it goes.
+                Event::Paused if holding => {
+                    holding = false;
+                    let list = machine.task_list();
+                    out.diagnostic(&format!(
+                        "streamlog: inspect after {} ms: {} task(s)\n{list}",
+                        started.elapsed().as_millis(),
+                        list.lines().filter(|l| l.trim_start().starts_with("task ")).count()
+                    ));
+                    machine.resume(0);
+                    next_look = every.map(|d| std::time::Instant::now() + d);
                 }
                 // Only a run with a budget pauses (the workspace server's tests): it is not
                 // concluded. `streamlog run` gives none.

@@ -1660,6 +1660,19 @@ standard error (*Plans*).
   table of its own, so counting adds no lock; without the option the run counts nothing.
   The counts of calls, spawns and messages are fixed by the program wherever its
   interleavings agree on them; transitions and turns vary with the schedule.
+- **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
+  run is held at its workers' next safe points, standard error gets a line `streamlog:
+  inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where
+  it stands, the mailbox it waits on and the owner of the future it waits for (as in the
+  reports, *Task names*), and the run goes on. Holding the run changes no step it takes;
+  it only costs the time of the pause. The workspace server's tool `inspect` gives the
+  same list for a live run between calls.
+
+```text
+streamlog: inspect after 30 ms: 1 task(s)
+  task 0: runnable, at a call in `count`
+```
+
 - **`--batches`** (0.3.17): at the end, a line per batch of `@gpu all` requests, in the
   order they were evaluated: its number, the device, its requests counted by the
   predicate (or relation) queried, and why it was formed: `when full` (`--batch`),
@@ -1839,7 +1852,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.21 (alpha), commit 4e2e3ee, specification v0.13.1
+streamlog 0.3.22 (alpha), commit 11d1707, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

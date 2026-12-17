@@ -142,7 +142,8 @@ What the language has:
   the run is shown to be one of the specification's executions, or the first step where it
   is not is named. Both machines name tasks alike (`0.L.s1`), in their reports too. `run
   --counters` says what a run did (calls per procedure, messages per channel, how often
-  tasks waited), and `run --batches` how its bulk queries were batched.
+  tasks waited), `run --batches` how its bulk queries were batched, and `run --inspect
+  <ms>` where every task stands, while the run goes on.
 - **A workspace for an assistant.** `streamlog mcp` serves the programs of a directory over
   the Model Context Protocol: check, show, define and remove definitions (a file is written
   only if the whole program still checks), queries and runs that pause at a budget of steps
@@ -152,7 +153,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.21`, twenty-one pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.22`, twenty-two pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
