@@ -17,8 +17,15 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.2` (2026-12-17), the second push after the release `0.3.0`; `0.3.1` came
-before. Only the documents change.
+Version `0.3.3` (2026-12-17), the third push after the release `0.3.0`; `0.3.2` and
+`0.3.1` came before. Only the documents change.
+
+### Changed (0.3.3)
+
+- ROADMAP: fair work stealing leaves 0.4 *Engines* for *After 1.0* (*Engines that scale*),
+  by the owner's decision of 2026-12-17, to be tried when it can be tested. It was to come
+  only if a profile showed the shared run queue as a limit again, and the tree of tasks,
+  its one candidate, is a benchmark after 1.0 since `0.3.1`.
 
 ### Changed (0.3.2)
 
