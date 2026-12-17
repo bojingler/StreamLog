@@ -100,6 +100,8 @@ LLVM on the same machine:
 - The hub, the circuit and the authorization service, added after that run (examples
   and documents only): `streamlog test` passes each on both machines (51, 51 and 26 runs),
   and so does the examples test (6).
+- Again on the final sources, with all of the above and the server's counters: fmt,
+  clippy, 375 tests, PIM 365 and PSI 355 cases, and loom, all green.
 
 ### Changed (0.3.20)
 
