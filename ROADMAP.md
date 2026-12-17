@@ -499,39 +499,60 @@ What 0.3 leaves:
 *Opens:* services, pipelines, workflows, simulations, the orchestration of tools and
 assistants.
 
-**For the specification: failure and capabilities.**
+**For the specification: failure and capabilities, issued as v0.13 on 2026-12-17**, upon
+the implementation's proposal. A v0.12 program keeps its meaning.
 
-- **Closing channels** (§6, item 2). A channel closes when it can have no sender any more.
-  Its receivers then see the end of the stream, or fail, if a sender failed, instead of
-  waiting. This is the rule of the line: a stream of KL1 ended with `[]`, and its merger
-  closed the output when all the inputs were closed. Links and monitors between single
-  tasks can follow as an extension. Closing is the one planned change to the meaning of
-  programs that are accepted today.
-- **Promises in messages** (§6, item 7), with the mailbox as the owner of a capability in
-  transit; together with item 2, as §6 asks.
-- **Groups of tasks with a budget and a report channel.** In KL1 a failure did not travel
-  along a stream. It was an exception of the *shoen*, the group of goals that was the unit
-  of execution control, of exception handling and of resource control. A supervisor needs
-  just that, a way to learn of a failure without failing itself: today a task that waits
-  for a poisoned future fails with it (R-WAIT-ERR), and closing alone makes receivers fail
-  too.
-- **Deadlock-freedom** (§6, item 1a) as a check one can ask for. It never changes what is
-  accepted.
+- **Closing channels** (§6, item 2). A channel has a send end and a receive end. It closes
+  when no task can reach a send end any more: its receivers then see the end of the stream,
+  or fail if a holder of a send end failed, instead of waiting. A sender to a channel that
+  no one can receive from fails. This is the rule of the line: a stream of KL1 ended with
+  `[]`, and its merger closed the output when all the inputs were closed. A channel used
+  through its one name, as before v0.13, never closes while someone waits on it. Links and
+  monitors between single tasks can follow as an extension.
+- **Promises in messages** (§6, item 7): a queued message owns the capabilities it
+  carries, and the queue of a channel that no one can receive from poisons them.
+- **Groups of tasks that report one outcome.** In KL1 a failure did not travel along a
+  stream. It was an exception of the *shoen*, the group of goals that was the unit of
+  execution control, of exception handling and of resource control. A supervisor needs
+  just that: a way to learn of a failure without failing itself. A group resolves a future
+  with its outcome, `std::done` or `std::failed(e)`, when its last member has gone; its
+  members are removed one by one after the first failure, which is caught and does not
+  count as an error of the run.
+- **Not in v0.13:** a budget for groups (counted in steps it would make internal steps
+  observable), and deadlock-freedom as a check one asks for (§6, item 1a), which is to be
+  designed on the channels of v0.13 in a version of its own.
 
-**The host.**
+**The host**, as the owner decided it on 2026-12-17 (*Decided*, item 36).
 
-- A host library in Rust that uses the standard library only: files, TCP, a clock and
-  timers, random numbers, arguments. Each is a documented protocol on `Ext` channels, as
-  the devices of PIMOS were streams.
-- Values as JSON at the boundary, beside the line protocol. Inputs offered whenever a task
-  is receiving, and not only when the run is quiescent, as a mode of the line protocol.
-- A C interface, so that a host need not be written in Rust. If wanted, a bridge to the
-  Model Context Protocol: the `Ext` channels of a program as the tools of an assistant, and
-  the tools of an assistant as channels of a program.
+- A host library in Rust that uses the standard library only. Each service is a
+  documented protocol on `Ext` channels, as the devices of PIMOS were streams: a request
+  channel and a reply channel, the requests numbered by the program, and a library
+  server task per service that routes each reply into the future of the task that asked.
+  The language does not change.
+- The services of 0.4: files, a clock and timers, random numbers, arguments and
+  environment variables. TCP follows in 0.4.x: it brings connection lifetimes, partial
+  reads and eager inputs all at once.
+- Access is denied by default and granted on the command line: `--allow-read`,
+  `--allow-write`, `--allow-env` (environment variables can leak secrets), and for TCP
+  `--allow-net`.
+- Values as JSON at the boundary, beside the line protocol, with rationals tagged
+  (`{"rat": "1/3"}`) so that a rational never looks like a string. Inputs offered whenever
+  a task is receiving, and not only when the run is quiescent, as an option of the line
+  protocol and not the default, so that runs stay reproducible unless asked.
+- Later, once the Rust host library has settled: a C interface, the hardest thing here to
+  change afterwards; and the bridge to the Model Context Protocol, which needs JSON and
+  eager inputs in use first.
 
-**Tools.** Record and replay: a run of the parallel runtime recorded with its schedule and
-checked to be an execution of the reference machine, as the tests check every generated
-program today. An inspector of tasks and mailboxes. Counters.
+**Tools.**
+- **Record and replay:** a run of the parallel runtime recorded as text, with its
+  schedule and every input. Timer replies, clock readings and random numbers from the
+  system count as inputs. The record is checked to be an execution of the reference
+  machine, as the tests check every generated program today.
+- **An inspector** of tasks and mailboxes.
+- **Counters**, and with them a view of the batches on the command line: which request
+  went into which batch, on which device.
+- **`streamlog fmt` keeps comments**, so that a file converted between the syntaxes
+  keeps its `% events:` lines.
 
 **Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
 runs, measured first. A run of several days.
@@ -576,11 +597,11 @@ No new form. What cannot be changed after Beta is decided and written down.
 
   | Issue (§6) | Would it change programs accepted before? | Proposal |
   | --- | --- | --- |
-  | 2. Channel failure semantics | Yes: a task that receives from a sender that failed is never served, and the run ends deadlocked; with failure semantics it fails | 0.4, by closing channels; links and monitors later, as an extension |
-  | 7. Capability transfer over channels | It weakens Theorem 3(c) unless item 2 comes with it | 0.4, with item 2 |
+  | 2. Channel failure semantics | No, as v0.13 has it: only channels whose ends are handed out close | In v0.13, implemented in 0.4; links and monitors later, as an extension |
+  | 7. Capability transfer over channels | No: new forms; with item 2, Theorem 3(c) keeps its strength | In v0.13, implemented in 0.4 |
   | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
   | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Depth-first is fixed as the meaning of the three forms for good; a complete strategy comes after 1.0 as a new form |
-  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | 0.4, as a check one asks for; a certified fragment after 1.0 |
+  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | A version after v0.13, as a check one asks for; a certified fragment after 1.0 |
   | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
   | 3. Richer modes | No, if the extension is conservative | After 1.0 |
   | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
@@ -853,6 +874,18 @@ user and, where it reached the language, by specification v0.11:
     counts and sums, which its 16-bit numbers cannot hold, stay with the other engines.
     The slice reached the engine through Core ML alone, with the model written by the
     program itself, so no dependency is added.
+
+36. **The host and the tools of 0.4**, decided by the owner on 2026-12-17 from a
+    proposal outside the repository. Services are request/reply pairs of `Ext` channels
+    with numbered requests; names cannot cross the boundary, so the promises in messages
+    of v0.13 cannot replace the numbers. Files, clock and timers, random numbers,
+    arguments and environment variables come in 0.4, TCP in 0.4.x. Access is denied by
+    default, `--allow-env` included. JSON tags rationals. Eager inputs are an option and
+    not the default. The C interface waits until the Rust host library has settled, and
+    the bridge to the Model Context Protocol comes later. Records are text and count
+    timer replies, clock readings and random numbers from the system as inputs. `fmt`
+    keeps comments and the batches are shown on the command line in 0.4. Every
+    derivation from `explain` stays unplaced.
 
 ## Standing work
 
