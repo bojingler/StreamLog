@@ -132,9 +132,10 @@ What the language has:
 
 ## Status
 
-Version `0.3.0`, the third alpha release, implementing specification v0.12.1 in full: its
-checker, the reference machine, the parallel runtime, `explain` of its derivations, and
-`@gpu all` over it on every device (`streamlog --version` names the build). An alpha release `0.x.0`
+Version `0.3.1`, one push after the third alpha release `0.3.0`, implementing
+specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
+`explain` of its derivations, and `@gpu all` over it on every device (`streamlog --version`
+names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -317,8 +318,9 @@ thousand elements 1.051, 2.087 and 2.047 s (4.8 M and 2.4 M LIPS, 501,501 calls 
 - **The tree** gains up to four or eight workers, 1.7 times as fast as one on the M4 Max,
   2.2 times under Linux and 3.7 times under Windows, and loses beyond: on 128 workers under
   Linux its CPU time was 355 s against 3.0 s on one. Each task is short, and every spawn,
-  wait and resolved future goes through the one shared run queue, which is the suspect
-  ([ROADMAP](ROADMAP.md), 0.4, *Engines*). A million tasks took about 1 GB at their peak.
+  wait and resolved future goes through the one shared run queue, which is the suspect.
+  The tree is one of the benchmarks of the engine work after 1.0 ([ROADMAP](ROADMAP.md),
+  *After 1.0*, *Engines that scale*). A million tasks took about 1 GB at their peak.
 - **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its
   clauses take their lists apart with patterns, whose output equations are repeated at the
   end of each body (`docs/syntax.md`), and each list comes in and goes out through the

@@ -8,7 +8,42 @@ Implementation versions are separate from the version of the specification. Each
 the specification version it implements. The specification keeps its own change history in
 `spec/foundation_specification.md`.
 
+Only the current release keeps its details here: its own section, and the entries of the
+pushes since it under *Unreleased*. Everything before is compressed. At a release `0.x.0`,
+the entries of the pushes that led to it are compressed into its section, and the release
+before it shrinks to a summary with a link to the changelog at its tag. Nothing is lost:
+every detail remains with its commit, in the commit message and in this file as it stood
+at that commit.
+
 ## [Unreleased]
+
+Version `0.3.1` (2026-12-17), the first push after the release `0.3.0`. Only the documents
+change.
+
+### Verified (0.3.1)
+
+- `0.3.0` (`bbdecdf`) on a fresh clone with a target directory of its own, on the M4 Max
+  (macOS 27.2), 2026-12-17 from 06:41 to 06:59:
+  - `verify.sh all` green: 351 tests; all 336 conformance cases on the parallel runtime
+    and on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl` and `xpu`, 326 on the
+    reference machine; `device check` on each device (`xpu` 900 rounds); the generated
+    programs on every device (14 tests); the Lean build (120 jobs) and the proof scan;
+    loom;
+  - the heavy property runs (`STREAMLOG_PROPERTY_RUNS=2000`, `STREAMLOG_PIM_REPEATS=50`,
+    every test binary run to its end): 351 passed, 0 failed;
+  - the clone unchanged afterwards.
+
+  Continuous integration was green on all five checks: the tests on Linux, macOS and
+  Windows, loom and the Lean build.
+
+### Changed (0.3.1)
+
+- The changelog states its rule at its top, as the owner put it on 2026-12-17: the details
+  of the current release are kept, everything before is compressed, and nothing is lost,
+  because every detail remains with its commit.
+- ROADMAP: the tree of tasks of `examples/` is no longer named in 0.4 as the first
+  candidate for fair work stealing. By the owner's decision of 2026-12-17 it is one of the
+  benchmarks of the engine optimizations after 1.0 (*After 1.0*, *Engines that scale*).
 
 ## [0.3.0] - 2026-12-17
 
