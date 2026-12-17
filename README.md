@@ -9,11 +9,10 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.12). That document is normative. Everything else in this
-repository implements it, tests it, or proves things about it. What v0.12 adds (negation,
-aggregates, a wider bulk fragment) is checked and run by the reference machine; the
-parallel runtime runs negation, aggregates and `tabled all` over the wider fragment, and
-`@gpu all` over it follows, with the bulk engine (*Status*).
+(StreamLog Formal Specification v0.12.1). That document is normative. Everything else in
+this repository implements it, tests it, or proves things about it. What v0.12 added
+(negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
+run by both machines, and by the bulk engine on every device (*Status*).
 
 ## A taste
 
@@ -56,8 +55,15 @@ What the language has:
   bind a future (`φ!`) is a linear capability: used exactly once, moved by calls and `spawn`.
 - **Tasks, channels, futures.** `spawn` creates tasks; channels are bounded; a failing task
   poisons the futures it still owns.
-- **Bulk queries.** `tabled all` and `@gpu all` compute the least fixpoint of a Datalog
-  fragment. `@gpu` is a placement annotation and never changes a result.
+- **Bulk queries.** `tabled all` and `@gpu all` compute the model of a Datalog fragment
+  bottom-up. `@gpu` is a placement annotation and never changes a result.
+- **Negation, aggregates and relations as values.** A pure clause may negate a call whose
+  arguments are ground, `allowed(U, P, R) :- granted(U, P, R), not denied(U, P, R).`, and
+  aggregate over the answers of a call, `N = count{R | allowed(U, "read", R)}`, with
+  `sum`, `min` and `max` beside `count`, as long as no predicate depends on itself through
+  either (stratification). `tabled all` and `@gpu all` take such rules, integer arithmetic
+  outside recursion, and sets passed as arguments and read with `member`: knowledge that
+  changes is a set value that a task holds, replaces and hands to its queries.
 - **Built-in predicates.** Exact integer arithmetic (`int::add`, `int::sub`, `int::mul`,
   and `int::div` and `int::mod`, which round toward minus infinity), comparison in the
   canonical order (`ord::lt`, `ord::le`, `ord::eq`, `ord::ne`), and operations on strings
@@ -103,11 +109,13 @@ What the language has:
   or cell reported at its line and column. `streamlog run … --write report=reach.tsv`
   writes what a channel sends to a file in the same formats, rationals exact or with
   `--decimals`, and the file reads back as a table. Program sources may be UTF-16 or
-  UTF-32 too, when they start with a byte order mark. `examples/knowledge/` has the first
+  UTF-32 too, when they start with a byte order mark. `examples/knowledge/` has the
   programs of 0.3 on such files (points-to analysis, RDFS closure over FOAF, vulnerable
-  packages, a chart parser), and `public-data/` runs them on public data at pinned
-  releases: the RDFS closure of schema.org, RustSec's advisories against a real
-  `Cargo.lock`, and a points-to analysis on the facts Doop generates from a Java program.
+  packages, a chart parser, an authorization check with rules that deny, counted triangles,
+  a reachability service whose links change while it answers), and `public-data/` runs
+  three of them on public data at pinned releases: the RDFS closure of schema.org,
+  RustSec's advisories against a real `Cargo.lock`, and a points-to analysis on the facts
+  Doop generates from a Java program.
 - **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
@@ -124,10 +132,9 @@ What the language has:
 
 ## Status
 
-Version `0.2.48`, forty-eight pushes after the second alpha release `0.2.0`, implementing
-specification v0.12.1 on both machines: its checker, the reference machine, the
-parallel runtime, `explain` of its derivations, and `@gpu all` over it on every device
-(`streamlog --version` names the build). An alpha release `0.x.0`
+Version `0.3.0`, the third alpha release, implementing specification v0.12.1 in full: its
+checker, the reference machine, the parallel runtime, `explain` of its derivations, and
+`@gpu all` over it on every device (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -141,16 +148,16 @@ program that is accepted keeps its meaning.
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
+| The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
-One case disagrees with a verdict that the specification derives by hand: N18 of v0.12
-(E3, below), where the specification's own §3.6 decides the other way. The gap the proofs
-found in it, erratum E1 ([`spec/ERRATA.md`](spec/ERRATA.md)), is corrected
-in v0.10.1. Three found in v0.12 while writing its checker were reported to the author the
-same day: E2, a premise that (p-agg) leaves out; E3, the verdict of N18, which §3.6 of v0.12
-contradicts and the checker does not follow; E4, two variables of the cases spelled like
-constants. PSI is built to be obviously right, PIM and Delta to be right under every
+No case disagrees with a verdict that the specification derives by hand. Four errata have
+been found ([`spec/ERRATA.md`](spec/ERRATA.md)), and each is corrected in the
+specification: E1, a gap the proofs found in v0.10, in v0.10.1; E2 to E4, found in v0.12
+while writing its checker (a premise that (p-agg) left out, the verdict of N18, which §3.6
+contradicted, and variables of the cases spelled like constants), in v0.12.1. PSI is built
+to be obviously right, PIM and Delta to be right under every
 schedule and on every device; none is tuned, and nothing here is ready for production use.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and
 when, in [`CHANGELOG.md`](CHANGELOG.md).
@@ -236,7 +243,8 @@ derive).
 - The 16 cores of the M4 Max are the fastest device of the three machines at every size:
   20.4 M rows in 1.39 s, against 3.42 s on the RTX 5090 and 4.08 s on the RTX 4090. The
   64 cores of the Threadripper take 3.97 s under Windows and 6.45 s under Linux, where
-  `cores` runs no faster on 128 threads than on 16 ([ROADMAP](ROADMAP.md), 0.3).
+  `cores` runs no faster on 128 threads than on 16 ([ROADMAP](ROADMAP.md), *After 1.0*,
+  *Engines that scale*).
 - On the Threadripper CUDA is the fastest device from five million rows on: the RTX 5090
   took 0.69 s against 1.17 s on `cores`, the RTX 4090 0.77 s against 1.50 s. The RTX 5090 is
   only 10 to 19 % faster than the RTX 4090: the GPU's own work is not most of the time,
@@ -342,7 +350,7 @@ does not run them again, since the checks belong to the commit.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N42 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N56 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults
@@ -530,7 +538,11 @@ the project under version control. Watch what it does with `tail -f
 Each release evaluates them: assistants that have only the skills and the binary write the
 programs the release names. For 0.2.0 they wrote all fourteen classics, each with the right
 answer and without a rejection for types, modes or linearity, and what they had to guess
-went into the skills ([`docs/evaluations/0.2.md`](docs/evaluations/0.2.md)).
+went into the skills ([`docs/evaluations/0.2.md`](docs/evaluations/0.2.md)). For 0.3.0 they
+wrote all seven programs of knowledge at scale, from files, each right at its first attempt
+and without a diagnostic; the grammar of aggregates and what one gives for an empty group,
+which they had to guess, are in the skills now
+([`docs/evaluations/0.3.md`](docs/evaluations/0.3.md)).
 
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
 your own, add the repository as a plugin marketplace and install the plugin `streamlog`:
@@ -563,7 +575,8 @@ the same commit as what they describe.
 | `crates/streamlog` | The command line |
 | `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
-| `examples/` | The classic programs that release 0.2 names, each with its trace; see its README |
+| `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
+| `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |

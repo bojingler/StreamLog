@@ -122,7 +122,8 @@ unification. That is how to "pass an input" to an all-output predicate.
 
 Both evaluate the least fixpoint, which always terminates. They need a *GPU-eligible*
 predicate: all-output and function-free (see the streamlog-bulk-queries skill).
-The template may build terms (`link(X, Y2)`); the clauses may not.
+The template may build terms (`link(X, Y2)`); the clauses may not. (`Y2` is only for
+clarity: an all form binds only its destination, so `Y` could be used again.)
 
 ```kl1
 % events: out!{bob,cy,dee} links!{link(ann,bob),link(ann,cy),link(ann,dee),link(bob,cy),link(bob,dee),link(cy,dee)} ✓
@@ -464,3 +465,44 @@ P₀ = (∃s:set(node)) (∃x:node) (s = tabled all(x : still(x))) . stuck⟨s�
 `tabled all` computes it bottom-up, on both machines; `all(x : still(x))` gives the same set
 by search. `@gpu all` over it runs as well, on both machines and every device, where the
 negated call is an anti-join.
+
+The same in the KL1-flavoured syntax, with an aggregate under `@gpu all`, a group that has
+no answers, and a single value taken out of a set:
+
+```kl1
+% events: stuck!{dot,eve} degree!{pair(ann,2),pair(bob,1),pair(cid,1),pair(dot,0),pair(eve,0)} total!{11} out!11 ✓
+:- data node = ann | bob | cid | dot | eve.
+:- ext stuck : ch(set(node)).
+:- ext degree : ch(set(pair(node, int))).
+:- ext total : ch(set(int)).
+:- ext out : ch(int).
+
+:- table edge(-node, -node) = {(ann, bob), (ann, cid), (bob, cid), (cid, dot)}.
+:- table cost(-node, -int) = {(ann, 3), (bob, 1), (cid, 3), (dot, 2), (eve, 2)}.
+
+:- pred moves(-node).
+moves(X) :- edge(X, _).
+:- pred still(-node).
+still(X) :- cost(X, _), not moves(X).
+:- pred deg(-node, -int).
+deg(X, N) :- cost(X, _), N = count{Y | edge(X, Y)}.
+:- pred spend(-int).
+spend(S) :- S = sum{W, X | cost(X, W)}.
+
+main :- A = @gpu all(X : still(X)), stuck ! A,
+        D = @gpu all(pair(X, N) : deg(X, N)), degree ! D,
+        T = @gpu all(S : spend(S)), total ! T,
+        once member(S, T), out ! S.
+```
+
+- `deg` binds its group `X` with `cost(X, _)` first, so every node gets a row, and `dot`
+  and `eve`, which have no edges, get `0`. Without that atom the clause would not be
+  well-moded (the group must be ground before the aggregate). `count` and `sum` give `0`
+  for a group with no answers; `min` and `max` give no value, and the clause then gives no
+  row for that group.
+- `sum{W, X | cost(X, W)}` has two tuple variables: two nodes that cost the same are two
+  tuples, so `spend` is 11, not the sum of the distinct prices.
+- An all form returns a set even when one value is possible: `total` carries `{11}`.
+  `once member(S, T)` takes the value out (or call `once spend(S)` directly, by search).
+- Every predicate here is outside recursion, so `@gpu all` evaluates the negated call as an
+  anti-join and the count and the sum on the device itself.

@@ -79,9 +79,10 @@ The query of a `tabled all` or `@gpu all` may filter too:
 outputs where that works, so it is eligible when `path` is: the bound `x` selects the
 rows. `+`, `-` and `*` on values bound before the form are computed before it and are
 fine (`path(n + 1, y)`); `/`, `div` and `mod` in the query make the generated predicate
-call a built-in with an output, which only v0.12's wider fragment allows: the program is
-checked, and `tabled all` runs it on both machines, `@gpu all` on the reference machine
-only, until the bulk engine evaluates it.
+call a built-in with an output, which v0.12's wider fragment allows outside recursion, and
+a generated predicate is never recursive: `tabled all` and `@gpu all` run it on both
+machines and every device (`all(Y : path(X, Y), Y mod 2 == 0)` computes `Y mod 2` per row
+on the device).
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:
@@ -101,6 +102,11 @@ How to restructure:
   `tabled all(link(X, Y) : ancestor(X, Y))`. The template is applied to each answer and may
   use any constructor.
 - **Data that lives in terms** → flatten it into tables of constants, one column per field.
+- **Relations defined in terms of each other** (points-to: a variable's objects need the
+  objects in fields, which need the variables' objects) → write each as its own
+  predicate, each calling the other; nothing more is needed. Mutually recursive predicates
+  form one component, evaluated together to their least fixpoint (`plan` lists them as one
+  recursive component, `fpts, pts`).
 - **A row you did not expect** → `streamlog explain prog.sl 'path(a, Y)'` prints, for each
   answer, the shortest derivation: which clause, which rows (with file and line).
 - **Slow or large evaluations** → `streamlog plan prog.sl 'path(a, Y)' [--device d]` shows
@@ -158,8 +164,9 @@ main :- service({}).
 The extension of `link` is computed for each set when a query first passes it, on the CPU,
 and matched on the device; it is kept while some task holds the set, so asking again
 about the same links costs nothing, and released once none does, so a service that runs
-long with ever new links does not grow with them. `examples/knowledge/reachability.kl1` in the StreamLog
-repository is the same service with four nodes.
+long with ever new links does not grow with them. The program above is complete; the
+StreamLog repository has the same service with four nodes, as
+`examples/knowledge/reachability.kl1`, if you have a clone.
 
 ## Results
 
@@ -191,7 +198,12 @@ batches.
 
 A batch is also flushed whenever no task can run, so a lone query is never held back.
 None of these options can change what a program does. Batching must not be observable,
-and the test suites check that.
+and the test suites check that. So there is nothing to check in a program's output:
+requests answered in one batch print exactly what they print one at a time, and the command
+line does not show the batches. Only the test mode of the embedding API records them, the
+*batch record* of the specification (which requests went into which batch, on which
+device): `record` in `Config` (streamlog-embedding). `run --bulk-report` reports the
+evaluation of `ext(p)` at load, not the batches.
 
 `streamlog devices` lists the devices and whether this machine has them:
 

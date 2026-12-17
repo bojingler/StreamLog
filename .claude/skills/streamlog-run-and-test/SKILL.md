@@ -19,7 +19,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
-| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines |
+| `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines. `fmt` prints the program, not its comments: `% events:`, `% input:` and every other `%` line are left out, so copy them back after converting a file |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
 | `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
@@ -75,7 +75,11 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
   takes any value. The options are checked before the run; a mismatch is status 64.
 - Each value sent replaces the file; `--append` keeps all of them (not for `.json`).
   Other channels still print their lines; `--trace` still prints everything.
-- A written file reads back as a table (`table t : … from "reach.tsv"`), same set.
+- A written file reads back as a table (`table t : … from "reach.tsv"`), same set. So it
+  has no header line, and its cells are written as a table reads them: strings as their
+  text without quotes (`Web Shop`, with `\t`, `\n`, `\r`, `\\` for those characters),
+  constants by name, numbers as numerals; in JSON, strings and constants as JSON strings.
+  Rows come in canonical order.
 - Rationals are exact: `12.5`, `-0.125`, and `1/3` (`"1/3"` in JSON) when no finite
   decimal exists. `--decimals c=2` gives fixed places (`12.50`, `0.33`), rounded half to
   even; only use it when a rounded figure is what you want.
@@ -138,6 +142,10 @@ no
   enumerates. Where nothing fixes a type, ascribe it: `listkit::length(([] : list(int)), N)`.
 - A library predicate needs its module included in the program; the message says which
   include line.
+- `query` searches top-down, as `once` and `all` do. On a left-recursive relation
+  (`path(X, Y) :- path(X, Z), edge(Z, Y)`) or a cyclic graph it never finds the end and stops
+  at `--max-steps` (status 5); ask such a relation with `streamlog explain` (below), which
+  evaluates it bottom-up and gives every answer with `'path(a, Y)'`.
 - Answers come one at a time, in depth-first order with duplicates, exactly as the
   reference machine's search yields them. `yes` answers a query without variables; `no`
   says there is none. Status 0 with an answer, 1 without, 65 refused.
@@ -150,9 +158,10 @@ no
 ## Explaining an answer
 
 `streamlog explain <file> '<query>'` shows why each answer of a query over GPU-eligible
-predicates (tables, all-output Datalog rules, tests) holds: one derivation, the shortest,
-the same on every run, with each clause and table row located by file and line (rows read
-from a file at their line there).
+predicates (tables, all-output Datalog rules, tests) holds: one derivation, the same on
+every run and device, with each clause and table row located by file and line (rows read
+from a file at their line there). The query is written as for `streamlog query`: one atom,
+or several separated by `,` (`.` in the formal syntax), with variables.
 
 ```text
 $ streamlog explain reach.sl 'path(a, d)'
@@ -168,7 +177,18 @@ Use it when a `tabled all` or `@gpu all` returns a row you did not expect: the t
 which clause and which facts produced it. With variables (`'path(a, Y)'`) every answer is
 explained in order (`--answers <n>` for the first n); `--json` gives one JSON line per
 answer for tools. No answer prints `no` (status 1) and, on standard error, why: the atom
-that matches no row, or that the atoms match rows separately but never together. A negated
+that matches no row, or that the atoms match rows separately but never together.
+
+- **Which derivation.** The one of least *stage*: the fewest rounds of bottom-up evaluation
+  (the shallowest tree, not the one with fewest nodes); of the clauses that derive the atom
+  in that round, the first in the file; of its instances, the one whose premises come first
+  in canonical order. An ambiguous answer (two parses of a sentence) is explained once, by
+  that derivation; to see a part of another one, explain an atom only that one uses
+  (`'chart(np, 3, 8)'`).
+- **Why not, when a negated call removes the answer.** `explain auth.kl1 'allowed("bob", "read", "plan.txt")'`
+  says only that no row of `allowed` matches. Explain the parts as one query instead: the
+  positive premises and the negated atom, `'granted("bob", "read", "plan.txt"), denied("bob", "read", "plan.txt")'`,
+  which shows the grant and the deny row that overrides it. A negated
 call in a derivation is a leaf, `¬dst(a)` with `no row of dst`; an aggregate shows its
 value, `count{y | path(a, y)} = 3`, with the rows it ranges over below it. A query
 over other predicates is refused (status 64): step through those with `ref explore` or the

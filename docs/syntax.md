@@ -543,9 +543,11 @@ use, and is called with `0`, since a predicate has at least one parameter (§1.6
 all` and `@gpu all` every parameter is first tried as `−`, and the `+` modes are used only
 if the clause is ill-moded that way: with `path : −int × −int`,
 `tabled all(y : path(x, y) . y > 3)` generates `−int × −int`, which is eligible, and the
-ground `x` selects the rows. A generated predicate that still has an input, or calls a
-built-in with an output (`/`, `div` or `mod` kept in the query), is not eligible (§3.6),
-and the message names the query it stands for. A condition that mentions a type parameter
+ground `x` selects the rows. A generated predicate that still has an input is not
+eligible (§3.6), and the message names the query it stands for. One that calls a built-in
+with an output (`/`, `div` or `mod` kept in the query) is eligible by v0.12 when the
+built-in computes between base types, since a generated predicate is never recursive:
+`@gpu all(y : path(x, y) . y mod 2 == 0)` runs on both machines and every device. A condition that mentions a type parameter
 only in an ascription is refused with a message of its own: bind a variable of that type
 before the form and use it there.
 
@@ -1600,9 +1602,12 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.2.48 (alpha), commit b806d04, specification v0.12.1
+streamlog 0.3.0 (alpha), commit ca2adae, specification v0.12.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
+
+`streamlog help` prints the usage of every command, status 0; so does `--help` or `-h`
+anywhere on the line, also after a command (`streamlog run --help`; since 0.3.0).
 
 ### Diagnostics
 

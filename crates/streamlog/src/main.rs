@@ -734,6 +734,12 @@ fn command() -> ExitCode {
         return usage(&why);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `--help` or `-h` after a command (`streamlog run --help`) asks for the usage too; it
+    // was taken for a file name (status 66) before 0.3.0.
+    if args.iter().any(|a| matches!(*a, "--help" | "-h")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match args.as_slice() {
         ["check", path] => match load_checked(path, true) {
             Ok(_) => {
@@ -824,7 +830,7 @@ fn command() -> ExitCode {
             println!("{}", version());
             ExitCode::SUCCESS
         }
-        ["help"] | ["--help"] | ["-h"] => {
+        ["help"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }

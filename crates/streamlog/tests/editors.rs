@@ -43,8 +43,22 @@ fn patterns(grammar: &Json) -> String {
 const KEYWORDS: &[&str] = &[
     "data", "ext", "Ext", "pred", "table", "proc", "include", "rows", "row", "if", "then", "else", "once",
     "all", "tabled", "spawn", "wait", "new", "exists", "true", "main", "P0", "P₀", "@gpu", "ν", "∃", "div",
-    "mod",
+    "mod", "not", "¬", "count", "sum", "min", "max",
 ];
+
+/// The words of an aggregate are keywords only before the braces of its set
+/// (`count{y | path(a, y)}`), so that `set::min` and a predicate named `max` keep their colour.
+#[test]
+fn the_aggregate_words_are_marked_only_before_a_brace() {
+    for path in ["syntaxes/streamlog.tmLanguage.json", "syntaxes/streamlog-kl1.tmLanguage.json"] {
+        let all = patterns(&read(path));
+        let aggregate = all
+            .lines()
+            .find(|l| l.contains("count|sum|min|max"))
+            .unwrap_or_else(|| panic!("{path}: no aggregates"));
+        assert!(aggregate.contains(r"(?=\s*\{)"), "{path}: {aggregate}");
+    }
+}
 
 /// The namespaces of the built-ins (§1.1, §1.8).
 const RESERVED: &[&str] =

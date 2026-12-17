@@ -14,6 +14,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Patterns, clause sets and `_`
 - Included files and the standard library
 - Built-ins
+- Negation and aggregates
 - Restrictions
 - Values in output, input and tests
 
@@ -90,9 +91,13 @@ action  ::= ident '⟨' term '⟩'                                 send
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
           | 'once' atom | 'once' '(' cond ')'
+          | ('¬' | 'not') query                                a negated call, in a pure clause
 equation ::= term '=' term
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+          | term '=' agg '{' [ tvar (',' tvar)* ] '|' query '}'  an aggregate, in a pure clause
           | ident '!' ':=' term | ident ':=' term              bind
+agg     ::= 'count' | 'sum' | 'min' | 'max'
+tvar    ::= ident ':' type                                    a tuple variable and its type
 
 actual  ::= term | ident '!'
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
@@ -201,10 +206,13 @@ goal    ::= chan '!' term                                      send
           | term '=' term
           | term cmp term                                      comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
+          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
+ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
 cond    ::= atom (',' atom)*
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term` are as in the
+`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term`, `agg` are as in the
 formal syntax, with `-` for the output mode. `if` and a parenthesized body end the sequence they are in: the
 branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
 
@@ -224,6 +232,9 @@ branches of an `if` run to the end of the clause, and nothing can follow `( … 
 | `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
 | `if q then S₁ else S₂` | `if q then P₁ else P₂` |
 | `:- table t(…) = {rows}.` | `table t : … rows …` |
+| `:- table t(…) from "t.tsv".` | `table t : … from "t.tsv"` |
+| `not item(X)` | `¬item(x)` |
+| `N = count{Y \| move(X, Y)}` | `(n = count{y:node \| move(x, y)})`, the type inferred |
 
 ## Implicit variables (KL1)
 
@@ -238,6 +249,15 @@ element type of `S`) and ascriptions. An integer literal nothing else fixes is `
 the type is still open (`X = nil` alone), the program is rejected with a request to write
 `exists X : τ`. To bind a variable somewhere other than the front of the clause, write
 `exists` yourself.
+
+An all form binds only its destination: the variables of its template and query that were
+not bound before it are still unbound after it. So two all forms in one clause may use the
+same names (`A = all(Y : p(Y)), B = all(Y : q(Y))`); different names are only clearer.
+
+The tuple variables of an aggregate are not implicit variables of the clause: they are
+bound in the atom of the aggregate only, and get their types from the atom's signature
+(`count{Y | move(X, Y)}` gives `Y : node`). One whose type the atom does not fix is
+written with it, `count{Y : node | …}`.
 
 ## Operators, comparisons, conditions, lists
 
@@ -345,7 +365,7 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
 - `include` is a reserved word.
 
 The library with its modes (`α` any type, `''a` a name-free one, compared in the order
-`≺`; docs/syntax.md, *The standard library*, has every edge case). Every name carries its
+`≺`; the StreamLog repository's `docs/syntax.md`, *The standard library*, has every edge case). Every name carries its
 module's namespace, `listkit::append`. To see what a predicate answers, ask it in a file
 that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` prints
 `L = [1, 2, 3]`.
@@ -388,8 +408,49 @@ parameter in it.
 | `set::min(s, x)`, `set::max(s, x)` | `+set(⋄α) × −⋄α` | `s` is not empty; least or greatest element |
 | `set::to_list(s, l)` | `+set(⋄α) × −list(⋄α)` | `l` holds the elements in canonical order; folds go over `l` |
 
-A call without an answer fails its branch: there is no error value. The `ord::` tests are
-the only built-ins allowed in a predicate that `@gpu all` evaluates.
+A call without an answer fails its branch: there is no error value. In a predicate that
+`tabled all` or `@gpu all` evaluates (specification v0.12, §3.6), the tests (`ord::`,
+comparisons) may stand in any clause; the built-ins that compute a value between `int`,
+`rat` and `string` (`int::add`, `X + 1`, `rat::div`, `string::concat`, …) only in a
+predicate outside recursion, since a recursive group that creates values could grow without
+end; `member` only on a relation parameter `+set(ρ)`; the built-ins over sets and lists not
+at all. The devices compute the integer ones themselves; the CPU computes the others when
+the program is loaded.
+
+## Negation and aggregates
+
+Specification v0.12. Both stand in the body of a pure clause only, not in a process and not
+in the condition of `if`, `once` or an all form: give the question a predicate of its own.
+
+| | Formal | KL1 |
+| --- | --- | --- |
+| negated call | `¬item(x)`, ASCII `not item(x)` | `not item(X)` |
+| count | `(n = count{y:node \| move(x, y)})` | `N = count{Y \| move(X, Y)}` |
+| several tuple variables | `(n = count{x:p, y:p, z:p \| tri(x, y, z)})` | `N = count{X, Y, Z \| tri(X, Y, Z)}` |
+| sum, least, greatest | `(s = sum{w:int, x:node \| cost(x, w)})` | `S = sum{W, X \| cost(X, W)}`, `M = max{W \| cost(X, W)}` |
+| no tuple variable | `(n = count{\| item(1)})` | `N = count{\| item(1)}` (1 or 0) |
+
+- **A negated call** holds when the call has no answer. Every argument must be ground before
+  it, and it binds nothing.
+- **An aggregate** binds its destination to a value over the answers of its atom for one
+  *group*: the atom's variables that are not tuple variables, which must be ground before
+  it. Tuple variables stand at output positions of the atom. `count` counts tuples; `sum`,
+  `min` and `max` take the first tuple variable's values (`sum` at `int` or `rat`). The
+  answers form a *set of tuples*: two answers with the same first value and different other
+  tuple variables count twice, the same tuple from two derivations once.
+- **A group with no answers.** `count` gives `0`, `sum` gives `0`; `min` and `max` have no
+  value, and the clause fails for that group, as a built-in without an answer does. So a
+  clause that should give `0` for every member of a set binds the group with another atom
+  first, `reads(U, N) :- users(U), N = count{R | allowed(U, "read", R)}.`, and a clause over
+  `min` or `max` gives no row for an empty group; add a clause with a negated call if a row
+  is wanted there.
+- **Stratification.** A clause may not use a predicate of its own recursive group under
+  `not` or in an aggregate.
+- `not`, `count`, `sum`, `min` and `max` are not reserved: `not` is the negation only where
+  a goal begins and a name and `(` follow it, and the four words are aggregates only right
+  after `T =` and before `{`.
+
+[idioms.md](idioms.md), idiom 14, is a complete program with both, in the formal syntax.
 
 ## Restrictions
 
@@ -411,7 +472,8 @@ the only built-ins allowed in a predicate that `@gpu all` evaluates.
 ## Values in output, input and tests
 
 A value is an integer, a rational, a string, a constant, a constructor applied to values,
-or a set `{v₁,…,vₙ}`. Output is canonical: no spaces, set elements in canonical order without
+or a set `{v₁,…,vₙ}`. Output is canonical: no spaces outside strings (a string keeps its own,
+`pair("Web Shop",1)`, in output and in `% events:` lines alike), set elements in canonical order without
 duplicates (`pair(42,done)`, `{b,c,d}`), rationals in lowest terms with the sign in front
 (`-1/2`), and an integer value written as an integer on a `rat` channel too (`2`). The
 canonical order is numeric for `int` and `rat` together, code-point lexicographic for

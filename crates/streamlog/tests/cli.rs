@@ -371,6 +371,21 @@ fn the_version_names_the_build() {
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
 
+/// `--help` and `-h` print the usage wherever they stand, also after a command, and are
+/// never taken for a file name (they were, with status 66, until 0.3.0).
+#[test]
+fn help_is_asked_for_anywhere_on_the_line() {
+    let usage = streamlog(&["help"], "");
+    assert_eq!(usage.status, 0, "{}", usage.stderr);
+    assert!(usage.stdout.starts_with("usage:"), "{}", usage.stdout);
+    for args in
+        [&["--help"][..], &["-h"], &["run", "--help"], &["run", "prog.kl1", "-h"], &["explain", "--help"]]
+    {
+        let ran = streamlog(args, "");
+        assert_eq!((ran.status, &ran.stdout), (0, &usage.stdout), "{args:?}: {}", ran.stderr);
+    }
+}
+
 #[test]
 fn a_run_that_never_ends_and_is_never_waiting_reads_no_input() {
     // S6a: `gen` runs for ever, yet `emit` must get its turn (F1, F2). The run reaches no

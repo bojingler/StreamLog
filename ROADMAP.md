@@ -77,7 +77,7 @@ that can be repeated. The *Outlook* below is the application that follows from t
 
 Three kinds of people come to a language: those who try it for an hour, those who challenge
 it, against the systems they know and against its own claims, and those who build something
-with it. For each of the three roles above: what they will want, what works in 0.1, and
+with it. For each of the three roles above: what they will want, what works today, and
 what is missing. Everything under *Works today* was run for this page or is tested by the
 suites.
 
@@ -148,7 +148,8 @@ suites.
   0.2.37); tables read from files and results written to them; an explanation of each
   answer.
 - **Missing.** Rationals computed on the devices (they run on the CPU); the cores of a large
-  machine put to full use: on 128 threads `cores` is no faster than on 16 (0.3, below).
+  machine put to full use: on 128 threads `cores` is no faster than on 16 (*After 1.0*,
+  *Engines that scale*).
 
 ### All three at once
 
@@ -197,9 +198,10 @@ of its own.
    the model and of the tools, and is checked to be an execution of the reference machine.
    A review replays it decision by decision, without the model and without the tools.
 
-- **Works today.** A program behind channels, with a host in Rust; rules over tables that
-  are fixed in the source, with order tests (since 0.2), and requests collected into batches
-  on every device; a future
+- **Works today.** A program behind channels, with a host in Rust; rules over tables in the
+  source or in files, with order tests, negation and counts, and over facts that change as
+  set values a task holds (0.3); requests collected into batches on every device; a refusal
+  explained by its derivation (`streamlog explain`); a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
 - **Missing.** The host with timers and sockets, groups of tasks,
@@ -208,7 +210,7 @@ of its own.
   to the Model Context Protocol the tools that assistants already have become its channels.
 - **What it asks of speed.** Every call of every agent asks what it reaches, over all the
   systems: a recursive query over millions of facts for each step. How far one machine
-  carries this is what *The gigalips* measures (0.3).
+  carries this is what *the gigalips* measures (*After 1.0*).
 - **What it does not claim.** That the model is right, or the rules: they are typed, moded
   and explained, and as right as their authors. That a call is answered in time without a
   timer.
@@ -344,7 +346,7 @@ through the control room and the laboratory.
 | --- | --- | --- |
 | Patterns, clause sets, a library, an interactive query (all four there since `0.1.15`) | Writing more than a page | 0.2 |
 | Facts from files; comparison, negation and aggregates in rules; facts that change; explanations (all there since `0.2.37`) | Every knowledge base beyond reachability over fixed facts | 0.3 |
-| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | 0.3; the GPU devices on Windows, one CUDA device per GPU, since `0.2.1`; continuous integration on Linux, macOS and Windows since `0.1.3` |
+| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*); the GPU devices on Windows, one CUDA device per GPU, since `0.2.1`; continuous integration on Linux, macOS and Windows since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
@@ -363,20 +365,14 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`; the version is now
-`0.2.48`, and each push raises the last number until `0.3.0`. The specification has versions of its own and is
-at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected): negated calls and aggregates in pure clauses, stratification, and a
-wider fragment for `tabled all` and `@gpu all`, with relations as arguments and values
-computed outside recursion. v0.12 is being implemented in 0.3: its checker since `0.2.23`,
-the reference machine since `0.2.24`, negated calls and aggregates on the parallel runtime
-since `0.2.25`, `tabled all` over the wider fragment there since `0.2.26`, `explain` of
-its derivations since `0.2.27`, negated calls on the bulk engine and every device since
-`0.2.28`, `@gpu all` over aggregates and computed values since `0.2.29` (their values
-computed on the CPU at load), and over relation arguments since `0.2.32` (each instance
-computed on the CPU when a request first names it). The
-path below would take it through more versions to a closed one; how they are cut is
-its author's decision. No release has a date, and Beta takes the time that its claim
-takes.
+The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`, the third `0.3.0`;
+each push after it raises the last number until `0.4.0`. The specification has versions of
+its own and is at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected):
+negated calls and aggregates in pure clauses, stratification, and a wider fragment for
+`tabled all` and `@gpu all`, with relations as arguments and values computed outside
+recursion. `0.3.0` implements all of it, on both machines and every device. The path below
+would take the specification through more versions to a closed one; how they are cut is its
+author's decision. No release has a date, and Beta takes the time that its claim takes.
 
 ## How a feature lands
 
@@ -431,13 +427,16 @@ What 0.2 leaves:
   scopes, a way from a list to a set other than a fold with `set::insert`) and what
   rationals leave out (item 14: conversion between `rat` and `string`, other rounding modes
   and powers, decimal literals). Before Beta each is in the language or declared a
-  conservative extension (0.5). Arithmetic in GPU-eligible predicates (item 12) is 0.3's.
+  conservative extension (0.5). Arithmetic in GPU-eligible predicates (item 12) came with
+  0.3.
 - **Notation and tools.** Modules that hide their helpers (export lists) need scopes; a
   library of the host side (files, a clock) is 0.4's; a grammar for tree-sitter. Listing
   the editor extension in a marketplace and putting the browser page on the web are
   publications.
-- **Engines** (README, *Speed*). The hand-over of parts: the queens of twelve run 11.5 times
-  as fast on sixteen workers as on one and 26 times on 128, with the CPU time growing 4.6
+- **Engines** (README, *Speed*), moved after 1.0 with those of 0.3 by the owner's decision
+  at the 0.3.0 round (*After 1.0*, *Engines that scale*). The hand-over of parts: the
+  queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on 128,
+  with the CPU time growing 4.6
   times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
   of a million tasks gains up to eight workers and loses beyond (0.4, *Engines*). A search
   keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB. Reading the
@@ -448,163 +447,53 @@ What 0.2 leaves:
   suspect, as it was under Linux before `0.1.2`. The 16 cores of the M4 Max compute a large
   closure three to five times as fast as the 64 of the Threadripper (README, *Speed*).
   Two GPUs give nothing to one closure, and `xpu` still sends its work to `cores` where
-  CUDA would be faster (0.3).
+  CUDA would be faster.
 
-## 0.3 — Knowledge at scale
+## 0.3 — Knowledge at scale, released as `0.3.0`
 
-*Opens:* program analysis, authorization, knowledge graphs, graph analytics, chart parsing,
+*Opened:* program analysis, authorization, knowledge graphs, graph analytics, chart parsing,
 and knowledge that changes while the program runs.
 
-**For the specification.**
+Released on 2026-12-17 (CHANGELOG, `0.3.0`). Specification v0.12 and v0.12.1: negated calls
+and the aggregates `count`, `sum`, `min` and `max` in pure clauses, stratification, and a
+wider fragment for `tabled all` and `@gpu all`, with relations passed as arguments and values
+computed outside recursion, on the reference machine, the parallel runtime and every device.
+On the devices a negated call is an anti-join, and aggregates and integer arithmetic are
+computed on the device itself (*Decided*, item 34). Knowledge that changes is a set value
+that a task holds, and what is computed for a set is released once no task holds it. Tables
+read from files and sets written to them, `streamlog explain`, `streamlog plan` and `run
+--bulk-report` (*Decided*, item 33). The seven programs of the release in
+`examples/knowledge/`, and three of them on public data as well: the RDFS closure of FOAF
+(committed beside them) and of schema.org, the points-to analysis on the facts Doop generates
+from antlr, and RustSec's advisories against ripgrep's `Cargo.lock` (`public-data/`). The proofs of the bulk layer: Lemma 7,
+Theorem 4 (`@gpu` changes no result) and Theorem 5 (the pure fragment is sound and
+complete), first for positive rules over tables and then restated for v0.12 on the perfect
+model (`proofs/README.md`). The evaluation of the skills is in `docs/evaluations/0.3.md`.
 
-- **Negation and aggregation** (§6, item 5). Negation of a goal in pure predicates: the
-  modes make the goal ground, which is the condition under which negation as failure is
-  sound. Stratified negation in GPU-eligible predicates. Aggregates (count, sum, least,
-  greatest) over a lower stratum. Arithmetic in GPU-eligible rules as far as `ext(p)`
-  provably stays finite.
-- **Relations as values**, in place of the mutable fact store of §6, item 4. A GPU-eligible
-  predicate may take sets as inputs and read them with `member`, and `ext(p)` is then
-  defined for the sets it is given. Knowledge that changes is a set value: a task holds it,
-  changes it with the set operations of 0.2, and hands it to the tasks it spawns, and a
-  bulk query runs on the set it was given. A value is its own snapshot. So the state gets
-  no store, a query stays a function of its arguments, and tasks still share nothing that
-  changes (§0, item 2). Facts arrive at run time this way already: a set is a legal input
-  on an `Ext` channel today, and a pure predicate searches it on the CPU with `member`.
+What 0.3 leaves:
 
-**Tools.**
-
-- Tables read from files, since `0.2.9`: tab-separated, JSON and JSON Lines, chosen by the
-  extension; UTF-8, UTF-16 and UTF-32, chosen by the byte order mark or the declaration
-  (*Decided*, item 33). The specification allows it as it is: `Tab` is a set of rows of
-  constants, and the order in which they "were written or loaded" carries no meaning
-  (§1.6).
-- Sets written to files, since `0.2.12`: `streamlog run … --write channel=file`, in the
-  same formats and encodings, UTF-8 by default, rationals exact or with `--decimals`.
-- `streamlog explain`, since `0.2.13`: why a row is in `ext(p)`, as one derivation, the
-  shortest and the same on every run; why there is none, and the workspace server's tool,
-  since `0.2.15`.
-- The plan and the row counts of a bulk query, since `0.2.14`: `streamlog plan` and
-  `run --bulk-report`.
-
-**Engines and devices.**
-
-- `ext(p)` on a device sorts the whole relation again after every round, where merging the
-  new rows into the sorted table would do (`datalog.rs`). The limit of 2²⁶ rows per
-  relation. Building the codes of millions of constants at load.
-- `ext(p)` for sets that arrive while the program runs: computed when the first query asks
-  for it and kept while the sets are alive, with the codes built for each evaluation (a set
-  is already in canonical order, so that is a merge) and each set uploaded once. Until
-  `ext(p)` is kept up to date from one set to its successor (*After 1.0*), every changed
-  set costs a full evaluation; a table of the program stays the fastest place for facts
-  that do not change.
-- The GPU devices on Windows are there since `0.2.1` (OpenCL and CUDA through
-  `LoadLibraryExW`, still without a dependency; conforming on two RTX 5090, one CUDA device
-  per GPU). Left: Linux on arm64. A device that is not C (Vulkan
-  or WebGPU, say), if wanted: the contract allows one that ports the kernels by hand and
-  passes the same tests. Whoever has the hardware can verify a device: `streamlog device
-  check`, `streamlog conform --device` and the device tests are the whole procedure, and
-  the device table of `docs/device-abi.md` records the machine, the system and the date.
-- `xpu` with a cost model per member, fitted at two sizes, and buffers shared without
-  copies where CPU and GPU share memory. Today it times its members on one small batch,
-  where a GPU's fixed costs decide: on the Linux machine that put CUDA at 0.13 of the speed
-  of `cores`, while CUDA computed the closures 1.4 to 1.8 times as fast as `cores`, and
-  so `xpu` lost to CUDA alone (README, *Speed*).
-- **`cores` on a large machine.** Since `0.1.3` its steps run on a pool of threads started
-  once (290 thread starts in a benchmark run that started 82,668 before), and a large
-  result is turned back into terms in parts. On the Linux machine that took the closure of
-  5.1 M rows from 2.1 s to 1.3 s, but it is no faster on 128 threads than on 16 (1.2 s),
-  while the sixteen cores of the M4 Max take 0.34 s. So what is left there is not the
-  threads. Suspected, and to be measured first: every step takes its results fresh from
-  the system's allocator and faults their pages in (glibc's `malloc` and `free` took more
-  than half of the user time of a benchmark run of `cpu` there, in a profile), which buffers that are reused would avoid, or
-  results kept as codes where the next step reads codes. Also open: batches of requests
-  are no faster on `cores` than on `cpu` there; and the decoding in parts costs `cpu`
-  about 0.1 s at 0.8 M rows on Linux, not on the M4 Max. Every primitive still returns
-  what `cpu` returns.
-- **Where a GPU pays.** On the development machine the sixteen cores beat its GPU at every
-  size measured, by 6.9 times at 5.1 M rows. On the Linux machine (128 threads, an RTX
-  4090) CUDA is the fastest device at 0.8, 5.1 and 20 million rows, 6 to 7 times as fast
-  as `cpu` and 1.4 to 1.8 times as fast as `cores`, though partly because `cores` there is
-  held back as just said (README, *Speed*). Larger relations,
-  and the answer once `cores` scales, come from timed runs on public graphs and fact sets,
-  published beside the numbers of the engines people know.
-- **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
-  and its evaluators credit a parallel inference machine with about 100 M. Here sixteen
-  cores measure 94 M top-down and 23 M bottom-up, and a machine of 128 threads 347 M
-  top-down, each task alone on a worker (README, *Speed*). Whether one machine
-  reaches 1 G bottom-up is a named measurement of this release: `ext(p)` of recursive
-  predicates over public graphs, on the largest NVIDIA GPU at hand and on the cores beside
-  it, with an inference counted as the README counts it, a head row that a rule derives
-  before the rows already known are removed. The number is published whatever it is, and
-  with what it is not: a row derived bottom-up is not a call in a top-down search, which is
-  what the 1980s counted.
-
-**Proofs.** The bulk layer: Theorem 4 (`@gpu` changes no result) and Theorem 5 (the pure
-fragment is sound and complete), first for positive rules over tables, then, with Lemma 7,
-restated for stratified rules and for sets given as arguments. Proved so far, on a least
-model defined from the clauses as written (`proofs/README.md`): Lemma 7 (`ext(p)` is the
-least model) for positive rules over tables since `0.2.4`, Theorem 5(a) (every answer of
-the search is in the model) since `0.2.5`, Theorem 5(b) (every atom of the model is
-the answer of some path of the search tree) since `0.2.6`, both on the search tree of §3.4
-with 5(c) for a finite tree and Theorem 4(a) (`@gpu` changes no transition of a task)
-since `0.2.7`, Theorem 4(b) at the level of results (an exhausted `all` collects exactly
-what `tabled all` and `@gpu all` compute) since `0.2.8`, and the rest of Theorem 5 since
-`0.2.19`: (c) for an infinite tree (the traversal yields exactly the leaves to the left of
-the leftmost infinite branch), (d) (the query forms consume the traversal step by step),
-(e) (a search reads no shared state) and (f) (a larger world adds no facts about a smaller
-one). Since `0.2.20` Theorem 4 is complete as well: (a) over states, (b) as a weak
-bisimulation with the same traces, and (c) (a divergent `all` never halts, and its traces are
-traces of `tabled all`), and since `0.2.21` the outcome labels `✓` and `δ` in the trace
-equivalence of (b). From `0.2.40` to `0.2.47` Lemma 7(b) and Theorems 4 and 5 were restated
-for v0.12 (stratified rules, created values, sets given as arguments), on the perfect model.
-
-**Programs that must run.** A points-to analysis on a published set of facts; an
-authorization check over groups and resources, with rules that deny, answering requests in
-batches; the RDFS closure of a public ontology; which products a vulnerable package
-reaches; the triangles of a graph, counted; a chart parser for a left-recursive grammar by
-`tabled all`; a reachability service whose facts arrive and change as inputs while its
-queries are answered. Since `0.2.16` four of them run on small data sets written by hand
-(`examples/knowledge/`: points-to, RDFS, vulnerable packages, the chart parser). Since
-`0.2.17` the RDFS closure runs on public data: the FOAF vocabulary (committed, CC BY 1.0) and
-schema.org 30.1 (fetched by `public-data/fetch.sh`, CC BY-SA 3.0). Since `0.2.18` the
-points-to analysis runs on the facts Doop generates from antlr (DaCapo 2006), and the
-vulnerable packages on RustSec's advisories against ripgrep's `Cargo.lock`. Since `0.2.29`
-the authorization check (with rules that deny, requests answered in batches) and the counted
-triangles run on small data sets written by hand (`examples/knowledge/`), and the points-to
-analysis dispatches precisely, a subclass's method hiding its superclass's: all three
-needed v0.12, which its author issued on 2026-12-15. Since `0.2.37` the reachability
-service runs too (`examples/knowledge/reachability.kl1`): its links arrive and go as inputs
-while it answers, held by one task as a set value, each question an `@gpu all` over the set
-it was given; since `0.2.39` what is computed for a set is released once no task holds the
-set, so a service that runs long does not grow with every change. v0.12 is implemented in slices: the syntax and the checker
-since `0.2.23` (the cases N43–N55 pass), the reference machine since `0.2.24` (B28–B34 and
-G22–G33 pass on it), the negated calls and aggregates of the parallel runtime since `0.2.25`
-(B28–B34 and the cases of G22–G33 under `all` pass on it), `tabled all` there since `0.2.26`
-(G22–G33 under `tabled all` pass as well, and generated programs with negated calls and
-aggregates give the same events on both machines), `explain` of their derivations since
-`0.2.27`, negated calls on the bulk engine since `0.2.28` (anti-joins, on every device; G22–G24
-under `@gpu all` pass), aggregates and computed values under `@gpu all` since `0.2.29`
-(computed on the CPU at load and read as tables; G25–G30 pass), and relation arguments on
-the bulk engine since `0.2.32` (each instance computed on the CPU at its first request, a
-store with a dictionary of its own on the device; G31–G33 pass, and with them every case of
-the suite on both machines). Values on the devices themselves follow, as the owner decided
-on 2026-12-16 (*Decided*, item 34): typed `int` columns since `0.2.33`, the primitive
-`reduce` for grouped counts, sums, least and greatest elements since `0.2.34`, the
-primitive `arith` for the integer built-ins since `0.2.35`, and the evaluation of
-aggregates and integer built-ins with them since `0.2.36`. The proofs (register D4, planned
-in steps) have begun: since `0.2.40` the Lean goals have negated calls and aggregates, since
-`0.2.41` the search has S-NOT and S-AGG, since `0.2.42` the typing rules (p-not) and (p-agg)
-and Lemma 5 and Theorem 5(a)(b) hold for them, relative to the outcomes of the levels below;
-since `0.2.43` the perfect model is built level by level and Theorem 5(a)(b) hold for it,
-with the divergent nodes of v0.12's Theorem 5(b), under the hypothesis that the outcomes
-agree with it; since `0.2.44` that hypothesis is proved by induction on the levels, from the
-outcomes being those of the traversals of the sub-searches; since `0.2.45` the perfect
-model is independent of the world (Theorem 5(f), proved directly: names come from the
-inputs), and the extensions of §3.6 agree with it (Lemma 7(b)); since `0.2.46` a terminating
-`all` and the bulk forms have the same traces over it (Theorem 4(b)); since `0.2.47` the
-outcomes of the sub-searches are built level by level from their traversals, so the rules are
-well-defined and Theorem 5(a)(b) hold without the hypothesis on the outcomes. With that, D4 is
-done in Lean; Lemma 7(a), finiteness, stays outside it as for v0.11.
+- **In the specification.** Recursion through an aggregate (shortest paths, company control)
+  comes after 1.0 (*A wider bulk engine*). A finer criterion for arithmetic in recursive
+  eligible rules, a well-founded semantics for negation that is not stratified, and the
+  variables of an aggregated atom projected away are each to be in the language or declared
+  a conservative extension before Beta (0.5). Row types beyond flat records come with GPU
+  unification of constructed terms (*After 1.0*).
+- **Tools.** XML for tables and written values, the RDF formats, CSV, and standard streams
+  in an encoding other than UTF-8 (`--io-encoding`): none is placed in a release.
+- **Engines and devices.** The engine optimizations and the measurements that this section
+  named — merging instead of sorting again, the limit of 2²⁶ rows, `xpu`'s cost model,
+  `cores` on a large machine, where a GPU pays, and the gigalips — moved after 1.0 by the
+  owner's decision at the release round (*After 1.0*, *Engines that scale*). Rationals,
+  strings and sets that rules make under `@gpu all` are computed on the CPU and read by the
+  device as a table; a value column beside each code column would carry them, if analytics
+  need rationals on the device. One lock guards all kept extensions, so a second instance
+  waits for the first. Linux on arm64 and a device that is not C (Vulkan or WebGPU, say)
+  wait for the hardware: `streamlog device check`, `streamlog conform --device` and the
+  device tests are the whole procedure, and the device table of `docs/device-abi.md`
+  records the machine, the system and the date.
+- **Proofs.** Lemma 7(a), the finiteness of `ext(p)`, stays outside Lean, as for v0.11, and
+  that the checker's eligibility implies the eligibility of the clauses is a stated
+  hypothesis, accepted by the owner for the time being.
 
 ## 0.4 — Systems that stay up
 
@@ -731,6 +620,7 @@ the users of 1.0 build.
 | Theme | Opens | Needs |
 | --- | --- | --- |
 | **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
+| **Engines that scale** | Bulk queries over public graphs of hundreds of millions of rows; every core of a large machine; the gigalips, measured | No change to the language. Moved here from 0.2 and 0.3 by the owner's decision at the 0.3.0 round. Merging the new rows into the sorted relation instead of sorting it again every round; relations beyond 2²⁶ rows, and the codes of millions of constants built faster at load; `xpu` with a cost model per member fitted at two sizes (today it times its members on one small batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine), and buffers shared without copies where CPU and GPU share memory; `cores` that is faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows; the hand-over of parts beyond 32 workers; a search that does not keep every frame until it ends; two GPUs on one closure. Then the measurements: where a GPU pays, from timed runs on public graphs and fact sets published beside the numbers of the engines people know, and *the gigalips* (below). Every primitive still returns what `cpu` returns |
 | **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
 | **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
 | **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
@@ -739,6 +629,17 @@ the users of 1.0 build.
 | **A wider bulk engine** | Shortest paths; dataflow analyses; who controls a company through the shares of others; the alignment of sequences, which the project did for proteins; answers with their reasons, their counts and their costs; rewriting modulo equations | Aggregates inside recursion, over a lattice. Facts with a tag that the rules combine (provenance semirings): the facts an answer rests on, the number of its derivations, its least cost, with weights as exact rationals. GPU unification for constructed terms (§6, item 10) |
 | **A compiler** | Speed; a language that builds itself | An abstract machine and native code, as KLIC compiled KL1 to C; the checker written in StreamLog, as PIMOS was written in KL1 |
 | **Predicates as values** | Libraries with map and fold | Pure predicates as arguments, typed and moded |
+
+**The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
+and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
+measure 94 M top-down and 23 M bottom-up, and a machine of 128 threads 347 M top-down, each
+task alone on a worker (README, *Speed*). Whether one machine reaches 1 G bottom-up is a
+named measurement: `ext(p)` of recursive predicates over public graphs, on the largest
+NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
+counts it, a head row that a rule derives before the rows already known are removed. The
+number is published whatever it is, and with what it is not: a row derived bottom-up is not
+a call in a top-down search, which is what the 1980s counted. It waits for *Engines that
+scale*, since it says little before them.
 
 ## What is not planned
 

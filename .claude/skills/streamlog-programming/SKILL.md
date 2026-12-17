@@ -123,18 +123,25 @@ before you go on.
 18. **Negation and aggregates (specification v0.12).** In a pure
     clause, `¬item(x)` (ASCII and KL1: `not item(X)`) holds when the call has no answer;
     every argument must be ground before it, and it binds nothing. `(n = count{y:node |
-    move(x, y)})` (KL1: `N = count{Y | move(X, Y)}`) counts the answers for the group,
-    the atom's other variables, which must be ground before it; `sum`, `min` and `max`
-    take the values of the first tuple variable. Tuple variables stand at output positions
-    of the atom. A predicate may not use its own recursive group negatively or under an
-    aggregate (stratification). Both machines run them (`streamlog run`, `ref run`,
-    `query`). v0.12 also widened what `tabled all` and `@gpu all` accept (relation
-    arguments `+set(ρ)`, computed values, negated calls and aggregates outside recursion):
-    `tabled all` and `@gpu all` over such a predicate run on both machines, on every device
-    (aggregates and computed values are computed on the CPU at load, and the instance of a
-    predicate with relation arguments when a query first passes its sets). A negated call needs only
-    the first answer of its search; an aggregate
-    needs the whole search, so it must terminate, or the query runs for ever.
+    move(x, y)})` (KL1: `N = count{Y | move(X, Y)}`; several tuple variables
+    `count{X, Y, Z | tri(X, Y, Z)}`) counts the answers for the group, the atom's other
+    variables, which must be ground before it; `sum`, `min` and `max` take the values of
+    the first tuple variable. Tuple variables stand at output positions of the atom.
+    **A group with no answers:** `count` and `sum` give `0`; `min` and `max` give no value,
+    so the clause gives no row for that group. To get a row with `0` for every person, bind
+    the group by another atom first: `deg(P, N) :- person(P), N = count{Y | knows(P, Y)}.`
+    A predicate may not use its own recursive group negatively or under an aggregate
+    (stratification). Both machines run them (`streamlog run`, `ref run`, `query`). v0.12
+    also widened what `tabled all` and `@gpu all` accept: relation arguments `+set(ρ)`, and,
+    in predicates outside recursion, negated calls, aggregates and built-ins that compute
+    (`X + 1`, `int::add`, `string::concat`; inside a recursive group only tests). They run
+    on both machines and every device: negated calls as anti-joins, counts, `min`, `max`,
+    integer sums and integer arithmetic on the device itself; predicates that compute
+    rationals or strings are computed on the CPU at load, and the instance of a predicate
+    with relation arguments when a query first passes its sets. The grammar is in
+    [references/syntax.md](references/syntax.md), *Negation and aggregates*. A negated call
+    needs only the first answer of its search; an aggregate needs the whole search, so it
+    must terminate, or the query runs for ever.
 
 The full grammar of both syntaxes, the reserved words and the KL1 rules for implicit
 variables are in [references/syntax.md](references/syntax.md). Read it before writing
