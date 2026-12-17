@@ -9,10 +9,10 @@
 //! other step of a task is its own and commutes with every other task's, so the replay
 //! takes those freely, in turn. Futures need no entry: one binder, and every reader after it.
 
-use crate::machine::{Enabled, Machine, Rule, State};
+use crate::machine::{Enabled, Machine, Rule, State, held_names};
 use crate::validate;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use streamlog_core::{Action, Label, Name, Proc, Program, Term};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use streamlog_core::{Action, Label, Name, Proc, Program, TaskId, Term};
 
 /// The first line of a record.
 pub const HEADER: &str = "% streamlog record 1";
@@ -26,6 +26,9 @@ struct Record {
     chans: BTreeMap<u32, VecDeque<(String, bool)>>,
     /// The visible labels, each with its task.
     events: VecDeque<(String, String)>,
+    /// The tasks of the `drop` entries of the books log, in order (programs that keep books,
+    /// C39): a hint for the order in which the replay tries dropping steps.
+    drops: Vec<String>,
     /// The exit status of the run.
     status: u8,
 }
@@ -41,6 +44,14 @@ fn read(text: &str) -> Result<Record, String> {
         let bad = || format!("line {}: `{line}` is no entry of a record", n + 2);
         let mut words = line.splitn(3, ' ');
         match (words.next(), words.next(), words.next()) {
+            // A future a task allocated (records of programs that keep books): not needed here.
+            (Some("alloc"), Some(_), Some(id)) if id.starts_with('f') => {
+                id[1..].parse::<u32>().map_err(|_| bad())?;
+            }
+            (Some("drop"), Some(who), Some(_)) => r.drops.push(who.to_string()),
+            (Some("held" | "gone" | "end"), Some(_), Some(c)) => {
+                c.parse::<u32>().map_err(|_| bad())?;
+            }
             (Some("alloc"), Some(who), Some(id)) => {
                 r.allocs.entry(who.to_string()).or_default().push_back(id.parse().map_err(|_| bad())?)
             }
@@ -106,10 +117,10 @@ pub fn replay(
     validating: bool,
     input: &dyn Fn(&str) -> Result<Term, String>,
 ) -> Result<String, String> {
-    if let Some(feature) = prog.v013_feature() {
-        return Err(format!("records of programs with {feature} (v0.13) are not made yet"));
-    }
     let mut r = read(text)?;
+    if prog.v013_feature().is_some() {
+        return search(prog, r, max_steps, validating, input);
+    }
     let machine = Machine::new(prog)?;
     let mut s = machine.initial();
     // The reference machine's names of the channels, paired with the runtime's numbers.
@@ -254,4 +265,271 @@ pub fn replay(
                 .map_err(|why| format!("configuration typing fails after step {steps}: {why}"))?;
         }
     }
+}
+
+/// How far the replay of a program with v0.13 features has followed each log of the record.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+struct Cursor {
+    allocs: BTreeMap<String, usize>,
+    chans: BTreeMap<u32, usize>,
+    events: usize,
+}
+
+/// A state of the search, with what it has followed of the record.
+#[derive(Clone)]
+struct Node {
+    s: State,
+    cur: Cursor,
+    /// The reference machine's names of the channels, paired with the runtime's numbers.
+    numbers: BTreeMap<Name, u32>,
+    /// How many `drop` entries of the books log the path has passed (a hint only).
+    hints: usize,
+    /// The task after which the next free step is looked for, so that every task gets its turn.
+    turn: usize,
+}
+
+/// The logs of a record, by position.
+struct Logs {
+    allocs: BTreeMap<String, Vec<u32>>,
+    chans: BTreeMap<u32, Vec<(String, bool)>>,
+    events: Vec<(String, String)>,
+    drops: Vec<String>,
+    status: u8,
+}
+
+impl Logs {
+    fn followed(&self, cur: &Cursor) -> bool {
+        cur.events == self.events.len()
+            && self.chans.iter().all(|(c, q)| cur.chans.get(c).copied().unwrap_or(0) == q.len())
+    }
+
+    fn progress(&self, cur: &Cursor) -> usize {
+        cur.events + cur.chans.values().sum::<usize>()
+    }
+
+    fn expected(&self, cur: &Cursor) -> String {
+        let mut parts = Vec::new();
+        if let Some((who, label)) = self.events.get(cur.events) {
+            parts.push(format!("the event {label} of task {who}"));
+        }
+        for (id, q) in &self.chans {
+            if let Some((who, send)) = q.get(cur.chans.get(id).copied().unwrap_or(0)) {
+                parts.push(format!(
+                    "a {} on channel {id} by task {who}",
+                    if *send { "send" } else { "receive" }
+                ));
+            }
+        }
+        if parts.is_empty() { "nothing more".to_string() } else { parts.join("; ") }
+    }
+}
+
+/// A step the record allows from a node: the node it leads to, and whether it drops a name
+/// for good (`held_names` shrinks).
+struct Move {
+    who: String,
+    next: Node,
+    drops: bool,
+}
+
+/// The steps the record allows from `n`: every program transition of every task (both of a
+/// send that may go through or fail, v0.13.2) whose channel operation is the next on its
+/// channel, whose visible label is the next event, and whose allocation of a channel is the
+/// task's next one; the other steps of a task are its own.
+fn moves(
+    machine: &Machine<'_>,
+    logs: &Logs,
+    n: &Node,
+    input: &dyn Fn(&str) -> Result<Term, String>,
+) -> Result<Vec<Move>, String> {
+    let before = held_names(&n.s);
+    let mut out = Vec::new();
+    for (id, e) in machine.enabled_all(&n.s) {
+        let who = id.to_string();
+        let options: Vec<(Option<Rule>, Option<Term>)> = match &e {
+            Enabled::Step(_) => {
+                machine.alternatives(&n.s, &id).into_iter().map(|r| (Some(r), None)).collect()
+            }
+            Enabled::Input(c) => match logs.events.get(n.cur.events) {
+                Some((w, label)) if *w == who => match label.strip_prefix(&format!("{c}?")) {
+                    Some(v) => vec![(
+                        None,
+                        Some(input(v).map_err(|d| format!("the input `{label}` of the record: {d}"))?),
+                    )],
+                    None => vec![],
+                },
+                _ => vec![],
+            },
+            _ => vec![],
+        };
+        for (rule, value) in options {
+            let mut cur = n.cur.clone();
+            if let Some(r @ (Rule::Send | Rule::Recv)) = rule {
+                let Some(number) = channel_of(&n.s, &id).and_then(|c| n.numbers.get(&c).copied()) else {
+                    continue;
+                };
+                let k = cur.chans.get(&number).copied().unwrap_or(0);
+                match logs.chans.get(&number).and_then(|q| q.get(k)) {
+                    Some((w, send)) if *w == who && *send == (r == Rule::Send) => {
+                        cur.chans.insert(number, k + 1);
+                    }
+                    _ => continue,
+                }
+            }
+            let mut s = n.s.clone();
+            let fired = match (rule, value.as_ref()) {
+                (Some(r), None) => machine.step_with(&mut s, &id, r)?,
+                (None, Some(v)) => machine.step(&mut s, &id, Some(v))?,
+                _ => continue,
+            };
+            if fired.label.is_visible() {
+                match logs.events.get(cur.events) {
+                    Some((w, l)) if *w == who && *l == fired.label.to_string() => cur.events += 1,
+                    _ => continue,
+                }
+            }
+            let mut numbers = n.numbers.clone();
+            if fired.rule == Rule::NewC {
+                let fresh: Vec<Name> =
+                    s.mailboxes.keys().filter(|c| !n.s.mailboxes.contains_key(*c)).cloned().collect();
+                let mut allowed = true;
+                for c in fresh {
+                    let k = cur.allocs.get(&who).copied().unwrap_or(0);
+                    match logs.allocs.get(&who).and_then(|q| q.get(k)) {
+                        Some(number) => {
+                            cur.allocs.insert(who.clone(), k + 1);
+                            numbers.insert(c, *number);
+                        }
+                        None => allowed = false,
+                    }
+                }
+                if !allowed {
+                    continue;
+                }
+            }
+            let drops = !before.is_subset(&held_names(&s));
+            out.push(Move {
+                who: who.clone(),
+                next: Node { s, cur, numbers, hints: n.hints, turn: n.turn },
+                drops,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The replay of a program with v0.13 features (C39, `plans/0.4-w4-tools.md`): whether a
+/// channel is closed or abandoned depends on when tasks drop names, which the runtime's
+/// order of operations does not fix. So the replay searches: a step that drops no name is
+/// taken at once, as in the replay of other programs; a step that drops one is deferred
+/// until nothing else can move, so that every decision sees the names held as long as
+/// possible (the runtime's books are never early); then each such step is tried in turn,
+/// the books log's order first, depth first, every visited state remembered. The run is an
+/// execution of the reference machine if some path follows the whole record.
+fn search(
+    prog: &Program,
+    r: Record,
+    max_steps: usize,
+    validating: bool,
+    input: &dyn Fn(&str) -> Result<Term, String>,
+) -> Result<String, String> {
+    let logs = Logs {
+        allocs: r.allocs.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
+        chans: r.chans.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
+        events: r.events.into_iter().collect(),
+        drops: r.drops,
+        status: r.status,
+    };
+    let machine = Machine::new(prog)?;
+    let start =
+        Node { s: machine.initial(), cur: Cursor::default(), numbers: BTreeMap::new(), hints: 0, turn: 0 };
+    let mut stack = vec![start];
+    let mut seen: HashSet<(State, Cursor)> = HashSet::new();
+    let (mut steps, mut branchings) = (0usize, 0usize);
+    let mut best: Option<(usize, String)> = None;
+    let mut fail = |n: &Node, why: String| {
+        let p = logs.progress(&n.cur);
+        if best.as_ref().is_none_or(|(q, _)| p >= *q) {
+            best = Some((p, why));
+        }
+    };
+    while let Some(mut n) = stack.pop() {
+        if !seen.insert((n.s.clone(), n.cur.clone())) {
+            continue;
+        }
+        if validating {
+            validate(&machine, &n.s)
+                .map_err(|why| format!("configuration typing fails after a dropping step: {why}"))?;
+        }
+        loop {
+            if let Some(outcome) = machine.halt(&n.s) {
+                let shown = Label::Halt(outcome).to_string();
+                let ok = match outcome {
+                    streamlog_core::Outcome::Completed => logs.status <= 1,
+                    streamlog_core::Outcome::Deadlocked => logs.status == 2 || logs.status == 3,
+                };
+                if ok && logs.followed(&n.cur) {
+                    return Ok(format!(
+                        "the run is an execution of the reference machine: {steps} steps, outcome {shown} ({branchings} choices of a dropping step)"
+                    ));
+                }
+                fail(
+                    &n,
+                    format!(
+                        "the reference machine halts with {shown}; the record expects {} and status {}",
+                        logs.expected(&n.cur),
+                        logs.status
+                    ),
+                );
+                break;
+            }
+            let mut ms = moves(&machine, &logs, &n, input)?;
+            if ms.is_empty() {
+                if logs.status == 4 && logs.followed(&n.cur) {
+                    return Ok(format!(
+                        "the run is an execution of the reference machine: {steps} steps, then waiting for input ({branchings} choices of a dropping step)"
+                    ));
+                }
+                fail(
+                    &n,
+                    format!(
+                        "the reference machine can take no step that the record allows; it expects {}",
+                        logs.expected(&n.cur)
+                    ),
+                );
+                break;
+            }
+            steps += 1;
+            if steps > max_steps {
+                return Err(format!("the replay took more than {max_steps} steps"));
+            }
+            // A step that drops nothing, the next task in turn first.
+            let tasks: Vec<String> = n.s.tasks.keys().map(TaskId::to_string).collect();
+            let rank = |who: &str| {
+                let i = tasks.iter().position(|t| t == who).unwrap_or(0);
+                (i + tasks.len() - n.turn.min(tasks.len())) % tasks.len().max(1)
+            };
+            if let Some(i) = (0..ms.len()).filter(|&i| !ms[i].drops).min_by_key(|&i| rank(&ms[i].who)) {
+                let m = ms.swap_remove(i);
+                let at = tasks.iter().position(|t| *t == m.who).unwrap_or(0);
+                n = Node { turn: at + 1, ..m.next };
+                if validating {
+                    validate(&machine, &n.s)
+                        .map_err(|why| format!("configuration typing fails after step {steps}: {why}"))?;
+                }
+                continue;
+            }
+            // Only dropping steps: try each, those of the books log's next `drop` first.
+            branchings += 1;
+            let hint = |who: &str| logs.drops[n.hints.min(logs.drops.len())..].iter().position(|w| w == who);
+            ms.sort_by_key(|m| hint(&m.who).unwrap_or(usize::MAX));
+            for m in ms.into_iter().rev() {
+                let hints = hint(&m.who).map_or(n.hints, |k| n.hints + k + 1);
+                stack.push(Node { hints, ..m.next });
+            }
+            break;
+        }
+    }
+    let why = best.map_or("no execution fits the record".to_string(), |(_, w)| w);
+    Err(format!("no execution of the reference machine follows the record: {why}"))
 }

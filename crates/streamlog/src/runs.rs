@@ -661,12 +661,6 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
             }
         }
     }
-    if options.record.is_some()
-        && let Some(feature) = prog.v013_feature()
-    {
-        out.diagnostic(&format!("streamlog: --record does not record programs with {feature} (v0.13) yet\n"));
-        return EX_UNAVAILABLE;
-    }
     // A run is held only if it has a budget: the inspector gives it one without a limit.
     if options.inspect.is_some() && config.budget.is_none() {
         config.budget = Some(u64::MAX);

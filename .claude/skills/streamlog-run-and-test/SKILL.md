@@ -32,8 +32,8 @@ and for bulk queries `--device`, `--batch`, `--flush` (see streamlog-bulk-querie
 run.rec` checks it on the reference machine: status 0 if the run is an execution the
 specification allows, status 1 with the first step it cannot follow if not. Use it when a
 `run` printed something you believe it should not: if the replay passes, the program
-allows that output, and the cause is in the program, not the runtime. Not yet for
-programs with v0.13 ends or groups (status 69).
+allows that output, and the cause is in the program, not the runtime. It works for every
+program, ends, groups and the module `host` included (host replies are recorded as inputs).
 `run --counters` reports at the end what the run did: calls and spawns per procedure,
 messages per channel, outputs, transitions, and how turns ended. Use it to find the
 procedure that does the work or the channel that carries the traffic; `run --batches`

@@ -539,8 +539,7 @@ layer follow.
   environment variables. TCP follows in 0.4.x: it brings connection lifetimes, partial
   reads and eager inputs all at once. Since `0.3.14` the library module `host` gives the
   clock, timers, random numbers, arguments and environment variables, and since `0.3.15`
-  files; what remains of the host in 0.4 is the record of its replies for replay (with
-  the tools).
+  files; its replies are recorded as inputs and replayed since `0.3.24`.
 - Access is denied by default and granted on the command line: `--allow-read`,
   `--allow-write`, `--allow-env` (environment variables can leak secrets), and for TCP
   `--allow-net`.
@@ -559,10 +558,9 @@ layer follow.
   schedule and every input. Timer replies, clock readings and random numbers from the
   system count as inputs. The record is checked to be an execution of the reference
   machine, as the tests check every generated program today. `run --record` and
-  `streamlog replay` since `0.3.19`, for programs without v0.13's ends and groups. For
-  those, and so for every program that uses `host` (its server runs in a group), the
-  runtime keeps the order of its losses of names and of what it read from them since
-  `0.3.21`; the replay that follows that order is next.
+  `streamlog replay` since `0.3.19`; since `0.3.24` for every program, those with v0.13's
+  ends and groups and so those that use `host` included: the replay searches for an order
+  of the steps that drop names (C39).
 - **An inspector** of tasks and mailboxes: the workspace server's tool `inspect` for live
   runs, since `0.3.20`; on the command line `run --inspect <ms>`, since `0.3.22`.
 - **Counters**, and with them a view of the batches on the command line: which request

@@ -1608,15 +1608,29 @@ every other step of a task is its own and commutes with every other task's, and 
 bound once, before anyone reads it. A task runs its allocations in program order on both
 machines, so the replay pairs the runtime's numbers with the reference machine's names.
 
-Programs with v0.13's ends, capabilities in messages or groups are not recorded yet
-(status 69): whether a channel is closed or abandoned depends on every task's holdings at
-the moment, which needs entries of its own. A run that waited for input at its end (status
-4) replays to the same wait. Since 0.3.21 the parallel runtime keeps those entries, in the
-order in which it decided, for the replay of such programs that is still to come: `drop
+A run that waited for input at its end (status 4) replays to the same wait.
+
+**Programs with v0.13's ends, capabilities in messages or groups** (since 0.3.24), and so
+every program that uses the module `host` (its server runs in a group; its replies are
+inputs of the record). Whether a channel is closed or abandoned depends on when tasks drop
+names, which the order of the operations does not fix, so the replay searches: a step
+that drops no name for good is taken at once; a step that does (a task's last use of an
+end, its end, a failure, R-KILL) waits until nothing else can move, so that every decision
+sees the names held as long as possible; then each such step is tried in turn, depth
+first, every visited state remembered. The summary says how many such choices it made.
+The runtime adds, for these programs, what its books saw, in the order of their lock: `drop
 <task> <occ>…`, the names a task no longer holds (`12`, the send end `12+`, the receive end
 `12-`); `held <task> <n>` and `gone <task> <n>`, what a send on an end read about
 abandonment; `end <task> <n>`, a receive or `on` on an end that found the channel closed;
-and `alloc <task> f<n>` for the futures a task allocated, since a drop may name one.
+and `alloc <task> f<n>` for the futures a task allocated. The replay tries the dropping
+steps in the order of the `drop` entries first; they are a hint, never a requirement.
+
+```text
+$ streamlog run hub.kl1 --record run.rec --workers 16
+$ streamlog replay hub.kl1 run.rec
+the run is an execution of the reference machine: 475 steps, outcome ✓ (22 choices of a dropping step)
+```
+
 
 ```text
 $ streamlog run sieve.kl1 --record run.rec <<< 'limit?30'
@@ -1852,7 +1866,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.23 (alpha), commit b27bbbd, specification v0.13.2
+streamlog 0.3.24 (alpha), commit efbfbbd, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

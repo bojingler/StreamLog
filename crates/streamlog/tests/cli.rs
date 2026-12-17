@@ -1430,8 +1430,8 @@ fn both_machines_name_the_tasks_of_a_deadlock_alike() {
 
 /// Record and replay (0.3.19, W4): `run --record` writes what the parallel runtime did, and
 /// `replay` runs the reference machine along it. Runs that complete, fail, deadlock or wait
-/// at the end of their input replay; a record whose events were swapped does not; a
-/// program with v0.13 channel features is not recorded yet.
+/// at the end of their input replay; a record whose events were swapped does not; programs
+/// with v0.13's ends and groups replay too (since 0.3.24).
 #[test]
 fn a_recorded_run_replays_on_the_reference_machine() {
     let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -1478,11 +1478,57 @@ fn a_recorded_run_replays_on_the_reference_machine() {
     let replayed = streamlog(&["replay", sieve.to_str().unwrap(), record], "");
     assert_eq!(replayed.status, 1, "{}", replayed.stdout);
     assert!(replayed.stderr.contains("streamlog: replay failed: "), "{}", replayed.stderr);
-    // Not yet for v0.13's ends, capabilities and groups.
+    // v0.13's ends, capabilities and groups (C39, 0.3.24): whether a channel is closed or
+    // abandoned depends on when tasks drop names; the replay searches for an order.
     let ends = program("ends.sl", "Ext: out : ch(int)\nP₀ = (νc:int, 1) c⁺⟨1⟩ . c⁻(x) . out⟨x⟩ . 0\n");
-    let refused = run(&["run"], &ends, &["--record", record], "");
-    assert_eq!(refused.status, 69, "{}", refused.stderr);
-    assert!(refused.stderr.contains("--record does not record programs with"), "{}", refused.stderr);
+    let nobody = program("nobody.sl", "Ext: out : ch(int)\nP₀ = (νc:int, 1) c⁺⟨1⟩ . c⁺⟨2⟩ . out⟨0⟩ . 0\n");
+    let stream = program(
+        "stream.sl",
+        "Ext: out : ch(int)
+proc prod : +snd(int)
+prod(o) :- o⟨1⟩ . o⟨2⟩ . o⟨3⟩ . 0
+proc consume : +rcv(int) × +int
+consume(i, a) :- on i(x) then (∃b:int) once int::add(a, x, b) . consume(i, b) . 0 else out⟨a⟩ . 0
+P₀ = (νc:int, 1) spawn prod(c⁺) . spawn consume(c⁻, 0) . 0
+",
+    );
+    let group = program(
+        "group.sl",
+        "Ext: outo : ch(std::outcome)
+proc try : +int
+try(n) :- (n = 1) . 0
+P₀ = (νφ:std::outcome) group φ! try(0) . wait φ(o) . outo⟨o⟩ . 0
+",
+    );
+    let hub = examples.join("hub.kl1");
+    // The workflow uses the host (its server runs in a group): its replies are inputs.
+    let workflow = examples.join("workflow.kl1");
+    for (file, status) in [
+        (ends.as_str(), 0),
+        (nobody.as_str(), 1),
+        (stream.as_str(), 0),
+        (group.as_str(), 0),
+        (hub.to_str().unwrap(), 0),
+        (workflow.to_str().unwrap(), 0),
+    ] {
+        for workers in ["1", "4", "16"] {
+            for _ in 0..3 {
+                let ran = run(&["run"], file, &["--record", record, "--workers", workers], "");
+                assert_eq!(ran.status, status, "{file}: {}", ran.stderr);
+                let replayed = streamlog(&["replay", file, record], "");
+                assert_eq!(
+                    replayed.status, 0,
+                    "{file}, {workers} workers: {}{}",
+                    replayed.stdout, replayed.stderr
+                );
+                assert!(
+                    replayed.stdout.starts_with("the run is an execution of the reference machine"),
+                    "{file}: {}",
+                    replayed.stdout
+                );
+            }
+        }
+    }
 }
 
 /// `examples/workflow.kl1` (W7, 0.3.20): a trip booked in steps as a group with a deadline

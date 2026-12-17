@@ -157,6 +157,26 @@ pub fn reach(s: &State) -> BTreeSet<Occurrence> {
     seen
 }
 
+/// Every name that occurs in the state: in a task's process, in the value of a bound future,
+/// in a queued message (its capabilities as `φ`). A step that shrinks this set has dropped a
+/// name for good; whether a channel is closed or abandoned can change only at such a step
+/// (the replay of v0.13 programs, `crate::replay`, defers those steps).
+pub fn held_names(s: &State) -> BTreeSet<Occurrence> {
+    let mut out: BTreeSet<Occurrence> = s.tasks.values().flat_map(|t| proc_names(&t.proc)).collect();
+    for f in s.futures.values() {
+        if let FutState::Some(v) = f {
+            term_names(v, &mut out);
+        }
+    }
+    for m in s.mailboxes.values() {
+        for msg in &m.queue {
+            term_names(&msg.value, &mut out);
+            out.extend(msg.caps.iter().map(|f| (f.clone(), None)));
+        }
+    }
+    out
+}
+
 /// A channel is **closed** if neither `c` nor `c⁺` is in `reach(S)` (§3.1).
 pub fn closed(reach: &BTreeSet<Occurrence>, c: &Name) -> bool {
     !reach.contains(&(c.clone(), None)) && !reach.contains(&(c.clone(), Some(Pole::Send)))
