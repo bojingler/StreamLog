@@ -22,7 +22,7 @@ Implements StreamLog Formal Specification v0.12.1; `0.2.0` implemented v0.11. v0
 clauses, stratification and the perfect model, and a wider fragment for `tabled all` and
 `@gpu all`, with relations as arguments and values computed outside recursion; v0.12.1
 (2026-12-16) corrects the three errata the implementation reported. Both machines, the bulk
-engine and every device run all of it. As of `0.3.0`: 350 tests; 336 conformance cases on
+engine and every device run all of it. As of `0.3.0`: 351 tests; 336 conformance cases on
 the parallel runtime and on every device of the M4 Max, and of the two machines with NVIDIA
 GPUs as of `0.2.46`; 326 on the reference machine; the Lean build 120 jobs and 5578
 constants (2647 theorems), on the three standard axioms only.
@@ -197,6 +197,14 @@ v0.11.
 
 ### Fixed
 
+- An aggregate whose destination an earlier atom of the clause binds, and which nothing
+  after it reads (`d(h) :- t(l, h) . (l = max{a:n | t(a, a)}) . 0`), was not compared with
+  that value under `tabled all` and `@gpu all`: the bulk engine dropped the variable after
+  the atom that bound it and bound it anew, on every device, so the clause held for every
+  row of `t`. The parallel runtime's search and the reference machine were right. Found by
+  the verification of the release, in the differential test's heavy runs (seed 1107 of
+  2000 generated v0.12 programs), and fixed before the release reached `main` (`0.3.0`;
+  `datalog.rs`, the variables a later step needs).
 - `streamlog run --help` took `--help` for a file name (status 66); `--help` and `-h`
   print the usage wherever they stand on the line (`0.3.0`, found by the evaluation of the
   skills).
@@ -231,12 +239,16 @@ holds numbers of the current code for all three machines):
 
 ### Verified
 
-- `0.3.0` on the M4 Max (macOS 27.2), on the final sources, 2026-12-17 from 06:16:
-  `verify.sh full` green: 350 tests; all 336 conformance cases on the parallel runtime and
-  on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl` and `xpu`, 326 on the reference
-  machine; `device check` on each device (`xpu` 900 rounds). The verification of the
-  release on a fresh clone, with the heavy property runs, follows this commit and is
-  recorded with the next push, as for `0.2.0`.
+- `0.3.0` on the M4 Max (macOS 27.2), 2026-12-17. The first release commit (`765103a`):
+  `verify.sh full` green from 06:16: 350 tests; all 336 conformance cases on the parallel
+  runtime and on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl` and `xpu`, 326 on the
+  reference machine; `device check` on each device (`xpu` 900 rounds). On a fresh clone of
+  it, 06:19 to 06:30: `verify.sh all` green (the generated programs on every device, the
+  Lean build and the proof scan, loom), and the heavy property runs
+  (`STREAMLOG_PROPERTY_RUNS=2000`, `STREAMLOG_PIM_REPEATS=50`) found the bug under
+  *Fixed*. With the fix, 351 tests, and the differential test of v0.12 programs passes at
+  2000 programs. The verification of the fixed release on a fresh clone follows this commit
+  and is recorded with the next push, as for `0.2.0`.
 
 - `0.2.1` on Windows 11, ds0 (two RTX 5090, driver 621.01, CUDA 13.0), on 2026-12-13 from
   17:30, and on Linux, x1 (RTX 4090, Ubuntu 26.04), from 18:42 to 18:47 (`0.2.2`): 285

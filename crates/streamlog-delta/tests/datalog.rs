@@ -546,6 +546,8 @@ fn aggregates_and_computations_are_evaluated_on_the_device() {
         ("busy", vec![node.clone()]),
         ("holds", int(1)),
         ("fails", int(1)),
+        ("held", vec![node.clone()]),
+        ("peak", vec![node.clone()]),
     ];
     for (p, types) in typed {
         rules.arity.insert(Symbol::new(p), types.len());
@@ -593,6 +595,18 @@ fn aggregates_and_computations_are_evaluated_on_the_device() {
         // A count of the empty tuple: 1 if the atom holds, else 0.
         rule(atom("holds", &[v(0)]), vec![agg(COUNT, v(0), &[], "e", &[c(0), c(1)])]),
         rule(atom("fails", &[v(0)]), vec![agg(COUNT, v(0), &[], "e", &[c(0), c(0)])]),
+        // A result bound by an earlier atom and used nowhere after is compared, not bound
+        // anew (found by the differential test of 0.3.0 at seed 1107 of 2000):
+        // held(x) :- w(x, a), a = count{y | e(x, y)}.
+        rule(
+            atom("held", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), agg(COUNT, v(1), &[2], "e", &[v(0), v(2)])],
+        ),
+        // peak(x) :- w(x, a), a = max{b, y | w(y, b)}.
+        rule(
+            atom("peak", &[v(0)]),
+            vec![atom("w", &[v(0), v(1)]), agg(GREATEST, v(1), &[2, 3], "w", &[v(3), v(2)])],
+        ),
     ];
     let (ext, _, _) = ext(&rules);
     let pair = |x: usize, i: i64| vec![k(x), n(i)];
@@ -608,6 +622,8 @@ fn aggregates_and_computations_are_evaluated_on_the_device() {
     assert_eq!(ext["same"].len(), 4);
     assert_eq!(ext["busy"], vec![vec![k(0)]]);
     assert_eq!((&ext["holds"], &ext["fails"]), (&vec![vec![n(1)]], &vec![vec![n(0)]]));
+    // Only node 3 has as much weight (0) as edges, and only node 2 the greatest weight.
+    assert_eq!((&ext["held"], &ext["peak"]), (&vec![vec![k(3)]], &vec![vec![k(2)]]));
 
     // A sum that does not fit in 32 bits is computed on the CPU instead; the definition
     // has it.

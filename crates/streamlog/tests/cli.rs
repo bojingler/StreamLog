@@ -371,6 +371,40 @@ fn the_version_names_the_build() {
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
 
+/// An aggregate whose destination an earlier atom binds compares its value with it (S-AGG
+/// unifies the destination). The bulk engine dropped such a variable after the atom that
+/// bound it and bound it anew, under `tabled all` and `@gpu all` on every device, until the
+/// differential test found it at 0.3.0 (seed 1107 of 2000).
+#[test]
+fn an_aggregate_compares_a_destination_bound_before_it() {
+    let src = |op: &str| {
+        format!(
+            "data n = n0 | n1 | n2 | n3\n\
+             Ext: rn : ch(set(n))\n\
+             table t1 : −n × −n rows (n0,n0), (n1,n0), (n2,n2), (n0,n1)\n\
+             pred d0 : −n\n\
+             d0(h0) :- (∃l0:n) t1(l0, h0) . (l0 = max{{a0:n | t1(a0, a0)}}) . 0\n\
+             P₀ = (∃s:set(n)) (∃h:n) (s = {op}(h : d0(h))) . rn⟨s⟩ . 0\n"
+        )
+    };
+    for op in ["tabled all", "@gpu all", "all"] {
+        let path = program(&format!("bound-destination-{}.sl", op.len()), &src(op));
+        for machine in MACHINES {
+            let ran = run(machine, &path, &["--trace"], "");
+            assert_eq!(
+                (ran.status, ran.stdout.as_str()),
+                (0, "rn!{n2}\n✓\n"),
+                "{op} on {machine:?}: {}",
+                ran.stderr
+            );
+        }
+        for device in ["cores", "rows"] {
+            let ran = run(&["run"], &path, &["--trace", "--device", device], "");
+            assert_eq!(ran.stdout, "rn!{n2}\n✓\n", "{op} on {device}: {}", ran.stderr);
+        }
+    }
+}
+
 /// `--help` and `-h` print the usage wherever they stand, also after a command, and are
 /// never taken for a file name (they were, with status 66, until 0.3.0).
 #[test]

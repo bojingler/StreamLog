@@ -859,10 +859,15 @@ impl<D: Device> Evaluator<'_, D> {
         // The rows so far, and the variable of each column after the zeros.
         let mut acc: Option<(Table<D>, Vec<usize>)> = None;
         for (i, (step, source)) in rule.steps.iter().zip(sources).enumerate() {
-            // What a later atom or the head still needs.
+            // What a later atom or the head still needs. A later aggregate whose result is
+            // bound here compares its value with it (S-AGG unifies the destination), so its
+            // result counts as a use: dropped, the variable would be bound anew.
             let needed = |v: usize| {
                 rule.slots.iter().any(|s| matches!(s, HeadSlot::Var(h) if *h == v))
-                    || rule.steps[i + 1..].iter().any(|s| s.vars.iter().any(|(w, _)| *w == v))
+                    || rule.steps[i + 1..].iter().any(|s| {
+                        s.vars.iter().any(|(w, _)| *w == v)
+                            || matches!(&s.aggregate, Some(a) if matches!(a.result, HeadSlot::Var(r) if r == v))
+                    })
                     || rule.posts.iter().any(|c| c.at() >= i && c.reads(v))
             };
             let selected = match &step.aggregate {
