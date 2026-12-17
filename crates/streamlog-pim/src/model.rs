@@ -73,6 +73,8 @@ fn explore_within(
             engine: None,
             record: None,
             budget,
+            counters: false,
+            batches: false,
         };
         // A plain `Arc`: the reference count is not part of the protocol under test.
         let rt: std::sync::Arc<Shared> = Shared::new(code.clone(), config);

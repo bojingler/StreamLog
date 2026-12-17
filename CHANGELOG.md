@@ -64,6 +64,9 @@ On Apple silicon under macOS, with Rust 1.100.1:
 - `cargo fmt --check` and `clippy -D warnings` are clean, and 372 tests passed.
 - `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
 - The counters and batch tests passed three times each before the full run.
+- CI's model check of the wake protocol failed on the first push of 0.3.17: the loom
+  model (`model.rs`, built only under `--cfg loom`) builds a `Config` without the two
+  new fields. With them added, the model check passes on Apple silicon: 13 programs.
 
 ### Verified (0.3.16)
 
