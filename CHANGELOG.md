@@ -103,6 +103,10 @@ LLVM on the same machine:
 
 ### Changed (0.3.20)
 
+- **The workspace server's live runs on the parallel runtime count** what they do. `stop`
+  returns the counters, as `run --counters` reports them, in its text and as the field
+  `counters` (W4). A run on the reference machine has none (`null`).
+
 - The programming skill teaches three patterns of v0.13 that these programs needed
   (`references/idioms.md`, section 15):
   - telling readers "no more" by letting go of the send end;

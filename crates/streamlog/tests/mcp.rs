@@ -614,6 +614,17 @@ fn a_live_run_waits_for_the_inputs_it_is_offered() {
         let (data, _) = s.call("stop", &format!(r#"{{"handle":"{handle}"}}"#));
         assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("stopped from outside", 4));
         assert!(str_of(&data, "what").contains("waiting"), "{}", data.to_line());
+        // The parallel runtime counts what a live run did (`run --counters`).
+        let counted = data.get("counters").map(Json::to_line).unwrap_or_default();
+        if machine == "pim" {
+            assert!(
+                counted.contains("transitions in") && counted.contains("outputs: out 1"),
+                "{}",
+                data.to_line()
+            );
+        } else {
+            assert_eq!(data.get("counters"), Some(&Json::Null), "{}", data.to_line());
+        }
     }
     // `run`, unlike `start`, ends a run whose inputs are used up.
     let (data, _) = s.call("run", r#"{"program":"echo.kl1","inputs":["inp?1"]}"#);

@@ -264,7 +264,9 @@ between calls and return data rather than text. Prefer them over the shell when:
 
 - a program talks with its environment: `start` runs it and leaves it *waiting* on its
   input channels; `offer` gives it one input at a time (`inp?5`) and returns what it sent
-  back; `stop` ends it. This is the way to try a server or an interactive program.
+  back; `stop` ends it, and on the parallel runtime also says what the run did: calls
+  per procedure, messages per channel, transitions. This is the way to try a server or
+  an interactive program.
 - a deadlock or a strange interleaving needs explaining: `ref_start`, then `ref_step` by
   task (`0.R`), by rule (`R-RECV`) or in turn, shows each transition with the rule of the
   specification that took it, and the state after it (every task, what it waits on, the

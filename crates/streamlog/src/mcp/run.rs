@@ -85,6 +85,9 @@ pub struct OpenRun {
     /// The state the last call left the run in, until its events are all returned.
     last: Option<RunState>,
     pub steps: u64,
+    /// The counters of a run of the parallel runtime, once it was stopped from outside
+    /// (`streamlog run --counters`).
+    pub counted: Option<String>,
     /// The backstop of time or a cancellation has stopped the run once: every later point
     /// at which it pauses depends on that, so it is not reproducible either.
     clocked: bool,
@@ -141,6 +144,7 @@ impl OpenRun {
             pending: VecDeque::new(),
             last: None,
             steps: 0,
+            counted: None,
             clocked: false,
             live,
         })
@@ -234,7 +238,9 @@ impl OpenRun {
                 machine
             }
             None => {
-                let config = Config { workers: *workers, budget: Some(first), ..Config::default() };
+                // Counting costs a test per turn, call and message: live runs always count.
+                let config =
+                    Config { workers: *workers, budget: Some(first), counters: true, ..Config::default() };
                 machine.insert(Machine::start(code.clone(), config))
             }
         };
@@ -435,7 +441,11 @@ impl OpenRun {
     /// the state it ended in (the tasks left, and whether it was waiting).
     pub fn stop(&mut self) -> String {
         let report = match &mut self.engine {
-            Engine::Pim { machine: Some(machine), .. } => machine.interrupt(),
+            Engine::Pim { machine: Some(machine), .. } => {
+                let report = machine.interrupt();
+                self.counted = machine.counters().map(|c| crate::runs::counters_report(&c));
+                report
+            }
             Engine::Psi { state, errors } => match streamlog_psi::Machine::new(&self.prog) {
                 Ok(machine) => streamlog_psi::interruption_report(&machine, state, *errors),
                 Err(_) => String::new(),

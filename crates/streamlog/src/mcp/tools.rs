@@ -307,7 +307,7 @@ pub fn list() -> Json {
         tool(
             "stop",
             "Stop a run",
-            "End a run from outside (status 4), with the events it had kept and what the machine says of the state it ended in.",
+            "End a run from outside (status 4), with the events it had kept, what the machine says of the state it ended in, and for the parallel runtime its counters: transitions, calls and spawns per procedure, messages per channel.",
             vec![("handle", s("The handle of a run."))],
             &["handle"],
             false,
@@ -1323,6 +1323,10 @@ fn stop(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
     let what = run.stop();
     let mut text = kept.events.clone();
     text.push(format!("[stopped from outside (status 4)] {what}"));
+    let counters = run.counted.clone().map(|c| c.replace("streamlog: counters: ", "").trim_end().to_string());
+    if let Some(c) = &counters {
+        text.push(format!("[counters] {c}"));
+    }
     ws.transcribe("stop", &run.program.clone(), "stopped from outside", &kept.events);
     Ok(done(
         text.join("\n"),
@@ -1332,6 +1336,7 @@ fn stop(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
             ("status", Json::int(4)),
             ("steps", Json::int(kept.steps as i64)),
             ("what", Json::str(what)),
+            ("counters", counters.map_or(Json::Null, Json::str)),
         ]),
     ))
 }

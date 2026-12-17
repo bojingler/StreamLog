@@ -563,7 +563,7 @@ layer follow.
 - **An inspector** of tasks and mailboxes.
 - **Counters**, and with them a view of the batches on the command line: which request
   went into which batch, on which device: `run --counters` and `run --batches`, since
-  `0.3.17`; the same through the MCP server's live runs is still to come.
+  `0.3.17`; through the MCP server's live runs, in the reply of `stop`, since `0.3.20`.
 - **`streamlog fmt` keeps comments**, so that a file converted between the syntaxes
   keeps its `% events:` lines: since `0.3.16`.
 

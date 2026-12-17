@@ -1348,7 +1348,7 @@ A program is named by its **root file**, the one with `main`, relative to the di
 | `start` | starts a **live run**: as `run`, but when it is quiescent with no input left it stays open, *waiting*, with the channels it receives on | nothing |
 | `offer` | gives a live run an input (`c?v` or `c v`, R-IN) and lets it go on until it halts, waits again or spends its budget; an input for a channel that no task of the waiting run receives on is refused | nothing |
 | `events` | the events a run has kept, and for a paused run more of them, with a new budget; a waiting run stays waiting | nothing |
-| `stop` | ends a run from outside (status 4), with the events it kept and what the machine says of the state it ended in | nothing |
+| `stop` | ends a run from outside (status 4), with the events it kept, what the machine says of the state it ended in, and on the parallel runtime the run's counters, as `run --counters` reports them (since 0.3.20) | nothing |
 | `ref_start` | starts the reference machine on a program, to be stepped; gives its state (below) | nothing |
 | `ref_step` | takes transitions of the reference machine: of the task named (`0.L`, `0.s1`), of the rule named (`R-SEND`, or `send`), or with neither the next ready task in turn, `count` of them (default 1, at most 10,000); `input` takes R-IN with that value on a task receiving on its channel. Each transition is given as its task, its rule and its label; a series ends early at R-HALT, when only inputs are enabled, or when the task or rule named has nothing enabled | nothing |
 | `ref_state` | the state of a stepped reference machine | nothing |
