@@ -204,10 +204,14 @@ of its own.
   explained by its derivation (`streamlog explain`); a future
   for each call, whose promise is used exactly once and whose owner the reference machine
   checks after every transition.
-- **Missing.** The host with timers and sockets, groups of tasks,
-  record and replay, and the proof of Theorem 3 (0.4). 0.4 runs it with a stand-in for the
-  model. With a host that reaches a real one it is the same program, and through a bridge
-  to the Model Context Protocol the tools that assistants already have become its channels.
+- **Runs with a stand-in for the model** since `0.3.24` (`examples/knowledge/agent.kl1`):
+  its proposals are decided by a bulk query, refused with their reasons, run as groups,
+  rolled back when the tool fails, learned from when they succeed, and its recorded run
+  replays on the reference machine. **Missing:** a deadline per call in the same program
+  (the workflow shows it with the host's timers), a budget for a group (not in v0.13), the
+  proof of Theorem 3 for v0.13's process layer (0.4, W6), and sockets (0.4.x). With a host
+  that reaches a real model it is the same program, and through a bridge to the Model
+  Context Protocol the tools that assistants already have become its channels.
 - **What it asks of speed.** Every call of every agent asks what it reaches, over all the
   systems: a recursive query over millions of facts for each step. How far one machine
   carries this is what *the gigalips* measures (*After 1.0*).
@@ -605,7 +609,9 @@ timers of the host; a deadline on a group is a question for v0.14). And the four
 *All three at once*: the authorization service, with relationships that change while
 requests are answered (`examples/knowledge/authz-service.kl1`, since `0.3.20`); the agent of the *Outlook* with a stand-in for the model, which
 proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline
-and a budget, a tool that fails is compensated, and the recorded trace replays; a program
+and a budget, a tool that fails is compensated, and the recorded trace replays
+(`examples/knowledge/agent.kl1`, since `0.3.24`, without the deadline and the budget: the
+first is the workflow's, with the host; the second is not in v0.13); a program
 analysis that serves an editor over a socket; a discrete-event simulation of a logic
 circuit whose gates consult tables and rules (`examples/circuit.kl1`, a full adder,
 since `0.3.20`).

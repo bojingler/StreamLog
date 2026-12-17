@@ -1503,17 +1503,26 @@ P₀ = (νφ:std::outcome) group φ! try(0) . wait φ(o) . outo⟨o⟩ . 0
     let hub = examples.join("hub.kl1");
     // The workflow uses the host (its server runs in a group): its replies are inputs.
     let workflow = examples.join("workflow.kl1");
-    for (file, status) in [
-        (ends.as_str(), 0),
-        (nobody.as_str(), 1),
-        (stream.as_str(), 0),
-        (group.as_str(), 0),
-        (hub.to_str().unwrap(), 0),
-        (workflow.to_str().unwrap(), 0),
+    // The agent of the Outlook (W7): its proposals are the input lines of its file.
+    let agent = examples.join("knowledge/agent.kl1");
+    let proposals: String = fs::read_to_string(&agent)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.strip_prefix("% input: "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    for (file, input, status) in [
+        (ends.as_str(), "", 0),
+        (nobody.as_str(), "", 1),
+        (stream.as_str(), "", 0),
+        (group.as_str(), "", 0),
+        (hub.to_str().unwrap(), "", 0),
+        (workflow.to_str().unwrap(), "", 0),
+        (agent.to_str().unwrap(), proposals.as_str(), 0),
     ] {
         for workers in ["1", "4", "16"] {
             for _ in 0..3 {
-                let ran = run(&["run"], file, &["--record", record, "--workers", workers], "");
+                let ran = run(&["run"], file, &["--record", record, "--workers", workers], input);
                 assert_eq!(ran.status, status, "{file}: {}", ran.stderr);
                 let replayed = streamlog(&["replay", file, record], "");
                 assert_eq!(

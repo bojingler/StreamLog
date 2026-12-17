@@ -32,13 +32,13 @@ programs that must run (W7), and cancellable timers to the module `host`.
 `0.3.21` brings the README up to date with them, and builds the parallel runtime's half of
 the record of programs with v0.13's ends and groups (C39).
 `0.3.22` adds the inspector on the command line, `0.3.23` takes specification v0.13.2,
-which corrects erratum E6, and puts the browser page online; `0.3.24` replays every program.
+which corrects erratum E6, and puts the browser page online; `0.3.24` replays every program and adds the agent of the *Outlook*.
 
 ### Verified (0.3.24)
 
 - On x1 (RTX 4090), `verify-linux.sh all`: fmt, clippy, 379 tests, 366 cases on PIM and on
   every device (`cuda` and `opencl` included), PSI 356, every device check, 14
-  generated-program tests, loom. All green.
+  generated-program tests, loom. All green. Again with the agent: the same counts, all green.
 
 ### Added (0.3.24)
 
@@ -52,8 +52,18 @@ which corrects erratum E6, and puts the browser page online; `0.3.24` replays ev
   is tried in turn, depth first, every visited state remembered, the books log's `drop`
   entries ordering the tries (a hint, never a requirement). The summary counts the choices
   (`(22 choices of a dropping step)` for the hub on 16 workers, 46 for the workflow).
-- Tests: a stream that ends, a send to nobody, a failing group, the hub and the workflow
-  with the host, each recorded on 1, 4 and 16 workers and replayed. A fault in the runtime
+- **The agent of the *Outlook*** (W7), `examples/knowledge/agent.kl1`, with a stand-in for
+  the model: its proposals (input lines) are tool calls; each is a bulk query for the
+  reasons to refuse it (not an owner, frozen, a frozen system depends on it), against the
+  memberships the agent holds; an allowed call runs as a group, a tool that fails is
+  rolled back, and a granted access becomes a membership the next proposals are decided
+  on. `streamlog test` holds it to its trace on both machines (16 runs); its recorded run
+  replays (324 steps, 23 choices of a dropping step). Not yet in it: a deadline per call
+  (the workflow's, with the host) and a budget for a group (not in v0.13). Found: `explain`
+  cannot take a relation as a literal argument, so a refusal decided under the agent's
+  memberships cannot be explained from the command line (register C43).
+- Tests: a stream that ends, a send to nobody, a failing group, the hub, the workflow
+  with the host and the agent, each recorded on 1, 4 and 16 workers and replayed. A fault in the runtime
   (a send on an end that never sees abandonment) is caught: the faulty run deadlocks
   after a send to nobody, and the replay names that send as the step it cannot follow.
 
