@@ -1,0 +1,53 @@
+name: Pages
+
+# Publishes the browser page (`web/`) of a release on GitHub Pages: the package
+# `streamlog-<version>-web.tar.gz` attached to the release, checked against its `.sha256`,
+# so what is online is exactly what was released. Started by hand (Actions, Pages, Run
+# workflow, or `gh workflow run pages.yml -f tag=v0.3.0`) once the release's packages are
+# attached; an empty tag means the latest release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release whose page is published (for example v0.3.0); empty for the latest"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Fetch and check the release's web package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          fi
+          echo "publishing the page of $TAG"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'streamlog-*-web.tar.gz*'
+          sha256sum -c streamlog-*-web.tar.gz.sha256
+          tar -xzf streamlog-*-web.tar.gz
+          mv streamlog-*-web site
+          test -f site/index.html && test -f site/worker.js && test -f site/streamlog.wasm
+          ls -la site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

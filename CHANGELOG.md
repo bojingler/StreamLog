@@ -35,6 +35,11 @@ the record of programs with v0.13's ends and groups (C39).
 
 ### Added (0.3.22)
 
+- **A workflow that publishes the browser page on GitHub Pages** (`.github/workflows/pages.yml`,
+  C6, owner 2026-12-17 18:22): started by hand for a release, it fetches the release's
+  `streamlog-<version>-web.tar.gz`, checks it against its `.sha256` and deploys exactly
+  that. Not yet run: GitHub starts it only from `main`.
+
 - **`run --inspect <ms>`**, the inspector on the command line (W4): every `<ms>`
   milliseconds, at least, the run is held at its workers' safe points (`Machine::hold`),
   standard error gets every task with its status, where it stands and what it waits for,
