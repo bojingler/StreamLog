@@ -27,7 +27,7 @@ the boundary and eager inputs, and `0.3.14` adds its first services: the clock, 
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
-records runs and replays them on the reference machine. `0.3.20` adds three of 0.4's
+records runs and replays them on the reference machine. `0.3.20` adds four of 0.4's
 programs that must run (W7), and cancellable timers to the module `host`.
 
 ### Added (0.3.20)
@@ -63,6 +63,15 @@ programs that must run (W7), and cancellable timers to the module `host`.
     they got.
   - Its `% events:` hold it on both machines: `caught(closed)` once, for the
     subscriber that left, and then the two reports.
+- **`examples/circuit.kl1`: a discrete-event simulation of a logic circuit** (W7), a full
+  adder. Each gate is a task with a delay that answers a change of an input with the
+  event its output will see. A scheduler keeps the events in time order and sends each
+  to the gates its wire feeds. When no event is left, it lets go of the gates' channels,
+  and each gate ends at the end of its stream. The trace (`s` rises at 3, `cout` at 4,
+  `s` glitches at 6) holds on both machines, 51 runs. The glitch has no width: two
+  changes of `x1` at the same time both pass through the second xor, as transport
+  delays keep every pulse. A first step: the ROADMAP's simulation has gates that
+  consult tables and rules, which these do not yet.
 - **Cancellable timers in the module `host`**, as the owner decided for 0.4 (no language
   change). `host::alarm(K, Ms, Name, F!)` binds `F` to `host::fired(t)` or to
   `host::cancelled`, and `host::cancel(K, Name)` answers every pending timer of that name
@@ -79,9 +88,9 @@ LLVM on the same machine:
   workflow's on both machines with the real host among them.
 - `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
 - The loom model check passes: 13 programs.
-- The hub, added after that run (an example and documents only): `streamlog test
-  examples/hub.kl1 --runs 10` passes 51 runs on both machines, and so does the examples
-  test (6).
+- The hub and the circuit, added after that run (examples and documents only): `streamlog
+  test --runs 10` passes 51 runs of each on both machines, and so does the examples test
+  (6).
 
 ### Changed (0.3.20)
 

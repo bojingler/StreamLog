@@ -605,7 +605,8 @@ requests are answered; the agent of the *Outlook* with a stand-in for the model,
 proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline
 and a budget, a tool that fails is compensated, and the recorded trace replays; a program
 analysis that serves an editor over a socket; a discrete-event simulation of a logic
-circuit whose gates consult tables and rules.
+circuit whose gates consult tables and rules (a first step since `0.3.20`:
+`examples/circuit.kl1`, a full adder whose gates compute their functions themselves).
 
 ## 0.5 — Closing the language
 
