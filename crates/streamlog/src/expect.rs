@@ -284,7 +284,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
     let reference = |schedule: Schedule| {
         let out = Captured::default();
         let options = RunOptions { schedule, max_steps, trace: true, validating, steps: false };
-        let status = runs::reference(&prog, &options, lines(), &out);
+        let status = runs::reference(&prog, &options, runs::Feed::lines(lines()), &out);
         (status, out)
     };
     let parallel = |workers: Option<usize>, quantum: Option<u32>| {
@@ -299,7 +299,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         config.budget = options.budget;
         let options = PimOptions { config, trace: true, device: options.device.clone(), bulk_report: None };
         let out = Captured::default();
-        let status = runs::parallel(&prog, &options, lines(), &out);
+        let status = runs::parallel(&prog, &options, runs::Feed::lines(lines()), &out);
         (status, out)
     };
     let (status, out) = reference(Schedule::RoundRobin);

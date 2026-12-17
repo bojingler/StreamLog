@@ -926,11 +926,12 @@ rational is, `25/2` (§1.2).
 
 **JSON and JSON Lines** (RFC 8259). A cell of an `int` column is a JSON number whose value
 is whole, of any size. A cell of a `rat` column is a JSON number, read exactly as above,
-or a string holding a fraction, `"1/3"`, for a rational without a finite decimal
-expansion. A cell of a `string` column is a JSON string, with its escapes; a surrogate
+or, for a rational without a finite decimal expansion, the object `{"rat": "1/3"}` (as
+`--write` writes it since 0.3.13) or the string `"1/3"` (as it wrote it before). A cell of
+a `string` column is a JSON string, with its escapes; a surrogate
 pair `\ud83d\ude00` is one character, and a surrogate without its partner is an error. A
 cell of a data-type column is a JSON string naming a constant. `null`, `true`, `false`,
-objects and arrays are no cells. In JSON Lines a line of white space only is no
+arrays and other objects are no cells. In JSON Lines a line of white space only is no
 row. Arrays and objects nest at most 1,000 levels deep, so a file cannot exhaust the
 stack.
 
@@ -1451,10 +1452,43 @@ program (`Ext`) to the standard streams by the same line protocol.
   group, which the group caught: it is not an error of the run.
 - **`--trace`** writes the complete visible trace to standard output instead, one event per
   line and in order: `c!v`, `c?v`, `err(e)`, `caught(e)`, and the outcome `✓` or `δ`.
+- **`--io json`** (0.3.13) puts JSON on both sides instead, one value per line (*JSON at
+  the boundary*, below).
+- **`--inputs eager`** (0.3.13): an input line is offered as soon as a task receives on its
+  channel, while the program can still move, and not only when it waits. Lines keep their
+  order: one for a channel on which no task receives yet waits, and the lines after it
+  wait behind it; when the run is quiescent such a line is reported and skipped, as
+  without the option. §3.2 allows both ways (item 2); the default, `--inputs quiescent`,
+  keeps a run reproducible from its inputs, and an eager run is not.
 - **Errors** are `fail`, `poisoned(e)`, and since v0.13 `closed` (a receive at the end of a
   stream, or a send to a channel no one can receive from), `dropped` (a promise carried by
   a message that no one can receive any more) and `aborted` (a member removed after its
   group failed).
+
+### JSON at the boundary
+
+With `--io json`, `run` and `ref run` write each output event as one line of JSON,
+`{"channel": "c", "value": v}`, and read each input line in the same form. Values are
+mapped as `--write` maps them (*Sets written to files*): an integer as a number, a rational
+whose decimal ends as that number, any other rational as `{"rat": "n/d"}`, a string or a
+constant as a string, a list or a set as an array (a set in the order `≺`), and a
+constructor with arguments as an object with one member, `{"std::failed": ["std::fail"]}`.
+An input is read at its channel's payload type, so `"a"` is a string for a `string`
+channel and the constant `a` for a channel of a data type, and `0.25` and `{"rat": "1/4"}`
+are the same input for a `rat` channel. A line that is not such an object, names no
+environment channel, or carries a value of another type is reported on standard error
+and skipped, as a line of text is. Blank lines are skipped.
+
+With `--trace` every event is a line of JSON, in order: outputs as above, inputs with
+`"input": true`, `{"err": e}` and `{"caught": e}` with the error as a value of
+`std::error` (`"std::fail"`, `{"std::poisoned": ["std::closed"]}`), and the outcome
+`{"outcome": "✓"}` or `{"outcome": "δ"}`. Diagnostics stay text on standard error. With
+`--write`, a written channel goes to its file as before.
+
+```text
+$ printf '{"channel": "ask", "value": {"rat": "7/3"}}\n' | streamlog run p.sl --io json
+{"channel": "outr", "value": {"rat": "7/3"}}
+```
 
 Exit status (§5, X1 to X5):
 
@@ -1584,7 +1618,9 @@ usage (status 64).
 
 **Rationals.** Exactly, by default: a rational whose decimal expansion ends is written as
 that decimal, the shortest (`25/2` is `12.5`, `-1/8` is `-0.125`, `3` is `3`); any other
-as `n/d` (`1/3`), and in JSON as the string `"1/3"`. Both read back as the same rational.
+as `n/d` (`1/3`), and in JSON as the object `{"rat": "1/3"}`, so that a rational and a
+string never look the same (before 0.3.13, the string `"1/3"`). Both read back as the same
+rational.
 With `--decimals <channel>=<n>` every rational is written with exactly `n` places, a
 fixed-point decimal: `25/2` is `12.50`, `3` is `3.00`, `1/3` is `0.33`. What lies beyond
 the last place is lost, so this happens only when asked for. A rational exactly halfway
@@ -1661,7 +1697,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.12 (alpha), commit 06a8248, specification v0.13.1
+streamlog 0.3.13 (alpha), commit ab1114b, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

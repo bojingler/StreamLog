@@ -124,7 +124,7 @@ fn rationals_are_written_exactly_or_with_the_places_asked_for() {
     // JSON Lines: a decimal is a number, a rational without one a string.
     let (_, out, _) = run(&["run", &p, "--write", "prices=-", "--format", "prices=jsonl"]);
     assert!(
-        out.contains("[\"tab\\there\", \"1/3\"]\n[\"x\", 12.5]\n\n[\"y\", 3]\n[\"z\", -0.125]\n"),
+        out.contains("[\"tab\\there\", {\"rat\": \"1/3\"}]\n[\"x\", 12.5]\n\n[\"y\", 3]\n[\"z\", -0.125]\n"),
         "{out}"
     );
     // Any value, as JSON.

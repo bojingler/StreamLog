@@ -64,9 +64,16 @@ fn too_deep(task: &Task, rule: Rule, settled: usize) -> bool {
 
 /// The environment of a run: asked for an input only when the state is quiescent.
 pub trait Environment {
-    /// The channels on which some task is receiving. Return a channel and a value to
-    /// deliver `c?v`, or `None` to stay silent.
+    /// The channels on which some task is receiving, when the run is quiescent. Return a
+    /// channel and a value to deliver `c?v`, or `None` to stay silent.
     fn input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)>;
+    /// An input the environment offers while tasks can still move (§3.2, item 2; `--inputs
+    /// eager`), asked before each step with the channels on which some task is receiving.
+    /// `None` lets the program move. The default offers none: inputs come at quiescence.
+    fn ready(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        let _ = receiving;
+        None
+    }
 }
 
 /// An environment that never delivers an input.
@@ -135,6 +142,25 @@ pub fn run(
                     None => return Err(format!("no task is receiving on `{c}`")),
                 },
             }
+        } else if let Some((id, v)) = {
+            // An input that the environment offers now (`Environment::ready`).
+            let receiving: Vec<(TaskId, Symbol)> = all
+                .iter()
+                .filter_map(|(id, e)| match e {
+                    Enabled::Input(c) => Some((id.clone(), c.clone())),
+                    _ => None,
+                })
+                .collect();
+            if receiving.is_empty() {
+                None
+            } else {
+                let channels: Vec<Symbol> = receiving.iter().map(|(_, c)| c.clone()).collect();
+                env.ready(&channels).and_then(|(c, v)| {
+                    receiving.iter().find(|(_, rc)| rc == &c).map(|(id, _)| (id.clone(), v))
+                })
+            }
+        } {
+            (id, Some(v))
         } else {
             let actor = match schedule {
                 Schedule::Random(_) => ready[(xorshift(&mut rng) % ready.len() as u64) as usize].clone(),

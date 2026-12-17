@@ -25,6 +25,26 @@ pub struct Spec {
     decimals: BTreeMap<String, String>,
     append: bool,
     crlf: bool,
+    /// `--io json`: the events and inputs of the run as JSON lines (`runs::JsonOut`).
+    pub json: bool,
+    /// `--inputs eager`: inputs offered whenever a task receives, not only at quiescence.
+    pub eager: bool,
+}
+
+impl Spec {
+    /// The input of a run from standard input, as the options say.
+    pub fn feed(&self) -> crate::runs::Feed<'static> {
+        if self.eager {
+            // The thread holds standard input: the iterator of lines stays empty.
+            crate::runs::Feed {
+                lines: Box::new(std::iter::empty()),
+                json: self.json,
+                eager: Some(crate::runs::stdin_queue()),
+            }
+        } else {
+            crate::runs::Feed { lines: crate::runs::stdin(), json: self.json, eager: None }
+        }
+    }
 }
 
 fn pair<'a>(option: &str, value: Option<&'a str>) -> Result<(String, &'a str), String> {
@@ -36,9 +56,9 @@ fn pair<'a>(option: &str, value: Option<&'a str>) -> Result<(String, &'a str), S
     Ok((c.to_string(), v))
 }
 
-/// Takes the options of writing out of `args`: `--write c=target`, `--format c=f`,
-/// `--encoding c=e`, `--decimals c=n`, `--append` and `--crlf`. The other options are
-/// returned in order.
+/// Takes the options of the boundary out of `args`: `--write c=target`, `--format c=f`,
+/// `--encoding c=e`, `--decimals c=n`, `--append`, `--crlf`, `--io text|json` and
+/// `--inputs quiescent|eager`. The other options are returned in order.
 pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
     let mut spec = Spec::default();
     let mut rest = Vec::new();
@@ -68,6 +88,32 @@ pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
             }
             "--append" => spec.append = true,
             "--crlf" => spec.crlf = true,
+            "--io" => {
+                i += 1;
+                spec.json = match args.get(i).copied() {
+                    Some("json") => true,
+                    Some("text") => false,
+                    Some(other) => {
+                        return Err(format!(
+                            "`{other}` is no form of input and output; the forms are text, json"
+                        ));
+                    }
+                    None => return Err("--io needs a value, text or json".into()),
+                };
+            }
+            "--inputs" => {
+                i += 1;
+                spec.eager = match args.get(i).copied() {
+                    Some("eager") => true,
+                    Some("quiescent") => false,
+                    Some(other) => {
+                        return Err(format!(
+                            "`{other}` is no way of reading inputs; the ways are quiescent, eager"
+                        ));
+                    }
+                    None => return Err("--inputs needs a value, quiescent or eager".into()),
+                };
+            }
             other => rest.push(other.to_string()),
         }
         i += 1;
@@ -240,12 +286,16 @@ impl Output for Writing<'_> {
         self.inner.diagnostic(text);
     }
 
+    fn event(&self, label: &Label) {
+        self.inner.event(label);
+    }
+
     fn send(&self, label: &Label) {
         match label {
             Label::Out(c, v) if self.targets.contains_key(c) => {
                 self.write(c, &self.targets[c], v);
                 if self.trace {
-                    self.inner.line(&label.to_string());
+                    self.inner.event(label);
                 }
             }
             _ => self.inner.send(label),

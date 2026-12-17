@@ -202,7 +202,12 @@ fn json_cell(value: &Term, kind: Cell, layout: Layout, out: &mut String) -> Resu
         (_, Term::Asc(a)) => return json_cell(&a.0, kind, layout, out),
         (Cell::Rat, v) => match rat_text(v, layout) {
             Some(NumberText::Decimal(s)) => out.push_str(&s),
-            Some(NumberText::Fraction(s)) => json_quote(&s, out),
+            // Tagged, so that a rational and a string never look the same (0.3.13).
+            Some(NumberText::Fraction(s)) => {
+                out.push_str("{\"rat\": ");
+                json_quote(&s, out);
+                out.push('}');
+            }
             None => return Err(format!("`{v}` is no rational")),
         },
         (_, Term::Int(n)) => out.push_str(&n.to_string()),
@@ -275,7 +280,7 @@ pub fn rows_text(value: &Term, columns: &[Cell], format: Format, layout: Layout)
 }
 
 /// A value of type `ty` as JSON, on one line ending in `\n`: an integer as a number, a
-/// rational as a number or `"n/d"`, a string or a constant as a string, a set or a list as
+/// rational as a number or `{"rat": "n/d"}`, a string or a constant as a string, a set or a list as
 /// an array (a set in the order `≺`), and a constructor applied to arguments as an object
 /// with one member, `{"f": [a, b]}`. The spine of a list is walked, not recursed into, so a
 /// long list is written in constant stack; nested constructors recurse (run it on a deep
@@ -366,6 +371,90 @@ fn json_value(prog: &Program, value: &Term, ty: &Ty, layout: Layout, out: &mut S
         }
     }
     Ok(())
+}
+
+/// A JSON value read at the type `ty`, as the written value it stands for (`docs/syntax.md`,
+/// *JSON at the boundary*): the inverse of [`value_json`]. The text is then read and checked
+/// as a line of the text protocol is. Types that no value of the boundary has (channels,
+/// futures, parameters) are refused.
+pub fn json_value_text(prog: &Program, json: &crate::data::Json, ty: &Ty) -> Result<String, String> {
+    use crate::data::{Exact, Json, decimal, fraction, is_name};
+    let what = |j: &Json| match j {
+        Json::Null => "`null`".to_string(),
+        Json::Bool(b) => format!("`{b}`"),
+        Json::Num(n) => format!("the number `{n}`"),
+        Json::Str(s) => format!("the string {s:?}"),
+        Json::Arr(_) => "an array".to_string(),
+        Json::Obj(_) => "an object".to_string(),
+    };
+    let exact = |n: &str| match decimal(n) {
+        Some(Ok(e)) => Ok(e),
+        Some(Err(why)) => Err(why),
+        None => Err(format!("`{n}` is no number")),
+    };
+    let mismatch = |j: &Json| Err(format!("{} is no JSON value of type {ty}", what(j)));
+    match (ty, json) {
+        (Ty::Int, Json::Num(n)) => match exact(n)? {
+            Exact::Int(i) => Ok(i.to_string()),
+            Exact::Rat(p, q) => match Number::make(&p, &q) {
+                Some(Number::Int(i)) => Ok(i.to_string()),
+                _ => Err(format!("the number `{n}` is not whole, and the type is int")),
+            },
+        },
+        (Ty::Rat, Json::Num(n)) => match exact(n)? {
+            Exact::Int(i) => Ok(i.to_string()),
+            Exact::Rat(p, q) => Ok(format!("{p}/{q}")),
+        },
+        (Ty::Rat, Json::Obj(members)) if members.len() == 1 && members[0].0 == "rat" => match &members[0].1 {
+            Json::Str(s) if fraction(s).is_some() => Ok(s.clone()),
+            other => Err(format!(
+                "a tagged rational is {{\"rat\": \"n/d\"}} with a denominator that is not zero, not {}",
+                what(other)
+            )),
+        },
+        (Ty::Str, Json::Str(s)) => Ok(Term::Str(s.as_str().into()).to_string()),
+        (Ty::Set(element), Json::Arr(items)) => {
+            let items: Vec<String> =
+                items.iter().map(|(j, _)| json_value_text(prog, j, element)).collect::<Result<_, _>>()?;
+            Ok(format!("{{{}}}", items.join(", ")))
+        }
+        (Ty::Data(d, args), Json::Arr(items)) if d.as_str() == "list" => {
+            let element = args.first().cloned().unwrap_or(Ty::Int);
+            let mut text = String::from("nil");
+            for (j, _) in items.iter().rev() {
+                text = format!("cons({}, {text})", json_value_text(prog, j, &element)?);
+            }
+            Ok(text)
+        }
+        (Ty::Data(..), Json::Str(s)) if is_name(s) => Ok(s.clone()),
+        (Ty::Data(..), Json::Obj(members)) if members.len() == 1 => {
+            let (name, value, _) = &members[0];
+            let Json::Arr(items) = value else {
+                return Err(format!("the arguments of `{name}` are {}, and want an array", what(value)));
+            };
+            if !is_name(name) {
+                return Err(format!("{name:?} is no name of a constructor"));
+            }
+            let fields = field_types(prog, ty, &streamlog_core::Symbol::new(name));
+            if fields.len() != items.len() {
+                return Err(format!(
+                    "`{name}` of type {ty} takes {} arguments, and the array has {}",
+                    fields.len(),
+                    items.len()
+                ));
+            }
+            let args: Vec<String> = items
+                .iter()
+                .zip(&fields)
+                .map(|((j, _), f)| json_value_text(prog, j, f))
+                .collect::<Result<_, _>>()?;
+            Ok(format!("{name}({})", args.join(", ")))
+        }
+        (Ty::Ch(..) | Ty::Fut(_) | Ty::Param(..) | Ty::Meta(_), _) => {
+            Err(format!("no value of type {ty} crosses the boundary (§3.2)"))
+        }
+        (_, j) => mismatch(j),
+    }
 }
 
 #[cfg(test)]

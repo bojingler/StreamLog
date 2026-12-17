@@ -17,12 +17,61 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.12` (2026-12-17), the twelfth push after the release `0.3.0`; `0.3.11` to
+Version `0.3.13` (2026-12-17), the thirteenth push after the release `0.3.0`; `0.3.12` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
-v0.13. `0.3.12` proves Corollary 1.1 in Lean.
+v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
+the boundary and eager inputs.
+
+### Added (0.3.13)
+
+- **JSON at the boundary: `streamlog run` and `ref run` take `--io json`.** The first slice
+  of the host (W3, `docs/syntax.md`, *JSON at the boundary*).
+  - Each output event is one line, `{"channel": "c", "value": v}`, and each input line
+    is read in the same form, at the channel's payload type.
+  - Values are mapped as `--write` maps them: a string is `"a"` at `string` and the
+    constant `a` at a data type, and `0.25` and `{"rat": "1/4"}` are the same `rat`.
+  - A line that is no such input is reported and skipped, as a line of text is.
+  - With `--trace`, inputs (`"input": true`), errors and caught failures (as values of
+    `std::error`) and the outcome are JSON lines too.
+  - It is built from the existing reader and type check: a JSON input becomes the
+    equivalent line of text (`streamlog_syntax::write::json_value_text`). On the output
+    side, `--write`'s wrapper passes events through the new `Output::event`.
+
+- **Eager inputs: `--inputs eager`** for `run` and `ref run` (W3, slice 2). An input line
+  is offered as soon as a task receives on its channel, while the program can still move
+  (§3.2, item 2), and not only when it waits.
+  - Lines keep their order. At quiescence, a line for a channel on which no task
+    receives is reported and skipped, as before.
+  - Standard input is read on a thread of its own (`runs::stdin_queue`). The parallel
+    runtime's loop offers the inputs that are ready between events. The reference
+    machine asks its environment before each step (`Environment::ready`, which by default
+    offers none).
+  - The default stays `--inputs quiescent`, so that runs stay reproducible from their
+    inputs (the owner, 2026-12-17).
+
+### Changed (0.3.13)
+
+- **A rational whose decimal does not end is `{"rat": "1/3"}` in every JSON StreamLog
+  writes**, `--write`'s files included, and no longer the string `"1/3"`. A rational and
+  a string now never look the same (the owner's decision on the host proposal,
+  2026-12-17).
+  - JSON tables read the tagged form, so a written file still reads back. They still
+    read the old string form too.
+  - The proposal had described constructors as `{"tag": …, "args": …}`. The mapping it
+    meant to reuse, and which is kept, is `--write`'s one-member object, `{"f": [args]}`
+    (`plans/0.4-w3-host.md`).
+
+
+### Verified (0.3.13)
+
+On Apple silicon under macOS, on the final sources:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and the workspace tests pass:
+  367 passed, 0 failed. Two new CLI tests run on both machines: JSON at the boundary,
+  and eager inputs, which are taken while a task still computes.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
 
 ### Added (0.3.12)
 

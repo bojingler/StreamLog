@@ -142,6 +142,10 @@ the file (or rows to standard output) instead of the line c!v: .tsv/.tab, .json,
 --format <channel>=tsv|json|jsonl; --encoding <channel>=utf-8|utf-16le|utf-16be|utf-32le|utf-32be (default utf-8);
 --decimals <channel>=<n> writes every rational with n places, rounded half to even; --append keeps every set
 instead of the last; --crlf ends lines with CR LF. A file that cannot be written ends the command with status 73.
+--io json: events and inputs as JSON lines, {\"channel\": \"c\", \"value\": v}; values as --write writes JSON, a
+rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e}, {\"caught\": e}, {\"outcome\": \"✓\"}.
+--inputs eager: an input line is offered as soon as a task receives on its channel, and not only when the run waits
+(the default, --inputs quiescent, keeps runs reproducible from their inputs).
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.
@@ -248,10 +252,17 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
 
 fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode {
     match load_program(path) {
-        Ok(prog) => match writing.resolve(&prog, &Stdio, options.trace) {
-            Ok(out) => ExitCode::from(runs::reference(&prog, options, runs::stdin(), &out)),
-            Err(why) => usage(&why),
-        },
+        Ok(prog) => {
+            let json = runs::JsonOut { prog: &prog, inner: &Stdio };
+            let inner: &dyn runs::Output = if writing.json { &json } else { &Stdio };
+            match writing.resolve(&prog, inner, options.trace) {
+                Ok(out) => {
+                    let input = writing.feed();
+                    ExitCode::from(runs::reference(&prog, options, input, &out))
+                }
+                Err(why) => usage(&why),
+            }
+        }
         Err(code) => code,
     }
 }
@@ -323,10 +334,17 @@ fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode 
     }
     let options = &options;
     match load_program(path) {
-        Ok(prog) => match writing.resolve(&prog, &Stdio, options.trace) {
-            Ok(out) => ExitCode::from(runs::parallel(&prog, options, runs::stdin(), &out)),
-            Err(why) => usage(&why),
-        },
+        Ok(prog) => {
+            let json = runs::JsonOut { prog: &prog, inner: &Stdio };
+            let inner: &dyn runs::Output = if writing.json { &json } else { &Stdio };
+            match writing.resolve(&prog, inner, options.trace) {
+                Ok(out) => {
+                    let input = writing.feed();
+                    ExitCode::from(runs::parallel(&prog, options, input, &out))
+                }
+                Err(why) => usage(&why),
+            }
+        }
         Err(code) => code,
     }
 }

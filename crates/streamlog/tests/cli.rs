@@ -1073,3 +1073,83 @@ fn a_number_outside_32_bits_sends_the_extensions_to_the_cpu() {
         assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{weight}: {}", ran.stderr);
     }
 }
+
+/// `--io json` (0.3.13): the events and the inputs of a run as JSON lines, on both machines.
+/// Values are written as `--write` writes JSON, a rational that is no decimal tagged
+/// `{"rat": "n/d"}`; an input is read at its channel's payload type, and a line that is no
+/// such input is reported and skipped.
+#[test]
+fn events_and_inputs_cross_the_boundary_as_json_on_both_machines() {
+    let file = program(
+        "io-json.sl",
+        "Ext: outr : ch(rat),  outs : ch(string),  outl : ch(list(int)),  outo : ch(std::outcome),  ask : ch(rat)\n\
+         P₀ = outr⟨1/3⟩ . outs⟨\"a \\\"quoted\\\" line\"⟩ . outl⟨cons(1, cons(2, nil))⟩ .\n\
+         \x20    outo⟨std::failed(std::poisoned(std::fail))⟩ . ask(x) . outr⟨x⟩ . (1 = 2) . 0\n",
+    );
+    let input = "not json\n{\"channel\": \"ask\", \"value\": \"x\"}\n{\"channel\": \"ask\", \"value\": {\"rat\": \"7/3\"}}\n";
+    let expected = "{\"channel\": \"outr\", \"value\": {\"rat\": \"1/3\"}}\n\
+                    {\"channel\": \"outs\", \"value\": \"a \\\"quoted\\\" line\"}\n\
+                    {\"channel\": \"outl\", \"value\": [1, 2]}\n\
+                    {\"channel\": \"outo\", \"value\": {\"std::failed\": [{\"std::poisoned\": [\"std::fail\"]}]}}\n\
+                    {\"channel\": \"outr\", \"value\": {\"rat\": \"7/3\"}}\n";
+    for machine in MACHINES {
+        let ran = run(machine, &file, &["--io", "json"], input);
+        assert_eq!(ran.status, 1, "{machine:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout, expected, "{machine:?}");
+        assert!(ran.stderr.contains("input `not json` ignored"), "{machine:?}: {}", ran.stderr);
+        assert!(
+            ran.stderr.contains("the string \"x\" is no JSON value of type rat"),
+            "{machine:?}: {}",
+            ran.stderr
+        );
+        // With --trace, the input, the error and the outcome are JSON lines too.
+        let traced =
+            run(machine, &file, &["--io", "json", "--trace"], "{\"channel\": \"ask\", \"value\": 0.25}\n");
+        assert!(
+            traced.stdout.ends_with(
+                "{\"channel\": \"ask\", \"value\": 0.25, \"input\": true}\n\
+                 {\"channel\": \"outr\", \"value\": 0.25}\n{\"err\": \"std::fail\"}\n{\"outcome\": \"✓\"}\n"
+            ),
+            "{machine:?}: {}",
+            traced.stdout
+        );
+    }
+    let wrong = run(&["run"], &file, &["--io", "xml"], "");
+    assert_eq!(wrong.status, 64, "{}", wrong.stderr);
+}
+
+/// `--inputs eager` (0.3.13): an input is offered as soon as a task receives on its channel,
+/// not only when the run waits. One task computes for a while; the initial task waits for
+/// an input. By default the input is read only at quiescence, after the computation; eager,
+/// it is taken at once, while the other task still computes.
+#[test]
+fn eager_inputs_are_taken_while_the_program_still_moves() {
+    let file = program(
+        "eager.sl",
+        "Ext: ask : ch(int),  out : ch(int)\n\
+         proc spin : +int\n\
+         spin(n) :- if ord::eq(n, 0) then out⟨0⟩ . 0 else (∃m:int) once int::sub(n, 1, m) . spin(m) . 0\n\
+         P₀ = spawn spin(20000) . ask(x) . out⟨x⟩ . 0\n",
+    );
+    for machine in MACHINES {
+        let quiescent = run(machine, &file, &[], "ask?7\n");
+        assert_eq!(quiescent.status, 0, "{machine:?}: {}", quiescent.stderr);
+        assert_eq!(quiescent.stdout, "out!0\nout!7\n", "{machine:?}");
+        let eager = run(machine, &file, &["--inputs", "eager"], "ask?7\n");
+        assert_eq!(eager.status, 0, "{machine:?}: {}", eager.stderr);
+        assert_eq!(eager.stdout, "out!7\nout!0\n", "{machine:?}");
+        // With JSON, and the end of the input while the run still waits: terminated (4).
+        let json = run(
+            machine,
+            &file,
+            &["--inputs", "eager", "--io", "json"],
+            "{\"channel\": \"ask\", \"value\": 7}\n",
+        );
+        assert_eq!(
+            json.stdout, "{\"channel\": \"out\", \"value\": 7}\n{\"channel\": \"out\", \"value\": 0}\n",
+            "{machine:?}"
+        );
+        let ended = run(machine, &file, &["--inputs", "eager"], "");
+        assert_eq!(ended.status, 4, "{machine:?}: {}", ended.stderr);
+    }
+}

@@ -5,7 +5,9 @@
 
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
+use std::sync::mpsc::Receiver;
 use streamlog_check::{Checker, Delta, Gamma};
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
 use streamlog_pim::{Config, Event, Stop};
@@ -35,8 +37,98 @@ pub trait Output {
     /// An output event `c!v` of the program: its line, unless the channel is written to a
     /// file (`crate::write`).
     fn send(&self, label: &Label) {
+        self.event(label);
+    }
+    /// A visible event of a trace, or the outcome: its line, `c!v`, `c?v`, `err(e)`,
+    /// `caught(e)`, `✓` or `δ`; or its JSON with `--io json` ([`JsonOut`]).
+    fn event(&self, label: &Label) {
         self.line(&label.to_string());
     }
+}
+
+/// `--io json`: every event as one line of JSON (`docs/syntax.md`, *JSON at the boundary*):
+/// an output `{"channel": "c", "value": v}`, an input in a trace the same with
+/// `"input": true`, `{"err": e}`, `{"caught": e}`, `{"outcome": "✓"}`. Values are written
+/// as `--write` writes JSON, rationals that are no decimal tagged `{"rat": "n/d"}`.
+pub struct JsonOut<'a> {
+    pub prog: &'a Program,
+    pub inner: &'a dyn Output,
+}
+
+impl JsonOut<'_> {
+    fn value(&self, v: &Term, ty: &streamlog_core::Ty) -> String {
+        let text = streamlog_core::deep(|| {
+            streamlog_syntax::write::value_json(self.prog, v, ty, streamlog_syntax::write::Layout::default())
+        });
+        match text {
+            Ok(t) => t.trim_end().to_string(),
+            // A value the mapping does not hold: its text, as a JSON string.
+            Err(_) => {
+                let mut s = String::new();
+                streamlog_syntax::data::json_quote(&v.to_string(), &mut s);
+                s
+            }
+        }
+    }
+}
+
+impl Output for JsonOut<'_> {
+    fn line(&self, line: &str) {
+        self.inner.line(line);
+    }
+
+    fn diagnostic(&self, text: &str) {
+        self.inner.diagnostic(text);
+    }
+
+    fn event(&self, label: &Label) {
+        let quote = |s: &str| {
+            let mut out = String::new();
+            streamlog_syntax::data::json_quote(s, &mut out);
+            out
+        };
+        let payload = |c: &Symbol| self.prog.ext_payload(c).cloned().unwrap_or(streamlog_core::Ty::Int);
+        let line = match label {
+            Label::Out(c, v) => {
+                format!("{{\"channel\": {}, \"value\": {}}}", quote(c.as_str()), self.value(v, &payload(c)))
+            }
+            Label::In(c, v) => format!(
+                "{{\"channel\": {}, \"value\": {}, \"input\": true}}",
+                quote(c.as_str()),
+                self.value(v, &payload(c))
+            ),
+            Label::Err(e) => {
+                format!("{{\"err\": {}}}", self.value(&e.to_term(), &streamlog_core::Ty::error()))
+            }
+            Label::Caught(e) => {
+                format!("{{\"caught\": {}}}", self.value(&e.to_term(), &streamlog_core::Ty::error()))
+            }
+            other => format!("{{\"outcome\": {}}}", quote(&other.to_string())),
+        };
+        self.inner.line(&line);
+    }
+}
+
+/// One input line of `--io json` as a line `c?v` of the text protocol.
+pub fn json_input_line(prog: &Program, line: &str) -> Result<String, String> {
+    use streamlog_syntax::data::{Json, parse_json};
+    let (json, _) = parse_json(line.trim(), 0).map_err(|d| d.to_string())?;
+    let Json::Obj(members) = &json else {
+        return Err("expected an object `{\"channel\": \"c\", \"value\": v}`".into());
+    };
+    let member = |key: &str| members.iter().find(|(k, _, _)| k == key).map(|(_, v, _)| v);
+    let Some(Json::Str(c)) = member("channel") else {
+        return Err("expected the member `\"channel\"`, the name of an environment channel".into());
+    };
+    let Some(value) = member("value") else {
+        return Err("expected the member `\"value\"`".into());
+    };
+    let channel = Symbol::new(c);
+    let Some(payload) = prog.ext_payload(&channel) else {
+        return Err(format!("`{c}` is not an environment channel"));
+    };
+    let text = streamlog_core::deep(|| streamlog_syntax::write::json_value_text(prog, value, payload))?;
+    Ok(format!("{c}?{text}"))
 }
 
 /// The standard streams.
@@ -70,39 +162,178 @@ impl Output for Captured {
     }
 }
 
-/// The environment of a run: one input per line.
-/// The environment of a run: input lines, read whenever the run waits (the reference
-/// machine reads them through [`Environment`], the runtime's loop through `next_input`).
+/// Where the inputs of a run come from: lines, of text or of JSON (`--io json`), read when
+/// the run waits; or, with `--inputs eager`, read on a thread of their own and offered
+/// whenever a task receives on their channel.
+pub struct Feed<'a> {
+    pub lines: Input<'a>,
+    pub json: bool,
+    pub eager: Option<Receiver<String>>,
+}
+
+impl<'a> Feed<'a> {
+    /// Lines of text, read when the run waits.
+    pub fn lines(lines: Input<'a>) -> Feed<'a> {
+        Feed { lines, json: false, eager: None }
+    }
+}
+
+/// Standard input read on a thread of its own, line by line, for `--inputs eager`. The
+/// channel disconnects when standard input ends.
+pub fn stdin_queue() -> Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Lines read on a thread of their own, and the inputs read from them that no task has
+/// taken yet, oldest first (`--inputs eager`).
+pub type Eager = (Receiver<String>, VecDeque<(Symbol, Term)>);
+
+/// The environment of a run: input lines (the reference machine reads them through
+/// [`Environment`], the runtime's loop through `next_input` and `ready`).
 pub struct Lines<'a> {
     pub prog: &'a Program,
     pub lines: Input<'a>,
     pub out: &'a dyn Output,
+    /// `--io json`: each line is `{"channel": "c", "value": v}`.
+    pub json: bool,
+    /// `--inputs eager`: the lines as they arrive, and the inputs read from them that no
+    /// task has taken yet, oldest first.
+    pub eager: Option<Eager>,
+}
+
+impl<'a> Lines<'a> {
+    pub fn new(prog: &'a Program, feed: Feed<'a>, out: &'a dyn Output) -> Lines<'a> {
+        Lines {
+            prog,
+            lines: feed.lines,
+            out,
+            json: feed.json,
+            eager: feed.eager.map(|rx| (rx, VecDeque::new())),
+        }
+    }
+
+    /// Whether inputs are offered while the run goes on (`--inputs eager`).
+    pub fn is_eager(&self) -> bool {
+        self.eager.is_some()
+    }
 }
 
 impl Environment for Lines<'_> {
     fn input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
         self.next_input(receiving)
     }
+
+    fn ready(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        self.ready_input(receiving)
+    }
+}
+
+/// The next line of input, if it is there or `next_line` waits for it.
+enum Next {
+    Line(String),
+    NotYet,
+    End,
 }
 
 impl Lines<'_> {
-    /// The next well-formed input for a channel on which a task is receiving; `None` at
-    /// the end of the input.
-    pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
-        loop {
-            // End of input: the environment has gone, and the run is ended from outside.
-            let line = self.lines.next()?;
-            match input_line(self.prog, &line) {
-                Ok(None) => continue,
-                Ok(Some((c, _))) if !receiving.contains(&c) => self.out.diagnostic(&format!(
-                    "streamlog: input `{}` ignored: no task is receiving on `{c}`\n",
-                    line.trim()
-                )),
-                Ok(Some(input)) => return Some(input),
+    fn next_line(&mut self, wait: bool) -> Next {
+        match &mut self.eager {
+            None => match self.lines.next() {
+                Some(line) => Next::Line(line),
+                None => Next::End,
+            },
+            Some((rx, _)) if wait => match rx.recv() {
+                Ok(line) => Next::Line(line),
+                Err(_) => Next::End,
+            },
+            Some((rx, _)) => match rx.try_recv() {
+                Ok(line) => Next::Line(line),
+                Err(std::sync::mpsc::TryRecvError::Empty) => Next::NotYet,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Next::End,
+            },
+        }
+    }
+
+    /// A line as an input: `None` for a blank line or a comment, and for a line that is no
+    /// input of the program, which is reported.
+    fn parse(&self, line: &str) -> Option<(Symbol, Term)> {
+        let text = if self.json {
+            if line.trim().is_empty() {
+                return None;
+            }
+            match json_input_line(self.prog, line) {
+                Ok(text) => text,
                 Err(why) => {
-                    self.out.diagnostic(&format!("streamlog: input `{}` ignored: {why}\n", line.trim()))
+                    self.out.diagnostic(&format!("streamlog: input `{}` ignored: {why}\n", line.trim()));
+                    return None;
                 }
             }
+        } else {
+            line.to_string()
+        };
+        match input_line(self.prog, &text) {
+            Ok(input) => input,
+            Err(why) => {
+                self.out.diagnostic(&format!("streamlog: input `{}` ignored: {why}\n", line.trim()));
+                None
+            }
+        }
+    }
+
+    fn ignored(&self, c: &Symbol, v: &Term) {
+        self.out.diagnostic(&format!("streamlog: input `{c}?{v}` ignored: no task is receiving on `{c}`\n"));
+    }
+
+    /// The next well-formed input for a channel on which a task is receiving, when the run
+    /// waits; `None` at the end of the input.
+    pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        // Inputs read eagerly and not taken: at quiescence one for a channel on which no
+        // task receives can never be taken, and is reported.
+        while let Some((_, pending)) = &mut self.eager
+            && let Some((c, v)) = pending.pop_front()
+        {
+            if receiving.contains(&c) {
+                return Some((c, v));
+            }
+            self.ignored(&c, &v);
+        }
+        loop {
+            // End of input: the environment has gone, and the run is ended from outside.
+            let line = match self.next_line(true) {
+                Next::Line(line) => line,
+                Next::NotYet | Next::End => return None,
+            };
+            match self.parse(&line) {
+                None => continue,
+                Some((c, v)) if !receiving.contains(&c) => self.ignored(&c, &v),
+                Some(input) => return Some(input),
+            }
+        }
+    }
+
+    /// `--inputs eager`: the oldest input read so far, if a task receives on its channel;
+    /// it does not wait for a line. Inputs keep their order: a later one waits behind it.
+    pub fn ready_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        self.eager.as_ref()?;
+        while let Next::Line(line) = self.next_line(false) {
+            if let Some(input) = self.parse(&line)
+                && let Some((_, pending)) = &mut self.eager
+            {
+                pending.push_back(input);
+            }
+        }
+        let (_, pending) = self.eager.as_mut()?;
+        match pending.front() {
+            Some((c, _)) if receiving.contains(c) => pending.pop_front(),
+            _ => None,
         }
     }
 }
@@ -144,7 +375,7 @@ pub struct RunOptions {
 
 /// A run on PSI, the reference machine, of a checked and elaborated program. Returns the
 /// exit status.
-pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &dyn Output) -> u8 {
+pub fn reference(prog: &Program, options: &RunOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
     let machine = match Machine::new(prog) {
         Ok(machine) => machine,
         Err(why) => {
@@ -164,7 +395,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
             Label::Err(_) => {
                 errors = true;
                 if trace {
-                    out.line(&fired.label.to_string());
+                    out.event(&fired.label);
                 } else {
                     out.diagnostic(&format!("{}\n", fired.label));
                 }
@@ -172,12 +403,12 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
             // A failure that a group caught (v0.13): shown like an error, and not one of the run.
             Label::Caught(_) => {
                 if trace {
-                    out.line(&fired.label.to_string());
+                    out.event(&fired.label);
                 } else {
                     out.diagnostic(&format!("{}\n", fired.label));
                 }
             }
-            Label::In(..) if trace => out.line(&fired.label.to_string()),
+            Label::In(..) if trace => out.event(&fired.label),
             _ => {}
         }
         if validating {
@@ -187,7 +418,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
         }
         Ok(())
     };
-    let mut env = Lines { prog, lines: input, out };
+    let mut env = Lines::new(prog, input, out);
     let result = run(&machine, &mut state, &options.schedule, &mut env, options.max_steps, &mut observe);
     if options.steps {
         // The step that ends a run too deep or out of memory is taken but not observed.
@@ -201,7 +432,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
         }
         Ok((_, End::Halted(outcome))) => {
             if trace {
-                out.line(&Label::Halt(outcome).to_string());
+                out.event(&Label::Halt(outcome));
             }
             match (outcome, errors) {
                 (Outcome::Completed, false) => 0,
@@ -262,7 +493,7 @@ pub struct PimOptions {
 
 /// A run on PIM, the parallel runtime, of a checked and elaborated program. Returns the
 /// exit status.
-pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dyn Output) -> u8 {
+pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
     // A device that was asked for and cannot be used ends the run before it starts. A
     // device that fails later is made up for on the CPU, with a diagnostic: when it
     // computes the extensions here, and for a batch it fails on during the run.
@@ -327,7 +558,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
             }
         }
     }
-    let mut env = Lines { prog, lines: input, out };
+    let mut env = Lines::new(prog, input, out);
     let mut machine = streamlog_pim::Machine::start(code, config);
     let trace = options.trace;
     let mut told = 0;
@@ -338,17 +569,35 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
             out.diagnostic(&format!("streamlog: {diagnostic}\n"));
         }
         told = diagnostics.len();
-        // The run is not timed: the host waits for the next event as long as it takes.
-        match machine.wait_event() {
+        // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
+        // 2), in the order of the lines.
+        let event = if env.is_eager() {
+            while let Some((c, v)) = env.ready_input(&machine.receiving()) {
+                match machine.offer(&c, &v) {
+                    Ok(()) if trace => out.event(&Label::In(c, v)),
+                    Ok(()) => {}
+                    Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+                }
+            }
+            // A line may come at any time: wait briefly, then look again.
+            match machine.next_event(std::time::Duration::from_millis(2)) {
+                Some(event) => event,
+                None => continue,
+            }
+        } else {
+            // The run is not timed: the host waits for the next event as long as it takes.
+            machine.wait_event()
+        };
+        match event {
             Event::Label(label) => match &label {
                 Label::Out(..) => out.send(&label),
                 Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
-                _ => out.line(&label.to_string()),
+                _ => out.event(&label),
             },
             // Quiescent: only the environment can move the program on.
             Event::Quiescent => match env.next_input(&machine.receiving()) {
                 Some((c, v)) => match machine.offer(&c, &v) {
-                    Ok(()) if trace => out.line(&Label::In(c, v).to_string()),
+                    Ok(()) if trace => out.event(&Label::In(c, v)),
                     Ok(()) => {}
                     Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
                 },
@@ -364,7 +613,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
             Event::Halt(outcome) => {
                 let errors = machine.census().errors;
                 if trace {
-                    out.line(&Label::Halt(outcome).to_string());
+                    out.event(&Label::Halt(outcome));
                 }
                 return match (outcome, errors) {
                     (Outcome::Completed, false) => 0,

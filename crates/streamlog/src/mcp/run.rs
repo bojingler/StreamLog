@@ -244,8 +244,13 @@ impl OpenRun {
         let prog = self.prog.clone();
         let pending = &mut self.pending;
         let inputs = &mut self.inputs;
-        let mut lines =
-            Lines { prog: &prog, lines: Box::new(std::iter::from_fn(|| inputs.pop_front())), out };
+        let mut lines = Lines {
+            prog: &prog,
+            lines: Box::new(std::iter::from_fn(|| inputs.pop_front())),
+            out,
+            json: false,
+            eager: None,
+        };
         let live = self.live;
         // A run left waiting is quiescent, and its notice has been taken: the next input, if
         // there is one, is offered now.
@@ -338,8 +343,13 @@ impl OpenRun {
             Err(why) => return RunState::ResourceStop(format!("internal error: {why}")),
         };
         let prog = self.prog.clone();
-        let mut env =
-            Lines { prog: &prog, lines: Box::new(std::iter::from_fn(|| self.inputs.pop_front())), out };
+        let mut env = Lines {
+            prog: &prog,
+            lines: Box::new(std::iter::from_fn(|| self.inputs.pop_front())),
+            out,
+            json: false,
+            eager: None,
+        };
         let mut taken = 0u64;
         let mut interrupted = false;
         let mut kept_enough = false;

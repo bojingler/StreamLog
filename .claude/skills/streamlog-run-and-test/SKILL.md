@@ -32,6 +32,18 @@ Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
 (default 8192).
 
+Both `run` and `ref run` take `--io json`: each output is then a JSON line
+`{"channel": "out", "value": [1, 2]}`, and each input line is read in the same form, at
+the channel's type (`{"channel": "ask", "value": {"rat": "7/3"}}`, `"a"` for a string or
+for a constant, `{"some": [3]}` for a constructor). Use it when another program produces
+the inputs or reads the outputs. With `--trace`, errors and the outcome are JSON lines
+too: `{"err": "std::fail"}`, `{"outcome": "✓"}`.
+
+Inputs are read only when the run waits (quiescent), so a run is reproducible from its
+input lines. `--inputs eager` offers each line as soon as a task receives on its
+channel, also while other tasks still compute: use it for a program that must react
+before it is idle, and expect runs to differ from one to the next.
+
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
 leaves it at `target/release/streamlog`. Rust 1.85 or later is the only requirement.
@@ -81,7 +93,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
   text without quotes (`Web Shop`, with `\t`, `\n`, `\r`, `\\` for those characters),
   constants by name, numbers as numerals; in JSON, strings and constants as JSON strings.
   Rows come in canonical order.
-- Rationals are exact: `12.5`, `-0.125`, and `1/3` (`"1/3"` in JSON) when no finite
+- Rationals are exact: `12.5`, `-0.125`, and `1/3` (`{"rat": "1/3"}` in JSON) when no finite
   decimal exists. `--decimals c=2` gives fixed places (`12.50`, `0.33`), rounded half to
   even; only use it when a rounded figure is what you want.
 - UTF-8 without a byte order mark by default; `--encoding c=utf-16le` (and `-be`,

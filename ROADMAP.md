@@ -542,9 +542,11 @@ layer follow.
   `--allow-write`, `--allow-env` (environment variables can leak secrets), and for TCP
   `--allow-net`.
 - Values as JSON at the boundary, beside the line protocol, with rationals tagged
-  (`{"rat": "1/3"}`) so that a rational never looks like a string. Inputs offered whenever
+  (`{"rat": "1/3"}`) so that a rational never looks like a string: `--io json`, since
+  `0.3.13`, with the mapping of `--write`, whose JSON tags rationals the same way. Inputs offered whenever
   a task is receiving, and not only when the run is quiescent, as an option of the line
-  protocol and not the default, so that runs stay reproducible unless asked.
+  protocol and not the default, so that runs stay reproducible unless asked:
+  `--inputs eager`, since `0.3.13`.
 - Later, once the Rust host library has settled: a C interface, the hardest thing here to
   change afterwards; and the bridge to the Model Context Protocol, which needs JSON and
   eager inputs in use first.

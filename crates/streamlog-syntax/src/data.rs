@@ -404,7 +404,7 @@ pub fn decimal(text: &str) -> Option<Result<Exact, String>> {
 }
 
 /// A fraction `n/d` with `d` positive, as in a rational literal (§1.2).
-fn fraction(cell: &str) -> Option<(Integer, Integer)> {
+pub(crate) fn fraction(cell: &str) -> Option<(Integer, Integer)> {
     let (n, d) = cell.split_once('/')?;
     let num = Integer::parse(n)?;
     let den = if d.starts_with('-') { None } else { Integer::parse(d) }?;
@@ -893,7 +893,20 @@ pub fn json_cell(cell: Json, kind: Column, pos: Pos) -> Result<STerm, Diag> {
     match (kind, cell) {
         (Column::Int, Json::Num(n)) => int_term(&n, pos),
         (Column::Rat, Json::Num(n)) => rat_term(&n, pos),
-        // A rational without a finite decimal expansion, as it is written: `"1/3"`.
+        // A rational without a finite decimal expansion, as it is written since 0.3.13:
+        // `{"rat": "1/3"}`; and as 0.2.12 to 0.3.12 wrote it, the string `"1/3"`.
+        (Column::Rat, Json::Obj(members))
+            if members.len() == 1 && members[0].0 == "rat" && matches!(members[0].1, Json::Str(_)) =>
+        {
+            let Some((_, Json::Str(s), at)) = members.into_iter().next() else { unreachable!() };
+            match fraction(&s) {
+                Some((n, d)) => Ok(STerm::Rat(n, d, at)),
+                None => Err(Diag::at(
+                    at,
+                    format!("{s:?} is not a fraction `n/d` with a denominator that is not zero (§1.2)"),
+                )),
+            }
+        }
         (Column::Rat, Json::Str(s)) if s.contains('/') => match fraction(&s) {
             Some((n, d)) => Ok(STerm::Rat(n, d, pos)),
             None => Err(Diag::at(
@@ -917,7 +930,7 @@ pub fn json_cell(cell: Json, kind: Column, pos: Pos) -> Result<STerm, Diag> {
         (kind, cell) => {
             let wanted = match kind {
                 Column::Int => "a JSON number",
-                Column::Rat => "a JSON number, or a string holding a fraction `n/d`",
+                Column::Rat => "a JSON number, or an object `{\"rat\": \"n/d\"}` holding a fraction",
                 Column::Str => "a JSON string",
                 Column::Constant => "a JSON string naming a constant",
             };
@@ -927,7 +940,7 @@ pub fn json_cell(cell: Json, kind: Column, pos: Pos) -> Result<STerm, Diag> {
 }
 
 /// Whether the text is an identifier or a qualified name `ns::name` (§1.1).
-fn is_name(s: &str) -> bool {
+pub(crate) fn is_name(s: &str) -> bool {
     let ident = |t: &str| {
         let mut cs = t.chars();
         cs.next().is_some_and(is_ident_start) && cs.all(is_ident_continue)
