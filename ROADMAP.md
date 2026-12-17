@@ -344,11 +344,9 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Patterns, clause sets, a library, an interactive query (all four there since `0.1.15`) | Writing more than a page | 0.2 |
-| Facts from files; comparison, negation and aggregates in rules; facts that change; explanations (all there since `0.2.37`) | Every knowledge base beyond reachability over fixed facts | 0.3 |
-| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*); the GPU devices on Windows, one CUDA device per GPU, since `0.2.1`; continuous integration on Linux, macOS and Windows since `0.1.3` |
 | A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
+| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
