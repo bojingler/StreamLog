@@ -59,3 +59,4 @@ import StreamLog.Theorem4v12
 import StreamLog.Outcomes
 import StreamLog.Theorem3
 import StreamLog.Theorem2
+import StreamLog.Theorem3c

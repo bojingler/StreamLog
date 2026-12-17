@@ -17,11 +17,40 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.5` (2026-12-17), the fifth push after the release `0.3.0`; `0.3.4` to
+Version `0.3.6` (2026-12-17), the sixth push after the release `0.3.0`; `0.3.5` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
-`0.3.5` proves Theorem 2 and Theorem 3(a)(b) of the process layer in Lean. `0.3.4`
-closed the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1`
-to `0.3.3` changed only the documents.
+`0.3.5` and `0.3.6` prove Theorems 2 and 3 of the process layer in Lean. `0.3.4` closed
+the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1` to
+`0.3.3` changed only the documents.
+
+### Added (0.3.6)
+
+- **Theorem 3(c) in Lean** (`Theorem3c`). The process layer now lacks only Corollary 1.1
+  (register D11).
+  - **Statement:** take a fair maximal execution from a well-typed state, and a task that
+    waits on a future `φ` in every state from some point on. Then at every such point `φ`
+    is unresolved and has exactly one owner among the tasks of that state.
+  - **Executions:** they carry their actors (§3.1) and may be finite or infinite.
+    - Maximal: infinite, or the last state has only input transitions (§3.2).
+    - Fair: clause (ii) of §3.7, strong fairness for waking.
+  - **Proof:** the sketch of §4.3.
+    - Resolution of a future is stable in a well-typed state, because R-ERROR poisons
+      only what the failing task owns, and that is unresolved.
+    - So once `φ` were resolved, R-WAKE would stay enabled for the waiter. Fairness
+      makes it fire, or the last state would have a transition that is not an input.
+  - **Checks:** `lake build` 128 jobs, no warning. The audit finds 5639 constants (2679
+    theorems), only the three standard axioms.
+
+### Changed (0.3.6)
+
+- ROADMAP, *What is missing, by what it blocks*: only what is still to come, as the owner
+  noted on 2026-12-17.
+  - Removed the rows for patterns, clause sets, the library and the interactive query
+    (there since `0.1.15`).
+  - Removed the row for facts from files, negation, aggregates, facts that change and
+    explanations (since `0.2.37`).
+  - The row of `cores` and `xpu` no longer lists what was done in `0.1.3` and `0.2.1`.
+  - The rows follow the order of the releases.
 
 ### Added (0.3.5)
 
