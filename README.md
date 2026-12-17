@@ -502,8 +502,10 @@ python3 -m http.server --directory web 8000  # then open http://localhost:8000
 The page needs a server, even a local one: a browser starts no worker from a file.
 `node web/test.js` (or `jsc test.js` in `web/` on macOS) tests the module, and
 `sh web/selftest.sh` tests the page in a headless Chrome. CI builds and tests it on Linux,
-and the release workflow packs it. Putting it on the web, so that the first hour needs no
-installation at all, is a publication and has not been done.
+and the release workflow packs it. **It is online** at <https://bojingler.github.io/StreamLog/>,
+so the first hour needs no installation at all: `.github/workflows/pages.yml` publishes the
+web package of a release, checked against its `.sha256`, on GitHub Pages. Today that is
+0.3.0's page, specification v0.12.1, without v0.13; each release brings its own.
 
 ### Devices
 

@@ -432,8 +432,8 @@ What 0.2 leaves:
   0.3.
 - **Notation and tools.** Modules that hide their helpers (export lists) need scopes; a
   library of the host side (files, a clock) is 0.4's; a grammar for tree-sitter. Listing
-  the editor extension in a marketplace and putting the browser page on the web are
-  publications.
+  the editor extension in a marketplace is a publication, still to decide; the browser
+  page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
 - **Engines** (README, *Speed*), moved after 1.0 with those of 0.3 by the owner's decision
   at the 0.3.0 round (*After 1.0*, *Engines that scale*). The hand-over of parts: the
   queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on 128,

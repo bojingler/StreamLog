@@ -34,6 +34,14 @@ the record of programs with v0.13's ends and groups (C39).
 `0.3.22` adds the inspector on the command line, `0.3.23` takes specification v0.13.2,
 which corrects erratum E6.
 
+### Added (0.3.23)
+
+- **The browser page is online** at <https://bojingler.github.io/StreamLog/> (C6, the
+  owner's decision of 2026-12-17): `pages.yml`, run for `v0.3.0` at 23:11, fetched the
+  release's `streamlog-0.3.0-web.tar.gz`, checked it against its `.sha256` and deployed it;
+  the page, its worker and the module are served (`application/wasm`). It is 0.3.0's
+  reference machine (specification v0.12.1); 0.4.0's page follows with that release.
+
 ### Verified (0.3.23)
 
 - On x1 (RTX 4090), `verify-linux.sh all`: fmt, clippy, 379 tests, 366 cases on PIM and on
