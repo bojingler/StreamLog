@@ -1,8 +1,11 @@
 % A discrete-event simulation of a logic circuit: a full adder.
 %
-% Each gate is a task with a delay. It keeps the values of its two inputs and the last
-% value it put on its output, and answers a change of an input with the event its output
-% will see, delay later, or with none if the output does not change. A scheduler keeps
+% Each gate is a task. It keeps the values of its two inputs and the last value it put on
+% its output, and answers a change of an input with the event its output will see, or
+% with none if the output does not change. What a gate computes and how long it takes
+% are tables, which the gate consults: the truth table of its kind and its delay. Which
+% wires are reported is a rule: the wires that feed no gate (a negated call,
+% specification v0.12), over a table of the circuit's connections. A scheduler keeps
 % the events in the order of their times, the earlier given first among equal times. It
 % takes the next event, and if it changes its wire it reports the change of an output
 % wire and sends the event to every gate that the wire feeds, inserting their answers.
@@ -27,26 +30,34 @@
 :- data feed = feed(wire, snd(req)).
 :- ext trace : ch(change).
 
-% A gate: its kind, input wires, output wire, delay, input values and last output value.
-:- proc gate(+kind, +wire, +wire, +wire, +int, +int, +int, +int, +rcv(req)).
-gate(K, I1, I2, O, D, V1, V2, L, R) :-
-    on R ? M then gate_step(M, K, I1, I2, O, D, V1, V2, L, R) else true.
+% The truth tables, and the delays.
+:- table truth(-kind, -int, -int, -int) = {
+    (and_gate, 0, 0, 0), (and_gate, 0, 1, 0), (and_gate, 1, 0, 0), (and_gate, 1, 1, 1),
+    (or_gate, 0, 0, 0), (or_gate, 0, 1, 1), (or_gate, 1, 0, 1), (or_gate, 1, 1, 1),
+    (xor_gate, 0, 0, 0), (xor_gate, 0, 1, 1), (xor_gate, 1, 0, 1), (xor_gate, 1, 1, 0)}.
+:- table delay(-kind, -int) = {(xor_gate, 3), (and_gate, 2), (or_gate, 2)}.
 
-:- proc gate_step(+req, +kind, +wire, +wire, +wire, +int, +int, +int, +int, +rcv(req)).
-gate_step(update(W, V, T, Reply), K, I1, I2, O, D, V1, V2, L, R) :-
-    once input(W, V, I1, V1, N1), once input(W, V, I2, V2, N2), once apply(K, N1, N2, Out),
-    if ord::eq(Out, L) then Reply ! [], gate(K, I1, I2, O, D, N1, N2, L, R)
-    else Reply ! [ev(T + D, O, Out)], gate(K, I1, I2, O, D, N1, N2, Out, R).
+% The circuit's connections: an input wire, and the output wire of a gate it feeds.
+:- table feeds(-wire, -wire) = {
+    (a, x1), (b, x1), (a, a1), (b, a1), (x1, s), (cin, s), (x1, a2), (cin, a2),
+    (a1, cout), (a2, cout)}.
+
+% A gate: its kind, input wires, output wire, input values and last output value.
+:- proc gate(+kind, +wire, +wire, +wire, +int, +int, +int, +rcv(req)).
+gate(K, I1, I2, O, V1, V2, L, R) :-
+    on R ? M then gate_step(M, K, I1, I2, O, V1, V2, L, R) else true.
+
+:- proc gate_step(+req, +kind, +wire, +wire, +wire, +int, +int, +int, +rcv(req)).
+gate_step(update(W, V, T, Reply), K, I1, I2, O, V1, V2, L, R) :-
+    once input(W, V, I1, V1, N1), once input(W, V, I2, V2, N2),
+    once truth(K, N1, N2, Out), once delay(K, D),
+    if ord::eq(Out, L) then Reply ! [], gate(K, I1, I2, O, N1, N2, L, R)
+    else Reply ! [ev(T + D, O, Out)], gate(K, I1, I2, O, N1, N2, Out, R).
 
 % The new value of input I when wire W becomes V: V if W is I, else the old one.
 :- pred input(+wire, +int, +wire, +int, -int).
 input(W, V, W, _, N) :- N = V.
 input(_, _, _, Old, N) :- N = Old.
-
-:- pred apply(+kind, +int, +int, -int).
-apply(and_gate, X, Y, Z) :- Z = X * Y.
-apply(or_gate, X, Y, Z) :- Z = X + Y - X * Y.
-apply(xor_gate, X, Y, Z) :- Z = X + Y - 2 * X * Y.
 
 % The queue of events, by time; a new event goes after those of the same time.
 :- pred insert(+event, +list(event), -list(event)).
@@ -67,10 +78,12 @@ value(W, [_ | Vs], V) :- value(W, Vs, V).
 set_value(W, V, [val(W, _) | Vs], R) :- R = [val(W, V) | Vs].
 set_value(W, V, [X | Vs], R) :- set_value(W, V, Vs, R1), R = [X | R1].
 
-% The wires whose changes are reported.
+% The wires whose changes are reported: those that feed no gate.
+:- pred drives(+wire).
+drives(W) :- feeds(W, _).
+
 :- pred observed(+wire).
-observed(s).
-observed(cout).
+observed(W) :- not drives(W).
 
 % The scheduler.
 :- proc sim(+list(event), +list(val), +list(feed)).
@@ -96,11 +109,11 @@ notify([feed(U, G) | Fs], T, W, V, Q, Q1) :-
 main :-
     new GX1 : ch(req, 1), new GA1 : ch(req, 1), new GS : ch(req, 1),
     new GA2 : ch(req, 1), new GC : ch(req, 1),
-    spawn gate(xor_gate, a, b, x1, 3, 0, 0, 0, GX1⁻),
-    spawn gate(and_gate, a, b, a1, 2, 0, 0, 0, GA1⁻),
-    spawn gate(xor_gate, x1, cin, s, 3, 0, 0, 0, GS⁻),
-    spawn gate(and_gate, x1, cin, a2, 2, 0, 0, 0, GA2⁻),
-    spawn gate(or_gate, a1, a2, cout, 2, 0, 0, 0, GC⁻),
+    spawn gate(xor_gate, a, b, x1, 0, 0, 0, GX1⁻),
+    spawn gate(and_gate, a, b, a1, 0, 0, 0, GA1⁻),
+    spawn gate(xor_gate, x1, cin, s, 0, 0, 0, GS⁻),
+    spawn gate(and_gate, x1, cin, a2, 0, 0, 0, GA2⁻),
+    spawn gate(or_gate, a1, a2, cout, 0, 0, 0, GC⁻),
     sim([ev(0, a, 1), ev(0, b, 1), ev(0, cin, 1)],
         [val(a, 0), val(b, 0), val(cin, 0), val(x1, 0), val(a1, 0), val(s, 0), val(a2, 0), val(cout, 0)],
         [feed(a, GX1⁺), feed(b, GX1⁺), feed(a, GA1⁺), feed(b, GA1⁺), feed(x1, GS⁺), feed(cin, GS⁺),

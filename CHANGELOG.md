@@ -63,15 +63,16 @@ programs that must run (W7), and cancellable timers to the module `host`.
     they got.
   - Its `% events:` hold it on both machines: `caught(closed)` once, for the
     subscriber that left, and then the two reports.
-- **`examples/circuit.kl1`: a discrete-event simulation of a logic circuit** (W7), a full
-  adder. Each gate is a task with a delay that answers a change of an input with the
-  event its output will see. A scheduler keeps the events in time order and sends each
+- **`examples/circuit.kl1`: a discrete-event simulation of a logic circuit whose gates
+  consult tables and rules** (W7), a full adder. Each gate is a task that answers a
+  change of an input with the event its output will see. It looks up its truth table
+  and its delay, both tables. Which wires are reported is a rule: those that feed no
+  gate, a negated call over the table of connections. A scheduler keeps the events in time order and sends each
   to the gates its wire feeds. When no event is left, it lets go of the gates' channels,
   and each gate ends at the end of its stream. The trace (`s` rises at 3, `cout` at 4,
   `s` glitches at 6) holds on both machines, 51 runs. The glitch has no width: two
   changes of `x1` at the same time both pass through the second xor, as transport
-  delays keep every pulse. A first step: the ROADMAP's simulation has gates that
-  consult tables and rules, which these do not yet.
+  delays keep every pulse.
 - **Cancellable timers in the module `host`**, as the owner decided for 0.4 (no language
   change). `host::alarm(K, Ms, Name, F!)` binds `F` to `host::fired(t)` or to
   `host::cancelled`, and `host::cancel(K, Name)` answers every pending timer of that name
