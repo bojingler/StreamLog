@@ -17,8 +17,37 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.3` (2026-12-17), the third push after the release `0.3.0`; `0.3.2` and
-`0.3.1` came before. Only the documents change.
+Version `0.3.4` (2026-12-17), the fourth push after the release `0.3.0`; `0.3.3` to
+`0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*):
+`0.3.4` closes the gap in the device checks that let the bug fixed in `0.3.0` through.
+`0.3.1` to `0.3.3` changed only the documents.
+
+### Changed (0.3.4)
+
+- **`streamlog device check` now compares aggregates with variables that nothing else
+  reads** (register C30). The bug fixed in `0.3.0` dropped a variable that an earlier atom
+  binds when nothing after the aggregate read it, and bound it anew instead of comparing.
+  No rule set of the device checks had that shape: only the heavy differential runs found
+  it, at seed 1107 of 2000.
+  - Now a quarter of the rules that compute values for the typed rule sets aggregate into
+    such a variable: 24 aggregates in the 300 rounds from seed 1.
+  - With the `0.3.0` fix undone, `device check` fails at seed 26 on `cpu`, `cores` and
+    `metal`.
+  - A test (`device_check_compares_aggregates_with_variables_nothing_else_reads`) keeps
+    the shape in those rounds and checks the engine against the definition there; it
+    fails too with the fix undone.
+- README, *Speed*: a note that optimizations come after 1.0, by the owner's decision, and
+  what that covers; the numbers there are where that work will start, and one piece comes
+  earlier, dense relations as bit matrices in 0.4.
+
+### Verified (0.3.4)
+
+- On the M4 Max, 2026-12-17, `verify.sh full devices` green on the final code:
+  - 352 tests;
+  - all 336 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`,
+    `cores`, `metal`, `opencl` and `xpu`;
+  - `device check` on each device (`xpu` 900 rounds);
+  - the generated programs on every device (14 tests).
 
 ### Changed (0.3.3)
 

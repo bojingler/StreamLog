@@ -508,8 +508,8 @@ pub fn rules(rng: &mut Rng) -> Rules {
 /// Rules for a new predicate `v0` of two columns that compute values: an integer built-in
 /// on what an atom binds (`int::add` … `int::mod`, its result a new variable, a bound one or
 /// a number), and an aggregate of any kind over any predicate, grouped by variables an atom
-/// before it binds, or over all of it. No rule reads `v0`, so no value is made in
-/// recursion (§3.6).
+/// before it binds, or over all of it, its result a new variable, a bound one or a number.
+/// No rule reads `v0`, so no value is made in recursion (§3.6).
 fn values(rng: &mut Rng, out: &mut Rules) {
     let names: Vec<Symbol> = out.arity.iter().filter(|(_, a)| **a > 0).map(|(p, _)| p.clone()).collect();
     if names.is_empty() {
@@ -529,12 +529,21 @@ fn values(rng: &mut Rng, out: &mut Rules) {
             if rng.chance(70) { Slot::Var(bound[rng.below(bound.len())]) } else { Slot::Const(number(rng)) }
         };
         let head_var;
-        if rng.chance(50) {
+        // Whether the result is a variable the first atom binds, so that the built-in or the
+        // aggregate compares its value with it; and, in a quarter of the rules, an aggregate
+        // that compares with a variable nothing after it reads: the bulk engine once dropped
+        // such a variable and bound it anew (`0.3.0`, register C30).
+        let mut compares = false;
+        let forced = rng.chance(25);
+        if !forced && rng.chance(50) {
             let op = ["int::add", "int::sub", "int::mul", "int::div", "int::mod"][rng.below(5)];
             let (a, b) = (operand(rng), operand(rng));
             let result = match rng.below(10) {
                 0 => Slot::Const(number(rng)),
-                1 => Slot::Var(bound[rng.below(bound.len())]),
+                1 => {
+                    compares = true;
+                    Slot::Var(bound[rng.below(bound.len())])
+                }
                 _ => Slot::Var(10),
             };
             head_var = if let Slot::Var(v) = &result { *v } else { 0 };
@@ -543,12 +552,16 @@ fn values(rng: &mut Rng, out: &mut Rules) {
             // An aggregate over a predicate: each argument a group variable or a variable of
             // the tuple (at least one), the group bound by the first atom or empty.
             let over = names[rng.below(names.len())].clone();
-            let grouped = rng.chance(60);
+            let grouped = forced || rng.chance(60);
+            // The variable compared with, where it can be one that neither the head's first
+            // argument nor the aggregated atom reads.
+            let compared = forced.then(|| if arity > 1 { bound[1 + rng.below(arity - 1)] } else { bound[0] });
+            let group: Vec<usize> = bound.iter().copied().filter(|v| Some(*v) != compared).collect();
             let mut tuple = Vec::new();
             let args: Vec<Slot> = (0..out.arity[&over])
                 .map(|j| {
-                    if grouped && j > 0 && rng.chance(50) {
-                        Slot::Var(bound[rng.below(bound.len())])
+                    if grouped && j > 0 && !group.is_empty() && rng.chance(50) {
+                        Slot::Var(group[rng.below(group.len())])
                     } else {
                         tuple.push(20 + j);
                         Slot::Var(20 + j)
@@ -556,7 +569,21 @@ fn values(rng: &mut Rng, out: &mut Rules) {
                 })
                 .collect();
             let op = rng.below(4) as u32;
-            let result = if rng.chance(10) { Slot::Const(number(rng)) } else { Slot::Var(10) };
+            // The result a number, a fresh variable, or one the first atom binds (grouped
+            // only): then the aggregate compares its value with it (S-AGG unifies the
+            // destination).
+            let result = match (compared, rng.below(10)) {
+                (Some(v), _) => {
+                    compares = true;
+                    Slot::Var(v)
+                }
+                (None, 0) => Slot::Const(number(rng)),
+                (None, 1 | 2) if grouped => {
+                    compares = true;
+                    Slot::Var(bound[rng.below(bound.len())])
+                }
+                _ => Slot::Var(10),
+            };
             head_var = if let Slot::Var(v) = &result { *v } else { 0 };
             if !grouped {
                 body.clear();
@@ -568,13 +595,17 @@ fn values(rng: &mut Rng, out: &mut Rules) {
                 aggregate: Some(Aggregate { op, result, tuple }),
             });
         }
-        let first_var = if body.len() > 1 || body[0].aggregate.is_none() {
+        let first_var = if (body.len() > 1 || body[0].aggregate.is_none()) && !(forced && head_var == 0) {
             Slot::Var(0)
         } else {
             Slot::Const(number(rng))
         };
-        let head_var = if body.iter().any(|a| a.args.contains(&Slot::Var(head_var)))
-            || body.iter().any(|a| a.aggregate.as_ref().is_some_and(|g| g.result == Slot::Var(head_var)))
+        // A compared variable is left out of the head always in the rules above, else half of
+        // the time, so that nothing after the comparison reads it.
+        let head_var = if !forced
+            && !(compares && rng.chance(50))
+            && (body.iter().any(|a| a.args.contains(&Slot::Var(head_var)))
+                || body.iter().any(|a| a.aggregate.as_ref().is_some_and(|g| g.result == Slot::Var(head_var))))
         {
             Slot::Var(head_var)
         } else {

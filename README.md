@@ -132,7 +132,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.3`, three pushes after the third alpha release `0.3.0`, implementing
+Version `0.3.4`, four pushes after the third alpha release `0.3.0`, implementing
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device (`streamlog --version`
 names the build). An alpha release `0.x.0`
@@ -170,6 +170,15 @@ StreamLog alone for the run; each number is the median of five runs, three at th
 size. They measure an untuned implementation and are not claims. Only the latest numbers
 of each machine are here; those of earlier builds, and how each change moved them, are in
 the changelog at the tags and in the commits.
+
+**Optimizations come after 1.0.** By the owner's decision (2026-12-16 and 2026-12-17), the
+engines are made correct and complete first, and fast after 1.0 (ROADMAP, *After 1.0*,
+*Engines that scale*). That covers merging new rows instead of sorting a relation again,
+`xpu`'s cost model, `cores` on large machines, the hand-over of parts beyond 32 workers,
+and fair work stealing. It also covers the measurements that need them: where a GPU
+pays, and the gigalips. The numbers below are where that work will start, and the tree
+of tasks is one of its benchmarks. One piece comes earlier, as a first take in 0.4:
+dense relations as bit matrices.
 
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |

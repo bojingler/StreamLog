@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, check, constant};
-use streamlog_delta::datalog::{Site, evaluate, evaluate_spread};
+use streamlog_delta::datalog::{Site, Slot, evaluate, evaluate_spread, naive};
 use streamlog_delta::device::{
     ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
 };
@@ -626,6 +626,39 @@ fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
             assert!(prelude.contains(word), "a prelude lacks `{word}`");
         }
     }
+}
+
+/// The rule sets of `device check` (its 300 rounds from seed 1) contain aggregates that
+/// compare their value with a variable an earlier atom binds and nothing after them reads,
+/// and the engine on `cpu` agrees with the definition on them. The bulk engine once dropped
+/// such a variable and bound it anew (fixed in `0.3.0`); before register C30 no rule set of
+/// `device check` had the shape, and with the fix undone `device check` now fails at
+/// seed 26 on every device. If the generator changes, this keeps the shape in its rounds.
+#[test]
+fn device_check_compares_aggregates_with_variables_nothing_else_reads() {
+    let mut shapes = 0;
+    for round in 1..=300u64 {
+        let rules = conformance::rules(&mut Rng::new(round ^ 0x7e57_ab1e));
+        let mut here = 0;
+        for rule in &rules.rules {
+            for (i, atom) in rule.body.iter().enumerate() {
+                let Some(Slot::Var(r)) = atom.aggregate.as_ref().map(|a| a.result.clone()) else { continue };
+                let bound_before =
+                    rule.body[..i].iter().any(|a| a.aggregate.is_none() && a.args.contains(&Slot::Var(r)));
+                let read_after = rule.head.args.contains(&Slot::Var(r))
+                    || atom.args.contains(&Slot::Var(r))
+                    || rule.body[i + 1..].iter().any(|a| a.args.contains(&Slot::Var(r)));
+                here += usize::from(bound_before && !read_after);
+            }
+        }
+        if here > 0 {
+            shapes += here;
+            let found = evaluate(&Cpu, &rules).map(|e| e.ext);
+            assert_eq!(found, naive(&rules), "round {round}: the engine differs from the definition");
+        }
+    }
+    eprintln!("{shapes} aggregates compare with a variable nothing after them reads");
+    assert!(shapes >= 10, "only {shapes} such aggregates in the rounds of `device check`");
 }
 
 /// `ext(p)` with its components spread over two devices (as `xpu` spreads them): the second
