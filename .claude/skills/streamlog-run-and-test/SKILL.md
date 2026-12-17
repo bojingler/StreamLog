@@ -66,7 +66,8 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
 
 `host::now(K, T)`, `host::after(K, Ms, F!)` (spawn it to race a timer), `host::random(K,
 N, X)`, `host::args(K, L)`, `host::env(K, Name, Y)`, `host::read_file(K, Path, Y)`,
-`host::write_file(K, Path, Text, Y)`, `host::append_file` and `host::list_dir` all go
+`host::write_file(K, Path, Text, Y)`, `host::append_file`, `host::list_dir`, and the
+cancellable timer `host::alarm(K, Ms, Name, F!)` with `host::cancel(K, Name)` all go
 through the one server that `host::start(K)` spawns; pass `K` to every task that asks.
 Options: `--seed n` repeats the random numbers (the run prints the seed it used), `-- a b`
 passes arguments, `--allow-env` lets the program read environment variables, and

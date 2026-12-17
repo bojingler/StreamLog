@@ -1089,6 +1089,8 @@ built-in, which is the specification's matter.
 | `random(+K, +int, −int)` | a random integer `x` with `0 ≤ x < n`, for `n > 0` |
 | `args(+K, −list(string))` | the arguments given after `--` on the command line |
 | `env(+K, +string, −host::reply)` | the environment variable: `host::text(v)`, `host::unset`, or `host::failed("not allowed")` without `--allow-env` |
+| `alarm(+K, +int, +string, prom(host::reply))` | a timer with a name: binds the promise to `host::fired(t)` at least the given milliseconds later, or to `host::cancelled` as soon as it is cancelled (0.3.20) |
+| `cancel(+K, +string)` | cancels every timer of that name that has not fired; a name with none is no error |
 | `read_file(+K, +string, −host::reply)` | the text of a file: `host::text(s)`, or `host::failed(why)` (0.3.15) |
 | `write_file(+K, +string, +string, −host::reply)` | replaces a file's text, creating the file: `host::done`, or `host::failed(why)` |
 | `append_file(+K, +string, +string, −host::reply)` | adds text at the end of a file, creating it: `host::done`, or `host::failed(why)` |
@@ -1532,6 +1534,15 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
 - **Files are text in UTF-8, whole.** A failure is `host::failed(why)`, data again:
   `"not allowed"`, `"not found"`, `"not UTF-8"`, `"a directory"`, `"permission denied"`,
   or the system's message.
+- **A deadline races the work it bounds** (`examples/workflow.kl1`): the work and an
+  alarm send on one channel, and whoever receives takes every message that will come; on
+  success it cancels the alarm, so the deadline's message comes at once and nobody waits
+  for it. A send to a channel nobody can receive from any more fails (R-SEND-GONE), so
+  the alarm's message must be received, not left behind.
+- **The server runs in a group of its own.** A client that a group of the program
+  removes (R-KILL) leaves the server's stream marked `aborted`, and the server, reading
+  to its end, fails (R-ON-ERR); in its own group that is caught, shows as
+  `caught(poisoned(aborted))`, and is no error of the run.
 - A program without the module `host` is not affected: `host_out` and `host_in` are then
   ordinary channels of the line protocol. The test runner `streamlog test` and the
   workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines

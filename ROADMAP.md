@@ -597,7 +597,8 @@ lost. It promises an owner and not an answer, so a deadline still needs a timer.
 **Programs that must run.** A key-value server on TCP under a supervisor, with workers
 killed by fault injection; a publish and subscribe hub; a pipeline whose slow consumer
 holds its producer back (`examples/pipeline.kl1`, since `0.3.20`); a workflow with a
-timeout and a compensation. And the four of
+timeout and a compensation (`examples/workflow.kl1`, since `0.3.20`, with cancellable
+timers of the host; a deadline on a group is a question for v0.14). And the four of
 *All three at once*: the authorization service, with relationships that change while
 requests are answered; the agent of the *Outlook* with a stand-in for the model, which
 proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline

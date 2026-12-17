@@ -22,19 +22,25 @@
 
 :- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
                       | host::variable(string) | host::read(string) | host::write(string, string)
-                      | host::append(string, string) | host::list(string).
+                      | host::append(string, string) | host::list(string)
+                      | host::named_timer(int, string) | host::stop_timer(string).
 :- data host::reply = host::time(int) | host::fired(int) | host::number(int)
                     | host::strings(list(string)) | host::text(string) | host::unset
-                    | host::done | host::failed(string).
+                    | host::done | host::failed(string) | host::cancelled.
 :- data host::numbered = host::req(int, host::request).
 :- data host::answer = host::rep(int, host::reply).
 :- data host::entry = host::entry(int, snd(host::reply)).
 :- data host::message = host::put(host::request, snd(host::reply)) | host::back(host::answer).
 :- ext host_out : ch(host::numbered), host_in : ch(host::answer).
 
-% The server's channel, and the server, which runs until no task holds the channel.
+% The server's channel, and the server, which runs until no task holds the channel. The
+% server runs in a group of its own: a client that a group of the program removes
+% (R-KILL) leaves the server's stream marked `aborted`, and the server, reading to its
+% end, fails (R-ON-ERR); in its own group that failure is caught, reported as
+% caught(poisoned(aborted)), and is no error of the run.
 :- proc host::start(-snd(host::message)).
-host::start(K) :- new S : ch(host::message, 16), spawn host::serve(S⁻, 0, []), K = S⁺.
+host::start(K) :- new S : ch(host::message, 16), new W : fut(std::outcome),
+    group W! host::serve(S⁻, 0, []), K = S⁺.
 
 :- proc host::serve(+rcv(host::message), +int, +list(host::entry)).
 host::serve(In, N, Waiting) :-
@@ -69,6 +75,17 @@ host::now(K, T) :- host::ask(K, host::time_now, Y), once host::time_of(Y, T).
 % race it against an answer.
 :- proc host::after(+snd(host::message), +int, prom(int)).
 host::after(K, Ms, F) :- host::ask(K, host::timer(Ms), Y), once host::time_of(Y, T), F := T.
+
+% A timer with a name: F is bound to host::fired(T), at least Ms milliseconds later, or to
+% host::cancelled as soon as host::cancel(K, Name) cancels it. Spawn it to race it against
+% the work it bounds, and cancel it when the work is done, so that nobody waits for it.
+:- proc host::alarm(+snd(host::message), +int, +string, prom(host::reply)).
+host::alarm(K, Ms, Name, F) :- host::ask(K, host::named_timer(Ms, Name), Y), F := Y.
+
+% Cancels every timer named Name that has not fired: each is answered host::cancelled at
+% once. Cancelling a name that has none is no error.
+:- proc host::cancel(+snd(host::message), +string).
+host::cancel(K, Name) :- host::ask(K, host::stop_timer(Name), _).
 
 % A random integer at least 0 and less than N (N > 0).
 :- proc host::random(+snd(host::message), +int, -int).

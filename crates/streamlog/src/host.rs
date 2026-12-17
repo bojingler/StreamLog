@@ -110,8 +110,9 @@ pub struct Host {
     config: HostConfig,
     /// Replies ready to be delivered, oldest first.
     ready: VecDeque<Term>,
-    /// Timers not yet due: when, and the number of the request.
-    timers: Vec<(Instant, String)>,
+    /// Timers not yet due: when, the number of the request, and the name of a timer that
+    /// can be cancelled (`host::alarm`).
+    timers: Vec<(Instant, String, Option<String>)>,
     rng: u64,
     seed: u64,
     told_seed: bool,
@@ -180,8 +181,31 @@ impl Host {
             ("host::time_now", []) => format!("host::time({})", now_ms()),
             ("host::timer", [Term::Int(ms)]) => {
                 let ms = ms.to_string().parse::<u64>().unwrap_or(0);
-                self.timers.push((Instant::now() + Duration::from_millis(ms), number));
+                self.timers.push((Instant::now() + Duration::from_millis(ms), number, None));
                 return None;
+            }
+            ("host::named_timer", [Term::Int(ms), Term::Str(name)]) => {
+                let ms = ms.to_string().parse::<u64>().unwrap_or(0);
+                self.timers.push((
+                    Instant::now() + Duration::from_millis(ms),
+                    number,
+                    Some(name.to_string()),
+                ));
+                return None;
+            }
+            // Every pending timer of that name is answered `host::cancelled` now, before the
+            // reply to the cancel itself.
+            ("host::stop_timer", [Term::Str(name)]) => {
+                let (stopped, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.timers)
+                    .into_iter()
+                    .partition(|(_, _, n)| n.as_deref() == Some(name.as_ref()));
+                self.timers = kept;
+                for (_, n, _) in stopped {
+                    if let Some(answer) = Host::answer(prog, &n, "host::cancelled") {
+                        self.ready.push_back(answer);
+                    }
+                }
+                "host::done".to_string()
             }
             ("host::draw", [Term::Int(n)]) => match n.to_string().parse::<u64>() {
                 Ok(bound) if bound > 0 => {
@@ -276,11 +300,11 @@ impl Host {
     /// Moves the replies of the timers that are due to the ready ones.
     pub fn fire_due(&mut self, prog: &Program) {
         let now = Instant::now();
-        self.timers.sort_by_key(|(due, _)| *due);
-        while let Some((due, _)) = self.timers.first()
+        self.timers.sort_by_key(|(due, _, _)| *due);
+        while let Some((due, _, _)) = self.timers.first()
             && *due <= now
         {
-            let (_, number) = self.timers.remove(0);
+            let (_, number, _) = self.timers.remove(0);
             if let Some(answer) = Host::answer(prog, &number, &format!("host::fired({})", now_ms())) {
                 self.ready.push_back(answer);
             }
@@ -296,7 +320,7 @@ impl Host {
     /// How long until the next timer is due; `None` if no timer is pending.
     pub fn next_due(&self) -> Option<Duration> {
         let now = Instant::now();
-        self.timers.iter().map(|(due, _)| due.saturating_duration_since(now)).min()
+        self.timers.iter().map(|(due, _, _)| due.saturating_duration_since(now)).min()
     }
 
     /// Whether a reply is ready or a timer is pending.

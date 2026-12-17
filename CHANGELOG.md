@@ -27,8 +27,8 @@ the boundary and eager inputs, and `0.3.14` adds its first services: the clock, 
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
-records runs and replays them on the reference machine. `0.3.20` adds the first of 0.4's
-programs that must run (W7).
+records runs and replays them on the reference machine. `0.3.20` adds the first two of
+0.4's programs that must run (W7), and cancellable timers to the module `host`.
 
 ### Added (0.3.20)
 
@@ -43,11 +43,41 @@ programs that must run (W7).
     queue, against 41,392 turns in all.
   - A recorded run replays on the reference machine.
 
+- **`examples/workflow.kl1`: a workflow with a deadline and a compensation** (W7).
+  - A trip is booked in steps, a hotel and a flight, as members of a group (v0.13), with
+    a judge and a deadline.
+  - If every step is confirmed in time, the judge cancels the deadline's alarm and the
+    group ends `std::done`.
+  - If the alarm fires first, the judge fails, the group removes the step not yet
+    confirmed, and the supervisor outside cancels every booking that was confirmed.
+  - On both machines with the real host: the first trip is booked without waiting for
+    its 2 s deadline, and the second times out at 0.3 s and its hotel is cancelled,
+    about 0.4 s in all. The run is error-free: the judge's failure and the host
+    server's are caught.
+- **Cancellable timers in the module `host`**, as the owner decided for 0.4 (no language
+  change). `host::alarm(K, Ms, Name, F!)` binds `F` to `host::fired(t)` or to
+  `host::cancelled`, and `host::cancel(K, Name)` answers every pending timer of that name
+  at once. Without them a deadline either failed a group whose work was done in time (the
+  losing timer's send meets R-SEND-GONE) or held the workflow for its full deadline
+  (`plans/0.4-w7-programs.md`). Whether the language should give a group a deadline is a
+  question for the specification's author (v0.14, register C42).
+
 ### Verified (0.3.20)
 
-Only an example and documents changed. The examples test (6) and the skills test (4)
-pass on Apple silicon with Rust 1.100.1, capped at 16 jobs while ManyTalk built LLVM on
-the same machine.
+On Apple silicon under macOS, with Rust 1.100.1, capped at 16 jobs while ManyTalk built
+LLVM on the same machine:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and 375 tests passed, the
+  workflow's on both machines with the real host among them.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- The loom model check passes: 13 programs.
+
+### Changed (0.3.20)
+
+- **The host's server runs in a group of its own.** A client removed by a group of the
+  program (R-KILL) leaves the server's stream marked `aborted`, and the server, reading
+  to its end, would fail the run with `err(poisoned(aborted))` (R-ON-ERR, as the
+  specification wants for a task outside groups). In its own group that failure is
+  caught: it shows as `caught(poisoned(aborted))` and is no error of the run.
 
 ### Added (0.3.19)
 

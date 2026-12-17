@@ -1456,3 +1456,25 @@ fn a_recorded_run_replays_on_the_reference_machine() {
     assert_eq!(refused.status, 69, "{}", refused.stderr);
     assert!(refused.stderr.contains("--record does not record programs with"), "{}", refused.stderr);
 }
+
+/// `examples/workflow.kl1` (W7, 0.3.20): a trip booked in steps as a group with a deadline
+/// and a compensation, on both machines with the host. The first trip is booked in time
+/// and its alarm cancelled, so the run does not wait for that deadline (2 s); the second
+/// times out and its hotel is cancelled. The failures are the group's and the host's
+/// server's, caught, so the run is error-free.
+#[test]
+fn the_workflow_meets_its_deadline_or_compensates() {
+    let workflow = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/workflow.kl1");
+    for machine in MACHINES {
+        let started = std::time::Instant::now();
+        let ran = run(machine, workflow.to_str().unwrap(), &[], "");
+        let took = started.elapsed();
+        assert_eq!(ran.status, 0, "{machine:?}: {}", ran.stderr);
+        assert_eq!(
+            ran.stdout, "log!booked(\"trip 1\")\nlog!timed_out(\"trip 2\")\nlog!cancelled(\"hotel\")\n",
+            "{machine:?}"
+        );
+        assert!(ran.stderr.contains("caught(fail)"), "{machine:?}: {}", ran.stderr);
+        assert!(took < std::time::Duration::from_millis(1900), "{machine:?}: the run took {took:?}");
+    }
+}

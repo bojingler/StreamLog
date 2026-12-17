@@ -1,0 +1,81 @@
+% A workflow with a deadline and a compensation.
+%
+% A trip is booked in steps, a hotel and a flight, each a request to a service that takes
+% some time: here a timer of the host stands in for the service. The steps run as members
+% of a group (specification v0.13), together with a judge and a deadline. The deadline is
+% an alarm of the host, named after the trip.
+%
+% If every step is confirmed in time, the judge cancels the alarm, so that the trip does
+% not wait for its deadline, and the group ends with std::done. If the alarm fires first,
+% the judge fails: the group removes its other members, a step not yet confirmed among
+% them, and ends with std::failed(...). The supervisor outside the group then runs the
+% compensation: it cancels every booking that was confirmed.
+%
+% StreamLog has no receive on two channels at once, so the race is one channel that the
+% steps and the deadline all send on. The judge takes every message that will come: on
+% success it cancels the alarm and takes the deadline's last word, so no task ever sends
+% to a channel nobody can receive from.
+%
+%   streamlog run examples/workflow.kl1
+%
+% The first trip is booked in time; the second is not, and its hotel is cancelled:
+% log!booked("trip 1") log!timed_out("trip 2") log!cancelled("hotel"), in about a third
+% of a second. `streamlog test` answers no request of the host, so this file has no
+% `% events:` line; the test suite of the command line runs it with the host.
+
+:- include(host).
+:- data note = confirmed(string) | late | off.
+:- data event = booked(string) | timed_out(string) | cancelled(string).
+:- ext log : ch(event).
+
+% A step: a booking that the service confirms after Ms milliseconds.
+:- proc book(+snd(host::message), +string, +int, +snd(note)).
+book(K, What, Ms, R) :- new D : fut(int), host::after(K, Ms, D!), wait(D, _), R ! confirmed(What).
+
+% The deadline's word: `late` if the alarm fired, `off` if it was cancelled.
+:- pred word(+host::reply, -note).
+word(host::cancelled, N) :- N = off.
+word(host::fired(_), N) :- N = late.
+
+:- proc deadline(+snd(host::message), +int, +string, +snd(note)).
+deadline(K, Ms, Name, R) :-
+    new A : fut(host::reply), host::alarm(K, Ms, Name, A!), wait(A, Y), once word(Y, N), R ! N.
+
+% The judge: N confirmations to come, each handed on to the supervisor. When all have
+% come, the alarm is cancelled and the deadline's last word taken, whichever it is.
+:- proc judge(+snd(host::message), +string, +rcv(note), +int, +snd(string)).
+judge(K, Name, In, N, B) :-
+    if N > 0 then In ? M, heard(M, K, Name, In, N, B)
+    else host::cancel(K, Name), In ? _.
+
+:- proc heard(+note, +snd(host::message), +string, +rcv(note), +int, +snd(string)).
+heard(confirmed(W), K, Name, In, N, B) :- B ! W, judge(K, Name, In, N - 1, B).
+heard(late, _, _, _, _, _) :- 1 = 2.
+heard(off, _, _, _, _, _) :- 1 = 2.
+
+% The group: the two steps, the deadline and the judge.
+:- proc trip(+snd(host::message), +string, +int, +int, +int, +snd(string)).
+trip(K, Name, Hotel, Flight, Limit, B) :-
+    new R : ch(note, 4),
+    spawn book(K, "hotel", Hotel, R⁺), spawn book(K, "flight", Flight, R⁺),
+    spawn deadline(K, Limit, Name, R⁺),
+    judge(K, Name, R⁻, 2, B).
+
+% The supervisor: the trip as a group, then its outcome; on failure the compensation.
+:- proc supervise(+snd(host::message), +string, +int, +int, +int).
+supervise(K, Name, Hotel, Flight, Limit) :-
+    new W : fut(std::outcome), new Booked : ch(string, 4),
+    group W! trip(K, Name, Hotel, Flight, Limit, Booked⁺),
+    wait(W, O), settle(O, Name, Booked⁻).
+
+:- proc settle(+std::outcome, +string, +rcv(string)).
+settle(std::done, Name, _) :- log ! booked(Name).
+settle(std::failed(_), Name, B) :- log ! timed_out(Name), undo(B).
+
+% Every booking that was confirmed, cancelled.
+:- proc undo(+rcv(string)).
+undo(B) :- on B ? W then log ! cancelled(W), undo(B) else true.
+
+main :- host::start(K),
+    supervise(K, "trip 1", 20, 40, 2000),
+    supervise(K, "trip 2", 20, 3000, 300).
