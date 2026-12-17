@@ -365,8 +365,9 @@ through the control room and the laboratory.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`, the third `0.3.0`;
 each push after it raises the last number until `0.4.0`. The specification has versions of
-its own and is at v0.13 (2026-12-17): channels that close, promises carried by messages,
-and groups of tasks that report one outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
+its own and is at v0.13.1 (2026-12-17, v0.13 of the same day with erratum E5 corrected):
+channels that close, promises carried by messages, and groups of tasks that report one
+outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
 stratification, and a wider fragment for `tabled all` and `@gpu all`, with relations as
 arguments and values computed outside recursion. `0.3.0` implements all of v0.12.1, on both

@@ -1,8 +1,8 @@
-# StreamLog — Formal Specification v0.13
+# StreamLog — Formal Specification v0.13.1
 
 *A concurrent logic language with dynamically spawned tasks and groups of tasks, channels that close, linear futures whose promises can be sent, built-in predicates, type parameters, stratified negation and aggregates, and GPU bulk queries.*
 
-v0.13 is about failure and capabilities, in the layer of tasks. A channel gets two **ends**, a send end and a receive end, which are values of their own types (§1.2). A channel is **closed** when no task can reach a send end any more and **abandoned** when no task can reach a receive end (§3.1): a receiver then sees the end of the stream, a sender to nobody fails, and neither hangs (§3.3). **Promises can be sent in messages**: a channel type may carry write capabilities beside its value, and a capability that is left in a mailbox nobody will read is poisoned, so the guarantee that no promise is orphaned survives (Theorem 3). A **group** of tasks reports how its members ended as a value, to a supervisor that does not fail with them (§3.3). The pure fragment, search and the bulk layer are those of v0.12, with the three corrections of v0.12.1. A v0.12 program is accepted with the same meaning: it uses its channels through one name for both ends, and such a channel is never closed while a task waits on it and never abandoned while a task sends on it. Each rule, proof obligation and harness command is stated once; counterexamples and reasons are in §2.6, in §4.5 with its notes, and in Appendix C. Appendix A lists what changed since v0.12 and where this version departs from the proposal it answers, and Appendix B maps the findings of the v0.1 review to the design. Proofs in §4 are sketches; none is mechanized in this document (see §6, item 8), and the verdicts of §2.6 and the required events of §5.1 to §5.3 are derived by hand.
+v0.13 is about failure and capabilities, in the layer of tasks. A channel gets two **ends**, a send end and a receive end, which are values of their own types (§1.2). A channel is **closed** when no task can reach a send end any more and **abandoned** when no task can reach a receive end (§3.1): a receiver then sees the end of the stream, a sender to nobody fails, and neither hangs (§3.3). **Promises can be sent in messages**: a channel type may carry write capabilities beside its value, and a capability that is left in a mailbox nobody will read is poisoned, so the guarantee that no promise is orphaned survives (Theorem 3). A **group** of tasks reports how its members ended as a value, to a supervisor that does not fail with them (§3.3). The pure fragment, search and the bulk layer are those of v0.12, with the three corrections of v0.12.1. v0.13.1 renames one procedure of the fixture of §5.3 (erratum E5, end of Appendix A). A v0.12 program is accepted with the same meaning: it uses its channels through one name for both ends, and such a channel is never closed while a task waits on it and never abandoned while a task sends on it. Each rule, proof obligation and harness command is stated once; counterexamples and reasons are in §2.6, in §4.5 with its notes, and in Appendix C. Appendix A lists what changed since v0.12 and where this version departs from the proposal it answers, and Appendix B maps the findings of the v0.1 review to the design. Proofs in §4 are sketches; none is mechanized in this document (see §6, item 8), and the verdicts of §2.6 and the required events of §5.1 to §5.3 are derived by hand.
 
 ---
 
@@ -2144,8 +2144,8 @@ proc  prod : +snd(int)
 prod(o) :- o⟨1⟩ . o⟨2⟩ . o⟨3⟩ . 0
 proc  bad : +snd(int)
 bad(o) :- o⟨1⟩ . (1 = 2) . o⟨2⟩ . 0
-proc  cons : +rcv(int) × +int
-cons(i, a) :- on i(x) then (∃b:int) once int::add(a, x, b) . cons(i, b) . 0 else out⟨a⟩ . 0
+proc  consume : +rcv(int) × +int
+consume(i, a) :- on i(x) then (∃b:int) once int::add(a, x, b) . consume(i, b) . 0 else out⟨a⟩ . 0
 proc  ask : +snd(int ; prom(int)) × prom(int)
 ask(s, u) :- (νφ:int) s⟨7 ; φ!⟩ . (u := 0) . wait φ(r) . out⟨r⟩ . 0
 proc  idle : +rcv(int ; prom(int)) × +fut(int)
@@ -2201,8 +2201,8 @@ inner(n) :- (νφ:std::outcome) group φ! try(n) . wait φ(o) . outo⟨o⟩ . 0
 | B32 | `min`; `min` of nothing has no value and the query fails | `(∃m:int) once lowest(0, m) . out⟨m⟩ . (∃k:int) once lowest(5, k) . out⟨k⟩ . 0` | `out!1 err(fail) ✓` |
 | B33 | `sum` ranges over tuples: equal values of different rows both count, and a value found twice counts once | `(∃n:int) once tot(n) . out⟨n⟩ . (∃m:int) once totv(m) . out⟨m⟩ . 0` | `out!6 out!3 ✓` |
 | B34 | The sum of a set of rationals, and of the empty set | `(∃q:rat) once sumq({1/2, 1/3, 2/4}, q) . outq⟨q⟩ . (∃z:rat) once sumq({}, z) . outq⟨z⟩ . 0` | `outq!5/6 outq!0 ✓` |
-| B35 | A stream that ends: every message first, then the else-branch | `(νc:int, 1) spawn prod(c⁺) . spawn cons(c⁻, 0) . 0` | `out!6 ✓` |
-| B36 | A producer that fails: the consumer fails at the end of the stream | `(νc:int, 1) spawn bad(c⁺) . spawn cons(c⁻, 0) . 0` | `err(fail) err(poisoned(fail)) ✓` |
+| B35 | A stream that ends: every message first, then the else-branch | `(νc:int, 1) spawn prod(c⁺) . spawn consume(c⁻, 0) . 0` | `out!6 ✓` |
+| B36 | A producer that fails: the consumer fails at the end of the stream | `(νc:int, 1) spawn bad(c⁺) . spawn consume(c⁻, 0) . 0` | `err(fail) err(poisoned(fail)) ✓` |
 | B37 | A plain receive at the end of a stream | `(νc:int, 1) (c⁺⟨1⟩ . 0 \| c⁻(x) . c⁻(y) . out⟨x⟩ . 0)` | `err(closed) ✓` |
 | B38 | A promise in a message that is never received | `(νc:int ; prom(int), 1) (νγ:int) spawn idle(c⁻, γ) . ask(c⁺, γ!) . 0` | `err(poisoned(dropped)) ✓` |
 | B39 | A send to nobody | `(νc:int, 1) c⁺⟨1⟩ . c⁺⟨2⟩ . out⟨0⟩ . 0` | `err(closed) ✓` |
@@ -2245,8 +2245,8 @@ inner(n) :- (νφ:std::outcome) group φ! try(n) . wait φ(o) . outo⟨o⟩ . 0
   - *B33.* `tot` sums over the tuples `(3, 1)` and `(3, 2)` and gives `6`. `totv` sums over the answers of `costv(v)`, which the search yields twice, from two rows, and which is one tuple `(3)`: the sum is `3`. An engine that sums distinct values in the first query sends `3`, and one that sums the yielded sequence in the second sends `6`. This is the reason for the form of aggregates (Appendix C).
   - *B34.* The set has two elements, `1/2` and `1/3`, and their sum is `5/6`. The sum of the empty set is `0`, written as the integer it is and sent on a channel of type `rat`.
 - **B35 to B40** test the ends of channels, closing and abandonment (§3.1, §3.3).
-  - *B35.* The initial task hands the send end to `prod` and the receive end to `cons` and keeps neither. `prod` holds `c⁺` until its third send; after it, its process is `0` and no task can reach `c⁺` or `c`, so the channel is closed. `cons` receives `1`, `2` and `3` in that order, whatever the schedule and although the capacity is one, and only then finds the queue empty and the channel closed, takes the else-branch and sends the sum. An implementation that closes when the producer has ended, but sees a non-empty queue as the end, sends a smaller number; one that never closes leaves `cons` suspended and ends in `δ`.
-  - *B36.* `bad` sends `1` and fails, holding `c⁺`: the channel gets the mark `fail` and is closed. `cons` receives `1` and at the end of the stream raises `poisoned(fail)` by R-ON-ERR; it sends nothing. The `err(fail)` comes first in every run, because the channel is not closed before it. An implementation without marks sends `out!1`.
+  - *B35.* The initial task hands the send end to `prod` and the receive end to `consume` and keeps neither. `prod` holds `c⁺` until its third send; after it, its process is `0` and no task can reach `c⁺` or `c`, so the channel is closed. `consume` receives `1`, `2` and `3` in that order, whatever the schedule and although the capacity is one, and only then finds the queue empty and the channel closed, takes the else-branch and sends the sum. An implementation that closes when the producer has ended, but sees a non-empty queue as the end, sends a smaller number; one that never closes leaves `consume` suspended and ends in `δ`.
+  - *B36.* `bad` sends `1` and fails, holding `c⁺`: the channel gets the mark `fail` and is closed. `consume` receives `1` and at the end of the stream raises `poisoned(fail)` by R-ON-ERR; it sends nothing. The `err(fail)` comes first in every run, because the channel is not closed before it. An implementation without marks sends `out!1`.
   - *B37.* The receiver gets `1`. By then the sender's process is `0`, so the channel is closed, and the second receive raises `closed`. Before v0.13 this program could not be written with ends; written with `c` alone it ends in `δ`, and still does.
   - *B38.* The server holds the receive end while it waits for `γ`, which the client binds after its send, so the send always succeeds and the message is queued with the capability `φ!`. The server then drops the end without receiving. The channel is abandoned, the queue is emptied, `φ` is poisoned with `dropped`, and the client's `wait` raises `poisoned(dropped)`. Without the rule for abandoned mailboxes the client waits for ever and the run ends in `δ`, with a future that no task can resolve.
   - *B39 and B40.* In B39 no task holds a receive end from the start, the channel is abandoned, and the first send raises `closed`. In B40 the task sends on `c`, which is also a receive end: the channel is not abandoned, the first send succeeds, the second blocks on the full mailbox, and the run deadlocks as in v0.12. An implementation that treats B40 like B39 has changed the meaning of an existing program.
@@ -2296,6 +2296,8 @@ v0.13 adds the two ends of a channel, closing and abandonment, promises in messa
 8. *Where this version departs from the proposal.* (a) **A failed group is not removed in one step.** Its members are removed one by one, each at its own next turn (R-KILL), and the outcome is reported when the last is gone. Removing all members in the failing step, with the outcome available at once, would require stopping members that are running elsewhere at that instant (§4.5, R38). (b) **A caught failure is not an `err`.** It has the label `caught(e)` and does not make the run one with errors (§4.4); otherwise a supervisor could never bring a run to a successful end. (c) **The new prelude names are qualified** (`std::outcome`, `std::done`, …), as §1.9 has promised since v0.10; unqualified `done` or `error` would be taken from existing programs. (d) **`group` takes a call**, like `spawn`, because the body of a procedure is sequential. (e) **Ends are written for ν-bound names only**, as `c⁺` and `c⁻` (the proposal's question 2); an end of a variable would need unification of names with their ends. (f) **A channel of `Ext` has no ends and carries no capabilities.** (g) The failure mark and the conditional receive are as proposed; that a mark is permanent, and that reading to the end of a marked stream always fails, are stated as limits (§6, item 2).
 9. *Not adopted.* (a) **The budget of a group** (§6, item 7(a)): a count of transitions would make internal steps observable. (b) **Deadlock-freedom as a check** (§6, item 1a): it is to be designed on the channels of v0.13, in a version of its own. (c) The proposal's questions 1, 3, 4, 5, 6, 7 and 9 are answered as it recommends.
 
+**Correction in v0.13.1.** *E5 (§5.3).* The fixture declared the consumer of B35 and B36 as `proc cons`, and `cons` is a constructor of the prelude, which a program cannot redeclare (§1.9; §2.6, N34). Every program over the fixture was therefore ill-formed. The procedure is now `consume`. The other names that v0.13 added to the fixtures were checked against the prelude, the built-ins and the reserved namespaces, and none clashes. No rule, verdict or required trace changes.
+
 Section, lemma and theorem numbers are unchanged since v0.3 (Lemma 2ₚ was added in v0.7); §5.1 was added in v0.4, §2.6 and Corollary 1.1 in v0.5, §3.10, §4.5, §5.2, §5.3 and Appendix C in v0.7, §1.8 in v0.9, and §1.9, §2.7 and Lemma 10 in v0.10; v0.11 and v0.12 add none, and v0.13 adds Lemma 11. Lemma 7 keeps its number and has a wider statement since v0.12.
 
 ---
@@ -2324,7 +2326,7 @@ Theorem numbering relative to v0.1: v0.1 Theorems 2 and 4 are merged into Theore
 
 ---
 
-*End of StreamLog Formal Specification v0.13.*
+*End of StreamLog Formal Specification v0.13.1.*
 
 ---
 

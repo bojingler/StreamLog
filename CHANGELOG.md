@@ -17,10 +17,22 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.8` (2026-12-17), the eighth push after the release `0.3.0`; `0.3.7` to
+Version `0.3.9` (2026-12-17), the ninth push after the release `0.3.0`; `0.3.8` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
-`0.3.7` reads and checks specification v0.13, and `0.3.8` runs it on the reference
-machine; the parallel runtime follows.
+`0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
+and `0.3.9` takes v0.13.1, which corrects erratum E5; the parallel runtime follows.
+
+### Changed (0.3.9)
+
+- **Specification v0.13.1**, issued by its author on 2026-12-17, copied verbatim into
+  `spec/foundation_specification.md`. It corrects erratum E5: the consumer of B35 and B36
+  in the fixture of §5.3 is now `consume`, as the case files already had it. No rule,
+  verdict or required trace changes.
+  - `streamlog --version` names v0.13.1.
+  - `spec/ERRATA.md` records E5 as corrected; the README, the ROADMAP and the case files
+    say so.
+  - Verified on Apple silicon: `cargo fmt --check`, the CLI tests (32 passed), and `conform`
+    on PSI with 354 cases and 0 failed.
 `0.3.5` and `0.3.6` prove Theorems 2 and 3 of the process layer in Lean. `0.3.4` closed
 the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1` to
 `0.3.3` changed only the documents.

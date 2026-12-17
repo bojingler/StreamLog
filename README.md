@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.13). That document is normative. Everything else in
+(StreamLog Formal Specification v0.13.1). That document is normative. Everything else in
 this repository implements it, tests it, or proves things about it. What v0.12 added
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
 run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
@@ -135,7 +135,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.8`, eight pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.9`, nine pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and the reference machine; the parallel runtime refuses a program that
@@ -159,12 +159,12 @@ program that is accepted keeps its meaning.
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
 No case disagrees with a verdict that the specification derives by hand. Five errata have
-been found ([`spec/ERRATA.md`](spec/ERRATA.md)). Four are corrected in the specification:
-E1, a gap the proofs found in v0.10, in v0.10.1; E2 to E4, found in v0.12 while writing its
-checker (a premise that (p-agg) left out, the verdict of N18, which §3.6 contradicted, and
-variables of the cases spelled like constants), in v0.12.1. E5, found in v0.13 when the
-reference machine first ran its controls, is reported: the fixture of §5.3 declares a
-procedure `cons`, a name of the prelude, and our case files call it `consume`. PSI is built
+been found ([`spec/ERRATA.md`](spec/ERRATA.md)), and each is corrected in the
+specification: E1, a gap the proofs found in v0.10, in v0.10.1; E2 to E4, found in v0.12
+while writing its checker (a premise that (p-agg) left out, the verdict of N18, which §3.6
+contradicted, and variables of the cases spelled like constants), in v0.12.1; E5, found in
+v0.13 when the reference machine first ran its controls (the fixture of §5.3 declared a
+procedure `cons`, a name of the prelude), in v0.13.1. PSI is built
 to be obviously right, PIM and Delta to be right under every
 schedule and on every device; none is tuned, and nothing here is ready for production use.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and

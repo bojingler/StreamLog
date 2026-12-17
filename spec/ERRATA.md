@@ -124,4 +124,6 @@ rejected, B1 to B45 included, as soon as the declarations of v0.13 are added to 
 
 **Suggested correction.** Another name for the consumer of B35 and B36, such as `consume`.
 
-**Status.** Found and reported to the author on 2026-12-17.
+**Status.** Found and reported to the author on 2026-12-17, and **corrected in v0.13.1**,
+which its author issued the same day (Appendix A, *Correction in v0.13.1*): the procedure
+is now `consume`, as in the case files.

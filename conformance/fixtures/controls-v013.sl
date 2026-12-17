@@ -1,7 +1,7 @@
 % Fixture of specification §5.3, the additions of v0.13 for B35–B45 (channel ends,
 % capabilities in messages, groups). The runner reads it after fixtures/controls.sl, whose
-% `Ext` line it extends with `outo`. The consumer of B35 and B36 is called `consume`, since
-% `cons` is a name of the prelude (spec/ERRATA.md, E5).
+% `Ext` line it extends with `outo`. The consumer of B35 and B36 is `consume`, as v0.13.1
+% has it (spec/ERRATA.md, E5: v0.13 called it `cons`, a name of the prelude).
 Ext: outo : ch(std::outcome)
 
 proc  prod : +snd(int)
