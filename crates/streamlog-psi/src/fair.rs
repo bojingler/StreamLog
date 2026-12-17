@@ -54,6 +54,10 @@ pub struct Edge {
     pub actor: Option<usize>,
     pub wake: bool,
     pub ended: Option<usize>,
+    /// An R-SEND taken while its channel was abandoned (v0.13.2): clause (iii) of §3.7 says
+    /// no channel is the target of infinitely many, so no fair run repeats such an edge, and
+    /// the search for fair cycles leaves it out.
+    pub unnoticed: bool,
 }
 
 /// The facts of each task of each state, by number; `None` for a state not expanded (an
@@ -70,7 +74,7 @@ pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usiz
     let nodes: Vec<usize> = within.iter().copied().collect();
     let index_of = |u: usize| nodes.binary_search(&u).ok();
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    for e in edges {
+    for e in edges.iter().filter(|e| !e.unnoticed) {
         if let (Some(a), Some(b)) = (index_of(e.from), index_of(e.to)) {
             out_edges[a].push(b);
         }
@@ -123,13 +127,13 @@ pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usiz
             }
         }
     }
-    found.retain(|comp| edges.iter().any(|e| comp.contains(&e.from) && comp.contains(&e.to)));
+    found.retain(|comp| edges.iter().any(|e| !e.unnoticed && comp.contains(&e.from) && comp.contains(&e.to)));
     found
 }
 
 /// The edges inside a set of states.
 fn inner<'e>(edges: &'e [Edge], comp: &BTreeSet<usize>) -> Vec<&'e Edge> {
-    edges.iter().filter(|e| comp.contains(&e.from) && comp.contains(&e.to)).collect()
+    edges.iter().filter(|e| !e.unnoticed && comp.contains(&e.from) && comp.contains(&e.to)).collect()
 }
 
 /// The least number at which a task ends on one of the edges; `usize::MAX` if none does.
@@ -194,6 +198,9 @@ pub fn check_cycle(nodes: &Facts, edges: &[Edge], cycle: &[usize]) -> Result<(),
         return Err("the edges do not form a cycle".into());
     }
     let path: Vec<&Edge> = cycle.iter().map(|&i| &edges[i]).collect();
+    if path.iter().any(|e| e.unnoticed) {
+        return Err("the cycle sends on an abandoned channel again and again (§3.7, clause (iii))".into());
+    }
     let states: BTreeSet<usize> = path.iter().map(|e| e.from).collect();
     let m = least_ending(&path);
     for r in 0..persistent(nodes, &states, m) {
@@ -221,7 +228,12 @@ fn path_inside(edges: &[Edge], comp: &BTreeSet<usize>, from: usize, to: usize) -
     let mut queue = VecDeque::from([from]);
     while let Some(u) = queue.pop_front() {
         for (i, e) in edges.iter().enumerate() {
-            if e.from == u && comp.contains(&e.to) && e.to != from && !reached.contains_key(&e.to) {
+            if !e.unnoticed
+                && e.from == u
+                && comp.contains(&e.to)
+                && e.to != from
+                && !reached.contains_key(&e.to)
+            {
                 reached.insert(e.to, i);
                 if e.to == to {
                     let mut out = vec![i];
@@ -252,8 +264,9 @@ pub fn cycle_through(
     comp: &BTreeSet<usize>,
     entry: usize,
 ) -> Result<Vec<usize>, String> {
-    let inside: Vec<usize> =
-        (0..edges.len()).filter(|&i| comp.contains(&edges[i].from) && comp.contains(&edges[i].to)).collect();
+    let inside: Vec<usize> = (0..edges.len())
+        .filter(|&i| !edges[i].unnoticed && comp.contains(&edges[i].from) && comp.contains(&edges[i].to))
+        .collect();
     let refs: Vec<&Edge> = inside.iter().map(|&i| &edges[i]).collect();
     let m = least_ending(&refs);
     enum Stop {
@@ -321,7 +334,7 @@ mod tests {
     const WOKEN: TaskFacts = TaskFacts { running: false, stepping: false, suspended: true, wake: true };
 
     fn edge(from: usize, to: usize, actor: usize) -> Edge {
-        Edge { from, to, actor: Some(actor), wake: false, ended: None }
+        Edge { from, to, actor: Some(actor), wake: false, ended: None, unnoticed: false }
     }
 
     fn fair(nodes: &Facts, edges: &[Edge]) -> bool {
@@ -355,7 +368,7 @@ mod tests {
         assert_eq!(found, BTreeSet::from([0]));
         // A task that is woken somewhere (it runs in some state) satisfies (ii).
         let nodes = vec![Some(vec![RUN, SUSP]), Some(vec![RUN, WOKEN]), Some(vec![RUN, RUN])];
-        let woken = Edge { from: 1, to: 2, actor: Some(1), wake: true, ended: None };
+        let woken = Edge { from: 1, to: 2, actor: Some(1), wake: true, ended: None, unnoticed: false };
         assert!(fair(&nodes, &[edge(0, 1, 0), woken, edge(2, 0, 1)]));
     }
 
@@ -364,11 +377,11 @@ mod tests {
         // Task 0 runs throughout and acts; task 1 runs throughout and never acts, but the
         // task numbered 1 ends in every round (a handler), so no task stays at 1.
         let nodes = vec![Some(vec![RUN, RUN]), Some(vec![RUN])];
-        let ends = Edge { from: 0, to: 1, actor: Some(0), wake: false, ended: Some(1) };
+        let ends = Edge { from: 0, to: 1, actor: Some(0), wake: false, ended: Some(1), unnoticed: false };
         assert!(fair(&nodes, &[ends, edge(1, 0, 0)]));
         // An older task (0) enabled and idle below the ending one: no fair run.
         let nodes = vec![Some(vec![RUN, RUN, RUN]), Some(vec![RUN, RUN])];
-        let ends = Edge { from: 0, to: 1, actor: Some(1), wake: false, ended: Some(2) };
+        let ends = Edge { from: 0, to: 1, actor: Some(1), wake: false, ended: Some(2), unnoticed: false };
         assert!(!fair(&nodes, &[ends, edge(1, 0, 1)]));
     }
 
@@ -386,7 +399,7 @@ mod tests {
             edge(0, 1, 0),
             edge(1, 0, 0),
             edge(1, 2, 0),
-            Edge { from: 2, to: 0, actor: Some(0), wake: false, ended: Some(2) },
+            Edge { from: 2, to: 0, actor: Some(0), wake: false, ended: Some(2), unnoticed: false },
         ];
         assert!(!fair(&nodes, &edges));
         // Without the refinement's recomputation, the old m (2) would let task 2 off.

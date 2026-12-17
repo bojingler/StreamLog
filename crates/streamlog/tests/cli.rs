@@ -366,7 +366,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.1"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.2"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -566,10 +566,10 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // G31 and G33 with `@gpu all` and G32's four scripts in both batch shapes (0.2.32).
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
     let v012_pim = 7 + 10 + 11 + 4 + 3 + 6 + 2 + 4 * 2;
-    // The controls of specification v0.13 (B35–B45): the reference machine runs them (0.3.8),
+    // The controls of specification v0.13 (B35–B46): the reference machine runs them (0.3.8),
     // the parallel runtime those of groups (0.3.10) and of ends and capabilities in messages
-    // (0.3.11).
-    let v013 = 11;
+    // (0.3.11); B46 came with v0.13.2.
+    let v013 = 12;
     for (machine, cases) in [("pim", cases + 6 + v012_pim + v013), ("psi", cases + v012_psi + v013)] {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);

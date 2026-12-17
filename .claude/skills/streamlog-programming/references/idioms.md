@@ -523,7 +523,10 @@ listen(C, Got, F) :- on C ? M then listen(C, [M | Got], F) else F := Got.
 ```
 
 **A send to a channel nobody can receive from fails.** Once every receive end of a channel
-is gone, a send on its send end is `err(closed)` (R-SEND-GONE). A server that sends to
+is gone, a send on its send end is `err(closed)` (R-SEND-GONE). If a receive end still
+exists only where no task can reach it (in the value of a future nobody holds), the send
+may also go through, and its message is dropped at once; it never waits, and it does not
+go through for ever (specification v0.13.2, R39). A server that sends to
 clients who may have left runs each delivery in a group of its own, so the failure is
 caught and the server goes on (`examples/hub.kl1`):
 

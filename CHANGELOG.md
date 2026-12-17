@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.22` (2026-12-17), the twenty-second push after the release `0.3.0`; `0.3.21` to
+Version `0.3.23` (2026-12-17), the twenty-third push after the release `0.3.0`; `0.3.22` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -31,7 +31,35 @@ records runs and replays them on the reference machine. `0.3.20` adds five of 0.
 programs that must run (W7), and cancellable timers to the module `host`.
 `0.3.21` brings the README up to date with them, and builds the parallel runtime's half of
 the record of programs with v0.13's ends and groups (C39).
-`0.3.22` adds the inspector on the command line.
+`0.3.22` adds the inspector on the command line, `0.3.23` takes specification v0.13.2,
+which corrects erratum E6.
+
+### Verified (0.3.23)
+
+- On x1 (RTX 4090), `verify-linux.sh all`: fmt, clippy, 379 tests, 366 cases on PIM and on
+  `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, PSI 356 (B46 under every
+  interleaving), every device check, 14 generated-program tests, loom. All green.
+
+### Changed (0.3.23)
+
+- **Specification v0.13.2** (draft of 2026-12-17), which corrects erratum E6 (`spec/ERRATA.md`;
+  register C35): §3 allowed a send on an abandoned channel only to fail, §5 let an
+  implementation notice abandonment late. A channel is now *plainly abandoned* when neither
+  `c` nor `c⁻` occurs anywhere in the state; there a send fails, always (the new control
+  B46). Where a receive end survives out of every task's reach, R-SEND applies beside
+  R-SEND-GONE, its message dropped by settling, and a new clause (iii) of fairness says no
+  channel takes such sends for ever (R39). `streamlog --version` names v0.13.2.
+- **The reference machine** gives a task its second step there: `Machine::alternatives`
+  lists both, `step_with` takes one, and `enabled` names R-SEND-GONE, which every
+  scheduler of `ref run` takes (fair by clause (iii)). `ref explore` follows both, and its
+  search for a fair run that never ends leaves out an R-SEND taken at an abandoned
+  channel. The workspace server's stepper shows and takes either (`R-SEND-GONE or R-SEND`).
+- **The parallel runtime** is unchanged: it decides abandonment exactly at every send on an
+  end, which v0.13.2 allows, and since 0.3.21 a send releases the names it drops in its
+  own critical section, as §5 now asks.
+- Tests: R39 and B46 on the reference machine under every interleaving, and a sender that
+  loops on an abandoned channel has no fair run that never ends; B46 in
+  `conformance/controls/cases-v013.txt` on both machines (366 cases on PIM, 356 on PSI).
 
 ### Added (0.3.22)
 
@@ -71,6 +99,11 @@ the record of programs with v0.13's ends and groups (C39).
 
 - With `run --inspect`, on studio1: fmt, clippy, 377 tests, PIM 365 and PSI 355 cases,
   loom 13, all green.
+- The same sources (b27bbbd) on Linux and Windows with their GPUs, the first check on
+  NVIDIA hardware since `0.3.0`: on x1 (RTX 4090) `verify-linux.sh all`: 377 tests, 365
+  cases on PIM and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, every
+  device check, 14 generated-program tests, loom; on ds0 (two RTX 5090)
+  `verify-windows.ps1 full devices`: the same, `cuda:1` included. All green.
 
 ### Verified (0.3.21)
 

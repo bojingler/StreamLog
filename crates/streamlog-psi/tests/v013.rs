@@ -211,3 +211,58 @@ fn the_validator_knows_the_groups() {
     let why = validate(&machine, &wrong).unwrap_err();
     assert!(why.contains("std::outcome"), "{why}");
 }
+
+/// The completed traces of every run, as `streamlog ref explore` shows them, and whether a
+/// fair run never ends.
+fn every_trace(src: &str) -> (Vec<String>, bool) {
+    let prog = load(src);
+    let machine = Machine::new(&prog).unwrap();
+    let runs =
+        streamlog_psi::every_run(&machine, machine.initial(), &[], &streamlog_psi::Exploration::default())
+            .unwrap();
+    assert!(runs.incomplete.is_none(), "{runs:?}");
+    (runs.traces.iter().map(|t| streamlog_psi::show_trace(t)).collect(), runs.endless.is_some())
+}
+
+#[test]
+fn r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach() {
+    // §4.5, R39 (v0.13.2): after the bind, `c⁻` lies only in the value of `ψ`, which no task
+    // holds: `c` is abandoned but not plainly abandoned, and R-SEND applies beside R-SEND-GONE.
+    let r39 = "Ext: out : ch(int)\nmain = (νc:int, 1) (νψ:rcv(int)) (ψ! := c⁻) . c⁺⟨1⟩ . out⟨0⟩ . 0";
+    let prog = load(r39);
+    let machine = Machine::new(&prog).unwrap();
+    let mut state = machine.initial();
+    run_until(&machine, &mut state, |s| {
+        s.tasks.values().any(|t| matches!(&t.proc, Proc::Act(streamlog_core::Action::Send(..), _)))
+    });
+    let c = the_channel(&state);
+    assert!(abandoned(&reach(&state), &c), "no task holds ψ");
+    assert!(!streamlog_psi::machine::plainly_abandoned(&state, &c), "c⁻ occurs in Φ(ψ)");
+    let id = state.tasks.keys().next().unwrap().clone();
+    assert_eq!(machine.enabled(&state, &id), Enabled::Step(Rule::SendGone));
+    assert_eq!(machine.alternatives(&state, &id), [Rule::SendGone, Rule::Send]);
+    // R-SEND: the message is dropped by the settling of the same step.
+    let mut sent = state.clone();
+    machine.step_with(&mut sent, &id, Rule::Send).unwrap();
+    validate(&machine, &sent).unwrap();
+    assert!(sent.mailboxes[&c].queue.is_empty(), "settling drops the message at once");
+    assert_eq!(every_trace(r39), (vec!["out!0 ✓".to_string(), "err(closed) ✓".to_string()], false));
+
+    // B46: without the bind, `c` is plainly abandoned from the start; only R-SEND-GONE.
+    let b46 = "Ext: out : ch(int)\nmain = (νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0";
+    assert_eq!(every_trace(b46), (vec!["err(closed) ✓".to_string()], false));
+}
+
+#[test]
+fn a_sender_does_not_send_to_an_abandoned_channel_for_ever() {
+    // §3.7, clause (iii) (v0.13.2): R-SEND may go through at an abandoned channel, but no fair
+    // run takes it infinitely often, so the only fair runs end with `err(closed)`.
+    let (traces, endless) = every_trace(
+        "Ext: out : ch(int)
+proc again : +snd(int)
+again(o) :- o⟨1⟩ . again(o) . 0
+main = (νc:int, 1) (νψ:rcv(int)) (ψ! := c⁻) . again(c⁺) . 0",
+    );
+    assert_eq!(traces, ["err(closed) ✓"]);
+    assert!(!endless, "a run that sends to nobody for ever is not fair");
+}

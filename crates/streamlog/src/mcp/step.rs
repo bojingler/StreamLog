@@ -168,7 +168,10 @@ impl Stepper {
                 let fits = |id: &TaskId| {
                     task.is_none_or(|t| id.to_string() == t)
                         && rule.as_ref().is_none_or(|r| {
-                            matches!(all.iter().find(|(i, _)| i == id), Some((_, Enabled::Step(rr))) if rr.to_string() == *r)
+                            // Every rule the task may take: two at a send on a channel abandoned
+                            // but not plainly so (v0.13.2).
+                            matches!(all.iter().find(|(i, _)| i == id), Some((_, Enabled::Step(_))))
+                                && machine.alternatives(&self.state, id).iter().any(|rr| rr.to_string() == *r)
                         })
                 };
                 let ready: Vec<&TaskId> = ready.into_iter().filter(|id| fits(id)).collect();
@@ -200,7 +203,17 @@ impl Stepper {
                 }
                 (self.round.pop().expect("a ready task"), None)
             };
-            let fired = machine.step(&mut self.state, &actor, value.as_ref())?;
+            // The rule asked for, where the task has a choice (R-SEND beside R-SEND-GONE).
+            let named = match (&rule, &value) {
+                (Some(r), None) => {
+                    machine.alternatives(&self.state, &actor).into_iter().find(|rr| rr.to_string() == *r)
+                }
+                _ => None,
+            };
+            let fired = match named {
+                Some(chosen) => machine.step_with(&mut self.state, &actor, chosen)?,
+                None => machine.step(&mut self.state, &actor, value.as_ref())?,
+            };
             self.steps += 1;
             validate(&machine, &self.state).map_err(|why| {
                 format!(
@@ -236,7 +249,16 @@ impl Stepper {
                 Status::Blk(n) => format!("blk({})", p.name(n)),
             };
             let enabled = match machine.as_ref().map(|m| m.enabled(&self.state, id)) {
-                Ok(Enabled::Step(rule)) => rule.to_string(),
+                Ok(Enabled::Step(_)) => machine
+                    .as_ref()
+                    .map(|m| {
+                        m.alternatives(&self.state, id)
+                            .iter()
+                            .map(|r| r.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    })
+                    .unwrap_or_default(),
                 Ok(Enabled::Input(c)) => format!("R-IN on {c}: needs an input"),
                 Ok(Enabled::Suspended) => "none (suspended)".into(),
                 Ok(Enabled::Stuck(why)) => format!("none: stuck, {why}"),

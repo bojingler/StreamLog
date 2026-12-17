@@ -12,3 +12,4 @@ B42 | A group whose member fails; the maker does not | (νφ:std::outcome) group
 B43 | A supervisor that starts the work again | sup(0) . 0 | caught(fail) out!1 ✓
 B44 | The other members of a failed group are removed before the outcome is reported | (νψ:int) (νφ:std::outcome) group φ! duo(ψ) . wait φ(o) . outo⟨o⟩ . (ψ! := 0) . 0 | caught(fail) outo!std::failed(std::fail) ✓
 B45 | A failure stays in its group | (νχ:std::outcome) group χ! inner(0) . wait χ(o) . outo⟨o⟩ . 0 | caught(fail) outo!std::failed(std::fail) outo!std::done ✓
+B46 | A send to nobody that finds room | (νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0 | err(closed) ✓

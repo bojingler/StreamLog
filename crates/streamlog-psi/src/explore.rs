@@ -74,8 +74,7 @@ pub fn admits(
         if let Some((id, Enabled::Stuck(why))) = all.iter().find(|(_, e)| matches!(e, Enabled::Stuck(_))) {
             return Err(format!("task {id} is stuck (progress fails): {why}"));
         }
-        let ready: Vec<&TaskId> =
-            all.iter().filter(|(_, e)| matches!(e, Enabled::Step(_))).map(|(id, _)| id).collect();
+        let ready = ready_steps(machine, &state, &all);
         let receiving = all.iter().any(|(_, e)| matches!(e, Enabled::Input(_)));
         if pos == trace.len() {
             let ends_here = match ending {
@@ -87,9 +86,9 @@ pub fn admits(
                 return Ok(Some(true));
             }
         }
-        for id in ready {
+        for (id, rule) in ready {
             let mut next = state.clone();
-            let fired = machine.step(&mut next, id, None)?;
+            let fired = machine.step_with(&mut next, id, rule)?;
             if !fired.label.is_visible() {
                 todo.push((next, pos));
             } else if trace.get(pos) == Some(&fired.label) {
@@ -108,6 +107,27 @@ pub fn admits(
         seen.insert((state, pos));
     }
     Ok(Some(false))
+}
+
+/// The program transitions of a state, a task with two where it has two (R-SEND beside
+/// R-SEND-GONE at a channel abandoned but not plainly so, v0.13.2): every interleaving
+/// takes both.
+fn ready_steps<'a>(
+    machine: &Machine,
+    state: &State,
+    all: &'a [(TaskId, Enabled)],
+) -> Vec<(&'a TaskId, Rule)> {
+    let mut ready = Vec::new();
+    for (id, e) in all {
+        match e {
+            Enabled::Step(Rule::SendGone) => {
+                ready.extend(machine.alternatives(state, id).into_iter().map(|r| (id, r)))
+            }
+            Enabled::Step(rule) => ready.push((id, *rule)),
+            _ => {}
+        }
+    }
+    ready
 }
 
 fn inspections(s: &State, script: &[Item], mut pos: usize) -> Result<usize, String> {
@@ -164,8 +184,7 @@ pub fn check_script(
         if let Some((id, Enabled::Stuck(why))) = all.iter().find(|(_, e)| matches!(e, Enabled::Stuck(_))) {
             return Err(format!("task {id} is stuck (progress fails): {why}"));
         }
-        let ready: Vec<&TaskId> =
-            all.iter().filter(|(_, e)| matches!(e, Enabled::Step(_))).map(|(id, _)| id).collect();
+        let ready = ready_steps(machine, &state, &all);
         let receiving: Vec<(&TaskId, &Symbol)> = all
             .iter()
             .filter_map(|(id, e)| match e {
@@ -175,9 +194,9 @@ pub fn check_script(
             .collect();
 
         if !ready.is_empty() {
-            for id in ready {
+            for (id, rule) in ready {
                 let mut next = state.clone();
-                let fired = machine.step(&mut next, id, None)?;
+                let fired = machine.step_with(&mut next, id, rule)?;
                 coverage.transitions += 1;
                 let next_pos = if fired.label.is_visible() {
                     match script.get(pos) {
@@ -440,8 +459,7 @@ pub fn every_run_with(
         }
         facts[at] = Some(task_facts(&state, &tasks, &all));
         let mut next_states: Vec<(State, usize, Move)> = Vec::new();
-        let ready: Vec<&TaskId> =
-            all.iter().filter(|(_, e)| matches!(e, Enabled::Step(_))).map(|(id, _)| id).collect();
+        let ready = ready_steps(machine, &state, &all);
         let receiving: Vec<(&TaskId, &Symbol)> = all
             .iter()
             .filter_map(|(id, e)| match e {
@@ -450,9 +468,9 @@ pub fn every_run_with(
             })
             .collect();
         if !ready.is_empty() {
-            for id in ready {
+            for (id, rule) in ready {
                 let mut next = state.clone();
-                let fired = machine.step(&mut next, id, None)?;
+                let fired = machine.step_with(&mut next, id, rule)?;
                 next_states.push((
                     next,
                     pos,
@@ -506,6 +524,9 @@ pub fn every_run_with(
                 Move::Step { actor, rule, .. } => (number(actor), *rule == Rule::Wake),
                 Move::Skipped(..) => (None, false),
             };
+            // An R-SEND where `enabled` names R-SEND-GONE: the channel was abandoned (v0.13.2).
+            let unnoticed = matches!(&step, Move::Step { actor: a, rule: Rule::Send, .. }
+                if all.iter().any(|(t, e)| t == a && matches!(e, Enabled::Step(Rule::SendGone))));
             let ended = tasks.iter().position(|id| !next.tasks.contains_key(id));
             let k = key(&next, &next_tasks, next_pos);
             let target = match index.get(&k) {
@@ -525,7 +546,7 @@ pub fn every_run_with(
                 }
             };
             nodes[at].edges.push(graph.len());
-            graph.push(Edge { from: at, to: target, actor, wake, ended });
+            graph.push(Edge { from: at, to: target, actor, wake, ended, unnoticed });
             moves.push(step);
         }
     }

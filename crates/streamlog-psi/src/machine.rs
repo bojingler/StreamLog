@@ -167,6 +167,31 @@ pub fn abandoned(reach: &BTreeSet<Occurrence>, c: &Name) -> bool {
     !reach.contains(&(c.clone(), None)) && !reach.contains(&(c.clone(), Some(Pole::Recv)))
 }
 
+/// A channel is **plainly abandoned** if neither `c` nor `c⁻` occurs anywhere in the state:
+/// in no process, in no value stored in `Φ`, in no queued message (§3.1, v0.13.2). It is
+/// then abandoned, and stays plainly abandoned. A send there must fail: R-SEND asks for the
+/// channel not plainly abandoned (§3.3), so only R-SEND-GONE applies (B46).
+pub fn plainly_abandoned(s: &State, c: &Name) -> bool {
+    let hit = |o: &BTreeSet<Occurrence>| {
+        o.contains(&(c.clone(), None)) || o.contains(&(c.clone(), Some(Pole::Recv)))
+    };
+    if s.tasks.values().any(|t| hit(&proc_names(&t.proc))) {
+        return false;
+    }
+    let mut stored = BTreeSet::new();
+    for f in s.futures.values() {
+        if let FutState::Some(v) = f {
+            term_names(v, &mut stored);
+        }
+    }
+    for m in s.mailboxes.values() {
+        for msg in &m.queue {
+            term_names(&msg.value, &mut stored);
+        }
+    }
+    !hit(&stored)
+}
+
 /// A task is **doomed** if its group has a mark (§3.3, *Groups*). A group below a marked
 /// group is marked as well (§4.1, `Δ ⊢ 𝔾`), so the task's own group decides.
 pub fn doomed(s: &State, task: &Task) -> bool {
@@ -479,7 +504,9 @@ impl<'p> Machine<'p> {
     }
 
     /// Which transition the task `id` has in `s`. A task has at most one, except that the
-    /// value of an input is chosen by the environment.
+    /// value of an input is chosen by the environment, and that at a send that finds room
+    /// on a channel abandoned but not plainly so R-SEND applies beside the R-SEND-GONE named
+    /// here (v0.13.2; `alternatives`).
     pub fn enabled(&self, s: &State, id: &TaskId) -> Enabled {
         let Some(task) = s.tasks.get(id) else { return Enabled::Stuck("no such task".into()) };
         let stuck = |why: &str| Enabled::Stuck(format!("{why}: {}", task.proc));
@@ -730,6 +757,40 @@ impl<'p> Machine<'p> {
                 s.futures.insert(f, FutState::Err(ErrorValue::Dropped));
             }
         }
+    }
+
+    /// Every program transition the task `id` may take in `s`: the one `enabled` names, and
+    /// at a send that finds room on a channel that is abandoned but not plainly so, R-SEND
+    /// beside R-SEND-GONE (§3.3, v0.13.2; §4.5, R39). `enabled` names R-SEND-GONE there, so
+    /// a scheduler that always takes the step `enabled` names is fair (§3.7, clause (iii));
+    /// the exploration of every interleaving takes both.
+    pub fn alternatives(&self, s: &State, id: &TaskId) -> Vec<Rule> {
+        match self.enabled(s, id) {
+            Enabled::Step(Rule::SendGone) if self.send_goes_through(s, id) => {
+                vec![Rule::SendGone, Rule::Send]
+            }
+            Enabled::Step(rule) => vec![rule],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether R-SEND applies to the task's send although its channel is abandoned: the
+    /// mailbox has room and the channel is not plainly abandoned (§3.3, v0.13.2).
+    fn send_goes_through(&self, s: &State, id: &TaskId) -> bool {
+        let Some(task) = s.tasks.get(id) else { return false };
+        let Proc::Act(Action::Send(k, _, _), _) = &task.proc else { return false };
+        let Some(c) = base(k) else { return false };
+        s.mailboxes.get(c).is_some_and(|m| (m.queue.len() as u32) < m.capacity) && !plainly_abandoned(s, c)
+    }
+
+    /// Takes the transition `rule` of task `id`, which must be one of its `alternatives`.
+    pub fn step_with(&self, s: &mut State, id: &TaskId, rule: Rule) -> Result<Fired, String> {
+        if !self.alternatives(s, id).contains(&rule) {
+            return Err(format!("task {id} has no {rule} enabled"));
+        }
+        let label = self.apply(s, id, rule, None)?;
+        Self::settle(s);
+        Ok(Fired { actor: id.clone(), rule, label })
     }
 
     /// Takes the transition of task `id`. `input` supplies the value of an R-IN step and

@@ -63,9 +63,10 @@ consume(i, a) :- on i(x) then (∃b:int) once int::add(a, x, b) . consume(i, b) 
 
 #[test]
 fn a_send_with_room_on_an_abandoned_channel_fails() {
-    // No task can receive from `c` at the send, so §3 gives R-SEND-GONE, although the
-    // mailbox has room: the runtime decides abandonment exactly at such a send (§5 would let
-    // it see abandonment later; `plans/deferred.md`, C35).
+    // B46 (v0.13.2): `c⁻` occurs nowhere, so `c` is plainly abandoned and only R-SEND-GONE
+    // applies, although the mailbox has room. The runtime decides abandonment exactly at
+    // every send on an end, so it fails also where v0.13.2 would let the send go through
+    // (R39); `spec/ERRATA.md`, E6.
     always("Ext: out : ch(int)\nP₀ = (νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0", &["err(closed)"]);
 }
 

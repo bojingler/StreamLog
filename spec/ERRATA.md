@@ -127,3 +127,27 @@ rejected, B1 to B45 included, as soon as the declarations of v0.13 are added to 
 **Status.** Found and reported to the author on 2026-12-17, and **corrected in v0.13.1**,
 which its author issued the same day (Appendix A, *Correction in v0.13.1*): the procedure
 is now `consume`, as in the case files.
+
+## E6 (v0.13, §3.3 and §5): a send that finds room on an abandoned channel
+
+**Found by** the parallel runtime's books (W6, slice 3, 2026-12-17), when deciding how
+exactly a send must notice that nobody can receive any more.
+
+**Statement.** R-SEND required `c` not abandoned, so a send on an abandoned channel had only
+R-SEND-GONE. §5 let an implementation detect abandonment *eventually*, with no bound on the
+delay. For `(νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0` the two disagree: §3 gives only `err(closed)
+✓`, while an implementation that notices abandonment late, as §5 allowed, sends the message
+into the room the mailbox has and shows `out!0 ✓`.
+
+**Consequence.** None for the machines: the parallel runtime decides abandonment exactly at
+every send on an end (`streamlog_pim::holders`), so it gives `err(closed) ✓`, which both
+texts allow; the reference machine follows §3. The case is a test of this implementation
+(`a_send_with_room_on_an_abandoned_channel_fails` in `crates/streamlog-pim/tests/ends.rs`).
+
+**Status.** Reported to the author on 2026-12-17 (register C35), and **corrected in
+v0.13.2** (Appendix A, *Correction in v0.13.2*): a channel is *plainly abandoned* when
+neither `c` nor `c⁻` occurs anywhere in the state; there a send must fail, and nothing may
+be late (the reported program is now B46). Where a receive end survives but nobody can
+reach it, R-SEND is allowed beside R-SEND-GONE, the message is dropped at once, and a new
+fairness clause (iii) says such sends do not go on for ever (§4.5, R39). §5 lists exactly
+what an implementation may notice late.
