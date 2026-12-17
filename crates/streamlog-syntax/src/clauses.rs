@@ -118,7 +118,7 @@ impl Env {
                     out.push(name.clone());
                 }
             }
-            STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => {}
+            STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) | STerm::End(..) => {}
             STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter().for_each(|a| self.vars(a, out)),
             STerm::Asc(t, _, _) | STerm::Neg(t, _) => self.vars(t, out),
             STerm::Arith(_, a, b, _) => {
@@ -260,7 +260,7 @@ trait Idents {
 impl Idents for STerm {
     fn idents(&mut self, f: &mut dyn FnMut(&mut String)) {
         match self {
-            STerm::Ident(name, _) => f(name),
+            STerm::Ident(name, _) | STerm::End(name, _, _) => f(name),
             STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => {}
             STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter_mut().for_each(|a| a.idents(f)),
             STerm::Asc(t, _, _) | STerm::Neg(t, _) => t.idents(f),
@@ -295,9 +295,28 @@ impl Idents for SCond {
 impl Idents for SAct {
     fn idents(&mut self, f: &mut dyn FnMut(&mut String)) {
         match self {
-            SAct::Send(k, t, _) => {
+            SAct::Send(k, _, t, ws, _) => {
                 f(k);
                 t.idents(f);
+                for w in ws {
+                    match w {
+                        SActual::Term(t) => t.idents(f),
+                        SActual::Bang(name, _) => f(name),
+                    }
+                }
+            }
+            SAct::Group(w, q, es, _) => {
+                match w {
+                    SActual::Term(t) => t.idents(f),
+                    SActual::Bang(name, _) => f(name),
+                }
+                f(q);
+                for e in es {
+                    match e {
+                        SActual::Term(t) => t.idents(f),
+                        SActual::Bang(name, _) => f(name),
+                    }
+                }
             }
             SAct::App(callee, es, _) | SAct::Spawn(callee, es, _) => {
                 f(callee);
@@ -308,7 +327,12 @@ impl Idents for SAct {
                     }
                 }
             }
-            SAct::Recv(k, x, _) | SAct::Wait(k, x, _) => {
+            SAct::Recv(k, _, x, ys, _) => {
+                f(k);
+                f(x);
+                ys.iter_mut().for_each(&mut *f);
+            }
+            SAct::Wait(k, x, _) => {
                 f(k);
                 f(x);
             }
@@ -357,7 +381,14 @@ impl Idents for SProc {
                     a.idents(f);
                     p = b;
                 }
-                SProc::NewChan(name, _, _, rest, _)
+                SProc::On(k, _, x, ys, a, b, _) => {
+                    f(k);
+                    f(x);
+                    ys.iter_mut().for_each(&mut *f);
+                    a.idents(f);
+                    p = b;
+                }
+                SProc::NewChan(name, _, _, _, rest, _)
                 | SProc::NewFut(name, _, rest, _)
                 | SProc::Exists(name, _, rest, _) => {
                     f(name);

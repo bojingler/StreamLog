@@ -66,9 +66,9 @@ pub fn task_typed(machine: &Machine<'_>, s: &State, task: &Task) -> Result<Caps,
     match (&task.status, &task.proc) {
         (Status::Run, _) => {}
         (Status::WaitF(f), Proc::Act(Action::Wait(Term::Name(g), _), _)) if f == g => {}
-        (Status::WaitC(c), Proc::Act(Action::Recv(Term::Name(d), _), _))
+        (Status::WaitC(c), Proc::Act(Action::Recv(Term::Name(d), ..), _))
             if c == d && s.mailboxes.contains_key(c) => {}
-        (Status::Blk(c), Proc::Act(Action::Send(Term::Name(d), _), _))
+        (Status::Blk(c), Proc::Act(Action::Send(Term::Name(d), ..), _))
             if c == d && s.mailboxes.contains_key(c) => {}
         (Status::Srch(..), p) if search_form(p).is_some() => {}
         (status, p) => return Err(format!("the status {status:?} does not match the head of `{p}`")),
@@ -164,9 +164,12 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
 
     // Δ ⊢ M.
     for (c, mailbox) in &s.mailboxes {
-        let Some(Ty::Ch(payload)) = delta.get(c) else {
+        let Some((streamlog_core::Ends::Both, streamlog_core::Msg { value: payload, .. })) =
+            delta.get(c).and_then(streamlog_core::Msg::of)
+        else {
             return Err(format!("the channel `{c}` has no type ch(τ) in Δ"));
         };
+        let payload = &payload;
         if mailbox.capacity < 1 || mailbox.queue.len() as u32 > mailbox.capacity {
             return Err(format!(
                 "the mailbox of `{c}` holds {} values with capacity {}",

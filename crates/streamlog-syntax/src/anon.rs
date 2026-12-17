@@ -52,7 +52,7 @@ impl Renamer {
     fn term(&mut self, t: &mut STerm) {
         match t {
             STerm::Ident(name, _) => self.var(name),
-            STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => {}
+            STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) | STerm::End(..) => {}
             STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter_mut().for_each(|a| self.term(a)),
             STerm::Asc(t, _, _) | STerm::Neg(t, _) => self.term(t),
             STerm::Arith(_, a, b, _) => {
@@ -92,15 +92,34 @@ impl Renamer {
 
     fn act(&mut self, a: &mut SAct) -> Result<(), Diag> {
         match a {
-            SAct::Send(k, t, pos) => {
+            SAct::Send(k, _, t, ws, pos) => {
                 Self::not_here(k, *pos, "a channel")?;
                 self.term(t);
+                for w in ws.iter() {
+                    if let SActual::Bang(name, pos) | SActual::Term(STerm::Ident(name, pos)) = w {
+                        Self::not_here(name, *pos, "a capability sent with a message")?;
+                    }
+                }
+            }
+            SAct::Group(w, q, es, pos) => {
+                if let SActual::Bang(name, wpos) | SActual::Term(STerm::Ident(name, wpos)) = w {
+                    Self::not_here(name, *wpos, "the capability of a group")?;
+                }
+                Self::not_here(q, *pos, "called")?;
+                self.actuals(es)?;
             }
             SAct::App(f, es, pos) | SAct::Spawn(f, es, pos) => {
                 Self::not_here(f, *pos, "called or received from")?;
                 self.actuals(es)?;
             }
-            SAct::Recv(k, x, pos) | SAct::Wait(k, x, pos) => {
+            SAct::Recv(k, _, x, ys, pos) => {
+                Self::not_here(k, *pos, "a channel or a future")?;
+                self.var(x);
+                for y in ys.iter() {
+                    Self::not_here(y, *pos, "a capability bound by a receive")?;
+                }
+            }
+            SAct::Wait(k, x, pos) => {
                 Self::not_here(k, *pos, "a channel or a future")?;
                 self.var(x);
             }
@@ -146,7 +165,16 @@ impl Renamer {
                     self.proc(a)?;
                     p = b;
                 }
-                SProc::NewChan(name, _, _, rest, pos) => {
+                SProc::On(k, _, x, ys, a, b, pos) => {
+                    Self::not_here(k, *pos, "a channel")?;
+                    self.var(x);
+                    for y in ys.iter() {
+                        Self::not_here(y, *pos, "a capability bound by a receive")?;
+                    }
+                    self.proc(a)?;
+                    p = b;
+                }
+                SProc::NewChan(name, _, _, _, rest, pos) => {
                     Self::not_here(name, *pos, "bound by `ν` or `new`")?;
                     p = rest;
                 }
@@ -208,7 +236,7 @@ pub(crate) fn anonymize(prog: &mut SProgram) -> Result<Vec<bool>, Diag> {
 fn mentions_anon(t: &STerm) -> bool {
     match t {
         STerm::Ident(name, _) => name == ANON,
-        STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => false,
+        STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) | STerm::End(..) => false,
         STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter().any(mentions_anon),
         STerm::Asc(t, _, _) | STerm::Neg(t, _) => mentions_anon(t),
         STerm::Arith(_, a, b, _) => mentions_anon(a) || mentions_anon(b),

@@ -1,7 +1,7 @@
 //! Tokens shared by both concrete syntaxes.
 
 use std::fmt;
-use streamlog_core::Integer;
+use streamlog_core::{Integer, Pole};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Pos {
@@ -85,6 +85,9 @@ pub enum Tok {
     /// `¬`, a negated call (§1.4); its ASCII spelling `not` is an identifier that the parser
     /// reads as negation where a goal begins with it and a call follows
     Not,
+    /// `⁺` or `⁻` after a channel name, ASCII `^+` and `^-`: an end of the channel (§1.3,
+    /// v0.13)
+    Up(Pole),
     Eof,
 }
 
@@ -112,6 +115,7 @@ impl fmt::Display for Tok {
             Tok::Bang => f.write_str("`!`"),
             Tok::Question => f.write_str("`?`"),
             Tok::Semi => f.write_str("`;`"),
+            Tok::Up(p) => write!(f, "`{}`", p.mark()),
             Tok::Plus => f.write_str("`+`"),
             Tok::Minus => f.write_str("`-`"),
             Tok::Times => f.write_str("`*`"),
@@ -385,6 +389,10 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             (']', _) => (Tok::RBracket, 1),
             ('∃', _) => (Tok::Exists, 1),
             ('ν', _) => (Tok::New, 1),
+            ('⁺', _) => (Tok::Up(Pole::Send), 1),
+            ('⁻', _) => (Tok::Up(Pole::Recv), 1),
+            ('^', Some('+')) => (Tok::Up(Pole::Send), 2),
+            ('^', Some('-')) => (Tok::Up(Pole::Recv), 2),
             ('¬', _) => (Tok::Not, 1),
             ('@', _) => {
                 let word: String = chars[i + 1..].iter().take_while(|ch| is_ident_continue(**ch)).collect();

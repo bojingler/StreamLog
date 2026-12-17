@@ -15,10 +15,24 @@ pub struct DataDecl {
     pub alts: Vec<(Symbol, Vec<Ty>)>,
 }
 
-/// The data types of the prelude (§1.9): `list(α)`, `option(α)`, `pair(α, β)`.
-pub const PRELUDE_TYPES: [&str; 3] = ["list", "option", "pair"];
+/// The data types of the prelude (§1.9): `list(α)`, `option(α)`, `pair(α, β)`, and since
+/// v0.13 `std::error` and `std::outcome`, the outcomes of groups.
+pub const PRELUDE_TYPES: [&str; 5] = ["list", "option", "pair", "std::error", "std::outcome"];
 /// The constants and constructors of the prelude.
-pub const PRELUDE_CTORS: [&str; 5] = ["nil", "cons", "none", "some", "pair"];
+pub const PRELUDE_CTORS: [&str; 12] = [
+    "nil",
+    "cons",
+    "none",
+    "some",
+    "pair",
+    "std::fail",
+    "std::poisoned",
+    "std::closed",
+    "std::dropped",
+    "std::aborted",
+    "std::done",
+    "std::failed",
+];
 
 impl DataDecl {
     /// The declaration's type at its own parameters, `δ(π̄)`.
@@ -37,7 +51,12 @@ impl DataDecl {
     }
 }
 
-/// The three declarations of the prelude, in their fixed order of alternatives.
+/// The five declarations of the prelude, in their fixed order of alternatives (§1.9):
+///
+/// ```text
+/// data std::error   = std::fail | std::poisoned(std::error) | std::closed | std::dropped | std::aborted
+/// data std::outcome = std::done | std::failed(std::error)
+/// ```
 pub fn prelude() -> Vec<DataDecl> {
     let a = || Ty::Param(Symbol::new("α"), false);
     let b = || Ty::Param(Symbol::new("β"), false);
@@ -58,6 +77,22 @@ pub fn prelude() -> Vec<DataDecl> {
             name: Symbol::new("pair"),
             params: vec![alpha, beta],
             alts: vec![(Symbol::new("pair"), vec![a(), b()])],
+        },
+        DataDecl {
+            name: Symbol::new("std::error"),
+            params: vec![],
+            alts: vec![
+                (Symbol::new("std::fail"), vec![]),
+                (Symbol::new("std::poisoned"), vec![Ty::error()]),
+                (Symbol::new("std::closed"), vec![]),
+                (Symbol::new("std::dropped"), vec![]),
+                (Symbol::new("std::aborted"), vec![]),
+            ],
+        },
+        DataDecl {
+            name: Symbol::new("std::outcome"),
+            params: vec![],
+            alts: vec![(Symbol::new("std::done"), vec![]), (Symbol::new("std::failed"), vec![Ty::error()])],
         },
     ]
 }
@@ -295,6 +330,34 @@ impl Program {
     /// Whether a clause of the program has a negated call or an aggregate (v0.12, §1.4).
     pub fn has_negation_or_aggregates(&self) -> bool {
         self.clauses.values().flatten().any(|c| c.body.has_negation_or_aggregate())
+    }
+
+    /// The first construct of specification v0.13 the program uses, if any: in the types
+    /// of its declarations, in its procedure clauses or in `P₀` (see [`Proc::v013_feature`]).
+    /// The machines refuse such a program at load until they run v0.13.
+    pub fn v013_feature(&self) -> Option<&'static str> {
+        let tys = self
+            .datas
+            .iter()
+            .filter(|d| !d.name.as_str().starts_with("std::"))
+            .flat_map(|d| d.alts.iter().flat_map(|(_, ts)| ts.iter()))
+            .chain(self.ext.iter().map(|(_, t)| t))
+            .chain(self.preds.values().flat_map(|s| s.params.iter().map(|(_, t)| t)))
+            .chain(self.procs.values().flat_map(|s| {
+                s.params.iter().map(|p| match p {
+                    ParamTy::Val(_, t) | ParamTy::Prom(t) => t,
+                })
+            }));
+        for t in tys {
+            if let Some(what) = t.v013_feature() {
+                return Some(what);
+            }
+        }
+        self.proc_clauses
+            .values()
+            .flatten()
+            .find_map(|c| c.body.v013_feature())
+            .or_else(|| self.main.v013_feature())
     }
 
     pub fn empty() -> Program {

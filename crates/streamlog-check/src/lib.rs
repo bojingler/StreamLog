@@ -53,7 +53,7 @@ pub fn name_free(prog: &Program, ty: &Ty) -> bool {
 fn inhabited(prog: &Program, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
     match ty {
         Ty::Int | Ty::Rat | Ty::Str | Ty::Set(_) => true,
-        Ty::Ch(_) | Ty::Fut(_) | Ty::Param(..) | Ty::Meta(_) => false,
+        Ty::Ch(..) | Ty::Fut(_) | Ty::Param(..) | Ty::Meta(_) => false,
         Ty::Data(d, args) => {
             if visiting.contains(ty) {
                 return false;
@@ -145,7 +145,8 @@ fn type_ok(prog: &Program, inf: &Infer<'_>, ty: &Ty, scope: Scope<'_>) -> Result
             }
             Ok(())
         }
-        Ty::Ch(t) | Ty::Fut(t) => type_ok(prog, inf, t, scope),
+        Ty::Ch(_, msg) => msg.iter().try_for_each(|t| type_ok(prog, inf, t, scope)),
+        Ty::Fut(t) => type_ok(prog, inf, t, scope),
         Ty::Set(t) => {
             type_ok(prog, inf, t, scope)?;
             if inf.name_free(t) {
@@ -177,7 +178,17 @@ pub fn types_in_proc(p: &Proc, out: &mut Vec<Ty>) {
             types_in_proc(a, out);
             types_in_proc(b, out);
         }
-        Proc::NewChan(_, ty, _, rest) | Proc::NewFut(_, ty, rest) | Proc::Exists(_, ty, rest) => {
+        Proc::On(k, _, _, a, b) => {
+            types_in_term(k, out);
+            types_in_proc(a, out);
+            types_in_proc(b, out);
+        }
+        Proc::NewChan(_, msg, _, rest) => {
+            out.push(msg.value.clone());
+            out.extend(msg.caps.iter().cloned());
+            types_in_proc(rest, out);
+        }
+        Proc::NewFut(_, ty, rest) | Proc::Exists(_, ty, rest) => {
             out.push(ty.clone());
             types_in_proc(rest, out);
         }
@@ -187,10 +198,10 @@ pub fn types_in_proc(p: &Proc, out: &mut Vec<Ty>) {
 fn types_in_action(a: &Action, out: &mut Vec<Ty>) {
     let mut terms = |ts: &[&Term]| ts.iter().for_each(|t| types_in_term(t, out));
     match a {
-        Action::Send(k, t) | Action::Unify(k, t) => terms(&[k, t]),
-        Action::Recv(k, _) | Action::Wait(k, _) => terms(&[k]),
+        Action::Send(k, t, _) | Action::Unify(k, t) => terms(&[k, t]),
+        Action::Recv(k, _, _) | Action::Wait(k, _) => terms(&[k]),
         Action::Bind(_, t) => terms(&[t]),
-        Action::Call(_, es) | Action::Spawn(_, es) => {
+        Action::Call(_, es) | Action::Spawn(_, es) | Action::Group(_, _, es) => {
             for e in es {
                 if let streamlog_core::Actual::Term(t) = e {
                     types_in_term(t, out);
@@ -295,7 +306,7 @@ fn uses_in_proc(p: &Proc, out: &mut BTreeSet<Symbol>) {
         Proc::Nil => {}
         Proc::Act(act, rest) => {
             match act {
-                Action::Call(q, _) | Action::Spawn(q, _) => {
+                Action::Call(q, _) | Action::Spawn(q, _) | Action::Group(_, q, _) => {
                     out.insert(q.clone());
                 }
                 Action::Once(q) | Action::All(_, _, _, q) => query(&q.pred, out),
@@ -308,7 +319,7 @@ fn uses_in_proc(p: &Proc, out: &mut BTreeSet<Symbol>) {
             uses_in_proc(a, out);
             uses_in_proc(b, out);
         }
-        Proc::Par(a, b) => {
+        Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
             uses_in_proc(a, out);
             uses_in_proc(b, out);
         }
@@ -602,7 +613,7 @@ fn nodes(p: &Proc) -> usize {
             | Proc::NewChan(_, _, _, rest)
             | Proc::NewFut(_, _, rest)
             | Proc::Exists(_, _, rest) => stack.push(rest),
-            Proc::If(_, a, b) | Proc::Par(a, b) => {
+            Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
                 stack.push(a);
                 stack.push(b);
             }

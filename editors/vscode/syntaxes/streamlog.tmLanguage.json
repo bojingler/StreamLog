@@ -95,7 +95,7 @@
       "patterns": [
         {
           "name": "keyword.control.streamlog",
-          "match": "\\b(if|then|else|once|all|tabled|spawn|wait|new|exists|not|true|main|rows|row|from|format|encoding|P0)\\b"
+          "match": "\\b(if|then|else|on|once|all|tabled|spawn|group|wait|new|exists|not|true|main|rows|row|from|format|encoding|P0)\\b"
         },
         {
           "name": "keyword.control.streamlog",
@@ -127,7 +127,7 @@
       "patterns": [
         {
           "name": "support.type.streamlog",
-          "match": "\\b(int|rat|string|ch|fut|set|list|option|pair|prom)\\b(?!::)"
+          "match": "\\b(int|rat|string|ch|snd|rcv|fut|set|list|option|pair|prom)\\b(?!::)"
         },
         {
           "name": "storage.type.parameter.streamlog",

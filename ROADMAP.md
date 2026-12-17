@@ -365,10 +365,12 @@ through the control room and the laboratory.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`, the third `0.3.0`;
 each push after it raises the last number until `0.4.0`. The specification has versions of
-its own and is at v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with three errata corrected):
-negated calls and aggregates in pure clauses, stratification, and a wider fragment for
-`tabled all` and `@gpu all`, with relations as arguments and values computed outside
-recursion. `0.3.0` implements all of it, on both machines and every device. The path below
+its own and is at v0.13 (2026-12-17): channels that close, promises carried by messages,
+and groups of tasks that report one outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
+three errata corrected) brought negated calls and aggregates in pure clauses,
+stratification, and a wider fragment for `tabled all` and `@gpu all`, with relations as
+arguments and values computed outside recursion. `0.3.0` implements all of v0.12.1, on both
+machines and every device; `0.3.7` reads and checks v0.13, and 0.4 runs it. The path below
 would take the specification through more versions to a closed one; how they are cut is its
 author's decision. No release has a date, and Beta takes the time that its claim takes.
 
@@ -500,7 +502,9 @@ What 0.3 leaves:
 assistants.
 
 **For the specification: failure and capabilities, issued as v0.13 on 2026-12-17**, upon
-the implementation's proposal. A v0.12 program keeps its meaning.
+the implementation's proposal. A v0.12 program keeps its meaning. Its syntax and checker
+are in `0.3.7`; the reference machine, the parallel runtime and the proofs of the process
+layer follow, in that order.
 
 - **Closing channels** (§6, item 2). A channel has a send end and a receive end. It closes
   when no task can reach a send end any more: its receivers then see the end of the stream,

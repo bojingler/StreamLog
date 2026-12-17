@@ -134,7 +134,7 @@ impl Clause<'_> {
             Term::Ctor(_, args) => args.is_empty(),
             // An ascription is removed before the program runs (§1.3).
             Term::Asc(b) => self.simple(&b.0),
-            Term::Name(_) | Term::Set(_) | Term::Tup(_) => false,
+            Term::Name(_) | Term::End(..) | Term::Set(_) | Term::Tup(_) => false,
         }
     }
 
@@ -352,7 +352,7 @@ fn query_needing(
                     }
                     stack.push(rest);
                 }
-                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
                     stack.push(a);
                     stack.push(b);
                 }

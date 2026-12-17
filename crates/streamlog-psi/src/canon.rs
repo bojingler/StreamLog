@@ -94,6 +94,7 @@ impl Mapper for Renamer {
         match t {
             Term::Var(x) => Term::Var(self.var(x)),
             Term::Name(n) => Term::Name(self.name(n)),
+            Term::End(n, p) => Term::End(self.name(n), *p),
             Term::Ctor(c, args) => Term::Ctor(c.clone(), args.iter().map(|a| self.term(a)).collect()),
             Term::Tup(args) => Term::Tup(args.iter().map(|a| self.term(a)).collect()),
             Term::Asc(b) => Term::Asc(Box::new((self.term(&b.0), b.1.clone()))),

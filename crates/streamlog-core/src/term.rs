@@ -20,7 +20,10 @@ pub enum Ty {
     /// A type parameter (§1.9): its name as written without the mark, and whether it is
     /// name-free (`⋄α`). The mark is part of the spelling: `α` and `⋄α` are different.
     Param(Symbol, bool),
-    Ch(Box<Ty>),
+    /// `ch(μ)`, `snd(μ)` or `rcv(μ)` (§1.2, v0.13): which ends the type gives, and the
+    /// message type `μ = τ ; prom(σ₁), …, prom(σₙ)` as `[τ, σ₁, …, σₙ]` (never empty; just
+    /// `[τ]` for a message that is a value).
+    Ch(Ends, Vec<Ty>),
     Fut(Box<Ty>),
     Set(Box<Ty>),
     /// An unknown of type inference: the checker and the KL1 front-end use it while they
@@ -28,9 +31,118 @@ pub enum Ty {
     Meta(u32),
 }
 
+/// A message type `μ = τ ; prom(σ₁), …, prom(σₙ)` (§1.2, v0.13): the value type of the
+/// messages and the types of the capabilities each carries (none for a value message, the
+/// channel type of v0.12).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Msg {
+    pub value: Ty,
+    pub caps: Vec<Ty>,
+}
+
+impl Msg {
+    /// A message that is a value: `μ = τ`.
+    pub fn value(t: Ty) -> Msg {
+        Msg { value: t, caps: Vec::new() }
+    }
+    /// The channel type with the given ends and this message type.
+    pub fn chan(&self, ends: Ends) -> Ty {
+        let mut msg = Vec::with_capacity(1 + self.caps.len());
+        msg.push(self.value.clone());
+        msg.extend(self.caps.iter().cloned());
+        Ty::Ch(ends, msg)
+    }
+    /// The message type of a channel type.
+    pub fn of(ty: &Ty) -> Option<(Ends, Msg)> {
+        match ty {
+            Ty::Ch(e, msg) if !msg.is_empty() => {
+                Some((*e, Msg { value: msg[0].clone(), caps: msg[1..].to_vec() }))
+            }
+            _ => None,
+        }
+    }
+    /// Maps every type in it.
+    pub fn map_tys(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Msg {
+        Msg { value: f(&self.value), caps: self.caps.iter().map(f).collect() }
+    }
+}
+
+/// Which ends a channel type gives (§1.2, v0.13): `ch(μ)` both, through the channel's one
+/// name; `snd(μ)` the send end; `rcv(μ)` the receive end.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Ends {
+    Both,
+    Send,
+    Recv,
+}
+
+impl Ends {
+    /// `ch`, `snd` or `rcv`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Ends::Both => "ch",
+            Ends::Send => "snd",
+            Ends::Recv => "rcv",
+        }
+    }
+}
+
+/// One end of a channel, `c⁺` or `c⁻` (§1.3, v0.13).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Pole {
+    /// `c⁺`, the send end
+    Send,
+    /// `c⁻`, the receive end
+    Recv,
+}
+
+impl Pole {
+    /// The type of channel this end gives.
+    pub fn ends(self) -> Ends {
+        match self {
+            Pole::Send => Ends::Send,
+            Pole::Recv => Ends::Recv,
+        }
+    }
+    /// `⁺` or `⁻`.
+    pub fn mark(self) -> &'static str {
+        match self {
+            Pole::Send => "⁺",
+            Pole::Recv => "⁻",
+        }
+    }
+    /// `^+` or `^-`.
+    pub fn ascii(self) -> &'static str {
+        match self {
+            Pole::Send => "^+",
+            Pole::Recv => "^-",
+        }
+    }
+}
+
 impl Ty {
+    /// `ch(τ)`, the channel type of v0.12: both ends, messages that are values.
     pub fn ch(t: Ty) -> Ty {
-        Ty::Ch(Box::new(t))
+        Ty::Ch(Ends::Both, vec![t])
+    }
+    /// A channel type with given ends and message type `[τ, σ₁, …]`.
+    pub fn chan(ends: Ends, msg: Vec<Ty>) -> Ty {
+        debug_assert!(!msg.is_empty());
+        Ty::Ch(ends, msg)
+    }
+    /// The value type of the messages of a channel type.
+    pub fn payload(&self) -> Option<&Ty> {
+        match self {
+            Ty::Ch(_, msg) => msg.first(),
+            _ => None,
+        }
+    }
+    /// The types of the capabilities a message of a channel type carries.
+    pub fn msg_caps(&self) -> &[Ty] {
+        match self {
+            Ty::Ch(_, msg) if !msg.is_empty() => &msg[1..],
+            _ => &[],
+        }
     }
     pub fn fut(t: Ty) -> Ty {
         Ty::Fut(Box::new(t))
@@ -50,8 +162,8 @@ impl Ty {
     /// The types directly below this one.
     pub fn children(&self) -> &[Ty] {
         match self {
-            Ty::Data(_, args) => args,
-            Ty::Ch(t) | Ty::Fut(t) | Ty::Set(t) => std::slice::from_ref(&**t),
+            Ty::Data(_, args) | Ty::Ch(_, args) => args,
+            Ty::Fut(t) | Ty::Set(t) => std::slice::from_ref(&**t),
             Ty::Int | Ty::Rat | Ty::Str | Ty::Param(..) | Ty::Meta(_) => &[],
         }
     }
@@ -86,11 +198,40 @@ impl Ty {
         }
         match self {
             Ty::Data(d, args) => Ty::Data(d.clone(), args.iter().map(|t| t.map(f)).collect()),
-            Ty::Ch(t) => Ty::ch(t.map(f)),
+            Ty::Ch(e, msg) => Ty::Ch(*e, msg.iter().map(|t| t.map(f)).collect()),
             Ty::Fut(t) => Ty::fut(t.map(f)),
             Ty::Set(t) => Ty::set(t.map(f)),
             other => other.clone(),
         }
+    }
+
+    /// `std::error`, the type of the errors of v0.13 (§1.9).
+    pub fn error() -> Ty {
+        Ty::Data(Symbol::new("std::error"), Vec::new())
+    }
+
+    /// `std::outcome`, what a group reports (§1.9, v0.13).
+    pub fn outcome() -> Ty {
+        Ty::Data(Symbol::new("std::outcome"), Vec::new())
+    }
+
+    /// The first construct of specification v0.13 in the type, if any: an end type `snd` or
+    /// `rcv`, a message type with capabilities, or a type of the prelude of v0.13
+    /// (`std::outcome`, `std::error`).
+    pub fn v013_feature(&self) -> Option<&'static str> {
+        let mut found = None;
+        self.any(&mut |t| {
+            found = match t {
+                Ty::Ch(Ends::Send | Ends::Recv, _) => Some("an end type `snd` or `rcv`"),
+                Ty::Ch(_, msg) if msg.len() > 1 => Some("a channel whose messages carry capabilities"),
+                Ty::Data(d, _) if d.as_str().starts_with("std::") => {
+                    Some("the type `std::outcome` or `std::error`")
+                }
+                _ => None,
+            };
+            found.is_some()
+        });
+        found
     }
 
     /// The type under an instance substitution, given as parameter–type pairs (§1.9).
@@ -143,6 +284,8 @@ pub enum Term {
     Str(Arc<str>),
     Ctor(Ctor, Vec<Term>),
     Name(Name),
+    /// An end `c⁺` or `c⁻` of the channel `c` (§1.3, v0.13): a name of its own, like `c`.
+    End(Name, Pole),
     /// A set value: ascending in `≺`, without duplicates, elements name-free values.
     /// Construct with [`Term::set`].
     Set(Arc<[Term]>),
@@ -228,7 +371,7 @@ impl Term {
 
     pub fn collect_names(&self, out: &mut BTreeSet<Name>) {
         self.any_subterm(true, |t| {
-            if let Term::Name(n) = t {
+            if let Term::Name(n) | Term::End(n, _) = t {
                 out.insert(n.clone());
             }
             false
@@ -237,7 +380,7 @@ impl Term {
 
     /// A name-free value: a ground term in which no channel or future name occurs (§1.2).
     pub fn is_name_free_value(&self) -> bool {
-        !self.any_subterm(true, |t| matches!(t, Term::Var(_) | Term::Name(_)))
+        !self.any_subterm(true, |t| matches!(t, Term::Var(_) | Term::Name(_) | Term::End(..)))
     }
 
     pub fn occurs(&self, x: &Var) -> bool {
@@ -259,6 +402,7 @@ impl Term {
     pub fn map_names(&self, f: &mut dyn FnMut(&Name) -> Name) -> Term {
         self.rebuild(&mut |t| match t {
             Term::Name(n) => Some(Term::Name(f(n))),
+            Term::End(n, p) => Some(Term::End(f(n), *p)),
             Term::Ctor(..) | Term::Tup(_) => None,
             atom => Some(atom.clone_atom()),
         })
@@ -271,7 +415,7 @@ impl Term {
             Term::Ctor(_, args) | Term::Tup(args) => args.as_slice(),
             Term::Set(elems) => &elems[..],
             Term::Asc(b) => std::slice::from_ref(&b.0),
-            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => &[],
+            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => &[],
         }
     }
 
@@ -319,6 +463,7 @@ impl Term {
             Term::Rat(q) => Term::Rat(q.clone()),
             Term::Str(s) => Term::Str(s.clone()),
             Term::Name(n) => Term::Name(n.clone()),
+            Term::End(n, p) => Term::End(n.clone(), *p),
             Term::Set(elems) => Term::Set(elems.clone()),
             Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => self.clone(),
         }
@@ -386,7 +531,9 @@ impl Term {
             Term::Ctor(_, args) | Term::Tup(args) => !args.is_empty(),
             Term::Set(elems) => !elems.is_empty(),
             Term::Asc(_) => true,
-            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => false,
+            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {
+                false
+            }
         }
     }
 
@@ -401,6 +548,7 @@ impl Term {
             Term::Set(_) => 5,
             Term::Tup(_) => 6,
             Term::Rat(_) => 7,
+            Term::End(..) => 9,
             Term::Asc(_) => 8,
         }
     }
@@ -438,7 +586,8 @@ impl Drop for Term {
                     }
                 }
                 Term::Asc(b) => into.push(std::mem::replace(&mut b.0, Term::Int(Integer::ZERO))),
-                Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => {}
+                Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {
+                }
             }
         }
         if !self.subterms().iter().any(Term::is_compound) {
@@ -463,6 +612,7 @@ impl PartialEq for Term {
                 (Term::Rat(x), Term::Rat(y)) => x == y,
                 (Term::Str(x), Term::Str(y)) => x == y,
                 (Term::Name(x), Term::Name(y)) => x == y,
+                (Term::End(x, p), Term::End(y, q)) => x == y && p == q,
                 (Term::Asc(x), Term::Asc(y)) => x.1 == y.1,
                 (Term::Ctor(c, xs), Term::Ctor(d, ys)) => c == d && xs.len() == ys.len(),
                 (Term::Tup(xs), Term::Tup(ys)) => xs.len() == ys.len(),
@@ -539,6 +689,7 @@ impl Ord for Term {
             (Term::Rat(x), Term::Rat(y)) => Step::Decided((x.num(), x.den()).cmp(&(y.num(), y.den()))),
             (Term::Str(x), Term::Str(y)) => Step::Decided(x.cmp(y)),
             (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
+            (Term::End(x, p), Term::End(y, q)) => Step::Decided((x, p).cmp(&(y, q))),
             (Term::Asc(x), Term::Asc(y)) => match x.1.cmp(&y.1) {
                 Ordering::Equal => Step::Sequences(std::slice::from_ref(&x.0), std::slice::from_ref(&y.0)),
                 other => Step::Decided(other),
@@ -571,6 +722,7 @@ impl Hash for Term {
                 Term::Rat(q) => q.hash(state),
                 Term::Str(s) => s.hash(state),
                 Term::Name(n) => n.hash(state),
+                Term::End(n, p) => (n, p).hash(state),
                 Term::Ctor(c, _) => c.hash(state),
                 Term::Asc(b) => b.1.hash(state),
                 Term::Set(_) | Term::Tup(_) => {}
@@ -625,6 +777,10 @@ impl std::fmt::Debug for Term {
                     write!(f, "Name({n:?})")?;
                     continue;
                 }
+                Term::End(n, p) => {
+                    write!(f, "End({n:?}, {p:?})")?;
+                    continue;
+                }
                 Term::Ctor(c, args) => {
                     write!(f, "Ctor({c:?}, [")?;
                     args.as_slice()
@@ -658,6 +814,7 @@ fn rank(t: &Term) -> u8 {
         Term::Set(_) => 3,
         Term::Tup(_) => 4,
         Term::Name(_) => 5,
+        Term::End(..) => 8,
         Term::Var(_) => 6,
         Term::Asc(_) => 7,
     }
@@ -689,6 +846,7 @@ pub fn canon_cmp(a: &Term, b: &Term) -> Ordering {
         (Term::Set(xs), Term::Set(ys)) => Step::Sequences(xs, ys),
         (Term::Tup(xs), Term::Tup(ys)) => Step::Sequences(xs, ys),
         (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
+        (Term::End(x, p), Term::End(y, q)) => Step::Decided((x, p).cmp(&(y, q))),
         (Term::Var(x), Term::Var(y)) => Step::Decided(x.cmp(y)),
         _ => Step::Decided(rank(a).cmp(&rank(b))),
     })

@@ -19,7 +19,7 @@ fn component_in_fragment(p: &Proc) -> Result<(), String> {
         Proc::Act(action, rest) => {
             match action {
                 Action::All(..) | Action::Unify(..) => {}
-                Action::Send(Term::Name(Name::Ext(_)), _) => {}
+                Action::Send(Term::Name(Name::Ext(_)), _, _) => {}
                 Action::Wait(Term::Name(_), _) | Action::Bind(Cap::Fut(_), _) => {}
                 other => {
                     return Err(format!(
@@ -31,6 +31,7 @@ fn component_in_fragment(p: &Proc) -> Result<(), String> {
             component_in_fragment(rest)
         }
         Proc::If(..) => Err("`if` is outside the fragment of the controlled harness".into()),
+        Proc::On(..) => Err("`on` is outside the fragment of the controlled harness".into()),
         Proc::Par(..) => {
             Err("`|` inside a component is outside the fragment of the controlled harness".into())
         }

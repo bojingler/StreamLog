@@ -4,7 +4,7 @@ use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
 use crate::proc::{Action, Actual, Aggregate, AllKind, Cap, Goal, Proc, Query};
 use crate::program::{Include, PredKind, Program, WrittenBody, WrittenClause};
-use crate::term::{Mode, ParamTy, Term, Ty};
+use crate::term::{Mode, Msg, ParamTy, Term, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
@@ -116,11 +116,29 @@ impl Printer {
                 format!("{d}({})", args.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "))
             }
             Ty::Param(a, nf) => self.param(a, *nf),
-            Ty::Ch(t) => format!("ch({})", self.ty(t)),
+            Ty::Ch(e, msg) => {
+                let caps: Vec<String> = msg[1..].iter().map(|t| format!("prom({})", self.ty(t))).collect();
+                let value = msg.first().map(|t| self.ty(t)).unwrap_or_default();
+                if caps.is_empty() {
+                    format!("{}({value})", e.word())
+                } else {
+                    format!("{}({value} ; {})", e.word(), caps.join(", "))
+                }
+            }
             Ty::Fut(t) => format!("fut({})", self.ty(t)),
             Ty::Set(t) => format!("set({})", self.ty(t)),
             // An unknown of inference shows as a hole in a diagnostic.
             Ty::Meta(_) => "?".into(),
+        }
+    }
+
+    /// A message type `τ` or `τ ; prom(σ₁), …` (§1.2, v0.13).
+    pub fn msg(&self, m: &Msg) -> String {
+        if m.caps.is_empty() {
+            self.ty(&m.value)
+        } else {
+            let caps: Vec<String> = m.caps.iter().map(|t| format!("prom({})", self.ty(t))).collect();
+            format!("{} ; {}", self.ty(&m.value), caps.join(", "))
         }
     }
 
@@ -251,6 +269,12 @@ impl Printer {
                 Term::Name(n) => {
                     let v = self.name(n);
                     out.push_str(&v);
+                    continue;
+                }
+                Term::End(n, p) => {
+                    let v = self.name(n);
+                    out.push_str(&v);
+                    out.push_str(if self.style == Style::Unicode { p.mark() } else { p.ascii() });
                     continue;
                 }
                 Term::Ctor(c, args) => {
@@ -387,13 +411,24 @@ impl Printer {
     pub fn action(&mut self, a: &Action) -> String {
         let (open, close) = if self.style == Style::Unicode { ("⟨", "⟩") } else { ("<", ">") };
         match a {
-            Action::Send(k, t) => format!("{}{open}{}{close}", self.term(k), self.term(t)),
-            Action::Recv(k, x) => format!("{}({})", self.term(k), self.var(x)),
+            Action::Send(k, t, ws) if ws.is_empty() => {
+                format!("{}{open}{}{close}", self.term(k), self.term(t))
+            }
+            Action::Send(k, t, ws) => {
+                let ws: Vec<String> = ws.iter().map(|w| self.cap(w)).collect();
+                format!("{}{open}{} ; {}{close}", self.term(k), self.term(t), ws.join(", "))
+            }
+            Action::Recv(k, x, ys) if ys.is_empty() => format!("{}({})", self.term(k), self.var(x)),
+            Action::Recv(k, x, ys) => {
+                let ys: Vec<String> = ys.iter().map(|y| self.var(y)).collect();
+                format!("{}({} ; {})", self.term(k), self.var(x), ys.join(", "))
+            }
             Action::Unify(a, b) => format!("({} = {})", self.term(a), self.term(b)),
             Action::Bind(w, t) => format!("({} := {})", self.cap(w), self.term(t)),
             Action::Wait(k, x) => format!("wait {}({})", self.term(k), self.var(x)),
             Action::Call(q, es) => format!("{q}({})", self.actuals(es)),
             Action::Spawn(q, es) => format!("spawn {q}({})", self.actuals(es)),
+            Action::Group(w, q, es) => format!("group {} {q}({})", self.cap(w), self.actuals(es)),
             Action::Once(q) => format!("once {}", self.once_query(q)),
             Action::All(kind, d, t, q) => {
                 let op = match kind {
@@ -414,9 +449,18 @@ impl Printer {
                 format!("if {} then {} else {}", self.query(q), self.proc(p1), self.proc(p2))
             }
             Proc::Par(p, q) => format!("( {} | {} )", self.proc(p), self.proc(q)),
-            Proc::NewChan(c, ty, cap, p) => {
+            Proc::On(k, x, ys, p1, p2) => {
+                let binders = if ys.is_empty() {
+                    self.var(x)
+                } else {
+                    let ys: Vec<String> = ys.iter().map(|y| self.var(y)).collect();
+                    format!("{} ; {}", self.var(x), ys.join(", "))
+                };
+                format!("on {}({binders}) then {} else {}", self.term(k), self.proc(p1), self.proc(p2))
+            }
+            Proc::NewChan(c, msg, cap, p) => {
                 let kw = if self.style == Style::Unicode { "ν" } else { "new " };
-                format!("({kw}{}:{}, {cap}) {}", self.name(c), self.ty(ty), self.proc(p))
+                format!("({kw}{}:{}, {cap}) {}", self.name(c), self.msg(msg), self.proc(p))
             }
             Proc::NewFut(f, ty, p) => {
                 let kw = if self.style == Style::Unicode { "ν" } else { "new " };

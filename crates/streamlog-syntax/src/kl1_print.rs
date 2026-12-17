@@ -9,7 +9,7 @@ use std::fmt::Write;
 use streamlog_core::notation::{self, Cmp};
 use streamlog_core::{
     ANONYMOUS, Action, Actual, AllKind, Cap, Goal, Include, Mode, Name, ParamTy, PredKind, Proc, Program,
-    Query, Symbol, Term, Ty, WrittenBody, WrittenClause,
+    Query, Symbol, Term, Ty, Var, WrittenBody, WrittenClause,
 };
 
 /// A printer for one clause. Variables and bound names are capitalised; a second binder
@@ -42,10 +42,19 @@ fn ty(t: &Ty) -> String {
         Ty::Data(d, args) => format!("{d}({})", args.iter().map(ty).collect::<Vec<_>>().join(", ")),
         Ty::Param(a, nf) => streamlog_core::param_to_string(a, *nf),
         Ty::Meta(_) => "?".into(),
-        Ty::Ch(t) => format!("ch({})", ty(t)),
+        Ty::Ch(e, msg) => format!("{}({})", e.word(), msg_ty(&msg[0], &msg[1..])),
         Ty::Fut(t) => format!("fut({})", ty(t)),
         Ty::Set(t) => format!("set({})", ty(t)),
     }
+}
+
+/// A message type `τ` or `τ ; prom(σ₁), …` (v0.13).
+fn msg_ty(value: &Ty, caps: &[Ty]) -> String {
+    if caps.is_empty() {
+        return ty(value);
+    }
+    let caps: Vec<String> = caps.iter().map(|t| format!("prom({})", ty(t))).collect();
+    format!("{} ; {}", ty(value), caps.join(", "))
 }
 
 impl Printer {
@@ -113,6 +122,7 @@ impl Printer {
             Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
             Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
             Term::Name(n) => self.name(n),
+            Term::End(n, p) => format!("{}{}", self.name(n), p.mark()),
             Term::Set(elems) => format!("{{{}}}", self.terms(elems)),
             Term::Tup(args) => format!("tup({})", self.terms(args)),
         }
@@ -170,13 +180,18 @@ impl Printer {
 
     fn action(&mut self, a: &Action) -> String {
         match a {
-            Action::Send(k, t) => format!("{} ! {}", self.term(k), self.term(t)),
-            Action::Recv(k, x) => format!("{} ? {}", self.term(k), self.spelled(&x.base, x.id)),
+            Action::Send(k, t, ws) if ws.is_empty() => format!("{} ! {}", self.term(k), self.term(t)),
+            Action::Send(k, t, ws) => {
+                let ws: Vec<String> = ws.iter().map(|w| self.cap(w)).collect();
+                format!("{} ! ({} ; {})", self.term(k), self.term(t), ws.join(", "))
+            }
+            Action::Recv(k, x, ys) => format!("{} ? {}", self.term(k), self.receive_binders(x, ys)),
             Action::Unify(a, b) => format!("{} = {}", self.term(a), self.term(b)),
             Action::Bind(w, t) => format!("{} := {}", self.cap(w), self.term(t)),
             Action::Wait(k, x) => format!("wait({}, {})", self.term(k), self.spelled(&x.base, x.id)),
             Action::Call(q, es) => format!("{q}({})", self.actuals(es)),
             Action::Spawn(q, es) => format!("spawn {q}({})", self.actuals(es)),
+            Action::Group(w, q, es) => format!("group {} {q}({})", self.cap(w), self.actuals(es)),
             Action::Once(q) => format!("once {}", self.once_query(q)),
             Action::All(kind, d, t, q) => {
                 let op = match kind {
@@ -187,6 +202,16 @@ impl Printer {
                 format!("{} = {op}({} : {})", self.term(d), self.term(t), self.query(q))
             }
         }
+    }
+
+    /// The binders of a receive: `X`, or `(X ; Y₁, …)` with capabilities (v0.13).
+    fn receive_binders(&mut self, x: &Var, ys: &[Var]) -> String {
+        let x = self.spelled(&x.base, x.id);
+        if ys.is_empty() {
+            return x;
+        }
+        let ys: Vec<String> = ys.iter().map(|y| self.spelled(&y.base, y.id)).collect();
+        format!("({x} ; {})", ys.join(", "))
     }
 
     /// The goals of a sequence; `if` and `|` end it.
@@ -201,8 +226,17 @@ impl Printer {
                 out.push(format!("if {} then {} else {}", self.query(q), self.proc(p1), self.proc(p2)));
             }
             Proc::Par(p, q) => out.push(format!("( {} | {} )", self.proc(p), self.proc(q))),
-            Proc::NewChan(c, t, capacity, rest) => {
-                out.push(format!("new {} : ch({}, {capacity})", self.name(c), ty(t)));
+            Proc::On(k, x, ys, p1, p2) => {
+                let binders = self.receive_binders(x, ys);
+                out.push(format!(
+                    "on {} ? {binders} then {} else {}",
+                    self.term(k),
+                    self.proc(p1),
+                    self.proc(p2)
+                ));
+            }
+            Proc::NewChan(c, m, capacity, rest) => {
+                out.push(format!("new {} : ch({}, {capacity})", self.name(c), msg_ty(&m.value, &m.caps)));
                 self.goals(rest, out);
             }
             Proc::NewFut(f, t, rest) => {

@@ -32,6 +32,7 @@ pub(crate) enum Lit {
 pub(crate) fn pat(t: &STerm, decls: &Decls, is_var: &dyn Fn(&str) -> bool) -> Option<Pat> {
     Some(match t {
         STerm::Ident(name, _) if is_var(name) => Pat::Any,
+        STerm::End(..) => return None,
         STerm::Ident(name, _) => ctor(name, Vec::new(), decls)?,
         STerm::App(name, args, _) => {
             let args = args.iter().map(|a| pat(a, decls, is_var)).collect::<Option<Vec<_>>>()?;

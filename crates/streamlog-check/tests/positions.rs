@@ -34,7 +34,7 @@ fn proc_nodes(p: &Proc) -> usize {
             | Proc::NewChan(_, _, _, rest)
             | Proc::NewFut(_, _, rest)
             | Proc::Exists(_, _, rest) => stack.push(rest),
-            Proc::If(_, a, b) | Proc::Par(a, b) => {
+            Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
                 stack.push(a);
                 stack.push(b);
             }

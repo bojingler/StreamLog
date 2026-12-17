@@ -1,7 +1,7 @@
 //! Pure goals and processes (spec §1.4, §1.5) and continuation threading `▹` (§1.7).
 
 use crate::ids::{Name, Symbol, Var};
-use crate::term::{Term, Ty};
+use crate::term::{Msg, Term, Ty};
 use std::collections::BTreeSet;
 
 /// A pure query `p(ū)`.
@@ -148,10 +148,11 @@ pub enum AllKind {
 /// Actions `act` (§1.5).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Action {
-    /// `k⟨t⟩`
-    Send(Term, Term),
-    /// `k(x)`, binds `x`
-    Recv(Term, Var),
+    /// `k⟨t ; w₁, …, wₙ⟩` (§1.5, v0.13): the capabilities `w̄` go with the message; none
+    /// for `k⟨t⟩`
+    Send(Term, Term, Vec<Cap>),
+    /// `k(x ; y₁, …, yₙ)`, binds `x` and the promise variables `ȳ`; `k(x)` for `n = 0`
+    Recv(Term, Var, Vec<Var>),
     /// `t₁ = t₂`
     Unify(Term, Term),
     /// `w := t`
@@ -162,6 +163,9 @@ pub enum Action {
     Call(Symbol, Vec<Actual>),
     /// `spawn q(e₁,…,eₙ)`
     Spawn(Symbol, Vec<Actual>),
+    /// `group w q(e₁,…,eₙ)` (§1.5, v0.13): the call in a new task and a new group, which
+    /// resolves `w` with its outcome
+    Group(Cap, Symbol, Vec<Actual>),
     /// `once p(ū)`
     Once(Query),
     /// `d = all(t : p(ū))` and its two variants: destination, template, query.
@@ -186,8 +190,11 @@ pub enum Proc {
     Act(Action, Box<Proc>),
     If(Query, Box<Proc>, Box<Proc>),
     Par(Box<Proc>, Box<Proc>),
-    /// `(νc:τ, κ) P`
-    NewChan(Name, Ty, u32, Box<Proc>),
+    /// `on k(x ; ȳ) then P else Q` (§1.5, v0.13): `P` with a message, binding `x` and `ȳ`
+    /// in `P` only; `Q` at the end of the stream
+    On(Term, Var, Vec<Var>, Box<Proc>, Box<Proc>),
+    /// `(νc:μ, κ) P`, binds `c`, `c⁺` and `c⁻`; `μ` is the message type of the channel
+    NewChan(Name, Msg, u32, Box<Proc>),
     /// `(νφ:τ) P`, binds `φ` and `φ!`
     NewFut(Name, Ty, Box<Proc>),
     /// `(∃x:τ) P`
@@ -354,13 +361,15 @@ impl Action {
     /// a receive or a `wait` is announced between the two.
     fn map(&self, m: &mut dyn Mapper) -> Action {
         match self {
-            Action::Send(k, t) => {
+            Action::Send(k, t, ws) => {
                 let k = m.term(k);
-                Action::Send(k, m.term(t))
+                let t = m.term(t);
+                Action::Send(k, t, ws.iter().map(|w| m.cap(w)).collect())
             }
-            Action::Recv(k, x) => {
+            Action::Recv(k, x, ys) => {
                 let k = m.term(k);
-                Action::Recv(k, m.bind_var(x))
+                let x = m.bind_var(x);
+                Action::Recv(k, x, ys.iter().map(|y| m.bind_var(y)).collect())
             }
             Action::Unify(a, b) => {
                 let a = m.term(a);
@@ -376,6 +385,10 @@ impl Action {
             }
             Action::Call(q, es) => Action::Call(q.clone(), es.iter().map(|e| e.map(m)).collect()),
             Action::Spawn(q, es) => Action::Spawn(q.clone(), es.iter().map(|e| e.map(m)).collect()),
+            Action::Group(w, q, es) => {
+                let w = m.cap(w);
+                Action::Group(w, q.clone(), es.iter().map(|e| e.map(m)).collect())
+            }
             Action::Once(q) => Action::Once(q.map(m)),
             Action::All(kind, d, t, q) => {
                 let d = m.term(d);
@@ -392,11 +405,21 @@ impl Action {
             Actual::Cap(c) => Part::Cap(c),
         };
         match self {
-            Action::Send(a, b) | Action::Unify(a, b) => {
+            Action::Send(a, b, ws) => {
+                f(Part::Term(a));
+                f(Part::Term(b));
+                ws.iter().for_each(|w| f(Part::Cap(w)));
+            }
+            Action::Unify(a, b) => {
                 f(Part::Term(a));
                 f(Part::Term(b));
             }
-            Action::Recv(k, x) | Action::Wait(k, x) => {
+            Action::Recv(k, x, ys) => {
+                f(Part::Term(k));
+                f(Part::BindVar(x));
+                ys.iter().for_each(|y| f(Part::BindVar(y)));
+            }
+            Action::Wait(k, x) => {
                 f(Part::Term(k));
                 f(Part::BindVar(x));
             }
@@ -405,6 +428,10 @@ impl Action {
                 f(Part::Term(t));
             }
             Action::Call(_, es) | Action::Spawn(_, es) => es.iter().for_each(|e| f(actual(e))),
+            Action::Group(w, _, es) => {
+                f(Part::Cap(w));
+                es.iter().for_each(|e| f(actual(e)));
+            }
             Action::Once(q) => q.args.iter().for_each(|t| f(Part::Term(t))),
             Action::All(_, d, t, q) => {
                 f(Part::Term(d));
@@ -417,7 +444,7 @@ impl Action {
     /// The variable bound by the action in its continuation: `bv(act)` (§1.7).
     pub fn bound_var(&self) -> Option<&Var> {
         match self {
-            Action::Recv(_, x) | Action::Wait(_, x) => Some(x),
+            Action::Recv(_, x, _) | Action::Wait(_, x) => Some(x),
             _ => None,
         }
     }
@@ -449,10 +476,17 @@ impl Proc {
                 let p = p.map(m);
                 Proc::Par(Box::new(p), Box::new(q.map(m)))
             }
-            Proc::NewChan(c, ty, cap, p) => {
+            Proc::On(k, x, ys, p, q) => {
+                let k = m.term(k);
+                let x = m.bind_var(x);
+                let ys = ys.iter().map(|y| m.bind_var(y)).collect();
+                let p = p.map(m);
+                Proc::On(k, x, ys, Box::new(p), Box::new(q.map(m)))
+            }
+            Proc::NewChan(c, msg, cap, p) => {
                 let c = m.bind_name(c);
-                let ty = m.ty(ty);
-                Proc::NewChan(c, ty, *cap, Box::new(p.map(m)))
+                let msg = msg.map_tys(&mut |t| m.ty(t));
+                Proc::NewChan(c, msg, *cap, Box::new(p.map(m)))
             }
             Proc::NewFut(f, ty, p) => {
                 let f = m.bind_name(f);
@@ -479,6 +513,13 @@ impl Proc {
                 Proc::If(q.clone(), Box::new(p1.thread(cont)?), Box::new(p2.thread(cont)?))
             }
             Proc::Par(..) => return None,
+            Proc::On(k, x, ys, p1, p2) => Proc::On(
+                k.clone(),
+                x.clone(),
+                ys.clone(),
+                Box::new(p1.thread(cont)?),
+                Box::new(p2.thread(cont)?),
+            ),
             Proc::NewChan(c, ty, cap, p) => {
                 Proc::NewChan(c.clone(), ty.clone(), *cap, Box::new(p.thread(cont)?))
             }
@@ -494,7 +535,7 @@ impl Proc {
             Proc::Act(_, p) | Proc::NewChan(_, _, _, p) | Proc::NewFut(_, _, p) | Proc::Exists(_, _, p) => {
                 p.is_sequential()
             }
-            Proc::If(_, p1, p2) => p1.is_sequential() && p2.is_sequential(),
+            Proc::If(_, p1, p2) | Proc::On(_, _, _, p1, p2) => p1.is_sequential() && p2.is_sequential(),
             Proc::Par(..) => false,
         }
     }
@@ -513,7 +554,16 @@ impl Proc {
                 Proc::Act(a, p) => {
                     match a {
                         Action::Bind(w, _) => cap(w, out),
+                        Action::Send(_, _, ws) => ws.iter().for_each(|w| cap(w, out)),
                         Action::Call(_, es) | Action::Spawn(_, es) => {
+                            for e in es {
+                                if let Actual::Cap(c) = e {
+                                    cap(c, out);
+                                }
+                            }
+                        }
+                        Action::Group(w, _, es) => {
+                            cap(w, out);
                             for e in es {
                                 if let Actual::Cap(c) = e {
                                     cap(c, out);
@@ -524,7 +574,7 @@ impl Proc {
                     }
                     go(p, out);
                 }
-                Proc::If(_, p1, p2) | Proc::Par(p1, p2) => {
+                Proc::If(_, p1, p2) | Proc::Par(p1, p2) | Proc::On(_, _, _, p1, p2) => {
                     go(p1, out);
                     go(p2, out);
                 }
@@ -575,7 +625,7 @@ impl Proc {
         self.walk(&mut |part| match part {
             Part::Term(t) => {
                 t.any_subterm(true, |u| {
-                    if let Term::Name(n) = u {
+                    if let Term::Name(n) | Term::End(n, _) = u {
                         if !bound.contains(n) {
                             free.insert(n.clone());
                         }
@@ -616,6 +666,13 @@ impl Proc {
                     todo.push(p2);
                     todo.push(p1);
                 }
+                Proc::On(k, x, ys, p1, p2) => {
+                    f(Part::Term(k));
+                    f(Part::BindVar(x));
+                    ys.iter().for_each(|y| f(Part::BindVar(y)));
+                    todo.push(p2);
+                    todo.push(p1);
+                }
                 Proc::NewChan(n, _, _, rest) | Proc::NewFut(n, _, rest) => {
                     f(Part::BindName(n));
                     todo.push(rest);
@@ -626,6 +683,60 @@ impl Proc {
                 }
             }
         }
+    }
+
+    /// The first construct of specification v0.13 in the process, if any (§1.2, §1.3,
+    /// §1.5): an end `c⁺` or `c⁻`, a type `snd`, `rcv` or one whose messages carry
+    /// capabilities, a capability in a message, a conditional receive `on`, a group, or a
+    /// type of the prelude of v0.13. `None` for a process of v0.12.
+    pub fn v013_feature(&self) -> Option<&'static str> {
+        let mut found = None;
+        self.walk(&mut |part| {
+            if let (None, Part::Term(t)) = (found, part) {
+                if t.any_subterm(true, |u| matches!(u, Term::End(..))) {
+                    found = Some("a channel end");
+                }
+            }
+        });
+        if found.is_some() {
+            return found;
+        }
+        let mut todo = vec![self];
+        while let Some(p) = todo.pop() {
+            match p {
+                Proc::Nil => {}
+                Proc::Act(a, rest) => {
+                    match a {
+                        Action::Send(_, _, ws) if !ws.is_empty() => return Some("a capability in a message"),
+                        Action::Recv(_, _, ys) if !ys.is_empty() => return Some("a capability in a message"),
+                        Action::Group(..) => return Some("a group"),
+                        _ => {}
+                    }
+                    todo.push(rest);
+                }
+                Proc::On(..) => return Some("a conditional receive `on`"),
+                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::NewChan(_, msg, _, rest) => {
+                    if !msg.caps.is_empty() {
+                        return Some("a channel whose messages carry capabilities");
+                    }
+                    if let Some(what) = msg.value.v013_feature() {
+                        return Some(what);
+                    }
+                    todo.push(rest);
+                }
+                Proc::NewFut(_, ty, rest) | Proc::Exists(_, ty, rest) => {
+                    if let Some(what) = ty.v013_feature() {
+                        return Some(what);
+                    }
+                    todo.push(rest);
+                }
+            }
+        }
+        None
     }
 
     /// Replaces one name by another throughout (used when a `ν` binder is executed).
@@ -710,7 +821,7 @@ impl Proc {
                 | Proc::NewChan(_, _, _, rest)
                 | Proc::NewFut(_, _, rest)
                 | Proc::Exists(_, _, rest) => stack.push((&**rest, d + 1)),
-                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
                     stack.push((&**a, d + 1));
                     stack.push((&**b, d + 1));
                 }
@@ -729,7 +840,7 @@ impl Proc {
                 | Proc::NewChan(_, _, _, rest)
                 | Proc::NewFut(_, _, rest)
                 | Proc::Exists(_, _, rest) => stack.push(std::mem::replace(&mut **rest, Proc::Nil)),
-                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
                     stack.push(std::mem::replace(&mut **a, Proc::Nil));
                     stack.push(std::mem::replace(&mut **b, Proc::Nil));
                 }

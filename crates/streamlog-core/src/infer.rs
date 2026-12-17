@@ -53,7 +53,7 @@ pub fn name_free_decls(datas: &[DataDecl]) -> BTreeSet<Symbol> {
     fn ok(t: &Ty, set: &BTreeSet<Symbol>) -> bool {
         match t {
             Ty::Int | Ty::Rat | Ty::Str | Ty::Param(..) | Ty::Meta(_) => true,
-            Ty::Ch(_) | Ty::Fut(_) => false,
+            Ty::Ch(..) | Ty::Fut(_) => false,
             Ty::Set(t) => ok(t, set),
             Ty::Data(d, args) => set.contains(d) && args.iter().all(|t| ok(t, set)),
         }
@@ -159,12 +159,19 @@ impl<'p> Infer<'p> {
             (_, Ty::Meta(n)) => self.bind(*n, x),
             (Ty::Int, Ty::Int) | (Ty::Rat, Ty::Rat) | (Ty::Str, Ty::Str) => Ok(()),
             (Ty::Param(p, i), Ty::Param(q, j)) if p == q && i == j => Ok(()),
-            (Ty::Ch(s), Ty::Ch(t)) | (Ty::Fut(s), Ty::Fut(t)) | (Ty::Set(s), Ty::Set(t)) => {
-                self.unify(s, t).map_err(|e| match e {
-                    Clash::Mismatch(..) => mismatch(self),
-                    other => other,
-                })
+            (Ty::Ch(e, xs), Ty::Ch(f, ys)) if e == f && xs.len() == ys.len() => {
+                for (s, t) in xs.iter().zip(ys) {
+                    self.unify(s, t).map_err(|e| match e {
+                        Clash::Mismatch(..) => mismatch(self),
+                        other => other,
+                    })?;
+                }
+                Ok(())
             }
+            (Ty::Fut(s), Ty::Fut(t)) | (Ty::Set(s), Ty::Set(t)) => self.unify(s, t).map_err(|e| match e {
+                Clash::Mismatch(..) => mismatch(self),
+                other => other,
+            }),
             (Ty::Data(d, xs), Ty::Data(e, ys)) if d == e && xs.len() == ys.len() => {
                 for (s, t) in xs.iter().zip(ys) {
                     self.unify(s, t).map_err(|e| match e {
@@ -194,7 +201,7 @@ impl<'p> Infer<'p> {
                 Ok(())
             }
             Ty::Int | Ty::Rat | Ty::Str | Ty::Param(_, true) => Ok(()),
-            Ty::Param(_, false) | Ty::Ch(_) | Ty::Fut(_) => Err(()),
+            Ty::Param(_, false) | Ty::Ch(..) | Ty::Fut(_) => Err(()),
             Ty::Set(e) => self.name_free_inner(&e),
             Ty::Data(d, args) => {
                 if !self.nf_decls.contains(&d) {
@@ -247,7 +254,7 @@ impl<'p> Infer<'p> {
             Ty::Meta(m) => matches!(self.slots[m as usize], Slot::Free { name_free: true, .. }),
             Ty::Int | Ty::Rat | Ty::Str => true,
             Ty::Param(_, nf) => nf,
-            Ty::Ch(_) | Ty::Fut(_) => false,
+            Ty::Ch(..) | Ty::Fut(_) => false,
             Ty::Set(e) => self.name_free(&e),
             Ty::Data(d, args) => self.nf_decls.contains(&d) && args.iter().all(|a| self.name_free(a)),
         }

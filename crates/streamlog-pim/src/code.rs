@@ -343,6 +343,8 @@ fn closed(t: &Term) -> bool {
     match t {
         Term::Var(_) | Term::Name(Name::Bound(..)) => false,
         Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Set(_) | Term::Name(_) => true,
+        // An end of a channel bound by `ν` (v0.13): refused at load until PIM runs it.
+        Term::End(..) => false,
         Term::Ctor(_, args) | Term::Tup(args) => args.iter().all(closed),
         // Ascriptions are removed before a program runs (§1.3).
         Term::Asc(b) => closed(&b.0),
@@ -608,12 +610,20 @@ impl Compiler<'_> {
                 let otherwise = self.node(p2)?;
                 CProc::If(query, then, otherwise)
             }
+            Proc::On(..) => return Err("`on` (v0.13) is not run by PIM yet".into()),
             Proc::Act(act, rest) => match act {
-                Action::Send(k, t) => {
+                Action::Send(_, _, ws) if !ws.is_empty() => {
+                    return Err("a capability in a message (v0.13) is not run by PIM yet".into());
+                }
+                Action::Recv(_, _, ys) if !ys.is_empty() => {
+                    return Err("a capability in a message (v0.13) is not run by PIM yet".into());
+                }
+                Action::Group(..) => return Err("`group` (v0.13) is not run by PIM yet".into()),
+                Action::Send(k, t, _) => {
                     let (k, t) = (self.term(k)?, self.term(t)?);
                     CProc::Send(k, t, self.node(rest)?)
                 }
-                Action::Recv(k, x) => {
+                Action::Recv(k, x, _) => {
                     let k = self.term(k)?;
                     let slot = self.bind_var(x);
                     CProc::Recv(k, slot, self.node(rest)?)

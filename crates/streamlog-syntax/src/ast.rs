@@ -3,7 +3,7 @@
 
 use crate::lexer::{Diag, Pos};
 use std::collections::BTreeMap;
-use streamlog_core::{AllKind, Integer};
+use streamlog_core::{AllKind, Ends, Integer, Pole};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum STy {
@@ -11,7 +11,9 @@ pub enum STy {
     Named(String, Vec<STy>, Pos),
     /// A type parameter; the flag says whether it is name-free, `⋄α` (§1.9).
     Param(String, bool, Pos),
-    Ch(Box<STy>),
+    /// `ch(μ)`, `snd(μ)` or `rcv(μ)` (v0.13): the ends, the value type and the types of
+    /// the capabilities of the messages
+    Ch(Ends, Box<STy>, Vec<STy>),
     Fut(Box<STy>),
     Set(Box<STy>),
 }
@@ -19,6 +21,8 @@ pub enum STy {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum STerm {
     Ident(String, Pos),
+    /// `c⁺` or `c⁻` (ASCII `c^+`, `c^-`): an end of a channel bound by `ν` (§1.3, v0.13).
+    End(String, Pole, Pos),
     Int(Integer, Pos),
     /// A rational literal `n/d`, with its sign on the numerator (§1.2).
     Rat(Integer, Integer, Pos),
@@ -86,6 +90,7 @@ impl STerm {
     pub fn pos(&self) -> Pos {
         match self {
             STerm::Ident(_, p)
+            | STerm::End(_, _, p)
             | STerm::Int(_, p)
             | STerm::Rat(_, _, p)
             | STerm::Asc(_, _, p)
@@ -115,17 +120,20 @@ pub enum SActual {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SAct {
-    /// `k⟨t⟩`
-    Send(String, STerm, Pos),
+    /// `k⟨t ; w̄⟩`, `k` a channel or, with a mark, one of its ends (v0.13)
+    Send(String, Option<Pole>, STerm, Vec<SActual>, Pos),
     /// `f(e…)`: a receive `k(x)`, a procedure call or a pure call, decided by what `f` is.
     App(String, Vec<SActual>, Pos),
-    /// An explicit receive `k(x)` (the KL1 front-end writes receives unambiguously).
-    Recv(String, String, Pos),
+    /// An explicit receive `k(x ; ȳ)`: the KL1 front-end writes receives unambiguously, and
+    /// the formal syntax with an end or with capabilities (v0.13).
+    Recv(String, Option<Pole>, String, Vec<String>, Pos),
     Unify(STerm, STerm, Pos),
     /// `w := t`; the flag says whether `w` was written with `!`.
     Bind(String, bool, STerm, Pos),
     Wait(String, String, Pos),
     Spawn(String, Vec<SActual>, Pos),
+    /// `group w q(ē)` (v0.13): the capability, written like a promise actual, and the call.
+    Group(SActual, String, Vec<SActual>, Pos),
     Once(SCond),
     All(AllKind, STerm, STerm, SCond, Pos),
     /// A comparison standing where an action stands: an atom of a pure goal.
@@ -154,7 +162,10 @@ pub enum SProc {
     Seq(SAct, Box<SProc>),
     If(SCond, Box<SProc>, Box<SProc>),
     Par(Box<SProc>, Box<SProc>),
-    NewChan(String, STy, u32, Box<SProc>, Pos),
+    /// `on k(x ; ȳ) then P else Q` (v0.13)
+    On(String, Option<Pole>, String, Vec<String>, Box<SProc>, Box<SProc>, Pos),
+    /// `(νc:τ ; prom(σ̄), κ) P`: the value type and the capability types of the messages
+    NewChan(String, STy, Vec<STy>, u32, Box<SProc>, Pos),
     NewFut(String, STy, Box<SProc>, Pos),
     Exists(String, STy, Box<SProc>, Pos),
 }

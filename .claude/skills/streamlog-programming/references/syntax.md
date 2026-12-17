@@ -15,6 +15,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Included files and the standard library
 - Built-ins
 - Negation and aggregates
+- Ends, capabilities in messages, `on` and groups (v0.13: checked, not run yet)
 - Restrictions
 - Values in output, input and tests
 
@@ -452,12 +453,47 @@ in the condition of `if`, `once` or an all form: give the question a predicate o
 
 [idioms.md](idioms.md), idiom 14, is a complete program with both, in the formal syntax.
 
+## Ends, capabilities in messages, `on` and groups
+
+Specification v0.13. `streamlog check` accepts and rejects these forms as the
+specification says. **Neither machine runs them yet**: `streamlog run` and `ref run`
+refuse a program that uses them, with exit status 69. Write them to check a design; run
+programs without them.
+
+| | Formal | KL1 |
+| --- | --- | --- |
+| send end, receive end | `c⁺`, `c⁻` (ASCII `c^+`, `c^-`) | `C⁺`, `C⁻` |
+| their types | `snd(int)`, `rcv(int)` | the same |
+| a message that carries a promise | `(νc:int ; prom(int), 1)` | `new C : ch(int ; prom(int), 1)` |
+| send it, receive it | `c⁺⟨0 ; φ!⟩`, `c⁻(x ; u)` | `C⁺ ! (0 ; F!)`, `C⁻ ? (X ; U)` |
+| receive or see the end | `on c⁻(x) then P else Q` | `on C⁻ ? X then S₁ else S₂` |
+| a call in a new group | `(νφ:std::outcome) group φ! q(1) . wait φ(o) . …` | `new F : fut(std::outcome), group F! q(1), wait(F, O), …` |
+
+- **Ends.** Only a channel bound by `ν` has ends; a channel of `Ext` and a variable have
+  none. Hand a producer `c⁺` and a consumer `c⁻`: then the channel closes when no task
+  can reach a send end any more, and `on` sees the end of the stream. A channel used
+  through its one name `c` behaves as before v0.13.
+- **No subtyping.** A send takes `ch(μ)` or `snd(μ)`, a receive `ch(μ)` or `rcv(μ)`; where
+  `snd(int)` is wanted, pass `c⁺`, not `c` (`proc prod : +snd(int)`, `spawn prod(c⁺)`).
+- **Capabilities in messages move.** `c⟨0 ; φ!⟩` gives `φ!` away: binding it afterwards is
+  rejected. `c(x ; u)` receives it as the promise variable `u`, which must be used exactly
+  once on every path; in `on`, the else-branch has no `u`.
+- **Groups.** `group φ! q(…)` moves `φ!` to the group, which binds `φ` to `std::done` or
+  `std::failed(e)` when its last member has gone; the maker keeps `φ` and waits on it. A
+  failure inside the group is caught there and does not make the run end with errors.
+- The prelude has two more types, `std::error` (`std::fail`, `std::poisoned(e)`,
+  `std::closed`, `std::dropped`, `std::aborted`) and `std::outcome` (`std::done`,
+  `std::failed(e)`). Their names are qualified, so `done` and `failed` stay free.
+- `on` and `group` are not reserved: `on` is the conditional receive only where a process
+  begins and a name follows it, `group` only where an action begins and a name follows it.
+
 ## Restrictions
 
 - Reserved words: `member tup all tabled once if then else wait spawn new exists data ext
-  Ext pred table proc rows row main int rat string ch fut set prom`.
-- Prelude names: `list option pair` are not data types you declare, and `nil cons none some
-  pair` are not constants, constructors, predicates or procedures you declare.
+  Ext pred table proc rows row main int rat string ch snd rcv fut set prom`.
+- Prelude names: `list option pair std::error std::outcome` are not data types you
+  declare, and `nil cons none some pair` and the `std::` constructors are not constants,
+  constructors, predicates or procedures you declare.
 - A spelling is at most one of: constructor, environment channel, pure predicate,
   procedure. Binders cannot reuse those spellings.
 - Predicates and procedures have at least one parameter. Constants are written without

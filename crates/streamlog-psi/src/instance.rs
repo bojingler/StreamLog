@@ -69,6 +69,11 @@ pub fn instance(
                     let _ = inf.unify(&ty, &expected);
                 }
             }
+            Term::End(n, pole) => {
+                if let Some(Ty::Ch(_, msg)) = name_type(n) {
+                    let _ = inf.unify(&Ty::Ch(pole.ends(), msg), &expected);
+                }
+            }
             Term::Ctor(c, args) => {
                 if let Some((decl, _, arg_tys)) = prog.ctor(&c.name) {
                     let inner = inf.fresh_instance(&decl.params);

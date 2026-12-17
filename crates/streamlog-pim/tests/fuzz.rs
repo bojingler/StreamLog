@@ -400,6 +400,11 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
 
 /// What happened to one accepted program at run time, if it broke a promise of §4.
 fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
+    // What specification v0.13 adds neither machine runs yet (W6): both refuse it at load, and
+    // such a run has no conclusion.
+    if prog.v013_feature().is_some() {
+        return Ok(None);
+    }
     let code = match streamlog_pim::load(prog) {
         Ok(code) => code,
         // What specification v0.12 adds the runtime does not run yet (W5) and says so; the

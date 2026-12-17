@@ -25,8 +25,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, Clash, DataDecl, Goal, Infer, Mode, Name, ParamTy, Proc, Program, Query,
-    Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, AllKind, Cap, Clash, DataDecl, Ends, Goal, Infer, Mode, Name, ParamTy, Proc, Program,
+    Query, Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 /// `Γ`: value variables with their type and groundness mode (`true` is `ᵍ`).
@@ -265,7 +265,19 @@ impl<'a> Checker<'a> {
                 param_note(&ty)
             ),
             Clash::Mismatch(..) => {
-                format!("`{}` has type {}, expected {}", show(t), self.resolve(found), self.resolve(expected))
+                let (found, expected) = (self.resolve(found), self.resolve(expected));
+                // v0.13: `ch`, `snd` and `rcv` are three types, with no subtyping between them.
+                let ends = match (&found, &expected) {
+                    (Ty::Ch(Ends::Both, a), Ty::Ch(Ends::Send | Ends::Recv, b)) if a == b => {
+                        let mark = if matches!(expected, Ty::Ch(Ends::Send, _)) { "⁺" } else { "⁻" };
+                        format!(
+                            "; there is no subtyping between channel types: write the end, `{}{mark}` (§2.2)",
+                            show(t)
+                        )
+                    }
+                    _ => String::new(),
+                };
+                format!("`{}` has type {found}, expected {expected}{ends}", show(t))
             }
         }
     }
@@ -319,6 +331,23 @@ impl<'a> Checker<'a> {
                 Term::Name(n) => match d.get(n) {
                     Some(nt) => self.expect(nt, &ty, t)?,
                     None => return Err(format!("the name `{n}` is not typed by `Δ` (chan/fut)")),
+                },
+                // (snd) and (rcv), v0.13: an end of a channel `c ∉ Ext` has the end type of
+                // its channel's message type.
+                Term::End(n, pole) => match (n, d.get(n)) {
+                    (Name::Ext(_), _) => {
+                        return Err(format!("`{}`: a channel of `Ext` has no ends (snd, rcv)", show(t)));
+                    }
+                    (_, Some(Ty::Ch(Ends::Both, msg))) => {
+                        self.expect(&Ty::Ch(pole.ends(), msg.clone()), &ty, t)?
+                    }
+                    (_, Some(other)) => {
+                        return Err(format!(
+                            "`{}`: `{n}` has the type {other}, not a channel (snd, rcv)",
+                            show(t)
+                        ));
+                    }
+                    (_, None) => return Err(format!("the name `{n}` is not typed by `Δ` (snd, rcv)")),
                 },
                 Term::Ctor(..) if notation::expr(t).is_some() => self.expression(g, d, t, &ty)?,
                 Term::Ctor(c, args) => {
@@ -808,7 +837,7 @@ impl<'a> Checker<'a> {
     fn name_free(&self, ty: &Ty) -> bool {
         let decls = streamlog_core::name_free_decls(&self.prog.datas);
         !ty.any(&mut |t| match t {
-            Ty::Ch(_) | Ty::Fut(_) => true,
+            Ty::Ch(..) | Ty::Fut(_) => true,
             Ty::Param(_, nf) => !nf,
             Ty::Data(d, _) => !decls.contains(d),
             _ => false,
@@ -867,6 +896,68 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The message type `μ = τ ; prom(σ̄)` of the channel position of a receive, which takes
+    /// `ch(μ)` or `rcv(μ)` (recv, on): the value type and the capability types, one for each
+    /// of the `n` binders of the received capabilities.
+    fn receive_end(&self, g: &Gamma, d: &Delta, k: &Term, n: usize, rule: &str) -> TResult<(Ty, Vec<Ty>)> {
+        let (value, caps) = match self.position(g, d, k, rule)? {
+            Ty::Ch(Ends::Both | Ends::Recv, msg) if !msg.is_empty() => (msg[0].clone(), msg[1..].to_vec()),
+            ty @ Ty::Ch(Ends::Send, _) => {
+                return Err(format!(
+                    "`{}` is a send end, of the type {}; a receive takes `ch(μ)` or `rcv(μ)` ({rule})",
+                    show(k),
+                    self.resolve(&ty)
+                ));
+            }
+            _ => return Err(format!("`{}` is not a channel ({rule})", show(k))),
+        };
+        if n != caps.len() {
+            return Err(format!(
+                "the messages of `{}` carry {} capabilit{}, and the receive binds {n} ({rule})",
+                show(k),
+                caps.len(),
+                if caps.len() == 1 { "y" } else { "ies" },
+            ));
+        }
+        Ok((value, caps))
+    }
+
+    /// The binders of the received message, `x ; y₁, …, yₙ`, added to `Γ` and to the
+    /// promise variables (recv, on): `x : τᵍ` and `yᵢ : prom(σᵢ)`, each fresh.
+    fn receive_binders(
+        &self,
+        g: &Gamma,
+        pv: &BTreeMap<Var, Ty>,
+        x: &Var,
+        ys: &[Var],
+        (value, caps): (Ty, Vec<Ty>),
+        rule: &str,
+    ) -> TResult<(Gamma, BTreeMap<Var, Ty>)> {
+        self.fresh_var(g, pv, x, rule)?;
+        let mut g1 = g.clone();
+        g1.insert(x.clone(), (self.resolve(&value), true));
+        let mut pv1 = pv.clone();
+        for (y, sigma) in ys.iter().zip(caps) {
+            self.fresh_var(&g1, &pv1, y, rule)?;
+            pv1.insert(y.clone(), self.resolve(&sigma));
+        }
+        Ok((g1, pv1))
+    }
+
+    /// The `Π` a continuation consumed, without the capabilities it received under `ȳ`, each
+    /// of which it must have used exactly once (recv, on; and (end): no weakening).
+    fn received(&self, me: usize, mut caps: Caps, ys: &[Var], rule: &str) -> TResult<Caps> {
+        for y in ys {
+            if caps.remove(&Cap::Var(y.clone())).is_none() {
+                self.at.set(Some(me));
+                return Err(format!(
+                    "the received capability `{y}` is never used: `Π` must be empty at `0`, and there is no weakening ({rule}, end)"
+                ));
+            }
+        }
+        Ok(caps)
+    }
+
     /// The value and promise positions of a call, checked against an instance of the
     /// signature of `q`. Returns `Π_args` and the terms at the `−` value positions.
     fn call_args<'t>(
@@ -910,6 +1001,11 @@ impl<'a> Checker<'a> {
                         Mode::Out if rule == "spawn" => {
                             return Err(format!(
                                 "`{q}` has a `−` value parameter and cannot be spawned: a binding made by the new task would never reach the spawner (spawn)"
+                            ));
+                        }
+                        Mode::Out if rule == "group" => {
+                            return Err(format!(
+                                "`{q}` has a `−` value parameter and cannot start a group: a binding made by the new task would never reach the maker (group)"
                             ));
                         }
                         Mode::Out => outs.push(t),
@@ -1006,6 +1102,28 @@ impl<'a> Checker<'a> {
                 let c2 = self.process(o, g, d, pv, p2)?;
                 self.after(me, disjoint_union(c1, c2, "by both components of `|` (par)"))
             }
+            Proc::On(k, x, ys, p1, p2) => {
+                let msg = self.receive_end(g, d, k, ys.len(), "on")?;
+                let (g1, pv1) = self.receive_binders(g, pv, x, ys, msg, "on")?;
+                let c1 = self.process(o, &g1, d, &pv1, p1)?;
+                let c1 = self.received(me, c1, ys, "on")?;
+                // At the end of the stream nothing was received: the else-branch has `Π` alone.
+                let c2 = self.process(o, g, d, pv, p2)?;
+                if c1.keys().ne(c2.keys()) {
+                    self.at.set(Some(me));
+                    let differ: Vec<String> = c1
+                        .keys()
+                        .filter(|k| !c2.contains_key(*k))
+                        .chain(c2.keys().filter(|k| !c1.contains_key(*k)))
+                        .map(cap_name)
+                        .collect();
+                    return Err(format!(
+                        "the branches of `on` do not use the same write capabilities ({}): every promise is used exactly once on each path (on)",
+                        differ.join(", ")
+                    ));
+                }
+                Ok(c1)
+            }
             Proc::NewChan(c, ty, capacity, rest) => {
                 if d.contains_key(c) {
                     return Err(format!("the binder `ν{c}` is not fresh for `Δ` (newc)"));
@@ -1017,7 +1135,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let mut d1 = d.clone();
-                d1.insert(c.clone(), Ty::ch(ty.clone()));
+                d1.insert(c.clone(), ty.chan(Ends::Both));
                 self.process(o, g, &d1, pv, rest)
             }
             Proc::NewFut(f, ty, rest) => {
@@ -1056,24 +1174,60 @@ impl<'a> Checker<'a> {
         // The node of the action, which `process` has just entered.
         let me = self.node.get() - 1;
         match act {
-            Action::Send(k, t) => {
-                let Ty::Ch(payload) = self.position(g, d, k, "send")? else {
-                    return Err(format!("`{}` is not a channel (send)", show(k)));
+            Action::Send(k, t, ws) => {
+                let (payload, caps) = match self.position(g, d, k, "send")? {
+                    Ty::Ch(Ends::Both | Ends::Send, msg) if !msg.is_empty() => {
+                        (msg[0].clone(), msg[1..].to_vec())
+                    }
+                    ty @ Ty::Ch(Ends::Recv, _) => {
+                        return Err(format!(
+                            "`{}` is a receive end, of the type {}; a send takes `ch(μ)` or `snd(μ)` (send)",
+                            show(k),
+                            self.resolve(&ty)
+                        ));
+                    }
+                    _ => return Err(format!("`{}` is not a channel (send)", show(k))),
                 };
                 self.term(g, d, t, &payload)?;
                 if !ground(g, t) {
                     return Err(format!("the message `{}` is not known to be ground (send)", show(t)));
                 }
-                self.process(o, g, d, pv, rest)
+                if ws.len() != caps.len() {
+                    return Err(format!(
+                        "the messages of `{}` carry {} capabilit{}, and the send gives {} (send)",
+                        show(k),
+                        caps.len(),
+                        if caps.len() == 1 { "y" } else { "ies" },
+                        ws.len()
+                    ));
+                }
+                // `Π_msg`: the capabilities move with the message (v0.13).
+                let mut moved = Caps::new();
+                for (w, sigma) in ws.iter().zip(&caps) {
+                    let found = self.cap_ty(d, pv, w, "send")?;
+                    if self.with(|u| u.inf.unify(&found, sigma)).is_err() {
+                        return Err(format!(
+                            "`{}` is a capability for {found}, and the messages of `{}` carry prom({}) (send)",
+                            cap_name(w),
+                            show(k),
+                            self.resolve(sigma)
+                        ));
+                    }
+                    if moved.insert(w.clone(), found).is_some() {
+                        return Err(format!(
+                            "the capabilities of a message are pairwise distinct: `{}` occurs twice (send)",
+                            cap_name(w)
+                        ));
+                    }
+                }
+                let caps = self.process(o, g, d, pv, rest)?;
+                self.after(me, disjoint_union(moved, caps, "after it was moved into a message (send)"))
             }
-            Action::Recv(k, x) => {
-                let Ty::Ch(payload) = self.position(g, d, k, "recv")? else {
-                    return Err(format!("`{}` is not a channel (recv)", show(k)));
-                };
-                self.fresh_var(g, pv, x, "recv")?;
-                let mut g1 = g.clone();
-                g1.insert(x.clone(), (self.resolve(&payload), true));
-                self.process(o, &g1, d, pv, rest)
+            Action::Recv(k, x, ys) => {
+                let msg = self.receive_end(g, d, k, ys.len(), "recv")?;
+                let (g1, pv1) = self.receive_binders(g, pv, x, ys, msg, "recv")?;
+                let caps = self.process(o, &g1, d, &pv1, rest)?;
+                self.received(me, caps, ys, "recv")
             }
             Action::Unify(t1, t2) => {
                 self.equation(g, d, t1, t2)?;
@@ -1111,6 +1265,25 @@ impl<'a> Checker<'a> {
                 // The continuation is typed under the same Γ, without the moved capabilities.
                 let caps = self.process(o, g, d, pv, rest)?;
                 self.after(me, disjoint_union(args, caps, "after it was moved to a spawned task (spawn)"))
+            }
+            Action::Group(w, q, es) => {
+                let (args, _) = self.call_args(g, d, pv, q, es, "group")?;
+                let found = self.cap_ty(d, pv, w, "group")?;
+                if self.with(|u| u.inf.unify(&found, &Ty::outcome())).is_err() {
+                    return Err(format!(
+                        "`{}` is a capability for {found}; a group resolves a promise of std::outcome (group)",
+                        cap_name(w)
+                    ));
+                }
+                if args.contains_key(w) {
+                    return Err(format!(
+                        "`{}` is moved to the group and cannot be passed to `{q}` as well (group)",
+                        cap_name(w)
+                    ));
+                }
+                let caps = self.process(o, g, d, pv, rest)?;
+                let moved = disjoint_union(args, Caps::from([(w.clone(), found)]), "(group)")?;
+                self.after(me, disjoint_union(moved, caps, "after it was moved to a group (group)"))
             }
             Action::Once(q) => {
                 let g1 = self.form_query(g, d, q, "once")?;

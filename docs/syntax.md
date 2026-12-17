@@ -94,7 +94,9 @@ sig     ::= param ('×' param)*
 param   ::= '+' type | '−' type | 'prom' '(' type ')'
 type    ::= 'int' | 'rat' | 'string' | tparam
           | name [ '(' type (',' type)* ')' ]                  a data type, at its type arguments
-          | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+          | ('ch' | 'snd' | 'rcv') '(' msg ')'                 a channel, its send end, its receive end
+          | 'fut' '(' type ')' | 'set' '(' type ')'
+msg     ::= type [ ';' 'prom' '(' type ')' (',' 'prom' '(' type ')')* ]   a message type (v0.13)
 tparam  ::= greek | '⋄' greek | ''' ident | ''' ''' ident      α, ⋄α, 'a, ''a
 row     ::= '(' term (',' term)* ')'
 pattern ::= a term without operators                          (*Patterns and clause sets*)
@@ -103,17 +105,22 @@ guard   ::= ( '(' '∃' ident ':' type ')' )* cond              in a procedure's
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
           | 'if' cond 'then' seq 'else' seq
-          | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
+          | 'on' chan '(' ident [ ';' ident (',' ident)* ] ')' 'then' seq 'else' seq
+                                                               a conditional receive (v0.13)
+          | '(' 'ν' ident ':' msg ',' capacity ')' seq         new channel
           | '(' 'ν' ident ':' type ')' seq                     new future
           | '(' '∃' ident ':' type ')' seq
           | '(' proc ')'
           | action '.' seq
 
-action  ::= ident '⟨' term '⟩'                                 send
+chan    ::= ident [ '⁺' | '⁻' ]                                 a channel, or one of its ends (v0.13)
+action  ::= chan '⟨' term [ ';' cap (',' cap)* ] '⟩'           send, with capabilities (v0.13)
           | ident '(' actual (',' actual)* ')'                 receive, or call
+          | chan '(' ident [ ';' ident (',' ident)* ] ')'      receive, with capabilities (v0.13)
           | equation | '(' equation ')'
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
+          | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group (v0.13)
           | 'once' atom | 'once' '(' cond ')'
           | ('¬' | 'not') query                                a negated call, in a pure clause
 equation ::= term '=' term
@@ -124,6 +131,7 @@ agg     ::= 'count' | 'sum' | 'min' | 'max'
 tvar    ::= ident ':' type                                    a tuple variable and its type
 
 actual  ::= term | ident '!'
+cap     ::= ident '!' | ident                                 a capability: φ! or a promise variable
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
 atom    ::= query | term cmp term | term '=' term
 cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
@@ -133,6 +141,7 @@ term    ::= term ('+' | '-') product | product
 product ::= product ('*' | '/' | 'div' | 'mod') unary | unary
 unary   ::= '-' unary | primary
 primary ::= ident | integer | rational | string | name '(' term (',' term)* ')'
+          | ident ('⁺' | '⁻')                                  an end of a channel (v0.13)
           | '{' [ term (',' term)* ] '}'                       a set value
           | '[' [ term (',' term)* [ '|' term ] ] ']'          a list
           | '(' term ')' | '(' term ':' type ')'               a group, a type ascription
@@ -186,6 +195,25 @@ Notes.
   of their answers (0.2.27, *Explanations*); `streamlog plan` shows a negated call as an
   anti-join, an aggregate as a reduction, a built-in as a computation, and a predicate
   computed on the CPU as a table.
+- **Ends, capabilities in messages, `on` and groups** (specification v0.13, §1.2–§1.5). A
+  channel bound by `(νc:μ, κ)` has a send end `c⁺` and a receive end `c⁻`, in ASCII `c^+`
+  and `c^-`, of the types `snd(μ)` and `rcv(μ)`; `c` itself has the type `ch(μ)` and
+  serves for both, as before v0.13. A send takes `ch` or `snd`, a receive `ch` or `rcv`,
+  and there is no subtyping: where `snd(int)` is wanted, write `c⁺`. A channel of `Ext`
+  and a variable have no ends. A message type `int ; prom(int)` carries a capability with
+  each message: `c⟨0 ; φ!⟩` moves `φ!` into the message, and `c(x ; u)` receives it under
+  the promise variable `u`, which the receiver must then use exactly once.
+  `on c⁻(x) then P else Q` receives if a message comes and takes `Q` at the end of the
+  stream; `x` and the received capabilities are bound in `P` only. `group φ! q(ē)` runs
+  the call in a new task and a new group, and resolves `φ` with `std::done` or
+  `std::failed(e)` when its last member has gone; `φ!` moves to the group. The prelude
+  gains `std::error` and `std::outcome`, below. `on` and `group` are not reserved: `on` is
+  the conditional receive only where a process begins and a name follows it, `group` only
+  where an action begins and a name follows it. The checker accepts and rejects all of it
+  as v0.13 says (0.3.7). The machines do not run it yet: `run` and `ref run` refuse such a
+  program at load with status 69, and no program of v0.12 is affected. A channel used
+  through its one name never closes while someone waits on it, so every program of v0.12
+  keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -205,7 +233,11 @@ Notes.
   permuted (no polymorphic recursion).
 - **The prelude** (§1.9) is part of every program and is not written:
   `data list(α) = nil | cons(α, list(α))`, `data option(α) = none | some(α)`,
-  `data pair(α, β) = pair(α, β)`. Its names are reserved.
+  `data pair(α, β) = pair(α, β)`, and since v0.13
+  `data std::error = std::fail | std::poisoned(std::error) | std::closed | std::dropped | std::aborted`
+  and `data std::outcome = std::done | std::failed(std::error)`. Its names are reserved;
+  the names of the two new types are qualified, so `done` and `failed` stay free for
+  programs.
 - **Ascriptions** `(t : τ)` say which type a term has where the program would otherwise not
   say it (§1.3, §2.7): `len((nil : list(int)), n)`, `ord::eq(({} : set(int)), {})`. They
   are removed before the program runs and change nothing else. The printers keep them.
@@ -256,17 +288,20 @@ decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
 body    ::= seq [ '|' body ]
 seq     ::= 'true'
           | 'if' cond 'then' seq 'else' seq
+          | 'on' chan '?' recv 'then' seq 'else' seq          a conditional receive (v0.13)
           | '(' body ')'
-          | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
+          | 'new' Var ':' 'ch' '(' msg ',' capacity ')' [ ',' seq ]
           | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
           | 'exists' Var ':' type [ ',' seq ]
           | goal [ ',' seq ]
 
 goal    ::= chan '!' term                                      send
-          | chan '?' Var                                       receive
+          | chan '!' '(' term ';' cap (',' cap)* ')'          send, with capabilities (v0.13)
+          | chan '?' recv                                      receive
           | Var '!' ':=' term | Var ':=' term                  bind
           | 'wait' '(' Var ',' Var ')'
           | 'spawn' name '(' actual (',' actual)* ')'
+          | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group (v0.13)
           | 'once' atom | 'once' '(' cond ')'
           | name '(' actual (',' actual)* ')'                  call
           | term '=' term
@@ -275,12 +310,14 @@ goal    ::= chan '!' term                                      send
           | ('¬' | 'not') query                                a negated call, in a pure clause
           | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
 ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
+chan    ::= Var [ '⁺' | '⁻' ]                                  a channel, or one of its ends (v0.13)
+recv    ::= Var | '(' Var ';' Var (',' Var)* ')'             with the capabilities of the message
 cond    ::= atom (',' atom)*
 guard   ::= cond                                               in a procedure's clauses only
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term` and `pattern` are as
-in the formal syntax, with `-` for the output mode.
+`alt`, `param`, `type`, `msg`, `cap`, `row`, `actual`, `atom`, `cmp`, `query`, `term` and
+`pattern` are as in the formal syntax, with `-` for the output mode.
 
 ### Desugaring
 
@@ -290,9 +327,13 @@ in the formal syntax, with `-` for the output mode.
 | `true`, or a clause without a body | `0` |
 | `C ! t` | `c⟨t⟩` |
 | `C ? X` | `c(x)` |
+| `C⁺ ! (t ; F!)`, `C⁻ ? (X ; U)` | `c⁺⟨t ; φ!⟩`, `c⁻(x ; u)` |
+| `on C ? X then S₁ else S₂` | `on c(x) then P₁ else P₂` |
+| `group F! q(…)` | `group φ! q(…)` |
 | `wait(F, X)` | `wait φ(x)` |
 | `F! := t`, `U := t` | `φ! := t`, `u := t` |
 | `new C : ch(τ, κ), …` | `(νc:τ, κ) …` |
+| `new C : ch(τ ; prom(σ), κ), …` | `(νc:τ ; prom(σ), κ) …` |
 | `new F : fut(τ), …` | `(νφ:τ) …` |
 | `exists X : τ, …` | `(∃x:τ) …` |
 | `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
@@ -356,7 +397,9 @@ core program as the formal version above, up to the spelling of variables.
 
 - **Reserved words.** These cannot be declared or bound: `member`, `tup`, `all`, `tabled`,
   `once`, `if`, `then`, `else`, `wait`, `spawn`, `new`, `exists`, `data`, `ext`, `Ext`, `pred`,
-  `table`, `proc`, `rows`, `row`, `main`, `int`, `rat`, `string`, `ch`, `fut`, `set`, `prom`.
+  `table`, `proc`, `rows`, `row`, `main`, `int`, `rat`, `string`, `ch`, `snd`, `rcv`, `fut`,
+  `set`, `prom` (`snd` and `rcv` since 0.3.7, the end types of v0.13; `on` and `group` are
+  not reserved).
 - **The names of the prelude are reserved** (§1.1, §1.9): `list`, `option` and `pair` are
   not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not
   declared as constants, constructors, predicates or procedures. Data type names and type
@@ -1425,7 +1468,8 @@ A run that is waiting is not ended by the machine and is never turned into `✓`
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
 `ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
 to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
-that this machine does not have, a failed internal check, and a file that cannot be written
+that this machine does not have or a program the machines do not run yet (one that uses
+specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
 (*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
@@ -1602,7 +1646,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.6 (alpha), commit 00db20f, specification v0.12.1
+streamlog 0.3.7 (alpha), commit d354ed4, specification v0.13
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

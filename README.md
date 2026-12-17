@@ -9,10 +9,12 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.12.1). That document is normative. Everything else in
+(StreamLog Formal Specification v0.13). That document is normative. Everything else in
 this repository implements it, tests it, or proves things about it. What v0.12 added
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
-run by both machines, and by the bulk engine on every device (*Status*).
+run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
+that close, promises carried by messages, groups of tasks that report one outcome) is read
+and checked; the machines do not run it yet (*Status*).
 
 ## A taste
 
@@ -132,10 +134,11 @@ What the language has:
 
 ## Status
 
-Version `0.3.6`, six pushes after the third alpha release `0.3.0`, implementing
+Version `0.3.7`, seven pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
-`explain` of its derivations, and `@gpu all` over it on every device (`streamlog --version`
-names the build). An alpha release `0.x.0`
+`explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
+syntax and the checker; both machines refuse a program that uses what v0.13 adds, so no
+program of v0.12 changes (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -143,7 +146,7 @@ program that is accepted keeps its meaning.
 | Part | State |
 | --- | --- |
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
-| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N56 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12 |
+| Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N67 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12, and the channel ends, capabilities in messages, `on` and groups of v0.13 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 included (B28–B34, G22–G33), with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. Every normative case passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |

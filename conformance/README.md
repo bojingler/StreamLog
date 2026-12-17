@@ -11,7 +11,7 @@ notation (see below).
 | Directory | Specification | Contents |
 | --- | --- | --- |
 | `examples/` | §3.8–§3.10 | The three worked examples, in both concrete syntaxes, with their traces |
-| `static/` | §2.6 | N1–N56: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`), 78 files. N43–N55 (specification v0.12: negation, aggregates, stratification, the flat fragment) are judged by the checker. `N18.sl` expects *accept*, against the verdict of §2.6 and with §3.6 (erratum E3); `N46.sl` and `N53.sl` rename two variables that the specification spells like constants (E4) |
+| `static/` | §2.6 | N1–N67: programs the type checker must accept or reject, with the reason; a case with several programs or a control has one file for each (`N31-literal.sl`, `N22-control.sl`), 96 files. N43–N56 (specification v0.12: negation, aggregates, stratification, the flat fragment) and N57–N67 (v0.13: channel ends, capabilities in messages, `on`, groups) are judged by the checker; the machines do not run the programs of v0.13 yet. `N18.sl` expects *accept*, as §2.6 has said since v0.12.1 (erratum E3) |
 | `fixtures/` | §5.1–§5.3 | The declarations shared by the cases of a suite, without an initial process |
 | `controls/` | §5.3 | B1–B34: behavioural controls. Every run must produce exactly the given trace. B28–B34 (v0.12) are in `cases-v012.txt`, over `fixtures/controls-v012.sl` as well |
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |

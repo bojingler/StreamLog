@@ -13,6 +13,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Negation and aggregates
 - Futures and promises (linearity)
 - Tasks and procedures
+- Channel ends, capabilities in messages and groups (v0.13)
 - Queries and predicates
 - Type parameters, the prelude and rationals
 - Operators, comparisons and conditions
@@ -63,6 +64,21 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `a procedure body is a sequential process: it contains no \| (§1.6)` | `\|` inside a procedure | use `spawn` for each extra task; `\|` is for the initial process |
 | `q has a − value parameter and cannot be spawned (spawn)` | spawning a procedure with outputs | return the result through a `prom(τ)` parameter or a reply channel |
 | `p is a pure predicate; effectful code reaches it only through once, if or an all form` | calling a `pred` as an action | write `once p(…)`, `if p(…) then … else …`, or an `all` form |
+
+## Channel ends, capabilities in messages and groups (v0.13)
+
+The checker knows these forms; the machines refuse them at load (status 69) until they run
+them.
+
+| Message (abridged) | Cause | Fix |
+| --- | --- | --- |
+| `` `c⁻` is a receive end, of the type rcv(int); a send takes `ch(μ)` or `snd(μ)` (send) `` | sending on a receive end (or receiving on a send end) | use the other end, or the channel `c` itself |
+| `` `c` has type ch(int), expected snd(int); there is no subtyping between channel types `` | passing the channel where an end is declared | pass `c⁺` (or `c⁻`) |
+| `` `x⁺`: only a channel bound by `ν` has ends (§1.3) `` | an end of a variable or of an `Ext` channel | ends are written where the channel is created; pass the end itself on |
+| `the write capability φ! is used more than once after it was moved into a message (send)` | binding a promise after sending it | the receiver binds it now |
+| `the received capability u is never used … (recv, end)` | a capability received with a message and dropped | bind it, pass it on or send it on, on every path; in `on`, in the then-branch |
+| `the write capability φ! is used more than once after it was moved to a group (group)` | binding the outcome future of a group yourself | the group binds it; `wait` on `φ` |
+| `environment channel reply carries values only` | a capability in the message type of an `Ext` channel | names never cross the boundary |
 
 ## Queries and predicates
 
@@ -210,6 +226,11 @@ P₀ = (νφ:int) out⟨1⟩ . 0
 % expect-error: is not known to be ground (send)
 Ext: out : ch(int)
 P₀ = (∃x:int) out⟨x⟩ . 0
+```
+
+```sl
+% expect-error: is a receive end
+P₀ = (νc:int, 1) c⁻⟨1⟩ . 0
 ```
 
 ```sl

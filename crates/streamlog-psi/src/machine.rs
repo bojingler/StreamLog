@@ -201,6 +201,11 @@ impl<'p> Machine<'p> {
                     .into(),
             );
         }
+        if let Some(what) = prog.v013_feature() {
+            return Err(format!(
+                "the program uses {what}, of specification v0.13, which PSI does not run yet"
+            ));
+        }
         let mut table = BTreeMap::new();
         for (p, sig) in &prog.preds {
             if gpu_eligible(prog, p).is_err() {
@@ -371,8 +376,10 @@ impl<'p> Machine<'p> {
                 Proc::NewFut(..) => Enabled::Step(Rule::NewF),
                 Proc::Exists(..) => Enabled::Step(Rule::Exists),
                 Proc::If(..) => Enabled::Step(Rule::Query),
+                // Specification v0.13 is refused at load until PSI runs it (W6, slice 2).
+                Proc::On(..) => stuck("`on` (v0.13) is not run by this machine yet"),
                 Proc::Act(act, _) => match act {
-                    Action::Send(Term::Name(c), t) => {
+                    Action::Send(Term::Name(c), t, _) => {
                         if !t.is_ground() {
                             return stuck("no rule for a non-ground send");
                         }
@@ -383,7 +390,7 @@ impl<'p> Machine<'p> {
                             (_, None) => stuck("send on a name without a mailbox"),
                         }
                     }
-                    Action::Recv(Term::Name(c), _) => match (c, s.mailboxes.get(c)) {
+                    Action::Recv(Term::Name(c), _, _) => match (c, s.mailboxes.get(c)) {
                         (Name::Ext(base), _) => Enabled::Input(base.clone()),
                         (_, Some(m)) if !m.queue.is_empty() => Enabled::Step(Rule::Recv),
                         (_, Some(_)) => Enabled::Step(Rule::RecvEmpty),
@@ -416,6 +423,7 @@ impl<'p> Machine<'p> {
                         }
                     }
                     Action::Spawn(..) => Enabled::Step(Rule::Spawn),
+                    Action::Group(..) => stuck("`group` (v0.13) is not run by this machine yet"),
                     Action::Once(_) | Action::All(AllKind::Dfs, ..) => Enabled::Step(Rule::Query),
                     Action::All(kind, d, t, q) => match self.bulk_answers(t, q) {
                         Err(why) => stuck(&why),
@@ -531,13 +539,13 @@ impl<'p> Machine<'p> {
         let mut label = Label::Tau;
         let proc = std::mem::replace(&mut task.proc, Proc::Nil);
         task.proc = match (rule, proc) {
-            (Rule::NewC, Proc::NewChan(c, ty, capacity, rest)) => {
+            (Rule::NewC, Proc::NewChan(c, msg, capacity, rest)) => {
                 let Name::Bound(base, n) = &c else {
                     return Err("R-NEWC: the binder is not a placeholder".into());
                 };
                 let fresh = Name::Alloc(base.clone(), id.clone(), *n);
                 mailboxes.insert(fresh.clone(), Mailbox { queue: VecDeque::new(), capacity });
-                world.insert(fresh.clone(), Ty::ch(ty));
+                world.insert(fresh.clone(), msg.chan(streamlog_core::Ends::Both));
                 rest.rename_name(&c, &fresh)
             }
             (Rule::NewF, Proc::NewFut(f, ty, rest)) => {
@@ -558,35 +566,36 @@ impl<'p> Machine<'p> {
                 let theta = mgu(&t1, &t2).expect("enabled");
                 theta.apply_proc(&rest)
             }
-            (Rule::Send, Proc::Act(Action::Send(Term::Name(ref c), t), rest)) => {
+            (Rule::Send, Proc::Act(Action::Send(Term::Name(ref c), t, _), rest)) => {
                 mailboxes.get_mut(c).expect("enabled").queue.push_back(t);
                 *rest
             }
             (Rule::SendBlk, p @ Proc::Act(Action::Send(..), _)) => {
-                let Proc::Act(Action::Send(Term::Name(c), _), _) = &p else { unreachable!() };
+                let Proc::Act(Action::Send(Term::Name(c), ..), _) = &p else { unreachable!() };
                 task.status = Status::Blk(c.clone());
                 p
             }
-            (Rule::Out, Proc::Act(Action::Send(Term::Name(Name::Ext(ref c)), t), rest)) => {
+            (Rule::Out, Proc::Act(Action::Send(Term::Name(Name::Ext(ref c)), t, _), rest)) => {
                 label = Label::Out(c.clone(), t);
                 *rest
             }
-            (Rule::Recv, Proc::Act(Action::Recv(Term::Name(ref c), x), rest)) => {
+            (Rule::Recv, Proc::Act(Action::Recv(Term::Name(ref c), x, _), rest)) => {
                 let v = mailboxes.get_mut(c).expect("enabled").queue.pop_front().expect("nonempty");
                 Subst::single(x, v).apply_proc(&rest)
             }
             (Rule::RecvEmpty, p @ Proc::Act(Action::Recv(..), _)) => {
-                let Proc::Act(Action::Recv(Term::Name(c), _), _) = &p else { unreachable!() };
+                let Proc::Act(Action::Recv(Term::Name(c), ..), _) = &p else { unreachable!() };
                 task.status = Status::WaitC(c.clone());
                 p
             }
-            (Rule::In, Proc::Act(Action::Recv(Term::Name(Name::Ext(ref c)), x), rest)) => {
+            (Rule::In, Proc::Act(Action::Recv(Term::Name(Name::Ext(ref c)), x, _), rest)) => {
                 let c = c.clone();
                 let v = input.expect("an input value").clone();
                 // ·;· ⊢ v : τ — the typing world of an input is the empty world (§3.2).
                 let payload = self.prog.ext_payload(&c).ok_or("R-IN: not an environment channel")?;
                 if let Err(why) = self.checker.check(&Gamma::new(), &Delta::new(), &v, payload) {
-                    task.proc = Proc::Act(Action::Recv(Term::Name(Name::Ext(c.clone())), x), rest);
+                    task.proc =
+                        Proc::Act(Action::Recv(Term::Name(Name::Ext(c.clone())), x, Vec::new()), rest);
                     return Err(format!(
                         "R-IN: the environment may supply only values of the payload type: {why}"
                     ));

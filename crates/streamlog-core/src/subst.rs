@@ -170,7 +170,7 @@ fn occurs(x: &Var, t: &Term, bindings: &BTreeMap<Var, Term>) -> bool {
             }
             Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
             Term::Asc(b) => stack.push(&b.0),
-            Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::Set(_) => {}
+            Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) | Term::Set(_) => {}
         }
     }
     false
@@ -227,6 +227,12 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
             }
             (Term::Name(x), Term::Name(y)) => {
                 if x != y {
+                    return false;
+                }
+            }
+            // An end is a name of its own (§1.3, v0.13): equal only to the same end.
+            (Term::End(x, p), Term::End(y, q)) => {
+                if x != y || p != q {
                     return false;
                 }
             }

@@ -10,10 +10,10 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, AggKind, Aggregate, Cap, DataDecl, Goal, Include, Mode, Name, Number, PRELUDE_CTORS,
-    PRELUDE_TYPES, ParamTy, PredKind, PredSig, Proc, ProcClause, ProcSig, Program, PureClause, Query, Supply,
-    Symbol, TableFile, Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons, in_reserved_namespace,
-    is_builtin_symbol, namespace, nil,
+    Action, Actual, AggKind, Aggregate, Cap, DataDecl, Ends, Goal, Include, Mode, Msg, Name, Number,
+    PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, Pole, PredKind, PredSig, Proc, ProcClause, ProcSig, Program,
+    PureClause, Query, Supply, Symbol, TableFile, Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons,
+    in_reserved_namespace, is_builtin_symbol, namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -49,8 +49,8 @@ const FIRST: &str = "compute the value first and use a variable";
 /// keywords of the concrete syntax.
 const RESERVED: &[&str] = &[
     "member", "tup", "all", "tabled", "once", "if", "then", "else", "wait", "spawn", "new", "exists", "data",
-    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "rat", "string", "ch", "fut", "set",
-    "prom", "include",
+    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "rat", "string", "ch", "snd", "rcv",
+    "fut", "set", "prom", "include",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,7 +137,13 @@ impl Lower {
                 return Err(Diag::at(*pos, format!("type parameter `{a}`: {NEVER_QUALIFIED}")));
             }
             STy::Param(a, nf, _) => Ty::Param(Symbol::new(a), *nf),
-            STy::Ch(t) => Ty::ch(self.ty(t)?),
+            STy::Ch(e, t, caps) => {
+                let mut msg = vec![self.ty(t)?];
+                for c in caps {
+                    msg.push(self.ty(c)?);
+                }
+                Ty::Ch(*e, msg)
+            }
             STy::Fut(t) => Ty::fut(self.ty(t)?),
             STy::Set(t) => Ty::set(self.ty(t)?),
         })
@@ -245,6 +251,21 @@ impl Lower {
                 }
                 Ok(Term::set(elems))
             }
+            // An end `c⁺` or `c⁻` (§1.3, v0.13) exists only for a name bound by `ν`.
+            STerm::End(name, pole, pos) => match self.lookup(name) {
+                Some(Binding::Name(n)) if ctx == Ctx::Process => Ok(Term::End(n.clone(), *pole)),
+                Some(Binding::Name(_)) => Err(Diag::at(
+                    *pos,
+                    format!("pure goals contain no names as literals (§1.4): `{name}{}`", pole.mark()),
+                )),
+                _ => Err(Diag::at(
+                    *pos,
+                    format!(
+                        "`{name}{}`: only a channel bound by `ν` has ends (§1.3); `{name}` is not one",
+                        pole.mark()
+                    ),
+                )),
+            },
             STerm::Ident(name, pos) => {
                 match self.lookup(name) {
                     Some(Binding::Var(x)) => return Ok(Term::Var(x.clone())),
@@ -370,6 +391,25 @@ impl Lower {
         self.term(&STerm::Ident(k.to_string(), pos), Ctx::Process)
     }
 
+    /// A channel position with an end, `c⁺` or `c⁻`, or without one (v0.13).
+    fn position_at(&self, k: &str, end: Option<Pole>, pos: Pos) -> LResult<Term> {
+        match end {
+            Some(p) => self.term(&STerm::End(k.to_string(), p, pos), Ctx::Process),
+            None => self.position(k, pos),
+        }
+    }
+
+    /// A capability written as an actual: `φ!` or a promise variable.
+    fn cap_actual(&self, w: &SActual) -> LResult<Cap> {
+        match w {
+            SActual::Bang(name, p) => self.cap(name, true, *p),
+            SActual::Term(STerm::Ident(name, p)) => self.cap(name, false, *p),
+            SActual::Term(t) => {
+                Err(Diag::at(t.pos(), "a capability is `φ!` or a promise variable, not a term (§1.5)"))
+            }
+        }
+    }
+
     fn cap(&self, name: &str, banged: bool, pos: Pos) -> LResult<Cap> {
         match (self.lookup(name), banged) {
             (Some(Binding::Name(n)), true) => Ok(Cap::Fut(n.clone())),
@@ -427,7 +467,10 @@ impl Lower {
                 SProc::Nil | SProc::Par(..) => None,
                 SProc::Seq(act, _) => Some(act_pos(act)),
                 SProc::If(c, _, _) => Some(c.pos),
-                SProc::NewChan(.., pos) | SProc::NewFut(.., pos) | SProc::Exists(.., pos) => Some(*pos),
+                SProc::On(.., pos)
+                | SProc::NewChan(.., pos)
+                | SProc::NewFut(.., pos)
+                | SProc::Exists(.., pos) => Some(*pos),
             });
         }
     }
@@ -481,8 +524,9 @@ impl Lower {
                     let agg = self.aggregate(a)?;
                     Ok(Goal::Agg(Box::new(agg), Box::new(self.goal(rest)?)))
                 }
-                SAct::Send(_, _, pos) => effect(*pos, "a send"),
-                SAct::Recv(_, _, pos) => effect(*pos, "a receive"),
+                SAct::Send(.., pos) => effect(*pos, "a send"),
+                SAct::Recv(.., pos) => effect(*pos, "a receive"),
+                SAct::Group(.., pos) => effect(*pos, "`group`"),
                 SAct::Bind(_, _, _, pos) => effect(*pos, "a bind"),
                 SAct::Wait(_, _, pos) => effect(*pos, "`wait`"),
                 SAct::Spawn(_, _, pos) => effect(*pos, "`spawn`"),
@@ -491,7 +535,8 @@ impl Lower {
             },
             SProc::If(c, _, _) => effect(c.pos, "`if`"),
             SProc::Par(..) => Err(Diag::new("parallel composition does not occur in pure goals (§1.4)")),
-            SProc::NewChan(_, _, _, _, pos) | SProc::NewFut(_, _, _, pos) => effect(*pos, "a `ν` binder"),
+            SProc::NewChan(.., pos) | SProc::NewFut(_, _, _, pos) => effect(*pos, "a `ν` binder"),
+            SProc::On(.., pos) => effect(*pos, "`on`"),
         }
     }
 
@@ -555,10 +600,22 @@ impl Lower {
 
     fn action(&mut self, act: &SAct) -> LResult<Action> {
         Ok(match act {
-            SAct::Send(k, t, pos) => Action::Send(self.position(k, *pos)?, self.term(t, Ctx::Process)?),
-            SAct::Recv(k, x, pos) => {
-                let k = self.position(k, *pos)?;
-                Action::Recv(k, self.bind_var(x, *pos)?)
+            SAct::Send(k, end, t, ws, pos) => {
+                let k = self.position_at(k, *end, *pos)?;
+                let t = self.term(t, Ctx::Process)?;
+                Action::Send(k, t, ws.iter().map(|w| self.cap_actual(w)).collect::<LResult<_>>()?)
+            }
+            SAct::Recv(k, end, x, ys, pos) => {
+                let k = self.position_at(k, *end, *pos)?;
+                let x = self.bind_var(x, *pos)?;
+                Action::Recv(k, x, ys.iter().map(|y| self.bind_var(y, *pos)).collect::<LResult<_>>()?)
+            }
+            SAct::Group(w, q, es, pos) => {
+                if self.globals.get(q.as_str()) != Some(&Global::Proc) || self.lookup(q).is_some() {
+                    return Err(Diag::at(*pos, format!("`group` needs a procedure; `{q}` is not one")));
+                }
+                let w = self.cap_actual(w)?;
+                Action::Group(w, Symbol::new(q), self.actuals(q, es, *pos)?)
             }
             SAct::Unify(a, b, _) => Action::Unify(self.term(a, Ctx::Process)?, self.term(b, Ctx::Process)?),
             SAct::Bind(w, banged, t, pos) => {
@@ -622,7 +679,7 @@ impl Lower {
                     return match es.as_slice() {
                         [SActual::Term(STerm::Ident(x, xpos))] => {
                             let k = self.position(f, *pos)?;
-                            Ok(Action::Recv(k, self.bind_var(x, *xpos)?))
+                            Ok(Action::Recv(k, self.bind_var(x, *xpos)?, Vec::new()))
                         }
                         _ => Err(Diag::at(
                             *pos,
@@ -677,10 +734,22 @@ impl Lower {
                 Proc::If(q, Box::new(self.process(p1)?), Box::new(self.process(p2)?))
             }
             SProc::Par(p1, p2) => Proc::Par(Box::new(self.process(p1)?), Box::new(self.process(p2)?)),
-            SProc::NewChan(c, ty, cap, body, pos) => {
-                let ty = self.ty(ty)?;
+            // `on k(x ; ȳ) then P else Q`: `x` and `ȳ` are bound in `P` only (§1.7, v0.13).
+            SProc::On(k, end, x, ys, p1, p2, pos) => {
+                let k = self.position_at(k, *end, *pos)?;
+                let depth = self.scope.len();
+                let x = self.bind_var(x, *pos)?;
+                let ys = ys.iter().map(|y| self.bind_var(y, *pos)).collect::<LResult<Vec<_>>>()?;
+                let p1 = self.process(p1)?;
+                self.scope.truncate(depth);
+                let p2 = self.process(p2)?;
+                Proc::On(k, x, ys, Box::new(p1), Box::new(p2))
+            }
+            SProc::NewChan(c, ty, caps, cap, body, pos) => {
+                let value = self.ty(ty)?;
+                let caps = caps.iter().map(|t| self.ty(t)).collect::<LResult<Vec<_>>>()?;
                 let c = self.bind_name(c, *pos)?;
-                Proc::NewChan(c, ty, *cap, Box::new(self.process_inner(body)?))
+                Proc::NewChan(c, Msg { value, caps }, *cap, Box::new(self.process_inner(body)?))
             }
             SProc::NewFut(f, ty, body, pos) => {
                 let ty = self.ty(ty)?;
@@ -865,17 +934,29 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     for item in &sp.items {
         match item {
             SItem::Ext { name, ty, pos } => attempt!((|| -> LResult<()> {
-                let Ty::Ch(payload) = lo.ty(ty)? else {
-                    return Err(Diag::at(
-                        *pos,
-                        format!("environment channel `{name}` must have a type `ch(τ)` (§1.6)"),
-                    ));
+                let payload = match lo.ty(ty)? {
+                    Ty::Ch(Ends::Both, mut msg) if msg.len() == 1 => msg.pop().expect("one type"),
+                    // N66 (v0.13): no ends and no capabilities cross the boundary.
+                    Ty::Ch(Ends::Both, _) => {
+                        return Err(Diag::at(
+                            *pos,
+                            format!(
+                                "environment channel `{name}` carries values only: its messages carry no capabilities (§1.6)"
+                            ),
+                        ));
+                    }
+                    _ => {
+                        return Err(Diag::at(
+                            *pos,
+                            format!("environment channel `{name}` must have a type `ch(τ)` (§1.6)"),
+                        ));
+                    }
                 };
                 if namespace(name).is_some() {
                     return Err(Diag::at(*pos, format!("environment channel `{name}`: {NEVER_QUALIFIED}")));
                 }
                 lo.declare(name, Global::Ext, *pos)?;
-                lo.prog.ext.push((Symbol::new(name), *payload));
+                lo.prog.ext.push((Symbol::new(name), payload));
                 Ok(())
             })()),
             SItem::Pred { name, params: ps, pos } | SItem::Table { name, params: ps, pos, .. } => {
@@ -1088,6 +1169,7 @@ fn act_pos(act: &SAct) -> Pos {
         | SAct::Bind(.., pos)
         | SAct::Wait(.., pos)
         | SAct::Spawn(.., pos)
+        | SAct::Group(.., pos)
         | SAct::All(.., pos)
         | SAct::Cmp(.., pos)
         | SAct::Not(.., pos) => *pos,
@@ -1130,6 +1212,12 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
         STerm::Str(s, _) => Term::Str(s.as_str().into()),
         STerm::SetLit(elems, _) => {
             Term::set(elems.iter().map(|e| lower_value(prog, e)).collect::<Result<Vec<_>, _>>()?)
+        }
+        STerm::End(name, _, pos) => {
+            return Err(Diag::at(
+                *pos,
+                format!("`{name}` is a name, not a value: names do not cross the boundary"),
+            ));
         }
         STerm::Ident(name, pos) => match prog.ctor(&Symbol::new(name)) {
             Some((_, ctor, [])) => Term::Ctor(ctor, Vec::new()),

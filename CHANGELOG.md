@@ -17,11 +17,80 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.6` (2026-12-17), the sixth push after the release `0.3.0`; `0.3.5` to
+Version `0.3.7` (2026-12-17), the seventh push after the release `0.3.0`; `0.3.6` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
+`0.3.7` reads and checks specification v0.13, which the machines do not run yet.
 `0.3.5` and `0.3.6` prove Theorems 2 and 3 of the process layer in Lean. `0.3.4` closed
 the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1` to
 `0.3.3` changed only the documents.
+
+### Added (0.3.7)
+
+- **Specification v0.13**, issued by its author on 2026-12-17 upon our proposal, copied
+  verbatim into `spec/foundation_specification.md`. It adds channels that close, promises
+  carried by messages, and groups of tasks that report one outcome. This first slice reads,
+  prints and checks it (W6, slice 1 of the work plan of 0.4):
+  - **Syntax, both front ends.**
+    - Channel ends `c⁺` and `c⁻` (ASCII `c^+`, `c^-`), and the types `snd(μ)` and `rcv(μ)`.
+    - Message types `τ ; prom(σ̄)`, as in `(νc:int ; prom(int), 1)`.
+    - Sends and receives that carry capabilities: `c⟨t ; φ!⟩`, `c(x ; u)`; in KL1
+      `C ! (t ; F!)` and `C ? (X ; U)`.
+    - `on k(x ; ȳ) then P else Q`; `group φ! q(ē)`.
+    - `on` and `group` are not reserved. `snd` and `rcv` are, like `ch`.
+    - Each syntax prints the other and reads back; `fmt` is stable on every new case.
+  - **The prelude** gains `std::error` and `std::outcome`.
+  - **The checker** has the rules of v0.13:
+    - (snd) and (rcv) for the ends, with no subtyping between `ch`, `snd` and `rcv`;
+    - (send) moves the capabilities of a message out of `Π`;
+    - (recv) and the then-branch of (on) receive them, and must use each exactly once;
+    - (group) moves `w : prom(std::outcome)` to the group;
+    - a channel of `Ext` carries values only and has no ends (N66).
+  - **N57–N67** in `conformance/static` (17 files). `streamlog conform` judges 353
+    cases, 0 failed.
+- **The machines refuse v0.13 for now.** PSI and PIM refuse at load a program that uses
+  an end, a capability in a message, `on`, a group or the new prelude types. `run` and
+  `ref run` then exit with status 69, "cannot be used on this machine".
+  - No program of v0.12 is affected: a channel used through its one name never closes
+    while someone waits on it.
+  - The next slices run v0.13: PSI first, then PIM, then the proofs.
+
+### Verified (0.3.7)
+
+On Apple silicon under macOS, on the final sources:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and the workspace tests pass:
+  352 passed, 0 failed.
+- `streamlog conform` judges 353 cases with 0 failed, on PIM, on PSI, and on every device
+  of the machine: `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `xpu`.
+- `device check` passes on each of them (`xpu` 900 rounds).
+- Every accepted case of N57–N67 prints in the KL1, ASCII and formal syntax, reads back,
+  and `fmt` is stable on it.
+- Not run: CUDA. No device code changed, and the Linux and Windows machines are down until
+  this evening.
+
+### Changed (0.3.7)
+
+- ROADMAP:
+  - *0.4*, *For the specification*: v0.13 as issued. Not in it: a budget for groups, and
+    deadlock-freedom as a check, which gets a version of its own. In the table of open
+    issues, items 2 and 7 are in v0.13 and 1a comes after it.
+  - *The host* and *Tools* of 0.4 as the owner decided them on 2026-12-17 (*Decided*,
+    item 36):
+    - services are request/reply pairs of `Ext` channels with numbered requests;
+    - files, clock and timers, random numbers, arguments and environment variables come
+      in 0.4, TCP in 0.4.x;
+    - access is denied by default, `--allow-env` included;
+    - JSON tags rationals;
+    - eager inputs are an option;
+    - the C interface and the MCP bridge come later;
+    - records are text, and count timer replies, clock readings and random numbers as
+      inputs.
+  - Dense relations as bit matrices, as the owner answered the design note (*Decided*,
+    item 35):
+    - the non-linear recursion takes two products a round, so it stays semi-naive;
+    - the claim that a product takes milliseconds is gone until a timed run, which will
+      have `cores` and the row engine as baselines;
+    - the Neural Engine needs macOS 14.4 or later.
+- The editor grammars know `on`, `group`, `snd` and `rcv`.
 
 ### Added (0.3.6)
 

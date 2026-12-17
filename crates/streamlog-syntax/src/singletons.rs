@@ -48,7 +48,7 @@ impl Counter<'_> {
 
     fn term(&mut self, t: &STerm) {
         match t {
-            STerm::Ident(name, pos) => self.occurs(name, *pos),
+            STerm::Ident(name, pos) | STerm::End(name, _, pos) => self.occurs(name, *pos),
             STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => {}
             STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter().for_each(|a| self.term(a)),
             STerm::Asc(t, _, _) | STerm::Neg(t, _) => self.term(t),
@@ -79,9 +79,24 @@ impl Counter<'_> {
 
     fn act(&mut self, a: &SAct) {
         match a {
-            SAct::Send(k, t, pos) => {
+            SAct::Send(k, _, t, ws, pos) => {
                 self.occurs(k, *pos);
                 self.term(t);
+                for w in ws {
+                    match w {
+                        SActual::Term(t) => self.term(t),
+                        SActual::Bang(name, pos) => self.occurs(name, *pos),
+                    }
+                }
+            }
+            SAct::Group(w, q, es, pos) => {
+                self.occurs(q, *pos);
+                for e in std::iter::once(w).chain(es) {
+                    match e {
+                        SActual::Term(t) => self.term(t),
+                        SActual::Bang(name, pos) => self.occurs(name, *pos),
+                    }
+                }
             }
             SAct::App(f, es, pos) | SAct::Spawn(f, es, pos) => {
                 // In the formal syntax a receive `c(x)` is written as a call.
@@ -93,7 +108,12 @@ impl Counter<'_> {
                     }
                 }
             }
-            SAct::Recv(k, x, pos) | SAct::Wait(k, x, pos) => {
+            SAct::Recv(k, _, x, ys, pos) => {
+                self.occurs(k, *pos);
+                self.occurs(x, *pos);
+                ys.iter().for_each(|y| self.occurs(y, *pos));
+            }
+            SAct::Wait(k, x, pos) => {
                 self.occurs(k, *pos);
                 self.occurs(x, *pos);
             }
@@ -141,7 +161,14 @@ impl Counter<'_> {
                     self.proc(a);
                     p = b;
                 }
-                SProc::NewChan(_, _, _, rest, _) | SProc::NewFut(_, _, rest, _) => p = rest,
+                SProc::On(k, _, x, ys, a, b, pos) => {
+                    self.occurs(k, *pos);
+                    self.occurs(x, *pos);
+                    ys.iter().for_each(|y| self.occurs(y, *pos));
+                    self.proc(a);
+                    p = b;
+                }
+                SProc::NewChan(_, _, _, _, rest, _) | SProc::NewFut(_, _, rest, _) => p = rest,
                 SProc::Exists(name, _, rest, pos) => {
                     self.occurs(name, *pos);
                     p = rest;
@@ -162,11 +189,11 @@ fn nu_names(p: &SProc, out: &mut Vec<String>) {
         match p {
             SProc::Nil => return,
             SProc::Seq(_, rest) | SProc::Exists(_, _, rest, _) => p = rest,
-            SProc::If(_, a, b) | SProc::Par(a, b) => {
+            SProc::If(_, a, b) | SProc::Par(a, b) | SProc::On(_, _, _, _, a, b, _) => {
                 nu_names(a, out);
                 p = b;
             }
-            SProc::NewChan(name, _, _, rest, _) | SProc::NewFut(name, _, rest, _) => {
+            SProc::NewChan(name, _, _, _, rest, _) | SProc::NewFut(name, _, rest, _) => {
                 out.push(name.clone());
                 p = rest;
             }

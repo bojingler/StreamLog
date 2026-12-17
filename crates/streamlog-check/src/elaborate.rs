@@ -147,7 +147,7 @@ fn vars_in_order<'t>(ts: impl IntoIterator<Item = &'t Term>, out: &mut Vec<Var>)
             Term::Ctor(_, args) | Term::Tup(args) => vars_in_order(args, out),
             Term::Set(elems) => vars_in_order(elems.iter(), out),
             Term::Asc(b) => vars_in_order([&b.0], out),
-            Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) => {}
+            Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {}
         }
     }
 }
@@ -350,6 +350,10 @@ impl Expand<'_> {
                 hoisted(calls, Proc::If(q, Box::new(p1), Box::new(p2)))
             }
             Proc::Par(a, b) => Proc::Par(Box::new(self.proc(a)), Box::new(self.proc(b))),
+            Proc::On(k, x, ys, a, b) => {
+                let a = self.proc(a);
+                Proc::On(k.clone(), x.clone(), ys.clone(), Box::new(a), Box::new(self.proc(b)))
+            }
             Proc::NewChan(c, ty, cap, rest) => {
                 Proc::NewChan(c.clone(), ty.clone(), *cap, Box::new(self.proc(rest)))
             }
@@ -362,7 +366,7 @@ impl Expand<'_> {
     fn action(&mut self, a: &Action) -> (Vec<Call>, Action) {
         let mut calls = Vec::new();
         let act = match a {
-            Action::Send(k, t) => Action::Send(k.clone(), self.lift(t, &mut calls)),
+            Action::Send(k, t, ws) => Action::Send(k.clone(), self.lift(t, &mut calls), ws.clone()),
             Action::Unify(x, y) => {
                 let x = self.lift(x, &mut calls);
                 Action::Unify(x, self.lift(y, &mut calls))
@@ -370,6 +374,7 @@ impl Expand<'_> {
             Action::Bind(w, t) => Action::Bind(w.clone(), self.lift(t, &mut calls)),
             Action::Call(q, es) => Action::Call(q.clone(), self.actuals(es, &mut calls)),
             Action::Spawn(q, es) => Action::Spawn(q.clone(), self.actuals(es, &mut calls)),
+            Action::Group(w, q, es) => Action::Group(w.clone(), q.clone(), self.actuals(es, &mut calls)),
             Action::Once(q) => {
                 let (calls, q) = self.form_query(q, "once", None);
                 return (calls, Action::Once(q));

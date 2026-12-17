@@ -7,7 +7,7 @@ use crate::ast::*;
 use crate::clauses::translate;
 use crate::kl1::close_all;
 use crate::lexer::{Diag, Pos, Tok, Token, capacity, lex, lex_file};
-use streamlog_core::{AggKind, AllKind};
+use streamlog_core::{AggKind, AllKind, Ends, Pole};
 
 pub(crate) struct Parser {
     toks: Vec<Token>,
@@ -162,8 +162,17 @@ impl Parser {
             p.expect(&Tok::RParen)?;
             Ok(f(Box::new(inner)))
         };
+        let chan = |p: &mut Parser, ends: Ends| -> PResult<STy> {
+            p.expect(&Tok::LParen)?;
+            let value = p.ty()?;
+            let caps = p.msg_caps()?;
+            p.expect(&Tok::RParen)?;
+            Ok(STy::Ch(ends, Box::new(value), caps))
+        };
         match name.as_str() {
-            "ch" => wrap(self, STy::Ch),
+            "ch" => chan(self, Ends::Both),
+            "snd" => chan(self, Ends::Send),
+            "rcv" => chan(self, Ends::Recv),
             "fut" => wrap(self, STy::Fut),
             "set" => wrap(self, STy::Set),
             _ if is_greek(&name) => Ok(STy::Param(name, false, pos)),
@@ -180,6 +189,69 @@ impl Parser {
                 }
                 Ok(STy::Named(name, args, pos))
             }
+        }
+    }
+
+    /// The capability types of a message type, `; prom(σ₁), …, prom(σₙ)` after its value
+    /// type (§1.2, v0.13), if they follow; a comma that is not followed by `prom` is left.
+    pub(crate) fn msg_caps(&mut self) -> PResult<Vec<STy>> {
+        let mut caps = Vec::new();
+        if !self.eat(&Tok::Semi) {
+            return Ok(caps);
+        }
+        loop {
+            if !self.eat_kw("prom") {
+                return Err(self.error(format!(
+                    "expected `prom(σ)` after `;` in a message type, found {}",
+                    self.peek()
+                )));
+            }
+            self.expect(&Tok::LParen)?;
+            caps.push(self.ty()?);
+            self.expect(&Tok::RParen)?;
+            if !(self.peek() == &Tok::Comma && matches!(self.peek_at(1), Tok::Ident(w) if w == "prom")) {
+                break;
+            }
+            self.bump();
+        }
+        Ok(caps)
+    }
+
+    /// The capabilities sent with a message, `w₁, …, wₙ` after `;` (§1.5, v0.13): each
+    /// `φ!` or a promise variable.
+    pub(crate) fn cap_list(&mut self) -> PResult<Vec<SActual>> {
+        let mut ws = Vec::new();
+        loop {
+            let (w, pos) = self.ident()?;
+            ws.push(if self.eat(&Tok::Bang) {
+                SActual::Bang(w, pos)
+            } else {
+                SActual::Term(STerm::Ident(w, pos))
+            });
+            if !self.eat(&Tok::Comma) {
+                return Ok(ws);
+            }
+        }
+    }
+
+    /// The binders of the capabilities of a received message, `y₁, …, yₙ` after `;`.
+    pub(crate) fn binder_list(&mut self) -> PResult<Vec<String>> {
+        let mut ys = Vec::new();
+        loop {
+            ys.push(self.ident()?.0);
+            if !self.eat(&Tok::Comma) {
+                return Ok(ys);
+            }
+        }
+    }
+
+    /// An end mark `⁺` or `⁻` after a channel name, if one follows.
+    pub(crate) fn end_mark(&mut self) -> Option<Pole> {
+        if let Tok::Up(p) = self.peek().clone() {
+            self.bump();
+            Some(p)
+        } else {
+            None
         }
     }
 
@@ -385,6 +457,9 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.bump();
+                if let Some(p) = self.end_mark() {
+                    return Ok(STerm::End(name, p, pos));
+                }
                 if self.eat(&Tok::LParen) {
                     let args = self.term_list()?;
                     self.expect(&Tok::RParen)?;
@@ -655,6 +730,21 @@ impl Parser {
             self.expect(&Tok::RParen)?;
             return Ok(SAct::Spawn(q, es, pos));
         }
+        // `group w q(ē)` (v0.13); `group(…)` is a call of a procedure of that name.
+        if self.is_kw("group") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.bump();
+            let (w, wpos) = self.ident()?;
+            let cap = if self.eat(&Tok::Bang) {
+                SActual::Bang(w, wpos)
+            } else {
+                SActual::Term(STerm::Ident(w, wpos))
+            };
+            let (q, _) = self.ident()?;
+            self.expect(&Tok::LParen)?;
+            let es = self.actuals()?;
+            self.expect(&Tok::RParen)?;
+            return Ok(SAct::Group(cap, q, es, pos));
+        }
         if self.eat_kw("once") {
             return Ok(SAct::Once(self.once_query(&Tok::Dot)?));
         }
@@ -665,20 +755,34 @@ impl Parser {
         }
         self.restore(save);
         let (name, _) = self.ident()?;
+        let end = self.end_mark();
         if self.eat(&Tok::LAngle) || self.eat(&Tok::Lt) {
             let t = self.term()?;
+            let ws = if self.eat(&Tok::Semi) { self.cap_list()? } else { Vec::new() };
             if !self.eat(&Tok::RAngle) && !self.eat(&Tok::Gt) {
                 return Err(self.error(format!(
                     "expected `>` to close the send `{name}<…>`, found {}; a comparison is a test and stands where a query stands: `once {name} < …` or `if {name} < … then … else …`",
                     self.peek()
                 )));
             }
-            return Ok(SAct::Send(name, t, pos));
+            return Ok(SAct::Send(name, end, t, ws, pos));
         }
         if self.eat(&Tok::LParen) {
+            // A receive is unambiguous with an end or with capabilities: `k⁻(x)`, `k(x ; y)`.
+            if end.is_some() || (matches!(self.peek(), Tok::Ident(_)) && self.peek_at(1) == &Tok::Semi) {
+                let (x, _) = self.ident()?;
+                let ys = if self.eat(&Tok::Semi) { self.binder_list()? } else { Vec::new() };
+                self.expect(&Tok::RParen)?;
+                return Ok(SAct::Recv(name, end, x, ys, pos));
+            }
             let es = self.actuals()?;
             self.expect(&Tok::RParen)?;
             return Ok(SAct::App(name, es, pos));
+        }
+        if end.is_some() {
+            return Err(
+                self.error(format!("expected a send or a receive on `{name}`, found {}", self.peek()))
+            );
         }
         Err(self.error(format!("expected an action, found `{name}` followed by {}", self.peek())))
     }
@@ -707,6 +811,25 @@ impl Parser {
             self.bump();
             return Ok(SProc::Nil);
         }
+        // `on k(x ; ȳ) then P else Q` (v0.13); `on(…)` is a call of that name.
+        if self.is_kw("on") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.bump();
+            let (k, _) = self.ident()?;
+            let end = self.end_mark();
+            self.expect(&Tok::LParen)?;
+            let (x, _) = self.ident()?;
+            let ys = if self.eat(&Tok::Semi) { self.binder_list()? } else { Vec::new() };
+            self.expect(&Tok::RParen)?;
+            if !self.eat_kw("then") {
+                return Err(self.error("expected `then` after the receive of `on`"));
+            }
+            let p1 = self.seq()?;
+            if !self.eat_kw("else") {
+                return Err(self.error("expected `else`"));
+            }
+            let p2 = self.seq()?;
+            return Ok(SProc::On(k, end, x, ys, Box::new(p1), Box::new(p2), pos));
+        }
         if self.eat_kw("if") {
             let q = self.cond(&Tok::Dot)?;
             if !self.eat_kw("then") {
@@ -727,6 +850,7 @@ impl Parser {
                     let (name, _) = self.ident()?;
                     self.expect(&Tok::Colon)?;
                     let ty = self.ty()?;
+                    let caps = self.msg_caps()?;
                     let cap = if self.eat(&Tok::Comma) {
                         match self.bump() {
                             Tok::Int(n) if capacity(&n).is_some() => capacity(&n),
@@ -743,8 +867,14 @@ impl Parser {
                     self.expect(&Tok::RParen)?;
                     let body = Box::new(self.seq()?);
                     return Ok(match cap {
-                        Some(k) => SProc::NewChan(name, ty, k, body, pos),
-                        None => SProc::NewFut(name, ty, body, pos),
+                        Some(k) => SProc::NewChan(name, ty, caps, k, body, pos),
+                        None if caps.is_empty() => SProc::NewFut(name, ty, body, pos),
+                        None => {
+                            return Err(Diag::at(
+                                pos,
+                                "a future's type carries no capabilities; `; prom(…)` belongs to a channel, which has a capacity",
+                            ));
+                        }
                     });
                 }
                 Tok::Exists => {
@@ -1078,7 +1208,7 @@ pub(crate) fn no_operator(t: &STerm) -> PResult<()> {
             *pos,
             "a pattern has no operators: an expression would need calls, and a clause head has no place for them; write a variable and compute the value in the body",
         )),
-        STerm::Ident(..) | STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => Ok(()),
+        STerm::Ident(..) | STerm::End(..) | STerm::Int(..) | STerm::Rat(..) | STerm::Str(..) => Ok(()),
         STerm::App(_, args, _) | STerm::SetLit(args, _) => args.iter().try_for_each(no_operator),
         STerm::Asc(t, _, _) => no_operator(t),
         STerm::List(elems, tail, _) => {

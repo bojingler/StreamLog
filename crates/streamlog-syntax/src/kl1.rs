@@ -12,7 +12,7 @@ use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex_file};
 use crate::parser::{MAX_NESTING, Parser, finish, no_includes, starts_operand};
 use std::collections::BTreeMap;
-use streamlog_core::{DataDecl, Infer, Symbol, Ty, builtin, prelude};
+use streamlog_core::{DataDecl, Infer, Pole, Symbol, Ty, builtin, prelude};
 
 type PResult<T> = Result<T, Diag>;
 
@@ -61,12 +61,13 @@ fn params(p: &mut Parser) -> PResult<Vec<SParam>> {
 }
 
 /// `new X : ch(τ, κ)` or `new X : fut(τ)`, after the keyword.
-fn new_binder(p: &mut Parser, pos: Pos) -> PResult<(String, STy, Option<u32>)> {
+fn new_binder(p: &mut Parser, pos: Pos) -> PResult<(String, STy, Vec<STy>, Option<u32>)> {
     let (name, _) = variable(p, "the name bound by `new`")?;
     p.expect(&Tok::Colon)?;
     let (kind, kpos) = p.ident()?;
     p.expect(&Tok::LParen)?;
     let ty = p.ty()?;
+    let caps = if kind == "ch" { p.msg_caps()? } else { Vec::new() };
     let capacity = match kind.as_str() {
         "ch" => {
             p.expect(&Tok::Comma)?;
@@ -80,7 +81,68 @@ fn new_binder(p: &mut Parser, pos: Pos) -> PResult<(String, STy, Option<u32>)> {
         _ => return Err(Diag::at(kpos, "expected `ch(τ, κ)` or `fut(τ)` after `new X :`")),
     };
     p.expect(&Tok::RParen)?;
-    Ok((name, ty, capacity))
+    Ok((name, ty, caps, capacity))
+}
+
+/// The binders of a receive after `?`: `X`, or `(X ; Y₁, …, Yₙ)` for a message with
+/// capabilities (v0.13).
+fn recv_binders(p: &mut Parser) -> PResult<(String, Vec<String>)> {
+    if p.eat(&Tok::LParen) {
+        let (x, _) = variable(p, "the variable bound by a receive")?;
+        p.expect(&Tok::Semi)?;
+        let mut ys = Vec::new();
+        loop {
+            ys.push(variable(p, "a capability bound by a receive")?.0);
+            if !p.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        p.expect(&Tok::RParen)?;
+        return Ok((x, ys));
+    }
+    let (x, _) = variable(p, "the variable bound by a receive")?;
+    Ok((x, Vec::new()))
+}
+
+/// Whether a `;` stands inside the parentheses that open here, at their own depth: the
+/// form `C ! (t ; W)` of a send with capabilities.
+fn semi_inside(p: &Parser) -> bool {
+    let mut depth = 0usize;
+    let mut i = 0;
+    loop {
+        match p.peek_at(i) {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => {
+                if depth <= 1 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            Tok::Semi if depth == 1 => return true,
+            Tok::Eof => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// A send `C ! t` or `C ! (t ; W̄)`, or a receive `C ? X` or `C ? (X ; Ȳ)`, the channel
+/// name and its end read already, at the `!` or `?`.
+fn channel_goal(p: &mut Parser, name: String, end: Option<Pole>, pos: Pos) -> PResult<SAct> {
+    if p.eat(&Tok::Bang) {
+        if p.peek() == &Tok::LParen && semi_inside(p) {
+            p.bump();
+            let t = p.term()?;
+            p.expect(&Tok::Semi)?;
+            let ws = p.cap_list()?;
+            p.expect(&Tok::RParen)?;
+            return Ok(SAct::Send(name, end, t, ws, pos));
+        }
+        return Ok(SAct::Send(name, end, p.term()?, Vec::new(), pos));
+    }
+    p.expect(&Tok::Question)?;
+    let (x, ys) = recv_binders(p)?;
+    Ok(SAct::Recv(name, end, x, ys, pos))
 }
 
 fn action(p: &mut Parser) -> PResult<SAct> {
@@ -105,11 +167,29 @@ fn action(p: &mut Parser) -> PResult<SAct> {
         p.expect(&Tok::RParen)?;
         return Ok(SAct::Spawn(q, es, pos));
     }
+    // `group W q(…)` (v0.13); `group(…)` is a call of a procedure of that name.
+    if p.is_kw("group") && matches!(p.peek_at(1), Tok::Ident(_)) {
+        p.bump();
+        let (w, wpos) = p.ident()?;
+        let cap =
+            if p.eat(&Tok::Bang) { SActual::Bang(w, wpos) } else { SActual::Term(STerm::Ident(w, wpos)) };
+        let (q, _) = p.ident()?;
+        p.expect(&Tok::LParen)?;
+        let es = p.actuals()?;
+        p.expect(&Tok::RParen)?;
+        return Ok(SAct::Group(cap, q, es, pos));
+    }
     if p.is_kw("once") && starts_operand(p.peek_at(1)) {
         p.bump();
         return Ok(SAct::Once(p.once_query(&Tok::Comma)?));
     }
     if let Tok::Ident(name) = p.peek().clone() {
+        // `C⁺ ! t`, `C⁻ ? X`: an end of a channel (v0.13).
+        if let (Tok::Up(pole), Tok::Bang | Tok::Question) = (p.peek_at(1).clone(), p.peek_at(2).clone()) {
+            p.bump();
+            p.bump();
+            return channel_goal(p, name, Some(pole), pos);
+        }
         match (p.peek_at(1).clone(), p.peek_at(2).clone()) {
             // `F! := t` and `U := t`
             (Tok::Bang, Tok::ColonEq) => {
@@ -123,18 +203,10 @@ fn action(p: &mut Parser) -> PResult<SAct> {
                 p.bump();
                 return Ok(SAct::Bind(name, false, p.term()?, pos));
             }
-            // `C ! t`
-            (Tok::Bang, _) => {
+            // `C ! t`, `C ? X`
+            (Tok::Bang | Tok::Question, _) => {
                 p.bump();
-                p.bump();
-                return Ok(SAct::Send(name, p.term()?, pos));
-            }
-            // `C ? X`
-            (Tok::Question, _) => {
-                p.bump();
-                p.bump();
-                let (x, _) = variable(p, "the variable bound by a receive")?;
-                return Ok(SAct::Recv(name, x, pos));
+                return channel_goal(p, name, None, pos);
             }
             // `q(e, …)`, unless it is the left side of an equation.
             (Tok::LParen, _) => {
@@ -188,6 +260,23 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         p.bump();
         return Ok(SProc::Nil);
     }
+    // `on C ? X then S₁ else S₂` (v0.13); `on(…)` is a call of that name.
+    if p.is_kw("on") && matches!(p.peek_at(1), Tok::Ident(_)) {
+        p.bump();
+        let (k, _) = p.ident()?;
+        let end = p.end_mark();
+        p.expect(&Tok::Question)?;
+        let (x, ys) = recv_binders(p)?;
+        if !p.eat_kw("then") {
+            return Err(p.error("expected `then` after the receive of `on`"));
+        }
+        let p1 = seq(p)?;
+        if !p.eat_kw("else") {
+            return Err(p.error("expected `else`"));
+        }
+        let p2 = seq(p)?;
+        return Ok(SProc::On(k, end, x, ys, Box::new(p1), Box::new(p2), pos));
+    }
     if p.is_kw("if") && starts_operand(p.peek_at(1)) {
         p.bump();
         let q = p.cond(&Tok::Comma)?;
@@ -220,10 +309,10 @@ fn seq_here(p: &mut Parser) -> PResult<SProc> {
         return Ok(inner);
     }
     if p.eat(&Tok::New) {
-        let (name, ty, capacity) = new_binder(p, pos)?;
+        let (name, ty, caps, capacity) = new_binder(p, pos)?;
         let tail = Box::new(rest(p)?);
         return Ok(match capacity {
-            Some(k) => SProc::NewChan(name, ty, k, tail, pos),
+            Some(k) => SProc::NewChan(name, ty, caps, k, tail, pos),
             None => SProc::NewFut(name, ty, tail, pos),
         });
     }
@@ -376,7 +465,11 @@ pub(crate) fn core_ty(t: &STy) -> Ty {
             _ => Ty::Data(Symbol::new(n), args.iter().map(core_ty).collect()),
         },
         STy::Param(a, nf, _) => Ty::Param(Symbol::new(a), *nf),
-        STy::Ch(t) => Ty::ch(core_ty(t)),
+        STy::Ch(e, t, caps) => {
+            let mut msg = vec![core_ty(t)];
+            msg.extend(caps.iter().map(core_ty));
+            Ty::Ch(*e, msg)
+        }
         STy::Fut(t) => Ty::fut(core_ty(t)),
         STy::Set(t) => Ty::set(core_ty(t)),
     }
@@ -392,7 +485,11 @@ fn surface_ty(t: &Ty, pos: Pos) -> STy {
             STy::Named(d.to_string(), args.iter().map(|a| surface_ty(a, pos)).collect(), pos)
         }
         Ty::Param(a, nf) => STy::Param(a.to_string(), *nf, pos),
-        Ty::Ch(t) => STy::Ch(Box::new(surface_ty(t, pos))),
+        Ty::Ch(e, msg) => STy::Ch(
+            *e,
+            Box::new(surface_ty(&msg[0], pos)),
+            msg[1..].iter().map(|t| surface_ty(t, pos)).collect(),
+        ),
         Ty::Fut(t) => STy::Fut(Box::new(surface_ty(t, pos))),
         Ty::Set(t) => STy::Set(Box::new(surface_ty(t, pos))),
         Ty::Meta(_) => unreachable!("an open type is reported before it is written"),
@@ -512,6 +609,14 @@ impl Inference<'_> {
 
     fn term(&mut self, scope: &Scope, t: &STerm) -> Ty {
         match t {
+            // An end `C⁺` or `C⁻` (v0.13): the end type of its channel's message type.
+            STerm::End(name, pole, pos) => {
+                let k = self.ident_ty(scope, name, *pos);
+                match self.inf.resolve(&k) {
+                    Ty::Ch(_, msg) => Ty::Ch(pole.ends(), msg),
+                    _ => self.inf.fresh(false, false),
+                }
+            }
             STerm::Int(..) => self.inf.fresh(false, true),
             STerm::Rat(..) => Ty::Rat,
             STerm::Str(..) => Ty::Str,
@@ -687,9 +792,31 @@ impl Inference<'_> {
         payload
     }
 
+    /// The message type of a channel position, a name or one of its ends, as the value type
+    /// and the capability types (v0.13). A position of unknown type is taken for a channel
+    /// `ch(τ)` with value messages; that the ends fit the action is the checker's to say.
+    fn message(&mut self, scope: &Scope, name: &str, pos: Pos) -> (Ty, Vec<Ty>) {
+        let k = self.ident_ty(scope, name, pos);
+        match self.inf.resolve(&k) {
+            Ty::Ch(_, msg) if !msg.is_empty() => (msg[0].clone(), msg[1..].to_vec()),
+            _ => (self.payload(scope, name, pos, true), Vec::new()),
+        }
+    }
+
     fn proc(&mut self, scope: &mut Scope, p: &SProc) {
         match p {
             SProc::Nil => {}
+            SProc::On(k, _, x, ys, a, b, pos) => {
+                let (payload, caps) = self.message(scope, k, *pos);
+                scope.push((x.clone(), payload));
+                for (i, y) in ys.iter().enumerate() {
+                    let c = caps.get(i).cloned().unwrap_or_else(|| self.inf.fresh(false, false));
+                    scope.push((y.clone(), Ty::fut(c)));
+                }
+                self.proc(scope, a);
+                scope.truncate(scope.len() - 1 - ys.len());
+                self.proc(scope, b);
+            }
             SProc::Par(a, b) => {
                 self.proc(scope, a);
                 self.proc(scope, b);
@@ -699,8 +826,10 @@ impl Inference<'_> {
                 self.proc(scope, a);
                 self.proc(scope, b);
             }
-            SProc::NewChan(name, ty, _, rest, _) => {
-                scope.push((name.clone(), Ty::ch(core_ty(ty))));
+            SProc::NewChan(name, ty, caps, _, rest, _) => {
+                let mut msg = vec![core_ty(ty)];
+                msg.extend(caps.iter().map(core_ty));
+                scope.push((name.clone(), Ty::Ch(streamlog_core::Ends::Both, msg)));
                 self.proc(scope, rest);
                 scope.pop();
             }
@@ -717,14 +846,25 @@ impl Inference<'_> {
             SProc::Seq(act, rest) => {
                 // A receive and a wait bind their variable in the rest of the sequence.
                 let mut binds = None;
+                let mut caps_bound: Vec<(String, Ty)> = Vec::new();
                 match act {
-                    SAct::Send(k, t, pos) => {
-                        let payload = self.payload(scope, k, *pos, true);
+                    SAct::Send(k, _, t, _, pos) => {
+                        let (payload, _) = self.message(scope, k, *pos);
                         let ty = self.term(scope, t);
                         self.unify(&ty, &payload);
                     }
-                    SAct::Recv(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, true))),
+                    SAct::Recv(k, _, x, ys, pos) => {
+                        let (payload, caps) = self.message(scope, k, *pos);
+                        binds = Some((x.clone(), payload));
+                        // A received capability is recorded like a promise parameter, as
+                        // `fut(σ)`, so that a bind through it gets its type.
+                        for (i, y) in ys.iter().enumerate() {
+                            let c = caps.get(i).cloned().unwrap_or_else(|| self.inf.fresh(false, false));
+                            caps_bound.push((y.clone(), Ty::fut(c)));
+                        }
+                    }
                     SAct::Wait(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, false))),
+                    SAct::Group(_, q, es, _) => self.call(scope, q, es),
                     // In the formal syntax `c(x)` is a receive when `c` is a channel.
                     SAct::App(f, es, pos) if self.formal && self.is_channel(scope, f) => {
                         match es.as_slice() {
@@ -781,14 +921,13 @@ impl Inference<'_> {
                         }
                     }
                 }
-                match binds {
-                    Some((x, ty)) => {
-                        scope.push((x, ty));
-                        self.proc(scope, rest);
-                        scope.pop();
-                    }
-                    None => self.proc(scope, rest),
+                let n = usize::from(binds.is_some()) + caps_bound.len();
+                if let Some((x, ty)) = binds {
+                    scope.push((x, ty));
                 }
+                scope.extend(caps_bound);
+                self.proc(scope, rest);
+                scope.truncate(scope.len() - n);
             }
         }
     }
@@ -839,11 +978,11 @@ pub(crate) fn fill_tuples(body: &mut SProc, tys: &[(Pos, STy)]) {
                 }
                 stack.push(&mut **rest);
             }
-            SProc::If(_, a, b) | SProc::Par(a, b) => {
+            SProc::If(_, a, b) | SProc::Par(a, b) | SProc::On(_, _, _, _, a, b, _) => {
                 stack.push(&mut **a);
                 stack.push(&mut **b);
             }
-            SProc::NewChan(_, _, _, rest, _)
+            SProc::NewChan(_, _, _, _, rest, _)
             | SProc::NewFut(_, _, rest, _)
             | SProc::Exists(_, _, rest, _) => {
                 stack.push(&mut **rest);

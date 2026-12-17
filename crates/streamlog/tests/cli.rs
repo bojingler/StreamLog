@@ -366,7 +366,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.12.1"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -548,11 +548,11 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 79 files (N56 since v0.12.1). Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
+    // N: 96 files (N56 since v0.12.1, N57–N67 since v0.13). Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19. O: 70 files, besides the expected expansions and the
     // files that the cases include (`notation/include/`).
-    let cases = 79 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
+    let cases = 96 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     // The cases of specification v0.12 (B28–B34; G22–G31 and G33 per operator, G24 without

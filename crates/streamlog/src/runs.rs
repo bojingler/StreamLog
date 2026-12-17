@@ -142,6 +142,12 @@ pub struct RunOptions {
     pub steps: bool,
 }
 
+/// The status of a load that failed: 69 for a program that uses specification v0.13, which
+/// the machines refuse until they run it, 70 for any other failure.
+fn refused(prog: &Program) -> u8 {
+    if prog.v013_feature().is_some() { EX_UNAVAILABLE } else { EX_INTERNAL }
+}
+
 /// A run on PSI, the reference machine, of a checked and elaborated program. Returns the
 /// exit status.
 pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &dyn Output) -> u8 {
@@ -149,7 +155,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
         Ok(machine) => machine,
         Err(why) => {
             out.diagnostic(&format!("streamlog: {why}\n"));
-            return EX_INTERNAL;
+            return refused(prog);
         }
     };
     let mut state = machine.initial();
@@ -306,7 +312,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
         Ok(code) => code,
         Err(why) => {
             out.diagnostic(&format!("streamlog: {why}\n"));
-            return EX_INTERNAL;
+            return refused(prog);
         }
     };
     let mut config = options.config.clone();

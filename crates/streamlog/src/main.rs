@@ -52,7 +52,8 @@
 //! | 5 | resource stop (`run`: the limit on live tasks; `ref run`: the step limit, or a task nested more deeply than `ref run` allows; both: the memory limit) |
 //!
 //! Statuses of the tool itself, never of a run: 64 usage, 65 the program was rejected,
-//! 66 the file could not be read, 69 the device cannot be used on this machine, 70 an
+//! 66 the file could not be read, 69 the device cannot be used on this machine or the
+//! machine does not run the program yet (one that uses specification v0.13), 70 an
 //! internal check failed.
 //!
 //! `ref explore` runs every interleaving of a small program on the reference machine and
@@ -651,7 +652,7 @@ fn version() -> String {
         "release"
     };
     format!(
-        "streamlog {version} ({stage}), commit {}, specification v0.12.1\ndevices built in: {}",
+        "streamlog {version} ({stage}), commit {}, specification v0.13\ndevices built in: {}",
         env!("STREAMLOG_COMMIT"),
         streamlog_devices::built_in().join(", ")
     )
