@@ -1601,6 +1601,25 @@ run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one
 (default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
 standard error (*Plans*).
 
+- **`--counters`** (0.3.17): at the end of the run, whatever ended it, standard error
+  tells what the run did: transitions and turns, tasks that ended, how turns ended
+  (waiting in a queue, parked on an environment channel, at a bulk query), calls and
+  spawns per procedure, messages per channel (all channels made by one `ν` count
+  together, under its name), and outputs per environment channel. Each worker counts in a
+  table of its own, so counting adds no lock; without the option the run counts nothing.
+  The counts of calls, spawns and messages are fixed by the program wherever its
+  interleavings agree on them; transitions and turns vary with the schedule.
+- **`--batches`** (0.3.17): at the end, a line per batch of `@gpu all` requests, in the
+  order they were evaluated: its number, the device, its requests counted by the
+  predicate (or relation) queried, and why it was formed: `when full` (`--batch`),
+  `after the timeout` (`--flush`), or `when the workers were idle`.
+
+```text
+streamlog: 2 batch(es) of @gpu all requests
+  batch 0 on cpu: 2 request(s) (reach 2), flushed when full
+  batch 1 on cpu: 2 request(s) (reach 2), flushed when the workers were idle
+```
+
 **Bulk queries.** On `run`, the queries of `@gpu all` are collected into batches and
 evaluated on a device (§5, *GPU phases*). Three options say how, and none of them can
 change what a program does, because batching must not be observable:
@@ -1769,7 +1788,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.16 (alpha), commit bc32211, specification v0.13.1
+streamlog 0.3.17 (alpha), commit 91cb2ac, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.16` (2026-12-17), the sixteenth push after the release `0.3.0`; `0.3.15` to
+Version `0.3.17` (2026-12-17), the seventeenth push after the release `0.3.0`; `0.3.16` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -25,7 +25,45 @@ runtime, and `0.3.11` its ends and capabilities in messages: both machines run a
 v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
 the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
-the tools (W4): `fmt` keeps comments.
+the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches.
+
+### Added (0.3.17)
+
+- **`streamlog run --counters`** (W4): at the end of the run, whatever ended it, standard
+  error says what the run did.
+  - It reports transitions and turns, and tasks that ended.
+  - It reports how turns ended: waiting in a queue, parked on an environment channel, or
+    at a bulk query.
+  - It counts calls and spawns per procedure, messages per channel (counted by the name
+    of their `ν`), and outputs per environment channel.
+  - Each worker counts in a thread-local table and adds it to the totals when it ends:
+    no lock and no atomic on the way. A run without the option counts nothing.
+    (`streamlog_pim::counters`, `Config::counters`, `Machine::counters`.)
+- **`streamlog run --batches`** (C28, W4): at the end, a line per batch of `@gpu all`
+  requests: the device, the requests by predicate, and why the batch was formed (`when
+  full`, `after the timeout`, `when the workers were idle`).
+  - The batcher keeps these lines only when asked (`Batcher::keep_view`,
+    `Config::batches`, `Machine::batches`), so a service that runs for days does not
+    accumulate them.
+  - The test mode's batch record, which names each request, is unchanged.
+- Tests: the bank example's calls, spawns and messages are fixed by the program, and the
+  counters give them on 1, 4 and the default number of workers. Every request of a
+  program with four bulk queries appears in exactly one listed batch, with and without
+  `--batch 2`.
+
+### Changed (0.3.17)
+
+- `streamlog-gen` no longer depends on `streamlog-core`, which it never used. Cargo 1.100
+  reports such a dependency.
+- CI and the release workflow build with Rust 1.100.1, the toolchain the project is now
+  developed with (1.99.1 before).
+
+### Verified (0.3.17)
+
+On Apple silicon under macOS, with Rust 1.100.1:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and 372 tests passed.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- The counters and batch tests passed three times each before the full run.
 
 ### Verified (0.3.16)
 

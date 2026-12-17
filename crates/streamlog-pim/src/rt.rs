@@ -206,6 +206,8 @@ struct Events {
 pub struct Shared {
     pub code: Arc<Code>,
     pub config: Config,
+    /// What the workers counted, added as each ends (`crate::counters`).
+    pub counters: Mutex<crate::counters::Counters>,
     resources: RwLock<Vec<Resource>>,
     pub ext: Vec<Mutex<ExtChan>>,
     census: Mutex<Census>,
@@ -261,8 +263,12 @@ impl Shared {
                         rt.delivered(waiter, delivery);
                     }
                 };
+                let batcher = Batcher::new(engine, fallback, policy, config.record.clone(), deliver);
+                if config.batches {
+                    batcher.keep_view();
+                }
                 Bulk {
-                    batcher: Batcher::new(engine, fallback, policy, config.record.clone(), deliver),
+                    batcher,
                     record: config.record.clone(),
                     ready: Mutex::new(BTreeMap::new()),
                     arrived: Condvar::new(),
@@ -271,6 +277,7 @@ impl Shared {
             Shared {
                 code,
                 config,
+                counters: Mutex::new(crate::counters::Counters::default()),
                 resources: RwLock::new(Vec::new()),
                 ext,
                 census: Mutex::new(Census::default()),

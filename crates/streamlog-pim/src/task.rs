@@ -729,10 +729,13 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         return fault(task, rt, "a send of capabilities on an environment channel");
                     }
                     Name::Ext(c) => {
+                        if rt.config.counters {
+                            crate::counters::count(|n| *n.outputs.entry(c.clone()).or_default() += 1);
+                        }
                         rt.emit(Label::Out(c, v));
                         task.node = *next;
                     }
-                    Name::Alloc(_, _, id) => {
+                    Name::Alloc(sent_on, _, id) => {
                         let Some(chan) = rt.channel(id) else {
                             return fault(task, rt, "a send on a name without a mailbox");
                         };
@@ -754,6 +757,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             // capabilities leave the task and are held by the mailbox.
                             task.owned.retain(|f| !caps.contains(f));
                             inner.queue.push_back(Message { value: v, caps });
+                            if rt.config.counters {
+                                crate::counters::count(|n| {
+                                    *n.messages.entry(sent_on.clone()).or_default() += 1
+                                });
+                            }
                             if let Some(holders) = &rt.holders {
                                 // Only gains: nothing to settle.
                                 let _ = lock(&holders.books).set_queue(id, Shared::queue_names(&inner.queue));
@@ -914,6 +922,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             // R-PROC
             CProc::Call(q, es, next) => {
                 let callee = code.proc(*q);
+                if rt.config.counters {
+                    crate::counters::count(|n| *n.calls.entry(callee.name.clone()).or_default() += 1);
+                }
                 let tail = matches!(code.node(*next), CProc::Nil);
                 let detached: Option<Vec<Cell>> = if tail && task.frames.is_empty() {
                     es.iter().map(|e| task.arg_cell(code, e, true)).collect()
@@ -950,6 +961,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             }
             // R-SPAWN
             CProc::Spawn(q, es, next) => {
+                if rt.config.counters {
+                    crate::counters::count(|n| *n.spawns.entry(code.proc(*q).name.clone()).or_default() += 1);
+                }
                 let grp = task.group.clone();
                 let mut guard = grp.as_deref().map(|g| lock(&g.inner));
                 if guard.as_ref().is_some_and(|g| g.mark.is_some()) {

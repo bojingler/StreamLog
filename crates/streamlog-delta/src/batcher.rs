@@ -68,6 +68,9 @@ struct Inner<T> {
     state: Mutex<State<T>>,
     changed: Condvar,
     diagnostics: Mutex<Vec<String>>,
+    /// `streamlog run --batches` (C28): whether to keep a line per batch, and the lines.
+    viewing: std::sync::atomic::AtomicBool,
+    view: Mutex<Vec<String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -92,10 +95,23 @@ impl<T> Inner<T> {
     }
 
     /// The physical evaluation of one batch, and the delivery of its answers.
-    fn run(&self, id: u64, batch: Vec<Pending<T>>) {
+    fn run(&self, id: u64, batch: Vec<Pending<T>>, cause: &str) {
         if batch.is_empty() {
             return;
         }
+        // The view of the batches (C28): how many requests of each predicate, and why the
+        // batch was formed now.
+        let viewed = self.viewing.load(std::sync::atomic::Ordering::Relaxed).then(|| {
+            let mut preds: Vec<(String, usize)> = Vec::new();
+            for p in &batch {
+                match preds.iter_mut().find(|(q, _)| *q == p.request.pred.as_str()) {
+                    Some((_, n)) => *n += 1,
+                    None => preds.push((p.request.pred.to_string(), 1)),
+                }
+            }
+            let preds: Vec<String> = preds.iter().map(|(q, n)| format!("{q} {n}")).collect();
+            format!("{} request(s) ({}), flushed {cause}", batch.len(), preds.join(", "))
+        });
         let requests: Vec<Request> = batch.iter().map(|p| p.request.clone()).collect();
         // The answers, and the device they were evaluated on.
         let checked = |engine: &dyn Engine| -> (String, Result<Vec<Answer>, String>) {
@@ -116,6 +132,10 @@ impl<T> Inner<T> {
                 "device `{device}` failed on batch {id} ({why}); the batch was evaluated on `{on}`"
             ));
             (device, result) = (on, again);
+        }
+        if let Some(viewed) = viewed {
+            let outcome = if result.is_ok() { "" } else { "; it could not be evaluated" };
+            lock(&self.view).push(format!("batch {id} on {device}: {viewed}{outcome}"));
         }
         match result {
             Ok(answers) => {
@@ -161,7 +181,7 @@ impl<T> Inner<T> {
             }
             let (id, batch) = Inner::take(&mut state, |_| true);
             drop(state);
-            self.run(id, batch);
+            self.run(id, batch, "after the timeout");
         }
     }
 }
@@ -192,6 +212,8 @@ impl<T: Send + 'static> Batcher<T> {
             state: Mutex::new(State { pending: Vec::new(), oldest: None, next_batch: 0, closed: false }),
             changed: Condvar::new(),
             diagnostics: Mutex::new(Vec::new()),
+            viewing: std::sync::atomic::AtomicBool::new(false),
+            view: Mutex::new(Vec::new()),
         });
         let timer = policy.timeout.map(|timeout| {
             let inner = inner.clone();
@@ -219,14 +241,29 @@ impl<T: Send + 'static> Batcher<T> {
             (state.pending.len() >= self.inner.policy.size.max(1)).then(|| Inner::take(&mut state, |_| true))
         };
         if let Some((id, batch)) = full {
-            self.inner.run(id, batch);
+            self.inner.run(id, batch, "when full");
         }
+    }
+
+    /// Keeps a line per batch from now on (`streamlog run --batches`, C28): read with
+    /// [`Batcher::view`].
+    pub fn keep_view(&self) {
+        self.inner.viewing.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The lines of the batches evaluated so far, in the order of their evaluation: the
+    /// batch, its device, its requests by predicate, and why it was formed.
+    pub fn view(&self) -> Vec<String> {
+        lock(&self.inner.view).clone()
     }
 
     /// The scheduler has no runnable task: whatever is pending is evaluated now. `false`
     /// if nothing was pending.
     pub fn idle(&self) -> bool {
-        self.flush_where(|_| true) > 0
+        let (id, batch) = Inner::take(&mut lock(&self.inner.state), |_| true);
+        let n = batch.len();
+        self.inner.run(id, batch, "when the workers were idle");
+        n > 0
     }
 
     /// Evaluates exactly the pending requests that `chosen` selects, together, as one
@@ -235,7 +272,7 @@ impl<T: Send + 'static> Batcher<T> {
     pub fn flush_where(&self, chosen: impl Fn(&T) -> bool) -> usize {
         let (id, batch) = Inner::take(&mut lock(&self.inner.state), chosen);
         let n = batch.len();
-        self.inner.run(id, batch);
+        self.inner.run(id, batch, "on request");
         n
     }
 

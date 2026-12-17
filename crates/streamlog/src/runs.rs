@@ -660,88 +660,123 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     let mut machine = streamlog_pim::Machine::start(code, config);
     let trace = options.trace;
     let mut told = 0;
-    loop {
-        // What a device failed on, once each, as it happens.
-        let diagnostics = machine.device_diagnostics();
-        for diagnostic in &diagnostics[told.min(diagnostics.len())..] {
-            out.diagnostic(&format!("streamlog: {diagnostic}\n"));
-        }
-        told = diagnostics.len();
-        // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
-        // 2), in the order of the lines.
-        let event = if env.is_eager() {
-            while let Some((c, v)) = env.ready_input(&machine.receiving()) {
-                match machine.offer(&c, &v) {
-                    Ok(()) if trace => out.event(&Label::In(c, v)),
-                    Ok(()) => {}
-                    Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+    // The loop ends the run in several ways; the counters are told after each.
+    let status = (|| -> u8 {
+        loop {
+            // What a device failed on, once each, as it happens.
+            let diagnostics = machine.device_diagnostics();
+            for diagnostic in &diagnostics[told.min(diagnostics.len())..] {
+                out.diagnostic(&format!("streamlog: {diagnostic}\n"));
+            }
+            told = diagnostics.len();
+            // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
+            // 2), in the order of the lines.
+            let event = if env.is_eager() {
+                while let Some((c, v)) = env.ready_input(&machine.receiving()) {
+                    match machine.offer(&c, &v) {
+                        Ok(()) if trace => out.event(&Label::In(c, v)),
+                        Ok(()) => {}
+                        Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+                    }
                 }
-            }
-            // A line may come at any time: wait briefly, then look again.
-            match machine.next_event(std::time::Duration::from_millis(2)) {
-                Some(event) => event,
-                None => continue,
-            }
-        } else {
-            // The run is not timed: the host waits for the next event as long as it takes.
-            machine.wait_event()
-        };
-        match event {
-            Event::Label(label) => match &label {
-                Label::Out(..) => out.send(&label),
-                Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
-                _ => out.event(&label),
-            },
-            // Quiescent: only the environment can move the program on.
-            Event::Quiescent => match env.next_input(&machine.receiving()) {
-                Some((c, v)) => match machine.offer(&c, &v) {
-                    Ok(()) if trace => out.event(&Label::In(c, v)),
-                    Ok(()) => {}
-                    Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+                // A line may come at any time: wait briefly, then look again.
+                match machine.next_event(std::time::Duration::from_millis(2)) {
+                    Some(event) => event,
+                    None => continue,
+                }
+            } else {
+                // The run is not timed: the host waits for the next event as long as it takes.
+                machine.wait_event()
+            };
+            match event {
+                Event::Label(label) => match &label {
+                    Label::Out(..) => out.send(&label),
+                    Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
+                    _ => out.event(&label),
                 },
-                // End of input: the environment has gone, and the run is ended from outside.
-                None => {
+                // Quiescent: only the environment can move the program on.
+                Event::Quiescent => match env.next_input(&machine.receiving()) {
+                    Some((c, v)) => match machine.offer(&c, &v) {
+                        Ok(()) if trace => out.event(&Label::In(c, v)),
+                        Ok(()) => {}
+                        Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+                    },
+                    // End of input: the environment has gone, and the run is ended from outside.
+                    None => {
+                        out.diagnostic(&format!(
+                            "streamlog: terminated at the end of input; {}",
+                            machine.interrupt()
+                        ));
+                        return 4;
+                    }
+                },
+                Event::Halt(outcome) => {
+                    let errors = machine.census().errors;
+                    if trace {
+                        out.event(&Label::Halt(outcome));
+                    }
+                    return match (outcome, errors) {
+                        (Outcome::Completed, false) => 0,
+                        (Outcome::Completed, true) => {
+                            out.diagnostic("streamlog: completed with errors\n");
+                            1
+                        }
+                        (Outcome::Deadlocked, _) => {
+                            out.diagnostic(&format!("streamlog: {}", machine.deadlock_report()));
+                            if errors { 3 } else { 2 }
+                        }
+                    };
+                }
+                Event::Stopped(Stop::Resource(why)) => {
+                    out.diagnostic(&format!("streamlog: resource stop: {why}; {}", machine.interrupt()));
+                    return 5;
+                }
+                Event::Stopped(Stop::Fault(why)) => {
+                    out.diagnostic(&format!("streamlog: internal error: {why}\n"));
+                    return EX_INTERNAL;
+                }
+                // Only a run with a budget pauses (the workspace server's tests): it is not
+                // concluded. `streamlog run` gives none.
+                Event::Paused => {
                     out.diagnostic(&format!(
-                        "streamlog: terminated at the end of input; {}",
+                        "streamlog: the run spent its budget of transitions; {}",
                         machine.interrupt()
                     ));
-                    return 4;
+                    return PAUSED;
                 }
-            },
-            Event::Halt(outcome) => {
-                let errors = machine.census().errors;
-                if trace {
-                    out.event(&Label::Halt(outcome));
-                }
-                return match (outcome, errors) {
-                    (Outcome::Completed, false) => 0,
-                    (Outcome::Completed, true) => {
-                        out.diagnostic("streamlog: completed with errors\n");
-                        1
-                    }
-                    (Outcome::Deadlocked, _) => {
-                        out.diagnostic(&format!("streamlog: {}", machine.deadlock_report()));
-                        if errors { 3 } else { 2 }
-                    }
-                };
-            }
-            Event::Stopped(Stop::Resource(why)) => {
-                out.diagnostic(&format!("streamlog: resource stop: {why}; {}", machine.interrupt()));
-                return 5;
-            }
-            Event::Stopped(Stop::Fault(why)) => {
-                out.diagnostic(&format!("streamlog: internal error: {why}\n"));
-                return EX_INTERNAL;
-            }
-            // Only a run with a budget pauses (the workspace server's tests): it is not
-            // concluded. `streamlog run` gives none.
-            Event::Paused => {
-                out.diagnostic(&format!(
-                    "streamlog: the run spent its budget of transitions; {}",
-                    machine.interrupt()
-                ));
-                return PAUSED;
             }
         }
+    })();
+    if let Some(counters) = machine.counters() {
+        out.diagnostic(&counters_report(&counters));
     }
+    if options.config.batches {
+        let batches = machine.batches();
+        out.diagnostic(&format!("streamlog: {} batch(es) of @gpu all requests\n", batches.len()));
+        for line in batches {
+            out.diagnostic(&format!("  {line}\n"));
+        }
+    }
+    status
+}
+
+/// The counters of a run (`run --counters`), as standard error shows them: each table
+/// sorted by count, the largest first.
+pub fn counters_report(c: &streamlog_pim::counters::Counters) -> String {
+    let mut out = format!(
+        "streamlog: counters: {} transitions in {} turns; {} tasks ended; turns that ended waiting: {} in a wait queue, {} parked on an environment channel, {} at a bulk query\n",
+        c.transitions, c.turns, c.ended, c.suspensions, c.parks, c.staged
+    );
+    for (what, table) in
+        [("calls", &c.calls), ("spawns", &c.spawns), ("messages", &c.messages), ("outputs", &c.outputs)]
+    {
+        if table.is_empty() {
+            continue;
+        }
+        let mut rows: Vec<(&Symbol, &u64)> = table.iter().collect();
+        rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let rows: Vec<String> = rows.iter().map(|(k, n)| format!("{k} {n}")).collect();
+        out.push_str(&format!("  {what}: {}\n", rows.join(", ")));
+    }
+    out
 }

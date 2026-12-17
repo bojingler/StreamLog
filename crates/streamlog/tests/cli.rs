@@ -1291,3 +1291,67 @@ fn files_are_read_and_written_only_where_the_run_allows() {
         assert_eq!(status, Some(64), "{machine:?}: {stderr}");
     }
 }
+
+/// `run --counters` (0.3.17, W4): at the end, on standard error, what the run did. In the
+/// bank example every count of calls, spawns and messages is fixed by the program, whatever
+/// the interleaving: 35 deposits and 3 requests with a reply, and the close.
+#[test]
+fn counters_report_what_the_run_did() {
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bank.kl1");
+    let bank = bank.to_str().unwrap();
+    for options in [
+        &["--counters"][..],
+        &["--counters", "--workers", "1"],
+        &["--counters", "--workers", "4", "--quantum", "1"],
+    ] {
+        let ran = run(&["run"], bank, options, "");
+        assert_eq!(ran.status, 0, "{options:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout, "statement!refused(240)\nstatement!paid(120)\nstatement!paid(120)\n");
+        for line in [
+            "  calls: serve 39, account 38, client 35\n",
+            "  spawns: client 3, account 1\n",
+            "  messages: Bank 39, Reply 3\n",
+            "  outputs: statement 3\n",
+        ] {
+            assert!(ran.stderr.contains(line), "{options:?}: {line:?} in\n{}", ran.stderr);
+        }
+        assert!(ran.stderr.contains("5 tasks ended"), "{options:?}: {}", ran.stderr);
+    }
+    assert!(!run(&["run"], bank, &[], "").stderr.contains("counters"));
+}
+
+/// `run --batches` (C28, 0.3.17): at the end, a line per batch of `@gpu all` requests, with
+/// its device, its requests by predicate and why it was formed. Which requests share a
+/// batch depends on timing; that every request is in exactly one batch does not.
+#[test]
+fn batches_are_listed_with_their_requests() {
+    let file = program(
+        "batches.kl1",
+        ":- data node = a | b | c | d.\n\
+         :- table edge(-node, -node) = {(a, b), (b, c), (c, d)}.\n\
+         :- pred reach(-node, -node).\n\
+         reach(X, Y) :- edge(X, Y).\n\
+         reach(X, Z) :- edge(X, Y), reach(Y, Z).\n\
+         :- ext out : ch(set(node)).\n\
+         :- proc ask(+node).\n\
+         ask(X) :- S = @gpu all(Y : reach(X, Y)), out ! S.\n\
+         main :- spawn ask(a), spawn ask(b), spawn ask(c), spawn ask(d).\n",
+    );
+    for options in [&["--batches"][..], &["--batches", "--batch", "2", "--flush", "none"]] {
+        let ran = run(&["run"], &file, options, "");
+        assert_eq!(ran.status, 0, "{options:?}: {}", ran.stderr);
+        assert_eq!(ran.stdout.lines().count(), 4, "{options:?}: {}", ran.stdout);
+        let lines: Vec<&str> = ran.stderr.lines().filter(|l| l.starts_with("  batch ")).collect();
+        assert!(ran.stderr.contains(&format!("streamlog: {} batch(es) of @gpu all requests", lines.len())));
+        let mut requests = 0;
+        for line in &lines {
+            assert!(line.contains(" on cpu: "), "{line}");
+            let n: usize = line.split(": ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            assert!(line.contains(&format!("(reach {n})")), "{line}");
+            assert!(line.contains(", flushed "), "{line}");
+            requests += n;
+        }
+        assert_eq!(requests, 4, "{options:?}: {}", ran.stderr);
+    }
+    assert!(!run(&["run"], &file, &[], "").stderr.contains("batch"));
+}

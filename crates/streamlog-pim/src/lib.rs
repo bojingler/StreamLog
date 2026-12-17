@@ -19,6 +19,7 @@
 
 pub mod code;
 pub mod controlled;
+pub mod counters;
 pub mod engine;
 pub mod groups;
 pub mod holders;
@@ -42,7 +43,7 @@ pub use streamlog_delta::{Engine, Policy};
 pub use streamlog_harness::{SharedLog, TestLog};
 
 use code::Code;
-use rt::{Shared, Work};
+use rt::{Shared, Work, lock};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -84,6 +85,10 @@ pub struct Config {
     /// so every step is a step of its own task's turn. On one worker the point at which
     /// a run pauses is the same every time.
     pub budget: Option<u64>,
+    /// Count what the run does (`counters`): read with [`Machine::counters`] at its end.
+    pub counters: bool,
+    /// Keep a line per batch of `@gpu all` requests (C28): read with [`Machine::batches`].
+    pub batches: bool,
 }
 
 impl Default for Config {
@@ -97,6 +102,8 @@ impl Default for Config {
             engine: None,
             record: None,
             budget: None,
+            counters: false,
+            batches: false,
         }
     }
 }
@@ -178,6 +185,10 @@ fn worker(rt: &Shared, index: u64) {
     let _guard = OnPanic(rt);
     let mut rng = rt.config.jitter.map(|seed| (seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
     let quantum = rt.config.quantum.max(1);
+    let counting = rt.config.counters;
+    if counting {
+        counters::start();
+    }
     let mut next = rt.next_work(false);
     while let Some(work) = next {
         let turn = match &mut rng {
@@ -201,6 +212,19 @@ fn worker(rt: &Shared, index: u64) {
                     let mut left = granted;
                     let ran = task::run_within(task, rt, Mode::Quantum(granted), &mut left);
                     rt.refund(left);
+                    if counting {
+                        counters::count(|c| {
+                            c.turns += 1;
+                            c.transitions += u64::from(granted - left);
+                            match &ran {
+                                Ran::Suspended => c.suspensions += 1,
+                                Ran::Parked => c.parks += 1,
+                                Ran::Staged => c.staged += 1,
+                                Ran::Ended | Ran::Failed => c.ended += 1,
+                                _ => {}
+                            }
+                        });
+                    }
                     match ran {
                         // A task that is still runnable goes to the back of the queue (F2),
                         // or on, if no other task is waiting.
@@ -213,6 +237,9 @@ fn worker(rt: &Shared, index: u64) {
             // nothing else wants the worker.
             Work::Job(job) => orpar::help(rt, job, turn),
         };
+    }
+    if let Some(mine) = counters::take() {
+        lock(&rt.counters).add(&mine);
     }
 }
 
@@ -345,6 +372,19 @@ impl Machine {
     /// stopped: after the outcome, a stop, or [`Machine::interrupt`].
     pub fn task_list(&self) -> String {
         report::task_list(&self.rt)
+    }
+
+    /// What the run did (`Config::counters`), once the workers have stopped; `None` if the
+    /// run did not count. Stops the workers.
+    pub fn counters(&mut self) -> Option<counters::Counters> {
+        self.join();
+        self.rt.config.counters.then(|| lock(&self.rt.counters).clone())
+    }
+
+    /// The batches of `@gpu all` requests evaluated so far (`Config::batches`, C28): a line
+    /// each, with the device, the requests by predicate and why the batch was formed.
+    pub fn batches(&self) -> Vec<String> {
+        self.rt.bulk.as_ref().map(|bulk| bulk.batcher.view()).unwrap_or_default()
     }
 
     fn join(&mut self) {

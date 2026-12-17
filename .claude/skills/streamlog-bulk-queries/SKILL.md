@@ -199,11 +199,13 @@ batches.
 A batch is also flushed whenever no task can run, so a lone query is never held back.
 None of these options can change what a program does. Batching must not be observable,
 and the test suites check that. So there is nothing to check in a program's output:
-requests answered in one batch print exactly what they print one at a time, and the command
-line does not show the batches. Only the test mode of the embedding API records them, the
-*batch record* of the specification (which requests went into which batch, on which
-device): `record` in `Config` (streamlog-embedding). `run --bulk-report` reports the
-evaluation of `ext(p)` at load, not the batches.
+requests answered in one batch print exactly what they print one at a time. To see the
+batches, `run --batches` lists them at the end: each batch's device, its requests by
+predicate, and why it was formed (`when full`, `after the timeout`, `when the workers were
+idle`); use it to tune `--batch` and `--flush`. The test mode of the embedding API keeps
+the *batch record* of the specification, which names each request (`record` in `Config`,
+streamlog-embedding). `run --bulk-report` reports the evaluation of `ext(p)` at load, not
+the batches.
 
 `streamlog devices` lists the devices and whether this machine has them:
 

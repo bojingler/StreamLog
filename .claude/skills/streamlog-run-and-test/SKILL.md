@@ -28,6 +28,10 @@ Options of `run`: `--trace`, `--workers <n>` (default: number of cores), `--quan
 exist at one time; a parent that waits for its children counts as long as it waits, so a
 tree of tasks of depth 20 needs `--max-tasks 2200000`; a waiting task costs about 1.2 KB),
 and for bulk queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
+`run --counters` reports at the end what the run did: calls and spawns per procedure,
+messages per channel, outputs, transitions, and how turns ended. Use it to find the
+procedure that does the work or the channel that carries the traffic; `run --batches`
+lists the batches of `@gpu all` requests (streamlog-bulk-queries).
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
 (default 8192).

@@ -104,7 +104,7 @@ const USAGE: &str = "usage:
   streamlog check <file>
   streamlog fmt <file> [--formal | --ascii | --kl1] [--expand]
   streamlog run <file> [--workers <n>] [--quantum <n>] [--max-tasks <n>] [--trace]
-                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [writing]
+                       [--device <name>] [--batch <n>] [--flush <ms> | --flush none] [--bulk-report] [--counters] [--batches] [writing]
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace] [--no-validate] [--steps]
                            [writing]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
@@ -147,6 +147,10 @@ instead of the last; --crlf ends lines with CR LF. A file that cannot be written
 rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e}, {\"caught\": e}, {\"outcome\": \"✓\"}.
 --inputs eager: an input line is offered as soon as a task receives on its channel, and not only when the run waits
 (the default, --inputs quiescent, keeps runs reproducible from their inputs).
+`run --counters` reports at the end, on standard error, what the run did: transitions and turns, calls and spawns
+per procedure, messages per channel, outputs per environment channel, and how turns ended (waiting, parked, staged).
+`run --batches` lists, at the end, every batch of @gpu all requests: its device, its requests by predicate, and why it
+was formed (when full, after the timeout, when the workers were idle).
 The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
 its arguments (those after --), environment variables (only with --allow-env) and files (only inside the directories of
 --allow-read <dir> and --allow-write <dir>, each repeatable) from `run` and `ref run`.
@@ -288,6 +292,8 @@ fn parse_pim_options(args: &[&str]) -> Result<PimOptions, String> {
         match option {
             "--trace" => options.trace = true,
             "--bulk-report" => options.bulk_report = Some(String::new()),
+            "--counters" => options.config.counters = true,
+            "--batches" => options.config.batches = true,
             "--workers" => {
                 i += 1;
                 options.config.workers = number(i)?;

@@ -25,7 +25,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The toolchain the project is developed with; clippy's lints change between versions.
-  RUST_VERSION: "1.99.1"
+  RUST_VERSION: "1.100.1"
 
 jobs:
   rust:

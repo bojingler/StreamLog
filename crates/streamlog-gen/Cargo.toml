@@ -8,5 +8,3 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
-streamlog-core.workspace = true
