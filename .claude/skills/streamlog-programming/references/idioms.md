@@ -506,3 +506,38 @@ main :- A = @gpu all(X : still(X)), stuck ! A,
   `once member(S, T)` takes the value out (or call `once spend(S)` directly, by search).
 - Every predicate here is outside recursion, so `@gpu all` evaluates the negated call as an
   anti-join and the count and the sum on the device itself.
+
+## 15. Ends, groups and deadlines (v0.13)
+
+Three patterns that the specification's channel ends and groups call for; each is a whole
+program in `examples/`.
+
+**Tell readers "no more" by letting go of the send end.** A reader in `on C ? M then … else
+…` takes the `else` branch at the end of the stream, which comes once no task holds a send
+end and the mailbox is empty. A server that stops therefore needs no `done` message to
+each client: it drops their channels, and each client reports what it got
+(`examples/hub.kl1`, `examples/circuit.kl1`).
+
+```text
+listen(C, Got, F) :- on C ? M then listen(C, [M | Got], F) else F := Got.
+```
+
+**A send to a channel nobody can receive from fails.** Once every receive end of a channel
+is gone, a send on its send end is `err(closed)` (R-SEND-GONE). A server that sends to
+clients who may have left runs each delivery in a group of its own, so the failure is
+caught and the server goes on (`examples/hub.kl1`):
+
+```text
+new W : fut(std::outcome), group W! send_one(C, Text), wait(W, O)   % O is std::failed(...) if C is gone
+```
+
+A task outside every group that reads to the end of a stream a failed member could have
+written fails too (R-ON-ERR): run a long-lived reader of such a stream in a group of its
+own, as the library module `host` runs its server.
+
+**A deadline races the work, and nobody waits for the loser.** StreamLog has no receive on
+two channels at once. Let the work and the deadline send on one channel, and let one task
+take every message that will come: on success it cancels the alarm (`host::alarm`,
+`host::cancel`), so the deadline's message comes at once; if the deadline comes first, it
+fails, and the group removes the rest. Leaving the loser's message unread is not an option,
+since its send would fail (`examples/workflow.kl1`).

@@ -103,6 +103,12 @@ LLVM on the same machine:
 
 ### Changed (0.3.20)
 
+- The programming skill teaches three patterns of v0.13 that these programs needed
+  (`references/idioms.md`, section 15):
+  - telling readers "no more" by letting go of the send end;
+  - a group per delivery, since a send to a channel nobody can receive from fails;
+  - a deadline that races the work, with the loser's message always taken.
+
 - **The host's server runs in a group of its own.** A client removed by a group of the
   program (R-KILL) leaves the server's stream marked `aborted`, and the server, reading
   to its end, would fail the run with `err(poisoned(aborted))` (R-ON-ERR, as the
