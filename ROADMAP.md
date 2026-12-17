@@ -578,10 +578,12 @@ that plan names it. A test slice on the M4 Max found every result exact on all t
 they compare waits for a timed run, with `cores` and the row engine as baselines. As for
 every device, each result equals what `cpu` returns.
 
-**Proofs.** The process layer: Corollary 1.1 (ground outputs on normal return; Theorem 2
-and Theorem 3 are proved since `0.3.5` and `0.3.6`), first for the calculus as it is, so
-that the proof shows what failure and capabilities in transit change, then all of them
-with those. That completes §6, item 8.
+**Proofs.** The process layer, first for the calculus as it is, so that the proof shows
+what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since
+`0.3.5` and `0.3.6`, Corollary 1.1 (ground outputs on normal return) since `0.3.12` for
+executions tracked as its statement says. Next, the lifting (L1)–(L3) that gives every
+execution its tracking; then all of them with failure and capabilities in transit. That
+completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 

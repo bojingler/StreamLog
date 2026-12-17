@@ -17,12 +17,45 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.11` (2026-12-17), the eleventh push after the release `0.3.0`; `0.3.10` to
+Version `0.3.12` (2026-12-17), the twelfth push after the release `0.3.0`; `0.3.11` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
-v0.13. The proofs of the process layer follow.
+v0.13. `0.3.12` proves Corollary 1.1 in Lean.
+
+### Added (0.3.12)
+
+- **Corollary 1.1 in Lean** (`proofs/StreamLog/Corollary11.lean`): ground outputs on normal
+  return.
+  - **The statement** (`corollary1_1`). Take a well-typed entry configuration with a task
+    at `q(ē) . P` and a tracked execution prefix that returns. The final state is
+    well-typed under a world that extends the entry world, and the task stands at
+    `P[x̄ ↦ r̄ₙ]`. Every output actual becomes a variable-free value of its type, and the
+    return map `[x̄ ↦ r̄ₙ]` realizes the post-call context. No maximality is assumed, and
+    other tasks' steps may come in between.
+  - **The tracking.** The steps of the body (`BStep`) name the substitution each one
+    applies, to the process and to the tuple of entry variables alike. A step of the task
+    carries its tracked call along (`OwnStep`, `TExec`) under the freshness convention.
+  - **Soundness** (`bstep_sound`, `TExec.star`): a step of the body is a step of the
+    represented process, so tracked executions are executions.
+  - **The proof** is the invariant of the sketch (`CInv`): the body typed with the
+    obligations `vars(out(ē)[x̄ ↦ r̄])`, and the tuple typed in the body's context. Every
+    rule keeps it, by Lemmas 1, 4(iv) and 5, (U2), (U3) and F1. So do the steps of other
+    tasks. At the return, (end) under an all-`ᵘ` context leaves no obligation.
+  - **Hypotheses.** It rests on `Program.Ok` and on the tracking of the statement.
+  - **Not yet proved:** the lifting (L1)–(L3), that every execution of the kind has a
+    tracked one (register D15). It is next.
+
+### Verified (0.3.12)
+
+- On the final sources, `lake build` builds 130 jobs with no warning, and no `sorry`,
+  `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant of the development (5,813 constants: 2,757
+  theorems and 2,344 definitions) finds only `propext`, `Classical.choice` and
+  `Quot.sound`.
+- No Rust code changed, only the version. I ran no Rust build or test for this push; CI
+  runs them.
 
 ### Added (0.3.11)
 
