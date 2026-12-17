@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.20` (2026-12-17), the twentieth push after the release `0.3.0`; `0.3.19` to
+Version `0.3.21` (2026-12-17), the twenty-first push after the release `0.3.0`; `0.3.20` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -29,6 +29,14 @@ the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
 records runs and replays them on the reference machine. `0.3.20` adds five of 0.4's
 programs that must run (W7), and cancellable timers to the module `host`.
+`0.3.21` brings the README up to date with them.
+
+### Changed (0.3.21)
+
+- README: a paragraph on runs you can check (record and replay, task names, counters, the
+  batches), the inspector of the workspace server, and two rows of the status table for
+  the tools of 0.4 so far and its programs. Documents only; nothing was built or run for
+  it.
 
 ### Added (0.3.20)
 

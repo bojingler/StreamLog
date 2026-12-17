@@ -137,15 +137,22 @@ What the language has:
   derivation, with every clause and table row located by file and line, negated calls and
   aggregates included (`¬dst(a)`, `count{y | path(a, y)} = 3` over the rows it counts), and
   `streamlog plan` how the bulk engine evaluates it: components, joins, and the rows of every round.
+- **Runs you can check.** `streamlog run --record run.rec` records what the parallel
+  runtime did, and `streamlog replay prog.kl1 run.rec` runs the reference machine along it:
+  the run is shown to be one of the specification's executions, or the first step where it
+  is not is named. Both machines name tasks alike (`0.L.s1`), in their reports too. `run
+  --counters` says what a run did (calls per procedure, messages per channel, how often
+  tasks waited), and `run --batches` how its bulk queries were batched.
 - **A workspace for an assistant.** `streamlog mcp` serves the programs of a directory over
   the Model Context Protocol: check, show, define and remove definitions (a file is written
   only if the whole program still checks), queries and runs that pause at a budget of steps
-  and go on, live runs that wait for the inputs offered to them, the reference machine one
-  named transition at a time, every interleaving, tests, and a transcript you can watch.
+  and go on, live runs that wait for the inputs offered to them and can be inspected task
+  by task between calls, the reference machine one named transition at a time, every
+  interleaving, tests, and a transcript you can watch.
 
 ## Status
 
-Version `0.3.20`, twenty pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.21`, twenty-one pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
@@ -161,9 +168,10 @@ program that is accepted keeps its meaning.
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B45, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`) included, with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B45 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
-| Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
+| Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work; for 0.4 so far JSON at the boundary, eager inputs, the library module `host` (the clock, cancellable timers, random numbers, arguments, environment variables and files, each granted on the command line), counters, the view of the batches, record and replay (not yet for programs with v0.13 ends or groups), and an inspector in the workspace server |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
+| The programs of 0.4 so far: a pipeline, a workflow with a deadline, a publish and subscribe hub, a logic circuit, an authorization service whose memberships change | show their traces on both machines; the workflow runs with the host |
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step), Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it) and Corollary 1.1 (a procedure that returns normally has made its outputs values of their types, for executions tracked as the statement says); all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
