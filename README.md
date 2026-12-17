@@ -132,7 +132,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.4`, four pushes after the third alpha release `0.3.0`, implementing
+Version `0.3.5`, five pushes after the third alpha release `0.3.0`, implementing
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device (`streamlog --version`
 names the build). An alpha release `0.x.0`
@@ -150,7 +150,7 @@ program that is accepted keeps its meaning.
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
-| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
+| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step) and Theorem 3(a)(b) (a future is bound at most once, by its one owner); all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
 No case disagrees with a verdict that the specification derives by hand. Four errata have

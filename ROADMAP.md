@@ -551,9 +551,10 @@ says beforehand where it will run each step, and is used only where that plan na
 test slice on the M4 Max found every result exact on all three; how they compare waits
 for a timed run. As for every device, each result equals what `cpu` returns.
 
-**Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
-assignment, no orphaned promise), first for the calculus of v0.9, so that the proof shows
-what failure and capabilities in transit change, then with them. That completes §6, item 8.
+**Proofs.** The process layer: Corollary 1.1 and Theorem 3(c) (no orphaned promise along
+a fair execution; Theorem 2 and Theorem 3(a)(b) are proved since `0.3.5`), first for the
+calculus as it is, so that the proof shows what failure and capabilities in transit
+change, then with them. That completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 

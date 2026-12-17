@@ -16,6 +16,7 @@ import StreamLog.DynBasic
 import StreamLog.RegressionDyn
 import StreamLog.RegressionTP
 import StreamLog.RegressionV12
+import StreamLog.RegressionProgress
 import StreamLog.Instantiate
 import StreamLog.Strengthen
 import StreamLog.PureAux
@@ -57,3 +58,4 @@ import StreamLog.World12
 import StreamLog.Theorem4v12
 import StreamLog.Outcomes
 import StreamLog.Theorem3
+import StreamLog.Theorem2

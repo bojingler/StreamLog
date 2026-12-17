@@ -17,10 +17,39 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.4` (2026-12-17), the fourth push after the release `0.3.0`; `0.3.3` to
-`0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*):
-`0.3.4` closes the gap in the device checks that let the bug fixed in `0.3.0` through.
-`0.3.1` to `0.3.3` changed only the documents.
+Version `0.3.5` (2026-12-17), the fifth push after the release `0.3.0`; `0.3.4` to
+`0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
+`0.3.5` proves Theorem 2 and Theorem 3(a)(b) of the process layer in Lean. `0.3.4`
+closed the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1`
+to `0.3.3` changed only the documents.
+
+### Added (0.3.5)
+
+- **Theorem 2 (progress) and Theorem 3(a)(b) in Lean** (`Theorem2`, `Theorem3`;
+  `proofs/README.md`). This is the first step of the process layer, register D11.
+  - **Theorem 3(a)(b)** follow from the ownership invariant alone. In a well-typed state,
+    a task whose head is a bind owns that capability, and the future is unbound. Each
+    unbound future has exactly one owner. A bound future is held by no task. The same
+    holds in every state reachable from a well-typed one, by Theorem 1.
+  - **Theorem 2:** in a well-typed state, a task in status `run` or `srch` has a
+    transition with a program label.
+    - The case analysis on the head of the process follows the sketch of §4.3. Lemma 9
+      shows that channel and future positions are names. Theorem 3(a) gives R-BIND.
+      Lemma 5 gives the search: every branch is well-moded, an answer is a ground instance
+      of the arguments, and any other branch has an S-rule.
+    - So R-HALT-δ leaves no task running or searching.
+  - **Hypotheses Theorem 2 names:** what the sketch takes for granted from the
+    specification, and one reading of the mechanization.
+    - The `ν`-binders of distinct tasks are distinct. R-NEWC takes the binder's own name
+      and the mechanization does not rename. A new regression case shows two tasks with
+      the same pending binder, neither of which has a step.
+    - Variants exist for R-PROC.
+    - A finite set of values has a set value (the canonical order of §1.2).
+    - The answers of a bulk query are finitely many (Lemma 7(a), outside Lean).
+    - External payload types are inhabited (§3.2).
+  - **Remaining:** Corollary 1.1 and Theorem 3(c) are next (`plans`: W1).
+  - **Checks:** `lake build` 126 jobs, no warning. The audit finds 5603 constants (2665
+    theorems), only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Changed (0.3.4)
 
