@@ -17,8 +17,19 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.1` (2026-12-17), the first push after the release `0.3.0`. Only the documents
-change.
+Version `0.3.2` (2026-12-17), the second push after the release `0.3.0`; `0.3.1` came
+before. Only the documents change.
+
+### Changed (0.3.2)
+
+- ROADMAP: dense relations as bit matrices are placed in 0.4 as a first take, by the
+  owner's decision of 2026-12-17 (*0.4*, *Engines*; *Decided*, item 35). When a linear
+  recursion runs over a binary relation with few enough constants, a round is a Boolean
+  matrix product, exact on any engine. The scheduler places it on the cores as bit sets,
+  on a GPU, or on the Apple Neural Engine where one is present and Core ML's plan puts the
+  product there. A test slice that day on the M4 Max found Core ML's plan putting the
+  product on the Neural Engine from 1024 × 1024 on, and every result exact on CPU, GPU
+  and Neural Engine. Making it fast comes after 1.0 (*Engines that scale*).
 
 ### Verified (0.3.1)
 

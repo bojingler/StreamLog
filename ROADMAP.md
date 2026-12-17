@@ -539,6 +539,19 @@ program today. An inspector of tasks and mailboxes. Counters.
 runs, measured first. A run of several days. Fair work stealing, only if a profile shows
 the shared run queue as a limit again.
 
+Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
+linear recursion runs over a binary relation whose constants are few enough for a matrix,
+a round of `ext(p)` is a Boolean matrix product: a pair is new if some middle constant
+links it. The joins of the row engine are hopeless there, since a round over a few
+thousand nodes at half density joins billions of rows, while the product takes
+milliseconds. The product is exact on any engine, even one that computes in 16-bit floats:
+the inputs are 0 and 1, and a sum of terms that are not negative stays positive however it
+is rounded. The scheduler places the round on the cores as bit sets, on a GPU, or on the
+Apple Neural Engine where one is present. The engine is reached through Core ML, which
+says beforehand where it will run each step, and is used only where that plan names it. A
+test slice on the M4 Max found every result exact on all three; how they compare waits
+for a timed run. As for every device, each result equals what `cpu` returns.
+
 **Proofs.** The process layer: Corollary 1.1, Theorem 2 (progress) and Theorem 3 (single
 assignment, no orphaned promise), first for the calculus of v0.9, so that the proof shows
 what failure and capabilities in transit change, then with them. That completes §6, item 8.
@@ -619,7 +632,7 @@ the users of 1.0 build.
 | Theme | Opens | Needs |
 | --- | --- | --- |
 | **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
-| **Engines that scale** | Bulk queries over public graphs of hundreds of millions of rows; every core of a large machine; the gigalips, measured | No change to the language. Moved here from 0.2 and 0.3 by the owner's decision at the 0.3.0 round. Merging the new rows into the sorted relation instead of sorting it again every round; relations beyond 2²⁶ rows, and the codes of millions of constants built faster at load; `xpu` with a cost model per member fitted at two sizes (today it times its members on one small batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine), and buffers shared without copies where CPU and GPU share memory; `cores` that is faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows; the hand-over of parts beyond 32 workers; a search that does not keep every frame until it ends; two GPUs on one closure. The tree of tasks of `examples/` is one of the benchmarks they are measured by, by the owner's decision of 2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for 3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Then the measurements: where a GPU pays, from timed runs on public graphs and fact sets published beside the numbers of the engines people know, and *the gigalips* (below). Every primitive still returns what `cpu` returns |
+| **Engines that scale** | Bulk queries over public graphs of hundreds of millions of rows; every core of a large machine; the gigalips, measured | No change to the language. Moved here from 0.2 and 0.3 by the owner's decision at the 0.3.0 round. Merging the new rows into the sorted relation instead of sorting it again every round; relations beyond 2²⁶ rows, and the codes of millions of constants built faster at load; `xpu` with a cost model per member fitted at two sizes (today it times its members on one small batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine), and buffers shared without copies where CPU and GPU share memory; `cores` that is faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows; the hand-over of parts beyond 32 workers; a search that does not keep every frame until it ends; two GPUs on one closure; dense relations as bit matrices (0.4) beyond the largest matrix an engine takes, and their rounds placed by measured cost. The tree of tasks of `examples/` is one of the benchmarks they are measured by, by the owner's decision of 2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for 3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Then the measurements: where a GPU pays, from timed runs on public graphs and fact sets published beside the numbers of the engines people know, and *the gigalips* (below). Every primitive still returns what `cpu` returns |
 | **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
 | **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
 | **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
@@ -834,6 +847,14 @@ user and, where it reached the language, by specification v0.11:
     as a built-in without a completion has none). Of the alternatives, a value column
     beside each code column is the only one that would also cover `rat`: it stays open in
     case rationals matter for analytics, and is not where the work starts.
+35. **Dense relations as bit matrices, with the Apple Neural Engine where present**,
+    decided by the owner on 2026-12-17 after a test slice: a first take in 0.4 (*0.4*,
+    *Engines*), and the work of making it fast after 1.0 (*Engines that scale*). The
+    scheduler uses the Neural Engine for what it does exactly, the Boolean matrix
+    product, and only where it is present and Core ML's plan puts the product on it;
+    counts and sums, which its 16-bit numbers cannot hold, stay with the other engines.
+    The slice reached the engine through Core ML alone, with the model written by the
+    program itself, so no dependency is added.
 
 ## Standing work
 
