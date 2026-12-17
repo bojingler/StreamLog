@@ -10,6 +10,7 @@ pub mod ext;
 pub mod fair;
 pub mod instance;
 pub mod machine;
+pub mod replay;
 pub mod report;
 pub mod run;
 pub mod search;

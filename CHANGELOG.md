@@ -54,10 +54,16 @@ records runs and replays them on the reference machine.
     the replays of `sieve.kl1` and `bank.kl1` fail. Both faulty runs had printed wrong
     results with status 0. (`hamming.kl1` replays anyway: its mailboxes never hold two
     messages.)
+  - **The differential test now replays every run it makes** (C40). The replay lives in
+    `streamlog_psi::replay`, which takes the reader of recorded inputs from its caller.
+    Each of the 4 runs of each generated concurrent program is recorded and replayed,
+    besides the search for an execution (`admits`) as before. At
+    `STREAMLOG_PROPERTY_RUNS=2000` all 8,000 records replay. Neither check catches the
+    LIFO fault in the generated programs: a later message overtakes an earlier one
+    visibly only when one task sends both and the receiver shows them, which these
+    programs rarely do.
   - **Not yet:** programs with v0.13's ends, capabilities in messages or groups are
-    refused (status 69). The differential test does not replay its generated programs
-    yet, since the replay lives in the command line's crate. Both are in the register
-    (C39, C40).
+    refused (status 69; C39 in the register).
   - **Tests:** runs that complete, fail, deadlock and wait for input, three times each,
     all replay. A record with two events swapped fails. A v0.13 program is refused.
 
@@ -69,6 +75,8 @@ On Apple silicon under macOS, with Rust 1.100.1:
 - The loom model check passes: 13 programs.
 - Six examples, three recorded runs each, all replay. With the LIFO fault injected, the
   replays of two of them fail.
+- After the replay moved into `streamlog_psi` (C40), the full run again: fmt, clippy,
+  374 tests, PIM 365 and PSI 355 cases, and loom.
 
 ### Changed (0.3.18)
 

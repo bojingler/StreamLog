@@ -55,6 +55,31 @@ fn pim_run_counted(
     (ended, machine.splits())
 }
 
+/// As [`pim_run`], recorded (`Config::recording`), and the record replayed on the reference
+/// machine, which must follow it (W4, C40): a check of the run that never stays open.
+fn pim_run_replayed(
+    prog: &Program,
+    code: &Arc<Code>,
+    config: Config,
+    inputs: usize,
+    what: &str,
+) -> (Vec<Label>, Ending) {
+    let mut machine = Pim::start(code.clone(), Config { recording: true, ..config });
+    let (trace, ending) = pim_events(&machine, inputs, what);
+    let errors = trace.iter().any(|l| matches!(l, Label::Err(_)));
+    let status = match ending {
+        Ending::Halted(Outcome::Completed) => u8::from(errors),
+        Ending::Halted(Outcome::Deadlocked) => 2 + u8::from(errors),
+        _ => 4,
+    };
+    let record = format!("{}\n{}status {status}\n", streamlog_psi::replay::HEADER, machine.record());
+    let input = |v: &str| v.parse::<i64>().map(Term::int).map_err(|e| e.to_string());
+    if let Err(why) = streamlog_psi::replay::replay(prog, &record, 2_000_000, false, &input) {
+        panic!("{what}: the record of the run does not replay: {why}\n{record}");
+    }
+    (trace, ending)
+}
+
 fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) {
     let (mut left, mut value) = (inputs, 40);
     loop {
@@ -104,6 +129,7 @@ fn configs(seed: u64) -> Vec<Config> {
 fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
     let (mut conclusive, mut open, mut completed, mut deadlocked, mut waiting, mut with_errors, mut rejected) =
         (0, 0, 0, 0, 0, 0, 0);
+    let mut replayed = 0;
     for seed in 0..runs() {
         let src = program(seed);
         let what = format!("seed {seed}");
@@ -112,7 +138,8 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
         // The search for an execution is done once per distinct observation.
         let mut verdicts: BTreeMap<String, Option<bool>> = BTreeMap::new();
         for config in configs(seed) {
-            let (trace, ending) = pim_run(&code, config.clone(), (seed % 3) as usize, &what);
+            let (trace, ending) = pim_run_replayed(&prog, &code, config.clone(), (seed % 3) as usize, &what);
+            replayed += 1;
             let shown = show(&trace, ending);
             match ending {
                 Ending::Halted(Outcome::Completed) => completed += 1,
@@ -144,7 +171,7 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
         }
     }
     println!(
-        "{conclusive} runs are executions of the model, {open} without conclusion; {completed} completed, {deadlocked} deadlocked, {waiting} waiting, {with_errors} with errors; {rejected} altered observations rejected"
+        "{conclusive} runs are executions of the model, {open} without conclusion; {completed} completed, {deadlocked} deadlocked, {waiting} waiting, {with_errors} with errors; {rejected} altered observations rejected; {replayed} records replayed"
     );
     assert!(
         completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && rejected > 0,
