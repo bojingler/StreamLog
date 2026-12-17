@@ -256,7 +256,20 @@ impl Stepper {
         }
         let mut mailboxes = Vec::new();
         for (n, mb) in self.state.mailboxes.iter().take(LISTED) {
-            let messages: Vec<String> = mb.queue.iter().map(|t| p.term(t)).collect();
+            // A message with capabilities shows them after `;` (v0.13).
+            let messages: Vec<String> = mb
+                .queue
+                .iter()
+                .map(|m| {
+                    let v = p.term(&m.value);
+                    if m.caps.is_empty() {
+                        v
+                    } else {
+                        let caps: Vec<String> = m.caps.iter().map(|f| format!("{}!", p.name(f))).collect();
+                        format!("{v} ; {}", caps.join(", "))
+                    }
+                })
+                .collect();
             lines.push(format!(
                 "mailbox {}  {}/{}  [{}]",
                 p.name(n),

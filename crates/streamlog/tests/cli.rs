@@ -564,12 +564,22 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // G31 and G33 with `@gpu all` and G32's four scripts in both batch shapes (0.2.32).
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
     let v012_pim = 7 + 10 + 11 + 4 + 3 + 6 + 2 + 4 * 2;
-    for (machine, cases) in [("pim", cases + 6 + v012_pim), ("psi", cases + v012_psi)] {
+    // The controls of specification v0.13 (B35–B45): the reference machine runs them (0.3.8);
+    // the parallel runtime does not yet, and says so for each.
+    let v013 = 11;
+    for (machine, cases, deferred) in
+        [("pim", cases + 6 + v012_pim, v013), ("psi", cases + v012_psi + v013, 0)]
+    {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
         assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);
         assert!(!ran.stdout.contains("FAIL"), "{machine}:\n{}", ran.stdout);
-        assert!(!ran.stdout.contains("not yet run"), "{machine}:\n{}", ran.stdout);
+        if deferred == 0 {
+            assert!(!ran.stdout.contains("not yet run"), "{machine}:\n{}", ran.stdout);
+        } else {
+            let line = format!("{deferred} cases of specification v0.13 not yet run on this machine");
+            assert!(ran.stdout.contains(&line), "{machine}:\n{}", ran.stdout);
+        }
     }
 }
 

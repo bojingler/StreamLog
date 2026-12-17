@@ -2,14 +2,46 @@
 //! outcomes (spec §3.1, §3.2, §4.4).
 
 use crate::ids::Symbol;
-use crate::term::Term;
+use crate::term::{Ctor, Term};
 use std::fmt;
 
-/// Errors `e ::= fail | poisoned(e)` (§3.1).
+/// Errors `e ::= fail | poisoned(e) | closed | dropped | aborted` (§3.1; the last three
+/// since v0.13).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ErrorValue {
     Fail,
     Poisoned(Box<ErrorValue>),
+    /// A receive at the end of a stream, or a send to a channel no one can receive from.
+    Closed,
+    /// A capability carried by a message that no one can receive any more.
+    Dropped,
+    /// What a member of a group that failed is removed with (R-KILL).
+    Aborted,
+}
+
+impl ErrorValue {
+    /// `⌜e⌝`, the error as a value of the prelude type `std::error` (§1.9, v0.13): the
+    /// alternatives of the declaration in their order, `std::fail` first.
+    pub fn to_term(&self) -> Term {
+        let ctor =
+            |name: &str, idx: u32, args: Vec<Term>| Term::Ctor(Ctor { name: Symbol::new(name), idx }, args);
+        match self {
+            ErrorValue::Fail => ctor("std::fail", 0, Vec::new()),
+            ErrorValue::Poisoned(e) => ctor("std::poisoned", 1, vec![e.to_term()]),
+            ErrorValue::Closed => ctor("std::closed", 2, Vec::new()),
+            ErrorValue::Dropped => ctor("std::dropped", 3, Vec::new()),
+            ErrorValue::Aborted => ctor("std::aborted", 4, Vec::new()),
+        }
+    }
+
+    /// The outcome a group reports (§3.1, settling): `std::done` without a mark,
+    /// `std::failed(⌜e⌝)` with the mark `e`.
+    pub fn outcome(mark: Option<&ErrorValue>) -> Term {
+        match mark {
+            None => Term::Ctor(Ctor { name: Symbol::new("std::done"), idx: 0 }, Vec::new()),
+            Some(e) => Term::Ctor(Ctor { name: Symbol::new("std::failed"), idx: 1 }, vec![e.to_term()]),
+        }
+    }
 }
 
 impl fmt::Display for ErrorValue {
@@ -17,6 +49,9 @@ impl fmt::Display for ErrorValue {
         match self {
             ErrorValue::Fail => f.write_str("fail"),
             ErrorValue::Poisoned(e) => write!(f, "poisoned({e})"),
+            ErrorValue::Closed => f.write_str("closed"),
+            ErrorValue::Dropped => f.write_str("dropped"),
+            ErrorValue::Aborted => f.write_str("aborted"),
         }
     }
 }
@@ -57,8 +92,11 @@ pub enum Label {
     Out(Symbol, Term),
     /// `c?v`: input from an environment channel.
     In(Symbol, Term),
-    /// `err(e)`
+    /// `err(e)`: a task that is in no group failed.
     Err(ErrorValue),
+    /// `caught(e)`: a member of a group failed; the group reports it (v0.13). Not an error of
+    /// the run.
+    Caught(ErrorValue),
     /// `✓` or `δ`
     Halt(Outcome),
 }
@@ -77,6 +115,7 @@ impl fmt::Display for Label {
             Label::Out(c, v) => write!(f, "{c}!{v}"),
             Label::In(c, v) => write!(f, "{c}?{v}"),
             Label::Err(e) => write!(f, "err({e})"),
+            Label::Caught(e) => write!(f, "caught({e})"),
             Label::Halt(Outcome::Completed) => f.write_str("✓"),
             Label::Halt(Outcome::Deadlocked) => f.write_str("δ"),
         }

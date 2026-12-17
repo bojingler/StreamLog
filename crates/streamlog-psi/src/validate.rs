@@ -66,9 +66,11 @@ pub fn task_typed(machine: &Machine<'_>, s: &State, task: &Task) -> Result<Caps,
     match (&task.status, &task.proc) {
         (Status::Run, _) => {}
         (Status::WaitF(f), Proc::Act(Action::Wait(Term::Name(g), _), _)) if f == g => {}
-        (Status::WaitC(c), Proc::Act(Action::Recv(Term::Name(d), ..), _))
+        (Status::WaitC(c), Proc::Act(Action::Recv(Term::Name(d) | Term::End(d, _), ..), _))
             if c == d && s.mailboxes.contains_key(c) => {}
-        (Status::Blk(c), Proc::Act(Action::Send(Term::Name(d), ..), _))
+        (Status::WaitC(c), Proc::On(Term::Name(d) | Term::End(d, _), ..))
+            if c == d && s.mailboxes.contains_key(c) => {}
+        (Status::Blk(c), Proc::Act(Action::Send(Term::Name(d) | Term::End(d, _), ..), _))
             if c == d && s.mailboxes.contains_key(c) => {}
         (Status::Srch(..), p) if search_form(p).is_some() => {}
         (status, p) => return Err(format!("the status {status:?} does not match the head of `{p}`")),
@@ -162,14 +164,23 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
         }
     }
 
-    // Δ ⊢ M.
+    // The owners of capabilities (§4.1, v0.13): the tasks, the messages in the queues, and
+    // the groups. Each holds its capabilities at a payload type, and no two hold the same.
+    let mut owner: BTreeMap<Name, (String, Ty)> = BTreeMap::new();
+    let mut own = |f: &Name, who: String, ty: Ty| -> Result<(), String> {
+        match owner.insert(f.clone(), (who.clone(), ty)) {
+            Some((other, _)) => Err(format!("the capability `{f}!` is held by both {other} and {who}")),
+            None => Ok(()),
+        }
+    };
+
+    // Δ ⊢ M: c : ch(τ ; prom(σ₁),…,prom(σₙ)), |q| ≤ κ, and every message ⟨v ; φ₁!,…,φₙ!⟩ with
+    // ·;Δ ⊢ v : τ, pairwise distinct φᵢ, φᵢ : fut(σᵢ) ∈ Δ.
     for (c, mailbox) in &s.mailboxes {
-        let Some((streamlog_core::Ends::Both, streamlog_core::Msg { value: payload, .. })) =
-            delta.get(c).and_then(streamlog_core::Msg::of)
+        let Some((streamlog_core::Ends::Both, msg_ty)) = delta.get(c).and_then(streamlog_core::Msg::of)
         else {
-            return Err(format!("the channel `{c}` has no type ch(τ) in Δ"));
+            return Err(format!("the channel `{c}` has no type ch(μ) in Δ"));
         };
-        let payload = &payload;
         if mailbox.capacity < 1 || mailbox.queue.len() as u32 > mailbox.capacity {
             return Err(format!(
                 "the mailbox of `{c}` holds {} values with capacity {}",
@@ -177,20 +188,61 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
                 mailbox.capacity
             ));
         }
-        for v in &mailbox.queue {
-            value(&checker, delta, v, payload).map_err(|why| format!("M({c}): {why}"))?;
+        for (i, m) in mailbox.queue.iter().enumerate() {
+            value(&checker, delta, &m.value, &msg_ty.value).map_err(|why| format!("M({c}): {why}"))?;
+            if m.caps.len() != msg_ty.caps.len() {
+                return Err(format!(
+                    "M({c}): a message carries {} capabilities, and the channel's messages carry {}",
+                    m.caps.len(),
+                    msg_ty.caps.len()
+                ));
+            }
+            for (f, sigma) in m.caps.iter().zip(&msg_ty.caps) {
+                if delta.get(f) != Some(&Ty::fut(sigma.clone())) {
+                    return Err(format!(
+                        "M({c}): the capability `{f}!` is not of a future of type fut({sigma})"
+                    ));
+                }
+                own(f, format!("message {} of `{c}`", i + 1), sigma.clone())?;
+            }
         }
     }
 
-    // Every task is typed with some Πᵢ; the Πᵢ are pairwise disjoint.
-    let mut owner: BTreeMap<Name, (&streamlog_core::TaskId, Ty)> = BTreeMap::new();
+    // Δ ⊢ 𝔾: parents reach ⊤, every group has a member task or lies above one that has,
+    // each group's future is a fut(std::outcome), every task's group exists, and every group
+    // below a marked group is marked.
+    let mut live = BTreeSet::new();
+    for (id, task) in &s.tasks {
+        if let Some(h) = &task.group {
+            if !s.groups.contains_key(h) {
+                return Err(format!("task {id} is in the group {h}, which does not exist"));
+            }
+            live.extend(crate::machine::ancestry(s, h));
+        }
+    }
+    for (h, g) in &s.groups {
+        let chain = crate::machine::ancestry(s, h);
+        if chain.last().and_then(|top| s.groups.get(top)).is_some_and(|top| top.parent.is_some()) {
+            return Err(format!("following the parents of the group {h} does not reach ⊤"));
+        }
+        if !live.contains(h) {
+            return Err(format!("the group {h} has no member task and lies above none"));
+        }
+        if delta.get(&g.future) != Some(&Ty::fut(Ty::outcome())) {
+            return Err(format!("the future `{}` of the group {h} is not a fut(std::outcome)", g.future));
+        }
+        if g.mark.is_none() && chain.iter().any(|a| s.groups.get(a).is_some_and(|ga| ga.mark.is_some())) {
+            return Err(format!("the group {h} lies below a marked group and has no mark"));
+        }
+        own(&g.future, format!("the group {h}"), Ty::outcome())?;
+    }
+
+    // Every task is typed with some Πᵢ.
     for (id, task) in &s.tasks {
         let caps = task_typed(machine, s, task).map_err(|why| format!("task {id}: {why}"))?;
         for (cap, ty) in caps {
             let Cap::Fut(f) = cap else { unreachable!("checked by task_typed") };
-            if let Some((other, _)) = owner.insert(f.clone(), (id, ty)) {
-                return Err(format!("the capability `{f}!` is held by both task {other} and task {id}"));
-            }
+            own(&f, format!("task {id}"), ty)?;
         }
     }
 
@@ -199,21 +251,21 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
         let unresolved = matches!(state, FutState::None);
         match (unresolved, owner.get(f)) {
             (true, None) => return Err(format!("the unresolved future `{f}` has no owner")),
-            (false, Some((id, _))) => {
-                return Err(format!("task {id} holds `{f}!`, but `{f}` is already resolved"));
+            (false, Some((who, _))) => {
+                return Err(format!("{who} holds `{f}!`, but `{f}` is already resolved"));
             }
-            (true, Some((id, held))) => {
+            (true, Some((who, held))) => {
                 if delta.get(f) != Some(&Ty::fut(held.clone())) {
                     return Err(format!(
-                        "task {id} holds `{f}!` at prom({held}), which is not the payload type of `{f}` in Δ"
+                        "{who} holds `{f}!` at prom({held}), which is not the payload type of `{f}` in Δ"
                     ));
                 }
             }
             (false, None) => {}
         }
     }
-    if let Some((f, (id, _))) = owner.iter().find(|(f, _)| !s.futures.contains_key(*f)) {
-        return Err(format!("task {id} holds `{f}!`, but `{f}` is not allocated"));
+    if let Some((f, (who, _))) = owner.iter().find(|(f, _)| !s.futures.contains_key(*f)) {
+        return Err(format!("{who} holds `{f}!`, but `{f}` is not allocated"));
     }
     Ok(())
 }

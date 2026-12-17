@@ -7,7 +7,7 @@ use crate::search::{Branch, Pending, SUB_STEPS, Stack, Traversal, answer_subst, 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use streamlog_check::{Checker, Delta, Gamma, gpu_eligible};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, ErrorValue, FutState, Instantiate, Label, Name, Outcome, ParamSubst,
+    Action, Actual, AllKind, Cap, ErrorValue, FutState, Instantiate, Label, Name, Outcome, ParamSubst, Pole,
     PredKind, Proc, Program, Query, Subst, Supply, Symbol, TaskId, Term, Ty, Var, mgu, variant_proc_clause,
 };
 
@@ -42,12 +42,41 @@ pub struct Task {
     /// The undecided sub-traversal of S-NOT or S-AGG at the top of the search, carried from
     /// one R-SEARCH step to the next (`crate::search::Pending`); bookkeeping, as the witness.
     pub pending: Option<Box<Pending>>,
+    /// `grp(i)`, the group of the task, or `None` for `⊤` (§3.1, v0.13).
+    pub group: Option<GroupId>,
+}
+
+/// A group name `h` (§3.1, v0.13). The identity of the group's first member, the task that
+/// R-GROUP made, which is never reused: so `h` is fresh. Group names are not names of terms.
+pub type GroupId = TaskId;
+
+/// A group `𝔾(h) = (parent, φ!, mark)` (§3.1, v0.13).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Group {
+    /// The group of the task that made it, or `None` for `⊤`.
+    pub parent: Option<GroupId>,
+    /// The future whose capability the group holds and resolves when it ends.
+    pub future: Name,
+    /// The mark: the error of its first member that failed, or `aborted` for a group below a
+    /// failed one.
+    pub mark: Option<ErrorValue>,
+}
+
+/// A message `⟨v ; φ₁!,…,φₙ!⟩`: a value and the futures whose write capabilities it carries
+/// (§3.1, v0.13; none before).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Message {
+    pub value: Term,
+    pub caps: Vec<Name>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Mailbox {
-    pub queue: VecDeque<Term>,
+    pub queue: VecDeque<Message>,
     pub capacity: u32,
+    /// The failure mark `mk(c)` (§3.1, v0.13): the error of the first task that failed while
+    /// it could send on the channel.
+    pub mark: Option<ErrorValue>,
 }
 
 /// A state `S = ⟨Φ, M, T⟩` (§3.1). `world` is the name context `Δ` under which the state
@@ -58,6 +87,112 @@ pub struct State {
     pub mailboxes: BTreeMap<Name, Mailbox>,
     pub tasks: BTreeMap<TaskId, Task>,
     pub world: Delta,
+    /// The groups `𝔾` (§3.1, v0.13); `grp` is the field `group` of each task.
+    pub groups: BTreeMap<GroupId, Group>,
+}
+
+/// A name as it occurs in a state: a channel, a future, or an end `c⁺` or `c⁻` of a channel,
+/// which are names of their own (§3.1, v0.13).
+pub type Occurrence = (Name, Option<Pole>);
+
+/// The names that occur in a term, ends with their pole.
+fn term_names(t: &Term, out: &mut BTreeSet<Occurrence>) {
+    t.any_subterm(true, |u| {
+        match u {
+            Term::Name(n) => {
+                out.insert((n.clone(), None));
+            }
+            Term::End(n, p) => {
+                out.insert((n.clone(), Some(*p)));
+            }
+            _ => {}
+        }
+        false
+    });
+}
+
+/// `fn(P)` with ends kept apart (§1.7, §3.1): the allocated and environment names of the
+/// process. A write capability `φ!` counts as an occurrence of `φ`. The placeholders of `ν`
+/// binders not yet executed are not allocated names and are left out.
+pub fn proc_names(p: &Proc) -> BTreeSet<Occurrence> {
+    let mut out = BTreeSet::new();
+    p.walk(&mut |part| match part {
+        streamlog_core::Part::Term(t) => term_names(t, &mut out),
+        streamlog_core::Part::Cap(Cap::Fut(n)) => {
+            out.insert((n.clone(), None));
+        }
+        _ => {}
+    });
+    out.retain(|(n, _)| !matches!(n, Name::Bound(..)));
+    out
+}
+
+/// `reach(S)` (§3.1, v0.13): the names of every task's process, whatever its status; the
+/// names of the value of every future reached; and, for a channel reached as `c` or `c⁻`,
+/// the names of its queued messages, `φ` for each capability among them.
+pub fn reach(s: &State) -> BTreeSet<Occurrence> {
+    let mut seen: BTreeSet<Occurrence> = BTreeSet::new();
+    let mut todo: Vec<Occurrence> = s.tasks.values().flat_map(|t| proc_names(&t.proc)).collect();
+    while let Some(occ) = todo.pop() {
+        if !seen.insert(occ.clone()) {
+            continue;
+        }
+        let mut more = BTreeSet::new();
+        let (n, pole) = &occ;
+        if pole.is_none() {
+            if let Some(FutState::Some(v)) = s.futures.get(n) {
+                term_names(v, &mut more);
+            }
+        }
+        if *pole != Some(Pole::Send) {
+            if let Some(m) = s.mailboxes.get(n) {
+                for msg in &m.queue {
+                    term_names(&msg.value, &mut more);
+                    more.extend(msg.caps.iter().map(|f| (f.clone(), None)));
+                }
+            }
+        }
+        todo.extend(more.into_iter().filter(|o| !seen.contains(o)));
+    }
+    seen
+}
+
+/// A channel is **closed** if neither `c` nor `c⁺` is in `reach(S)` (§3.1).
+pub fn closed(reach: &BTreeSet<Occurrence>, c: &Name) -> bool {
+    !reach.contains(&(c.clone(), None)) && !reach.contains(&(c.clone(), Some(Pole::Send)))
+}
+
+/// A channel is **abandoned** if neither `c` nor `c⁻` is in `reach(S)` (§3.1).
+pub fn abandoned(reach: &BTreeSet<Occurrence>, c: &Name) -> bool {
+    !reach.contains(&(c.clone(), None)) && !reach.contains(&(c.clone(), Some(Pole::Recv)))
+}
+
+/// A task is **doomed** if its group has a mark (§3.3, *Groups*). A group below a marked
+/// group is marked as well (§4.1, `Δ ⊢ 𝔾`), so the task's own group decides.
+pub fn doomed(s: &State, task: &Task) -> bool {
+    task.group.as_ref().is_some_and(|h| s.groups.get(h).is_some_and(|g| g.mark.is_some()))
+}
+
+/// The groups above `h`, `h` included, up to `⊤`.
+pub fn ancestry(s: &State, h: &GroupId) -> Vec<GroupId> {
+    let mut out = Vec::new();
+    let mut next = Some(h.clone());
+    while let Some(g) = next {
+        if out.contains(&g) {
+            break;
+        }
+        next = s.groups.get(&g).and_then(|grp| grp.parent.clone());
+        out.push(g);
+    }
+    out
+}
+
+/// The channel name of a channel position `k`: `c`, `c⁺` or `c⁻` give `c` (`base(k)`, §3.3).
+fn base(k: &Term) -> Option<&Name> {
+    match k {
+        Term::Name(n) | Term::End(n, _) => Some(n),
+        _ => None,
+    }
 }
 
 /// The rules of §3.3, §3.5 and §3.6.
@@ -72,9 +207,16 @@ pub enum Rule {
     UnifyFail,
     Send,
     SendBlk,
+    SendGone,
     Out,
     Recv,
     RecvEmpty,
+    RecvEnd,
+    OnRecv,
+    OnEmpty,
+    OnEnd,
+    OnErr,
+    OnIn,
     In,
     Bind,
     WaitReady,
@@ -83,6 +225,8 @@ pub enum Rule {
     Wake,
     Proc,
     Spawn,
+    Group,
+    Kill,
     Query,
     Search,
     OnceYes,
@@ -111,9 +255,16 @@ impl std::fmt::Display for Rule {
             Rule::UnifyFail => "R-UNIFY-FAIL",
             Rule::Send => "R-SEND",
             Rule::SendBlk => "R-SEND-BLK",
+            Rule::SendGone => "R-SEND-GONE",
             Rule::Out => "R-OUT",
             Rule::Recv => "R-RECV",
             Rule::RecvEmpty => "R-RECV-EMPTY",
+            Rule::RecvEnd => "R-RECV-END",
+            Rule::OnRecv => "R-ON-RECV",
+            Rule::OnEmpty => "R-ON-EMPTY",
+            Rule::OnEnd => "R-ON-END",
+            Rule::OnErr => "R-ON-ERR",
+            Rule::OnIn => "R-ON-IN",
             Rule::In => "R-IN",
             Rule::Bind => "R-BIND",
             Rule::WaitReady => "R-WAIT-READY",
@@ -122,6 +273,8 @@ impl std::fmt::Display for Rule {
             Rule::Wake => "R-WAKE",
             Rule::Proc => "R-PROC",
             Rule::Spawn => "R-SPAWN",
+            Rule::Group => "R-GROUP",
+            Rule::Kill => "R-KILL",
             Rule::Query => "R-QUERY",
             Rule::Search => "R-SEARCH",
             Rule::OnceYes => "R-ONCE-YES",
@@ -200,11 +353,6 @@ impl<'p> Machine<'p> {
                 "the program holds operator notation: elaborate it first (`streamlog_check::elaborate`)"
                     .into(),
             );
-        }
-        if let Some(what) = prog.v013_feature() {
-            return Err(format!(
-                "the program uses {what}, of specification v0.13, which PSI does not run yet"
-            ));
         }
         let mut table = BTreeMap::new();
         for (p, sig) in &prog.preds {
@@ -289,12 +437,14 @@ impl<'p> Machine<'p> {
             witness: None,
             search_types: SearchTypes::default(),
             pending: None,
+            group: None,
         };
         State {
             futures: BTreeMap::new(),
             mailboxes: BTreeMap::new(),
             tasks: BTreeMap::from([(TaskId::root(), task)]),
             world: self.prog.delta0(),
+            groups: BTreeMap::new(),
         }
     }
 
@@ -333,6 +483,14 @@ impl<'p> Machine<'p> {
     pub fn enabled(&self, s: &State, id: &TaskId) -> Enabled {
         let Some(task) = s.tasks.get(id) else { return Enabled::Stuck("no such task".into()) };
         let stuck = |why: &str| Enabled::Stuck(format!("{why}: {}", task.proc));
+        // A doomed task takes no step of its own: R-WAKE if it is suspended, then R-KILL
+        // (§3.3, *Groups*).
+        if doomed(s, task) {
+            return match task.status {
+                Status::Run | Status::Srch(..) => Enabled::Step(Rule::Kill),
+                _ => Enabled::Step(Rule::Wake),
+            };
+        }
         match &task.status {
             Status::WaitF(f) => match s.futures.get(f) {
                 Some(FutState::None) => Enabled::Suspended,
@@ -341,11 +499,13 @@ impl<'p> Machine<'p> {
             },
             Status::WaitC(c) => match s.mailboxes.get(c) {
                 Some(m) if !m.queue.is_empty() => Enabled::Step(Rule::Wake),
+                Some(_) if closed(&reach(s), c) => Enabled::Step(Rule::Wake),
                 Some(_) => Enabled::Suspended,
                 None => stuck("waiting on a channel without a mailbox"),
             },
             Status::Blk(c) => match s.mailboxes.get(c) {
                 Some(m) if (m.queue.len() as u32) < m.capacity => Enabled::Step(Rule::Wake),
+                Some(_) if abandoned(&reach(s), c) => Enabled::Step(Rule::Wake),
                 Some(_) => Enabled::Suspended,
                 None => stuck("blocked on a channel without a mailbox"),
             },
@@ -376,26 +536,51 @@ impl<'p> Machine<'p> {
                 Proc::NewFut(..) => Enabled::Step(Rule::NewF),
                 Proc::Exists(..) => Enabled::Step(Rule::Exists),
                 Proc::If(..) => Enabled::Step(Rule::Query),
-                // Specification v0.13 is refused at load until PSI runs it (W6, slice 2).
-                Proc::On(..) => stuck("`on` (v0.13) is not run by this machine yet"),
+                Proc::On(k, ..) => match base(k).map(|c| (c, s.mailboxes.get(c))) {
+                    Some((Name::Ext(base), _)) if matches!(k, Term::Name(_)) => Enabled::Input(base.clone()),
+                    Some((_, Some(m))) if !m.queue.is_empty() => Enabled::Step(Rule::OnRecv),
+                    Some((c, Some(m))) if closed(&reach(s), c) => {
+                        Enabled::Step(if m.mark.is_none() { Rule::OnEnd } else { Rule::OnErr })
+                    }
+                    Some((_, Some(_))) => Enabled::Step(Rule::OnEmpty),
+                    Some((_, None)) => stuck("`on` on a name without a mailbox"),
+                    None => stuck("the channel position is not a name"),
+                },
                 Proc::Act(act, _) => match act {
-                    Action::Send(Term::Name(c), t, _) => {
+                    Action::Send(k @ (Term::Name(_) | Term::End(_, Pole::Send)), t, ws) => {
+                        let c = base(k).expect("a name");
                         if !t.is_ground() {
                             return stuck("no rule for a non-ground send");
                         }
+                        if ws.iter().any(|w| matches!(w, Cap::Var(_))) {
+                            return stuck("a send of an unsubstituted promise variable");
+                        }
                         match (c, s.mailboxes.get(c)) {
-                            (Name::Ext(_), _) => Enabled::Step(Rule::Out),
+                            (Name::Ext(_), _) if ws.is_empty() && matches!(k, Term::Name(_)) => {
+                                Enabled::Step(Rule::Out)
+                            }
+                            (Name::Ext(_), _) => {
+                                stuck("a send on an environment channel with an end or capabilities")
+                            }
+                            (_, Some(_)) if abandoned(&reach(s), c) => Enabled::Step(Rule::SendGone),
                             (_, Some(m)) if (m.queue.len() as u32) < m.capacity => Enabled::Step(Rule::Send),
                             (_, Some(_)) => Enabled::Step(Rule::SendBlk),
                             (_, None) => stuck("send on a name without a mailbox"),
                         }
                     }
-                    Action::Recv(Term::Name(c), _, _) => match (c, s.mailboxes.get(c)) {
-                        (Name::Ext(base), _) => Enabled::Input(base.clone()),
-                        (_, Some(m)) if !m.queue.is_empty() => Enabled::Step(Rule::Recv),
-                        (_, Some(_)) => Enabled::Step(Rule::RecvEmpty),
-                        (_, None) => stuck("receive on a name without a mailbox"),
-                    },
+                    Action::Recv(k @ (Term::Name(_) | Term::End(_, Pole::Recv)), _, _) => {
+                        let c = base(k).expect("a name");
+                        match (c, s.mailboxes.get(c)) {
+                            (Name::Ext(base), _) if matches!(k, Term::Name(_)) => {
+                                Enabled::Input(base.clone())
+                            }
+                            (Name::Ext(_), _) => stuck("a receive on an end of an environment channel"),
+                            (_, Some(m)) if !m.queue.is_empty() => Enabled::Step(Rule::Recv),
+                            (_, Some(_)) if closed(&reach(s), c) => Enabled::Step(Rule::RecvEnd),
+                            (_, Some(_)) => Enabled::Step(Rule::RecvEmpty),
+                            (_, None) => stuck("receive on a name without a mailbox"),
+                        }
+                    }
                     Action::Wait(Term::Name(f), _) => match s.futures.get(f) {
                         Some(FutState::Some(_)) => Enabled::Step(Rule::WaitReady),
                         Some(FutState::Err(_)) => Enabled::Step(Rule::WaitErr),
@@ -423,7 +608,10 @@ impl<'p> Machine<'p> {
                         }
                     }
                     Action::Spawn(..) => Enabled::Step(Rule::Spawn),
-                    Action::Group(..) => stuck("`group` (v0.13) is not run by this machine yet"),
+                    Action::Group(Cap::Fut(_), ..) => Enabled::Step(Rule::Group),
+                    Action::Group(Cap::Var(_), ..) => {
+                        stuck("a group through an unsubstituted promise variable")
+                    }
                     Action::Once(_) | Action::All(AllKind::Dfs, ..) => Enabled::Step(Rule::Query),
                     Action::All(kind, d, t, q) => match self.bulk_answers(t, q) {
                         Err(why) => stuck(&why),
@@ -470,14 +658,78 @@ impl<'p> Machine<'p> {
         }
     }
 
-    /// R-ERROR: the task is removed, `err(e)` is emitted, and every future it still owns
-    /// is poisoned.
+    /// R-ERROR: the task is removed, and every future it still owns is poisoned with `e`.
+    /// Since v0.13 every channel on which it could send, by `c` or `c⁺`, gets the mark `e`
+    /// if it has none; and a task in a group is `caught(e)`: its group gets the mark `e`
+    /// and every unmarked group below it the mark `aborted`. A task in no group is `err(e)`.
     fn raise(&self, s: &mut State, id: &TaskId, e: ErrorValue) -> Label {
+        let task = Self::remove_poisoning(s, id, &e);
+        match task.group {
+            None => Label::Err(e),
+            Some(h) => {
+                if let Some(g) = s.groups.get_mut(&h) {
+                    g.mark.get_or_insert_with(|| e.clone());
+                }
+                let below: Vec<GroupId> =
+                    s.groups.keys().filter(|g| **g != h && ancestry(s, g).contains(&h)).cloned().collect();
+                for g in below {
+                    s.groups.get_mut(&g).expect("a group").mark.get_or_insert(ErrorValue::Aborted);
+                }
+                Label::Caught(e)
+            }
+        }
+    }
+
+    /// `Φ'` and `M'` of R-ERROR for the error `e`: the task is removed, the futures it owns
+    /// are poisoned, the channels on which it could send are marked.
+    fn remove_poisoning(s: &mut State, id: &TaskId, e: &ErrorValue) -> Task {
         let task = s.tasks.remove(id).expect("actor exists");
         for f in task.proc.fwc() {
             s.futures.insert(f, FutState::Err(e.clone()));
         }
-        Label::Err(e)
+        let names = proc_names(&task.proc);
+        for (c, m) in s.mailboxes.iter_mut() {
+            if m.mark.is_none()
+                && (names.contains(&(c.clone(), None)) || names.contains(&(c.clone(), Some(Pole::Send))))
+            {
+                m.mark = Some(e.clone());
+            }
+        }
+        task
+    }
+
+    /// Settling after a transition (§3.1, v0.13): every group without a member ends and
+    /// resolves its future with `std::done` or `std::failed(⌜e⌝)`; every abandoned channel
+    /// with a non-empty queue is emptied, and the futures whose capabilities its messages
+    /// held become `Err(dropped)`. Once is enough.
+    pub fn settle(s: &mut State) {
+        if !s.groups.is_empty() {
+            let mut live = BTreeSet::new();
+            for task in s.tasks.values() {
+                if let Some(h) = &task.group {
+                    live.extend(ancestry(s, h));
+                }
+            }
+            let ended: Vec<GroupId> = s.groups.keys().filter(|h| !live.contains(*h)).cloned().collect();
+            for h in ended {
+                let g = s.groups.remove(&h).expect("a group");
+                s.futures.insert(g.future, FutState::Some(ErrorValue::outcome(g.mark.as_ref())));
+            }
+        }
+        if s.mailboxes.values().any(|m| !m.queue.is_empty()) {
+            let reach = reach(s);
+            let mut dropped = Vec::new();
+            for (c, m) in s.mailboxes.iter_mut() {
+                if !m.queue.is_empty() && abandoned(&reach, c) {
+                    for msg in m.queue.drain(..) {
+                        dropped.extend(msg.caps);
+                    }
+                }
+            }
+            for f in dropped {
+                s.futures.insert(f, FutState::Err(ErrorValue::Dropped));
+            }
+        }
     }
 
     /// Takes the transition of task `id`. `input` supplies the value of an R-IN step and
@@ -485,6 +737,7 @@ impl<'p> Machine<'p> {
     pub fn step(&self, s: &mut State, id: &TaskId, input: Option<&Term>) -> Result<Fired, String> {
         let rule = match (self.enabled(s, id), input) {
             (Enabled::Step(rule), None) => rule,
+            (Enabled::Input(_), Some(_)) if matches!(s.tasks[id].proc, Proc::On(..)) => Rule::OnIn,
             (Enabled::Input(_), Some(_)) => Rule::In,
             (Enabled::Input(c), None) => return Err(format!("task {id} needs an input on `{c}`")),
             (Enabled::Step(_), Some(_)) => {
@@ -494,6 +747,7 @@ impl<'p> Machine<'p> {
             (Enabled::Stuck(why), _) => return Err(format!("task {id} is stuck: {why}")),
         };
         let label = self.apply(s, id, rule, input)?;
+        Self::settle(s);
         Ok(Fired { actor: id.clone(), rule, label })
     }
 
@@ -516,6 +770,7 @@ impl<'p> Machine<'p> {
                     witness: None,
                     search_types: SearchTypes::default(),
                     pending: None,
+                    group: task.group.clone(),
                 };
                 s.tasks.insert(id.left(), child(*p));
                 s.tasks.insert(id.right(), child(*q));
@@ -523,6 +778,27 @@ impl<'p> Machine<'p> {
             }
             Rule::UnifyFail | Rule::OnceNo | Rule::AllFail | Rule::GpuFail | Rule::TabFail => {
                 return Ok(self.raise(s, id, ErrorValue::Fail));
+            }
+            // R-SEND-GONE: a send on an abandoned channel.
+            Rule::SendGone => return Ok(self.raise(s, id, ErrorValue::Closed)),
+            // R-RECV-END and R-ON-ERR: the end of a stream, with or without a mark.
+            Rule::RecvEnd | Rule::OnErr => {
+                let k = match &s.tasks[id].proc {
+                    Proc::Act(Action::Recv(k, ..), _) | Proc::On(k, ..) => k,
+                    _ => unreachable!(),
+                };
+                let c = base(k).expect("a name").clone();
+                let e = match &s.mailboxes[&c].mark {
+                    None => ErrorValue::Closed,
+                    Some(e) => ErrorValue::Poisoned(Box::new(e.clone())),
+                };
+                return Ok(self.raise(s, id, e));
+            }
+            // R-KILL: a doomed task is removed silently; what it owns is poisoned with
+            // `aborted`, the channels it could send on are marked `aborted`.
+            Rule::Kill => {
+                Self::remove_poisoning(s, id, &ErrorValue::Aborted);
+                return Ok(Label::Tau);
             }
             Rule::WaitErr => {
                 let task = &s.tasks[id];
@@ -533,7 +809,7 @@ impl<'p> Machine<'p> {
             _ => {}
         }
 
-        let State { futures, mailboxes, tasks, world } = s;
+        let State { futures, mailboxes, tasks, world, groups } = s;
         let mut spawned_task = None;
         let task = tasks.get_mut(id).expect("actor exists");
         let mut label = Label::Tau;
@@ -544,7 +820,7 @@ impl<'p> Machine<'p> {
                     return Err("R-NEWC: the binder is not a placeholder".into());
                 };
                 let fresh = Name::Alloc(base.clone(), id.clone(), *n);
-                mailboxes.insert(fresh.clone(), Mailbox { queue: VecDeque::new(), capacity });
+                mailboxes.insert(fresh.clone(), Mailbox { queue: VecDeque::new(), capacity, mark: None });
                 world.insert(fresh.clone(), msg.chan(streamlog_core::Ends::Both));
                 rest.rename_name(&c, &fresh)
             }
@@ -566,27 +842,56 @@ impl<'p> Machine<'p> {
                 let theta = mgu(&t1, &t2).expect("enabled");
                 theta.apply_proc(&rest)
             }
-            (Rule::Send, Proc::Act(Action::Send(Term::Name(ref c), t, _), rest)) => {
-                mailboxes.get_mut(c).expect("enabled").queue.push_back(t);
+            (Rule::Send, Proc::Act(Action::Send(k, t, ws), rest)) => {
+                // The capabilities leave the process and are held by the mailbox.
+                let caps = ws
+                    .into_iter()
+                    .map(|w| match w {
+                        Cap::Fut(f) => f,
+                        Cap::Var(_) => unreachable!("enabled"),
+                    })
+                    .collect();
+                let c = base(&k).expect("enabled");
+                mailboxes.get_mut(c).expect("enabled").queue.push_back(Message { value: t, caps });
                 *rest
             }
             (Rule::SendBlk, p @ Proc::Act(Action::Send(..), _)) => {
-                let Proc::Act(Action::Send(Term::Name(c), ..), _) = &p else { unreachable!() };
-                task.status = Status::Blk(c.clone());
+                let Proc::Act(Action::Send(k, ..), _) = &p else { unreachable!() };
+                task.status = Status::Blk(base(k).expect("enabled").clone());
                 p
             }
             (Rule::Out, Proc::Act(Action::Send(Term::Name(Name::Ext(ref c)), t, _), rest)) => {
                 label = Label::Out(c.clone(), t);
                 *rest
             }
-            (Rule::Recv, Proc::Act(Action::Recv(Term::Name(ref c), x, _), rest)) => {
-                let v = mailboxes.get_mut(c).expect("enabled").queue.pop_front().expect("nonempty");
-                Subst::single(x, v).apply_proc(&rest)
+            (Rule::Recv, Proc::Act(Action::Recv(k, x, ys), rest)) => {
+                let c = base(&k).expect("enabled");
+                let msg = mailboxes.get_mut(c).expect("enabled").queue.pop_front().expect("nonempty");
+                Self::received(x, &ys, msg)?.apply_proc(&rest)
             }
-            (Rule::RecvEmpty, p @ Proc::Act(Action::Recv(..), _)) => {
-                let Proc::Act(Action::Recv(Term::Name(c), ..), _) = &p else { unreachable!() };
-                task.status = Status::WaitC(c.clone());
+            (Rule::OnRecv, Proc::On(k, x, ys, p, _)) => {
+                let c = base(&k).expect("enabled");
+                let msg = mailboxes.get_mut(c).expect("enabled").queue.pop_front().expect("nonempty");
+                Self::received(x, &ys, msg)?.apply_proc(&p)
+            }
+            (Rule::OnEnd, Proc::On(_, _, _, _, q)) => *q,
+            (Rule::RecvEmpty, p @ Proc::Act(Action::Recv(..), _)) | (Rule::OnEmpty, p @ Proc::On(..)) => {
+                let (Proc::Act(Action::Recv(k, ..), _) | Proc::On(k, ..)) = &p else { unreachable!() };
+                task.status = Status::WaitC(base(k).expect("enabled").clone());
                 p
+            }
+            (Rule::OnIn, Proc::On(Term::Name(Name::Ext(ref c)), x, ys, p, q)) => {
+                let c = c.clone();
+                let v = input.expect("an input value").clone();
+                let payload = self.prog.ext_payload(&c).ok_or("R-ON-IN: not an environment channel")?;
+                if let Err(why) = self.checker.check(&Gamma::new(), &Delta::new(), &v, payload) {
+                    task.proc = Proc::On(Term::Name(Name::Ext(c.clone())), x, ys, p, q);
+                    return Err(format!(
+                        "R-ON-IN: the environment may supply only values of the payload type: {why}"
+                    ));
+                }
+                label = Label::In(c, v.clone());
+                Subst::single(x, v).apply_proc(&p)
             }
             (Rule::In, Proc::Act(Action::Recv(Term::Name(Name::Ext(ref c)), x, _), rest)) => {
                 let c = c.clone();
@@ -654,8 +959,28 @@ impl<'p> Machine<'p> {
                     witness: None,
                     search_types: SearchTypes::default(),
                     pending: None,
+                    group: task.group.clone(),
                 };
                 spawned_task = Some((id.spawned(task.spawned), child));
+                task.spawned += 1;
+                *rest
+            }
+            // R-GROUP: R-SPAWN into a new group `h` below the maker's, which holds `φ!`.
+            (Rule::Group, Proc::Act(Action::Group(Cap::Fut(f), q, es), rest)) => {
+                let child_id = id.spawned(task.spawned);
+                groups.insert(child_id.clone(), Group { parent: task.group.clone(), future: f, mark: None });
+                let child = Task {
+                    proc: Proc::act(Action::Call(q, es), Proc::Nil),
+                    status: Status::Run,
+                    supply: Supply::default(),
+                    spawned: 0,
+                    var_types: BTreeMap::new(),
+                    witness: None,
+                    search_types: SearchTypes::default(),
+                    pending: None,
+                    group: Some(child_id.clone()),
+                };
+                spawned_task = Some((child_id, child));
                 task.spawned += 1;
                 *rest
             }
@@ -749,6 +1074,24 @@ impl<'p> Machine<'p> {
             tasks.insert(child_id, child);
         }
         Ok(label)
+    }
+
+    /// `[x ↦ v, ȳ ↦ φ̄!]` of R-RECV and R-ON-RECV: the value and the capabilities of the
+    /// message, in place of the binders.
+    fn received(x: Var, ys: &[Var], msg: Message) -> Result<ParamSubst, String> {
+        if ys.len() != msg.caps.len() {
+            return Err(format!(
+                "R-RECV: the message carries {} capabilities and the receive binds {}",
+                msg.caps.len(),
+                ys.len()
+            ));
+        }
+        let mut theta = ParamSubst::default();
+        theta.vals.0.insert(x, msg.value);
+        for (y, f) in ys.iter().zip(msg.caps) {
+            theta.caps.insert(y.clone(), Cap::Fut(f));
+        }
+        Ok(theta)
     }
 
     /// `θ = mgu(tup(ū), r)` for the answer on top of the stack; the search is discarded.

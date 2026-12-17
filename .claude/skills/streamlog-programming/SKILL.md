@@ -43,8 +43,8 @@ before you go on.
    is empty. A mailbox is first in, first out. Channel names are ordinary values: put a
    reply channel inside a request. Write capabilities are not values and cannot be sent.
    (Specification v0.13 adds channel ends, promises carried by messages, `on` and groups;
-   the checker knows them, the machines do not run them yet: references/syntax.md, *Ends,
-   capabilities in messages, `on` and groups*.)
+   the checker knows them and `ref run` runs them, `run` not yet: references/syntax.md,
+   *Ends, capabilities in messages, `on` and groups*.)
 7. **Tasks.** `P | Q` in the initial process, and `spawn q(…)` anywhere, start tasks.
    A procedure body is sequential: no `|` in it, ever. A call of a procedure may stand
    anywhere in a body, not only last: its body runs in the same task, and then the actions

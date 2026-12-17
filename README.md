@@ -13,8 +13,9 @@ The language is defined by [`spec/foundation_specification.md`](spec/foundation_
 this repository implements it, tests it, or proves things about it. What v0.12 added
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
 run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
-that close, promises carried by messages, groups of tasks that report one outcome) is read
-and checked; the machines do not run it yet (*Status*).
+that close, promises carried by messages, groups of tasks that report one outcome) is read,
+checked and run by the reference machine; the parallel runtime does not run it yet
+(*Status*).
 
 ## A taste
 
@@ -134,11 +135,12 @@ What the language has:
 
 ## Status
 
-Version `0.3.7`, seven pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.8`, eight pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
-syntax and the checker; both machines refuse a program that uses what v0.13 adds, so no
-program of v0.12 changes (`streamlog --version` names the build). An alpha release `0.x.0`
+syntax, the checker and the reference machine; the parallel runtime refuses a program that
+uses what v0.13 adds, so no program of v0.12 changes (`streamlog --version` names the
+build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -147,8 +149,8 @@ program that is accepted keeps its meaning.
 | --- | --- |
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
 | Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N67 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12, and the channel ends, capabilities in messages, `on` and groups of v0.13 |
-| **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 included (B28–B34, G22–G33), with the typing of the state checked after every transition |
-| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.11, and runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. Every normative case passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
+| **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B45, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`) included, with the typing of the state checked after every transition |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It refuses what v0.13 adds, for now. Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
@@ -156,11 +158,13 @@ program that is accepted keeps its meaning.
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step) and Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it); all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has |
 
-No case disagrees with a verdict that the specification derives by hand. Four errata have
-been found ([`spec/ERRATA.md`](spec/ERRATA.md)), and each is corrected in the
-specification: E1, a gap the proofs found in v0.10, in v0.10.1; E2 to E4, found in v0.12
-while writing its checker (a premise that (p-agg) left out, the verdict of N18, which §3.6
-contradicted, and variables of the cases spelled like constants), in v0.12.1. PSI is built
+No case disagrees with a verdict that the specification derives by hand. Five errata have
+been found ([`spec/ERRATA.md`](spec/ERRATA.md)). Four are corrected in the specification:
+E1, a gap the proofs found in v0.10, in v0.10.1; E2 to E4, found in v0.12 while writing its
+checker (a premise that (p-agg) left out, the verdict of N18, which §3.6 contradicted, and
+variables of the cases spelled like constants), in v0.12.1. E5, found in v0.13 when the
+reference machine first ran its controls, is reported: the fixture of §5.3 declares a
+procedure `cons`, a name of the prelude, and our case files call it `consume`. PSI is built
 to be obviously right, PIM and Delta to be right under every
 schedule and on every device; none is tuned, and nothing here is ready for production use.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and

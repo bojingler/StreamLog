@@ -32,7 +32,7 @@ pub use print::{
     program_to_string, value_to_string,
 };
 pub use proc::{
-    Action, Actual, AggKind, Aggregate, AllKind, Cap, Goal, Instantiate, Mapper, Proc, Query, Strip,
+    Action, Actual, AggKind, Aggregate, AllKind, Cap, Goal, Instantiate, Mapper, Part, Proc, Query, Strip,
 };
 pub use program::{
     DataDecl, Include, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program,

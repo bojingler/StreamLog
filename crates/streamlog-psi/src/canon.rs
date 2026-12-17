@@ -21,31 +21,40 @@
 //!   occurrence: one numbering for a task's process and the types recorded for its
 //!   variables, and one for each branch of a search stack (§3.4: each branch is a copy with
 //!   variables of its own).
+//! - **Groups** (v0.13) are numbered in the order in which they first occur, reading each
+//!   task's group and the groups above it, in the order of the tasks. A group's future is
+//!   renamed like any name; one that nothing else reaches gets a name of its own.
 //! - **Bookkeeping is left out**: the traversal witness, which grows with every answer, the
 //!   types of a search's goals, and the counters from which fresh variables, names and
 //!   identities are drawn. No rule reads them (§4.1). Of the sub-traversal that S-NOT or
 //!   S-AGG has not yet decided only the number of its sub-steps is kept, which identifies it.
 
-use crate::machine::{State, Status};
+use crate::machine::{GroupId, State, Status, ancestry};
 use crate::search::Branch;
 use std::collections::HashMap;
 use streamlog_core::{Cap, FutState, Mapper, Name, Proc, TaskId, Term, Ty, Var};
 
 /// A task up to renaming: its process, its status, the types of the variables of its
-/// process, and how far the undecided sub-traversal of S-NOT or S-AGG at the top of its
-/// search has come (`crate::search::Pending`: determined by its start, so its count of
-/// sub-steps identifies it; without it a long sub-traversal would look like a cycle).
-type CanonicalTask = (Proc, Status, Vec<(Var, Ty)>, u64);
+/// process, how far the undecided sub-traversal of S-NOT or S-AGG at the top of its search
+/// has come (`crate::search::Pending`: determined by its start, so its count of sub-steps
+/// identifies it; without it a long sub-traversal would look like a cycle), and the number
+/// of its group.
+type CanonicalTask = (Proc, Status, Vec<(Var, Ty)>, u64, Option<usize>);
+
+/// A message up to renaming: its value and the futures of its capabilities.
+type CanonicalMessage = (Term, Vec<Name>);
 
 /// A state up to renaming.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Canonical {
     /// Each task in the order given.
     tasks: Vec<CanonicalTask>,
-    /// The reachable mailboxes: name, messages, capacity.
-    mailboxes: Vec<(Name, Vec<Term>, u32)>,
+    /// The reachable mailboxes: name, messages, capacity, mark.
+    mailboxes: Vec<(Name, Vec<CanonicalMessage>, u32, Option<streamlog_core::ErrorValue>)>,
     futures: Vec<(Name, FutState)>,
     world: Vec<(Name, Ty)>,
+    /// The groups by number: the number of the parent, the future, the mark.
+    groups: Vec<(Option<usize>, Name, Option<streamlog_core::ErrorValue>)>,
 }
 
 #[derive(Default)]
@@ -121,6 +130,18 @@ impl Mapper for Renamer {
 pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
     let mut r = Renamer::default();
     let mut out = Vec::with_capacity(tasks.len());
+    // Groups by first occurrence: a task's group, then the groups above it.
+    let mut group_order: Vec<GroupId> = Vec::new();
+    for id in tasks {
+        if let Some(h) = &state.tasks[id].group {
+            for g in ancestry(state, h) {
+                if !group_order.contains(&g) {
+                    group_order.push(g);
+                }
+            }
+        }
+    }
+    let number = |h: &GroupId| group_order.iter().position(|g| g == h);
     for id in tasks {
         let task = &state.tasks[id];
         r.scope();
@@ -146,7 +167,19 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
                 Status::Srch(stack, answers.iter().map(|a| r.term(a)).collect())
             }
         };
-        out.push((proc, status, types, task.pending.as_ref().map_or(0, |p| p.steps)));
+        out.push((
+            proc,
+            status,
+            types,
+            task.pending.as_ref().map_or(0, |p| p.steps),
+            task.group.as_ref().and_then(number),
+        ));
+    }
+    // The futures of the groups are reached through their groups.
+    for h in &group_order {
+        if let Some(g) = state.groups.get(h) {
+            r.name(&g.future);
+        }
     }
     // The store, breadth first from what the tasks name; what is not reached is dropped.
     let (mut mailboxes, mut futures) = (Vec::new(), Vec::new());
@@ -155,8 +188,12 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
         i += 1;
         let c = r.names[&n].clone();
         if let Some(mb) = state.mailboxes.get(&n) {
-            let queue = mb.queue.iter().map(|t| r.term(t)).collect();
-            mailboxes.push((c.clone(), queue, mb.capacity));
+            let queue = mb
+                .queue
+                .iter()
+                .map(|m| (r.term(&m.value), m.caps.iter().map(|f| r.name(f)).collect()))
+                .collect();
+            mailboxes.push((c.clone(), queue, mb.capacity, mb.mark.clone()));
         }
         if let Some(f) = state.futures.get(&n) {
             let f = match f {
@@ -169,7 +206,12 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
     // Mailboxes of environment channels, if the machine keeps any, are always reachable.
     for (n, mb) in &state.mailboxes {
         if let Name::Ext(_) = n {
-            mailboxes.push((n.clone(), mb.queue.iter().map(|t| r.term(t)).collect(), mb.capacity));
+            let queue = mb
+                .queue
+                .iter()
+                .map(|m| (r.term(&m.value), m.caps.iter().map(|f| r.name(f)).collect()))
+                .collect();
+            mailboxes.push((n.clone(), queue, mb.capacity, mb.mark.clone()));
         }
     }
     let mut world: Vec<(Name, Ty)> = state
@@ -181,5 +223,12 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
         })
         .collect();
     world.sort();
-    Canonical { tasks: out, mailboxes, futures, world }
+    let groups = group_order
+        .iter()
+        .filter_map(|h| {
+            let g = state.groups.get(h)?;
+            Some((g.parent.as_ref().and_then(number), r.names.get(&g.future)?.clone(), g.mark.clone()))
+        })
+        .collect();
+    Canonical { tasks: out, mailboxes, futures, world, groups }
 }

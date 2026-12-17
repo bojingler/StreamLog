@@ -107,3 +107,21 @@ variables to `k`, and G28 collects `w`.
 **Suggested correction.** Another letter for the variables of N46, N53 and G30.
 
 **Status.** Found and reported to the author on 2026-12-15, and **corrected in v0.12.1**, which its author issued on 2026-12-16 (Appendix A, *Corrections in v0.12.1*).
+
+## E5 (v0.13, §5.3): the fixture declares a procedure named `cons`, a name of the prelude
+
+**Found by** the conformance suite (W6, slice 2, 2026-12-17), when the reference machine
+first ran B35 to B45.
+
+**Statement.** The fixture of §5.3 declares `proc cons : +rcv(int) × +int`, the consumer
+of B35 and B36. `cons` is the constructor of the prelude's `list(α)` (§1.9), and "every
+program contains these five declarations, and cannot redeclare their names (§1.1)"; N34
+rejects `pred none` for the same reason. So every program over the fixture of §5.3 is
+rejected, B1 to B45 included, as soon as the declarations of v0.13 are added to it.
+
+**Consequence.** None for the required traces. The case files call the procedure `consume`
+(`conformance/fixtures/controls-v013.sl`, and B35 and B36 in `controls/cases-v013.txt`).
+
+**Suggested correction.** Another name for the consumer of B35 and B36, such as `consume`.
+
+**Status.** Found and reported to the author on 2026-12-17.

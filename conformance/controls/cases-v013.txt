@@ -1,0 +1,14 @@
+% Behavioural controls of specification §5.3 added in v0.13 (channel ends, closing,
+% capabilities in messages, groups), over fixtures/controls.sl and fixtures/controls-v013.sl.
+% Each case: name | what it tests | initial process | the completed trace of every run.
+B35 | A stream that ends: every message first, then the else-branch | (νc:int, 1) spawn prod(c⁺) . spawn consume(c⁻, 0) . 0 | out!6 ✓
+B36 | A producer that fails: the consumer fails at the end of the stream | (νc:int, 1) spawn bad(c⁺) . spawn consume(c⁻, 0) . 0 | err(fail) err(poisoned(fail)) ✓
+B37 | A plain receive at the end of a stream | (νc:int, 1) (c⁺⟨1⟩ . 0 | c⁻(x) . c⁻(y) . out⟨x⟩ . 0) | err(closed) ✓
+B38 | A promise in a message that is never received | (νc:int ; prom(int), 1) (νγ:int) spawn idle(c⁻, γ) . ask(c⁺, γ!) . 0 | err(poisoned(dropped)) ✓
+B39 | A send to nobody | (νc:int, 1) c⁺⟨1⟩ . c⁺⟨2⟩ . out⟨0⟩ . 0 | err(closed) ✓
+B40 | The same through the one name: unchanged since v0.12 | (νc:int, 1) c⟨1⟩ . c⟨2⟩ . out⟨0⟩ . 0 | δ
+B41 | A group whose member ends | (νφ:std::outcome) group φ! try(1) . wait φ(o) . outo⟨o⟩ . 0 | outo!std::done ✓
+B42 | A group whose member fails; the maker does not | (νφ:std::outcome) group φ! try(0) . wait φ(o) . outo⟨o⟩ . 0 | caught(fail) outo!std::failed(std::fail) ✓
+B43 | A supervisor that starts the work again | sup(0) . 0 | caught(fail) out!1 ✓
+B44 | The other members of a failed group are removed before the outcome is reported | (νψ:int) (νφ:std::outcome) group φ! duo(ψ) . wait φ(o) . outo⟨o⟩ . (ψ! := 0) . 0 | caught(fail) outo!std::failed(std::fail) ✓
+B45 | A failure stays in its group | (νχ:std::outcome) group χ! inner(0) . wait χ(o) . outo⟨o⟩ . 0 | caught(fail) outo!std::failed(std::fail) outo!std::done ✓

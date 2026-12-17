@@ -210,10 +210,13 @@ Notes.
   gains `std::error` and `std::outcome`, below. `on` and `group` are not reserved: `on` is
   the conditional receive only where a process begins and a name follows it, `group` only
   where an action begins and a name follows it. The checker accepts and rejects all of it
-  as v0.13 says (0.3.7). The machines do not run it yet: `run` and `ref run` refuse such a
-  program at load with status 69, and no program of v0.12 is affected. A channel used
-  through its one name never closes while someone waits on it, so every program of v0.12
-  keeps its meaning.
+  as v0.13 says (0.3.7), and the reference machine runs it (`streamlog ref run`, 0.3.8):
+  closing, failure marks, the queues of channels that no one can receive from emptied with
+  their promises poisoned `dropped`, groups that report their outcome when their last
+  member has gone, members removed one by one after a failure, and the label `caught(e)`.
+  The parallel runtime does not run it yet: `run` refuses such a program at load with
+  status 69. No program of v0.12 is affected. A channel used through its one name never
+  closes while someone waits on it, so every program of v0.12 keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1437,16 +1440,21 @@ program (`Ext`) to the standard streams by the same line protocol.
   environment channel and nothing else can move. A line that is malformed, names a channel
   on which no task is receiving, or carries a value that is not of the channel's payload
   type is reported on standard error and skipped; it is never delivered.
-- **Diagnostics.** `err(e)` events, the deadlock report and all other messages go to
-  standard error.
+- **Diagnostics.** `err(e)` and `caught(e)` events, the deadlock report and all other
+  messages go to standard error. `caught(e)` (v0.13) reports a failure of a member of a
+  group, which the group caught: it is not an error of the run.
 - **`--trace`** writes the complete visible trace to standard output instead, one event per
-  line and in order: `c!v`, `c?v`, `err(e)`, and the outcome `✓` or `δ`.
+  line and in order: `c!v`, `c?v`, `err(e)`, `caught(e)`, and the outcome `✓` or `δ`.
+- **Errors** are `fail`, `poisoned(e)`, and since v0.13 `closed` (a receive at the end of a
+  stream, or a send to a channel no one can receive from), `dropped` (a promise carried by
+  a message that no one can receive any more) and `aborted` (a member removed after its
+  group failed).
 
 Exit status (§5, X1 to X5):
 
 | Status | Meaning |
 | --- | --- |
-| 0 | Successful: the run halted with `✓` and no `err` |
+| 0 | Successful: the run halted with `✓` and no `err`; a `caught(e)` is not an `err` |
 | 1 | Completed with errors: `✓`, and some `err` was emitted |
 | 2 | Deadlocked: `δ`, no `err`. The deadlock report precedes the exit |
 | 3 | Deadlocked with errors |
@@ -1468,8 +1476,8 @@ A run that is waiting is not ended by the machine and is never turned into `✓`
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
 `ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
 to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
-that this machine does not have or a program the machines do not run yet (one that uses
-specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
+that this machine does not have or a program the machine does not run yet (`run` with one
+that uses specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
 (*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
@@ -1646,7 +1654,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.7 (alpha), commit d354ed4, specification v0.13
+streamlog 0.3.8 (alpha), commit 22823fa, specification v0.13
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

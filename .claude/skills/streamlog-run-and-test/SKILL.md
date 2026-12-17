@@ -50,8 +50,9 @@ standard library, and refuses programs nested more than about a thousand levels 
   instead: `c!v`, inputs `c?v`, `err(e)`, and the outcome `✓` or `δ` at the end. A run
   ends with `✓` when no task is left, even if messages are still in mailboxes: a ring or
   pipeline may leave its last stop message unread.
-- **Standard error:** `err(e)` (without `--trace`), the deadlock report, ignored inputs,
-  and all other diagnostics.
+- **Standard error:** `err(e)` and `caught(e)` (without `--trace`), the deadlock report,
+  ignored inputs, and all other diagnostics. `caught(e)` (specification v0.13) is a failure
+  of a member of a group, which its group caught: it is not an error of the run.
 - **Standard input:** one input event per line, `c?v` or `c v`. A line is read only when
   the run is *waiting* (nothing can move without the environment). Blank lines and lines
   starting with `%` are skipped. A malformed line, an unknown channel, a channel nobody is
@@ -90,7 +91,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 
 | Status | Meaning |
 | --- | --- |
-| 0 | successful: `✓`, no `err` |
+| 0 | successful: `✓`, no `err` (a `caught(e)` does not count) |
 | 1 | completed with errors: `✓`, and some task failed |
 | 2 | deadlocked: `δ`, no `err`; a deadlock report precedes the exit |
 | 3 | deadlocked with errors |
@@ -269,6 +270,18 @@ with a message.
 destination of an `all` form did not unify with the collected set. The task is removed.
 **`err(poisoned(fail))`**: a task waited on a future whose owner failed. Look for the
 first `err`; later ones are usually consequences.
+
+Specification v0.13 adds three errors, which `ref run` reports today (`run` does not run
+v0.13 programs yet and exits with 69):
+- **`err(closed)`**: a plain receive at the end of a stream (no task can reach a send end
+  any more and the queue is empty; use `on … then … else` to take the end as normal), or a
+  send to a channel no task can receive from.
+- **`err(poisoned(fail))` at the end of a stream**: a task that could send on the channel
+  failed; the messages it sent before are received first.
+- **`err(poisoned(dropped))`**: a promise was sent in a message that no one will receive,
+  so its future was poisoned.
+- **`caught(fail)`** followed by an outcome `std::failed(std::fail)` on the group's future:
+  a member of a group failed, the other members were removed, and the run goes on.
 
 **Resource stop** (5) and **termination at end of input** (4) say whether the state was
 waiting or still running, and how many tasks remained.

@@ -213,7 +213,11 @@ fn mailboxes() {
 
     // A message that is not of the payload type.
     let mut bad = state.clone();
-    bad.mailboxes.get_mut(&c).unwrap().queue.push_back(Term::int(1));
+    bad.mailboxes
+        .get_mut(&c)
+        .unwrap()
+        .queue
+        .push_back(streamlog_psi::Message { value: Term::int(1), caps: Vec::new() });
     assert!(validate(&machine, &bad).is_err());
 
     // A mailbox for an environment channel.

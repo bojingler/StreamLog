@@ -17,12 +17,74 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.7` (2026-12-17), the seventh push after the release `0.3.0`; `0.3.6` to
+Version `0.3.8` (2026-12-17), the eighth push after the release `0.3.0`; `0.3.7` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
-`0.3.7` reads and checks specification v0.13, which the machines do not run yet.
+`0.3.7` reads and checks specification v0.13, and `0.3.8` runs it on the reference
+machine; the parallel runtime follows.
 `0.3.5` and `0.3.6` prove Theorems 2 and 3 of the process layer in Lean. `0.3.4` closed
 the gap in the device checks that let the bug fixed in `0.3.0` through. `0.3.1` to
 `0.3.3` changed only the documents.
+
+### Added (0.3.8)
+
+- **The reference machine runs specification v0.13** (W6, slice 2). `streamlog ref run`
+  and `ref explore` take programs with channel ends, capabilities in messages, `on` and
+  groups.
+  - **State.** Messages carry capabilities, mailboxes have failure marks, and the groups
+    `𝔾` with `grp` per task are part of the state (§3.1).
+  - **Reachability.** `reach(S)` defines closed and abandoned channels and doomed tasks.
+    Every transition is followed by settling: groups without members end and resolve their
+    future, and the queues of abandoned channels are emptied, their promises poisoned with
+    `dropped`.
+  - **New rules:** R-SEND-GONE, R-RECV-END, R-ON-RECV, R-ON-EMPTY, R-ON-END, R-ON-ERR,
+    R-ON-IN, R-GROUP and R-KILL.
+  - **Changed rules.**
+    - R-WAKE wakes a receiver on a closed channel, a sender on an abandoned one, and any
+      doomed task.
+    - R-ERROR marks the channels the failing task could send on.
+    - In a group, R-ERROR gives `caught(e)` and marks the group and every group below it.
+  - **Errors and labels.** The errors `closed`, `dropped` and `aborted`, and the label
+    `caught(e)`. The label is shown like `err(e)` (on standard error, or in `--trace`) but
+    does not count for the exit status: a run with only caught failures exits with 0.
+  - **The validator** checks three kinds of owner of a capability (tasks, messages in
+    queues, groups) and `Δ ⊢ 𝔾` (§4.1).
+- **B35–B45** in `conformance/controls/cases-v013.txt`, over `fixtures/controls-v013.sl`.
+  - The reference machine passes all eleven under every interleaving, with the validator
+    after every step. Their exit statuses are those §5.3 gives.
+  - The parallel runtime does not run them yet; `conform` lists them as "not yet run" there.
+  - A row of a case table may now hold ` | ` in its process (B37).
+- **R35–R38** of §4.5, and mutations of the validator for messages and groups, in
+  `streamlog-psi/tests/v013.rs`.
+- **Fault injection.** Seven faults injected into the reference machine; each is caught by
+  B35–B45, and all but one by the tests as well. The faults:
+  - channels never closed, or never abandoned;
+  - no failure marks;
+  - promises in emptied queues not poisoned;
+  - `caught` reported as `err`;
+  - a group's outcome resolved at the failure;
+  - no task ever doomed.
+- **Erratum E5** (`spec/ERRATA.md`), reported: the fixture of §5.3 declares
+  `proc cons : +rcv(int) × +int`, and `cons` is a name of the prelude, which no program can
+  redeclare (§1.9, N34). The case files call it `consume`.
+
+### Verified (0.3.8)
+
+On Apple silicon under macOS, on the final sources:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and the workspace tests pass:
+  357 passed, 0 failed.
+- `streamlog conform` on PSI judges 354 cases with 0 failed, B35–B45 under every
+  interleaving.
+- On PIM it judges 353 cases with 0 failed, with B35–B45 not yet run; so does
+  `conform --device cores`.
+- The skills test passes and the embedding example builds.
+- Not run: the GPU devices, CUDA among them. Neither the bulk engine nor the devices
+  changed.
+
+### Changed (0.3.8)
+
+- The fuzz test runs edited programs of v0.13 on the reference machine, with the
+  validator, and those of v0.12 on both machines again.
+- The workspace server's view of a mailbox shows the capabilities of each message.
 
 ### Added (0.3.7)
 

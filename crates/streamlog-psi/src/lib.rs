@@ -21,7 +21,7 @@ pub use explore::{
     Coverage, Ending, Endless, Exploration, Move, RunEnd, Runs, admits, check_script, every_run,
     every_run_with, inspect,
 };
-pub use machine::{Enabled, Fired, Machine, Mailbox, Rule, State, Status, Task};
+pub use machine::{Enabled, Fired, Group, GroupId, Machine, Mailbox, Message, Rule, State, Status, Task};
 pub use report::{deadlock_report, interruption_report};
 pub use run::{End, Environment, MAX_TASK_NESTING, Schedule, Silent, run, show_trace};
 pub use uncontrolled::UncontrolledRun;

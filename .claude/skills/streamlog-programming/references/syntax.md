@@ -456,9 +456,9 @@ in the condition of `if`, `once` or an all form: give the question a predicate o
 ## Ends, capabilities in messages, `on` and groups
 
 Specification v0.13. `streamlog check` accepts and rejects these forms as the
-specification says. **Neither machine runs them yet**: `streamlog run` and `ref run`
-refuse a program that uses them, with exit status 69. Write them to check a design; run
-programs without them.
+specification says, and the reference machine runs them: use `streamlog ref run` and
+`ref explore`. **The parallel runtime does not run them yet**: `streamlog run` refuses a
+program that uses them, with exit status 69.
 
 | | Formal | KL1 |
 | --- | --- | --- |

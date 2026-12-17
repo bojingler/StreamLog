@@ -175,6 +175,14 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Input<'_>, out: &d
                     out.diagnostic(&format!("{}\n", fired.label));
                 }
             }
+            // A failure that a group caught (v0.13): shown like an error, and not one of the run.
+            Label::Caught(_) => {
+                if trace {
+                    out.line(&fired.label.to_string());
+                } else {
+                    out.diagnostic(&format!("{}\n", fired.label));
+                }
+            }
             Label::In(..) if trace => out.line(&fired.label.to_string()),
             _ => {}
         }

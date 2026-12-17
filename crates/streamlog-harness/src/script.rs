@@ -71,6 +71,12 @@ fn error_value(s: &str) -> Result<ErrorValue, String> {
     let s = s.trim();
     if s == "fail" {
         Ok(ErrorValue::Fail)
+    } else if s == "closed" {
+        Ok(ErrorValue::Closed)
+    } else if s == "dropped" {
+        Ok(ErrorValue::Dropped)
+    } else if s == "aborted" {
+        Ok(ErrorValue::Aborted)
     } else if let Some(rest) = s.strip_prefix("poisoned(") {
         let inner = rest.strip_suffix(')').ok_or_else(|| format!("malformed error value `{s}`"))?;
         Ok(ErrorValue::Poisoned(Box::new(error_value(inner)?)))
@@ -83,7 +89,7 @@ fn value(prog: &Program, s: &str) -> Result<Term, String> {
     parse_value(prog, s.trim()).map_err(|d| format!("`{}`: {d}", s.trim()))
 }
 
-/// Parses one visible event: `c!v`, `err(e)`, `✓` or `δ`.
+/// Parses one visible event: `c!v`, `err(e)`, `caught(e)` (v0.13), `✓` or `δ`.
 pub fn parse_event(prog: &Program, s: &str) -> Result<Label, String> {
     let s = s.trim();
     match s {
@@ -94,6 +100,10 @@ pub fn parse_event(prog: &Program, s: &str) -> Result<Label, String> {
     if let Some(rest) = s.strip_prefix("err(") {
         let inner = rest.strip_suffix(')').ok_or_else(|| format!("malformed event `{s}`"))?;
         return Ok(Label::Err(error_value(inner)?));
+    }
+    if let Some(rest) = s.strip_prefix("caught(") {
+        let inner = rest.strip_suffix(')').ok_or_else(|| format!("malformed event `{s}`"))?;
+        return Ok(Label::Caught(error_value(inner)?));
     }
     if let Some((c, v)) = s.split_once('!') {
         return Ok(Label::Out(Symbol::from(c.trim()), value(prog, v)?));

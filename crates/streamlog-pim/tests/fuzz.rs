@@ -67,9 +67,10 @@ const BULK_PREFIX: &str = "(∃s:set(node)) (∃sb:set(boxed)) (∃bset:set(node
 /// The further local variables of the bulk cases of v0.12 (`bulk/cases-v012.txt`).
 const BULK_PREFIX_V012: &str = "(∃sn:set(pair(node, int))) (∃si:set(int)) (∃n:int) (∃m:node) (∃k:int)";
 
-/// The fixture of the v0.12 cases of a suite (`fixtures/<suite>-v012.sl`), after a line break.
-fn fixture_v012(root: &Path, suite: &str) -> String {
-    let text = std::fs::read_to_string(root.join("fixtures").join(format!("{suite}-v012.sl"))).unwrap();
+/// The fixture of the v0.12 or v0.13 cases of a suite (`fixtures/<suite>-v012.sl`,
+/// `-v013.sl`), after a line break.
+fn fixture_of(root: &Path, suite: &str, version: &str) -> String {
+    let text = std::fs::read_to_string(root.join("fixtures").join(format!("{suite}-{version}.sl"))).unwrap();
     format!("\n{text}")
 }
 
@@ -123,16 +124,24 @@ fn conformance(root: &Path, out: &mut Vec<(String, String)>) {
                 }
                 Some("txt") => {
                     let Some(mut fixture) = fixture(&suite) else { continue };
-                    // The cases of v0.12 have a fixture of their own besides the suite's.
+                    // The cases of v0.12 and v0.13 have a fixture of their own besides the
+                    // suite's.
                     let v012 = file.ends_with("-v012.txt");
                     if v012 {
-                        fixture.push_str(&fixture_v012(root, &suite));
+                        fixture.push_str(&fixture_of(root, &suite, "v012"));
+                    }
+                    if file.ends_with("-v013.txt") {
+                        fixture.push_str(&fixture_of(root, &suite, "v013"));
                     }
                     for line in text.lines().filter(|l| !l.starts_with('%') && !l.trim().is_empty()) {
-                        let fields: Vec<&str> = line.split(" | ").collect();
-                        if fields.len() < 3 {
+                        // Name, what it tests, the process (which may hold ` | `), the script.
+                        let mut head = line.splitn(3, " | ");
+                        let (Some(name), Some(_), Some(rest)) = (head.next(), head.next(), head.next())
+                        else {
                             continue;
-                        }
+                        };
+                        let Some((p0, _)) = rest.rsplit_once(" | ") else { continue };
+                        let fields = [name, "", p0];
                         let prefix = match (suite.as_str(), v012) {
                             ("bulk", false) => BULK_PREFIX.to_string(),
                             ("bulk", true) => format!("{BULK_PREFIX} {BULK_PREFIX_V012}"),
@@ -400,17 +409,12 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
 
 /// What happened to one accepted program at run time, if it broke a promise of §4.
 fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
-    // What specification v0.13 adds neither machine runs yet (W6): both refuse it at load, and
-    // such a run has no conclusion.
-    if prog.v013_feature().is_some() {
-        return Ok(None);
-    }
     let code = match streamlog_pim::load(prog) {
         Ok(code) => code,
-        // What specification v0.12 adds the runtime does not run yet (W5) and says so; the
+        // What specification v0.13 adds the runtime does not run yet (W6) and says so; the
         // reference machine runs it, with the validator after every transition. Such a run
         // has no conclusion about the runtime.
-        Err(e) if e.to_string().contains("v0.12") => {
+        Err(e) if e.to_string().contains("v0.13") => {
             return streamlog_core::deep(|| {
                 let reference =
                     Psi::new(prog).map_err(|e| format!("accepted, but the reference refuses it: {e}"))?;
