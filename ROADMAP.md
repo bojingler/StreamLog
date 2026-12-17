@@ -560,15 +560,17 @@ runs, measured first. A run of several days.
 Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
 linear recursion runs over a binary relation whose constants are few enough for a matrix,
 a round of `ext(p)` is a Boolean matrix product: a pair is new if some middle constant
-links it. The joins of the row engine are hopeless there, since a round over a few
-thousand nodes at half density joins billions of rows, while the product takes
-milliseconds. The product is exact on any engine, even one that computes in 16-bit floats:
+links it, and a recursion through `p` twice takes two products a round, so that the
+evaluation stays semi-naive. The joins of the row engine produce billions of intermediate
+rows there: a round over a few thousand nodes at half density joins that many pairs. The
+product is exact on any engine, even one that computes in 16-bit floats:
 the inputs are 0 and 1, and a sum of terms that are not negative stays positive however it
 is rounded. The scheduler places the round on the cores as bit sets, on a GPU, or on the
-Apple Neural Engine where one is present. The engine is reached through Core ML, which
-says beforehand where it will run each step, and is used only where that plan names it. A
-test slice on the M4 Max found every result exact on all three; how they compare waits
-for a timed run. As for every device, each result equals what `cpu` returns.
+Apple Neural Engine where one is present (macOS 14.4 or later). The engine is reached
+through Core ML, which says beforehand where it will run each step, and is used only where
+that plan names it. A test slice on the M4 Max found every result exact on all three; how
+they compare waits for a timed run, with `cores` and the row engine as baselines. As for
+every device, each result equals what `cpu` returns.
 
 **Proofs.** The process layer: Corollary 1.1 (ground outputs on normal return; Theorem 2
 and Theorem 3 are proved since `0.3.5` and `0.3.6`), first for the calculus as it is, so
@@ -873,7 +875,12 @@ user and, where it reached the language, by specification v0.11:
     product, and only where it is present and Core ML's plan puts the product on it;
     counts and sums, which its 16-bit numbers cannot hold, stay with the other engines.
     The slice reached the engine through Core ML alone, with the model written by the
-    program itself, so no dependency is added.
+    program itself, so no dependency is added. The design note was answered the same day:
+    a primitive `product` on every device, with `cpu` as its oracle; the linear recursion
+    and the non-linear one, the latter with two products a round so that it stays
+    semi-naive; at most 16 384 constants, the plan fixed per component when it is chosen;
+    Core ML only (macOS 14.4 or later); a timed run with `cores` and the row engine as
+    baselines before anything is said about speed.
 
 36. **The host and the tools of 0.4**, decided by the owner on 2026-12-17 from a
     proposal outside the repository. Services are request/reply pairs of `Ext` channels
