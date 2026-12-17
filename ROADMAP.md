@@ -560,7 +560,8 @@ layer follow.
   system count as inputs. The record is checked to be an execution of the reference
   machine, as the tests check every generated program today. `run --record` and
   `streamlog replay` since `0.3.19`, for programs without v0.13's ends and groups.
-- **An inspector** of tasks and mailboxes.
+- **An inspector** of tasks and mailboxes: the workspace server's tool `inspect` for live
+  runs, since `0.3.20`; on the command line still to come.
 - **Counters**, and with them a view of the batches on the command line: which request
   went into which batch, on which device: `run --counters` and `run --batches`, since
   `0.3.17`; through the MCP server's live runs, in the reply of `stop`, since `0.3.20`.

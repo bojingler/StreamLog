@@ -170,6 +170,7 @@ fn both_eras_of_the_protocol_are_served() {
             "start",
             "offer",
             "events",
+            "inspect",
             "stop",
             "ref_start",
             "ref_step",
@@ -611,6 +612,11 @@ fn a_live_run_waits_for_the_inputs_it_is_offered() {
             s.call("start", &format!(r#"{{"program":"echo.kl1","machine":"{machine}","inputs":["inp?1"]}}"#));
         assert_eq!(events(&data), ["inp?1", "out!2"]);
         let handle = str_of(&data, "handle").to_string();
+        // The inspector: the task waiting at its receive, and the run goes on afterwards.
+        let (data, _) = s.call("inspect", &format!(r#"{{"handle":"{handle}"}}"#));
+        // Each machine in its own words; both name the task as the reports do, at `inp`.
+        let shown = data.to_line();
+        assert!(shown.contains("task 0") && shown.contains("inp"), "{machine}: {shown}");
         let (data, _) = s.call("stop", &format!(r#"{{"handle":"{handle}"}}"#));
         assert_eq!((str_of(&data, "state"), num_of(&data, "status")), ("stopped from outside", 4));
         assert!(str_of(&data, "what").contains("waiting"), "{}", data.to_line());

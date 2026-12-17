@@ -437,6 +437,21 @@ impl OpenRun {
         }
     }
 
+    /// The inspector (W4): every task that exists, with its status and where it stands, the
+    /// mailbox it waits on and the owner of the future it waits for, at the point where
+    /// the run paused, without ending it. Empty before the first call and after the end.
+    pub fn inspect(&self) -> String {
+        match &self.engine {
+            Engine::Pim { machine: Some(machine), .. } => machine.task_list(),
+            // The per-task lines of the deadlock report describe any state; its first line,
+            // which says the state is deadlocked, does not belong here.
+            Engine::Psi { state, .. } => {
+                streamlog_psi::deadlock_report(state).lines().skip(1).map(|l| format!("{l}\n")).collect()
+            }
+            _ => String::new(),
+        }
+    }
+
     /// Ends the run from outside; what it was, in words, with what the machine says of
     /// the state it ended in (the tasks left, and whether it was waiting).
     pub fn stop(&mut self) -> String {

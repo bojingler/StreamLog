@@ -305,6 +305,14 @@ pub fn list() -> Json {
             false,
         ),
         tool(
+            "inspect",
+            "Inspect a run",
+            "List every task of a run that is paused between calls: its status, where it stands, the mailbox it waits on and how full it is, and the owner of the future it waits for. The run goes on with the next call.",
+            vec![("handle", s("The handle of a run."))],
+            &["handle"],
+            false,
+        ),
+        tool(
             "stop",
             "Stop a run",
             "End a run from outside (status 4), with the events it had kept, what the machine says of the state it ended in, and for the parallel runtime its counters: transitions, calls and spawns per procedure, messages per channel.",
@@ -446,6 +454,7 @@ pub fn call(
         "start" => run(ws, &a, cancelled, true),
         "offer" => go_on(ws, &a, cancelled, "offer"),
         "events" => go_on(ws, &a, cancelled, "events"),
+        "inspect" => inspect(ws, &a),
         "stop" => stop(ws, &a),
         "ref_start" => ref_start(ws, &a),
         "ref_step" => ref_step(ws, &a, cancelled),
@@ -1314,6 +1323,16 @@ fn go_on(
         None
     };
     continue_run(ws, handle, run, a, cancelled, tool, input)
+}
+
+fn inspect(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
+    let handle = a.need("handle")?;
+    let run = take_run(ws, handle)?;
+    let list = run.inspect();
+    ws.reopen(handle.to_string(), Open::Run(run));
+    let lines: Vec<String> = list.lines().map(|l| l.to_string()).collect();
+    let text = if lines.is_empty() { "no task to show".to_string() } else { lines.join("\n") };
+    Ok(done(text, Json::obj([("tasks", Json::Arr(lines.into_iter().map(Json::str).collect()))])))
 }
 
 fn stop(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {

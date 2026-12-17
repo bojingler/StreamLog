@@ -105,6 +105,13 @@ LLVM on the same machine:
 
 ### Changed (0.3.20)
 
+- **The inspector, in the workspace server** (W4): the tool `inspect` lists every task of
+  a live run paused between calls. It gives each task's status, where it stands, the
+  mailbox it waits on and how full that is, and the owner of the future it waits for.
+  The run goes on with the next call. The parallel runtime's tasks are all at safe
+  points between calls, so the list is consistent. Each machine describes a task in its
+  own words, and both name it as the reports do.
+
 - **The workspace server's live runs on the parallel runtime count** what they do. `stop`
   returns the counters, as `run --counters` reports them, in its text and as the field
   `counters` (W4). A run on the reference machine has none (`null`).
