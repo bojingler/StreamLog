@@ -601,7 +601,7 @@ holds its producer back (`examples/pipeline.kl1`, since `0.3.20`); a workflow wi
 timeout and a compensation (`examples/workflow.kl1`, since `0.3.20`, with cancellable
 timers of the host; a deadline on a group is a question for v0.14). And the four of
 *All three at once*: the authorization service, with relationships that change while
-requests are answered; the agent of the *Outlook* with a stand-in for the model, which
+requests are answered (`examples/knowledge/authz-service.kl1`, since `0.3.20`); the agent of the *Outlook* with a stand-in for the model, which
 proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline
 and a budget, a tool that fails is compensated, and the recorded trace replays; a program
 analysis that serves an editor over a socket; a discrete-event simulation of a logic

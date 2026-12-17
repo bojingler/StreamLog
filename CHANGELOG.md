@@ -27,7 +27,7 @@ the boundary and eager inputs, and `0.3.14` adds its first services: the clock, 
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
-records runs and replays them on the reference machine. `0.3.20` adds four of 0.4's
+records runs and replays them on the reference machine. `0.3.20` adds five of 0.4's
 programs that must run (W7), and cancellable timers to the module `host`.
 
 ### Added (0.3.20)
@@ -73,6 +73,14 @@ programs that must run (W7), and cancellable timers to the module `host`.
   `s` glitches at 6) holds on both machines, 51 runs. The glitch has no width: two
   changes of `x1` at the same time both pass through the second xor, as transport
   delays keep every pulse.
+- **`examples/knowledge/authz-service.kl1`: an authorization service whose relationships
+  change while it answers** (W7, one of the four of *All three at once*).
+  - These are the rules of `authorization.kl1`, with the membership of users and groups
+    as a set value that the service task holds and replaces as members join and leave.
+  - Each check is an `@gpu all` over the rules with that set as a relation argument.
+  - Its trace (eve gains the documents by joining staff and loses the lobby by leaving
+    the guests; bob loses everything by leaving staff) holds on both machines, 26 runs,
+    and on the devices `cores` and `metal`.
 - **Cancellable timers in the module `host`**, as the owner decided for 0.4 (no language
   change). `host::alarm(K, Ms, Name, F!)` binds `F` to `host::fired(t)` or to
   `host::cancelled`, and `host::cancel(K, Name)` answers every pending timer of that name
@@ -89,9 +97,9 @@ LLVM on the same machine:
   workflow's on both machines with the real host among them.
 - `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
 - The loom model check passes: 13 programs.
-- The hub and the circuit, added after that run (examples and documents only): `streamlog
-  test --runs 10` passes 51 runs of each on both machines, and so does the examples test
-  (6).
+- The hub, the circuit and the authorization service, added after that run (examples
+  and documents only): `streamlog test` passes each on both machines (51, 51 and 26 runs),
+  and so does the examples test (6).
 
 ### Changed (0.3.20)
 

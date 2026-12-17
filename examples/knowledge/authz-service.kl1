@@ -1,0 +1,67 @@
+% An authorization service whose relationships change while it answers.
+%
+% The rules of authorization.kl1, with the membership of users and groups no longer a
+% table but a set value that the service task holds and replaces as members join and
+% leave (ROADMAP, *Decided*, item 7: knowledge that changes is a set value). The folders,
+% grants and denies stay tables. Each check is a bulk query over the membership the
+% service holds at that moment: the rules take it as a relation argument (specification
+% v0.12), so a later change cannot alter an answer already given.
+%
+% eve, a guest, may read the lobby; she joins staff and may read the documents too;
+% she leaves the guests and may read the documents only. bob, in staff, may read the
+% documents but not the plan, which a deny takes from him; he leaves staff and may read
+% nothing.
+%
+%   printf 'req?check("eve","read")\nreq?stop\n' | streamlog run examples/knowledge/authz-service.kl1
+%
+% input: req?check("eve","read")
+% input: req?join("eve","staff")
+% input: req?check("eve","read")
+% input: req?leave("eve","guests")
+% input: req?check("eve","read")
+% input: req?check("bob","read")
+% input: req?leave("bob","staff")
+% input: req?check("bob","read")
+% input: req?stop
+% events: req?check("eve","read") may!{"lobby.txt"} req?join("eve","staff") req?check("eve","read") may!{"docs","lobby.txt","plan.txt","report.pdf"} req?leave("eve","guests") req?check("eve","read") may!{"docs","plan.txt","report.pdf"} req?check("bob","read") may!{"docs","report.pdf"} req?leave("bob","staff") req?check("bob","read") may!{} req?stop ✓
+
+:- table belongs(-string, -string) from "data/auth-members.tsv".
+:- table inside(-string, -string) from "data/auth-folders.tsv".
+:- table grant(-string, -string, -string) from "data/auth-grants.tsv".
+:- table deny(-string, -string, -string) from "data/auth-denies.tsv".
+
+:- data request = join(string, string) | leave(string, string) | check(string, string) | stop.
+:- ext req : ch(request).
+:- ext may : ch(set(string)).
+
+% Who is in a group, under the membership M: directly, or through a group that is.
+:- pred in_group(+set(pair(string, string)), -string, -string).
+in_group(M, U, G) :- member(pair(U, G), M).
+in_group(M, U, G) :- member(pair(U, H), M), in_group(M, H, G).
+
+% What is inside a folder, at any depth.
+:- pred within(-string, -string).
+within(R, F) :- inside(R, F).
+within(R, F) :- inside(R, E), within(E, F).
+
+:- pred granted(+set(pair(string, string)), -string, -string, -string).
+granted(M, U, P, R) :- in_group(M, U, G), grant(G, P, R).
+granted(M, U, P, R) :- in_group(M, U, G), grant(G, P, F), within(R, F).
+
+:- pred denied(-string, -string, -string).
+denied(U, P, R) :- deny(U, P, R).
+denied(U, P, R) :- deny(U, P, F), within(R, F).
+
+:- pred allowed(+set(pair(string, string)), -string, -string, -string).
+allowed(M, U, P, R) :- granted(M, U, P, R), not denied(U, P, R).
+
+:- proc service(+set(pair(string, string))).
+service(M) :- req ? R, serve(R, M).
+
+:- proc serve(+request, +set(pair(string, string))).
+serve(join(U, G), M) :- once set::insert(pair(U, G), M, N), service(N).
+serve(leave(U, G), M) :- once set::insert(pair(U, G), {}, D), once set::diff(M, D, N), service(N).
+serve(check(U, P), M) :- S = @gpu all(R : allowed(M, U, P, R)), may ! S, service(M).
+serve(stop, _).
+
+main :- M = all(pair(U, G) : belongs(U, G)), service(M).

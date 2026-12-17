@@ -116,7 +116,8 @@ What the language has:
   UTF-32 too, when they start with a byte order mark. `examples/knowledge/` has the
   programs of 0.3 on such files (points-to analysis, RDFS closure over FOAF, vulnerable
   packages, a chart parser, an authorization check with rules that deny, counted triangles,
-  a reachability service whose links change while it answers), and `public-data/` runs
+  a reachability service whose links change while it answers, and an authorization
+  service whose memberships do), and `public-data/` runs
   three of them on public data at pinned releases: the RDFS closure of schema.org,
   RustSec's advisories against a real `Cargo.lock`, and a points-to analysis on the facts
   Doop generates from a Java program.

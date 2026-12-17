@@ -68,6 +68,7 @@ licences keep them out of the repository, are fetched by [`../public-data/`](../
 | [`knowledge/chart.kl1`](knowledge/chart.kl1) | A chart parser (CYK) for a left-recursive grammar in Chomsky normal form: the chart is `ext(span)`, and "the dog saw a cat in a box" has two parses |
 | [`knowledge/authorization.kl1`](knowledge/authorization.kl1) | An authorization check over groups and folders, with rules that deny (a negated call, specification v0.12): requests as tasks whose `@gpu all` queries meet in batches, and how many resources each user may read (`count`) |
 | [`knowledge/triangles.kl1`](knowledge/triangles.kl1) | The triangles of a friendship graph, counted once however they are derived (`count` over corner triples), and per person, 0 for one in none |
+| [`knowledge/authz-service.kl1`](knowledge/authz-service.kl1) | The authorization rules as a service whose relationships change while it answers: members join and leave groups, the membership is a set value the service holds, and each check is an `@gpu all` over the rules with that set as a relation argument (0.4, *Programs that must run*) |
 | [`knowledge/reachability.kl1`](knowledge/reachability.kl1) | A reachability service whose links arrive and go as inputs while it answers: the service task holds the links as a set value and replaces it as they change, and each question is an `@gpu all` over the set it was given, a relation argument of `link` |
 
 `streamlog explain` shows why an answer holds, and for the chart parser that is the parse
