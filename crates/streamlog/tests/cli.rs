@@ -548,11 +548,11 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn conform_runs_every_case_of_the_specification_on_either_machine() {
-    // N: 96 files (N56 since v0.12.1, N57–N67 since v0.13). Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 12. G: 51
+    // N: 96 files (N56 since v0.12.1, N57–N67 since v0.13). Examples: 3 in each syntax. B: 28. S: 7, and S7 per operator. C: 13 (C13 since 0.3.11). G: 51
     // runs of the single-component cases, G10 per operator, G12 with four scripts and G17
     // with two per operator, G19. O: 70 files, besides the expected expansions and the
     // files that the cases include (`notation/include/`).
-    let cases = 96 + 6 + 28 + (7 + 3) + 12 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
+    let cases = 96 + 6 + 28 + (7 + 3) + 13 + (51 + 3 + 4 * 3 + 2 * 3 + 1) + 71;
     // The parallel runtime batches `@gpu all`: there the six scripts of G12 and G17 run in
     // both batch shapes.
     // The cases of specification v0.12 (B28–B34; G22–G31 and G33 per operator, G24 without
@@ -564,24 +564,16 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     // G31 and G33 with `@gpu all` and G32's four scripts in both batch shapes (0.2.32).
     let v012_psi = 7 + (10 * 3 + 2) + 4 * 2;
     let v012_pim = 7 + 10 + 11 + 4 + 3 + 6 + 2 + 4 * 2;
-    // The controls of specification v0.13 (B35–B45): the reference machine runs them (0.3.8);
-    // the parallel runtime does not yet, and says so for each.
-    // The parallel runtime runs B40 and the five of groups, B41–B45 (0.3.10), and not yet the
-    // five of ends and capabilities in messages, B35–B39.
-    let (v013, v013_groups) = (11, 6);
-    for (machine, cases, deferred) in
-        [("pim", cases + 6 + v012_pim + v013_groups, v013 - v013_groups), ("psi", cases + v012_psi + v013, 0)]
-    {
+    // The controls of specification v0.13 (B35–B45): the reference machine runs them (0.3.8),
+    // the parallel runtime those of groups (0.3.10) and of ends and capabilities in messages
+    // (0.3.11).
+    let v013 = 11;
+    for (machine, cases) in [("pim", cases + 6 + v012_pim + v013), ("psi", cases + v012_psi + v013)] {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);
         assert!(ran.stdout.contains(&format!("{cases} cases, 0 failed")), "{machine}:\n{}", ran.stdout);
         assert!(!ran.stdout.contains("FAIL"), "{machine}:\n{}", ran.stdout);
-        if deferred == 0 {
-            assert!(!ran.stdout.contains("not yet run"), "{machine}:\n{}", ran.stdout);
-        } else {
-            let line = format!("{deferred} cases of specification v0.13 not yet run on this machine");
-            assert!(ran.stdout.contains(&line), "{machine}:\n{}", ran.stdout);
-        }
+        assert!(!ran.stdout.contains("not yet run"), "{machine}:\n{}", ran.stdout);
     }
 }
 

@@ -21,6 +21,7 @@ pub mod code;
 pub mod controlled;
 pub mod engine;
 pub mod groups;
+pub mod holders;
 pub mod orpar;
 pub mod query;
 pub mod relations;
@@ -121,7 +122,6 @@ pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
                 .map_err(|es| es.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))?;
             return load(&expanded);
         }
-        refuse_v013(prog)?;
         let on_cores = tabled::rules(prog).and_then(|rules| {
             let evaluation = streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules)?;
             Ok(tabled::extensions_of(rules, evaluation.ext))
@@ -143,23 +143,10 @@ pub fn load_with(
     prog: &Program,
     evaluate: &dyn Fn(&streamlog_delta::datalog::Rules) -> Result<ExtRows, String>,
 ) -> Result<Arc<Code>, String> {
-    refuse_v013(prog)?;
     let rules = tabled::rules(prog)?;
     let derived = evaluate(&rules)?;
     let extensions = tabled::extensions_of(rules, derived);
     Ok(Arc::new(code::compile(prog, extensions)?))
-}
-
-/// Refuses a program that uses what specification v0.13 adds to channels (ends and
-/// capabilities in messages), which PIM does not run yet. Groups, `on` and the prelude
-/// types of v0.13 it runs.
-fn refuse_v013(prog: &Program) -> Result<(), String> {
-    match prog.v013_channel_feature() {
-        Some(what) => {
-            Err(format!("the program uses {what}, of specification v0.13, which PIM does not run yet"))
-        }
-        None => Ok(()),
-    }
 }
 
 /// The rows of predicates by name.

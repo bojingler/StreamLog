@@ -53,7 +53,9 @@ fn component_in_fragment(code: &Code, mut node: NodeId) -> Result<(), String> {
             | CProc::All { next, .. }
             | CProc::Wait(_, _, next)
             | CProc::Bind(CCap::OfFuture(_), _, next) => *next,
-            CProc::Send(k, _, next) if matches!(code.term(*k), CTerm::Ground(Term::Name(Name::Ext(_)))) => {
+            CProc::Send(k, _, _, next)
+                if matches!(code.term(*k), CTerm::Ground(Term::Name(Name::Ext(_)))) =>
+            {
                 *next
             }
             _ => {

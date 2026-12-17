@@ -293,3 +293,31 @@ fn a_paused_run_loses_no_wake_up() {
         "out!2 ✓",
     );
 }
+
+/// Closing (v0.13, R-WAKE and R-RECV-END): the receiver on `c⁻` either finds the channel
+/// closed or waits and is woken when the sender's drop of `c⁺` is booked
+/// (`crate::holders`); it never waits for ever.
+#[test]
+fn a_closing_never_misses_a_waiting_receiver() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νc:int, 1) ( c⁻(x) . c⁻(y) . out⟨y⟩ . 0 | c⁺⟨1⟩ . 0 )\n",
+        256,
+        None,
+        "err(closed) ✓",
+    );
+}
+
+/// Abandonment (v0.13, R-WAKE and R-SEND-GONE): the blocked sender on `c⁺` is woken when
+/// the receiver's drop of `c⁻` is booked, which happens in the critical section of its
+/// receive, so a later send never finds room on an abandoned channel.
+#[test]
+fn an_abandonment_never_misses_a_blocked_sender() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νc:int, 1) ( c⁻(x) . 0 | c⁺⟨1⟩ . c⁺⟨2⟩ . c⁺⟨3⟩ . out⟨0⟩ . 0 )\n",
+        256,
+        None,
+        "err(closed) ✓",
+    );
+}

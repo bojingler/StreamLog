@@ -14,8 +14,7 @@ this repository implements it, tests it, or proves things about it. What v0.12 a
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
 run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
 that close, promises carried by messages, groups of tasks that report one outcome) is read,
-checked and run by the reference machine; the parallel runtime runs its groups and not yet
-its ends (*Status*).
+checked and run by both machines; the bulk engine is not concerned (*Status*).
 
 ## A taste
 
@@ -135,12 +134,11 @@ What the language has:
 
 ## Status
 
-Version `0.3.10`, ten pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.11`, eleven pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
-syntax, the checker and the reference machine; the parallel runtime runs its groups and
-refuses its ends and capabilities in messages, so no program of v0.12 changes
-(`streamlog --version` names the build). An alpha release `0.x.0`
+syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
+are not done yet. No program of v0.12 changes (`streamlog --version` names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -150,7 +148,7 @@ program that is accepted keeps its meaning.
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
 | Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N67 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12, and the channel ends, capabilities in messages, `on` and groups of v0.13 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B45, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`) included, with the typing of the state checked after every transition |
-| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. Of v0.13 it runs the groups (B40–B45 pass) and refuses ends and capabilities in messages, for now. Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B45 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
@@ -448,7 +446,7 @@ streamlog: deadlock: 1 task remains, and none can move
 ```
 
 `conform` runs the normative cases of the specification from `conformance/` on a machine
-(`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C12 and
+(`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C13 and
 notation cases O1–O41, and prints one line per case. Its exit status is 0 if every case
 passed.
 

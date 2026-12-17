@@ -411,20 +411,6 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
 fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
     let code = match streamlog_pim::load(prog) {
         Ok(code) => code,
-        // What specification v0.13 adds the runtime does not run yet (W6) and says so; the
-        // reference machine runs it, with the validator after every transition. Such a run
-        // has no conclusion about the runtime.
-        Err(e) if e.to_string().contains("v0.13") => {
-            return streamlog_core::deep(|| {
-                let reference =
-                    Psi::new(prog).map_err(|e| format!("accepted, but the reference refuses it: {e}"))?;
-                let mut state = reference.initial();
-                let mut observe = |s: &State, _: &Fired| validate(&reference, s);
-                run(&reference, &mut state, &Schedule::Random(seed), &mut Silent, 3_000, &mut observe)
-                    .map_err(|e| format!("the reference machine: {e}"))?;
-                Ok(None)
-            });
-        }
         Err(e) => return Err(format!("accepted, but the runtime refuses it: {e}")),
     };
     streamlog_core::deep(|| {

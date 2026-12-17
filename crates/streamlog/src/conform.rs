@@ -392,16 +392,9 @@ fn fair_run(machine: &streamlog_psi::Machine<'_>, items: &[Item]) -> Result<Stri
 struct Report {
     cases: usize,
     failed: usize,
-    /// Cases of what specification v0.13 adds, which this machine does not run yet (W6).
-    deferred: usize,
 }
 
 impl Report {
-    fn not_yet(&mut self, name: &str) {
-        self.deferred += 1;
-        println!("--    {name:<42} not yet run on this machine (specification v0.13)");
-    }
-
     fn case(&mut self, name: &str, result: Result<String, String>) {
         self.cases += 1;
         match result {
@@ -420,13 +413,6 @@ struct Suite<'o> {
 }
 
 impl Suite<'_> {
-    /// Whether this machine runs all that specification v0.13 adds: the reference machine
-    /// does (since 0.3.8); the parallel runtime runs its groups (0.3.10) and not yet its ends
-    /// and capabilities in messages (W6, slice 3b).
-    fn runs_v013(&self) -> bool {
-        self.options.target == Target::Psi
-    }
-
     /// The fixtures, one after the other.
     fn fixtures(&self, names: &[&str]) -> Result<String, String> {
         let mut out = String::new();
@@ -607,19 +593,10 @@ impl Suite<'_> {
     /// A case table whose cases run under the uncontrolled harness: B (§5.3), S (§5.2).
     fn table(&mut self, fixtures: &[&str], table: &str) -> Result<(), String> {
         let fixture = self.fixtures(fixtures)?;
-        let v013 = table.ends_with("-v013.txt");
         for (name, p0, script) in rows(&self.read(table)?)? {
-            let subject = self.subject(&format!("{fixture}\nmain = {p0}\n"));
-            // The parallel runtime runs the groups of v0.13, and refuses ends and
-            // capabilities in messages for now (W6, slice 3b).
-            if v013
-                && !self.runs_v013()
-                && matches!(&subject, Err(why) if why.contains("PIM does not run yet"))
-            {
-                self.report.not_yet(&name);
-                continue;
-            }
-            let result = subject.and_then(|subject| subject.uncontrolled(&script));
+            let result = self
+                .subject(&format!("{fixture}\nmain = {p0}\n"))
+                .and_then(|subject| subject.uncontrolled(&script));
             self.report.case(&name, result);
         }
         Ok(())
@@ -796,18 +773,13 @@ pub fn conform(options: &Options) -> ExitCode {
             }
         }
     }
-    let mut suite = Suite { options, report: Report { cases: 0, failed: 0, deferred: 0 } };
+    let mut suite = Suite { options, report: Report { cases: 0, failed: 0 } };
     if let Err(why) = suite.all() {
         eprintln!("streamlog: {why}");
         return ExitCode::from(66);
     }
-    let Report { cases, failed, deferred } = suite.report;
+    let Report { cases, failed } = suite.report;
     println!("{cases} cases, {failed} failed");
-    if deferred > 0 {
-        println!(
-            "{deferred} cases of specification v0.13 not yet run on this machine (W6: the parallel runtime takes ends and capabilities in messages next)"
-        );
-    }
     if options.target == Target::Psi {
         println!(
             "note: the reference machine evaluates each bulk query when its task is committed and \

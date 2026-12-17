@@ -71,8 +71,19 @@ pub struct Chan {
     pub inner: Mutex<ChanInner>,
 }
 
+/// A message in a mailbox: a value and the futures whose write capabilities it carries
+/// (v0.13; none before). While it is queued the mailbox holds them.
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub value: Term,
+    pub caps: Vec<u32>,
+}
+
 pub struct ChanInner {
-    pub queue: VecDeque<Term>,
+    pub queue: VecDeque<Message>,
+    /// The failure mark `mk(c)` (v0.13): the error of the first task that failed while it
+    /// could send on the channel. Read at the end of the stream only.
+    pub mark: Option<ErrorValue>,
     /// The tasks in status `waitc`, first-in first-out.
     pub receivers: VecDeque<Box<Task>>,
     /// The tasks in status `blk`, first-in first-out.
@@ -228,12 +239,16 @@ pub struct Shared {
     task_ids: AtomicU64,
     /// `None`: there are no batches, and `@gpu all` is evaluated at its own transition.
     pub bulk: Option<Bulk>,
+    /// The books of who holds which names, for programs that use ends or capabilities in
+    /// messages (`crate::holders`); `None` otherwise.
+    pub holders: Option<crate::holders::Registry>,
 }
 
 impl Shared {
     pub fn new(code: Arc<Code>, config: Config) -> Arc<Shared> {
         let ext = code.ext.iter().map(|_| Mutex::new(ExtChan::default())).collect();
         let budget = config.budget.unwrap_or(u64::MAX);
+        let tracking = code.tracking;
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -274,6 +289,7 @@ impl Shared {
                 held: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
                 task_ids: AtomicU64::new(0),
+                holders: tracking.then(crate::holders::Registry::default),
                 bulk,
             }
         })
@@ -312,6 +328,7 @@ impl Shared {
                 capacity: capacity as usize,
                 inner: Mutex::new(ChanInner {
                     queue: VecDeque::new(),
+                    mark: None,
                     receivers: VecDeque::new(),
                     senders: VecDeque::new(),
                 }),
@@ -398,6 +415,12 @@ impl Shared {
         if inner.state != FutState::None {
             return false;
         }
+        // The names in the value are held by the future from now on (v0.13, `holders`).
+        if let (Some(holders), FutState::Some(v)) = (&self.holders, &to) {
+            let mut names = std::collections::BTreeSet::new();
+            crate::holders::names_in(v, &mut names);
+            lock(&holders.books).set_future(id, names);
+        }
         inner.state = to;
         let mut woken = std::mem::take(&mut inner.waiters);
         for task in &mut woken {
@@ -409,6 +432,65 @@ impl Shared {
             self.dispatch(task);
         }
         true
+    }
+
+    /// The names that the messages of a mailbox hold (v0.13): those of their values, and the
+    /// futures of their capabilities.
+    pub fn queue_names(queue: &VecDeque<Message>) -> std::collections::BTreeSet<crate::holders::Occ> {
+        let mut names = std::collections::BTreeSet::new();
+        for m in queue {
+            crate::holders::names_in(&m.value, &mut names);
+            names.extend(m.caps.iter().map(|f| (*f, None)));
+        }
+        names
+    }
+
+    /// After the books lost names (v0.13): every receiver that waits on a channel that is now
+    /// closed and every sender blocked on one that is now abandoned is woken (R-WAKE: the
+    /// condition is stable), and the queue of every abandoned channel is emptied, its
+    /// capabilities poisoned with `dropped` (settling, §3.1). Called with no lock held.
+    pub fn settle_channels(&self) {
+        let Some(holders) = &self.holders else { return };
+        let mut woken: Vec<Box<Task>> = Vec::new();
+        let mut dropped: Vec<u32> = Vec::new();
+        for resource in self.resources() {
+            let Resource::Chan(chan) = resource else { continue };
+            let mut inner = lock(&chan.inner);
+            if inner.receivers.is_empty() && inner.senders.is_empty() && inner.queue.is_empty() {
+                continue;
+            }
+            // The books are the innermost lock: decide, release them, then act.
+            let (closed, abandoned) = {
+                let mut books = lock(&holders.books);
+                let closed = !inner.receivers.is_empty() && books.closed(chan.id);
+                let abandoned = books.abandoned(chan.id);
+                if abandoned && !inner.queue.is_empty() {
+                    // The queue of an abandoned channel adds nothing to `reach`: no change.
+                    let _ = books.set_queue(chan.id, std::collections::BTreeSet::new());
+                }
+                (closed, abandoned)
+            };
+            if closed {
+                let n = inner.receivers.len();
+                woken.extend(inner.receivers.drain(..));
+                self.woken(n);
+            }
+            if abandoned {
+                let n = inner.senders.len();
+                woken.extend(inner.senders.drain(..));
+                self.woken(n);
+                for m in inner.queue.drain(..) {
+                    dropped.extend(m.caps);
+                }
+            }
+        }
+        for f in dropped {
+            self.resolve(f, FutState::Err(ErrorValue::Dropped));
+        }
+        for mut task in woken {
+            task.status = Status::Run;
+            self.dispatch(task);
+        }
     }
 
     // -- the run queue -----------------------------------------------------------------

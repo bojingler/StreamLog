@@ -157,7 +157,7 @@ fn spawn_conformance_s1_to_s7() {
 /// leave to a single waiter, a single message or a single owner; the reference machine
 /// establishes their required events (`streamlog-psi`, `tests/suites.rs`).
 #[test]
-fn contract_cases_c1_to_c12() {
+fn contract_cases_c1_to_c13() {
     let fixture = conformance("fixtures/contract.sl");
     let mut table: Vec<(String, String, String)> = cases(&conformance("contract/cases.txt"))
         .into_iter()
@@ -168,7 +168,7 @@ fn contract_cases_c1_to_c12() {
         let case = conformance(&format!("contract/{name}.sl"));
         table.push((name.to_string(), format!("{fixture}\n{case}"), directive(&case, "script").unwrap()));
     }
-    assert_eq!(table.len(), 12);
+    assert_eq!(table.len(), 13);
     for (name, src, script) in table {
         let (prog, code) = load(&src);
         passes(&name, &prog, &code, &script);

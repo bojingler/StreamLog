@@ -456,9 +456,11 @@ in the condition of `if`, `once` or an all form: give the question a predicate o
 ## Ends, capabilities in messages, `on` and groups
 
 Specification v0.13. `streamlog check` accepts and rejects these forms as the
-specification says, and the reference machine runs them all: use `streamlog ref run` and
-`ref explore`. **The parallel runtime runs groups and `on`, not yet ends and capabilities
-in messages**: `streamlog run` refuses a program that uses those, with exit status 69.
+specification says, and both machines run them: `streamlog run`, and `streamlog ref run`
+and `ref explore` to see every interleaving. On `streamlog run`, a program whose initial
+process can reach an end or a capability in a message makes every step a little slower,
+because the runtime keeps track of who holds which end; a program without them runs as
+before.
 
 | | Formal | KL1 |
 | --- | --- | --- |

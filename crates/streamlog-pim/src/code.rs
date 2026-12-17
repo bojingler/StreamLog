@@ -100,9 +100,12 @@ pub enum CProc {
     /// `(∃x:τ) P`. The variable is a slot, unbound at first, so the step does nothing; it
     /// is kept as a step because the controlled harness can tell where a task stands.
     Exists(NodeId),
-    Send(TermId, TermId, NodeId),
-    /// `k(x) . P`: the channel, the slot of `x`.
-    Recv(TermId, u32, NodeId),
+    /// `k⟨t ; w̄⟩ . P`: the channel or its send end, the message, the capabilities it carries
+    /// (none before v0.13).
+    Send(TermId, TermId, Vec<CCap>, NodeId),
+    /// `k(x ; ȳ) . P`: the channel or its receive end, the slot of `x`, the slots of the
+    /// promise variables `ȳ` (none before v0.13).
+    Recv(TermId, u32, Vec<u32>, NodeId),
     Unify(TermId, TermId, NodeId),
     Bind(CCap, TermId, NodeId),
     /// `wait k(x) . P`: the future, the slot of `x`.
@@ -111,17 +114,15 @@ pub enum CProc {
     Spawn(ProcIx, Vec<CActual>, NodeId),
     /// `group w q(ē) . P` (v0.13): the capability the new group resolves, the call, `P`.
     Group(CCap, ProcIx, Vec<CActual>, NodeId),
-    /// `on k(x) then P else Q` (v0.13): the channel, the slot of `x`, `P` and `Q`.
+    /// `on k(x ; ȳ) then P else Q` (v0.13): the channel or its receive end, the slot of `x`,
+    /// the slots of `ȳ`, `P` and `Q`.
     On {
         chan: TermId,
         slot: u32,
+        caps: Vec<u32>,
         then: NodeId,
         otherwise: NodeId,
     },
-    /// A construct the runtime does not run yet, in a procedure the initial process cannot
-    /// reach (a program that can reach one is refused at load, `Program::v013_channel_feature`):
-    /// reaching it stops the run with a fault.
-    Refused(&'static str),
     /// `once q . P`: the query as the goal `q . 0`.
     Once(GoalId, NodeId),
     /// `d = OP(t : q) . P`
@@ -140,6 +141,7 @@ pub enum CProc {
         right: NodeId,
         left_caps: Vec<CCap>,
     },
+    /// `(νc:μ, κ) P`: the slot of `c`; its ends `c⁺` and `c⁻` (v0.13) are the next two slots.
     NewChan {
         slot: u32,
         capacity: u32,
@@ -226,6 +228,14 @@ pub struct Code {
     /// the values of its relation positions, and kept (`relations`). The bulk engine reads
     /// the instances of those that have no extension at load from here.
     pub relations: Option<Arc<Relations>>,
+    /// For every node, the slots of its frame that the node or a node after it in its body
+    /// reads: the live slots (v0.13). The process of a task holds a name exactly if a live
+    /// slot of one of its frames holds it, so the runtime knows which ends a task holds
+    /// (`Task::holdings`). Ascending, without repetitions.
+    pub live: Vec<Vec<u32>>,
+    /// Whether runs keep the books of who holds which names (`crate::holders`): the program
+    /// uses ends or capabilities in messages (`Program::v013_channel_feature`).
+    pub tracking: bool,
 }
 
 impl Code {
@@ -292,7 +302,6 @@ impl Code {
             CProc::Spawn(..) => "a `spawn`",
             CProc::Group(..) => "a `group`",
             CProc::On { .. } => "an `on`",
-            CProc::Refused(what) => what,
             CProc::Once(..) => "a `once`",
             CProc::All { kind: AllKind::Dfs, .. } => "an `all`",
             CProc::All { kind: AllKind::Tabled, .. } => "a `tabled all`",
@@ -463,6 +472,10 @@ impl Compiler<'_> {
         let node = match t {
             Term::Var(x) => CTerm::Slot(self.var(x)?),
             Term::Name(n) => CTerm::Slot(self.name(n)?),
+            // The ends of a channel are the two slots after its own (`CProc::NewChan`).
+            Term::End(n, p) => {
+                CTerm::Slot(self.name(n)? + if *p == streamlog_core::Pole::Send { 1 } else { 2 })
+            }
             Term::Ctor(c, args) => {
                 let args = args.iter().map(|a| self.term(a)).collect::<Result<Vec<_>, _>>()?;
                 CTerm::Ctor(c.clone(), args)
@@ -563,10 +576,9 @@ impl Compiler<'_> {
         let mut todo = vec![root];
         while let Some(n) = todo.pop() {
             match self.code.node(n) {
-                CProc::Nil | CProc::Refused(_) => {}
+                CProc::Nil => {}
                 CProc::Exists(next)
-                | CProc::Send(_, _, next)
-                | CProc::Recv(_, _, next)
+                | CProc::Recv(_, _, _, next)
                 | CProc::Unify(_, _, next)
                 | CProc::Wait(_, _, next)
                 | CProc::Once(_, next)
@@ -574,6 +586,10 @@ impl Compiler<'_> {
                 | CProc::NewChan { next, .. } => todo.push(*next),
                 CProc::Bind(w, _, next) => {
                     caps.push(*w);
+                    todo.push(*next);
+                }
+                CProc::Send(_, _, ws, next) => {
+                    caps.extend(ws.iter().copied());
                     todo.push(*next);
                 }
                 CProc::Call(_, es, next) | CProc::Spawn(_, es, next) => {
@@ -614,6 +630,8 @@ impl Compiler<'_> {
             }
             Proc::NewChan(c, _, capacity, rest) => {
                 let slot = self.bind_name(c)?;
+                // `c⁺` and `c⁻`.
+                self.scope.slots += 2;
                 let next = self.node(rest)?;
                 CProc::NewChan { slot, capacity: *capacity, base: c.base().clone(), next }
             }
@@ -634,30 +652,30 @@ impl Compiler<'_> {
                 let otherwise = self.node(p2)?;
                 CProc::If(query, then, otherwise)
             }
-            Proc::On(_, _, ys, _, _) if !ys.is_empty() => CProc::Refused("a capability in a message"),
-            Proc::On(k, x, _, p1, p2) => {
+            Proc::On(k, x, ys, p1, p2) => {
                 let chan = self.term(k)?;
                 let slot = self.bind_var(x);
+                let caps = ys.iter().map(|y| self.bind_var(y)).collect();
                 let then = self.node(p1)?;
                 let otherwise = self.node(p2)?;
-                CProc::On { chan, slot, then, otherwise }
+                CProc::On { chan, slot, caps, then, otherwise }
             }
             Proc::Act(act, rest) => match act {
-                Action::Send(_, _, ws) if !ws.is_empty() => CProc::Refused("a capability in a message"),
-                Action::Recv(_, _, ys) if !ys.is_empty() => CProc::Refused("a capability in a message"),
                 Action::Group(w, q, es) => {
                     let w = self.cap(w)?;
                     let (ix, es) = self.actuals(q, es)?;
                     CProc::Group(w, ix, es, self.node(rest)?)
                 }
-                Action::Send(k, t, _) => {
+                Action::Send(k, t, ws) => {
                     let (k, t) = (self.term(k)?, self.term(t)?);
-                    CProc::Send(k, t, self.node(rest)?)
+                    let ws = ws.iter().map(|w| self.cap(w)).collect::<Result<Vec<_>, _>>()?;
+                    CProc::Send(k, t, ws, self.node(rest)?)
                 }
-                Action::Recv(k, x, _) => {
+                Action::Recv(k, x, ys) => {
                     let k = self.term(k)?;
                     let slot = self.bind_var(x);
-                    CProc::Recv(k, slot, self.node(rest)?)
+                    let caps = ys.iter().map(|y| self.bind_var(y)).collect();
+                    CProc::Recv(k, slot, caps, self.node(rest)?)
                 }
                 Action::Unify(a, b) => {
                     let (a, b) = (self.term(a)?, self.term(b)?);
@@ -712,6 +730,8 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
         datas: prog.datas.clone(),
         root: TaskId::root(),
         engine: OnceLock::new(),
+        live: Vec::new(),
+        tracking: prog.v013_channel_feature().is_some(),
         relations: streamlog_check::bulk_query_needs_v012(prog).map(|_| {
             let roots = prog.preds.keys().filter(|p| {
                 streamlog_check::gpu_eligible(prog, p).is_ok() && streamlog_check::needs_v012(prog, p)
@@ -780,5 +800,127 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
     c.scope = Scope::default();
     c.code.main = c.node(&prog.main)?;
     c.code.main_slots = c.scope.slots;
+    c.code.live = liveness(&c.code);
     Ok(c.code)
+}
+
+/// The live slots of every node ([`Code::live`]). A node comes after the nodes it continues
+/// with, since the compiler builds a node from them, so one pass in order suffices.
+fn liveness(code: &Code) -> Vec<Vec<u32>> {
+    let mut live: Vec<Vec<u32>> = Vec::with_capacity(code.nodes.len());
+    for (id, node) in code.nodes.iter().enumerate() {
+        let mut slots = Vec::new();
+        let uses = |t: TermId, out: &mut Vec<u32>| term_slots(code, t, out);
+        let cap = |w: &CCap, out: &mut Vec<u32>| match w {
+            CCap::OfFuture(s) | CCap::Slot(s) => out.push(*s),
+        };
+        let actuals = |es: &[CActual], out: &mut Vec<u32>| {
+            for e in es {
+                match e {
+                    CActual::Term(t) => term_slots(code, *t, out),
+                    CActual::Cap(w) => cap(w, out),
+                }
+            }
+        };
+        let next: Vec<NodeId> = match node {
+            CProc::Nil => vec![],
+            CProc::Exists(next) | CProc::NewChan { next, .. } | CProc::NewFut { next, .. } => vec![*next],
+            CProc::Send(k, t, ws, next) => {
+                uses(*k, &mut slots);
+                uses(*t, &mut slots);
+                ws.iter().for_each(|w| cap(w, &mut slots));
+                vec![*next]
+            }
+            CProc::Recv(k, _, _, next) | CProc::Wait(k, _, next) => {
+                uses(*k, &mut slots);
+                vec![*next]
+            }
+            CProc::Unify(a, b, next) => {
+                uses(*a, &mut slots);
+                uses(*b, &mut slots);
+                vec![*next]
+            }
+            CProc::Bind(w, t, next) => {
+                cap(w, &mut slots);
+                uses(*t, &mut slots);
+                vec![*next]
+            }
+            CProc::Call(_, es, next) | CProc::Spawn(_, es, next) => {
+                actuals(es, &mut slots);
+                vec![*next]
+            }
+            CProc::Group(w, _, es, next) => {
+                cap(w, &mut slots);
+                actuals(es, &mut slots);
+                vec![*next]
+            }
+            CProc::On { chan, then, otherwise, .. } => {
+                uses(*chan, &mut slots);
+                vec![*then, *otherwise]
+            }
+            CProc::Once(goal, next) => {
+                goal_slots(code, *goal, &mut slots);
+                vec![*next]
+            }
+            CProc::All { dest, template, query, next, .. } => {
+                uses(*dest, &mut slots);
+                uses(*template, &mut slots);
+                goal_slots(code, *query, &mut slots);
+                vec![*next]
+            }
+            CProc::If(goal, a, b) => {
+                goal_slots(code, *goal, &mut slots);
+                vec![*a, *b]
+            }
+            CProc::Par { left, right, .. } => vec![*left, *right],
+        };
+        for n in next {
+            debug_assert!((n as usize) < id || n == NIL, "a node comes after the nodes it continues with");
+            if let Some(after) = live.get(n as usize) {
+                slots.extend(after.iter().copied());
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        live.push(slots);
+    }
+    live
+}
+
+/// The slots a term of the code reads.
+fn term_slots(code: &Code, t: TermId, out: &mut Vec<u32>) {
+    let mut todo = vec![t];
+    while let Some(t) = todo.pop() {
+        match code.term(t) {
+            CTerm::Slot(s) => out.push(*s),
+            CTerm::Ctor(_, args) => todo.extend(args.iter().copied()),
+            CTerm::Ground(_) | CTerm::Closed(..) => {}
+        }
+    }
+}
+
+/// The slots a goal of the code reads, its continuation included.
+fn goal_slots(code: &Code, g: GoalId, out: &mut Vec<u32>) {
+    let mut todo = vec![g];
+    while let Some(g) = todo.pop() {
+        match code.goal(g) {
+            CGoal::True | CGoal::Answered => {}
+            CGoal::Unify(a, b, next) => {
+                term_slots(code, *a, out);
+                term_slots(code, *b, out);
+                todo.push(*next);
+            }
+            CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
+                args.iter().for_each(|a| term_slots(code, *a, out));
+                todo.push(*next);
+            }
+            CGoal::Not(call, next) => todo.extend([*call, *next]),
+            CGoal::Agg(ix, next) => {
+                let agg = &code.aggs[*ix as usize];
+                term_slots(code, agg.dest, out);
+                out.extend(agg.tuple.iter().copied());
+                todo.extend([agg.atom, *next]);
+            }
+        }
+    }
 }

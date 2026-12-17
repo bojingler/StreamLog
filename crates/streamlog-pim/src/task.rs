@@ -11,12 +11,13 @@
 use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, TermId};
 use crate::engine::{Found, Search};
 use crate::groups::{self, Group};
+use crate::holders::{Occ, names_in};
 use crate::orpar::{self, Kind, Record};
-use crate::rt::{Shared, Stop, lock};
+use crate::rt::{Message, Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
-use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Term};
+use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
 use streamlog_delta::{Answer, Arg, Request};
 
 /// The status of a task (§3.1). `srch` is `Run` with a search in progress.
@@ -289,10 +290,11 @@ impl Task {
         }
     }
 
-    /// The name that the term denotes, if it denotes one.
+    /// The name that the term denotes, if it denotes one; for an end `c⁺` or `c⁻` (v0.13), the
+    /// name of its channel.
     fn name_at(&self, code: &Code, t: TermId) -> Option<Name> {
         let name = |t: &Term| match t {
-            Term::Name(n) => Some(n.clone()),
+            Term::Name(n) | Term::End(n, _) => Some(n.clone()),
             _ => None,
         };
         match self.store.view(code, &Tm::Code(t, self.base)) {
@@ -332,6 +334,87 @@ impl Task {
                 if detached { self.store.detach(code, &tm) } else { Some(self.store.param(code, &tm)) }
             }
         }
+    }
+
+    /// The pole of the end that the term denotes, if it denotes an end `c⁺` or `c⁻` (v0.13).
+    fn end_at(&self, code: &Code, t: TermId) -> Option<Pole> {
+        match self.store.view(code, &Tm::Code(t, self.base)) {
+            View::Val(v) => match v.as_ref() {
+                Term::End(_, p) => Some(*p),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The names the process of the task holds (v0.13, `crate::holders`): those in the live
+    /// slots of its frames, the current one and those of its calls in progress, ends with
+    /// their pole; a write capability counts as its future (§1.7). A slot that no later
+    /// node reads holds nothing, so a task that has made its last send on `c⁺` holds it no
+    /// longer (§5, *Closing and abandonment*).
+    pub fn holdings(&self, code: &Code) -> BTreeSet<Occ> {
+        let mut out = BTreeSet::new();
+        let mut seen = HashSet::new();
+        let mut todo: Vec<Tm> = Vec::new();
+        let frames =
+            std::iter::once((self.node, self.base)).chain(self.frames.iter().map(|f| (f.ret, f.base)));
+        for (node, base) in frames {
+            if let Some(live) = code.live.get(node as usize) {
+                todo.extend(live.iter().map(|s| Tm::Cell(base + s)));
+            }
+        }
+        while let Some(t) = todo.pop() {
+            match t {
+                Tm::Cell(c) => {
+                    if !seen.insert(c) {
+                        continue;
+                    }
+                    match self.store.cells.get(c as usize) {
+                        Some(Cell::Ref(n)) => todo.push(Tm::Cell(*n)),
+                        Some(Cell::Code(id, b) | Cell::Ground(id, b)) => todo.push(Tm::Code(*id, *b)),
+                        Some(Cell::Val(v)) => names_in(v, &mut out),
+                        Some(Cell::Cap(f)) => {
+                            out.insert((*f, None));
+                        }
+                        Some(Cell::Unbound) | None => {}
+                    }
+                }
+                Tm::Code(id, b) => match code.term(id) {
+                    CTerm::Slot(s) => todo.push(Tm::Cell(b + s)),
+                    CTerm::Ctor(_, args) => todo.extend(args.iter().map(|a| Tm::Code(*a, b))),
+                    // Closed terms hold no allocated name.
+                    CTerm::Ground(_) | CTerm::Closed(..) => {}
+                },
+                Tm::Val(v) => names_in(&v, &mut out),
+            }
+        }
+        out
+    }
+
+    /// Books what the task holds now, for a run that keeps books (`crate::holders`); a loss
+    /// may close or abandon channels, whose waiters are then woken.
+    pub fn book(&self, rt: &Shared) {
+        if let Some(holders) = &rt.holders {
+            let now = self.holdings(&rt.code);
+            let lost = lock(&holders.books).set_task(self.id, now);
+            if lost {
+                rt.settle_channels();
+            }
+        }
+    }
+
+    /// R-RECV's `[x ↦ v, ȳ ↦ φ̄!]`: the value into the slot of `x`, and the capabilities of the
+    /// message into the slots of the promise variables `ȳ`, which the task now owns (v0.13).
+    fn received(&mut self, slot: u32, ys: &[u32], msg: Message) -> Result<(), &'static str> {
+        if ys.len() != msg.caps.len() {
+            return Err("a message whose capabilities do not match the binders of the receive");
+        }
+        self.set_slot(slot, msg.value);
+        for (y, f) in ys.iter().zip(&msg.caps) {
+            self.store.cells[(self.base + y) as usize] = Cell::Cap(*f);
+        }
+        self.owned.extend(msg.caps);
+        Ok(())
     }
 
     fn set_slot(&mut self, slot: u32, v: Term) {
@@ -429,6 +512,7 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
         for f in &task.owned {
             rt.resolve(*f, FutState::Err(e.clone()));
         }
+        unbook(&task, rt, Some(&e));
         if let Some(record) = &task.record {
             orpar::close(record);
         }
@@ -442,6 +526,7 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(e.clone()));
     }
+    unbook(&task, rt, Some(&e));
     drop(task);
     rt.gone();
     Ran::Failed
@@ -453,6 +538,7 @@ fn kill(task: Box<Task>, rt: &Shared) -> Ran {
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(ErrorValue::Aborted));
     }
+    unbook(&task, rt, Some(&ErrorValue::Aborted));
     if let Some(record) = &task.record {
         orpar::close(record);
     }
@@ -463,6 +549,50 @@ fn kill(task: Box<Task>, rt: &Shared) -> Ran {
     }
     rt.gone();
     Ran::Ended
+}
+
+/// The books after a receive (v0.13): the task holds what it holds now, the mailbox what is
+/// left in it, in the critical section of the receive (never early, and exact for the
+/// sends that the free slot lets through). Called under the lock of the channel. Returns
+/// whether a name may have become unreachable, so that the caller settles once it has
+/// released the channel.
+fn book_transfer(task: &Task, rt: &Shared, chan: u32, queue: &VecDeque<Message>) -> bool {
+    let Some(holders) = &rt.holders else { return false };
+    let now = task.holdings(&rt.code);
+    let mut books = lock(&holders.books);
+    let task_lost = books.set_task(task.id, now);
+    let queue_lost = books.set_queue(chan, Shared::queue_names(queue));
+    task_lost || queue_lost
+}
+
+/// Whether the channel is closed, by the books (v0.13); never for a run that keeps none.
+/// Called under the lock of the channel.
+fn closed(rt: &Shared, chan: u32) -> bool {
+    rt.holders.as_ref().is_some_and(|holders| lock(&holders.books).closed(chan))
+}
+
+/// A task leaves the books (v0.13, `crate::holders`): it ended, failed or was removed. With
+/// an error, R-ERROR and R-KILL first mark every channel the task could send on, by `c` or
+/// `c⁺`, that has no mark yet.
+fn unbook(task: &Task, rt: &Shared, error: Option<&ErrorValue>) {
+    let Some(holders) = &rt.holders else { return };
+    if let Some(e) = error {
+        for (c, pole) in task.holdings(&rt.code) {
+            if pole == Some(Pole::Recv) {
+                continue;
+            }
+            if let Some(chan) = rt.channel(c) {
+                let mut inner = lock(&chan.inner);
+                if inner.mark.is_none() {
+                    inner.mark = Some(e.clone());
+                }
+            }
+        }
+    }
+    let lost = lock(&holders.books).remove_task(task.id);
+    if lost {
+        rt.settle_channels();
+    }
 }
 
 /// A state for which the specification has no rule: the run is stopped.
@@ -522,6 +652,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
         if task.group.as_ref().is_some_and(|g| g.is_marked()) {
             return kill(task, rt);
         }
+        // What the last step dropped is booked before the next one (`crate::holders`).
+        task.book(rt);
         let base = task.base;
         let node = code.node(task.node);
         if mode == Mode::Prefix && !matches!(node, CProc::NewFut { .. }) {
@@ -532,6 +664,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::Nil => match task.frames.pop() {
                 Some(frame) => (task.node, task.base) = (frame.ret, frame.base),
                 None => {
+                    unbook(&task, rt, None);
                     let group = task.group.clone();
                     drop(task);
                     if let Some(group) = group {
@@ -554,7 +687,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             // R-NEWC
             CProc::NewChan { slot, capacity, base: name, next } => {
                 let id = rt.new_channel(name, *capacity);
-                task.set_slot(*slot, Term::Name(Name::Alloc(name.clone(), code.root.clone(), id)));
+                let c = Name::Alloc(name.clone(), code.root.clone(), id);
+                // `c⁺` and `c⁻` (v0.13) are the next two slots.
+                task.set_slot(*slot + 1, Term::End(c.clone(), streamlog_core::Pole::Send));
+                task.set_slot(*slot + 2, Term::End(c.clone(), streamlog_core::Pole::Recv));
+                task.set_slot(*slot, Term::Name(c));
                 task.node = *next;
             }
             // R-NEWF
@@ -567,7 +704,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 }
                 task.node = *next;
             }
-            CProc::Send(k, t, next) => {
+            CProc::Send(k, t, ws, next) => {
                 // A step with an effect: under the lock of the task's group (v0.13).
                 let grp = task.group.clone();
                 let guard = grp.as_deref().map(|g| lock(&g.inner));
@@ -581,8 +718,16 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let Some(v) = task.store.resolve(code, &Tm::Code(*t, base)) else {
                     return fault(task, rt, "no rule for a non-ground send");
                 };
+                // The capabilities the message carries (v0.13).
+                let caps: Option<Vec<u32>> = ws.iter().map(|w| task.cap_at(code, *w)).collect();
+                let Some(caps) = caps else {
+                    return fault(task, rt, "a send of something that is not a write capability");
+                };
                 match name {
                     // R-OUT
+                    Name::Ext(_) if !caps.is_empty() => {
+                        return fault(task, rt, "a send of capabilities on an environment channel");
+                    }
                     Name::Ext(c) => {
                         rt.emit(Label::Out(c, v));
                         task.node = *next;
@@ -591,10 +736,28 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         let Some(chan) = rt.channel(id) else {
                             return fault(task, rt, "a send on a name without a mailbox");
                         };
+                        let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
+                        // R-SEND-GONE (v0.13): a send on a send end of a channel that no task can
+                        // receive from, decided from the books at this moment. A send on `c`
+                        // itself is never on an abandoned channel: the sender holds `c`.
+                        if end.is_some()
+                            && let Some(holders) = &rt.holders
+                            && lock(&holders.books).abandoned(id)
+                        {
+                            drop(inner);
+                            drop(guard);
+                            return raise(task, rt, ErrorValue::Closed);
+                        }
                         if inner.queue.len() < chan.capacity {
-                            // R-SEND; the message enables the wake of one receiver.
-                            inner.queue.push_back(v);
+                            // R-SEND; the message enables the wake of one receiver. The
+                            // capabilities leave the task and are held by the mailbox.
+                            task.owned.retain(|f| !caps.contains(f));
+                            inner.queue.push_back(Message { value: v, caps });
+                            if let Some(holders) = &rt.holders {
+                                // Only gains: nothing to settle.
+                                let _ = lock(&holders.books).set_queue(id, Shared::queue_names(&inner.queue));
+                            }
                             let woken = wake_one(&mut inner.receivers, rt);
                             drop(inner);
                             if let Some(woken) = woken {
@@ -612,7 +775,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     Name::Bound(..) => return fault(task, rt, "a send on a name that is not allocated"),
                 }
             }
-            CProc::Recv(k, slot, next) => {
+            CProc::Recv(k, slot, ys, next) => {
                 let grp = task.group.clone();
                 let guard = grp.as_deref().map(|g| lock(&g.inner));
                 if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
@@ -646,17 +809,37 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         let Some(chan) = rt.channel(id) else {
                             return fault(task, rt, "a receive on a name without a mailbox");
                         };
+                        let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
                         match inner.queue.pop_front() {
                             // R-RECV; the free slot enables the wake of one blocked sender.
-                            Some(v) => {
+                            Some(msg) => {
+                                if let Err(why) = task.received(*slot, ys, msg) {
+                                    drop(inner);
+                                    return fault(task, rt, why);
+                                }
+                                task.node = *next;
+                                // The names of the message move from the mailbox to the task in
+                                // one critical section (`crate::holders`: never early).
+                                let lost = book_transfer(&task, rt, id, &inner.queue);
                                 let woken = wake_one(&mut inner.senders, rt);
                                 drop(inner);
                                 if let Some(woken) = woken {
                                     rt.dispatch(woken);
                                 }
-                                task.set_slot(*slot, v);
-                                task.node = *next;
+                                if lost {
+                                    rt.settle_channels();
+                                }
+                            }
+                            // R-RECV-END (v0.13): the end of the stream, `closed` or the mark.
+                            None if end.is_some() && closed(rt, id) => {
+                                let e = match &inner.mark {
+                                    None => ErrorValue::Closed,
+                                    Some(e) => ErrorValue::Poisoned(Box::new(e.clone())),
+                                };
+                                drop(inner);
+                                drop(guard);
+                                return raise(task, rt, e);
                             }
                             // R-RECV-EMPTY
                             None => {
@@ -803,6 +986,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     )));
                     return Ran::Stopped;
                 }
+                // The new task is in the books before it runs (`crate::holders`).
+                child.book(rt);
                 rt.dispatch(child);
                 task.node = *next;
             }
@@ -849,20 +1034,22 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     )));
                     return Ran::Stopped;
                 }
+                // The new task is in the books before it runs (`crate::holders`).
+                child.book(rt);
                 rt.dispatch(child);
                 task.node = *next;
             }
             // R-ON-RECV, R-ON-EMPTY, R-ON-IN (v0.13). The channel is used through its name, as
             // the runtime takes no ends yet (they are refused at load), so it is never closed
             // while the task waits on it, and R-ON-END and R-ON-ERR do not arise.
-            CProc::On { chan, slot, then, .. } => {
+            CProc::On { chan: chan_t, slot, caps, then, otherwise } => {
                 let grp = task.group.clone();
                 let guard = grp.as_deref().map(|g| lock(&g.inner));
                 if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
                     drop(guard);
                     return kill(task, rt);
                 }
-                let Some(name) = task.name_at(code, *chan) else {
+                let Some(name) = task.name_at(code, *chan_t) else {
                     return fault(task, rt, "an `on` on something that is not a channel");
                 };
                 match name {
@@ -886,17 +1073,39 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         let Some(chan) = rt.channel(id) else {
                             return fault(task, rt, "an `on` on a name without a mailbox");
                         };
+                        let end = task.end_at(code, *chan_t);
                         let mut inner = lock(&chan.inner);
                         match inner.queue.pop_front() {
-                            Some(v) => {
+                            // R-ON-RECV
+                            Some(msg) => {
+                                if let Err(why) = task.received(*slot, caps, msg) {
+                                    drop(inner);
+                                    return fault(task, rt, why);
+                                }
+                                task.node = *then;
+                                let lost = book_transfer(&task, rt, id, &inner.queue);
                                 let woken = wake_one(&mut inner.senders, rt);
                                 drop(inner);
                                 if let Some(woken) = woken {
                                     rt.dispatch(woken);
                                 }
-                                task.set_slot(*slot, v);
-                                task.node = *then;
+                                if lost {
+                                    rt.settle_channels();
+                                }
                             }
+                            // R-ON-END and R-ON-ERR (v0.13): the end of the stream.
+                            None if end.is_some() && closed(rt, id) => match inner.mark.clone() {
+                                None => {
+                                    drop(inner);
+                                    task.node = *otherwise;
+                                }
+                                Some(e) => {
+                                    drop(inner);
+                                    drop(guard);
+                                    return raise(task, rt, ErrorValue::Poisoned(Box::new(e)));
+                                }
+                            },
+                            // R-ON-EMPTY
                             None => {
                                 task.status = Status::WaitC(id);
                                 inner.receivers.push_back(task);
@@ -907,9 +1116,6 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     }
                     Name::Bound(..) => return fault(task, rt, "an `on` on a name that is not allocated"),
                 }
-            }
-            CProc::Refused(what) => {
-                return fault(task, rt, &format!("{what} (specification v0.13) is not run by PIM yet"));
             }
             // R-PAR
             CProc::Par { .. } => {
@@ -934,6 +1140,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             )));
                             return Ran::Stopped;
                         }
+                        right.book(rt);
                         rt.dispatch(right);
                         task = left;
                     }

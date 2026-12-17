@@ -17,11 +17,81 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.10` (2026-12-17), the tenth push after the release `0.3.0`; `0.3.9` to
+Version `0.3.11` (2026-12-17), the eleventh push after the release `0.3.0`; `0.3.10` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
-`0.3.9` takes v0.13.1, which corrects erratum E5, and `0.3.10` runs its groups on the
-parallel runtime; ends and capabilities in messages follow there.
+`0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
+runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
+v0.13. The proofs of the process layer follow.
+
+### Added (0.3.11)
+
+- **The parallel runtime runs the ends and capabilities in messages of v0.13** (W6,
+  slice 3b). `streamlog run` takes every program of v0.13, and B35–B39 pass on it.
+  - **The books** (`streamlog-pim/src/holders.rs`). One innermost lock guards a record of
+    which names each task, each mailbox and each resolved future holds. They mirror the
+    graph of `reach(S)` (§3.1). A channel is closed or abandoned when the books say so.
+  - **What a task holds** is read from the live slots of its frames. A pass at load
+    computes, for every node, the slots that the node or a later one reads. So a task that
+    has made its last send on `c⁺` no longer holds it.
+  - **Never early.** A receive books the names it takes in the same critical section in
+    which they leave the mailbox. A new task (spawn, `|`, group) is booked before it runs.
+  - **Late only by internal steps.** Other drops are booked before the task's next step.
+  - **Exact where §5 would let it be late.** A send on `c⁺` that finds room decides
+    abandonment from the books at that moment, and fails with `closed` as §3 says (C13
+    below; the question to the author is C35 in the register). A receive on `c⁻` that
+    finds the queue empty decides closing the same way.
+  - **Settling.** A loss of names wakes the receivers of channels now closed and the
+    senders on channels now abandoned (R-WAKE). It empties the queues of abandoned
+    channels and poisons their capabilities with `dropped`.
+  - **Failure marks.** R-ERROR and R-KILL mark the channels the task could send on, before
+    it leaves the books, so a receiver at the end of the stream reads the mark.
+  - **Cost.** Only a program whose initial process can reach an end or a capability in a
+    message keeps books (`Code::tracking`). Every other program runs as before.
+- **Tests** (`streamlog-pim/tests/ends.rs`), six programs, each with one trace on the
+  reference machine under every interleaving, run 40 times each over 1 to 16 workers:
+  - a send with room on an abandoned channel;
+  - an end only in its own queue (R35);
+  - a capability carried by a message;
+  - an end carried by a message that keeps its channel open;
+  - a blocked sender woken by abandonment;
+  - a stream of sixteen producers that ends once, after every message.
+- **Two loom programs** for the new wakes: a closing never misses a waiting receiver
+  (20,233 executions), and an abandonment never misses a blocked sender (33,235). The
+  model check has 13 programs now.
+- **Contract case C13**: the exactness of a send with room on an abandoned channel.
+- **Fault injection.** Nine faults in the books, each caught:
+  - a channel never closed: B35–B37 and two tests;
+  - never abandoned: B38, B39, C13 and three tests;
+  - `reach` not following the messages of a queue: one test of `tests/ends.rs`;
+  - a receive that books the task late: one test of `tests/ends.rs`;
+  - a new task not booked before it runs: B35–B38 and four tests;
+  - no settling after a loss: B37 and B38;
+  - no failure marks: B36;
+  - abandonment decided only at a full mailbox (late at a send with room): C13 and three
+    tests;
+  - no `dropped`: B38.
+- **The fuzz test runs edits of v0.13 on both machines.** Before, the runtime refused
+  them, and only the reference machine ran them. With 1,000 runs: 4,000 edits, 750
+  accepted, 732 of their runs executions of the reference machine, 18 without conclusion.
+
+### Changed (0.3.11)
+
+- `streamlog run` no longer refuses programs of v0.13. A failed load is status 70 again,
+  as before 0.3.7, and `conform` no longer lists cases as "not yet run".
+
+
+### Verified (0.3.11)
+
+On Apple silicon under macOS, on the final sources:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and the workspace tests pass:
+  365 passed, 0 failed.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- The loom model check passes, 13 programs.
+- The skills test passes and the embedding example builds.
+- The fuzz test passes with `STREAMLOG_PROPERTY_RUNS=1000`.
+- Not run: the GPU devices, CUDA among them. Neither the bulk engine nor the devices
+  changed.
 
 ### Added (0.3.10)
 

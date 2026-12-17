@@ -214,10 +214,15 @@ Notes.
   closing, failure marks, the queues of channels that no one can receive from emptied with
   their promises poisoned `dropped`, groups that report their outcome when their last
   member has gone, members removed one by one after a failure, and the label `caught(e)`.
-  The parallel runtime runs groups and `on` (`streamlog run`, 0.3.10), and not yet ends and
-  capabilities in messages: `run` refuses a program whose initial process can reach one, at
-  load, with status 69. No program of v0.12 is affected. A channel used through its one name never
-  closes while someone waits on it, so every program of v0.12 keeps its meaning.
+  The parallel runtime runs all of it (`streamlog run`): groups and `on` since 0.3.10, ends
+  and capabilities in messages since 0.3.11. It keeps books of which task, message and
+  future holds which name, and decides from them whether a channel is closed or abandoned.
+  It is exact where it matters: a send on `c⁺` that finds room on a channel that no one can
+  receive from fails with `closed`, as §3 says, although §5 would allow it to see
+  abandonment later (contract case C13). The books cost time on every step, so only a
+  program whose initial process can reach an end or a capability in a message keeps them. A
+  channel used through its one name never closes while someone waits on it, so every
+  program of v0.12 keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
 - **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
@@ -1477,8 +1482,9 @@ A run that is waiting is not ended by the machine and is never turned into `✓`
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
 `ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
 to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
-that this machine does not have or a program the machine does not run yet (`run` with one
-that uses the ends or the capabilities in messages of specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
+that this machine does not have (from 0.3.7 to 0.3.10 also a program that `run` did not
+run yet: one with ends or capabilities in messages of specification v0.13), a failed
+internal check, and a file that cannot be written
 (*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
@@ -1655,7 +1661,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.10 (alpha), commit e49bd4b, specification v0.13.1
+streamlog 0.3.11 (alpha), commit e36f445, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

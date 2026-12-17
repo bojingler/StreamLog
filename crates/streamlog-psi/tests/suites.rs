@@ -110,7 +110,7 @@ fn spawn_suite_s6_under_the_fair_scheduler() {
 /// the reference machine: under every interleaving, or, for the ones that never end, under
 /// the round-robin scheduler.
 #[test]
-fn contract_cases_c1_to_c12() {
+fn contract_cases_c1_to_c13() {
     let fixture = conformance("fixtures/contract.sl");
     let mut table: Vec<(String, String, String)> = cases(&conformance("contract/cases.txt"))
         .into_iter()
@@ -122,7 +122,7 @@ fn contract_cases_c1_to_c12() {
         let script = case.lines().find_map(|l| l.strip_prefix("% script:")).unwrap().trim().to_string();
         table.push((name.to_string(), format!("{fixture}\n{case}"), script));
     }
-    assert_eq!(table.len(), 12);
+    assert_eq!(table.len(), 13);
     for (name, src, script) in table {
         if !script.ends_with("stop") {
             let coverage = explore(&name, &src, &script);
