@@ -1611,7 +1611,12 @@ machines, so the replay pairs the runtime's numbers with the reference machine's
 Programs with v0.13's ends, capabilities in messages or groups are not recorded yet
 (status 69): whether a channel is closed or abandoned depends on every task's holdings at
 the moment, which needs entries of its own. A run that waited for input at its end (status
-4) replays to the same wait.
+4) replays to the same wait. Since 0.3.21 the parallel runtime keeps those entries, in the
+order in which it decided, for the replay of such programs that is still to come: `drop
+<task> <occ>…`, the names a task no longer holds (`12`, the send end `12+`, the receive end
+`12-`); `held <task> <n>` and `gone <task> <n>`, what a send on an end read about
+abandonment; `end <task> <n>`, a receive or `on` on an end that found the channel closed;
+and `alloc <task> f<n>` for the futures a task allocated, since a drop may name one.
 
 ```text
 $ streamlog run sieve.kl1 --record run.rec <<< 'limit?30'

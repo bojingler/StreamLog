@@ -23,6 +23,13 @@
 //! books at that moment (`plans/0.4-w6-slice3-pim.md`, *The question of exactness*); so does
 //! a receive on `c⁻` that finds the queue empty, for closing.
 //!
+//! **The books log (C39).** A recorded run (`Config::recording`) also keeps, under the same
+//! lock, the order of every loss and of every decision read from the books: the replay on
+//! the reference machine takes each dropping step at its entry and each decision at its own
+//! (`plans/0.4-w4-tools.md`, *C39*). A send books its losses in its own critical section, as
+//! a receive does, so the log never shows a decision that read a name as held after the
+//! send that dropped it had put its message where another task could take it.
+//!
 //! Only runs of programs that use ends or capabilities in messages keep books
 //! (`Program::v013_channel_feature`): a channel used through its one name is never closed
 //! while a task waits on it and never abandoned while one sends on it, and dropping the
@@ -30,7 +37,7 @@
 
 use crate::sync::Mutex;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use streamlog_core::{Name, Pole, Term};
+use streamlog_core::{Name, Pole, TaskId, Term};
 
 /// A name as it occurs: a channel or future by its number, or an end of a channel.
 pub type Occ = (u32, Option<Pole>);
@@ -51,6 +58,46 @@ pub fn names_in(t: &Term, out: &mut BTreeSet<Occ>) {
     });
 }
 
+/// An entry of the books log of a recorded run (C39).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// The task no longer holds these occurrences (booked after its step, or at removal).
+    Drop(TaskId, Vec<Occ>),
+    /// A send on an end found the channel not abandoned (R-SEND or R-SEND-BLK).
+    Held(TaskId, u32),
+    /// A send on an end found the channel abandoned (R-SEND-GONE).
+    Gone(TaskId, u32),
+    /// A receive or `on` on an end found the queue empty and the channel closed (R-RECV-END,
+    /// R-ON-END, R-ON-ERR). A receive that suspends is not an entry.
+    End(TaskId, u32),
+}
+
+/// An occurrence as a record writes it: `12`, `12+` (the send end), `12-` (the receive end).
+pub fn occ_text((n, pole): &Occ) -> String {
+    match pole {
+        None => n.to_string(),
+        Some(Pole::Send) => format!("{n}+"),
+        Some(Pole::Recv) => format!("{n}-"),
+    }
+}
+
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Entry::Drop(who, occs) => {
+                write!(f, "drop {who}")?;
+                for o in occs {
+                    write!(f, " {}", occ_text(o))?;
+                }
+                Ok(())
+            }
+            Entry::Held(who, c) => write!(f, "held {who} {c}"),
+            Entry::Gone(who, c) => write!(f, "gone {who} {c}"),
+            Entry::End(who, c) => write!(f, "end {who} {c}"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Books {
     tasks: HashMap<u64, BTreeSet<Occ>>,
@@ -61,11 +108,13 @@ pub struct Books {
     /// Channels found closed or abandoned: both are stable (Lemma 11).
     closed: HashSet<u32>,
     abandoned: HashSet<u32>,
+    /// The books log, in a recorded run (C39).
+    pub log: Option<Vec<Entry>>,
 }
 
 impl Books {
     /// The names a task holds now. Returns whether it holds fewer than before.
-    pub fn set_task(&mut self, task: u64, now: BTreeSet<Occ>) -> bool {
+    pub fn set_task(&mut self, task: u64, who: &TaskId, now: BTreeSet<Occ>) -> bool {
         let before = self.tasks.remove(&task).unwrap_or_default();
         for occ in now.difference(&before) {
             *self.held.entry(*occ).or_insert(0) += 1;
@@ -73,6 +122,14 @@ impl Books {
         let mut lost = false;
         for occ in before.difference(&now) {
             lost = true;
+            if let Some(log) = &mut self.log {
+                match log.last_mut() {
+                    Some(Entry::Drop(w, occs)) if w == who && !occs.is_empty() && occs.last() < Some(occ) => {
+                        occs.push(*occ)
+                    }
+                    _ => log.push(Entry::Drop(who.clone(), vec![*occ])),
+                }
+            }
             if let Some(n) = self.held.get_mut(occ) {
                 *n -= 1;
                 if *n == 0 {
@@ -87,8 +144,27 @@ impl Books {
     }
 
     /// The task has gone: it holds nothing any more.
-    pub fn remove_task(&mut self, task: u64) -> bool {
-        self.set_task(task, BTreeSet::new())
+    pub fn remove_task(&mut self, task: u64, who: &TaskId) -> bool {
+        self.set_task(task, who, BTreeSet::new())
+    }
+
+    /// Decision (a) of C39: a send on the end `c⁺` reads whether the channel is abandoned.
+    pub fn decide_send(&mut self, who: &TaskId, c: u32) -> bool {
+        let gone = self.abandoned(c);
+        if let Some(log) = &mut self.log {
+            log.push(if gone { Entry::Gone(who.clone(), c) } else { Entry::Held(who.clone(), c) });
+        }
+        gone
+    }
+
+    /// Decision (b) of C39: a receive or `on` on the end `c⁻` that finds the queue empty
+    /// reads whether the channel is closed.
+    pub fn decide_receive(&mut self, who: &TaskId, c: u32) -> bool {
+        let closed = self.closed(c);
+        if closed && let Some(log) = &mut self.log {
+            log.push(Entry::End(who.clone(), c));
+        }
+        closed
     }
 
     /// The names in the messages of a mailbox. Returns whether it holds a name it held no
@@ -171,4 +247,11 @@ impl Books {
 #[derive(Default)]
 pub struct Registry {
     pub books: Mutex<Books>,
+}
+
+impl Registry {
+    /// Books for a run; with the books log if the run is recorded.
+    pub fn new(recording: bool) -> Registry {
+        Registry { books: Mutex::new(Books { log: recording.then(Vec::new), ..Books::default() }) }
+    }
 }

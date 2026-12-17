@@ -134,3 +134,60 @@ P₀ = (νc:int, 4) spawn consume(c⁻, 0) . many(c⁺, 16) . 0"
         &["out!96"],
     );
 }
+
+/// The record of a run: its lines in order, and the id of the first channel it allocated.
+fn recorded(src: &str, workers: usize) -> (Vec<String>, String) {
+    let code = load(src);
+    let mut machine =
+        Machine::start(code, Config { workers, quantum: 1, recording: true, ..Config::default() });
+    loop {
+        match machine.next_event(Duration::from_secs(5)) {
+            Some(Event::Halt(_)) => break,
+            Some(_) => {}
+            None => panic!("no end within 5 s"),
+        }
+    }
+    let lines: Vec<String> = machine.record().lines().map(str::to_string).collect();
+    let chan = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("alloc ").and_then(|r| r.split(' ').nth(1)))
+        .filter(|id| !id.starts_with('f'))
+        .unwrap_or_else(|| panic!("no channel allocated: {lines:?}"))
+        .to_string();
+    (lines, chan)
+}
+
+#[test]
+fn a_recorded_run_logs_its_losses_and_what_it_read_from_the_books() {
+    // C39 (`plans/0.4-w4-tools.md`): the order of the losses and of the decisions read from
+    // the books, which the replay of programs with ends needs.
+    for workers in [1, 4] {
+        // R-SEND-GONE: the send read the channel as abandoned; then the failing task dropped
+        // the send end it held.
+        let (lines, c) = recorded("Ext: out : ch(int)\nP₀ = (νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0", workers);
+        let gone = lines.iter().position(|l| *l == format!("gone 0 {c}"));
+        let dropped = lines.iter().position(|l| *l == format!("drop 0 {c}+"));
+        assert!(gone.is_some() && dropped.is_some() && gone < dropped, "{lines:?}");
+
+        // Every send of the producer read the channel as held, a blocked one again when it was
+        // woken (R-SEND-BLK reads it too); the consumer's `on` read it as closed only after
+        // the producer's last send had dropped `c⁺`, booked in that send's critical section.
+        let (lines, c) = recorded(
+            &format!(
+                "Ext: out : ch(int)\n{PROD_CONSUME}P₀ = (νc:int, 1) spawn consume(c⁻, 0) . prod(c⁺) . 0"
+            ),
+            workers,
+        );
+        let held: Vec<&String> = lines.iter().filter(|l| l.starts_with("held ")).collect();
+        let sends = lines.iter().filter(|l| **l == format!("chan {c} send 0")).count();
+        assert_eq!(sends, 3, "{lines:?}");
+        assert!(held.len() >= sends, "{lines:?}");
+        assert!(held.iter().all(|l| l.ends_with(&format!(" {c}"))), "{lines:?}");
+        let end = lines.iter().position(|l| l.starts_with("end ") && l.ends_with(&format!(" {c}")));
+        let dropped = lines
+            .iter()
+            .position(|l| l.starts_with("drop ") && l.split(' ').skip(2).any(|o| o == format!("{c}+")));
+        assert!(end.is_some() && dropped.is_some() && dropped < end, "{lines:?}");
+        assert!(lines.iter().any(|l| *l == "event 0.s0 out!6"), "{lines:?}");
+    }
+}

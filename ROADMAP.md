@@ -559,7 +559,10 @@ layer follow.
   schedule and every input. Timer replies, clock readings and random numbers from the
   system count as inputs. The record is checked to be an execution of the reference
   machine, as the tests check every generated program today. `run --record` and
-  `streamlog replay` since `0.3.19`, for programs without v0.13's ends and groups.
+  `streamlog replay` since `0.3.19`, for programs without v0.13's ends and groups. For
+  those, and so for every program that uses `host` (its server runs in a group), the
+  runtime keeps the order of its losses of names and of what it read from them since
+  `0.3.21`; the replay that follows that order is next.
 - **An inspector** of tasks and mailboxes: the workspace server's tool `inspect` for live
   runs, since `0.3.20`; on the command line still to come.
 - **Counters**, and with them a view of the batches on the command line: which request

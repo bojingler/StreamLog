@@ -217,7 +217,7 @@ pub struct Shared {
     pub counters: Mutex<crate::counters::Counters>,
     /// With `Config::recording`: the channels each task allocated, in the order of the
     /// allocations (record and replay, W4).
-    pub allocations: Mutex<Vec<(streamlog_core::TaskId, u32)>>,
+    pub allocations: Mutex<Vec<(streamlog_core::TaskId, u32, bool)>>,
     resources: RwLock<Vec<Resource>>,
     pub ext: Vec<Mutex<ExtChan>>,
     census: Mutex<Census>,
@@ -261,6 +261,7 @@ impl Shared {
         let ext = code.ext.iter().map(|_| Mutex::new(ExtChan::default())).collect();
         let budget = config.budget.unwrap_or(u64::MAX);
         let tracking = code.tracking;
+        let recording = config.recording;
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -307,7 +308,7 @@ impl Shared {
                 held: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
                 task_ids: AtomicU64::new(0),
-                holders: tracking.then(crate::holders::Registry::default),
+                holders: tracking.then(|| crate::holders::Registry::new(recording)),
                 bulk,
             }
         })
@@ -1060,8 +1061,9 @@ impl Shared {
     /// the visible labels with their tasks. `docs/syntax.md`, *Record and replay*.
     pub fn record(&self) -> String {
         let mut out = String::new();
-        for (who, id) in lock(&self.allocations).iter() {
-            out.push_str(&format!("alloc {who} {id}\n"));
+        // Futures are listed only in runs that keep books (C39), as `f<id>`.
+        for (who, id, future) in lock(&self.allocations).iter() {
+            out.push_str(&format!("alloc {who} {}{id}\n", if *future { "f" } else { "" }));
         }
         let resources = self.resources.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for r in resources.iter() {
@@ -1075,6 +1077,13 @@ impl Shared {
         let events = lock(&self.events);
         for (who, label) in events.by.iter().zip(&events.trace) {
             out.push_str(&format!("event {who} {label}\n"));
+        }
+        drop(events);
+        // The books log, in its order (C39).
+        if let Some(holders) = &self.holders {
+            for entry in lock(&holders.books).log.iter().flatten() {
+                out.push_str(&format!("{entry}\n"));
+            }
         }
         out
     }

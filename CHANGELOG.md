@@ -29,14 +29,34 @@ the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
 records runs and replays them on the reference machine. `0.3.20` adds five of 0.4's
 programs that must run (W7), and cancellable timers to the module `host`.
-`0.3.21` brings the README up to date with them.
+`0.3.21` brings the README up to date with them, and builds the parallel runtime's half of
+the record of programs with v0.13's ends and groups (C39).
 
 ### Changed (0.3.21)
 
+- **A send books what it drops in its own critical section** (C39, P1), as a receive
+  already did: a send that is the sender's last use of `c` or `c⁺` no longer leaves the
+  name booked as held until the sender's next transition, while another task may already
+  have taken the message. The books are now late only by steps whose effects stay inside
+  the task (`streamlog_pim::holders`). In a race, a send on `c⁺` after another task's last
+  send on `c` can now fail with `closed` where it went through before; the reference
+  machine allows both, in their order.
+- **The books log of a recorded run** (C39, P2, P3): in programs that keep books, `run`
+  with recording (`Config::recording`) lists every loss of names (`drop`) and every
+  decision read from the books (`held`, `gone` at a send on an end, `end` at a receive or
+  `on` that finds the channel closed) in the order of the books' lock, and the futures
+  each task allocated. The replay that reads them is next; `run --record` still refuses
+  such programs (status 69). Design: a dropping step of the reference machine is taken at
+  its entry, a decision at its own.
+
 - README: a paragraph on runs you can check (record and replay, task names, counters, the
   batches), the inspector of the workspace server, and two rows of the status table for
-  the tools of 0.4 so far and its programs. Documents only; nothing was built or run for
-  it.
+  the tools of 0.4 so far and its programs.
+
+### Verified (0.3.21)
+
+- On the final sources of the runtime's change: fmt, clippy, 376 tests (the books log's
+  test among them, also five times alone), PIM 365 and PSI 355 cases, loom 13, all green.
 
 ### Added (0.3.20)
 

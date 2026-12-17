@@ -404,7 +404,7 @@ impl Task {
     pub fn book(&self, rt: &Shared) {
         if let Some(holders) = &rt.holders {
             let now = self.holdings(&rt.code);
-            let lost = lock(&holders.books).set_task(self.id, now);
+            let lost = lock(&holders.books).set_task(self.id, &self.path, now);
             if lost {
                 rt.settle_channels();
             }
@@ -568,15 +568,16 @@ fn book_transfer(task: &Task, rt: &Shared, chan: u32, queue: &VecDeque<Message>)
     let Some(holders) = &rt.holders else { return false };
     let now = task.holdings(&rt.code);
     let mut books = lock(&holders.books);
-    let task_lost = books.set_task(task.id, now);
+    let task_lost = books.set_task(task.id, &task.path, now);
     let queue_lost = books.set_queue(chan, Shared::queue_names(queue));
     task_lost || queue_lost
 }
 
 /// Whether the channel is closed, by the books (v0.13); never for a run that keeps none.
-/// Called under the lock of the channel.
-fn closed(rt: &Shared, chan: u32) -> bool {
-    rt.holders.as_ref().is_some_and(|holders| lock(&holders.books).closed(chan))
+/// Called under the lock of the channel, by a receive or `on` on an end that finds the
+/// queue empty (decision (b) of C39, in the books log of a recorded run).
+fn closed(rt: &Shared, who: &streamlog_core::TaskId, chan: u32) -> bool {
+    rt.holders.as_ref().is_some_and(|holders| lock(&holders.books).decide_receive(who, chan))
 }
 
 /// A task leaves the books (v0.13, `crate::holders`): it ended, failed or was removed. With
@@ -597,7 +598,7 @@ fn unbook(task: &Task, rt: &Shared, error: Option<&ErrorValue>) {
             }
         }
     }
-    let lost = lock(&holders.books).remove_task(task.id);
+    let lost = lock(&holders.books).remove_task(task.id, &task.path);
     if lost {
         rt.settle_channels();
     }
@@ -699,7 +700,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::NewChan { slot, capacity, base: name, next } => {
                 let id = rt.new_channel(name, *capacity);
                 if rt.config.recording {
-                    lock(&rt.allocations).push((task.path.clone(), id));
+                    lock(&rt.allocations).push((task.path.clone(), id, false));
                 }
                 let c = Name::Alloc(name.clone(), code.root.clone(), id);
                 // `c⁺` and `c⁻` (v0.13) are the next two slots.
@@ -711,6 +712,10 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             // R-NEWF
             CProc::NewFut { slot, base: name, next } => {
                 let id = rt.new_future(name);
+                // A drop may name a future (C39): runs that keep books list them too.
+                if rt.config.recording && rt.holders.is_some() {
+                    lock(&rt.allocations).push((task.path.clone(), id, true));
+                }
                 task.set_slot(*slot, Term::Name(Name::Alloc(name.clone(), code.root.clone(), id)));
                 task.owned.push(id);
                 if task.root {
@@ -760,7 +765,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         // itself is never on an abandoned channel: the sender holds `c`.
                         if end.is_some()
                             && let Some(holders) = &rt.holders
-                            && lock(&holders.books).abandoned(id)
+                            && lock(&holders.books).decide_send(&task.path, id)
                         {
                             drop(inner);
                             drop(guard);
@@ -779,16 +784,27 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                     *n.messages.entry(sent_on.clone()).or_default() += 1
                                 });
                             }
-                            if let Some(holders) = &rt.holders {
-                                // Only gains: nothing to settle.
-                                let _ = lock(&holders.books).set_queue(id, Shared::queue_names(&inner.queue));
-                            }
+                            task.node = *next;
+                            // The message's names move from the task to the mailbox, and what the
+                            // send dropped (its last use of `c` or `c⁺`) is booked, in one critical
+                            // section, before another task can take the message (C39, P1).
+                            let lost = match &rt.holders {
+                                Some(holders) => {
+                                    let now = task.holdings(&rt.code);
+                                    let mut books = lock(&holders.books);
+                                    let _ = books.set_queue(id, Shared::queue_names(&inner.queue));
+                                    books.set_task(task.id, &task.path, now)
+                                }
+                                None => false,
+                            };
                             let woken = wake_one(&mut inner.receivers, rt);
                             drop(inner);
                             if let Some(woken) = woken {
                                 rt.dispatch(woken);
                             }
-                            task.node = *next;
+                            if lost {
+                                rt.settle_channels();
+                            }
                         } else {
                             // R-SEND-BLK
                             task.status = Status::Blk(id);
@@ -861,7 +877,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                 }
                             }
                             // R-RECV-END (v0.13): the end of the stream, `closed` or the mark.
-                            None if end.is_some() && closed(rt, id) => {
+                            None if end.is_some() && closed(rt, &task.path, id) => {
                                 let e = match &inner.mark {
                                     None => ErrorValue::Closed,
                                     Some(e) => ErrorValue::Poisoned(Box::new(e.clone())),
@@ -1133,7 +1149,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                 }
                             }
                             // R-ON-END and R-ON-ERR (v0.13): the end of the stream.
-                            None if end.is_some() && closed(rt, id) => match inner.mark.clone() {
+                            None if end.is_some() && closed(rt, &task.path, id) => match inner.mark.clone() {
                                 None => {
                                     drop(inner);
                                     task.node = *otherwise;
