@@ -563,7 +563,7 @@ layer follow.
 - **Counters**, and with them a view of the batches on the command line: which request
   went into which batch, on which device.
 - **`streamlog fmt` keeps comments**, so that a file converted between the syntaxes
-  keeps its `% events:` lines.
+  keeps its `% events:` lines: since `0.3.16`.
 
 **Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
 runs, measured first. A run of several days.

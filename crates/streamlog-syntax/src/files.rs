@@ -76,6 +76,7 @@ pub(crate) fn assemble(
     read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
 ) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
+    let comments = place_comments(src, &root);
     let dir = path.map(|p| p.parent().map(Path::to_path_buf).unwrap_or_default());
     let mut files = vec![File { name: String::new(), module: false, dir, prog: root }];
     let mut seen = BTreeMap::new();
@@ -113,13 +114,15 @@ pub(crate) fn assemble(
         finish(&mut prog, &[]).map_err(|d| vec![d])?;
         prog.spots = spots;
         prog.names = names.clone();
+        prog.comments = comments;
         return Ok((prog, names, vars));
     }
     let rules = rules(&files);
     if !rules.is_empty() {
         return Err(rules.into_iter().map(|d| named(d, &names)).collect());
     }
-    let mut merged = SProgram { kl1: files[0].prog.kl1, spots, names: names.clone(), ..SProgram::default() };
+    let mut merged =
+        SProgram { kl1: files[0].prog.kl1, spots, names: names.clone(), comments, ..SProgram::default() };
     merged.includes = files[0].prog.includes.clone();
     for f in &files[1..] {
         let names = declared(&f.prog.items).into_iter().filter(|(name, _)| !name.starts_with("constructor "));
@@ -391,6 +394,49 @@ fn spots(files: &[File]) -> BTreeMap<String, Spot> {
                 SItem::Main { pos, .. } => at("main".to_string(), pos),
             }
         }
+    }
+    out
+}
+
+/// Each comment of the root file under the place of the item that follows it in the
+/// source (`streamlog_core::Sources::comments`): `header` before the first token, `end`
+/// after the last item. A comment inside an item, or after it on its last line, goes with
+/// the next item: the printers keep every comment, near where it stood.
+fn place_comments(src: &str, root: &SProgram) -> BTreeMap<String, Vec<String>> {
+    let (found, first) = crate::lexer::comments(src);
+    let mut starts: Vec<(u32, String)> = Vec::new();
+    for (i, (_, pos)) in root.includes.iter().enumerate() {
+        starts.push((pos.line, format!("include {}", i + 1)));
+    }
+    let mut clauses: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in &root.items {
+        let (line, place) = match item {
+            SItem::Data { name, pos, .. } => (pos.line, format!("data {name}")),
+            SItem::Ext { name, pos, .. } => (pos.line, format!("ext {name}")),
+            SItem::Pred { name, pos, .. }
+            | SItem::Table { name, pos, .. }
+            | SItem::Proc { name, pos, .. } => (pos.line, format!("signature of {name}")),
+            SItem::Clause { head, pos, .. } => {
+                let n = clauses.entry(head.as_str()).or_insert(0);
+                *n += 1;
+                (pos.line, format!("clause {n} of {head}"))
+            }
+            SItem::Main { pos, .. } => (pos.line, "main".to_string()),
+        };
+        starts.push((line, place));
+    }
+    starts.sort_by_key(|(line, _)| *line);
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (line, text) in found {
+        let place = if first.is_none_or(|f| line < f) {
+            "header".to_string()
+        } else {
+            starts
+                .iter()
+                .find(|(start, _)| *start > line)
+                .map_or("end".to_string(), |(_, place)| place.clone())
+        };
+        out.entry(place).or_default().push(text);
     }
     out
 }

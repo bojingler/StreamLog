@@ -211,6 +211,25 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
 
 /// Splits the text of the file with the given index into tokens (see [`Pos::file`]).
 pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
+    lex_collecting(src, file, None)
+}
+
+/// The comments of a text, each with its line and its text after the `%`, and the line of
+/// the first token, if there is one (`streamlog fmt` keeps the comments, C27). A text that
+/// does not lex has none.
+pub fn comments(src: &str) -> (Vec<(u32, String)>, Option<u32>) {
+    let mut found = Vec::new();
+    match lex_collecting(src, 0, Some(&mut found)) {
+        Ok(tokens) => (found, tokens.first().map(|t| t.pos.line)),
+        Err(_) => (Vec::new(), None),
+    }
+}
+
+fn lex_collecting(
+    src: &str,
+    file: u32,
+    mut comments: Option<&mut Vec<(u32, String)>>,
+) -> Result<Vec<Token>, Diag> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
@@ -232,8 +251,13 @@ pub fn lex_file(src: &str, file: u32) -> Result<Vec<Token>, Diag> {
             continue;
         }
         if c == '%' {
+            let start = i + 1;
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
+            }
+            if let Some(found) = comments.as_deref_mut() {
+                let text: String = chars[start..i].iter().collect();
+                found.push((line, text.trim_end_matches('\r').to_string()));
             }
             continue;
         }

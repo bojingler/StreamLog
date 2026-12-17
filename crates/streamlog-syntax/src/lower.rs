@@ -1138,6 +1138,7 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     prog.sources.included =
         sp.included.iter().map(|(name, file)| (Symbol::new(name), file.clone())).collect();
     prog.sources.spots = sp.spots.clone();
+    prog.sources.comments = sp.comments.clone();
     let spot = |pos: Pos| streamlog_core::Spot {
         file: if pos.file == 0 {
             String::new()

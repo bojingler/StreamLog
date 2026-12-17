@@ -1,12 +1,12 @@
 % The module host of the standard library, with the host's replies given as inputs, so
 % that the run does not depend on the clock. The server numbers the requests and routes
 % each reply to the task that asked, whichever task took it from host_in: the reply to
-% the second request, given first, reaches its task at once. Two tasks draw
-% random numbers at the same time, and the replies come in the opposite order of the
-% requests: which task asked first decides which of the two traces the run shows. Then
-% the clock, a timer, the arguments, an environment variable, and a file read and
-% written, one after another. The
-% server ends when the last task holding its channel has ended, and the run completes.
+% the second request, given first, reaches its task at once. Two tasks draw random
+% numbers at the same time, and the replies come in the opposite order of the requests:
+% which task asked first decides which of the two traces the run shows. Then the clock,
+% a timer, the arguments, an environment variable, and a file read and written, one
+% after another. The server ends when the last task holding its channel has ended, and
+% the run completes.
 %
 % input: host_in?host::rep(1, host::number(3))
 % input: host_in?host::rep(0, host::number(5))

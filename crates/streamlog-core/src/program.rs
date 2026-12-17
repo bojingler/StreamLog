@@ -176,6 +176,12 @@ pub struct Sources {
     /// of q`, `main`). A message of the checker that names a node stands there
     /// ([`Sources::spot_at`]).
     pub spans: BTreeMap<String, Vec<Option<Spot>>>,
+    /// The comments of the root file, each under the place of the item that follows it in
+    /// the source, keyed as `spots` and also `include 1`, `include 2`, … for its include
+    /// lines, `header` for those before its first token and `end` for those after its last
+    /// item: the text after each `%`, in order. The printers of the program as written put
+    /// them back before their item (`streamlog fmt`, C27).
+    pub comments: BTreeMap<String, Vec<String>>,
 }
 
 impl PartialEq for Sources {
@@ -201,6 +207,12 @@ impl Sources {
     pub fn file_of(&self, place: &str) -> Option<&str> {
         let words = place.split(|c: char| c.is_whitespace() || c == '`' || c == ',');
         words.filter_map(|w| self.included.get(&Symbol::new(w))).map(String::as_str).next()
+    }
+
+    /// The comments that stand before the item at `place` (see [`Sources::comments`]), as
+    /// lines `%…` each ending in a newline.
+    pub fn comments_at(&self, place: &str) -> String {
+        self.comments.get(place).into_iter().flatten().map(|c| format!("%{c}\n")).collect()
     }
 
     /// Where the place a message names begins, if the loader recorded it.

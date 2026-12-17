@@ -481,7 +481,9 @@ fn fmt_prints_each_syntax_and_the_output_is_the_same_program() {
         let printed = streamlog(&["fmt", &conformance("examples/ex3.sl"), option], "");
         assert_eq!(printed.status, 0, "{option}: {}", printed.stderr);
         if option == "--ascii" {
-            assert!(printed.stdout.is_ascii(), "{}", printed.stdout);
+            // The program is ASCII; its comments are kept as written (C27).
+            assert!(printed.stdout.lines().all(|l| l.starts_with('%') || l.is_ascii()), "{}", printed.stdout);
+            assert!(printed.stdout.contains("% events: out!7 out!7 δ"), "{}", printed.stdout);
         }
         let again = streamlog(&["ref", "run", &program(file, &printed.stdout), "--trace"], "");
         assert_eq!(

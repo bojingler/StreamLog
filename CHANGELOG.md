@@ -17,14 +17,45 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.15` (2026-12-17), the fifteenth push after the release `0.3.0`; `0.3.14` to
+Version `0.3.16` (2026-12-17), the sixteenth push after the release `0.3.0`; `0.3.15` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
 v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
 the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
-random numbers, arguments and environment variables. `0.3.15` adds files.
+random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
+the tools (W4): `fmt` keeps comments.
+
+### Verified (0.3.16)
+
+On Apple silicon under macOS:
+- The full run: 369 tests passed and one failed, and `streamlog conform` judged PIM 365
+  and PSI 355 cases with 0 failed.
+- The failure was the test that `fmt --ascii` prints only ASCII: the kept comments of
+  example 3 contain `§` and `δ`. `--ascii` now keeps comments as written, and the test
+  holds the program to ASCII and the comments to their text.
+- Then `cargo fmt --check` and `clippy -D warnings` were clean, and the CLI tests (36)
+  passed. A new test converts a program with a comment in every place between the
+  syntaxes and back.
+
+### Changed (0.3.16)
+
+- **`streamlog fmt` keeps the file's comments** (C27, W4), in both syntaxes, so that a
+  test converted between them keeps its `% events:` and `% input:` lines.
+  - Each comment stands before the item that followed it in the source. The comments
+    before the first token come first, and those after the last item come last.
+  - A comment inside an item, or after it on its line, moves to before the next item.
+    Blank lines are not kept.
+  - What `fmt` prints converts back to the same comments, and a second conversion prints
+    the same text.
+  - `--expand` prints none. `--ascii` keeps them as written: it spells the program in
+    ASCII, not the author's prose.
+  - Built on the loader's places of items (`Sources::comments`, keyed as the checker's
+    spots, plus `include n`, `header` and `end`) and a lexer that reports the comments
+    it skips.
+  - The skills said since 0.3.0 that `fmt` leaves comments out; they now say it keeps
+    them.
 
 ### Added (0.3.15)
 

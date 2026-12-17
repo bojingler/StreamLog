@@ -410,8 +410,12 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
     for sym in prog.decl_order.iter().filter(|s| !own(s)) {
         symbol(sym, if prog.procs.contains_key(sym) { "the procedure" } else { "the predicate" })?;
     }
+    // As written, with the root file's comments, each before its item (C27).
+    let comments = |place: &str| if lists { prog.sources.comments_at(place) } else { String::new() };
+    out.push_str(&comments("header"));
     if lists {
-        for include in &prog.sources.includes {
+        for (i, include) in prog.sources.includes.iter().enumerate() {
+            out.push_str(&comments(&format!("include {}", i + 1)));
             let _ = match include {
                 Include::File(path) => writeln!(out, ":- include({path:?})."),
                 Include::Module(module) => writeln!(out, ":- include({module})."),
@@ -436,14 +440,17 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
                 d.params.iter().map(|(a, nf)| streamlog_core::param_to_string(a, *nf)).collect();
             format!("({})", ps.join(", "))
         };
+        out.push_str(&comments(&format!("data {}", d.name)));
         let _ = writeln!(out, ":- data {}{params} = {}.", d.name, alts.join(" | "));
     }
     for (c, payload) in prog.ext.iter().filter(|(c, _)| own(c)) {
         symbol(c, "the environment channel")?;
+        out.push_str(&comments(&format!("ext {c}")));
         let _ = writeln!(out, ":- ext {c} : ch({}).", ty(payload));
     }
     let mode = |m: &Mode| if *m == Mode::In { "+" } else { "-" };
     for sym in prog.decl_order.iter().filter(|s| own(s)) {
+        out.push_str(&comments(&format!("signature of {sym}")));
         if let Some(sig) = prog.preds.get(sym) {
             symbol(sym, "the predicate")?;
             let params: Vec<String> =
@@ -468,6 +475,7 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
             }
             let written = prog.written_clauses.get(sym).filter(|_| lists);
             for (i, c) in prog.clauses.get(sym).into_iter().flatten().enumerate() {
+                out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                 let mut p = Printer::new(prog, lists);
                 if let Some(Some(w)) = written.and_then(|ws| ws.get(i)) {
                     let (params, body) = p.written(w);
@@ -490,14 +498,16 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
                 .collect();
             let _ = writeln!(out, ":- proc {sym}({}).", params.join(", "));
             if let Some(ws) = prog.written_clauses.get(sym).filter(|_| lists) {
-                for w in ws.iter().flatten() {
+                for (i, w) in ws.iter().flatten().enumerate() {
+                    out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                     let mut p = Printer::new(prog, lists);
                     let (params, body) = p.written(w);
                     clause(&mut out, sym, params, body);
                 }
                 continue;
             }
-            for c in prog.proc_clauses.get(sym).into_iter().flatten() {
+            for (i, c) in prog.proc_clauses.get(sym).into_iter().flatten().enumerate() {
+                out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                 let mut p = Printer::new(prog, lists);
                 let params: Vec<String> = c.params.iter().map(|y| p.spelled(&y.base, y.id)).collect();
                 let body = p.proc(&c.body);
@@ -506,6 +516,8 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
         }
     }
     let mut p = Printer::new(prog, lists);
+    out.push_str(&comments("main"));
     let _ = writeln!(out, "main :- {}.", p.proc(&prog.main));
+    out.push_str(&comments("end"));
     Ok(out)
 }

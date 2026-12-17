@@ -628,7 +628,13 @@ the notation (`inl?[1,2,3]`); outputs and traces keep the constructor form,
 ### Printing
 
 `streamlog fmt` prints the program as written, with its operators, conditions, lists,
-patterns and clause sets; what it prints reads back to the same program. `streamlog fmt
+patterns and clause sets; what it prints reads back to the same program. Since 0.3.16 it
+keeps the file's comments too, `% events:` and `% input:` lines included, in either syntax:
+each comment stands before the item that followed it in the source, the comments before
+the first token come first, and those after the last item come last. A comment inside an
+item, or after it on its line, moves to before the next item; blank lines are not kept.
+Comments are kept as written, also by `--ascii`, which spells only the program in ASCII.
+`streamlog fmt
 --expand`, with `--formal`, `--ascii` or `--kl1`, prints the program that runs: the built-in
 calls, the generated predicates, lists as `cons` and `nil`, and the equations and chains of
 `if` that patterns and clause sets stand for (*Patterns and clause sets*).
@@ -1763,7 +1769,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.15 (alpha), commit 42f5e0c, specification v0.13.1
+streamlog 0.3.16 (alpha), commit bc32211, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

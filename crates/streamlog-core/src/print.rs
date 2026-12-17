@@ -545,8 +545,12 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
     // As written, a program read from several files is its root file: its include lines,
     // and what it declares itself (docs/syntax.md, *Included files*).
     let own = |sym: &Symbol| !lists || !prog.sources.included.contains_key(sym);
+    // As written, with the root file's comments, each before its item (C27).
+    let comments = |place: &str| if lists { prog.sources.comments_at(place) } else { String::new() };
+    out.push_str(&comments("header"));
     if lists {
-        for include in &prog.sources.includes {
+        for (i, include) in prog.sources.includes.iter().enumerate() {
+            out.push_str(&comments(&format!("include {}", i + 1)));
             let _ = match include {
                 Include::File(path) => writeln!(out, "include {path:?}"),
                 Include::Module(module) => writeln!(out, "include {module}"),
@@ -572,12 +576,15 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
             let ps: Vec<String> = d.params.iter().map(|(a, nf)| pr.param(a, *nf)).collect();
             format!("({})", ps.join(", "))
         };
+        out.push_str(&comments(&format!("data {}", d.name)));
         let _ = writeln!(out, "data {}{params} = {}", d.name, alts.join(" | "));
     }
     for (c, ty) in prog.ext.iter().filter(|(c, _)| own(c)) {
+        out.push_str(&comments(&format!("ext {c}")));
         let _ = writeln!(out, "ext {c} : ch({})", pr.ty(ty));
     }
     for sym in prog.decl_order.iter().filter(|s| own(s)) {
+        out.push_str(&comments(&format!("signature of {sym}")));
         if let Some(sig) = prog.preds.get(sym) {
             let params: Vec<String> =
                 sig.params.iter().map(|(m, t)| format!("{}{}", pr.mode(*m), pr.ty(t))).collect();
@@ -603,6 +610,7 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
             out.push('\n');
             let written = prog.written_clauses.get(sym).filter(|_| lists);
             for (i, clause) in prog.clauses.get(sym).into_iter().flatten().enumerate() {
+                out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                 let mut p = Printer::for_clauses(style, prog, lists, canonical);
                 if let Some(Some(w)) = written.and_then(|ws| ws.get(i)) {
                     let _ = writeln!(out, "{}", p.written(sym, w));
@@ -622,13 +630,15 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
                 .collect();
             let _ = writeln!(out, "proc {sym} : {}", params.join(pr.times()));
             if let Some(ws) = prog.written_clauses.get(sym).filter(|_| lists) {
-                for w in ws.iter().flatten() {
+                for (i, w) in ws.iter().flatten().enumerate() {
+                    out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                     let mut p = Printer::for_clauses(style, prog, lists, canonical);
                     let _ = writeln!(out, "{}", p.written(sym, w));
                 }
                 continue;
             }
-            for clause in prog.proc_clauses.get(sym).into_iter().flatten() {
+            for (i, clause) in prog.proc_clauses.get(sym).into_iter().flatten().enumerate() {
+                out.push_str(&comments(&format!("clause {} of {sym}", i + 1)));
                 let mut p = Printer::for_clauses(style, prog, lists, canonical);
                 let params: Vec<String> = clause.params.iter().map(|y| p.var(y)).collect();
                 let _ = writeln!(out, "{sym}({}) :- {}", params.join(", "), p.proc(&clause.body));
@@ -636,7 +646,9 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
         }
     }
     let mut p = Printer::for_clauses(style, prog, lists, canonical);
+    out.push_str(&comments("main"));
     let _ = writeln!(out, "main = {}", p.proc(&prog.main));
+    out.push_str(&comments("end"));
     out
 }
 

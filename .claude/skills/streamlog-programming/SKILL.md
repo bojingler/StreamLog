@@ -159,8 +159,8 @@ anything non-trivial in a syntax you have not used in this conversation yet.
   Unicode symbol has an ASCII spelling (`new`, `exists`, `<t>`, `-`, `*`, `main =`).
 
 If a project already has files, keep to their syntax. `streamlog fmt <file> --kl1`,
-`--formal` or `--ascii` converts a program and is also a quick way to see how the checker
-reads it: KL1 implicit variables come out as explicit `exists`.
+`--formal` or `--ascii` converts a program, comments included, and is also a quick way to
+see how the checker reads it: KL1 implicit variables come out as explicit `exists`.
 
 ## Workflow
 

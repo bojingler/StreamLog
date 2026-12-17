@@ -285,6 +285,9 @@ pub struct SProgram {
     /// files other than the root declare, with the name of the file. The printers of the
     /// program as written leave them out, since they print the root file.
     pub included: BTreeMap<String, String>,
+    /// The comments of the root file under the place of the item that follows each
+    /// (`streamlog_core::Sources::comments`).
+    pub comments: BTreeMap<String, Vec<String>>,
     /// Where the places that a message of the checker names begin (`Sources::spots`).
     pub spots: BTreeMap<String, streamlog_core::Spot>,
     /// The names of the files the program was read from, as the loader returns them, the
