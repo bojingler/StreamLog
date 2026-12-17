@@ -351,7 +351,9 @@ impl OpenRun {
                     *errors = true;
                     pending.push_back(fired.label.to_string());
                 }
-                Label::Out(..) | Label::In(..) => pending.push_back(fired.label.to_string()),
+                Label::Out(..) | Label::In(..) | Label::Caught(_) => {
+                    pending.push_back(fired.label.to_string())
+                }
                 _ => {}
             }
             if pending.len() >= KEEP {

@@ -67,8 +67,9 @@ does not make `X` known to be ground. Unify with the ground term directly.
 
 ## Channel ends, capabilities in messages and groups (v0.13)
 
-The checker knows these forms and `streamlog ref run` runs them; `streamlog run` refuses
-them at load (status 69) until the parallel runtime runs them.
+The checker knows these forms and `streamlog ref run` runs them; `streamlog run` runs
+groups and refuses ends and capabilities in messages at load (status 69) until the parallel
+runtime runs them.
 
 | Message (abridged) | Cause | Fix |
 | --- | --- | --- |

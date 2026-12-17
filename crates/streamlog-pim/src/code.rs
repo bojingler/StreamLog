@@ -109,6 +109,19 @@ pub enum CProc {
     Wait(TermId, u32, NodeId),
     Call(ProcIx, Vec<CActual>, NodeId),
     Spawn(ProcIx, Vec<CActual>, NodeId),
+    /// `group w q(ē) . P` (v0.13): the capability the new group resolves, the call, `P`.
+    Group(CCap, ProcIx, Vec<CActual>, NodeId),
+    /// `on k(x) then P else Q` (v0.13): the channel, the slot of `x`, `P` and `Q`.
+    On {
+        chan: TermId,
+        slot: u32,
+        then: NodeId,
+        otherwise: NodeId,
+    },
+    /// A construct the runtime does not run yet, in a procedure the initial process cannot
+    /// reach (a program that can reach one is refused at load, `Program::v013_channel_feature`):
+    /// reaching it stops the run with a fault.
+    Refused(&'static str),
     /// `once q . P`: the query as the goal `q . 0`.
     Once(GoalId, NodeId),
     /// `d = OP(t : q) . P`
@@ -277,6 +290,9 @@ impl Code {
             CProc::Wait(..) => "a `wait`",
             CProc::Call(..) => "a call",
             CProc::Spawn(..) => "a `spawn`",
+            CProc::Group(..) => "a `group`",
+            CProc::On { .. } => "an `on`",
+            CProc::Refused(what) => what,
             CProc::Once(..) => "a `once`",
             CProc::All { kind: AllKind::Dfs, .. } => "an `all`",
             CProc::All { kind: AllKind::Tabled, .. } => "a `tabled all`",
@@ -547,7 +563,7 @@ impl Compiler<'_> {
         let mut todo = vec![root];
         while let Some(n) = todo.pop() {
             match self.code.node(n) {
-                CProc::Nil => {}
+                CProc::Nil | CProc::Refused(_) => {}
                 CProc::Exists(next)
                 | CProc::Send(_, _, next)
                 | CProc::Recv(_, _, next)
@@ -567,7 +583,15 @@ impl Compiler<'_> {
                     }));
                     todo.push(*next);
                 }
-                CProc::If(_, a, b) => todo.extend([*a, *b]),
+                CProc::Group(w, _, es, next) => {
+                    caps.push(*w);
+                    caps.extend(es.iter().filter_map(|e| match e {
+                        CActual::Cap(w) => Some(*w),
+                        CActual::Term(_) => None,
+                    }));
+                    todo.push(*next);
+                }
+                CProc::If(_, a, b) | CProc::On { then: a, otherwise: b, .. } => todo.extend([*a, *b]),
                 CProc::Par { left, right, .. } => todo.extend([*left, *right]),
                 CProc::NewFut { slot, next, .. } => {
                     bound.push(*slot);
@@ -610,15 +634,22 @@ impl Compiler<'_> {
                 let otherwise = self.node(p2)?;
                 CProc::If(query, then, otherwise)
             }
-            Proc::On(..) => return Err("`on` (v0.13) is not run by PIM yet".into()),
+            Proc::On(_, _, ys, _, _) if !ys.is_empty() => CProc::Refused("a capability in a message"),
+            Proc::On(k, x, _, p1, p2) => {
+                let chan = self.term(k)?;
+                let slot = self.bind_var(x);
+                let then = self.node(p1)?;
+                let otherwise = self.node(p2)?;
+                CProc::On { chan, slot, then, otherwise }
+            }
             Proc::Act(act, rest) => match act {
-                Action::Send(_, _, ws) if !ws.is_empty() => {
-                    return Err("a capability in a message (v0.13) is not run by PIM yet".into());
+                Action::Send(_, _, ws) if !ws.is_empty() => CProc::Refused("a capability in a message"),
+                Action::Recv(_, _, ys) if !ys.is_empty() => CProc::Refused("a capability in a message"),
+                Action::Group(w, q, es) => {
+                    let w = self.cap(w)?;
+                    let (ix, es) = self.actuals(q, es)?;
+                    CProc::Group(w, ix, es, self.node(rest)?)
                 }
-                Action::Recv(_, _, ys) if !ys.is_empty() => {
-                    return Err("a capability in a message (v0.13) is not run by PIM yet".into());
-                }
-                Action::Group(..) => return Err("`group` (v0.13) is not run by PIM yet".into()),
                 Action::Send(k, t, _) => {
                     let (k, t) = (self.term(k)?, self.term(t)?);
                     CProc::Send(k, t, self.node(rest)?)

@@ -271,8 +271,8 @@ destination of an `all` form did not unify with the collected set. The task is r
 **`err(poisoned(fail))`**: a task waited on a future whose owner failed. Look for the
 first `err`; later ones are usually consequences.
 
-Specification v0.13 adds three errors, which `ref run` reports today (`run` does not run
-v0.13 programs yet and exits with 69):
+Specification v0.13 adds three errors, which `ref run` reports today (`run` runs groups,
+but refuses ends and capabilities in messages and exits with 69):
 - **`err(closed)`**: a plain receive at the end of a stream (no task can reach a send end
   any more and the queue is empty; use `on … then … else` to take the end as normal), or a
   send to a channel no task can receive from.

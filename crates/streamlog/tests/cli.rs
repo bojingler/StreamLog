@@ -566,9 +566,11 @@ fn conform_runs_every_case_of_the_specification_on_either_machine() {
     let v012_pim = 7 + 10 + 11 + 4 + 3 + 6 + 2 + 4 * 2;
     // The controls of specification v0.13 (B35–B45): the reference machine runs them (0.3.8);
     // the parallel runtime does not yet, and says so for each.
-    let v013 = 11;
+    // The parallel runtime runs B40 and the five of groups, B41–B45 (0.3.10), and not yet the
+    // five of ends and capabilities in messages, B35–B39.
+    let (v013, v013_groups) = (11, 6);
     for (machine, cases, deferred) in
-        [("pim", cases + 6 + v012_pim, v013), ("psi", cases + v012_psi + v013, 0)]
+        [("pim", cases + 6 + v012_pim + v013_groups, v013 - v013_groups), ("psi", cases + v012_psi + v013, 0)]
     {
         let ran = streamlog(&["conform", &conformance(""), "--machine", machine, "--repeats", "1"], "");
         assert_eq!(ran.status, 0, "{machine}:\n{}\n{}", ran.stdout, ran.stderr);

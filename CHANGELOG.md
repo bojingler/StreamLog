@@ -17,10 +17,63 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.9` (2026-12-17), the ninth push after the release `0.3.0`; `0.3.8` to
+Version `0.3.10` (2026-12-17), the tenth push after the release `0.3.0`; `0.3.9` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
-and `0.3.9` takes v0.13.1, which corrects erratum E5; the parallel runtime follows.
+`0.3.9` takes v0.13.1, which corrects erratum E5, and `0.3.10` runs its groups on the
+parallel runtime; ends and capabilities in messages follow there.
+
+### Added (0.3.10)
+
+- **The parallel runtime runs the groups of v0.13** (W6, slice 3a), and `on` over a
+  channel used through its one name. `streamlog run` now takes programs with groups.
+  - **Groups.** A group counts its member tasks and the groups directly below it. When the
+    count reaches zero it resolves its future with `std::done` or `std::failed(⌜e⌝)` and
+    leaves the group above it. The outcome is therefore never resolved before the last
+    member has gone (B44, R38).
+  - **A failing member** emits `caught(e)` and marks its group with `e` and every unmarked
+    group below it with `aborted`. The locks are taken from the top down, a group always
+    before any resource.
+  - **Doomed members.** A member takes its group's lock around every step that has an
+    effect outside the task (a send or receive, a bind, a wait, an output, the creation of
+    a task or group). If the group is marked, the member is removed instead (R-KILL), so no
+    effect follows a failure in the order of the run.
+  - **Removal.** Members notice the mark at their next step and are removed. Suspended or
+    parked members are woken for it. A removed member's futures are poisoned with
+    `aborted`, and its search, if any, is closed.
+  - **Still refused.** A program whose initial process can reach an end or a capability in
+    a message is refused at load (status 69), until the second part of the slice.
+    Declarations that are never reached do not count, since ends and capabilities exist at
+    run time only if a body that runs writes them (`Program::v013_channel_feature`).
+- **B40–B45 on the parallel runtime.** `conform` passes them, 24 runs each over 1 to 16
+  workers, and 208 runs each with `--repeats 50`. B35–B39 are "not yet run" there.
+- **Tests of groups on the parallel runtime** (`streamlog-pim/tests/groups.rs`).
+  - A member that only computes is removed after a failure in its group, so the group
+    reports.
+  - A group below a failed group is marked `aborted`, and both groups end.
+  - The reference machine gives the same traces.
+- **Fault injection.** Four faults in the groups of the parallel runtime:
+  - `caught` reported as `err` is caught by B42–B45;
+  - suspended members not woken is caught by B44;
+  - members never doomed at their next step is caught by the test of a member that only
+    computes. B40–B45 do not see it, because the guard around effects removes such a
+    member at its next effect.
+  - The group's outcome resolved at the failure is not visible on the parallel runtime,
+    because no member can take an effect after the failure. The test of R38 sees it on the
+    reference machine.
+
+
+### Verified (0.3.10)
+
+On Apple silicon under macOS, on the final sources:
+- `cargo fmt --check` and `clippy -D warnings` are clean, and the workspace tests pass:
+  359 passed, 0 failed.
+- `streamlog conform` on PIM judges 359 cases with 0 failed, with B35–B39 not yet run; on
+  PSI it judges 354 with 0 failed.
+- The loom model check passes, 11 programs.
+- The skills test passes and the embedding example builds.
+- Not run: the GPU devices, CUDA among them. Neither the bulk engine nor the devices
+  changed.
 
 ### Changed (0.3.9)
 

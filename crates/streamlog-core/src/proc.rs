@@ -685,6 +685,90 @@ impl Proc {
         }
     }
 
+    /// Calls `f` on the procedure of every call, spawn and group in the process.
+    pub fn walk_calls(&self, f: &mut dyn FnMut(&Symbol)) {
+        let mut todo = vec![self];
+        while let Some(p) = todo.pop() {
+            match p {
+                Proc::Nil => {}
+                Proc::Act(a, rest) => {
+                    if let Action::Call(q, _) | Action::Spawn(q, _) | Action::Group(_, q, _) = a {
+                        f(q);
+                    }
+                    todo.push(rest);
+                }
+                Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::NewChan(_, _, _, rest) | Proc::NewFut(_, _, rest) | Proc::Exists(_, _, rest) => {
+                    todo.push(rest)
+                }
+            }
+        }
+    }
+
+    /// Every construct of specification v0.13 in the process, by kind, in the words of
+    /// [`Proc::v013_feature`].
+    pub fn v013_features(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut add = |w: &'static str| {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        };
+        self.walk(&mut |part| {
+            if let Part::Term(t) = part {
+                if t.any_subterm(true, |u| matches!(u, Term::End(..))) {
+                    add("a channel end");
+                }
+            }
+        });
+        let mut todo = vec![self];
+        while let Some(p) = todo.pop() {
+            match p {
+                Proc::Nil => {}
+                Proc::Act(a, rest) => {
+                    match a {
+                        Action::Send(_, _, ws) if !ws.is_empty() => add("a capability in a message"),
+                        Action::Recv(_, _, ys) if !ys.is_empty() => add("a capability in a message"),
+                        Action::Group(..) => add("a group"),
+                        _ => {}
+                    }
+                    todo.push(rest);
+                }
+                Proc::On(_, _, ys, a, b) => {
+                    add("a conditional receive `on`");
+                    if !ys.is_empty() {
+                        add("a capability in a message");
+                    }
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::If(_, a, b) | Proc::Par(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::NewChan(_, msg, _, rest) => {
+                    if !msg.caps.is_empty() {
+                        add("a channel whose messages carry capabilities");
+                    }
+                    if let Some(w) = msg.value.v013_feature() {
+                        add(w);
+                    }
+                    todo.push(rest);
+                }
+                Proc::NewFut(_, ty, rest) | Proc::Exists(_, ty, rest) => {
+                    if let Some(w) = ty.v013_feature() {
+                        add(w);
+                    }
+                    todo.push(rest);
+                }
+            }
+        }
+        out
+    }
+
     /// The first construct of specification v0.13 in the process, if any (§1.2, §1.3,
     /// §1.5): an end `c⁺` or `c⁻`, a type `snd`, `rcv` or one whose messages carry
     /// capabilities, a capability in a message, a conditional receive `on`, a group, or a

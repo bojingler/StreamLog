@@ -214,8 +214,9 @@ Notes.
   closing, failure marks, the queues of channels that no one can receive from emptied with
   their promises poisoned `dropped`, groups that report their outcome when their last
   member has gone, members removed one by one after a failure, and the label `caught(e)`.
-  The parallel runtime does not run it yet: `run` refuses such a program at load with
-  status 69. No program of v0.12 is affected. A channel used through its one name never
+  The parallel runtime runs groups and `on` (`streamlog run`, 0.3.10), and not yet ends and
+  capabilities in messages: `run` refuses a program whose initial process can reach one, at
+  load, with status 69. No program of v0.12 is affected. A channel used through its one name never
   closes while someone waits on it, so every program of v0.12 keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
@@ -1477,7 +1478,7 @@ A run that neither halts nor waits goes on (X3): `run` has no time or step limit
 `ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
 to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
 that this machine does not have or a program the machine does not run yet (`run` with one
-that uses specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
+that uses the ends or the capabilities in messages of specification v0.13, since 0.3.7), a failed internal check, and a file that cannot be written
 (*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
@@ -1654,7 +1655,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.9 (alpha), commit 5bc7e4c, specification v0.13.1
+streamlog 0.3.10 (alpha), commit e49bd4b, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

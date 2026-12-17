@@ -142,10 +142,11 @@ pub struct RunOptions {
     pub steps: bool,
 }
 
-/// The status of a load that failed: 69 for a program that uses specification v0.13, which
-/// the machines refuse until they run it, 70 for any other failure.
+/// The status of a load that failed: 69 for a program that uses what specification v0.13
+/// adds to channels, which the parallel runtime refuses until it runs it, 70 for any other
+/// failure.
 fn refused(prog: &Program) -> u8 {
-    if prog.v013_feature().is_some() { EX_UNAVAILABLE } else { EX_INTERNAL }
+    if prog.v013_channel_feature().is_some() { EX_UNAVAILABLE } else { EX_INTERNAL }
 }
 
 /// A run on PSI, the reference machine, of a checked and elaborated program. Returns the
@@ -348,7 +349,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Input<'_>, out: &dy
         match machine.wait_event() {
             Event::Label(label) => match &label {
                 Label::Out(..) => out.send(&label),
-                Label::Err(_) if !trace => out.diagnostic(&format!("{label}\n")),
+                Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
                 _ => out.line(&label.to_string()),
             },
             // Quiescent: only the environment can move the program on.

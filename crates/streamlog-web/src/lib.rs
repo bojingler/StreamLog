@@ -204,6 +204,8 @@ pub fn run(src: &str, syntax: Syntax, input: &str, options: &RunOptions) -> Repo
                 errors = true;
                 text.borrow_mut().push_str(&format!("{}\n", fired.label));
             }
+            // A failure that a group caught (v0.13): shown, and not an error of the run.
+            Label::Caught(_) => text.borrow_mut().push_str(&format!("{}\n", fired.label)),
             Label::In(..) if options.trace => text.borrow_mut().push_str(&format!("{}\n", fired.label)),
             _ => {}
         }

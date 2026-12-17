@@ -360,6 +360,37 @@ impl Program {
             .or_else(|| self.main.v013_feature())
     }
 
+    /// The first construct of specification v0.13 that concerns channels, if any: an end or
+    /// a capability in a message, in `P₀` or in the body of a procedure that `P₀` can reach
+    /// by calls, spawns and groups. Ends and capabilities in messages exist at run time only
+    /// if such a body writes them, so a declaration that is never reached (a fixture shared
+    /// by several programs, say) does not count. Unlike [`Program::v013_feature`] it leaves
+    /// out groups, `on` and the prelude types of v0.13, which need no knowledge of which
+    /// channels are closed or abandoned.
+    pub fn v013_channel_feature(&self) -> Option<&'static str> {
+        let channel = |what: &&'static str| {
+            matches!(
+                *what,
+                "a channel end" | "a channel whose messages carry capabilities" | "a capability in a message"
+            )
+        };
+        let mut seen: std::collections::BTreeSet<Symbol> = std::collections::BTreeSet::new();
+        let mut todo: Vec<&Proc> = vec![&self.main];
+        while let Some(p) = todo.pop() {
+            if let Some(what) = p.v013_features().into_iter().find(channel) {
+                return Some(what);
+            }
+            p.walk_calls(&mut |q| {
+                if seen.insert(q.clone()) {
+                    if let Some(clauses) = self.proc_clauses.get(q) {
+                        todo.extend(clauses.iter().map(|c| &c.body));
+                    }
+                }
+            });
+        }
+        None
+    }
+
     pub fn empty() -> Program {
         Program {
             datas: prelude(),

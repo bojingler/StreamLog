@@ -20,6 +20,7 @@
 pub mod code;
 pub mod controlled;
 pub mod engine;
+pub mod groups;
 pub mod orpar;
 pub mod query;
 pub mod relations;
@@ -149,10 +150,11 @@ pub fn load_with(
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
 
-/// Refuses a program that uses specification v0.13 (channel ends, capabilities in messages,
-/// `on`, groups), which PIM does not run yet.
+/// Refuses a program that uses what specification v0.13 adds to channels (ends and
+/// capabilities in messages), which PIM does not run yet. Groups, `on` and the prelude
+/// types of v0.13 it runs.
 fn refuse_v013(prog: &Program) -> Result<(), String> {
-    match prog.v013_feature() {
+    match prog.v013_channel_feature() {
         Some(what) => {
             Err(format!("the program uses {what}, of specification v0.13, which PIM does not run yet"))
         }

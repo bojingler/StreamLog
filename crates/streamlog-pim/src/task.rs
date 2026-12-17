@@ -10,6 +10,7 @@
 
 use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, TermId};
 use crate::engine::{Found, Search};
+use crate::groups::{self, Group};
 use crate::orpar::{self, Kind, Record};
 use crate::rt::{Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
@@ -69,6 +70,8 @@ pub struct Task {
     pub delivered: Option<Answer>,
     /// The collection forms the task has completed; the query at the head is the next.
     pub committed: u32,
+    /// `grp(i)`, the group of the task (v0.13), or `None` for `⊤`.
+    pub group: Option<Arc<Group>>,
 }
 
 /// How far a call of [`run`] may go.
@@ -126,6 +129,7 @@ impl Task {
             input: None,
             delivered: None,
             committed: 0,
+            group: None,
         }
     }
 
@@ -410,6 +414,30 @@ fn wake_one(queue: &mut VecDeque<Box<Task>>, rt: &Shared) -> Option<Box<Task>> {
 /// R-ERROR: the label `err(e)`, the removal of the task, and the poisoning of every future
 /// whose write capability it still holds; their waiters are woken.
 fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
+    // A member of a group (v0.13): the label `caught(e)`, and the marks of its group and of
+    // the groups below it; a doomed member does not fail but is removed (R-KILL).
+    if let Some(group) = task.group.clone() {
+        let marked = {
+            let mut inner = lock(&group.inner);
+            if inner.mark.is_some() {
+                drop(inner);
+                return kill(task, rt);
+            }
+            groups::mark(&group, &mut inner, &e)
+        };
+        rt.emit(Label::Caught(e.clone()));
+        for f in &task.owned {
+            rt.resolve(*f, FutState::Err(e.clone()));
+        }
+        if let Some(record) = &task.record {
+            orpar::close(record);
+        }
+        groups::wake_doomed(rt, &marked);
+        drop(task);
+        groups::leave(rt, &group);
+        rt.gone();
+        return Ran::Failed;
+    }
     rt.emit_error(&e);
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(e.clone()));
@@ -417,6 +445,24 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
     drop(task);
     rt.gone();
     Ran::Failed
+}
+
+/// R-KILL (v0.13): a doomed task is removed silently; the futures it owns are poisoned with
+/// `aborted`, and it leaves its group, which may end.
+fn kill(task: Box<Task>, rt: &Shared) -> Ran {
+    for f in &task.owned {
+        rt.resolve(*f, FutState::Err(ErrorValue::Aborted));
+    }
+    if let Some(record) = &task.record {
+        orpar::close(record);
+    }
+    let group = task.group.clone();
+    drop(task);
+    if let Some(group) = group {
+        groups::leave(rt, &group);
+    }
+    rt.gone();
+    Ran::Ended
 }
 
 /// A state for which the specification has no rule: the run is stopped.
@@ -472,6 +518,10 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             };
         }
         *budget -= 1;
+        // A doomed member takes no step of its own (v0.13, R-KILL).
+        if task.group.as_ref().is_some_and(|g| g.is_marked()) {
+            return kill(task, rt);
+        }
         let base = task.base;
         let node = code.node(task.node);
         if mode == Mode::Prefix && !matches!(node, CProc::NewFut { .. }) {
@@ -482,7 +532,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::Nil => match task.frames.pop() {
                 Some(frame) => (task.node, task.base) = (frame.ret, frame.base),
                 None => {
+                    let group = task.group.clone();
                     drop(task);
+                    if let Some(group) = group {
+                        groups::leave(rt, &group);
+                    }
                     rt.gone();
                     return Ran::Ended;
                 }
@@ -514,6 +568,13 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 task.node = *next;
             }
             CProc::Send(k, t, next) => {
+                // A step with an effect: under the lock of the task's group (v0.13).
+                let grp = task.group.clone();
+                let guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
                 let Some(name) = task.name_at(code, *k) else {
                     return fault(task, rt, "a send on something that is not a channel");
                 };
@@ -552,6 +613,12 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 }
             }
             CProc::Recv(k, slot, next) => {
+                let grp = task.group.clone();
+                let guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
                 let Some(name) = task.name_at(code, *k) else {
                     return fault(task, rt, "a receive on something that is not a channel");
                 };
@@ -604,6 +671,12 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 }
             }
             CProc::Wait(k, slot, next) => {
+                let grp = task.group.clone();
+                let guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
                 let future = match task.name_at(code, *k) {
                     Some(Name::Alloc(_, _, id)) => rt.future(id),
                     _ => None,
@@ -622,6 +695,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     // R-WAIT-ERR
                     FutState::Err(e) => {
                         drop(inner);
+                        drop(guard);
                         return raise(task, rt, ErrorValue::Poisoned(Box::new(e)));
                     }
                     // R-WAIT-SUSP: the check and the entry into the wait queue are one
@@ -636,6 +710,12 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             }
             // R-BIND; the resolution wakes every waiter.
             CProc::Bind(w, t, next) => {
+                let grp = task.group.clone();
+                let guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
                 let Some(f) = task.cap_at(code, *w) else {
                     return fault(task, rt, "a bind through something that is not a write capability");
                 };
@@ -687,6 +767,12 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             }
             // R-SPAWN
             CProc::Spawn(q, es, next) => {
+                let grp = task.group.clone();
+                let mut guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
                 let callee = code.proc(*q);
                 let cells: Option<Vec<Cell>> = es.iter().map(|e| task.arg_cell(code, e, true)).collect();
                 let Some(mut cells) = cells else {
@@ -705,6 +791,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
                 child.store.cells = cells;
                 child.owned = moved;
+                // The new task is a member of the spawner's group.
+                child.group = task.group.clone();
+                if let Some(inner) = guard.as_mut() {
+                    inner.members += 1;
+                }
                 if !rt.born() {
                     rt.stop(Stop::Resource(format!(
                         "the limit of {} live tasks is reached",
@@ -715,21 +806,140 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 rt.dispatch(child);
                 task.node = *next;
             }
-            // R-PAR
-            CProc::Par { .. } => match split(task, rt) {
-                Ok((left, right)) => {
-                    if !rt.born() {
-                        rt.stop(Stop::Resource(format!(
-                            "the limit of {} live tasks is reached",
-                            rt.config.max_tasks
-                        )));
-                        return Ran::Stopped;
-                    }
-                    rt.dispatch(right);
-                    task = left;
+            // R-GROUP (v0.13): R-SPAWN into a new group below the task's, which holds `w`.
+            CProc::Group(w, q, es, next) => {
+                let grp = task.group.clone();
+                let mut guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
                 }
-                Err(same) => task = same,
-            },
+                let Some(f) = task.cap_at(code, *w) else {
+                    return fault(task, rt, "a group through something that is not a write capability");
+                };
+                let callee = code.proc(*q);
+                let cells: Option<Vec<Cell>> = es.iter().map(|e| task.arg_cell(code, e, true)).collect();
+                let Some(mut cells) = cells else {
+                    return fault(task, rt, "a group with an argument that is not ground");
+                };
+                let moved: Vec<u32> = cells
+                    .iter()
+                    .filter_map(|cell| match cell {
+                        Cell::Cap(f) => Some(*f),
+                        _ => None,
+                    })
+                    .collect();
+                // `w` moves to the group, the promise actuals to the new task.
+                task.owned.retain(|g| !moved.contains(g) && *g != f);
+                cells.resize(callee.slots as usize, Cell::Unbound);
+                let parent = match (&grp, guard.as_mut()) {
+                    (Some(g), Some(inner)) => Some((g, &mut **inner)),
+                    _ => None,
+                };
+                let group = Group::new(parent, f);
+                drop(guard);
+                let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
+                child.store.cells = cells;
+                child.owned = moved;
+                child.group = Some(group);
+                if !rt.born() {
+                    rt.stop(Stop::Resource(format!(
+                        "the limit of {} live tasks is reached",
+                        rt.config.max_tasks
+                    )));
+                    return Ran::Stopped;
+                }
+                rt.dispatch(child);
+                task.node = *next;
+            }
+            // R-ON-RECV, R-ON-EMPTY, R-ON-IN (v0.13). The channel is used through its name, as
+            // the runtime takes no ends yet (they are refused at load), so it is never closed
+            // while the task waits on it, and R-ON-END and R-ON-ERR do not arise.
+            CProc::On { chan, slot, then, .. } => {
+                let grp = task.group.clone();
+                let guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
+                let Some(name) = task.name_at(code, *chan) else {
+                    return fault(task, rt, "an `on` on something that is not a channel");
+                };
+                match name {
+                    Name::Ext(c) => match task.input.take() {
+                        Some(v) => {
+                            task.set_slot(*slot, v);
+                            task.node = *then;
+                        }
+                        None => {
+                            let Some(&ix) = code.ext_index.get(&c) else {
+                                return fault(task, rt, "an `on` on an undeclared environment channel");
+                            };
+                            let mut ext = lock(&rt.ext[ix as usize]);
+                            task.status = Status::Parked(ix);
+                            ext.parked.push_back(task);
+                            rt.parked();
+                            return Ran::Parked;
+                        }
+                    },
+                    Name::Alloc(_, _, id) => {
+                        let Some(chan) = rt.channel(id) else {
+                            return fault(task, rt, "an `on` on a name without a mailbox");
+                        };
+                        let mut inner = lock(&chan.inner);
+                        match inner.queue.pop_front() {
+                            Some(v) => {
+                                let woken = wake_one(&mut inner.senders, rt);
+                                drop(inner);
+                                if let Some(woken) = woken {
+                                    rt.dispatch(woken);
+                                }
+                                task.set_slot(*slot, v);
+                                task.node = *then;
+                            }
+                            None => {
+                                task.status = Status::WaitC(id);
+                                inner.receivers.push_back(task);
+                                rt.suspended();
+                                return Ran::Suspended;
+                            }
+                        }
+                    }
+                    Name::Bound(..) => return fault(task, rt, "an `on` on a name that is not allocated"),
+                }
+            }
+            CProc::Refused(what) => {
+                return fault(task, rt, &format!("{what} (specification v0.13) is not run by PIM yet"));
+            }
+            // R-PAR
+            CProc::Par { .. } => {
+                // A step that creates a task: under the lock of the group (v0.13); both tasks
+                // are members of it (`split` copies it).
+                let grp = task.group.clone();
+                let mut guard = grp.as_deref().map(|g| lock(&g.inner));
+                if guard.as_ref().is_some_and(|g| g.mark.is_some()) {
+                    drop(guard);
+                    return kill(task, rt);
+                }
+                match split(task, rt) {
+                    Ok((left, right)) => {
+                        if let Some(inner) = guard.as_mut() {
+                            inner.members += 1;
+                        }
+                        drop(guard);
+                        if !rt.born() {
+                            rt.stop(Stop::Resource(format!(
+                                "the limit of {} live tasks is reached",
+                                rt.config.max_tasks
+                            )));
+                            return Ran::Stopped;
+                        }
+                        rt.dispatch(right);
+                        task = left;
+                    }
+                    Err(same) => task = same,
+                }
+            }
             // R-QUERY, R-SEARCH, then R-ONCE-YES or R-ONCE-NO
             CProc::Once(query, next) => match task.first(rt, *query, budget, mode) {
                 None => {}

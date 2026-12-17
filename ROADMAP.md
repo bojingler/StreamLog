@@ -504,8 +504,9 @@ assistants.
 
 **For the specification: failure and capabilities, issued as v0.13 on 2026-12-17**, upon
 the implementation's proposal. A v0.12 program keeps its meaning. Its syntax and checker
-are in `0.3.7`, the reference machine in `0.3.8`; the parallel runtime and the proofs of
-the process layer follow, in that order.
+are in `0.3.7`, the reference machine in `0.3.8`, groups in the parallel runtime in
+`0.3.10`; its ends and capabilities in messages, and the proofs of the process layer,
+follow.
 
 - **Closing channels** (§6, item 2). A channel has a send end and a receive end. It closes
   when no task can reach a send end any more: its receivers then see the end of the stream,

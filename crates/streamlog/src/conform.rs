@@ -420,8 +420,9 @@ struct Suite<'o> {
 }
 
 impl Suite<'_> {
-    /// Whether this machine runs what specification v0.13 adds: the reference machine does
-    /// (since 0.3.8), the parallel runtime not yet (W6, slice 3).
+    /// Whether this machine runs all that specification v0.13 adds: the reference machine
+    /// does (since 0.3.8); the parallel runtime runs its groups (0.3.10) and not yet its ends
+    /// and capabilities in messages (W6, slice 3b).
     fn runs_v013(&self) -> bool {
         self.options.target == Target::Psi
     }
@@ -608,13 +609,17 @@ impl Suite<'_> {
         let fixture = self.fixtures(fixtures)?;
         let v013 = table.ends_with("-v013.txt");
         for (name, p0, script) in rows(&self.read(table)?)? {
-            if v013 && !self.runs_v013() {
+            let subject = self.subject(&format!("{fixture}\nmain = {p0}\n"));
+            // The parallel runtime runs the groups of v0.13, and refuses ends and
+            // capabilities in messages for now (W6, slice 3b).
+            if v013
+                && !self.runs_v013()
+                && matches!(&subject, Err(why) if why.contains("PIM does not run yet"))
+            {
                 self.report.not_yet(&name);
                 continue;
             }
-            let result = self
-                .subject(&format!("{fixture}\nmain = {p0}\n"))
-                .and_then(|subject| subject.uncontrolled(&script));
+            let result = subject.and_then(|subject| subject.uncontrolled(&script));
             self.report.case(&name, result);
         }
         Ok(())
@@ -800,7 +805,7 @@ pub fn conform(options: &Options) -> ExitCode {
     println!("{cases} cases, {failed} failed");
     if deferred > 0 {
         println!(
-            "{deferred} cases of specification v0.13 not yet run on this machine (W6: the parallel runtime runs them next)"
+            "{deferred} cases of specification v0.13 not yet run on this machine (W6: the parallel runtime takes ends and capabilities in messages next)"
         );
     }
     if options.target == Target::Psi {
