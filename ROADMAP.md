@@ -537,7 +537,8 @@ layer follow.
   The language does not change.
 - The services of 0.4: files, a clock and timers, random numbers, arguments and
   environment variables. TCP follows in 0.4.x: it brings connection lifetimes, partial
-  reads and eager inputs all at once.
+  reads and eager inputs all at once. Since `0.3.14` the library module `host` gives the
+  clock, timers, random numbers, arguments and environment variables; files come next.
 - Access is denied by default and granted on the command line: `--allow-read`,
   `--allow-write`, `--allow-env` (environment variables can leak secrets), and for TCP
   `--allow-net`.

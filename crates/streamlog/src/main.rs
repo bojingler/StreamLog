@@ -80,6 +80,7 @@ mod conform;
 mod expect;
 mod explain;
 mod explore;
+mod host;
 mod json;
 mod loading;
 mod mcp;
@@ -146,6 +147,8 @@ instead of the last; --crlf ends lines with CR LF. A file that cannot be written
 rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e}, {\"caught\": e}, {\"outcome\": \"✓\"}.
 --inputs eager: an input line is offered as soon as a task receives on its channel, and not only when the run waits
 (the default, --inputs quiescent, keeps runs reproducible from their inputs).
+The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
+its arguments (those after --) and environment variables (only with --allow-env) from `run` and `ref run`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.
@@ -257,7 +260,7 @@ fn ref_run(path: &str, options: &RunOptions, writing: &write::Spec) -> ExitCode 
             let inner: &dyn runs::Output = if writing.json { &json } else { &Stdio };
             match writing.resolve(&prog, inner, options.trace) {
                 Ok(out) => {
-                    let input = writing.feed();
+                    let input = writing.feed(&prog);
                     ExitCode::from(runs::reference(&prog, options, input, &out))
                 }
                 Err(why) => usage(&why),
@@ -339,7 +342,7 @@ fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode 
             let inner: &dyn runs::Output = if writing.json { &json } else { &Stdio };
             match writing.resolve(&prog, inner, options.trace) {
                 Ok(out) => {
-                    let input = writing.feed();
+                    let input = writing.feed(&prog);
                     ExitCode::from(runs::parallel(&prog, options, input, &out))
                 }
                 Err(why) => usage(&why),

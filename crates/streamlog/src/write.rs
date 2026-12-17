@@ -29,20 +29,32 @@ pub struct Spec {
     pub json: bool,
     /// `--inputs eager`: inputs offered whenever a task receives, not only at quiescence.
     pub eager: bool,
+    /// `--allow-env`: the module `host` may read environment variables.
+    pub allow_env: bool,
+    /// `--seed n`: the seed of the host's random numbers.
+    pub seed: Option<u64>,
+    /// The arguments after `--`, for the module `host`.
+    pub args: Vec<String>,
 }
 
 impl Spec {
-    /// The input of a run from standard input, as the options say.
-    pub fn feed(&self) -> crate::runs::Feed<'static> {
-        if self.eager {
-            // The thread holds standard input: the iterator of lines stays empty.
-            crate::runs::Feed {
-                lines: Box::new(std::iter::empty()),
-                json: self.json,
-                eager: Some(crate::runs::stdin_queue()),
-            }
-        } else {
-            crate::runs::Feed { lines: crate::runs::stdin(), json: self.json, eager: None }
+    /// The input of a run from standard input, as the options say, and the host of a
+    /// program that includes the module `host`.
+    pub fn feed(&self, prog: &streamlog_core::Program) -> crate::runs::Feed<'static> {
+        let host = prog.ext_payload(&crate::host::out_channel()).is_some().then(|| crate::host::HostConfig {
+            args: self.args.clone(),
+            allow_env: self.allow_env,
+            seed: self.seed,
+        });
+        // Standard input on a thread of its own, so that eager inputs and the host's timers
+        // do not wait for a line; the iterator of lines then stays empty.
+        let queued = self.eager || host.is_some();
+        crate::runs::Feed {
+            lines: if queued { Box::new(std::iter::empty()) } else { crate::runs::stdin() },
+            json: self.json,
+            queue: queued.then(crate::runs::stdin_queue),
+            eager: self.eager,
+            host,
         }
     }
 }
@@ -57,8 +69,9 @@ fn pair<'a>(option: &str, value: Option<&'a str>) -> Result<(String, &'a str), S
 }
 
 /// Takes the options of the boundary out of `args`: `--write c=target`, `--format c=f`,
-/// `--encoding c=e`, `--decimals c=n`, `--append`, `--crlf`, `--io text|json` and
-/// `--inputs quiescent|eager`. The other options are returned in order.
+/// `--encoding c=e`, `--decimals c=n`, `--append`, `--crlf`, `--io text|json`,
+/// `--inputs quiescent|eager`, and for the module `host` `--allow-env`, `--seed n` and the
+/// arguments after `--`. The other options are returned in order.
 pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
     let mut spec = Spec::default();
     let mut rest = Vec::new();
@@ -100,6 +113,22 @@ pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
                     }
                     None => return Err("--io needs a value, text or json".into()),
                 };
+            }
+            "--allow-env" => spec.allow_env = true,
+            "--seed" => {
+                i += 1;
+                spec.seed = match args.get(i).map(|s| s.parse::<u64>()) {
+                    Some(Ok(n)) => Some(n),
+                    Some(Err(_)) => {
+                        return Err(format!("--seed takes a whole number from 0 to {}", u64::MAX));
+                    }
+                    None => return Err("--seed needs a value, a whole number".into()),
+                };
+            }
+            // Everything after `--` is for the program (the module `host`).
+            "--" => {
+                spec.args = args[i + 1..].iter().map(|s| s.to_string()).collect();
+                break;
             }
             "--inputs" => {
                 i += 1;

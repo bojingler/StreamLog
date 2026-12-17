@@ -44,6 +44,26 @@ input lines. `--inputs eager` offers each line as soon as a task receives on its
 channel, also while other tasks still compute: use it for a program that must react
 before it is idle, and expect runs to differ from one to the next.
 
+A program that includes the library module `host` gets the time, timers, random numbers,
+its arguments and environment variables from `run` and `ref run`:
+
+```kl1
+:- include(host).
+:- ext out : ch(int).
+
+main :- host::start(K), host::random(K, 6, X), out ! X.
+```
+
+`host::now(K, T)`, `host::after(K, Ms, F!)` (spawn it to race a timer), `host::random(K,
+N, X)`, `host::args(K, L)` and `host::env(K, Name, Y)` all go through the one server that
+`host::start(K)` spawns; pass `K` to every task that asks. Options: `--seed n` repeats the
+random numbers (the run prints the seed it used), `-- a b` passes arguments, and
+`--allow-env` lets the program read environment variables (otherwise the reply is
+`host::failed("not allowed")`). Replies are inputs: they arrive when the run waits, or
+at once with `--inputs eager`, which a timeout needs. `streamlog test` has no host: give
+the replies as `% input: host_in?host::rep(0, host::time(1000))` lines, numbered in the
+order the requests are made.
+
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
 leaves it at `target/release/streamlog`. Rust 1.85 or later is the only requirement.

@@ -1,0 +1,92 @@
+% host: the services of the host, a module of StreamLog's standard library.
+%
+%   :- include(host).             KL1-flavoured syntax
+%   include host                  formal syntax
+%
+% `streamlog run` and `streamlog ref run` answer the requests a program sends on the
+% channel host_out with replies on host_in: the clock and timers, random numbers, the
+% program's arguments, and environment variables when the run allows them (--allow-env).
+% Start the server once and ask through it from any number of tasks:
+%
+%   main :- host::start(K), host::now(K, T), out ! T.
+%
+% The server numbers each request, sends it to the host, and routes each reply back to
+% the task that asked. StreamLog has no receive on two channels at once, so each request
+% spawns a task that takes one reply from host_in, whichever it is, and hands it to the
+% server; the task that asked waits only for its own, so a quick reply never waits behind
+% a slow one. The server ends when no task holds its channel any more (a closed channel,
+% specification v0.13), so a program that uses the host still completes; a timer that is
+% still running keeps it going until it fires.
+% docs/syntax.md, *Services of the host*, is the reference.
+
+:- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
+                      | host::variable(string).
+:- data host::reply = host::time(int) | host::fired(int) | host::number(int)
+                    | host::strings(list(string)) | host::text(string) | host::unset
+                    | host::failed(string).
+:- data host::numbered = host::req(int, host::request).
+:- data host::answer = host::rep(int, host::reply).
+:- data host::entry = host::entry(int, snd(host::reply)).
+:- data host::message = host::put(host::request, snd(host::reply)) | host::back(host::answer).
+:- ext host_out : ch(host::numbered), host_in : ch(host::answer).
+
+% The server's channel, and the server, which runs until no task holds the channel.
+:- proc host::start(-snd(host::message)).
+host::start(K) :- new S : ch(host::message, 16), spawn host::serve(S⁻, 0, []), K = S⁺.
+
+:- proc host::serve(+rcv(host::message), +int, +list(host::entry)).
+host::serve(In, N, Waiting) :-
+    on In ? M then host::handle(M, In, N, Waiting) else true.
+
+:- proc host::handle(+host::message, +rcv(host::message), +int, +list(host::entry)).
+host::handle(host::put(R, C), In, N, Waiting) :-
+    host_out ! host::req(N, R), host::serve(In, N + 1, [host::entry(N, C) | Waiting]).
+host::handle(host::back(host::rep(J, Y)), In, N, Waiting) :-
+    once host::take(J, Waiting, C, Rest), C ! Y, host::serve(In, N, Rest).
+
+% The reply channel of request J, and the requests left waiting.
+:- pred host::take(+int, +list(host::entry), -snd(host::reply), -list(host::entry)).
+host::take(J, [host::entry(I, D) | T], C, R) :- I = J, C = D, R = T.
+host::take(J, [E | T], C, R) :- host::take(J, T, C, R1), R = [E | R1].
+
+% One request and its reply. Every request is matched by one receive on host_in, by the
+% task it spawns, so no reply is lost and none is taken twice.
+:- proc host::ask(+snd(host::message), +host::request, -host::reply).
+host::ask(K, R, Y) :-
+    new C : ch(host::reply, 1), K ! host::put(R, C⁺), spawn host::fetch(K), C⁻ ? Z, Y = Z.
+
+% One reply of the host, whichever it is, handed to the server.
+:- proc host::fetch(+snd(host::message)).
+host::fetch(K) :- host_in ? A, K ! host::back(A).
+
+% The time, in milliseconds since 1970-01-01 00:00 UTC.
+:- proc host::now(+snd(host::message), -int).
+host::now(K, T) :- host::ask(K, host::time_now, Y), once host::time_of(Y, T).
+
+% A timer: F is bound, to the time it fired, at least Ms milliseconds later. Spawn it to
+% race it against an answer.
+:- proc host::after(+snd(host::message), +int, prom(int)).
+host::after(K, Ms, F) :- host::ask(K, host::timer(Ms), Y), once host::time_of(Y, T), F := T.
+
+% A random integer at least 0 and less than N (N > 0).
+:- proc host::random(+snd(host::message), +int, -int).
+host::random(K, N, X) :- host::ask(K, host::draw(N), Y), once host::number_of(Y, X).
+
+% The arguments given after `--` on the command line.
+:- proc host::args(+snd(host::message), -list(string)).
+host::args(K, L) :- host::ask(K, host::arguments, Y), once host::strings_of(Y, L).
+
+% The environment variable Name: host::text(Value), host::unset, or
+% host::failed("not allowed") without --allow-env.
+:- proc host::env(+snd(host::message), +string, -host::reply).
+host::env(K, Name, Y) :- host::ask(K, host::variable(Name), Y).
+
+:- pred host::time_of(+host::reply, -int).
+host::time_of(host::time(S), T) :- T = S.
+host::time_of(host::fired(S), T) :- T = S.
+
+:- pred host::number_of(+host::reply, -int).
+host::number_of(host::number(S), X) :- X = S.
+
+:- pred host::strings_of(+host::reply, -list(string)).
+host::strings_of(host::strings(S), L) :- L = S.

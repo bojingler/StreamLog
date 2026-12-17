@@ -637,7 +637,14 @@ mod tests {
             assert!(warnings.is_empty(), "{module}: {warnings:?}");
             assert!(!prog.sources.included.is_empty(), "{module}");
             for (name, file) in &prog.sources.included {
-                assert!(name.as_str().starts_with(&format!("{module}::")), "{module} declares `{name}`");
+                // A channel name is never qualified (§1.1): a module's environment channels
+                // carry its name as a prefix instead (`host_out`).
+                let channel =
+                    prog.ext_payload(name).is_some() && name.as_str().starts_with(&format!("{module}_"));
+                assert!(
+                    channel || name.as_str().starts_with(&format!("{module}::")),
+                    "{module} declares `{name}`"
+                );
                 assert_eq!(file, &format!("<{module}>"));
             }
         }

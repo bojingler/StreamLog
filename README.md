@@ -103,7 +103,9 @@ What the language has:
   every name is declared in one file, with its clauses. `include listkit` brings in a
   module of the standard library, written in StreamLog and built into the binary:
   `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
-  as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …).
+  as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …), and
+  `host` for the clock, timers, random numbers, arguments and environment variables of a
+  run (`host::now`, `host::after`, …), which `run` and `ref run` answer.
 - **Tables from files, results to files.** `table edge : −node × −node from "edges.tsv"` reads a table's
   rows when the program is loaded, decimals such as `12.50` read exactly as rationals:
   tab-separated, JSON or JSON Lines by the extension, in
@@ -118,6 +120,13 @@ What the language has:
   three of them on public data at pinned releases: the RDFS closure of schema.org,
   RustSec's advisories against a real `Cargo.lock`, and a points-to analysis on the facts
   Doop generates from a Java program.
+- **Talking to other programs.** `run` and `ref run` read and write the environment's
+  channels one event per line, as text (`out!42`) or with `--io json` as JSON
+  (`{"channel": "out", "value": 42}`, rationals that are no decimal as `{"rat": "1/3"}`).
+  Inputs are read when the run waits, so that a run is reproducible from them, or with
+  `--inputs eager` as soon as a task receives. The module `host` (above) asks the
+  command line for the time, timers and the rest; environment variables only with
+  `--allow-env`.
 - **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
   answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
   gives them one at a time, `;` for the next. The query is checked like a clause, and its
@@ -134,7 +143,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.13`, thirteen pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.14`, fourteen pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
@@ -593,7 +602,7 @@ the same commit as what they describe.
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
-| `lib/` | The standard library, `listkit`, `mapkit` and `numkit`, built into the binary; `lib/tests` holds it to its answers |
+| `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |

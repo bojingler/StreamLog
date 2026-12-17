@@ -30,6 +30,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("listkit", include_str!("../../../lib/listkit.kl1")),
     ("mapkit", include_str!("../../../lib/mapkit.kl1")),
     ("numkit", include_str!("../../../lib/numkit.kl1")),
+    ("host", include_str!("../../../lib/host.kl1")),
 ];
 
 /// Whether the text has an initial process, as a program does; a file without one is a file

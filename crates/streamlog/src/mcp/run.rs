@@ -249,7 +249,10 @@ impl OpenRun {
             lines: Box::new(std::iter::from_fn(|| inputs.pop_front())),
             out,
             json: false,
-            eager: None,
+            queue: None,
+            pending: std::collections::VecDeque::new(),
+            eager: false,
+            host: None,
         };
         let live = self.live;
         // A run left waiting is quiescent, and its notice has been taken: the next input, if
@@ -348,7 +351,10 @@ impl OpenRun {
             lines: Box::new(std::iter::from_fn(|| self.inputs.pop_front())),
             out,
             json: false,
-            eager: None,
+            queue: None,
+            pending: std::collections::VecDeque::new(),
+            eager: false,
+            host: None,
         };
         let mut taken = 0u64;
         let mut interrupted = false;

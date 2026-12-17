@@ -1,0 +1,32 @@
+% The module host of the standard library, with the host's replies given as inputs, so
+% that the run does not depend on the clock. The server numbers the requests and routes
+% each reply to the task that asked, whichever task took it from host_in: the reply to
+% the second request, given first, reaches its task at once. Two tasks draw
+% random numbers at the same time, and the replies come in the opposite order of the
+% requests: which task asked first decides which of the two traces the run shows. Then
+% the clock, a timer, the arguments and an environment variable, one after another. The
+% server ends when the last task holding its channel has ended, and the run completes.
+%
+% input: host_in?host::rep(1, host::number(3))
+% input: host_in?host::rep(0, host::number(5))
+% input: host_in?host::rep(2, host::time(1000))
+% input: host_in?host::rep(3, host::fired(1050))
+% input: host_in?host::rep(4, host::strings(["x"]))
+% input: host_in?host::rep(5, host::unset)
+% events: host_out!host::req(0,host::draw(6)) host_out!host::req(1,host::draw(10)) host_in?host::rep(1,host::number(3)) host_in?host::rep(0,host::number(5)) out!5 out!3 host_out!host::req(2,host::time_now) host_in?host::rep(2,host::time(1000)) out!1000 host_out!host::req(3,host::timer(50)) host_in?host::rep(3,host::fired(1050)) out!1050 host_out!host::req(4,host::arguments) host_in?host::rep(4,host::strings(cons("x",nil))) words!cons("x",nil) host_out!host::req(5,host::variable("HOME")) host_in?host::rep(5,host::unset) var!host::unset ✓
+% events: host_out!host::req(0,host::draw(10)) host_out!host::req(1,host::draw(6)) host_in?host::rep(1,host::number(3)) out!3 host_in?host::rep(0,host::number(5)) out!5 host_out!host::req(2,host::time_now) host_in?host::rep(2,host::time(1000)) out!1000 host_out!host::req(3,host::timer(50)) host_in?host::rep(3,host::fired(1050)) out!1050 host_out!host::req(4,host::arguments) host_in?host::rep(4,host::strings(cons("x",nil))) words!cons("x",nil) host_out!host::req(5,host::variable("HOME")) host_in?host::rep(5,host::unset) var!host::unset ✓
+
+:- include(host).
+:- ext out : ch(int), words : ch(list(string)), var : ch(host::reply).
+
+:- proc draw(+snd(host::message), +int, prom(int)).
+draw(K, N, F) :- host::random(K, N, X), F := X.
+
+main :- host::start(K),
+    new A : fut(int), new B : fut(int),
+    spawn draw(K, 6, A!), spawn draw(K, 10, B!),
+    wait(A, X), out ! X, wait(B, Y), out ! Y,
+    host::now(K, T), out ! T,
+    new F : fut(int), host::after(K, 50, F!), wait(F, T1), out ! T1,
+    host::args(K, L), words ! L,
+    host::env(K, "HOME", V), var ! V.

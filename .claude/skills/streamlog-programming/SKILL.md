@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit, and host for the clock, timers, random numbers, arguments and environment). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -120,7 +120,8 @@ before you go on.
     read once. Every name is declared in one file, its clauses with it, and `main` stands
     in the file you run. `:- include(listkit).` brings in a module of the library, built
     into the binary: `listkit` (lists), `mapkit` (maps as `set(pair(k, v))`), `numkit`
-    (numbers). Their names are qualified, `listkit::append`, so yours never clash. Before
+    (numbers), and `host` (the clock, timers, random numbers, arguments and environment
+    variables of a run; see streamlog-run-and-test). Their names are qualified, `listkit::append`, so yours never clash. Before
     writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
     map lookup, use the library's.
 18. **Negation and aggregates (specification v0.12).** In a pure

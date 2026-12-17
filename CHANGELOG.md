@@ -17,13 +17,55 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.13` (2026-12-17), the thirteenth push after the release `0.3.0`; `0.3.12` to
+Version `0.3.14` (2026-12-17), the fourteenth push after the release `0.3.0`; `0.3.13` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
 v0.13. `0.3.12` proves Corollary 1.1 in Lean. `0.3.13` begins the host (W3) with JSON at
-the boundary and eager inputs.
+the boundary and eager inputs, and `0.3.14` adds its first services: the clock, timers,
+random numbers, arguments and environment variables.
+
+### Added (0.3.14)
+
+- **The library module `host`: the clock, timers, random numbers, arguments and
+  environment variables** (W3, slice 3; `docs/syntax.md`, *Services of the host*).
+  - `host::start(K)` spawns a server; `host::now`, `host::after`, `host::random`,
+    `host::args`, `host::env` and `host::ask` go through it.
+  - The module sends numbered requests `host::req(n, r)` on `host_out`. `run` and
+    `ref run` answer each with `host::rep(n, y)` on `host_in`, as an input of the run:
+    when the run waits, or at once with `--inputs eager`. A run that waits only for timers
+    sleeps until the first is due.
+  - The language does not change. StreamLog has no receive on two channels at once, so
+    each request spawns a task that takes one reply from `host_in` and hands it to the
+    server, which routes it by its number to the task that asked. A quick reply therefore
+    never waits behind a slow one. The server ends when no task holds its channel any
+    more (a closed channel, v0.13), so the run completes.
+  - Options: `--seed n` repeats the random numbers (a run without it says which seed it
+    used); `-- a b` passes arguments; `--allow-env` grants environment variables, which
+    are otherwise refused with `host::failed("not allowed")`, as data.
+  - `lib/tests/host.kl1` holds the server to its routing on both machines, with the
+    replies given as inputs and the second request answered first. A CLI test runs every
+    service on both machines with the real host.
+  - Not as designed: one module `host` with one server instead of separate modules
+    `clock`, `random` and `args`, and the host's side in the command line's crate
+    (`crates/streamlog/src/host.rs`) instead of a crate of its own, until the C interface
+    needs one (`plans/0.4-w3-host.md`).
+- README: a paragraph on talking to other programs, with 0.3.13's `--io json` and
+  `--inputs eager` and the module `host`, which it had not named.
+
+
+### Verified (0.3.14)
+
+On Apple silicon under macOS:
+- The workspace tests: 368. In the full run 367 passed. The one that failed, the test
+  that every name of a module is in its namespace, did not yet know a module's channels,
+  which cannot be qualified. It now accepts channels that carry the module's name as a
+  prefix (`host_out`), and passes. `cargo fmt --check` and `clippy -D warnings` are clean
+  on the final sources.
+- `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
+- `lib/tests/host.kl1` passed 603 runs on both machines (`streamlog test --runs 40`,
+  three times).
 
 ### Added (0.3.13)
 

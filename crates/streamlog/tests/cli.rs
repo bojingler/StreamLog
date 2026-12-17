@@ -1153,3 +1153,48 @@ fn eager_inputs_are_taken_while_the_program_still_moves() {
         assert_eq!(ended.status, 4, "{machine:?}: {}", ended.stderr);
     }
 }
+
+/// The module `host` (0.3.13, W3 slice 3): `run` and `ref run` answer its requests. Random
+/// numbers repeat with `--seed`; the arguments are those after `--`; an environment variable
+/// is read only with `--allow-env`; and a clock reading is not held up by a timer that is
+/// still running, because each reply goes to the task that asked.
+#[test]
+fn the_host_module_is_answered_by_both_machines() {
+    let file = program(
+        "hosted.kl1",
+        ":- include(host).\n\
+         :- ext out : ch(int), words : ch(list(string)), var : ch(host::reply).\n\
+         :- proc below(+int, +int).\n\
+         below(D, M) :- if D < M then out ! 1 else out ! 0.\n\
+         :- proc reached(+int, +int).\n\
+         reached(D, M) :- if D >= M then out ! 1 else out ! 0.\n\
+         main :- host::start(K), host::now(K, T0), new F : fut(int), spawn host::after(K, 400, F!),\n\
+         \x20   host::now(K, T1), below(T1 - T0, 300),\n\
+         \x20   host::random(K, 6, R1), host::random(K, 6, R2), out ! R1, out ! R2,\n\
+         \x20   host::args(K, A), words ! A, host::env(K, \"STREAMLOG_TEST_VARIABLE\", V), var ! V,\n\
+         \x20   wait(F, T2), reached(T2 - T0, 400).\n",
+    );
+    for machine in MACHINES {
+        let ran = run(machine, &file, &["--seed", "7", "--", "a", "b c"], "");
+        assert_eq!(ran.status, 0, "{machine:?}: {}", ran.stderr);
+        assert_eq!(
+            ran.stdout,
+            "out!1\nout!4\nout!2\nwords!cons(\"a\",cons(\"b c\",nil))\nvar!host::failed(\"not allowed\")\nout!1\n",
+            "{machine:?}"
+        );
+        assert!(ran.stderr.contains("random numbers from the seed 7"), "{machine:?}: {}", ran.stderr);
+        // Granted, the variable is read; a variable that is not set is `host::unset`.
+        for (value, expected) in [(Some("hello"), "var!host::text(\"hello\")"), (None, "var!host::unset")] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_streamlog"));
+            command.args(machine).arg(&file).args(["--allow-env"]).stdin(Stdio::null());
+            match value {
+                Some(v) => command.env("STREAMLOG_TEST_VARIABLE", v),
+                None => command.env_remove("STREAMLOG_TEST_VARIABLE"),
+            };
+            let out = command.output().unwrap();
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(0), "{machine:?}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(stdout.contains(expected), "{machine:?}: {stdout}");
+        }
+    }
+}

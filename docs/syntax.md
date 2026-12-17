@@ -989,10 +989,12 @@ the printed program reads the file again when it is loaded.
 
 ## The standard library
 
-Three modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
+Four modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
 `lib/` of the repository and compiled into the binary, so `include listkit` needs no
-installation. Each declares its names in a namespace of its own, `listkit::`, `mapkit::`
-and `numkit::`, so a program that includes a module keeps its own names: its own `append`
+installation. Each declares its names in a namespace of its own, `listkit::`, `mapkit::`,
+`numkit::` and `host::` (whose two environment channels, `host_out` and `host_in`, carry
+the module's name as a prefix instead: a channel name is never qualified, §1.1), so a
+program that includes a module keeps its own names: its own `append`
 does not clash with `listkit::append` (O40-own). A program that declares a name of a module
 it includes is refused (O40-clash), and an unknown module is refused with the list of
 modules (O40-module). The tests in `lib/tests` hold each module to the answers below on
@@ -1068,6 +1070,20 @@ built-in, which is the specification's matter.
 | `divides(+int, +int)` | **`divides(d, n)`**: `d` divides `n`, that is `n` is `d` times an integer; `divides(0, n)` holds only for `n = 0` |
 | `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
 | `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
+
+**host** (0.3.13): the services of the host, for programs run by `streamlog run` and
+`streamlog ref run` (*Services of the host*, below). `K` is the server's channel, of type
+`snd(host::message)`; start the server once and pass `K` to every task that asks.
+
+| Procedure | Does |
+| --- | --- |
+| `start(−snd(host::message))` | creates the server's channel and spawns the server, which ends when no task holds the channel any more |
+| `now(+K, −int)` | the time in milliseconds since 1970-01-01 00:00 UTC |
+| `after(+K, +int, prom(int))` | a timer: binds the promise, to the time it fired, at least the given milliseconds later; spawn it to race it against something else |
+| `random(+K, +int, −int)` | a random integer `x` with `0 ≤ x < n`, for `n > 0` |
+| `args(+K, −list(string))` | the arguments given after `--` on the command line |
+| `env(+K, +string, −host::reply)` | the environment variable: `host::text(v)`, `host::unset`, or `host::failed("not allowed")` without `--allow-env` |
+| `ask(+K, +host::request, −host::reply)` | any request, with its reply: what the others are built on |
 
 ## Queries
 
@@ -1465,6 +1481,39 @@ program (`Ext`) to the standard streams by the same line protocol.
   a message that no one can receive any more) and `aborted` (a member removed after its
   group failed).
 
+### Services of the host
+
+A program that includes the module `host` (*The standard library*) asks the host for the
+time, timers, random numbers, its arguments and environment variables. The module sends
+each request on its environment channel `host_out` as `host::req(n, r)`, numbered by its
+server, and `run` and `ref run` answer it, instead of printing the line, with
+`host::rep(n, y)` on `host_in`. Replies are inputs of the run (§3.2): they are delivered
+when the run waits, as every input is, or as soon as they exist with `--inputs eager`. A
+timer's reply exists from its time on; a run that waits only for timers sleeps until the
+first is due, and a run that waits for nothing else ends with its last timer. With
+`--trace`, requests and replies appear in the trace as the lines `host_out!…` and
+`host_in?…`.
+
+```kl1
+:- include(host).
+:- ext out : ch(int).
+
+main :- host::start(K), host::random(K, 6, X), out ! X.
+```
+
+- **`--seed n`**: the seed of the random numbers. Without it the seed comes from the
+  clock, and the run says on standard error which seed it used, so that a run can be
+  repeated: `streamlog: random numbers from the seed 7 (--seed 7 repeats them)`. The
+  numbers are a fixed function of the seed (xorshift), the same on every system.
+- **`-- args…`**: the arguments for the program, after every option of `streamlog`.
+- **`--allow-env`**: environment variables may be read. Without it the reply is
+  `host::failed("not allowed")`, which is data and no error: environment variables often
+  hold secrets.
+- A program without the module `host` is not affected: `host_out` and `host_in` are then
+  ordinary channels of the line protocol. The test runner `streamlog test` and the
+  workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines
+  (`lib/tests/host.kl1`).
+
 ### JSON at the boundary
 
 With `--io json`, `run` and `ref run` write each output event as one line of JSON,
@@ -1697,7 +1746,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.13 (alpha), commit ab1114b, specification v0.13.1
+streamlog 0.3.14 (alpha), commit 4c72b38, specification v0.13.1
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 
