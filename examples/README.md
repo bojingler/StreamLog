@@ -26,6 +26,7 @@ and also the large sizes that the reference machine is too slow for.
 | [`hull.kl1`](hull.kl1) | The convex hull of points with rational coordinates, exactly |
 | [`bank.kl1`](bank.kl1) | A bank account as a server task, with clients that deposit at the same time |
 | [`ring.kl1`](ring.kl1) | A ring of tasks passing a token round |
+| [`pipeline.kl1`](pipeline.kl1) | Three stages over bounded mailboxes: the slow consumer holds the producer back, and `run --counters` shows the waits (0.4, *Programs that must run*) |
 | [`tree.kl1`](tree.kl1) | A tree of tasks that sums its leaves: a million tasks for 500,000 leaves |
 
 Programs that read their size from the environment can be run at any size:

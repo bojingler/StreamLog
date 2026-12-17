@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.19` (2026-12-17), the nineteenth push after the release `0.3.0`; `0.3.18` to
+Version `0.3.20` (2026-12-17), the twentieth push after the release `0.3.0`; `0.3.19` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -27,7 +27,27 @@ the boundary and eager inputs, and `0.3.14` adds its first services: the clock, 
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
-records runs and replays them on the reference machine.
+records runs and replays them on the reference machine. `0.3.20` adds the first of 0.4's
+programs that must run (W7).
+
+### Added (0.3.20)
+
+- **`examples/pipeline.kl1`: a pipeline whose slow consumer holds its producer back** (W7,
+  the first of 0.4's *Programs that must run*).
+  - A producer, a squaring stage and a consumer that adds up the digits of each square
+    are joined by mailboxes of two messages.
+  - A full mailbox holds the stage before it at its send, so no mailbox grows however
+    large the input is.
+  - Its `% events:` hold it on both machines (`streamlog test examples`). With 20,000
+    numbers on 8 workers, `run --counters` showed 33,590 turns that ended in a wait
+    queue, against 41,392 turns in all.
+  - A recorded run replays on the reference machine.
+
+### Verified (0.3.20)
+
+Only an example and documents changed. The examples test (6) and the skills test (4)
+pass on Apple silicon with Rust 1.100.1, capped at 16 jobs while ManyTalk built LLVM on
+the same machine.
 
 ### Added (0.3.19)
 

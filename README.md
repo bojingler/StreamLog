@@ -144,7 +144,7 @@ What the language has:
 
 ## Status
 
-Version `0.3.19`, nineteen pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.20`, twenty pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
