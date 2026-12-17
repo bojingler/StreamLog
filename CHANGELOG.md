@@ -27,8 +27,8 @@ the boundary and eager inputs, and `0.3.14` adds its first services: the clock, 
 random numbers, arguments and environment variables. `0.3.15` adds files. `0.3.16` begins
 the tools (W4): `fmt` keeps comments; `0.3.17` adds counters and the view of the batches;
 `0.3.18` names the tasks of the parallel runtime as the reference machine does; `0.3.19`
-records runs and replays them on the reference machine. `0.3.20` adds the first two of
-0.4's programs that must run (W7), and cancellable timers to the module `host`.
+records runs and replays them on the reference machine. `0.3.20` adds three of 0.4's
+programs that must run (W7), and cancellable timers to the module `host`.
 
 ### Added (0.3.20)
 
@@ -54,6 +54,15 @@ records runs and replays them on the reference machine. `0.3.20` adds the first 
     its 2 s deadline, and the second times out at 0.3 s and its hotel is cancelled,
     about 0.4 s in all. The run is error-free: the judge's failure and the host
     server's are caught.
+- **`examples/hub.kl1`: a publish and subscribe hub** (W7).
+  - Subscribers hand the hub a send end and a topic. A subscriber leaves by letting go
+    of its receive end, and the hub's next delivery to it then fails (R-SEND-GONE).
+  - So each delivery runs in a group of its own: a failed one is caught, the hub drops
+    that subscriber and goes on.
+  - When the hub stops, every subscriber's stream ends, and the subscribers report what
+    they got.
+  - Its `% events:` hold it on both machines: `caught(closed)` once, for the
+    subscriber that left, and then the two reports.
 - **Cancellable timers in the module `host`**, as the owner decided for 0.4 (no language
   change). `host::alarm(K, Ms, Name, F!)` binds `F` to `host::fired(t)` or to
   `host::cancelled`, and `host::cancel(K, Name)` answers every pending timer of that name
@@ -70,6 +79,9 @@ LLVM on the same machine:
   workflow's on both machines with the real host among them.
 - `streamlog conform` on PIM judges 365 cases with 0 failed, on PSI 355 with 0 failed.
 - The loom model check passes: 13 programs.
+- The hub, added after that run (an example and documents only): `streamlog test
+  examples/hub.kl1 --runs 10` passes 51 runs on both machines, and so does the examples
+  test (6).
 
 ### Changed (0.3.20)
 

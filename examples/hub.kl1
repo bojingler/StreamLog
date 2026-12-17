@@ -1,0 +1,67 @@
+% A publish and subscribe hub.
+%
+% Subscribers give the hub the send end of a channel of their own and a topic; publishers
+% send the hub messages with a topic; the hub hands each message to every subscriber of
+% its topic. A subscriber leaves by letting go of its receive end; when the hub then
+% delivers to it, the send fails, since nobody can receive any more (R-SEND-GONE,
+% specification v0.13). So the hub delivers each message in a group of its own: a failed
+% delivery is caught, the hub drops that subscriber and goes on. When the hub stops, it
+% lets go of every subscriber's channel; each subscriber sees the end of its stream and
+% reports what it got.
+%
+% Here A subscribes to news, B to news and sports, and a third subscriber to news leaves
+% before anything is published: its delivery fails and is caught, once, and the hub drops
+% it.
+%
+% events: caught(closed) out!cons("a",cons("c",nil)) out!cons("a",cons("b",cons("c",nil))) ✓
+
+:- include(listkit).
+:- data sub = sub(string, snd(string)).
+:- data hubmsg = subscribe(string, snd(string), snd(int)) | publish(string, string) | stop.
+:- ext out : ch(list(string)).
+
+:- proc hub(+rcv(hubmsg), +list(sub)).
+hub(In, Subs) :- In ? M, handle(M, In, Subs).
+
+:- proc handle(+hubmsg, +rcv(hubmsg), +list(sub)).
+handle(subscribe(T, C, Ack), In, Subs) :- Ack ! 0, hub(In, [sub(T, C) | Subs]).
+handle(publish(T, Text), In, Subs) :- deliver(T, Text, Subs, Kept), hub(In, Kept).
+handle(stop, _, _) :- true.
+
+% The message to every subscriber of its topic, each delivery in a group of its own; the
+% subscribers whose delivery failed are dropped.
+:- proc deliver(+string, +string, +list(sub), -list(sub)).
+deliver(_, _, [], Kept) :- Kept = [].
+deliver(T, Text, [sub(U, C) | Rest], Kept) :-
+    if ord::eq(T, U) then
+        new W : fut(std::outcome), group W! send_one(C, Text), wait(W, O),
+        deliver(T, Text, Rest, K), once kept(O, sub(U, C), K, Kept)
+    else deliver(T, Text, Rest, K), Kept = [sub(U, C) | K].
+
+:- proc send_one(+snd(string), +string).
+send_one(C, Text) :- C ! Text.
+
+:- pred kept(+std::outcome, +sub, +list(sub), -list(sub)).
+kept(std::done, S, K, Kept) :- Kept = [S | K].
+kept(std::failed(_), _, K, Kept) :- Kept = K.
+
+% A subscriber: what it receives, in order, until its stream ends.
+:- proc listen(+rcv(string), +list(string), prom(list(string))).
+listen(C, Got, F) :-
+    on C ? M then listen(C, [M | Got], F)
+    else once listkit::reverse(Got, R), F := R.
+
+% Subscribes the send end to the topic, and waits until the hub has taken it.
+:- proc subscribe_to(+snd(hubmsg), +string, +snd(string)).
+subscribe_to(H, T, C) :- new Ack : ch(int, 1), H ! subscribe(T, C, Ack⁺), Ack⁻ ? _.
+
+main :-
+    new H : ch(hubmsg, 8), spawn hub(H⁻, []),
+    new A : ch(string, 4), new FA : fut(list(string)), spawn listen(A⁻, [], FA!),
+    new B : ch(string, 4), new FB : fut(list(string)), spawn listen(B⁻, [], FB!),
+    new G : ch(string, 4),
+    subscribe_to(H⁺, "news", A⁺), subscribe_to(H⁺, "news", B⁺),
+    subscribe_to(H⁺, "sports", B⁺), subscribe_to(H⁺, "news", G⁺),
+    H⁺ ! publish("news", "a"), H⁺ ! publish("sports", "b"), H⁺ ! publish("news", "c"),
+    H⁺ ! stop,
+    wait(FA, LA), out ! LA, wait(FB, LB), out ! LB.

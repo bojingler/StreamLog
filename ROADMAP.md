@@ -595,7 +595,8 @@ Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is 
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 
 **Programs that must run.** A key-value server on TCP under a supervisor, with workers
-killed by fault injection; a publish and subscribe hub; a pipeline whose slow consumer
+killed by fault injection; a publish and subscribe hub (`examples/hub.kl1`, since
+`0.3.20`); a pipeline whose slow consumer
 holds its producer back (`examples/pipeline.kl1`, since `0.3.20`); a workflow with a
 timeout and a compensation (`examples/workflow.kl1`, since `0.3.20`, with cancellable
 timers of the host; a deadline on a group is a question for v0.14). And the four of

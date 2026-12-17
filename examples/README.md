@@ -26,6 +26,7 @@ and also the large sizes that the reference machine is too slow for.
 | [`hull.kl1`](hull.kl1) | The convex hull of points with rational coordinates, exactly |
 | [`bank.kl1`](bank.kl1) | A bank account as a server task, with clients that deposit at the same time |
 | [`ring.kl1`](ring.kl1) | A ring of tasks passing a token round |
+| [`hub.kl1`](hub.kl1) | A publish and subscribe hub: each delivery in a group of its own (v0.13), so a subscriber that left is dropped and the hub goes on; the end of each stream tells the subscribers to report (0.4, *Programs that must run*) |
 | [`workflow.kl1`](workflow.kl1) | A trip booked in steps as a group (v0.13) with a deadline from a cancellable alarm of the host, and a compensation when the deadline passes (0.4, *Programs that must run*) |
 | [`pipeline.kl1`](pipeline.kl1) | Three stages over bounded mailboxes: the slow consumer holds the producer back, and `run --counters` shows the waits (0.4, *Programs that must run*) |
 | [`tree.kl1`](tree.kl1) | A tree of tasks that sums its leaves: a million tasks for 500,000 leaves |
