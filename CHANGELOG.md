@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.26` (2026-12-18), the twenty-sixth push after the release `0.3.0`; `0.3.25` to
+Version `0.3.27` (2026-12-18), the twenty-seventh push after the release `0.3.0`; `0.3.26` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -35,7 +35,52 @@ the record of programs with v0.13's ends and groups (C39).
 which corrects erratum E6, and puts the browser page online; `0.3.24` replays every program and adds the agent of the *Outlook*.
 `0.3.25` begins the dense relations of W5 (A8): the device primitive `product` and the
 dense plan of `ext(p)`; `0.3.26` adds the Apple Neural Engine for its products, their
-placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure.
+placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure;
+`0.3.27` measures the dense plan against the joins in a timed run.
+
+### Measured (0.3.27)
+
+- **The dense plan against the joins**, timed on the M4 Max (2026-12-18, 10:00–10:06, a
+  slot granted by ManyTalk, the machine silent; `streamlog bench --dense
+  256,512,1024,2048,4096,8192 --runs 5`, the median of 5; the raw output is kept with the
+  plans). The linear closure of a *ring* of 16 parts (17 rounds) and of a *random*
+  relation of 5 % of the pairs (3 to 5 rounds); every plan and device gave the same rows,
+  rounds and inferences. Times of the rounds alone (the whole of `ext(p)`, which codes and
+  decodes the rows, in brackets):
+
+  | Graph, n | joins, `cores` | dense, `cores` | dense, `metal` | dense, `opencl` | dense, `ane` |
+  | --- | --- | --- | --- | --- | --- |
+  | ring, 1024 | 0.313 s (0.371) | 0.014 s (0.058) | 0.038 s (0.080) | 0.042 s (0.085) | 0.022 s (0.064) |
+  | ring, 2048 | 2.036 s (2.273) | 0.066 s (0.245) | 0.074 s (0.250) | 0.082 s (0.261) | 0.077 s (0.260) |
+  | ring, 4096 | over the row limit | 0.309 s (1.015) | 0.253 s (0.973) | 0.280 s (1.048) | 0.465 s (1.201) |
+  | ring, 8192 | over the row limit | 1.853 s (4.836) | 1.187 s (4.323) | 1.257 s (4.557) | 5.652 s (9.106) |
+  | random, 1024 | 0.229 s (0.269) | 0.010 s (0.047) | 0.031 s (0.070) | 0.035 s (0.074) | 0.008 s (0.047) |
+  | random, 4096 | over the row limit | 0.229 s (0.877) | 0.148 s (0.820) | 0.169 s (0.822) | 0.152 s (0.811) |
+  | random, 8192 | over the row limit | 1.443 s (4.186) | 0.502 s (3.264) | 0.555 s (3.415) | 0.955 s (3.699) |
+
+  What it shows. The dense plan beats the joins wherever both run: on `cores` the rounds
+  of the ring take 22 times less time at 1024 constants and 31 times less at 2048, the
+  whole of `ext(p)` 6 and 9 times less; from 2048 constants (random) and 4096 (ring) the
+  joins no longer fit under the engine's limit on the rows of a table, and the dense plan
+  still finishes in seconds. Among the devices: up to 1024 constants `cores` and the
+  Neural Engine are the fastest, and the GPUs, which pay for moving the matrices, are
+  several times slower (as the owner expected); at 2048 all are close; from 4096 on the GPU
+  is the fastest (its rounds 1.6 to 2.9 times faster than `cores` at 8192). The Neural
+  Engine beats `cores` on the random relation (4096: 0.152 s against 0.229) and loses on
+  the ring (0.465 s against 0.309; at 8192 5.7 s against 1.9), whose matrices are sparser:
+  `cores` skips the empty rows, Core ML multiplies everything, and at 8192 a product takes
+  it about 330 ms. So the fixed order of `xpu` (GPU, then the Neural Engine, then `cores`)
+  is right from 4096 constants on, wrong below 2048, where `cores` should come first, and
+  the place of the Neural Engine depends on the density of the rounds. At these sizes the
+  coding and decoding of the rows takes most of the whole of `ext(p)`. Not timed yet: CUDA
+  (x1).
+
+### Added (0.3.27)
+
+- **`streamlog bench --dense <sizes>`** (`--parts`, `--density`): only the dense part, the
+  dense plan (forced) on each device against the joins on `cores`, on a ring and a random
+  relation of each size; every plan and device must agree; the median time of the whole of
+  `ext(p)` and of its rounds.
 
 ### Verified (0.3.26)
 

@@ -120,7 +120,11 @@ How to restructure:
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
   p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
   the answers are the same either way. On a Mac with Apple silicon, `--device ane` puts
-  those products on the Neural Engine (Core ML), everything else on `cores`.
+  those products on the Neural Engine (Core ML), everything else on `cores`. Measured on
+  an M4 Max: the dense plan's rounds run 20 to 30 times faster than the joins at 1,000 to
+  2,000 constants, and the joins cannot hold such a closure beyond that; for under about
+  2,000 constants `cores` is the fastest device, from about 4,000 on a GPU
+  (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays

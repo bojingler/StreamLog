@@ -227,6 +227,10 @@ device. `xpu` gives them, by a fixed order, to the first of: its GPU members (in
 order), `ane` if `takes` is true at that size, `cores`
 (`datalog::evaluate_placed`). The report of the component names the device
 (`DenseReport`, shown by `streamlog plan`). Placement by measured cost comes after 1.0.
+The first timed run (M4 Max, 2026-12-18, CHANGELOG 0.3.27) supports the order from 4096
+constants on (the GPU fastest) and not below 2048, where `cores` is faster than the GPUs,
+which pay for moving the matrices; the Neural Engine beat `cores` on a random relation and
+lost on a sparser one.
 
 The engine builds everything else from these.
 

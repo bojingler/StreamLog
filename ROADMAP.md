@@ -596,7 +596,11 @@ rows, rounds and inferences of the joins; `streamlog plan` names it. Since `0.3.
 Neural Engine through Core ML (the device `ane`), the placement of the products on `xpu`
 (a GPU, then the Neural Engine where Core ML plans that size there, then `cores`), the case
 at 16,384 constants (`device check --dense-max`) and a contract case with a dense closure
-(C14). Still to come: the timed run.
+(C14). Timed on the M4 Max with `0.3.27` (`streamlog bench --dense`; CHANGELOG): the dense
+plan's rounds are 22 to 31 times faster than the joins at 1,024 and 2,048 constants, the
+joins cannot hold larger dense closures, and the fixed order of `xpu` holds from 4,096
+constants on but not below 2,048, where `cores` beats the GPUs. Still to come: the timed run
+with CUDA on the Linux machine.
 
 **Proofs.** The process layer, first for the calculus as it is, so that the proof shows
 what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since
