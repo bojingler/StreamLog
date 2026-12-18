@@ -75,6 +75,15 @@ placement on `xpu`, the case at 16,384 constants and a contract case with a dens
   coding and decoding of the rows takes most of the whole of `ext(p)`. Not timed yet: CUDA
   (x1).
 
+### Fixed (0.3.27)
+
+- **The test of eager inputs depended on when the input line arrives.** On CI's Windows
+  runner the line came after the computation, so the outputs came in the other order,
+  which eager inputs allow (with `0.3.26` nothing is lost then; before, the run lost
+  `out!7`). Now an eager run must give both outputs, and of up to ten runs one must show the
+  input taken during the computation, which on the parallel runtime is ten times longer.
+  Passed on the Mac and five times on four CPUs of the Linux machine under load.
+
 ### Added (0.3.27)
 
 - **`streamlog bench --dense <sizes>`** (`--parts`, `--density`): only the dense part, the

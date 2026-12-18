@@ -1138,22 +1138,44 @@ fn events_and_inputs_cross_the_boundary_as_json_on_both_machines() {
 /// not only when the run waits. One task computes for a while; the initial task waits for
 /// an input. By default the input is read only at quiescence, after the computation; eager,
 /// it is taken at once, while the other task still computes.
+///
+/// When the input line arrives is up to the system: on a busy machine (a runner of CI under
+/// Windows, 2026-12-18) it came after the computation, and the outputs came in the other
+/// order, which eager inputs allow. So an eager run must give both outputs, and of up to ten
+/// runs one must show the input taken first; the parallel runtime computes ten times longer
+/// than the reference machine, whose steps are slower.
 #[test]
 fn eager_inputs_are_taken_while_the_program_still_moves() {
-    let file = program(
-        "eager.sl",
-        "Ext: ask : ch(int),  out : ch(int)\n\
-         proc spin : +int\n\
-         spin(n) :- if ord::eq(n, 0) then out⟨0⟩ . 0 else (∃m:int) once int::sub(n, 1, m) . spin(m) . 0\n\
-         P₀ = spawn spin(20000) . ask(x) . out⟨x⟩ . 0\n",
-    );
     for machine in MACHINES {
+        let steps = if machine == ["run"] { 200_000 } else { 20_000 };
+        let file = program(
+            &format!("eager-{}.sl", machine.len()),
+            &format!(
+                "Ext: ask : ch(int),  out : ch(int)\n\
+                 proc spin : +int\n\
+                 spin(n) :- if ord::eq(n, 0) then out⟨0⟩ . 0 else (∃m:int) once int::sub(n, 1, m) . spin(m) . 0\n\
+                 P₀ = spawn spin({steps}) . ask(x) . out⟨x⟩ . 0\n"
+            ),
+        );
         let quiescent = run(machine, &file, &[], "ask?7\n");
         assert_eq!(quiescent.status, 0, "{machine:?}: {}", quiescent.stderr);
         assert_eq!(quiescent.stdout, "out!0\nout!7\n", "{machine:?}");
-        let eager = run(machine, &file, &["--inputs", "eager"], "ask?7\n");
-        assert_eq!(eager.status, 0, "{machine:?}: {}", eager.stderr);
-        assert_eq!(eager.stdout, "out!7\nout!0\n", "{machine:?}");
+        let both = |stdout: &str, lines: [&str; 2]| {
+            let mut found: Vec<&str> = stdout.lines().collect();
+            found.sort_unstable();
+            found == lines
+        };
+        let mut first = false;
+        for _ in 0..10 {
+            let eager = run(machine, &file, &["--inputs", "eager"], "ask?7\n");
+            assert_eq!(eager.status, 0, "{machine:?}: {}", eager.stderr);
+            assert!(both(&eager.stdout, ["out!0", "out!7"]), "{machine:?}: {}", eager.stdout);
+            if eager.stdout == "out!7\nout!0\n" {
+                first = true;
+                break;
+            }
+        }
+        assert!(first, "{machine:?}: in ten eager runs the input was never taken during the computation");
         // With JSON, and the end of the input while the run still waits: terminated (4).
         let json = run(
             machine,
@@ -1161,9 +1183,14 @@ fn eager_inputs_are_taken_while_the_program_still_moves() {
             &["--inputs", "eager", "--io", "json"],
             "{\"channel\": \"ask\", \"value\": 7}\n",
         );
-        assert_eq!(
-            json.stdout, "{\"channel\": \"out\", \"value\": 7}\n{\"channel\": \"out\", \"value\": 0}\n",
-            "{machine:?}"
+        assert_eq!(json.status, 0, "{machine:?}: {}", json.stderr);
+        assert!(
+            both(
+                &json.stdout,
+                ["{\"channel\": \"out\", \"value\": 0}", "{\"channel\": \"out\", \"value\": 7}"]
+            ),
+            "{machine:?}: {}",
+            json.stdout
         );
         let ended = run(machine, &file, &["--inputs", "eager"], "");
         assert_eq!(ended.status, 4, "{machine:?}: {}", ended.stderr);
