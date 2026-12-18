@@ -32,6 +32,17 @@
 //! answers of every request must be the same on every device. Reported in requests per
 //! second; no inferences are counted.
 //!
+//! **Dense** (`--dense <sizes>`, since 0.3.26; then only this part runs). The dense plan of
+//! `ext(p)` (A8) against the joins, on closures whose relation is dense: a *ring* of
+//! `--parts` parts (default 16), each node with an edge to every node of the next part, so
+//! that a closure takes a round per part; and a *random* relation of `--density` percent of
+//! the pairs (default 5), complete after a few rounds. For each size: the joins on `cores`
+//! (the plan the engine takes without A8), where they fit under the engine's limit on the rows
+//! of a table, then the dense plan on each device (`cores`, the GPUs, `ane`). Every plan and
+//! every device must give the same relation, rounds and inferences. The time of the rounds
+//! (the evaluation proper) is shown beside the whole of `ext(p)`, which codes the rows and
+//! decodes the result.
+//!
 //! The two numbers of inferences count different things and are not comparable with each
 //! other. Each
 //! time is the median of the runs. The command measures; it asserts nothing about speed.
@@ -72,6 +83,12 @@ pub struct Options {
     /// The devices of the bottom-up part; empty: every device of this machine with
     /// hardware of its own, and `cpu`.
     pub devices: Vec<String>,
+    /// The dense part: the numbers of constants; empty: no dense part.
+    pub dense: Vec<usize>,
+    /// The dense part: the parts of the ring, and the percentage of pairs of the random
+    /// relation.
+    pub parts: usize,
+    pub density: usize,
 }
 
 impl Default for Options {
@@ -88,6 +105,9 @@ impl Default for Options {
             runs: 3,
             workers: Vec::new(),
             devices: Vec::new(),
+            dense: Vec::new(),
+            parts: 16,
+            density: 5,
         }
     }
 }
@@ -527,6 +547,129 @@ fn bottom_up(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// The dense part's relation `edge` over `n` constants: the ring of `parts` parts, or random
+/// with `density` percent of the pairs; and the linear closure `path` over it.
+fn dense_rules(n: usize, ring: Option<usize>, density: usize) -> Rules {
+    let mut rows = Vec::new();
+    match ring {
+        Some(parts) => {
+            let size = n.div_ceil(parts);
+            for x in 0..n {
+                let next = (x / size + 1) % parts;
+                rows.extend(
+                    (next * size..((next + 1) * size).min(n)).map(|y| vec![constant(x), constant(y)]),
+                );
+            }
+        }
+        None => {
+            let rng = &mut Rng::new(0xde45e + n as u64);
+            for x in 0..n {
+                rows.extend((0..n).filter(|_| rng.chance(density)).map(|y| vec![constant(x), constant(y)]));
+            }
+        }
+    }
+    let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
+    let mut rules = Rules::default();
+    rules.tables.insert(edge.clone(), rows);
+    rules.arity.insert(edge.clone(), 2);
+    rules.arity.insert(path.clone(), 2);
+    let atom = |pred: &Symbol, a: usize, b: usize| Atom::new(pred, vec![Slot::Var(a), Slot::Var(b)]);
+    rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
+    rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&path, 0, 1), atom(&edge, 1, 2)] });
+    rules
+}
+
+/// The devices of the dense part: those asked for, or `cores`, the GPUs and `ane`.
+fn dense_devices(options: &Options) -> Vec<String> {
+    if options.devices.is_empty() {
+        ["cores", "metal", "opencl"]
+            .into_iter()
+            .chain(streamlog_devices::cuda_devices())
+            .chain(["ane"])
+            .filter(|name| streamlog_devices::probe(name).is_ok())
+            .map(str::to_string)
+            .collect()
+    } else {
+        options.devices.clone()
+    }
+}
+
+fn dense(options: &Options) -> Result<(), String> {
+    println!(
+        "dense: ext(path), the linear closure of a dense relation over n constants; the joins on `cores`, then the dense \
+         plan (products of bit matrices) on each device. seconds: the whole of ext(p); rounds s: its rounds alone"
+    );
+    println!(
+        "  {:<7} {:>6} {:<12} {:>12} {:>7} {:>16} {:>9} {:>9} {:>11}",
+        "graph", "n", "plan", "rows", "rounds", "inferences", "seconds", "rounds s", "LIPS"
+    );
+    let devices = dense_devices(options);
+    for (graph, ring) in [("ring", Some(options.parts)), ("random", None)] {
+        for &n in &options.dense {
+            // The dense plan forced, so that every size compares the two plans (by default the
+            // engine takes it from 256 constants on).
+            let rules = Rules { dense: datalog::Dense::Always, ..dense_rules(n, ring, options.density) };
+            let joins = Rules { dense: datalog::Dense::Never, ..rules.clone() };
+            let mut reference: Option<datalog::Evaluation> = None;
+            let plans = std::iter::once(("joins".to_string(), "cores".to_string(), &joins))
+                .chain(devices.iter().map(|d| (format!("dense {d}"), d.clone(), &rules)));
+            for (plan, device, rules) in plans {
+                let (mut times, mut rounds_times) = (Vec::new(), Vec::new());
+                let mut found = None;
+                for _ in 0..options.runs {
+                    let started = Instant::now();
+                    match streamlog_devices::extensions(&device, rules) {
+                        Ok(e) => {
+                            times.push(started.elapsed().as_secs_f64());
+                            rounds_times.push(
+                                e.components
+                                    .iter()
+                                    .flat_map(|c| &c.rounds)
+                                    .map(|r| r.time.as_secs_f64())
+                                    .sum(),
+                            );
+                            found = Some(e);
+                        }
+                        // The joins of a dense relation may exceed the rows a table may have.
+                        Err(why) if plan == "joins" && why.contains("too large") => {
+                            found = None;
+                            println!(
+                                "  {graph:<7} {n:>6} {plan:<12} the joins exceed the engine's limit on rows: {why}"
+                            );
+                            break;
+                        }
+                        Err(why) => return Err(format!("{graph}, n = {n}, {plan}: {why}")),
+                    }
+                }
+                let Some(found) = found else { continue };
+                let took = found.components.iter().find_map(|c| c.dense.as_ref());
+                if plan != "joins" && took.is_none() {
+                    return Err(format!("{graph}, n = {n}: the dense plan was not taken on `{device}`"));
+                }
+                match &reference {
+                    None => reference = Some(found.clone()),
+                    Some(first) if *first != found => {
+                        return Err(format!(
+                            "{graph}, n = {n}: {plan} gives another relation, rounds or inferences"
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                let (seconds, rounds_seconds) = (median(times), median(rounds_times));
+                let products = took.map(|d| format!("   products on {}", d.products)).unwrap_or_default();
+                println!(
+                    "  {graph:<7} {n:>6} {plan:<12} {:>12} {:>7} {:>16} {seconds:>9.3} {rounds_seconds:>9.3} {:>11}{products}",
+                    grouped(found.ext.values().map(Vec::len).sum::<usize>() as u64),
+                    found.rounds,
+                    grouped(found.inferences),
+                    rate(found.inferences, seconds),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The requests of a batch.
 const BATCH: usize = 256;
 
@@ -633,6 +776,13 @@ pub fn bench(options: &Options) -> ExitCode {
         }
     }
     println!("StreamLog inference rates; every time is the median of {} runs", options.runs);
+    if !options.dense.is_empty() {
+        if let Err(why) = dense(options) {
+            eprintln!("streamlog: bench: {why}");
+            return ExitCode::from(70);
+        }
+        return ExitCode::SUCCESS;
+    }
     xpu_speeds(options);
     for part in [top_down, or_parallel, arithmetic, bottom_up, batches] {
         if let Err(why) = part(options) {

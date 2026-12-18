@@ -21,6 +21,7 @@
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
 //! streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
 //!                 [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
+//!                 [--dense <n,…> [--parts <k>] [--density <percent>]]
 //! streamlog --version
 //! ```
 //!
@@ -120,6 +121,7 @@ const USAGE: &str = "usage:
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
   streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
                   [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
+                  [--dense <n,…> [--parts <k>] [--density <percent>]]
   streamlog --version
 
 Every command takes --max-memory <MiB> | none (default 8192): the memory the process may
@@ -166,7 +168,8 @@ must be rejected with that message.
 `device check` runs the device conformance tests on one device; --dense-max adds the case at the size limit of the
 dense plan (16384 constants), which takes long on `host`.
 `bench` measures inference rates (LIPS): the pure engine top-down, one `all` and one `once` searched by all workers, and
-ext(p) bottom-up on each device; and batches of bulk requests, several at a time, on each device.";
+ext(p) bottom-up on each device; and batches of bulk requests, several at a time, on each device. With --dense it
+measures only the dense plan of ext(p) against the joins, on a ring of parts and a random relation of each size.";
 
 const EX_USAGE: u8 = 64;
 pub(crate) const EX_REJECTED: u8 = 65;
@@ -723,6 +726,18 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
             "--batches" => options.batches = number()?,
             "--in-flight" => options.in_flight = number()?,
             "--runs" => options.runs = number()?,
+            "--parts" => options.parts = number()?,
+            "--density" => options.density = number()?.min(100),
+            "--dense" => {
+                for size in value.split(',') {
+                    match size.trim().parse::<usize>() {
+                        Ok(n) if (1..=streamlog_delta::datalog::DENSE_MAX).contains(&n) => {
+                            options.dense.push(n)
+                        }
+                        _ => return Err(format!("`{size}` is not a size of the dense plan (1 to 16384)")),
+                    }
+                }
+            }
             "--workers" => options.workers.push(number()?),
             "--quantum" => options.quantum = Some(number()?.min(u32::MAX as usize) as u32),
             "--device" if streamlog_devices::known(value) => options.devices.push(value.to_string()),

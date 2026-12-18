@@ -1748,6 +1748,14 @@ sums of a thousand consecutive integers, once adding the numbers and once their 
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
 `--in-flight <n>`, default 4). With `--device xpu` it first measures the speeds of `xpu`'s
 members and prints them, so that the measurement is not counted in the first timed run.
+With `--dense <n,…>` (since 0.3.26) it measures only the dense plan of `ext(p)` against the
+joins, for each size: the linear closure of a ring of `--parts <k>` parts (default 16, each
+node with an edge to every node of the next part, a round per part) and of a random
+relation of `--density <percent>` of the pairs (default 5), first by the joins on `cores`
+(where they stay under the engine's limit on the rows of a table), then by the dense plan
+on each device (`cores`, the GPUs, `ane`, or those of `--device`). Every plan must give the
+same rows, rounds and inferences; it shows the time of the whole of `ext(p)` and of its
+rounds alone.
 
 Options of `ref run`: `--schedule round-robin` (the default; every execution it produces is
 fair) or `--schedule random:<seed>`, `--no-validate`, which turns off the check of
@@ -1882,7 +1890,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.26 (alpha), commit 64f96ba, specification v0.13.2
+streamlog 0.3.27 (alpha), commit d26dbca, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

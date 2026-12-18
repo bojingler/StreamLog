@@ -851,6 +851,20 @@ fn bench_counts_the_inferences_it_reports_and_every_device_agrees() {
     assert_eq!(counts(rows[0]), counts(rows[1]), "{}", ran.stdout);
     assert_eq!(streamlog(&["bench", "--device", "abacus"], "").status, 64);
     assert_eq!(streamlog(&["bench", "--runs", "0"], "").status, 64);
+    // The dense part (0.3.26): the joins and the dense plan agree on both graphs; a size the
+    // dense plan does not take is refused.
+    let ran =
+        streamlog(&["bench", "--dense", "40,70", "--runs", "1", "--device", "cores", "--device", "host"], "");
+    assert_eq!(ran.status, 0, "{}{}", ran.stdout, ran.stderr);
+    for graph in ["ring", "random"] {
+        for plan in ["joins", "dense cores", "dense host"] {
+            let shown = ran.stdout.lines().filter(|l| l.contains(graph) && l.contains(plan)).count();
+            assert_eq!(shown, 2, "{graph}, {plan}:\n{}", ran.stdout);
+        }
+    }
+    assert!(!ran.stdout.contains("bottom-up"), "only the dense part runs:\n{}", ran.stdout);
+    assert_eq!(streamlog(&["bench", "--dense", "0"], "").status, 64);
+    assert_eq!(streamlog(&["bench", "--dense", "16385"], "").status, 64);
     // A device that this machine does not have ends the command before anything is measured.
     if !available().iter().any(|d| d == "cuda") {
         let ran = streamlog(&["bench", "--device", "cuda"], "");
