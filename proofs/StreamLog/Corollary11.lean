@@ -1417,9 +1417,10 @@ returns, at `⟨r̄ₙ ; 0⟩`, with any steps of other tasks interleaved:
   a variable-free `uθ`, of the type `u` has, under `Δ'`;
 * `θ` realizes the post-call context `Γ ⊕ g(out(ē))` under `Δ'`.
 
-No maximality is assumed. The tracking (`OwnStep`) carries the freshness
-convention; `bstep_sound` turns a step of the body into a step of the task. -/
-theorem corollary1_1 {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State} {Pis : Ident → PCtx}
+No maximality is assumed. This form takes any execution along which the
+invariant `TGood` holds (`hpres`): tracked executions (`corollary1_1`), and
+those that also rename the tuple apart (`Lifting.lean`). -/
+theorem corollary1_1_of {P : Program} {Δ : NCtx} {S : State} {Pis : Ident → PCtx}
     (hw : WTW P Δ S Pis) {i : Ident} {q : Ref} {es : List Actual} {Pc : Proc}
     {xs : List Var} {τs : List Ty} {Γ : Ctx} (hU : Γ.AllU)
     (hi : S.T i = some ⟨.act (.call q es) Pc, .run⟩)
@@ -1427,7 +1428,9 @@ theorem corollary1_1 {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State} {Pis : Id
     (hdom : ∀ x, Γ x ≠ none ↔ x ∈ xs) (hxτ : TyL P.D Δ Γ (xs.map Term.var) τs)
     {sig : List ParamTy} (hsig : P.D.HasProcSig q sig)
     {Sₙ : State} {rₙ : List Term}
-    (hexec : TExec P i xs Pc S (xs.map Term.var) (.act (.call q es) .nil) Sₙ rₙ .nil) :
+    (hpres : ∀ {outs : List Term} {Δ₀ : NCtx}, (∀ x, x ∈ Term.varsL outs → x ∈ xs) →
+      TGood P i xs τs outs Pc Δ₀ S (xs.map Term.var) (.act (.call q es) .nil) →
+      TGood P i xs τs outs Pc Δ₀ Sₙ rₙ .nil) :
     ∃ Δ' : NCtx, Δ.Le Δ' ∧ WT P Δ' Sₙ ∧
       (∃ s, Sₙ.T i = some ⟨Pc.subst (Subst.zip xs rₙ), s⟩) ∧
       (∀ u, u ∈ pOuts sig es → (u.subst (Subst.zip xs rₙ)).vars = [] ∧
@@ -1484,7 +1487,7 @@ theorem corollary1_1 {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State} {Pis : Id
     have hg₀ : TGood P i xs τs (pOuts sig' es) Pc Δ S (xs.map Term.var) (.act (.call q es) .nil) :=
       ⟨Δ, Pis, Pi₀, .run, NCtx.Le.refl Δ, hw, hi₀, hinv₀⟩
     -- the return
-    obtain ⟨Δ', Pis', Pi, s, hle, hw', hiₙ, hinv⟩ := hexec.good hP hxs hlenτ hg₀
+    obtain ⟨Δ', Pis', Pi, s, hle, hw', hiₙ, hinv⟩ := hpres hxs hg₀
     obtain ⟨Γ', hU', htyₙ, hr, _, _⟩ := hinv
     have hlenₙ : xs.length = rₙ.length := by rw [hlenτ, hr.length]
     have hObl : ∀ z, ¬ Obl xs (pOuts sig' es) rₙ z := by
@@ -1566,5 +1569,38 @@ theorem corollary1_1 {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State} {Pis : Id
             have e : τ₀ = τ := (Prod.mk.inj (Option.some.inj hx)).1
             rw [← e]
             exact htyped x τ₀ m₀ hΓ
+
+/-- **Corollary 1.1 (Ground outputs on normal return).** The entry
+configuration `Δ ⊢ S` has task `i` in status `run` with process `q(ē) . P`,
+typed under an all-`ᵘ` context `Γ` whose domain the entry variables `x̄ : τ̄`
+enumerate. For every tracked execution prefix from `⟨x̄ ; q(ē) . 0⟩` that
+returns, at `⟨r̄ₙ ; 0⟩`, with any steps of other tasks interleaved:
+
+* the final state is well-typed under a world `Δ'` that extends `Δ`, and the
+  task stands at `P[x̄ ↦ r̄ₙ]`;
+* with the return map `θ = [x̄ ↦ r̄ₙ]`, every output actual `u ∈ out(ē)` gives
+  a variable-free `uθ`, of the type `u` has, under `Δ'`;
+* `θ` realizes the post-call context `Γ ⊕ g(out(ē))` under `Δ'`.
+
+No maximality is assumed. The tracking (`OwnStep`) carries the freshness
+convention; `bstep_sound` turns a step of the body into a step of the task.
+`Lifting.lean` extends it to every execution (`corollary1_1_every`). -/
+theorem corollary1_1 {P : Program} (hP : P.Ok) {Δ : NCtx} {S : State} {Pis : Ident → PCtx}
+    (hw : WTW P Δ S Pis) {i : Ident} {q : Ref} {es : List Actual} {Pc : Proc}
+    {xs : List Var} {τs : List Ty} {Γ : Ctx} (hU : Γ.AllU)
+    (hi : S.T i = some ⟨.act (.call q es) Pc, .run⟩)
+    (hty : Typed P.D VSet.empty Γ Δ (Pis i) (.act (.call q es) Pc))
+    (hdom : ∀ x, Γ x ≠ none ↔ x ∈ xs) (hxτ : TyL P.D Δ Γ (xs.map Term.var) τs)
+    {sig : List ParamTy} (hsig : P.D.HasProcSig q sig)
+    {Sₙ : State} {rₙ : List Term}
+    (hexec : TExec P i xs Pc S (xs.map Term.var) (.act (.call q es) .nil) Sₙ rₙ .nil) :
+    ∃ Δ' : NCtx, Δ.Le Δ' ∧ WT P Δ' Sₙ ∧
+      (∃ s, Sₙ.T i = some ⟨Pc.subst (Subst.zip xs rₙ), s⟩) ∧
+      (∀ u, u ∈ pOuts sig es → (u.subst (Subst.zip xs rₙ)).vars = [] ∧
+        ∀ τ, HasTy P.D Δ Γ u τ → HasTy P.D Δ' Ctx.empty (u.subst (Subst.zip xs rₙ)) τ) ∧
+      ∃ Γ' : Ctx, Realizes P.D Δ' PCtx.empty (Subst.zip xs rₙ)
+        (Γ.mark (Term.varsL (pOuts sig es))) Γ' :=
+  have hlenτ : xs.length = τs.length := by simpa using hxτ.length
+  corollary1_1_of hw hU hi hty hdom hxτ hsig (fun hxs hg => hexec.good hP hxs hlenτ hg)
 
 end StreamLog

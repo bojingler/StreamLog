@@ -606,10 +606,10 @@ scale*).
 
 **Proofs.** The process layer, first for the calculus as it is, so that the proof shows
 what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since
-`0.3.5` and `0.3.6`, Corollary 1.1 (ground outputs on normal return) since `0.3.12` for
-executions tracked as its statement says. Next, the lifting (L1)–(L3) that gives every
-execution its tracking; then all of them with failure and capabilities in transit. That
-completes §6, item 8.
+`0.3.5` and `0.3.6`, Corollary 1.1 (ground outputs on normal return) since `0.3.12`, and
+since `0.3.29` for every execution, by the lifting (L1)–(L3) that gives each one its
+tracking. Next, all of them with failure and capabilities in transit, before `0.4.0`
+(*Decided*, item 38). That completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 
@@ -942,6 +942,11 @@ user and, where it reached the language, by specification v0.11:
     to machine, so the runtime tunes in at startup: it measures the engines it finds and
     decides the basic routing parameters of the scheduler from that, such as the size from
     which dense rounds go to a GPU and which members of `xpu` take which batches.
+38. **All proofs before 0.4.0**, decided by the owner on 2026-12-18: the release `0.4.0`
+    waits until the process layer is proved for v0.13 as well. First Corollary 1.1 for
+    every execution (the lifting, `0.3.29`); then Lemma 11 and Theorems 1 to 3 with ends,
+    capabilities in messages and groups, and Theorem 3(c) with clause (iii) of fairness,
+    each part pushed on its own; then the release round.
 
 ## Standing work
 

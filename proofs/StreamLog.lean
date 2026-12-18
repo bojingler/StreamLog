@@ -61,3 +61,4 @@ import StreamLog.Theorem3
 import StreamLog.Theorem2
 import StreamLog.Theorem3c
 import StreamLog.Corollary11
+import StreamLog.Lifting

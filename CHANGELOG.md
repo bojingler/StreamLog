@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.28` (2026-12-18), the twenty-eighth push after the release `0.3.0`; `0.3.27` to
+Version `0.3.29` (2026-12-18), the twenty-ninth push after the release `0.3.0`; `0.3.28` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -37,7 +37,61 @@ which corrects erratum E6, and puts the browser page online; `0.3.24` replays ev
 dense plan of `ext(p)`; `0.3.26` adds the Apple Neural Engine for its products, their
 placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure;
 `0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
-timed run with CUDA on the Linux machine.
+timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for every execution
+(the lifting); the proofs of v0.13 come next, before `0.4.0`.
+
+### Added (0.3.29)
+
+- **Corollary 1.1 for every execution** (`proofs/StreamLog/Lifting.lean`, register D15),
+  the lifting (L1)–(L3) in Lean. `0.3.12` proved the corollary for executions that carry
+  the tracked call under the freshness convention. Now every execution has such a
+  tracking: the convention restricts the bookkeeping, not the executions.
+  - **Every rule rewrites the head** (`lstep_body`, the converse of `bstep_sound`). A step
+    of the represented process `B ▹ P[x̄ ↦ r̄]` is a step of the body that applies its
+    substitution to the continuation, when the body is not `0` and can return. So every
+    step of the task except R-ERROR is a step of the call (`tstep_own`). Its new
+    variables are fresh for the process, but maybe not for the tuple.
+  - **The lifting** (`UExec.lift`): every execution prefix of that kind has a tracked one
+    through the same states.
+    - The specification lifts by choosing another new variable, which gives the same task
+      up to a renaming. With tasks as raw terms, the mechanization instead moves the
+      tuple's variables that occur neither in the body nor in the continuation above
+      every variable in sight (`Subst.apart`).
+    - That leaves the represented task, and so the state, as it is. It keeps the
+      invariant of the corollary (`TGood.reapart`), because the obligations of the body
+      lie in the body (`Typed.obl_vars`).
+    - The two tuples agree on every variable of `P`.
+  - **The statement** (`corollary1_1_every`): for every such execution that returns, the
+    conclusions of the corollary hold for the return map of the lifted tracking, which
+    represents the same final task.
+  - **Hypotheses.**
+    - `Program.Ok`, as before.
+    - For `tstep_own`, the conditions of §1.7 under which the sketch's
+      `(B ▹ P')θ' = Bθ' ▹ P'θ'` holds: the binders of the body apart from the
+      continuation, no promise variable in the continuation, and the substitutions of the
+      body's steps leaving the binders of `P` alone.
+    - (L2), uniqueness up to renaming, is not needed for the conclusions and is not
+      mechanized.
+
+### Changed (0.3.29)
+
+- **ROADMAP, *Decided*, item 38: all proofs before `0.4.0`** (the owner, 2026-12-18). The
+  release waits until the process layer is proved for v0.13 as well: Lemma 11 and
+  Theorems 1 to 3 with ends, capabilities in messages and groups, and Theorem 3(c) with
+  clause (iii) of fairness, each part pushed on its own.
+- `corollary1_1` is now derived from `corollary1_1_of`, which takes any execution along
+  which the invariant of the sketch holds.
+
+### Verified (0.3.29)
+
+- I ran these on the final sources, on studio1, while ManyTalk's timed runs held the Mac.
+  `lake build` builds 132 jobs with no warning. No `sorry`, `admit`, `native_decide` or
+  `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant of the development (5,923 constants: 2,814
+  theorems and 2,371 definitions) finds only `propext`, `Classical.choice` and
+  `Quot.sound`.
+- No Rust code changed, only the version. I ran no Rust build or test for this push; CI
+  runs them.
 
 ### Changed (0.3.28)
 
