@@ -1156,6 +1156,52 @@ fn eager_inputs_are_taken_while_the_program_still_moves() {
     }
 }
 
+/// `--inputs eager` (fixed in 0.3.26): an input taken after the runtime has reported
+/// quiescence, and before the run loop has read that report, makes the report stale. Taken
+/// as quiescent, it read the end of the input and ended a run that was still going, so its
+/// last outputs were lost (status 4, "the state was not quiescent"). With a computation
+/// short enough that its output and the report come before the input line, that happened on
+/// every run (400 of 400 on the Linux machine); the test above, whose computation is long,
+/// met it only under load. Both outputs must come, in either order.
+#[test]
+fn eager_inputs_lose_no_output_when_the_input_comes_after_quiescence() {
+    for (n, runs) in [(0, 20), (50, 10), (500, 10)] {
+        let file = program(
+            &format!("eager-{n}.sl"),
+            &format!(
+                "Ext: ask : ch(int),  out : ch(int)\n\
+                 proc spin : +int\n\
+                 spin(n) :- if ord::eq(n, 0) then out⟨0⟩ . 0 else (∃m:int) once int::sub(n, 1, m) . spin(m) . 0\n\
+                 P₀ = spawn spin({n}) . ask(x) . out⟨x⟩ . 0\n"
+            ),
+        );
+        for _ in 0..runs {
+            let ran = run(
+                &["run"],
+                &file,
+                &["--inputs", "eager", "--io", "json"],
+                "{\"channel\": \"ask\", \"value\": 7}\n",
+            );
+            assert_eq!(ran.status, 0, "spin({n}): {}{}", ran.stdout, ran.stderr);
+            let mut lines: Vec<&str> = ran.stdout.lines().collect();
+            lines.sort_unstable();
+            assert_eq!(
+                lines,
+                ["{\"channel\": \"out\", \"value\": 0}", "{\"channel\": \"out\", \"value\": 7}"],
+                "spin({n}): {}",
+                ran.stderr
+            );
+            let text = run(&["run"], &file, &["--inputs", "eager"], "ask?7\n");
+            assert_eq!(text.status, 0, "spin({n}), text: {}{}", text.stdout, text.stderr);
+            assert!(
+                text.stdout.contains("out!7") && text.stdout.contains("out!0"),
+                "spin({n}): {}",
+                text.stdout
+            );
+        }
+    }
+}
+
 /// The module `host` (0.3.13, W3 slice 3): `run` and `ref run` answer its requests. Random
 /// numbers repeat with `--seed`; the arguments are those after `--`; an environment variable
 /// is read only with `--allow-env`; and a clock reading is not held up by a timer that is

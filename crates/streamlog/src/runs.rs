@@ -428,6 +428,12 @@ impl Lines<'_> {
     }
 }
 
+/// Whether the parallel runtime is quiescent now: no task can move, some task waits for an
+/// input, and the run has neither halted nor been stopped.
+fn still_quiescent(census: &streamlog_pim::Census) -> bool {
+    census.active == 0 && census.parked > 0 && census.halted.is_none() && census.stopped.is_none()
+}
+
 /// An input line read as an input event `c?v`: `None` for a blank line or a comment, and
 /// the reason if the line is not an input of the program.
 pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, String> {
@@ -722,6 +728,12 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                     Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
                     _ => out.event(&label),
                 },
+                // A report of quiescence that an input offered since (`--inputs eager`) has
+                // made stale: the run moved on, and the runtime reports again when it is
+                // quiescent again or halts. Taken as quiescent, it would read the next input
+                // for no receiver, and at the end of the input end a run that was still
+                // going (seen under load: the last outputs lost, status 4).
+                Event::Quiescent if !still_quiescent(&machine.census()) => {}
                 // Quiescent: only the environment can move the program on.
                 Event::Quiescent => match env.next_input(&machine.receiving()) {
                     Some((c, v)) => match machine.offer(&c, &v) {
