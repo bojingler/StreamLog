@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.32` (2026-12-18), the thirty-second push after the release `0.3.0`; `0.3.31`
+Version `0.3.33` (2026-12-18), the thirty-third push after the release `0.3.0`; `0.3.32`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -40,7 +40,35 @@ placement on `xpu`, the case at 16,384 constants and a contract case with a dens
 timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for every execution
 (the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
 with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11, and
-`0.3.32` its configuration typing and Theorem 1.
+`0.3.32` its configuration typing and Theorem 1, and `0.3.33` derives the hypotheses of
+Lemma 11 from that typing.
+
+### Added (0.3.33)
+
+- **Lemma 11 in every well-typed state** (`lemma11_wt`, `lemma11_closed_wt`,
+  `lemma11_abandoned_wt`, `proofs/StreamLog/NamesOk13.lean`). The hypotheses that 0.3.31
+  left open are now consequences of the typing:
+  - `State13.NamesOk` holds in every well-typed state of v0.13 (`WTW13U.namesOk`).
+  - The names of `Ext` are channels, so no future, mailbox or end has one.
+  - The names of a search status are names of the task's process or of `Ext`
+    (`trav_names`). The reason: an invariant of the reference traversal. A clause body is
+    typed in the empty world. A completion of a built-in and the value of an aggregate are
+    values of name-free types, which have no names (`HasTy.names_nameFree`). And an mgu
+    brings no name its problem lacks.
+  - `Program.NamesOk` follows from `Program.Ok` (`Program.namesOk`). The free names of a
+    typed process lie in its world (`Typed.fn_dom`), so a procedure body has only names of
+    `Ext`.
+  - The rows of `ext(p)` stay a hypothesis on that parameter (`Program.BulkNames`), as
+    their types do (`bulkTyped`).
+- Hypotheses (P\*): `Program.Ok` and `Program.BulkNames`.
+
+### Verified (0.3.33)
+
+- I ran these on the final sources, on studio1. `lake build` builds 154 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant (7,187: 3,442 theorems and 2,836 definitions)
+  finds only `propext`, `Classical.choice` and `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.32)
 

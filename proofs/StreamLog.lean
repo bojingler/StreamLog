@@ -72,3 +72,4 @@ import StreamLog.Settle13
 import StreamLog.RegressionWT13
 import StreamLog.Pres13Aux
 import StreamLog.Preservation13
+import StreamLog.NamesOk13
