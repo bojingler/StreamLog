@@ -732,6 +732,7 @@ impl Suite<'_> {
         self.table(&["fixtures/contract.sl"], "contract/cases.txt")?;
         self.file("C7", "fixtures/contract.sl", "contract/C7.sl")?;
         self.file("C8", "fixtures/contract.sl", "contract/C8.sl")?;
+        self.file("C14", "fixtures/contract.sl", "contract/C14.sl")?;
         self.bulk_table(&["fixtures/bulk.sl"], "bulk/cases.txt", PREFIX)?;
         let v012 = ["fixtures/bulk.sl", "fixtures/bulk-v012.sl"];
         self.bulk_table(&v012, "bulk/cases-v012.txt", &format!("{PREFIX} {PREFIX_V012}"))?;

@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.3.25`, twenty-five pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.26`, twenty-six pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
@@ -103,7 +103,7 @@ program that is accepted keeps its meaning.
 | Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N67 of §2.6 and the notation cases O1–O41 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12, and the channel ends, capabilities in messages, `on` and groups of v0.13 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B46, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`, and both steps of a send on a channel abandoned but not plainly so, R39) included, with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B46 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked |
-| **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows |
+| **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets, and the instances of predicates with relation arguments, are computed on the CPU (at load, or when a request first names the instance) and read as tables, an instance with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows. A recursion over a dense binary relation runs its rounds as products of bit matrices, on the Apple Neural Engine too (`ane`, through Core ML) |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work; for 0.4 so far JSON at the boundary, eager inputs, the library module `host` (the clock, cancellable timers, random numbers, arguments, environment variables and files, each granted on the command line), counters, the view of the batches, record and replay (of every program, those that use the host included), and an inspector in the workspace server |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
@@ -469,6 +469,7 @@ same.
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC); `cuda:1`, `cuda:2`, … on further GPUs |
+| `ane` | On a Mac with Apple silicon: the products of the dense plan on the Neural Engine, through Core ML; everything else as on `cores` |
 | `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`, and timed exactly as fast as `cores` (see *Speed*), so not the default |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |

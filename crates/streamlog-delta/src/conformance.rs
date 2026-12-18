@@ -7,7 +7,7 @@
 //! test suite and from the command line on the hardware at hand.
 
 use crate::columnar::ColumnEngine;
-use crate::datalog::{Aggregate, Atom, Dense, Rule, Rules, Slot, evaluate, naive, strata};
+use crate::datalog::{Aggregate, Atom, DENSE_MAX, Dense, Rule, Rules, Slot, evaluate, naive, strata};
 use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
@@ -716,9 +716,122 @@ fn dense_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// A product at a size where the Neural Engine runs it (1100 constants: Core ML's plan put
+/// every size from 1024 on there in the test slice; the last element of a row padded), the
+/// rows of `a` sparse or dense, against `cpu`.
+fn product_large<D: Device>(d: &D, seed: u64) -> Result<(), String> {
+    let rng = &mut Rng::new(seed ^ 0x1a29_e000);
+    let n: usize = 1100;
+    let w = n.div_ceil(32);
+    let mut bits = |percent: &dyn Fn(usize) -> usize| -> Vec<u32> {
+        let mut m = vec![0u32; n * w];
+        for i in 0..n {
+            let p = percent(i);
+            for j in 0..n {
+                if rng.chance(p) {
+                    m[i * w + j / 32] |= 1 << (j % 32);
+                }
+            }
+        }
+        m
+    };
+    let a = bits(&|i| [0, 2, 50, 100][i % 4]);
+    let b = bits(&|_| 3);
+    let expected = Cpu.product(&a, &b, n)?;
+    let found = d.download(&d.product(&d.upload(&a)?, &d.upload(&b)?, n)?, n * w)?;
+    if found != expected {
+        let i = (0..n).find(|i| found[i * w..(i + 1) * w] != expected[i * w..(i + 1) * w]).unwrap_or(0);
+        return Err(format!("product (seed {seed}, n = {n}): row {i} differs from `cpu`'s"));
+    }
+    Ok(())
+}
+
+/// The case at the limit of the dense plan (A8), `n = 16,384` constants, where the Neural
+/// Engine adds its longest sums. Too large for `cpu` as the oracle of a random product, so
+/// its results are known in closed form:
+///
+/// - a product whose rows of `a` are empty, one bit, or all ones, and `b` random (about
+///   3 %) with column 0 all ones and column 1 all zeros: row `i` of the result is zero, row
+///   `k` of `b`, or the OR of every row of `b`;
+/// - `ext(p)` of `p(x, y) :- b(x, y)` and `p(x, z) :- p(x, y), p(y, z)` with the dense
+///   plan, where `b` is 256 cycles of 64 constants: every pair within a cycle, 1,048,576
+///   rows, in 8 rounds (path lengths doubling to 64, then a round that adds nothing).
+///
+/// On `host`, whose kernel scans all of a row of `a` for every element, it takes very long.
+pub fn check_dense_max<D: Device>(d: &D, seed: u64) -> Result<(), String> {
+    let n = DENSE_MAX;
+    let w = n.div_ceil(32);
+    let rng = &mut Rng::new(seed ^ 0xde45_e3a8);
+    // b: about 1/32 of the bits (the AND of five random words), column 0 set, column 1 clear
+    let mut b: Vec<u32> = (0..n * w).map(|_| (0..5).fold(u32::MAX, |x, _| x & rng.draw() as u32)).collect();
+    for k in 0..n {
+        b[k * w] = (b[k * w] | 1) & !2;
+    }
+    let mut a = vec![0u32; n * w];
+    let mut want = vec![0u32; n * w];
+    let mut all = vec![0u32; w];
+    for k in 0..n {
+        all.iter_mut().zip(&b[k * w..(k + 1) * w]).for_each(|(x, y)| *x |= y);
+    }
+    for i in 0..n {
+        let (row, out) = (&mut a[i * w..(i + 1) * w], &mut want[i * w..(i + 1) * w]);
+        match i % 3 {
+            0 if i % 1024 == 0 => {
+                row.fill(u32::MAX);
+                out.copy_from_slice(&all);
+            }
+            0 | 2 => {
+                let k = (i * 7919 + 13 * (i % 3)) % n;
+                row[k / 32] |= 1 << (k % 32);
+                out.copy_from_slice(&b[k * w..(k + 1) * w]);
+            }
+            _ => {}
+        }
+    }
+    let found = d.download(&d.product(&d.upload(&a)?, &d.upload(&b)?, n)?, n * w)?;
+    if let Some(i) = (0..n).find(|i| found[i * w..(i + 1) * w] != want[i * w..(i + 1) * w]) {
+        return Err(format!("product at n = {n}: row {i} is not the one known"));
+    }
+    drop((a, b, found, want));
+
+    // the closure of 256 cycles of 64
+    let cycle = 64;
+    let mut rules = Rules { dense: Dense::Always, ..Rules::default() };
+    let rows = (0..n).map(|i| vec![constant(i), constant(i - i % cycle + (i + 1) % cycle)]).collect();
+    rules.tables.insert(Symbol::new("b"), rows);
+    rules.arity.insert(Symbol::new("b"), 2);
+    rules.arity.insert(Symbol::new("p"), 2);
+    let atom = |p: &str, x: usize, y: usize| Atom::new(&Symbol::new(p), vec![Slot::Var(x), Slot::Var(y)]);
+    rules.rules.push(Rule { head: atom("p", 0, 1), body: vec![atom("b", 0, 1)] });
+    rules.rules.push(Rule { head: atom("p", 0, 2), body: vec![atom("p", 0, 1), atom("p", 1, 2)] });
+    let found = evaluate(d, &rules).map_err(|why| format!("dense ext at n = {n}: {why}"))?;
+    let number = |t: &Term| match t {
+        Term::Ctor(c, _) => c.idx as usize,
+        _ => usize::MAX,
+    };
+    let p = found.ext.get(&Symbol::new("p")).map_or(&[][..], Vec::as_slice);
+    let expected = n * cycle;
+    if p.len() != expected || p.iter().any(|r| number(&r[0]) / cycle != number(&r[1]) / cycle) {
+        return Err(format!(
+            "dense ext at n = {n}: {} rows, not the {expected} of the cycles' closure",
+            p.len()
+        ));
+    }
+    if found.rounds != 8 {
+        return Err(format!("dense ext at n = {n}: {} rounds, not 8", found.rounds));
+    }
+    match found.components.iter().find_map(|c| c.dense.as_ref()) {
+        Some(dense) if dense.n == n => Ok(()),
+        other => Err(format!("dense ext at n = {n}: the dense plan was not taken at that size ({other:?})")),
+    }
+}
+
 /// Runs `rounds` rounds of every check, with inputs of at most `most` rows. Returns the
 /// number of rounds, or the first difference found.
 pub fn check<D: Device + Clone>(device: &D, seed: u64, rounds: usize, most: usize) -> Result<usize, String> {
+    if rounds > 0 {
+        product_large(device, seed)?;
+    }
     for round in 0..rounds as u64 {
         primitives_once(device, seed.wrapping_add(round), most)?;
         batches_once(device, seed.wrapping_add(round), most)?;

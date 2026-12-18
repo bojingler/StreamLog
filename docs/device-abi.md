@@ -204,6 +204,30 @@ The bits at `n` or beyond (the padding of the last element of a row) are ignored
 first matrix and zero in the result, whatever the second matrix holds there. `n = 0` gives
 an empty result; a matrix shorter than `n · w` elements is an error.
 
+**Products elsewhere** (since 0.3.26). A *multiplier* (`streamlog_delta::Multiplier`) is a
+device for `product` alone, its matrices on the host; every device is one
+(`Products`), and `WithProduct<D, M>` is a whole device with the primitives of `D` and the
+products of `M`. The device `ane` is `cores` with the products on the Apple Neural Engine
+(`crates/streamlog-devices/src/ane.rs`): a Core ML program of three operations,
+`cast(greater(matmul(a, b), 0), fp16)`, written by the program as the bytes of Core ML's
+model format, one per size class (`n` rounded up to 512, the matrices in the corner, zero
+around them), compiled from a file in a directory of the process that is removed once the
+model is loaded, and run with the compute units CPU and Neural Engine. It is exact on every
+unit: the inputs are 0 and 1, a sum of terms that are not negative is positive exactly when
+one term is, however it is rounded, and fp16 holds every sum of up to 16,384 ones. Core ML
+does not say where a prediction ran; `MLComputePlan` says beforehand where it will, and
+`Multiplier::takes` is true only for the sizes it plans on the Neural Engine (on the
+development machine from 1024 on; 512 on the CPU). The device is offered on macOS 14.4 or
+later (Core ML is loaded with `dlopen`, so an older system simply has no `ane`), where a
+Neural Engine is among Core ML's compute devices. The private interfaces below Core ML are
+not used.
+
+**Placement of the products.** On a single device a component's products run on that
+device. `xpu` gives them, by a fixed order, to the first of: its GPU members (in their
+order), `ane` if `takes` is true at that size, `cores`
+(`datalog::evaluate_placed`). The report of the component names the device
+(`DenseReport`, shown by `streamlog plan`). Placement by measured cost comes after 1.0.
+
 The engine builds everything else from these.
 
 **A batch** is the fixed sequence `matches`, `scan`, `compact` (the matching pairs),
@@ -351,12 +375,13 @@ How each is run:
 
 | Items | Command | What it does |
 | --- | --- | --- |
-| 1, and 2 on generated rules | `streamlog device check <name>` | 300 rounds by default: every primitive against `cpu` bit for bit, whole batches against the definition of an answer, `ext(p)` of generated rules against the definition |
+| 1, and 2 on generated rules | `streamlog device check <name>` | 300 rounds by default: every primitive against `cpu` bit for bit, whole batches against the definition of an answer, `ext(p)` of generated rules against the definition; one product at 1100 constants (where Core ML plans the Neural Engine), and a dense round every tenth round |
+| 1 and 2 at the limit of the dense plan | `streamlog device check <name> --dense-max` | Also a product at 16,384 constants whose result is known in closed form (rows of the first matrix empty, one bit or all ones; the longest sums of the Neural Engine), and the dense closure of 256 cycles of 64 constants (1,048,576 rows, 8 rounds) |
 | 2 on the fixture, 3, 4 | `streamlog conform --device <name>` | Every case of the specification; the device computes `ext(p)` of each program and evaluates its batches; the record must name the device, and a device failure fails the case |
 | 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
 
-The tests themselves were tested: a device with one of eighteen injected faults fails item 1
-for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
+The tests themselves were tested: a device with one of twenty-nine injected faults fails
+item 1 for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
 grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
 boundary between parts is crossed, on scoped threads and on the pool; six faults put by
 hand at those boundaries (a wrong base in `scan`, a wrong range in `compact`, a wrong first row in `unique` and in the
@@ -368,10 +393,11 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
 | `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
-| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` With `sl_product` (0.3.25), items 1 to 5 passed on 2026-12-18 on an Apple M3 Ultra (macOS 27.0); on the M4 Max not yet |
+| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` With `sl_product` (0.3.25), items 1 to 5 passed on 2026-12-18 on an Apple M3 Ultra (macOS 27.0), and on the M4 Max (macOS 27.3) the same day with 0.3.26, the case at 16,384 constants included |
 | `opencl` | The kernels through the OpenCL library of the system, loaded at run time (`OpenCL.dll` on Windows) | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter`. On an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09, again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On an NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01): items 1 to 5 passed on 2026-12-13, and again on 2026-12-16 with `sl_reduce` and `sl_arith`. macOS has deprecated OpenCL With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on the RTX 5090 |
 | `cuda`, `cuda:1`, … | The kernels through the CUDA driver API and NVRTC, loaded at run time (`nvcuda.dll` and the toolkit's `nvrtc64_*.dll` on Windows); one device per GPU, `cuda` the first | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09, the first time it ran (it was written without the hardware, and nothing in it had to change), again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On two NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01, NVRTC 13.0), as `cuda` and `cuda:1`: items 1 to 5 passed on 2026-12-13 on each, and again on 2026-12-16 with `sl_reduce` and `sl_arith` With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on both RTX 5090, as `cuda` and `cuda:1` |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
+| `ane` | `cores`, with the products of the dense plan on the Apple Neural Engine through Core ML (*Products elsewhere*); macOS 14.4 or later | **Conforming** on the development machine (Apple M4 Max, 16-core Neural Engine, macOS 27.3): items 1 to 5 passed on 2026-12-18 (0.3.26), with the product at 1100 constants that Core ML plans on the Neural Engine, the case at 16,384 constants (`--dense-max`) and C14. Core ML's plan there: 512 on the CPU, 1024 to 16,384 on the Neural Engine. At 16,384 a product took about 88 s on the Neural Engine (untimed; 22 ms at 4096), so `device check ane --dense-max` takes some 20 minutes |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them; the products of the dense plan on the first GPU, then `ane`, then `cores` | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.

@@ -1,8 +1,8 @@
-% Contract cases C1–C13, over fixtures/contract.sl (C7 and C8 are in files of their own). They are NOT cases of the specification.
+% Contract cases C1–C14, over fixtures/contract.sl (C7, C8 and C14 are in files of their own). They are NOT cases of the specification.
 % Each pins down one clause of the implementation contract (specification §5, F2, F4 and F6)
 % or of a rule of §3 that the normative suites leave to a single waiter, a single message or
 % a single owner. The required events of each case are those the reference machine produces:
-% under every interleaving for C1–C9 and C13, and under its round-robin scheduler for C10–C12, which
+% under every interleaving for C1–C9, C13 and C14, and under its round-robin scheduler for C10–C12, which
 % never end and are stopped when the event has been seen (as S6 is).
 % name | what it tests | initial process | script
 C1 | F6: a bind wakes every waiter of the future | (νφ:int) spawn show(φ) . spawn show(φ) . spawn show(φ) . go(x) . (φ! := x) . 0 | quiescent in(go, 5) out!5 out!5 out!5 ✓

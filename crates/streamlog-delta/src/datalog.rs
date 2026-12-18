@@ -58,8 +58,8 @@
 
 use crate::columnar::Dictionary;
 use crate::device::{
-    ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, NE, NONE, Res,
-    SAME, SUB, SUM, ZERO,
+    ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
+    NONE, Products, Res, SAME, SUB, SUM, ZERO,
 };
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -725,8 +725,18 @@ pub struct ComponentReport {
     pub preds: Vec<Symbol>,
     pub site: usize,
     pub rounds: Vec<RoundReport>,
-    /// The size of the domain if the component took the dense plan (A8).
-    pub dense: Option<usize>,
+    /// The dense plan, if the component took it (A8).
+    pub dense: Option<DenseReport>,
+}
+
+/// The dense plan of a component as it ran (A8).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DenseReport {
+    /// The size of the domain: the matrices are `n × n`.
+    pub n: usize,
+    /// The device of its products: the component's own, or the first of the list of
+    /// [`evaluate_placed`] that takes products of this size.
+    pub products: String,
 }
 
 /// An atom of a rule, ready for the device.
@@ -1458,6 +1468,19 @@ pub fn evaluate_spread(sites: &[Site<'_>], rules: &Rules) -> Res<Evaluation> {
 
 /// As [`evaluate_spread`], with a limit on the rows of a table on a device.
 pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -> Res<Evaluation> {
+    evaluate_placed(sites, &[], rules, limit)
+}
+
+/// As [`evaluate_spread_within`], the products of the dense plan (A8) placed by a fixed
+/// order: each component that takes the plan has them computed by the first of `dense` that
+/// takes products of its size ([`Multiplier::takes`]), or by its own site's device if none
+/// does or the list is empty. Every multiplier must be exact, as every device must.
+pub fn evaluate_placed(
+    sites: &[Site<'_>],
+    dense: &[&dyn Multiplier],
+    rules: &Rules,
+    limit: usize,
+) -> Res<Evaluation> {
     if sites.is_empty() {
         return Err("there is no device to evaluate on".into());
     }
@@ -1595,7 +1618,7 @@ pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -
         }
         let results = concurrently(ready.len(), |k| {
             let c = ready[k];
-            site(k).component(limit, rules, &own[c], &reads[c], &components[c].preds)
+            site(k).component(limit, rules, &own[c], &reads[c], &components[c].preds, dense)
         });
         // The first failure, in the order of the components: the same whatever the threads.
         let mut next = Vec::new();
@@ -1717,7 +1740,8 @@ trait Place: Sync {
         own: &[&Compiled],
         reads: &BTreeSet<&Symbol>,
         preds: &[Symbol],
-    ) -> Res<(usize, u64, Vec<RoundReport>, Option<usize>)>;
+        dense: &[&dyn Multiplier],
+    ) -> Res<(usize, u64, Vec<RoundReport>, Option<DenseReport>)>;
 }
 
 /// A device for [`evaluate_spread`], with the tables that are put on it, and its speed.
@@ -1772,7 +1796,8 @@ impl<D: Device> Place for Held<'_, D> {
         own: &[&Compiled],
         reads: &BTreeSet<&Symbol>,
         preds: &[Symbol],
-    ) -> Res<(usize, u64, Vec<RoundReport>, Option<usize>)> {
+        dense: &[&dyn Multiplier],
+    ) -> Res<(usize, u64, Vec<RoundReport>, Option<DenseReport>)> {
         // The relations it reads are complete, and the lock is not held while it runs. Only
         // those are taken: all the tables held here would make a chain quadratic.
         let known: BTreeMap<Symbol, Table<D>> = {
@@ -1780,7 +1805,7 @@ impl<D: Device> Place for Held<'_, D> {
             reads.iter().filter_map(|&p| Some((p.clone(), tables.get(p)?.clone()))).collect()
         };
         let (relations, rounds, inferences, report, dense) =
-            component(self.device, limit, rules, own, &known, preds)?;
+            component(self.device, limit, rules, own, &known, preds, dense)?;
         self.tables().extend(relations);
         Ok((rounds, inferences, report, dense))
     }
@@ -1872,9 +1897,9 @@ fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
 }
 
 /// What evaluating a component gives: the relations of its predicates (ascending and
-/// distinct), its rounds, its inferences, what each round did, and the size of the domain
-/// if it took the dense plan.
-type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64, Vec<RoundReport>, Option<usize>);
+/// distinct), its rounds, its inferences, what each round did, and its dense plan if it
+/// took one.
+type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64, Vec<RoundReport>, Option<DenseReport>);
 
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete.
@@ -1885,10 +1910,11 @@ fn component<D: Device>(
     own: &[&Compiled],
     known: &BTreeMap<Symbol, Table<D>>,
     preds: &[Symbol],
+    placed: &[&dyn Multiplier],
 ) -> Res<Evaluated<D>> {
     if rules.dense != Dense::Never
         && let [p] = preds
-        && let Some(done) = dense(device, limit, rules, own, known, p)?
+        && let Some(done) = dense(device, limit, rules, own, known, p, placed)?
     {
         return Ok(done);
     }
@@ -2106,6 +2132,7 @@ fn dense<D: Device>(
     own: &[&Compiled],
     known: &BTreeMap<Symbol, Table<D>>,
     p: &Symbol,
+    placed: &[&dyn Multiplier],
 ) -> Res<Option<Evaluated<D>>> {
     if rules.arity.get(p) != Some(&2) || kinds(rules, p).iter().any(|k| *k != Kind::Rank) {
         return Ok(None);
@@ -2183,14 +2210,11 @@ fn dense<D: Device>(
     }
     let index = |c: u32| domain.binary_search(&c).expect("a constant of the domain");
     let matrix = |ps: &[(u32, u32)]| Bits::of(n, ps.iter().map(|&(a, b)| (index(a), index(b))));
-    let factors: BTreeMap<&Symbol, (Bits, D::Buffer)> = others
-        .iter()
-        .map(|(e, ps)| {
-            let m = matrix(ps);
-            let up = device.upload(&m.data)?;
-            Ok((*e, (m, up)))
-        })
-        .collect::<Res<_>>()?;
+    let factors: BTreeMap<&Symbol, Bits> = others.iter().map(|(e, ps)| (*e, matrix(ps))).collect();
+    // The products go to the first device of the list that takes them at this size, or else
+    // to the component's own device.
+    let own_products = Products(device);
+    let on: &dyn Multiplier = placed.iter().copied().find(|m| m.takes(n)).unwrap_or(&own_products);
 
     let mut full = matrix(&start);
     let mut delta = matrix(&start);
@@ -2201,34 +2225,35 @@ fn dense<D: Device>(
         inferences: run.inferences,
         time: started.elapsed(),
     }];
-    let product = |a: &D::Buffer, b: &D::Buffer| -> Res<Vec<u32>> {
-        let w = n.div_ceil(32);
-        device.download(&device.product(a, b, n)?, n * w)
+    let product = |a: &Bits, b: &Bits| -> Res<Vec<u32>> {
+        let c = on.product(&a.data, &b.data, n)?;
+        if c.len() == a.data.len() {
+            Ok(c)
+        } else {
+            Err(format!("product: {} gave {} elements, not {}", on.name(), c.len(), a.data.len()))
+        }
     };
     while delta.count() > 0 {
         let started = std::time::Instant::now();
-        let d = device.upload(&delta.data)?;
-        let f = if shapes.contains(&Shape::Square) { Some(device.upload(&full.data)?) } else { None };
         let mut candidates = vec![0u32; full.data.len()];
         let mut joined = 0;
         let mut add = |c: Vec<u32>| candidates.iter_mut().zip(c).for_each(|(x, y)| *x |= y);
         for s in &shapes {
             match s {
                 Shape::Right(e) => {
-                    let (m, up) = &factors[e];
+                    let m = &factors[e];
                     joined += joined_rows(&delta, m);
-                    add(product(&d, up)?);
+                    add(product(&delta, m)?);
                 }
                 Shape::Left(e) => {
-                    let (m, up) = &factors[e];
+                    let m = &factors[e];
                     joined += joined_rows(m, &delta);
-                    add(product(up, &d)?);
+                    add(product(m, &delta)?);
                 }
                 Shape::Square => {
-                    let f = f.as_ref().expect("uploaded for a square");
                     joined += joined_rows(&delta, &full) + joined_rows(&full, &delta);
-                    add(product(&d, f)?);
-                    add(product(f, &d)?);
+                    add(product(&delta, &full)?);
+                    add(product(&full, &delta)?);
                 }
             }
         }
@@ -2252,7 +2277,8 @@ fn dense<D: Device>(
     data.extend(rows.iter().map(|(i, _)| domain[*i]));
     data.extend(rows.iter().map(|(_, j)| domain[*j]));
     let table = Table { data: Arc::new(device.upload(&data)?), rows: rows.len(), cols: 3 };
-    Ok(Some((vec![(p.clone(), table)], rounds, inferences, report, Some(n))))
+    let placed = DenseReport { n, products: on.name().to_string() };
+    Ok(Some((vec![(p.clone(), table)], rounds, inferences, report, Some(placed))))
 }
 
 /// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads

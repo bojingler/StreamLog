@@ -1,9 +1,7 @@
 //! The Metal device: the kernels of `streamlog-delta` on an Apple GPU.
 //!
 //! Metal is an Objective-C API. This module talks to it through the Objective-C runtime
-//! directly: a message is sent by calling `objc_msgSend` through a function pointer of
-//! the exact C type of the method, which is how compiled Objective-C does it. The module
-//! needs about twenty methods, and it has no dependency.
+//! directly ([`crate::objc`]). It needs about twenty methods, and it has no dependency.
 //!
 //! **Ownership.** Objects returned by `MTLCreateSystemDefaultDevice`, by a method whose
 //! name begins with `new`, or by `alloc`/`init` are owned by the caller; [`Object`]
@@ -16,23 +14,11 @@
 //! serializes every launch, upload and download: nothing reads a buffer while a kernel
 //! may write it.
 
-use std::ffi::{CStr, CString, c_char, c_void};
+use crate::objc::{Id, Object, Pool, describe, ns_string, send, text_of};
+use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::Launcher;
-
-type Id = *mut c_void;
-type Sel = *const c_void;
-
-#[link(name = "objc")]
-unsafe extern "C" {
-    /// Never called at this type: every call goes through a pointer of the method's type.
-    unsafe fn objc_msgSend();
-    unsafe fn sel_registerName(name: *const c_char) -> Sel;
-    unsafe fn objc_getClass(name: *const c_char) -> Id;
-    unsafe fn objc_autoreleasePoolPush() -> *mut c_void;
-    unsafe fn objc_autoreleasePoolPop(pool: *mut c_void);
-}
 
 #[link(name = "Metal", kind = "framework")]
 unsafe extern "C" {
@@ -40,11 +26,8 @@ unsafe extern "C" {
 }
 
 // `MTLCreateSystemDefaultDevice` finds no device in a command-line program on some
-// machines unless CoreGraphics is loaded; Foundation has NSString and NSError.
+// machines unless CoreGraphics is loaded.
 #[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {}
-
-#[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {}
 
 /// `MTLSize`.
@@ -54,97 +37,6 @@ struct Size {
     width: usize,
     height: usize,
     depth: usize,
-}
-
-/// Sends a message: `send!(obj, c"selector:with:", arg: Type, …) -> Ret`.
-///
-/// The caller guarantees that `obj` is a live object (or null: a message to nil returns
-/// zero) that responds to the selector with exactly this C signature.
-macro_rules! send {
-    ($obj:expr, $sel:expr $(, $arg:expr => $ty:ty)* ; $ret:ty) => {{
-        let f: unsafe extern "C" fn(Id, Sel $(, $ty)*) -> $ret =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        f($obj, sel_registerName($sel.as_ptr()) $(, $arg)*)
-    }};
-}
-
-/// An Objective-C object that this program owns one reference to.
-struct Object(Id);
-
-impl Drop for Object {
-    fn drop(&mut self) {
-        // SAFETY: the object is live, because this value owns a reference to it, and
-        // every object responds to `release`, which takes no argument and returns nothing.
-        unsafe { send!(self.0, c"release"; ()) }
-    }
-}
-
-// SAFETY: the objects kept in an `Object` are devices, command queues, libraries, pipeline
-// states and buffers. Metal documents the first four as usable from any thread; the
-// memory of a buffer is only touched under the lock of its device (see the module text).
-unsafe impl Send for Object {}
-// SAFETY: as above.
-unsafe impl Sync for Object {}
-
-/// An autorelease pool for the current scope.
-struct Pool(*mut c_void);
-
-impl Pool {
-    fn new() -> Pool {
-        // SAFETY: pushing a pool has no precondition.
-        Pool(unsafe { objc_autoreleasePoolPush() })
-    }
-}
-
-impl Drop for Pool {
-    fn drop(&mut self) {
-        // SAFETY: the token came from the matching push on this thread, and pools are
-        // dropped in the reverse order of their creation because they are scoped values.
-        unsafe { objc_autoreleasePoolPop(self.0) }
-    }
-}
-
-/// An `NSString` with the given text.
-fn ns_string(text: &str) -> Result<Object, String> {
-    let text = CString::new(text).map_err(|_| "the text contains a NUL byte".to_string())?;
-    // SAFETY: `NSString` is a class of Foundation, which is linked. `alloc` returns an
-    // owned, uninitialized instance; `initWithUTF8String:` takes a NUL-terminated string,
-    // copies it and returns the owned object (or nil).
-    let string = unsafe {
-        let class = objc_getClass(c"NSString".as_ptr());
-        let raw = send!(class, c"alloc"; Id);
-        send!(raw, c"initWithUTF8String:", text.as_ptr() => *const c_char; Id)
-    };
-    if string.is_null() { Err("NSString could not be created".into()) } else { Ok(Object(string)) }
-}
-
-/// The text of an `NSString`; empty for nil.
-///
-/// # Safety
-/// `string` is nil or a live `NSString`.
-unsafe fn text_of(string: Id) -> String {
-    if string.is_null() {
-        return String::new();
-    }
-    // SAFETY: `UTF8String` returns a NUL-terminated string that lives as long as the
-    // receiver, which the caller keeps alive across this call; it is copied at once.
-    unsafe {
-        let utf8 = send!(string, c"UTF8String"; *const c_char);
-        if utf8.is_null() { String::new() } else { CStr::from_ptr(utf8).to_string_lossy().into_owned() }
-    }
-}
-
-/// What an `NSError` says; a default for nil.
-///
-/// # Safety
-/// `error` is nil or a live `NSError`.
-unsafe fn describe(error: Id) -> String {
-    if error.is_null() {
-        return "Metal gave no reason".into();
-    }
-    // SAFETY: `localizedDescription` takes no argument and returns an autoreleased
-    // `NSString`; the caller holds an autorelease pool.
-    unsafe { text_of(send!(error, c"localizedDescription"; Id)) }
 }
 
 struct Inner {

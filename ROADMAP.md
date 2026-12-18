@@ -592,9 +592,11 @@ they compare waits for a timed run, with `cores` and the row engine as baselines
 every device, each result equals what `cpu` returns. **Built so far** (`0.3.25`): the device
 primitive `product` on every device (`cpu`, `host`, `cores`, and the kernel `sl_product` on
 Metal, OpenCL and CUDA), and the dense plan of `ext(p)` for the three recursions, with the
-rows, rounds and inferences of the joins; `streamlog plan` names it. Still to come: the
-Neural Engine through Core ML, a case at 16,384 constants, the placement of dense rounds
-on a GPU, then the Neural Engine, then `cores`, and the timed run.
+rows, rounds and inferences of the joins; `streamlog plan` names it. Since `0.3.26`: the
+Neural Engine through Core ML (the device `ane`), the placement of the products on `xpu`
+(a GPU, then the Neural Engine where Core ML plans that size there, then `cores`), the case
+at 16,384 constants (`device check --dense-max`) and a contract case with a dense closure
+(C14). Still to come: the timed run.
 
 **Proofs.** The process layer, first for the calculus as it is, so that the proof shows
 what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since

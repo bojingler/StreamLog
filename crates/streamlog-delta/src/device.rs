@@ -411,6 +411,161 @@ fn row_of(table: &[u32], rows: usize, cols: usize, i: usize) -> impl Iterator<It
     (0..cols).map(move |j| table[j * rows + i])
 }
 
+/// A device for the products of the dense plan only (A8), its bit matrices on the host,
+/// laid out as for [`Device::product`]. The Neural Engine is one (`ane` in
+/// `streamlog-devices`); [`Products`] makes one of any device.
+pub trait Multiplier: Send + Sync {
+    /// The name that the reports carry.
+    fn name(&self) -> &str;
+
+    /// Whether a product of `n × n` matrices runs where this multiplier is meant to run it.
+    /// Core ML, for one, plans small products on the CPU rather than the Neural Engine. The
+    /// product is exact either way; this is for placement.
+    fn takes(&self, _n: usize) -> bool {
+        true
+    }
+
+    /// [`Device::product`] of `a` and `b`, each `n` rows of `⌈n/32⌉` elements.
+    fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>>;
+}
+
+/// The products of a device as a [`Multiplier`]: the matrices uploaded, multiplied there,
+/// the result downloaded.
+pub struct Products<'d, D>(pub &'d D);
+
+impl<D: Device> Multiplier for Products<'_, D> {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>> {
+        let w = n.div_ceil(32);
+        need("product", a, n * w)?;
+        need("product", b, n * w)?;
+        let c = self.0.product(&self.0.upload(&a[..n * w])?, &self.0.upload(&b[..n * w])?, n)?;
+        self.0.download(&c, n * w)
+    }
+}
+
+/// A device with the primitives of `device` and the product of `products`, the matrices
+/// moved through the host: the device `ane` is `cores` with its products on the Neural
+/// Engine. Its name is that of the multiplier.
+#[derive(Clone, Debug)]
+pub struct WithProduct<D, M> {
+    pub device: D,
+    pub products: M,
+}
+
+impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
+    type Buffer = D::Buffer;
+
+    fn name(&self) -> &str {
+        self.products.name()
+    }
+
+    fn upload(&self, data: &[u32]) -> Res<D::Buffer> {
+        self.device.upload(data)
+    }
+
+    fn download(&self, buffer: &D::Buffer, len: usize) -> Res<Vec<u32>> {
+        self.device.download(buffer, len)
+    }
+
+    fn assemble(&self, parts: &[(&D::Buffer, usize, usize)]) -> Res<D::Buffer> {
+        self.device.assemble(parts)
+    }
+
+    fn matches(&self, store: &D::Buffer, plan: &D::Buffer, pairs: usize) -> Res<D::Buffer> {
+        self.device.matches(store, plan, pairs)
+    }
+
+    fn scan(&self, x: &D::Buffer, n: usize) -> Res<(D::Buffer, usize)> {
+        self.device.scan(x, n)
+    }
+
+    fn compact(&self, flags: &D::Buffer, positions: &D::Buffer, n: usize, total: usize) -> Res<D::Buffer> {
+        self.device.compact(flags, positions, n, total)
+    }
+
+    fn project(
+        &self,
+        store: &D::Buffer,
+        plan: &D::Buffer,
+        pairs: &D::Buffer,
+        found: usize,
+        width: usize,
+    ) -> Res<D::Buffer> {
+        self.device.project(store, plan, pairs, found, width)
+    }
+
+    fn gather(
+        &self,
+        table: &D::Buffer,
+        rows: usize,
+        cols: usize,
+        index: &D::Buffer,
+        m: usize,
+    ) -> Res<D::Buffer> {
+        self.device.gather(table, rows, cols, index, m)
+    }
+
+    fn sort(&self, table: &D::Buffer, rows: usize, cols: usize) -> Res<D::Buffer> {
+        self.device.sort(table, rows, cols)
+    }
+
+    fn unique(&self, table: &D::Buffer, rows: usize, cols: usize) -> Res<D::Buffer> {
+        self.device.unique(table, rows, cols)
+    }
+
+    fn join(
+        &self,
+        a: &D::Buffer,
+        n: usize,
+        b: &D::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<(D::Buffer, D::Buffer, usize)> {
+        self.device.join(a, n, b, m, cols)
+    }
+
+    fn difference(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {
+        self.device.difference(a, n, b, m, cols)
+    }
+
+    fn filter(&self, table: &D::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<D::Buffer> {
+        self.device.filter(table, rows, cols, tests)
+    }
+
+    fn reduce(
+        &self,
+        table: &D::Buffer,
+        rows: usize,
+        cols: usize,
+        keys: usize,
+        op: u32,
+        value: usize,
+    ) -> Res<(D::Buffer, usize)> {
+        self.device.reduce(table, rows, cols, keys, op, value)
+    }
+
+    fn arith(
+        &self,
+        table: &D::Buffer,
+        rows: usize,
+        cols: usize,
+        op: u32,
+        operands: &[u32],
+    ) -> Res<(D::Buffer, D::Buffer)> {
+        self.device.arith(table, rows, cols, op, operands)
+    }
+
+    fn product(&self, a: &D::Buffer, b: &D::Buffer, n: usize) -> Res<D::Buffer> {
+        let w = n.div_ceil(32);
+        let (a, b) = (self.device.download(a, n * w)?, self.device.download(b, n * w)?);
+        self.device.upload(&self.products.product(&a, &b, n)?)
+    }
+}
+
 pub(crate) fn need(what: &str, buffer: &[u32], len: usize) -> Res<()> {
     if buffer.len() >= len {
         Ok(())

@@ -40,7 +40,8 @@ fn runs() -> u64 {
 fn devices() -> Vec<&'static str> {
     let mut out = Vec::new();
     let further = streamlog_devices::cuda_devices().into_iter().skip(1);
-    for name in ["cpu", "host", "cores", "metal", "opencl", "cuda"].into_iter().chain(further).chain(["xpu"])
+    for name in
+        ["cpu", "host", "cores", "metal", "opencl", "cuda"].into_iter().chain(further).chain(["ane", "xpu"])
     {
         match probe(name) {
             Ok(_) => out.push(name),

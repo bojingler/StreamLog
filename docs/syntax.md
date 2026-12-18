@@ -1285,7 +1285,9 @@ cores: 2 components, 6 rounds, 10 rows derived, 12 inferences, 98 µs
 
 A recursive component that takes the **dense plan** (since 0.3.25, A8) says so under its
 first line: `dense, n = 4096: after the first round, each round is a product of bit
-matrices of 4096 constants`. It is a component of one binary predicate whose recursive
+matrices of 4096 constants (`product` on metal)`, naming the device of the products: the
+component's own, and on `xpu` (since 0.3.26) the first of its GPUs, then `ane` if Core
+ML's plan puts products of that size on the Neural Engine, then `cores`. It is a component of one binary predicate whose recursive
 clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)`, or
 `p(x, z) :- p(x, y), p(y, z)`, with between 256 and 16,384 constants, and with at least one
 pair in 32 among the rows it multiplies. Its rows, its rounds and its inferences are those
@@ -1717,9 +1719,11 @@ change what a program does, because batching must not be observable:
   device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded;
   without it, `ext(p)` is computed on every core (the device `cores`).
   `streamlog devices` lists the devices and says which of them the machine has. The
-  devices are `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `cuda` and `xpu`; a
-  machine with several NVIDIA GPUs has a CUDA device for each, `cuda` the first and
-  `cuda:1`, `cuda:2`, … the others, listed after `cuda`. A device
+  devices are `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `cuda`, `ane` and `xpu`;
+  a machine with several NVIDIA GPUs has a CUDA device for each, `cuda` the first and
+  `cuda:1`, `cuda:2`, … the others, listed after `cuda`. `ane` (since 0.3.26, macOS 14.4
+  or later on Apple silicon) is `cores` with the products of the dense plan on the Neural
+  Engine through Core ML. A device
   that the machine does not have ends the command with status 69 before the run starts. A
   device that fails later is made up for on the CPU, with a diagnostic on standard error:
   the result is the same.
@@ -1728,7 +1732,11 @@ change what a program does, because batching must not be observable:
 
 The other commands that concern devices: `streamlog device check <name>` runs the
 conformance tests of [`device-abi.md`](device-abi.md) on one device (status 0 passed, 1
-differs, 69 not on this machine); `streamlog conform --device <name>` runs the cases of the
+differs, 69 not on this machine), and with `--dense-max` also the case at the size limit
+of the dense plan, 16,384 constants, a product and a closure whose results are known
+(since 0.3.26; it takes long on `host`, whose kernel scans a whole row for every element,
+and on `ane`); after a check of `ane` or `xpu` it prints where Core ML's plan put the
+products of each size it was given; `streamlog conform --device <name>` runs the cases of the
 specification with the batches and `ext(p)` on that device; `streamlog bench` measures
 inference rates: the pure engine with one task per worker (and the parts of its `if`
 searches that idle workers took), one `all` and one `once` searched by every worker
@@ -1874,8 +1882,8 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.25 (alpha), commit bb5fa00, specification v0.13.2
-devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
+streamlog 0.3.26 (alpha), commit 64f96ba, specification v0.13.2
+devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 
 `streamlog help` prints the usage of every command, status 0; so does `--help` or `-h`

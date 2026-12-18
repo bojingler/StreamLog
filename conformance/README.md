@@ -16,7 +16,7 @@ notation (see below).
 | `controls/` | §5.3 | B1–B46: behavioural controls. Every run must produce exactly the given trace. B28–B34 (v0.12) are in `cases-v012.txt`, over `fixtures/controls-v012.sl` as well; B35–B46 (v0.13: ends, closing, capabilities in messages, groups; B46 since v0.13.2, `spec/ERRATA.md`, E6) in `cases-v013.txt`, over `fixtures/controls-v013.sl` (its consumer is `consume`, as v0.13.1 corrected it: `spec/ERRATA.md`, E5). Both machines run B35–B46: the reference machine since 0.3.8, the parallel runtime B40–B45 since 0.3.10 and B35–B39 (ends and capabilities in messages) since 0.3.11. A process in a row may contain ` \| `: the name and the description are the first two fields, the trace the last |
 | `spawn/` | §5.2 | S1–S7: spawn conformance, under the uncontrolled harness |
 | `bulk/` | §5.1 | G1–G33: backend conformance, under the controlled harness. G22–G33 (v0.12) are in `cases-v012.txt` and `G32.sl`, over `fixtures/bulk-v012.sl` as well |
-| `contract/` | none | C1–C13: cases of this implementation on the contract of §5; see below |
+| `contract/` | none | C1–C14: cases of this implementation on the contract of §5; see below |
 | `notation/` | none | O1–O41: the operator and list notation, patterns and clause sets, included files and the standard library of the front end, 71 cases, the expansions they must give (`*.core.sl`), and the files they include (`include/`); see below |
 
 The cases of v0.12 (B28–B34, G22–G33) run on the reference machine. The parallel runtime
@@ -75,7 +75,9 @@ of the rules of §3 to a single waiter, a single message or a single owner. A ru
 woke only one waiter of a future, served a mailbox last-in first-out, forgot a blocked
 sender, or split write capabilities wrongly at `|` passed all of them: this was found by
 injecting those faults into the parallel runtime. C1–C12 close those gaps. C13 pins down
-a choice this implementation makes where §5 leaves room (specification v0.13).
+a choice this implementation makes where §5 leaves room (specification v0.13). C14 makes
+every device run the dense plan of `ext(p)`, which only a domain of 256 constants or more
+takes.
 
 | Cases | What they pin down |
 | --- | --- |
@@ -86,9 +88,10 @@ a choice this implementation makes where §5 leaves room (specification v0.13).
 | C10 | F2: the oldest runnable task is not bypassed for ever |
 | C11, C12 | F6: the waiter of a channel that has waited longest is served |
 | C13 | v0.13: a send that finds room on an abandoned channel fails, as §3 says; §5 lets an implementation detect abandonment late, which would let the send through and show `out!0` (question C35 to the author, `plans/deferred.md`) |
+| C14 | The dense plan of `ext(p)` (A8): a recursion over 256 constants whose rounds are products of bit matrices on the device (`streamlog plan` says `dense, n = 256`); on every device the reference machine's `out!256` |
 
 They are not normative. Their required events are not derived by hand: the reference
-machine establishes them, under every interleaving for C1–C9 and C13, and under its round-robin
+machine establishes them, under every interleaving for C1–C9, C13 and C14, and under its round-robin
 scheduler for C10–C12, which never end and are stopped at the event, as S6 is. C10–C12
 show starvation only when a runtime has one worker; with more workers they pass trivially.
 

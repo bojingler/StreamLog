@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
-    Atom, Dense, Rule, Rules, Site, Slot, evaluate, evaluate_spread, evaluate_within, naive,
+    Atom, Dense, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread, evaluate_within, naive,
 };
-use streamlog_delta::{Cores, Cpu, Host, Parallel};
+use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Parallel};
 
 fn k(i: usize) -> Term {
     constant(i)
@@ -717,8 +717,11 @@ fn the_dense_plan_gives_what_the_joins_give() {
                         found, expected,
                         "{what}, n = {n}, {percent}%, {device}: rows, rounds or inferences"
                     );
-                    let took =
-                        found.components.iter().find(|c| c.preds == [Symbol::new("p")]).and_then(|c| c.dense);
+                    let took = found
+                        .components
+                        .iter()
+                        .find(|c| c.preds == [Symbol::new("p")])
+                        .and_then(|c| c.dense.clone());
                     assert!(took.is_some(), "{what}, n = {n}, {device}: the dense plan was not taken");
                 }
             }
@@ -735,4 +738,64 @@ fn the_dense_plan_gives_what_the_joins_give() {
     let found = evaluate(&Cpu, &other).unwrap();
     assert_eq!(found.ext, naive(&other).unwrap());
     assert!(found.components.iter().all(|c| c.dense.is_none()), "a rule of another form keeps the joins");
+}
+
+/// A multiplier for the placement test: `cpu`'s product, taken from a size on, and counted.
+struct Taking {
+    name: &'static str,
+    from: usize,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Multiplier for Taking {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn takes(&self, n: usize) -> bool {
+        n >= self.from
+    }
+
+    fn product(&self, a: &[u32], b: &[u32], n: usize) -> Result<Vec<u32>, String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Cpu.product(&a.to_vec(), &b.to_vec(), n)
+    }
+}
+
+#[test]
+fn the_products_of_the_dense_plan_go_to_the_first_multiplier_that_takes_them() {
+    // A8, placement: in the order of the list, the first that takes products of the size;
+    // without one, the component's own device. The result is the joins' either way.
+    let rng = &mut Rng::new(80);
+    for n in [40usize, 70] {
+        let (b, e) = (random(rng, n, 10), random(rng, n, 30));
+        let (b, e): (Vec<&[usize]>, Vec<&[usize]>) =
+            (b.iter().map(|x| x.as_slice()).collect(), e.iter().map(|x| x.as_slice()).collect());
+        let base = Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("b", &[v(0), v(1)])] };
+        let right = Rule {
+            head: atom("p", &[v(0), v(2)]),
+            body: vec![atom("p", &[v(0), v(1)]), atom("e", &[v(1), v(2)])],
+        };
+        let mut rules = program(&[("b", 2, &b), ("e", 2, &e)], &[("p", 2)], vec![base, right]);
+        rules.dense = Dense::Always;
+        let expected = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
+        let large = Taking { name: "large", from: 64, calls: 0.into() };
+        let every = Taking { name: "every", from: 0, calls: 0.into() };
+        let sites = [Site::on(&Cpu)];
+        let products = |found: &streamlog_delta::datalog::Evaluation| {
+            found.components.iter().find_map(|c| c.dense.as_ref()).map(|d| (d.n, d.products.clone()))
+        };
+        let found = evaluate_placed(&sites, &[&large, &every], &rules, 1 << 26).unwrap();
+        assert_eq!(found, expected, "n = {n}");
+        let (domain, on) = products(&found).expect("the dense plan");
+        assert_eq!(on, if domain >= 64 { "large" } else { "every" }, "n = {n}, domain {domain}");
+        let found = evaluate_placed(&sites, &[&large], &rules, 1 << 26).unwrap();
+        assert_eq!(found, expected, "n = {n}");
+        assert_eq!(products(&found).unwrap().1, if domain >= 64 { "large" } else { "cpu" }, "n = {n}");
+        let found = evaluate_placed(&sites, &[], &rules, 1 << 26).unwrap();
+        assert_eq!(products(&found).unwrap().1, "cpu", "n = {n}: without a list, the own device");
+        use std::sync::atomic::Ordering::Relaxed;
+        assert_eq!(large.calls.load(Relaxed) > 0, domain >= 64, "n = {n}");
+        assert_eq!(every.calls.load(Relaxed) > 0, domain < 64, "n = {n}");
+    }
 }

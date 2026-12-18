@@ -116,9 +116,11 @@ How to restructure:
   selective atom first, and the atom on the recursive predicate after the table that
   binds its join variable. A closure over a dense binary relation (256 to 16,384
   constants, at least one pair in 32) is evaluated as products of bit matrices instead of
-  joins: the plan says `dense, n = …`. Keep such a recursion in that form (`p(x, z) :-
-  p(x, y), e(y, z)`, its mirror, or `p(x, z) :- p(x, y), p(y, z)`, no constants or tests
-  in those clauses) if you want it to qualify; the answers are the same either way.
+  joins: the plan says `dense, n = …` and the device of the products. Keep such a
+  recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
+  p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
+  the answers are the same either way. On a Mac with Apple silicon, `--device ane` puts
+  those products on the Neural Engine (Core ML), everything else on `cores`.
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays
@@ -222,6 +224,7 @@ the batches.
 | `metal` | Apple GPUs |
 | `opencl` | OpenCL GPUs |
 | `cuda`, `cuda:1`, … | NVIDIA GPUs, through the driver and its run-time compiler NVRTC, one device per GPU (`cuda` is the first); conforming on an RTX 4090 under Linux and on two RTX 5090 under Windows 11. On Windows it needs the CUDA toolkit for NVRTC (found through `CUDA_PATH`), and `opencl` needs only the driver |
+| `ane` | on a Mac with Apple silicon (macOS 14.4 or later): `cores`, with the products of a dense closure on the Neural Engine through Core ML |
 | `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`: on the development machine (Apple M4 Max) it was timed exactly as fast as `cores`, so choose `cores` there; `xpu` can help only on a machine whose GPU is near the CPU's cores in speed |
 
 A device that this machine does not have ends the command with status 69 before the run

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.25` (2026-12-18), the twenty-fifth push after the release `0.3.0`; `0.3.24` to
+Version `0.3.26` (2026-12-18), the twenty-sixth push after the release `0.3.0`; `0.3.25` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -34,7 +34,71 @@ the record of programs with v0.13's ends and groups (C39).
 `0.3.22` adds the inspector on the command line, `0.3.23` takes specification v0.13.2,
 which corrects erratum E6, and puts the browser page online; `0.3.24` replays every program and adds the agent of the *Outlook*.
 `0.3.25` begins the dense relations of W5 (A8): the device primitive `product` and the
-dense plan of `ext(p)`.
+dense plan of `ext(p)`; `0.3.26` adds the Apple Neural Engine for its products, their
+placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure.
+
+### Verified (0.3.26)
+
+- On the M4 Max (macOS 27.3), `verify.sh full devices`: clippy, 387 tests, 367 cases on PIM
+  and on every device (`ane` included), PSI 357, every device check, 18 generated-program
+  tests. On x1 (RTX 4090), `verify-linux.sh all`: 385 tests, 367 cases on every device,
+  every device check, 16 generated-program tests, loom. On ds0 (two RTX 5090),
+  `verify-windows.ps1 full devices`: 385 tests, 367 cases on every device (`cuda`,
+  `cuda:1`, `opencl`), every device check, the generated programs. `fmt` failed on the Mac
+  and on ds0 only on a line of a test, then passed. All green.
+- `device check <d> --dense-max`: `ane` 1331 s, `metal` 5.5 s, `cores` and `cpu` 1.8 s on the
+  M4 Max; `cuda` 1.8 s, `opencl` 2.1 s, `cores` 3.4 s, `xpu` 7.0 s on x1; `cuda`, `cuda:1`
+  1.2 s and `opencl` 1.3 s on ds0. Untimed: the machines were not silent. On the Neural
+  Engine one product took 22 ms at 4096, 310 ms at 8192 and 88 s at 16,384 (Core ML's plan
+  says Neural Engine at every one of these sizes); the conversions to fp16 and back take
+  milliseconds. `xpu` puts every GPU first, so it does not meet this.
+
+### Fixed (0.3.26)
+
+- **`--inputs eager` lost outputs and ended runs with status 4.** The parallel runtime
+  reports quiescence each time no task can move; with eager inputs the run loop offers an
+  input as soon as it is read, so an input read after the report and before the loop
+  reached it made the report stale. Taken as quiescent, it read the end of the input and
+  ended a run that was still going ("the state was not quiescent"), its last outputs lost.
+  With a computation short enough that its output and the report came before the input
+  line, that happened on every run (400 of 400 on the Linux machine, with the input given
+  at once); with a long one only under load (the test of `0.3.13` failed once there, and
+  128 runs at a time lost the input in 4,287 of 5,120). Now a report of quiescence is taken
+  only if the runtime is still quiescent when the loop reads it; otherwise the runtime
+  reports again. After the fix: 0 of 1,600 runs and 0 of 5,120 under that load; a new test
+  fails on every run without it.
+
+### Added (0.3.26)
+
+- **The device `ane`** (A8, W5; `docs/device-abi.md`, *Products elsewhere*): on a Mac with
+  Apple silicon and macOS 14.4 or later, `cores` with the products of the dense plan on
+  the Neural Engine, through Core ML and nothing below it. The program,
+  `cast(greater(matmul(a, b), 0), fp16)`, is written as the bytes of Core ML's model format
+  by `streamlog` itself, one per size class (a multiple of 512), compiled from a file that
+  is removed once the model is loaded; Core ML is reached through the Objective-C runtime
+  and loaded with `dlopen`, its completion handlers are blocks written by hand, and there
+  is still no dependency. Exact on every compute unit by the positivity of the sums.
+  `MLComputePlan` is read for each size: on the development machine it plans the product
+  on the CPU at 512 and on the Neural Engine from 1024 on, and only those sizes count as
+  the Neural Engine's (`Multiplier::takes`). `device check ane` prints the plan. The
+  Objective-C plumbing that Metal had is now shared (`objc.rs`).
+- **Placement of the products** (`datalog::evaluate_placed`, `Multiplier`, `Products`,
+  `WithProduct`): on `xpu` the dense rounds go to the first of its GPUs, then `ane` where
+  Core ML plans that size on the Neural Engine, then `cores`; on one device, to that
+  device. `streamlog plan` names the device of the products (`DenseReport`). A fixed order:
+  placement by measured cost comes after 1.0.
+- **`device check --dense-max`**: the case at the size limit of the dense plan, 16,384
+  constants: a product whose result is known in closed form (rows of the first matrix
+  empty, one bit, or all ones, the longest sums of the Neural Engine) and the dense closure
+  of 256 cycles of 64 constants (1,048,576 rows, 8 rounds). Every `device check` now also
+  multiplies once at 1100 constants against `cpu`, a size where Core ML plans the Neural
+  Engine.
+- **Contract case C14**: a recursion over 256 constants whose rounds are products, so that
+  `conform --device <d>` runs the dense plan on every device; its event, `out!256`, is the
+  reference machine's.
+- Tests: the products go to the first multiplier that takes them, or to the component's own
+  device (`streamlog-delta`); `ane` conforms where there is a Neural Engine; `xpu` puts the
+  products of a closure over 300 constants on the first device of its order.
 
 ### Changed (0.3.25)
 
@@ -79,7 +143,8 @@ dense plan of `ext(p)`.
   injected fault (the square without `P·Δ`) is caught. `device check` runs a dense round
   every tenth round, forced dense, against the definition and the joins.
 - Not yet: the Neural Engine through Core ML, a case at 16,384 constants, the placement of
-  dense rounds (GPU, then the Neural Engine, then `cores`), and the timed run.
+  dense rounds (GPU, then the Neural Engine, then `cores`), and the timed run (all but the
+  timed run came with `0.3.26`).
 
 ### Verified (0.3.24)
 

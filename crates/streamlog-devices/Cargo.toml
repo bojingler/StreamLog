@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 # This is the one crate of the workspace that calls foreign code: the GPU APIs. It does not
 # take the workspace lints, which forbid `unsafe`; every unsafe block here states why it is
-# sound, and nothing outside the modules `metal`, `opencl`, `cuda` and `dynamic` has one.
+# sound, and nothing outside the modules `objc`, `metal`, `ane`, `opencl`, `cuda` and `dynamic` has one.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_unsafe_on_extern = "deny"

@@ -5,7 +5,9 @@
 use streamlog_delta::conformance::{self, Rng};
 use streamlog_delta::datalog;
 use streamlog_delta::{Cores, Cpu};
-use streamlog_devices::{NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, xpu_members};
+use streamlog_devices::{
+    NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, xpu_dense, xpu_members,
+};
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
 fn conforms(name: &str, rounds: usize, most: usize) -> bool {
@@ -59,6 +61,17 @@ fn metal_conforms_where_there_is_a_metal_device() {
 }
 
 #[test]
+fn ane_conforms_where_there_is_a_neural_engine() {
+    let ran = conforms("ane", 60, 1000);
+    // The machines this is developed on have one (Apple silicon, macOS 14.4 or later); a
+    // Mac of GitHub's runners is a virtual machine and has none.
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) && std::env::var_os("GITHUB_ACTIONS").is_none()
+    {
+        assert!(ran, "an Apple silicon Mac has a Neural Engine");
+    }
+}
+
+#[test]
 fn opencl_conforms_where_the_system_has_opencl() {
     conforms("opencl", 150, 1000);
 }
@@ -106,13 +119,47 @@ fn xpu_conforms_and_spreads_ext_over_its_members() {
     let members = xpu_members();
     assert_eq!(members[0], "cores");
     eprintln!("`xpu`: members {members:?}");
+    let dense = xpu_dense();
+    eprintln!("`xpu`: dense rounds on the first of {dense:?}");
+    assert_eq!(dense.last(), Some(&"cores"));
+    let checked = members.len() + usize::from(dense.contains(&"ane"));
     match check("xpu", 2026, 50, 1000) {
-        Ok(n) => assert_eq!(n, 50 * members.len()),
+        Ok(n) => assert_eq!(n, 50 * checked),
         Err(difference) => panic!("`xpu` does not conform: {difference}"),
     }
     for seed in 0..300 {
         let rules = conformance::rules(&mut Rng::new(seed));
         let alone = datalog::evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         assert_eq!(extensions("xpu", &rules), Ok(alone), "seed {seed}: `xpu` differs from `cpu`\n{rules:?}");
+    }
+}
+
+#[test]
+fn xpu_puts_the_products_of_the_dense_plan_on_the_first_device_of_its_order() {
+    // A closure over 300 constants, dense enough that `Dense::Auto` takes the plan.
+    let rng = &mut Rng::new(300);
+    let (edge, path) = (streamlog_core::Symbol::new("edge"), streamlog_core::Symbol::new("path"));
+    let mut rules = datalog::Rules::default();
+    let rows = (0..300 * 40)
+        .map(|_| vec![conformance::constant(rng.below(300)), conformance::constant(rng.below(300))]);
+    rules.tables.insert(edge.clone(), rows.collect());
+    rules.arity.insert(edge.clone(), 2);
+    rules.arity.insert(path.clone(), 2);
+    let atom = |p: &streamlog_core::Symbol, a: usize, b: usize| {
+        datalog::Atom::new(p, vec![datalog::Slot::Var(a), datalog::Slot::Var(b)])
+    };
+    rules.rules.push(datalog::Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
+    rules
+        .rules
+        .push(datalog::Rule { head: atom(&path, 0, 2), body: vec![atom(&path, 0, 1), atom(&edge, 1, 2)] });
+    let expected =
+        datalog::evaluate(&Cpu, &datalog::Rules { dense: datalog::Dense::Never, ..rules.clone() }).unwrap();
+    let found = extensions("xpu", &rules).unwrap();
+    assert_eq!(found, expected);
+    let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan is taken");
+    let first = xpu_dense()[0];
+    eprintln!("`xpu`: the products at n = {} on {}", dense.n, dense.products);
+    if first != "ane" {
+        assert_eq!(dense.products, first);
     }
 }

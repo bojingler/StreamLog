@@ -33,7 +33,7 @@ pub mod request;
 pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
 pub use cores::{Cores, Scoped, Workers};
-pub use device::{Cpu, Device};
+pub use device::{Cpu, Device, Multiplier, Products, WithProduct};
 pub use engine::{Engine, Instances, Kept, RowEngine, Rows};
 pub use parallel::{Host, Launcher, Parallel};
 pub use request::{Answer, Arg, Request, answer, tuple_cmp};

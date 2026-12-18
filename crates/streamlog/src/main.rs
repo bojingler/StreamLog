@@ -18,7 +18,7 @@
 //! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
-//! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
+//! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
 //! streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
 //!                 [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
 //! streamlog --version
@@ -117,7 +117,7 @@ const USAGE: &str = "usage:
   streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
-  streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>]
+  streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
   streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
                   [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
   streamlog --version
@@ -163,7 +163,8 @@ its arguments (those after --), environment variables (only with --allow-env) an
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.
 `conform` runs the cases of the specification in a conformance directory (default: ./conformance) on a machine.
-`device check` runs the device conformance tests on one device.
+`device check` runs the device conformance tests on one device; --dense-max adds the case at the size limit of the
+dense plan (16384 constants), which takes long on `host`.
 `bench` measures inference rates (LIPS): the pure engine top-down, one `all` and one `once` searched by all workers, and
 ext(p) bottom-up on each device; and batches of bulk requests, several at a time, on each device.";
 
@@ -616,6 +617,8 @@ fn devices() -> ExitCode {
 /// `streamlog device check`: the device conformance tests on one device.
 fn device_check(name: &str, args: &[&str]) -> ExitCode {
     let (mut rounds, mut seed, mut rows) = (300usize, 1u64, 70_000usize);
+    let dense_max = args.contains(&"--dense-max");
+    let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--dense-max").collect();
     let mut i = 0;
     while i < args.len() {
         let Some(value) = args.get(i + 1).and_then(|v| v.parse::<u64>().ok()) else {
@@ -646,18 +649,60 @@ fn device_check(name: &str, args: &[&str]) -> ExitCode {
     let started = std::time::Instant::now();
     match streamlog_devices::check(name, seed, rounds, rows) {
         Ok(n) => {
+            // The plan of the Neural Engine before the last line, which says what passed.
+            if !dense_max {
+                neural_engine_plan(name);
+            }
             println!(
                 "ok    {n} rounds from seed {seed}, inputs of up to {rows} rows: every primitive agrees with \
                  `cpu` bit for bit, every batch and every ext(p) with its definition ({:.1} s)",
                 started.elapsed().as_secs_f64()
             );
-            ExitCode::SUCCESS
+            if !dense_max {
+                return ExitCode::SUCCESS;
+            }
+            let started = std::time::Instant::now();
+            match streamlog_devices::check_dense_max(name, seed) {
+                Ok(()) => {
+                    neural_engine_plan(name);
+                    println!(
+                        "ok    at the limit of the dense plan, {} constants: a product and a closure whose results \
+                         are known ({:.1} s)",
+                        streamlog_delta::datalog::DENSE_MAX,
+                        started.elapsed().as_secs_f64()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(difference) => {
+                    println!("FAIL  {difference}");
+                    ExitCode::from(1)
+                }
+            }
         }
         Err(difference) => {
             println!("FAIL  {difference}");
             ExitCode::from(1)
         }
     }
+}
+
+/// After a check of `ane` or `xpu`: where Core ML planned the products of each size the
+/// Neural Engine was given.
+fn neural_engine_plan(name: &str) {
+    let plan = streamlog_devices::ane_plan();
+    if !matches!(name, "ane" | "xpu") || plan.is_empty() {
+        return;
+    }
+    let sizes = |on: bool| -> Vec<String> {
+        plan.iter().filter(|(_, e)| *e == on).map(|(m, _)| m.to_string()).collect()
+    };
+    let (engine, elsewhere) = (sizes(true), sizes(false));
+    println!(
+        "      Core ML's plan for the products: on the Neural Engine at sizes {}; elsewhere (not counted as \
+         the Neural Engine's) at {}",
+        if engine.is_empty() { "none".to_string() } else { engine.join(", ") },
+        if elsewhere.is_empty() { "none".to_string() } else { elsewhere.join(", ") }
+    );
 }
 
 fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
