@@ -760,6 +760,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
+                        // A message or a blocked sender may come (`Shared::note_busy`).
+                        rt.note_busy(id);
                         // R-SEND-GONE (v0.13): a send on a send end of a channel that no task can
                         // receive from, decided from the books at this moment. A send on `c`
                         // itself is never on an abandoned channel: the sender holds `c`.
@@ -856,6 +858,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         if popped.is_some() && rt.config.recording {
                             inner.log.push((task.path.clone(), false));
                         }
+                        if popped.is_none() {
+                            // The receiver may wait (`Shared::note_busy`), noted before the
+                            // check for the end of the stream.
+                            rt.note_busy(id);
+                        }
                         match popped {
                             // R-RECV; the free slot enables the wake of one blocked sender.
                             Some(msg) => {
@@ -929,6 +936,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     // R-WAIT-SUSP: the check and the entry into the wait queue are one
                     // critical section with the resolution of the future (F5).
                     FutState::None => {
+                        rt.note_busy(future.id);
                         task.status = Status::WaitF(future.id);
                         inner.waiters.push(task);
                         rt.suspended();
@@ -1130,7 +1138,13 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *chan_t);
                         let mut inner = lock(&chan.inner);
-                        match inner.queue.pop_front() {
+                        let popped = inner.queue.pop_front();
+                        if popped.is_none() {
+                            // The receiver may wait (`Shared::note_busy`), noted before the
+                            // check for the end of the stream.
+                            rt.note_busy(id);
+                        }
+                        match popped {
                             // R-ON-RECV
                             Some(msg) => {
                                 if let Err(why) = task.received(*slot, caps, msg) {

@@ -180,6 +180,18 @@ fn elements(code: &Code, store: &Store, set: TermId, base: u32) -> Option<Arc<[T
 }
 
 impl Search {
+    /// The terms the search keeps outside the store: the tuples its sub-searches have
+    /// collected (`collect` marks the names in them).
+    pub fn for_each_term(&self, mut f: impl FnMut(&Term)) {
+        for sub in &self.subs {
+            for tuple in &sub.tuples {
+                for t in tuple {
+                    f(t);
+                }
+            }
+        }
+    }
+
     /// R-QUERY: the search for the query `q . 0` at `query`, read in the frame at `base`.
     pub fn start(store: &mut Store, query: GoalId, base: u32) -> Search {
         let cells = store.cells.len() as u32;

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.35` (2026-12-18), the thirty-fifth push after the release `0.3.0`; `0.3.34`
+Version `0.3.36` (2026-12-18), the thirty-sixth push after the release `0.3.0`; `0.3.35`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -43,6 +43,119 @@ with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemm
 `0.3.32` its configuration typing and Theorem 1, and `0.3.33` derives the hypotheses of
 Lemma 11 from that typing. `0.3.34` proves Theorem 2 for v0.13, and `0.3.35` Theorem 3:
 the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks before `0.4.0`.
+`0.3.36` reclaims the futures and channels of long runs (W5, the last part; *Decided* 39).
+
+### Added (0.3.36)
+
+- **Collection of futures and channels** in the parallel runtime (W5;
+  `crates/streamlog-pim/src/collect.rs`; ROADMAP *Decided* 39, the owner's answers of
+  2026-12-18 to `plans/0.4-w5-memory.md`). Measured before, with the release binary of
+  `0.3.28`: every future and channel was kept for the whole run, and a loop that makes one
+  of each per round reached the limit of 8 GiB in about 25 s.
+  - **When.** When the table of futures and channels has doubled since the last
+    collection, and grown by at least `Config::collect` (default 65,536), no worker takes
+    new work. Every worker ends its turn at its next safe point, and the one that ends the
+    last turn collects. Between collections nothing is paid.
+  - **What is kept.** What a task holds (every cell of its store, its answers, its input,
+    the answer delivered to it, the futures it owns, its groups' futures, the parts of its
+    search), the parts of searches on the list of jobs, the prefix futures that `inspect`
+    reads, and from these the messages in each kept channel's queue (values and
+    capabilities) and each kept future's value. Resources with waiters, and channels whose
+    queue holds a capability, are kept as they are: settling, not the collection, empties
+    an abandoned queue.
+  - **Every task is seen, or nothing is freed.** While no worker runs, the host (an input)
+    and the batcher (an answer) can still move a task, which is then briefly in no queue.
+    The collection counts the tasks it saw against the census, and frees nothing if one is
+    missing.
+  - **Numbers from a free list.** A freed number goes to the next allocation, so numbers
+    stay below the largest live count. Before, the table grew by one at every allocation and
+    the number would have wrapped after 2³². The books of programs with ends forget
+    everything about a freed number (`Books::forget`).
+  - Recorded runs (`--record`), which name resources by number, and the controlled
+    harness never collect. `Some(0)` collects at every allocation, for tests.
+    `Machine::resources_live()` reports the counts.
+- **`Config::max_pending`**: the outputs the host may leave unread before a task at an
+  output waits. `streamlog run` sets 65,536: a loop of `out ! N` held 1.3 GB of unprinted
+  labels before, 19 MB now.
+- `Config::trace` and `Config::traced()`: see *Changed*.
+- **`examples/soak.kl1`**, the program of the run of several days: the hub of `hub.kl1`
+  afresh in every round (a hub, three subscribers, one of which leaves, three messages, a
+  failed delivery caught in a group, a stop), a beat every 10,000 rounds and the total at
+  the end. `streamlog test` runs it with three rounds.
+
+### Fixed (0.3.36)
+
+- **A program with ends, capabilities in messages or groups grew slower the longer it
+  ran.** After every step that lost a name, settling looked at every future and channel
+  ever allocated, and so did the wake of doomed tasks after every failure in a group: the
+  rounds of `soak.kl1` took 1.85 s for 1,000, 6.66 s for 2,000 and 25.6 s for 4,000. Both
+  now look only at the resources that may have waiters or queued messages, noted under the
+  resource's own lock before the check for a closed or abandoned channel
+  (`Shared::note_busy`), and dropped from the notes under that lock when they have neither:
+  0.35, 0.63 and 1.28 s, about 3,100 rounds a second, at 48 MB from 5 s to 45 s.
+
+### Changed (0.3.36)
+
+- **The trace of visible labels is kept only when asked** (`Config::trace`, off by default;
+  a recorded run keeps it in any case). `Machine::trace()` of an embedding host is empty
+  unless it sets `trace: true` or starts from `Config::traced()`. The test suites and
+  `streamlog conform` ask for it.
+
+### Verified (0.3.36)
+
+- Resident memory of the loops of the design note, sampled after 2 s and 8 s with the
+  release binary on the M4 Max (no timed run): futures, channels and the three together
+  27, 53 and 42 MB, flat; `out ! N` 19 MB, flat; tail calls and spawned tasks 7 and 9 MB, as
+  before.
+- `crates/streamlog-pim/tests/memory.rs`, thirteen tests:
+  - the loop runs within a table of 256 on 1 and 4 workers, and without collection the
+    table grows with every round;
+  - a program whose futures, channels and replies reach each other only through values and
+    messages shows the labels it shows without collection (60 runs on 1 to 4 workers,
+    collecting from the first allocation on), and so do five examples with ends, groups
+    and reply channels;
+  - with a collection at every allocation and a task that keeps allocating beside them:
+    a future and its channel reached only through a queue and a future's value, capabilities
+    reached only through a queue, futures that only their owner reaches, the futures of
+    groups that nobody waits for, thirty streams that end under reused numbers, tasks that
+    hold a channel across `@gpu all`, and receivers, by `on` and by a plain receive, on
+    channels to which nothing is ever sent and whose send end is dropped without a send;
+  - collections while searches are split between 3 to 8 workers do not hang.
+  The PIM suites (differential, suites, or-parallel, ends, groups, negation and the rest)
+  collect from the first allocation on (`collect: Some(1)`, then at every doubling).
+- Five new loom models, eighteen in all: collection between the turns of two workers, a
+  future freed in 89,430 of 97,300 executions and a channel in 52,071 of 57,441, nothing
+  reachable lost and no wake lost; a collection wanted while a search is split on three
+  workers (121,222 executions); and a drop without a send that must wake a receiver by
+  `on` or end a plain receive (122,148 and 123,066 executions).
+- Faults injected, each alone, against the PIM tests. Caught (each by `tests/memory.rs`,
+  some also by the ends, suite and fuzz tests): a queue's messages, a future's value or the
+  capabilities in queued messages not marked; a task's store not marked; the run-queue
+  tasks not visited; a marked resource freed; freed numbers reused twice; the check that
+  every task was seen removed (only by tasks in a batch being evaluated, which are in no
+  queue meanwhile); capabilities neither in cells nor in `owned` marked; the books keeping
+  freed numbers; the futures of groups not marked. Not caught, because they cannot matter:
+  the parts of searches and their records not visited (a part's store is a copy of its
+  owner's, and a pure search binds no names), futures with waiters and channels with
+  capabilities in their queue not kept as they are (every waiter holds the name; settling
+  empties an abandoned queue in the turn that abandons it).
+- Found by reading the protocol while writing it, before any push: a part of a search
+  that ends its turn for a collection must count its change and wake its owner before it
+  waits for the collection, or an owner waiting in its own turn for that change could
+  wait for ever, and the collection with it. The order is kept in `orpar::help`. Nothing
+  catches the reverse order: neither the tests nor the three-worker loom model, at its
+  bound of 2 or at a bound of 3 (12,174,334 executions, 23 min).
+- Faults injected into the notes of busy resources, each caught: a receive that notes
+  nothing (by the test and the loom model of a plain receive on a channel nothing was sent
+  to), a receive that notes only when it suspends, after the check for the end of the
+  stream (by that loom model alone), an `on` that notes nothing (by three tests and loom), a
+  send that notes nothing (by the fuzz test), a wait that notes nothing (by
+  `a_group_below_a_failed_group_reports_aborted`), and settling that drops a channel from
+  the notes whatever it holds (by three tests).
+- `verify.sh full loom` on the sources before the last tests were added: 398 tests, 367
+  conformance cases on PIM and on cpu, rows, host, cores, metal, opencl, ane and xpu, every
+  device check, the loom models; on the final sources `verify.sh quick loom`: 400 tests,
+  18 loom models.
 
 ### Added (0.3.35)
 

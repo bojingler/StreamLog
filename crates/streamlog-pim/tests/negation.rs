@@ -145,7 +145,7 @@ fn run(code: &Arc<Code>, config: Config) -> (Vec<Term>, Outcome, u64) {
 const CONFIGS: [(usize, u32); 5] = [(1, 1), (1, 4096), (4, 1), (16, 7), (16, 256)];
 
 fn config(workers: usize, quantum: u32) -> Config {
-    Config { workers, quantum, ..Config::default() }
+    Config { collect: Some(1), workers, quantum, ..Config::default() }
 }
 
 const COUNTDOWN: &str = "Ext: out : ch(int)

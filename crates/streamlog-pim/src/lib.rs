@@ -18,6 +18,7 @@
 //! and [`ControlledRun`] are the two test modes of §5.
 
 pub mod code;
+pub mod collect;
 pub mod controlled;
 pub mod counters;
 pub mod engine;
@@ -92,6 +93,28 @@ pub struct Config {
     /// Record the run for replay on the reference machine (W4): read with
     /// [`Machine::record`] at its end.
     pub recording: bool,
+    /// Keep every visible label, for [`Machine::trace`]. Off by default: a run that is not
+    /// checked against a trace keeps none, so a long run does not grow by its labels.
+    /// A recorded run keeps them in any case.
+    pub trace: bool,
+    /// Reclaim the futures and channels that nothing can reach any more (W5): when the
+    /// table of resources has grown by the live count after the last collection, and by at
+    /// least this many, the workers stop at their next safe points and the table is
+    /// collected (`collect`). `Some(0)` collects at every allocation, for tests. `None`:
+    /// never. Recorded runs and the controlled harness (no workers) never collect.
+    pub collect: Option<usize>,
+    /// The outputs the host may leave unread: a task at an output step waits while more are
+    /// pending (backpressure; the step itself is unchanged). `None`: no limit, for a host
+    /// that does not read the events. `streamlog run` sets a limit, so that a program that
+    /// writes faster than its output is printed does not grow without bound.
+    pub max_pending: Option<usize>,
+}
+
+impl Config {
+    /// The default configuration that keeps the trace of visible labels.
+    pub fn traced() -> Config {
+        Config { trace: true, ..Config::default() }
+    }
 }
 
 impl Default for Config {
@@ -108,6 +131,9 @@ impl Default for Config {
             counters: false,
             batches: false,
             recording: false,
+            trace: false,
+            collect: Some(1 << 16),
+            max_pending: None,
         }
     }
 }
@@ -232,7 +258,7 @@ fn worker(rt: &Shared, index: u64) {
                     match ran {
                         // A task that is still runnable goes to the back of the queue (F2),
                         // or on, if no other task is waiting.
-                        Ran::Yielded(task) => rt.requeue(task).map(Work::Task),
+                        Ran::Yielded(task) => rt.requeue(task),
                         _ => rt.next_work(true),
                     }
                 }
@@ -336,6 +362,12 @@ impl Machine {
     /// The visible labels so far, inputs included, in order.
     pub fn trace(&self) -> Vec<Label> {
         self.rt.trace()
+    }
+
+    /// The live futures and channels, the size of their table, the collections made and
+    /// the resources they freed (`Config::collect`).
+    pub fn resources_live(&self) -> [u64; 4] {
+        self.rt.table_counts()
     }
 
     pub fn census(&self) -> Census {

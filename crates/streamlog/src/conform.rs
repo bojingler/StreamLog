@@ -243,7 +243,7 @@ impl<'o> Subject<'o> {
         use streamlog_pim::Config;
         let mut out = Vec::new();
         for workers in [1, 2, 4, 16] {
-            let base = Config { workers, engine: self.engine.clone(), ..Config::default() };
+            let base = Config { workers, engine: self.engine.clone(), ..Config::traced() };
             out.push(base.clone());
             out.push(Config { quantum: 1, ..base.clone() });
             for seed in 0..self.options.repeats {

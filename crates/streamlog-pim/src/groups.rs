@@ -127,13 +127,16 @@ fn member_of(task: &Task, groups: &[Arc<Group>]) -> bool {
 /// R-WAKE). Called after the marks are set, with no lock held.
 pub fn wake_doomed(rt: &Shared, groups: &[Arc<Group>]) {
     let mut woken: Vec<Box<Task>> = Vec::new();
-    for resource in rt.resources() {
+    for resource in rt.busy_resources() {
         match resource {
             Resource::Fut(fut) => {
                 let mut inner = lock(&fut.inner);
                 let (doomed, rest): (Vec<_>, Vec<_>) =
                     std::mem::take(&mut inner.waiters).into_iter().partition(|t| member_of(t, groups));
                 inner.waiters = rest;
+                if inner.waiters.is_empty() {
+                    rt.not_busy(fut.id);
+                }
                 rt.woken(doomed.len());
                 woken.extend(doomed);
             }

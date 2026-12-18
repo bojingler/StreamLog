@@ -34,19 +34,32 @@ const WORKERS: u64 = 2;
 /// in which a job handed a part of its own to its waiting owner, and in which a job
 /// handed over itself to its waiting owner.
 fn explore(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) -> [usize; 3] {
-    explore_within(src, quantum, None, 3, input, expected)
+    let [splits, parts, whole, _] = explore_within(src, quantum, None, None, WORKERS, 3, input, expected);
+    [splits, parts, whole]
+}
+
+/// As [`explore`], with a collection of the resources wanted at every chance
+/// (`Config::collect`, `crate::collect`): the workers stop between their turns and one of
+/// them collects. Returns the number of executions in which some collection freed a
+/// resource.
+fn explore_collecting(src: &str, quantum: u32, input: Option<(&str, i64)>, expected: &'static str) -> usize {
+    explore_within(src, quantum, None, Some(1), WORKERS, 3, input, expected)[3]
 }
 
 /// As [`explore`], for a run with a budget of transitions (`Config::budget`): the host
 /// grants as many again at every pause, and the pauses are not among the events compared.
+/// With `collect`, as `Config::collect`; the fourth count is of the executions in which a
+/// collection freed a resource.
 fn explore_within(
     src: &str,
     quantum: u32,
     budget: Option<u64>,
+    collect: Option<usize>,
+    workers: u64,
     preemptions: usize,
     input: Option<(&str, i64)>,
     expected: &'static str,
-) -> [usize; 3] {
+) -> [usize; 4] {
     let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
     elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
@@ -60,12 +73,12 @@ fn explore_within(
     builder.max_branches = 100_000;
     // The executions are counted outside the model, with a counter loom does not see.
     let executions = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let with_parts: std::sync::Arc<[std::sync::atomic::AtomicUsize; 3]> = Default::default();
+    let with_parts: std::sync::Arc<[std::sync::atomic::AtomicUsize; 4]> = Default::default();
     let (counter, parts) = (executions.clone(), with_parts.clone());
     builder.check(move || {
         counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let config = Config {
-            workers: WORKERS as usize,
+            workers: workers as usize,
             quantum,
             max_tasks: 64,
             jitter: None,
@@ -76,13 +89,16 @@ fn explore_within(
             counters: false,
             batches: false,
             recording: false,
+            trace: false,
+            collect,
+            max_pending: None,
         };
         // A plain `Arc`: the reference count is not part of the protocol under test.
         let rt: std::sync::Arc<Shared> = Shared::new(code.clone(), config);
         let root = initial_task(&rt);
         assert!(rt.born());
         rt.dispatch(root);
-        let workers: Vec<_> = (0..WORKERS)
+        let workers: Vec<_> = (0..workers)
             .map(|i| {
                 let rt = rt.clone();
                 loom::thread::spawn(move || worker(&rt, i))
@@ -119,6 +135,9 @@ fn explore_within(
             if count.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                 executions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
+        }
+        if rt.table_counts()[3] > 0 {
+            parts[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     });
     let executions = executions.load(std::sync::atomic::Ordering::Relaxed);
@@ -291,6 +310,8 @@ fn a_paused_run_loses_no_wake_up() {
          main = (νc:int, 1) ( c⟨1⟩ . c⟨2⟩ . 0 | c(x) . c(y) . out⟨y⟩ . 0 )\n",
         256,
         Some(2),
+        None,
+        WORKERS,
         1,
         None,
         "out!2 ✓",
@@ -320,6 +341,116 @@ fn an_abandonment_never_misses_a_blocked_sender() {
         "Ext: out : ch(int)\n\
          main = (νc:int, 1) ( c⁻(x) . 0 | c⁺⟨1⟩ . c⁺⟨2⟩ . c⁺⟨3⟩ . out⟨0⟩ . 0 )\n",
         256,
+        None,
+        "err(closed) ✓",
+    );
+}
+
+/// Collection between turns (W5, `crate::collect`): with one wanted at every chance, the
+/// two workers stop at their safe points and one of them frees what nothing reaches. The
+/// second allocation comes after a tail call, which leaves the first future unreachable
+/// (in a spawned task: what the initial task allocates before it splits stays inspectable):
+/// in some executions it is freed while the second one, its waiter and its binder are
+/// kept, and no wake is lost while the workers wait for the collection.
+#[test]
+fn a_collection_frees_nothing_that_a_task_still_reaches() {
+    let freed = explore_collecting(
+        "Ext: out : ch(int)\n\
+         proc fill : prom(int) × +int\n\
+         fill(u, x) :- (u := x) . 0\n\
+         proc two : +int\n\
+         two(x) :- (νφ:int) spawn fill(φ!, x) . wait φ(y) . one(y) . 0\n\
+         proc one : +int\n\
+         one(x) :- (νψ:int) spawn fill(ψ!, x) . wait ψ(y) . out⟨y⟩ . 0\n\
+         main = spawn two(1) . 0\n",
+        1,
+        None,
+        "out!1 ✓",
+    );
+    println!("a collection freed a future in {freed} executions");
+    assert!(freed > 0, "no collection freed anything");
+}
+
+/// Collection with a message in flight: a channel left unreachable by a tail call is
+/// freed, while the second channel, the value queued in it and its receiver survive.
+#[test]
+fn a_collection_keeps_a_channel_with_messages_and_its_waiters() {
+    let freed = explore_collecting(
+        "Ext: out : ch(int)\n\
+         proc put : +ch(int) × +int\n\
+         put(c, x) :- c⟨x⟩ . 0\n\
+         proc two : +int\n\
+         two(x) :- (νc:int, 1) spawn put(c, x) . c(y) . one(y) . 0\n\
+         proc one : +int\n\
+         one(x) :- (νd:int, 1) spawn put(d, x) . d(y) . out⟨y⟩ . 0\n\
+         main = two(1) . 0\n",
+        1,
+        None,
+        "out!1 ✓",
+    );
+    println!("a collection freed a channel in {freed} executions");
+    assert!(freed > 0, "no collection freed anything");
+}
+
+/// A collection wanted while a search is split, on three workers: the owner of an `all`
+/// runs its search while another worker runs a part of it and a third task allocates a
+/// channel and ends (so that no task waits on the run queue, and the owner may wait for its
+/// part). Nothing is lost and nothing hangs. A part that waited for the collection before
+/// counting its change could, by the argument at `orpar::help`, leave its owner waiting for
+/// ever; with that fault injected, this model at its bound of 2 and 12,174,334 executions at
+/// a bound of 3 (2026-12-18) did not reach such a schedule, so it does not guard that line.
+#[test]
+fn a_collection_wanted_during_a_split_search_does_not_stop_it() {
+    let [with_parts, ..] = explore_within(
+        "data trit = a | b | c\n\
+         Ext: out : ch(set(trit))\n\
+         pred digit : −trit\n\
+         digit(x) :- x = a . 0\n\
+         digit(x) :- x = b . 0\n\
+         digit(x) :- x = c . 0\n\
+         proc churn : +int\n\
+         churn(x) :- (νk:int, 1) 0\n\
+         main = ( (∃r:set(trit)) (∃x:trit) (r = all(x : digit(x))) . out⟨r⟩ . 0 | spawn churn(1) . 0 )\n",
+        1,
+        None,
+        Some(1),
+        3,
+        2,
+        None,
+        "out!{a,b,c} ✓",
+    );
+    println!("parts were handed over in {with_parts} executions");
+    assert!(with_parts > 0, "no search was split");
+}
+
+/// Closing without a send (v0.13): the receiver waits on a channel to which nothing was ever
+/// sent, and the only holder of its send end drops it without sending, once its future is
+/// bound. The receive notes the channel as busy before it checks for the end of the stream
+/// (`Shared::note_busy`), so the settling after the drop either finds the receiver waiting
+/// or comes before the check, which then sees the channel closed.
+#[test]
+fn a_drop_without_a_send_wakes_a_waiting_receiver() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc hold : +snd(int) × +fut(int)\n\
+         hold(o, f) :- wait f(y) . if ord::eq(y, 0) then 0 else o⟨y⟩ . 0\n\
+         main = (νc:int, 1) (νφ:int) spawn hold(c⁺, φ) . ( (φ! := 0) . 0 | on c⁻(x) then out⟨x⟩ . 0 else out⟨0⟩ . 0 )\n",
+        1,
+        None,
+        "out!0 ✓",
+    );
+}
+
+/// As [`a_drop_without_a_send_wakes_a_waiting_receiver`], for a plain receive, which fails
+/// with `closed` at the end of the stream.
+#[test]
+fn a_drop_without_a_send_ends_a_waiting_receive() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc hold : +snd(int) × +fut(int)\n\
+         hold(o, f) :- wait f(y) . if ord::eq(y, 0) then 0 else o⟨y⟩ . 0\n\
+         main = (νc:int, 1) (νφ:int) spawn hold(c⁺, φ) . ( (φ! := 0) . 0 | c⁻(x) . out⟨x⟩ . 0 )\n",
+        1,
         None,
         "err(closed) ✓",
     );

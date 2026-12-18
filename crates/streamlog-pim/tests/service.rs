@@ -16,7 +16,12 @@ fn a_long_running_service_keeps_only_what_its_sets_still_need() {
     let code = streamlog_pim::load(&prog).unwrap();
     let engine =
         Arc::new(ColumnEngine::new(Cpu, &code.extensions()).unwrap().with_instances(code.instances()));
-    let config = Config { workers: 2, engine: Some(engine.clone() as Arc<dyn Engine>), ..Config::default() };
+    let config = Config {
+        collect: Some(1),
+        workers: 2,
+        engine: Some(engine.clone() as Arc<dyn Engine>),
+        ..Config::default()
+    };
     // Every link of four nodes added one by one, then dropped one by one, with a question
     // after each change: 32 different sets, each asked about once.
     let nodes = ["a", "b", "c", "d"];

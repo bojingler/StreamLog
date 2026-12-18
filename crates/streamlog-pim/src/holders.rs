@@ -113,6 +113,19 @@ pub struct Books {
 }
 
 impl Books {
+    /// Everything about the resources collected (`collect`): their numbers go to new
+    /// resources, which must start with no holder, no message, no value and no decision.
+    pub fn forget(&mut self, ids: &HashSet<u32>) {
+        self.queues.retain(|c, _| !ids.contains(c));
+        self.futures.retain(|f, _| !ids.contains(f));
+        self.closed.retain(|c| !ids.contains(c));
+        self.abandoned.retain(|c| !ids.contains(c));
+        self.held.retain(|(n, _), _| !ids.contains(n));
+        for held in self.tasks.values_mut() {
+            held.retain(|(n, _)| !ids.contains(n));
+        }
+    }
+
     /// The names a task holds now. Returns whether it holds fewer than before.
     pub fn set_task(&mut self, task: u64, who: &TaskId, now: BTreeSet<Occ>) -> bool {
         let before = self.tasks.remove(&task).unwrap_or_default();

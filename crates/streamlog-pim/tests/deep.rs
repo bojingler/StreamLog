@@ -53,7 +53,7 @@ fn load(src: &str) -> (Program, Arc<Code>) {
 /// Runs to completion, answering each quiescent state with the next input on `inp`, and
 /// returns what was sent.
 fn run_pim(code: &Arc<Code>, workers: usize, inputs: Vec<Term>) -> Vec<Term> {
-    let machine = Machine::start(code.clone(), Config { workers, ..Config::default() });
+    let machine = Machine::start(code.clone(), Config { collect: Some(1), workers, ..Config::default() });
     let mut inputs = inputs.into_iter();
     let mut sent = Vec::new();
     loop {

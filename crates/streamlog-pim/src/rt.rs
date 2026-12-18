@@ -36,7 +36,7 @@
 //! the batcher delivers answers while it holds no lock.
 
 use crate::Config;
-use crate::code::{Code, NodeId};
+use crate::code::{CProc, Code, NodeId};
 use crate::orpar::{Job, Record};
 use crate::sync::{AtomicBool, AtomicU64, Condvar, Mutex, MutexGuard, Ordering, RwLock};
 use crate::task::{Status, Task};
@@ -97,6 +97,25 @@ pub struct ChanInner {
 pub enum Resource {
     Fut(Arc<Fut>),
     Chan(Arc<Chan>),
+}
+
+/// The futures and channels by number (W5, `collect`): a slot is empty once its resource
+/// is collected, and its number is given to the next allocation. So a number is never
+/// above the largest live count, and the table does not grow over a long run.
+#[derive(Default)]
+pub struct Table {
+    pub slots: Vec<Option<Resource>>,
+    /// The numbers of the empty slots.
+    pub free: Vec<u32>,
+    /// The resources in the table.
+    pub live: usize,
+    /// When the live count reaches this, a collection is wanted.
+    pub collect_at: usize,
+    /// The collections made, the resources they freed, and the collections given up
+    /// because a task was between two places.
+    pub collections: u64,
+    pub freed: u64,
+    pub aborted: u64,
 }
 
 /// The tasks parked at a receive on one environment channel (F3), first-in first-out.
@@ -218,11 +237,22 @@ pub struct Shared {
     /// With `Config::recording`: the channels each task allocated, in the order of the
     /// allocations (record and replay, W4).
     pub allocations: Mutex<Vec<(streamlog_core::TaskId, u32, bool)>>,
-    resources: RwLock<Vec<Resource>>,
+    resources: RwLock<Table>,
+    /// A collection of the table is wanted (W5): no work is handed out, and the worker
+    /// that ends the last turn collects (`Shared::next_work`).
+    collect_wanted: AtomicBool,
+    /// A worker is collecting.
+    collecting: AtomicBool,
+    /// The futures and channels that may have waiters or queued messages, for programs with
+    /// ends, capabilities in messages or groups (`None` otherwise): settling and the wake of
+    /// doomed tasks visit these instead of the whole table (`Shared::note_busy`).
+    busy: Option<Mutex<std::collections::HashSet<u32>>>,
     pub ext: Vec<Mutex<ExtChan>>,
     census: Mutex<Census>,
     events: Mutex<Events>,
     events_ready: Condvar,
+    /// The host took an event (`Config::max_pending`).
+    events_taken: Condvar,
     queue: Mutex<RunQueue>,
     /// The number of tasks on the run queue: written under its lock, read without it.
     queued: AtomicU64,
@@ -261,7 +291,14 @@ impl Shared {
         let ext = code.ext.iter().map(|_| Mutex::new(ExtChan::default())).collect();
         let budget = config.budget.unwrap_or(u64::MAX);
         let tracking = code.tracking;
+        let watching = tracking || code.nodes.iter().any(|n| matches!(n, CProc::Group(..)));
         let recording = config.recording;
+        // Recorded runs name resources by number, and the controlled harness (no workers)
+        // holds tasks itself: neither collects.
+        let collect_at = match config.collect {
+            Some(min) if !config.recording && config.workers > 0 => min.max(1),
+            _ => usize::MAX,
+        };
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -290,11 +327,15 @@ impl Shared {
                 config,
                 counters: Mutex::new(crate::counters::Counters::default()),
                 allocations: Mutex::new(Vec::new()),
-                resources: RwLock::new(Vec::new()),
+                resources: RwLock::new(Table { collect_at, ..Table::default() }),
+                collect_wanted: AtomicBool::new(false),
+                collecting: AtomicBool::new(false),
+                busy: watching.then(|| Mutex::new(std::collections::HashSet::new())),
                 ext,
                 census: Mutex::new(Census::default()),
                 events: Mutex::new(Events::default()),
                 events_ready: Condvar::new(),
+                events_taken: Condvar::new(),
                 queue: Mutex::new(RunQueue::default()),
                 queued: AtomicU64::new(0),
                 idle: AtomicU64::new(0),
@@ -320,11 +361,32 @@ impl Shared {
 
     // -- resources ---------------------------------------------------------------------
 
+    /// A new resource, under the first free number (`collect`). Asks for a collection
+    /// when the live count reaches the mark set by the last one.
     fn register(&self, make: impl FnOnce(u32) -> Resource) -> u32 {
-        let mut all = self.resources.write().unwrap_or_else(PoisonError::into_inner);
-        let id = all.len() as u32;
-        all.push(make(id));
+        let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
+        let id = match table.free.pop() {
+            Some(id) => id,
+            None => {
+                let id = u32::try_from(table.slots.len())
+                    .expect("fewer than 2^32 futures and channels are live at one time");
+                table.slots.push(None);
+                id
+            }
+        };
+        table.slots[id as usize] = Some(make(id));
+        table.live += 1;
+        if table.live >= table.collect_at {
+            self.collect_wanted.store(true, Ordering::SeqCst);
+        }
         id
+    }
+
+    /// The live futures and channels, the size of the table, the collections made and
+    /// the resources they freed (for tests and reports).
+    pub fn table_counts(&self) -> [u64; 4] {
+        let table = self.resources.read().unwrap_or_else(PoisonError::into_inner);
+        [table.live as u64, table.slots.len() as u64, table.collections, table.freed]
     }
 
     /// R-NEWF: a fresh future, unresolved.
@@ -357,7 +419,13 @@ impl Shared {
     }
 
     pub fn resource(&self, id: u32) -> Option<Resource> {
-        self.resources.read().unwrap_or_else(PoisonError::into_inner).get(id as usize).cloned()
+        self.resources
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .get(id as usize)
+            .cloned()
+            .flatten()
     }
 
     pub fn future(&self, id: u32) -> Option<Arc<Fut>> {
@@ -375,7 +443,46 @@ impl Shared {
     }
 
     pub fn resources(&self) -> Vec<Resource> {
-        self.resources.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.resources
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// The resource `id` may get a waiter or a message (programs with ends, capabilities in
+    /// messages or groups). Called under the resource's own lock, before the check for a
+    /// closed or abandoned channel, so that a settling that does not see the note comes
+    /// before the check, and the check sees what the settling saw. A doomed task enters a
+    /// wait queue under its group's lock, which the marking takes too.
+    pub fn note_busy(&self, id: u32) {
+        if let Some(busy) = &self.busy {
+            lock(busy).insert(id);
+        }
+    }
+
+    /// The resource `id` has no waiter and no message: dropped from the notes. Called under
+    /// its own lock, so that no waiter or message can come between the look and the drop.
+    pub fn not_busy(&self, id: u32) {
+        if let Some(busy) = &self.busy {
+            lock(busy).remove(&id);
+        }
+    }
+
+    /// The resources that may have waiters or queued messages, by number: those noted busy,
+    /// or every resource in a program that keeps no notes.
+    pub fn busy_resources(&self) -> Vec<Resource> {
+        match &self.busy {
+            None => self.resources(),
+            Some(busy) => {
+                let mut ids: Vec<u32> = lock(busy).iter().copied().collect();
+                ids.sort_unstable();
+                ids.into_iter().filter_map(|id| self.resource(id)).collect()
+            }
+        }
     }
 
     /// Records a future that the initial task allocated before it split, under its written
@@ -473,10 +580,11 @@ impl Shared {
         let Some(holders) = &self.holders else { return };
         let mut woken: Vec<Box<Task>> = Vec::new();
         let mut dropped: Vec<u32> = Vec::new();
-        for resource in self.resources() {
+        for resource in self.busy_resources() {
             let Resource::Chan(chan) = resource else { continue };
             let mut inner = lock(&chan.inner);
             if inner.receivers.is_empty() && inner.senders.is_empty() && inner.queue.is_empty() {
+                self.not_busy(chan.id);
                 continue;
             }
             // The books are the innermost lock: decide, release them, then act.
@@ -533,9 +641,12 @@ impl Shared {
     /// meanwhile is seen at the end of the quantum, so each worker goes on past it at most
     /// once. Otherwise `task` goes to the back of the queue and the worker takes the head,
     /// under one lock; the length of the queue is unchanged, so no waiting worker is woken.
-    pub fn requeue(&self, task: Box<Task>) -> Option<Box<Task>> {
-        if self.queued.load(Ordering::SeqCst) == 0 && !self.stopping.load(Ordering::SeqCst) {
-            return Some(task);
+    pub fn requeue(&self, task: Box<Task>) -> Option<Work> {
+        if self.queued.load(Ordering::SeqCst) == 0
+            && !self.stopping.load(Ordering::SeqCst)
+            && !self.collect_wanted.load(Ordering::SeqCst)
+        {
+            return Some(Work::Task(task));
         }
         let mut queue = lock(&self.queue);
         queue.tasks.push_back(task);
@@ -545,7 +656,14 @@ impl Shared {
             self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
             return None;
         }
-        queue.tasks.pop_front()
+        if self.collect_wanted.load(Ordering::SeqCst) {
+            // A collection is wanted: the task waits on the queue, the turn ends.
+            queue.busy -= 1;
+            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+            drop(queue);
+            return self.next_work(false);
+        }
+        queue.tasks.pop_front().map(Work::Task)
     }
 
     /// What to run next: the task at the head of the queue, or if there is none, the
@@ -559,6 +677,21 @@ impl Shared {
         loop {
             if self.stopping.load(Ordering::SeqCst) {
                 return None;
+            }
+            if self.collect_wanted.load(Ordering::SeqCst) {
+                // No work is handed out; the worker that ends the last turn collects, and
+                // the others wait until it is done (`collect`).
+                if queue.busy == 0 && !self.collecting.swap(true, Ordering::SeqCst) {
+                    drop(queue);
+                    self.collect();
+                    queue = lock(&self.queue);
+                    self.collect_wanted.store(false, Ordering::SeqCst);
+                    self.collecting.store(false, Ordering::SeqCst);
+                    self.work.notify_all();
+                    continue;
+                }
+                queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                continue;
             }
             if self.remaining.load(Ordering::SeqCst) == 0 || self.held.load(Ordering::SeqCst) {
                 // The budget is spent: nothing is handed out until `resume`. The last
@@ -611,6 +744,7 @@ impl Shared {
     pub fn wants_work(&self) -> bool {
         self.config.workers > 1
             && self.config.budget.is_none()
+            && !self.collect_wanted.load(Ordering::SeqCst)
             && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
     }
 
@@ -732,6 +866,7 @@ impl Shared {
         self.queued.load(Ordering::SeqCst) == 0
             && self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst)
             && !self.stopping.load(Ordering::SeqCst)
+            && !self.collect_wanted.load(Ordering::SeqCst)
     }
 
     /// The work to run after `job`, which has used its turn and may not go on: `job` goes
@@ -739,11 +874,20 @@ impl Shared {
     /// if there is none, the oldest job (`job` itself if no other waits), under one lock.
     /// When it takes a job, the number of jobs on the list is unchanged, so no waiting
     /// worker is woken and no other job sees more jobs than idle workers. `None` when the
-    /// run is over. The flag: whether `job` stays on the list.
+    /// run is over, or when a collection is wanted: then the turn has ended, and the caller
+    /// waits in `next_work(false)`. The flag: whether `job` stays on the list.
     pub fn requeue_job(&self, job: Box<Job>) -> (Option<Work>, bool) {
         let mut queue = lock(&self.queue);
         queue.jobs.push_back(job);
         if self.stopping.load(Ordering::SeqCst) {
+            queue.busy -= 1;
+            self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
+            return (None, true);
+        }
+        if self.collect_wanted.load(Ordering::SeqCst) {
+            // A collection is wanted: the job waits on the list and the turn ends. The
+            // caller tells the owner first and then waits (`orpar::help`): an owner may be
+            // waiting in its own turn for this change, and the collection waits for that turn.
             queue.busy -= 1;
             self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
             return (None, true);
@@ -882,6 +1026,126 @@ impl Shared {
                 return None;
             }
             ready = bulk.arrived.wait_timeout(ready, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// A collection of the table (`crate::collect`): called by the worker that ended the
+    /// last turn while one was wanted, so that no worker runs; the host and the batcher's
+    /// timer may still move a task, which the count of tasks detects.
+    fn collect(&self) {
+        let min = self.config.collect.unwrap_or(usize::MAX).max(1);
+        // `Some(0)`: a collection at every allocation (for tests).
+        let every = self.config.collect == Some(0);
+        let slots = self.resources.read().unwrap_or_else(PoisonError::into_inner).slots.len();
+        let mut marks = crate::collect::Marks::new(slots);
+        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut task = |marks: &mut crate::collect::Marks, t: &Task| {
+            seen.insert(t.id);
+            marks.task(t);
+        };
+        // The tasks in the wait queues, and the resources that are kept as they are: those
+        // with waiters, and the channels whose queue holds a capability.
+        for resource in self.resources() {
+            match resource {
+                Resource::Fut(f) => {
+                    let inner = lock(&f.inner);
+                    if !inner.waiters.is_empty() {
+                        marks.id(f.id);
+                    }
+                    for t in &inner.waiters {
+                        task(&mut marks, t);
+                    }
+                }
+                Resource::Chan(c) => {
+                    let inner = lock(&c.inner);
+                    if !inner.receivers.is_empty()
+                        || !inner.senders.is_empty()
+                        || inner.queue.iter().any(|m| !m.caps.is_empty())
+                    {
+                        marks.id(c.id);
+                    }
+                    for t in inner.receivers.iter().chain(inner.senders.iter()) {
+                        task(&mut marks, t);
+                    }
+                }
+            }
+        }
+        for ext in &self.ext {
+            for t in &lock(ext).parked {
+                task(&mut marks, t);
+            }
+        }
+        if let Some(bulk) = &self.bulk {
+            bulk.batcher.for_each_pending(|waiter| {
+                if let Waiter::Task(t) = waiter {
+                    task(&mut marks, t);
+                }
+            });
+        }
+        {
+            let queue = lock(&self.queue);
+            for t in &queue.tasks {
+                task(&mut marks, t);
+            }
+            for job in &queue.jobs {
+                job.visit(&mut marks);
+            }
+        }
+        for id in lock(&self.prefix).values() {
+            marks.id(*id);
+        }
+        let live_tasks = lock(&self.census).live;
+        if seen.len() != live_tasks {
+            // A task was between two places: free nothing now, and try again later.
+            let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
+            table.collect_at = table.live.saturating_add(min);
+            table.aborted += 1;
+            return;
+        }
+        // What the marked resources hold: the messages of a channel, the value of a future.
+        while let Some(id) = marks.next_to_visit() {
+            match self.resource(id) {
+                Some(Resource::Chan(c)) => {
+                    let inner = lock(&c.inner);
+                    for m in &inner.queue {
+                        marks.term(&m.value);
+                        for f in &m.caps {
+                            marks.id(*f);
+                        }
+                    }
+                }
+                Some(Resource::Fut(f)) => {
+                    let value = match &lock(&f.inner).state {
+                        FutState::Some(v) => Some(v.clone()),
+                        _ => None,
+                    };
+                    if let Some(v) = value {
+                        marks.term(&v);
+                    }
+                }
+                None => {}
+            }
+        }
+        let mut freed = std::collections::HashSet::new();
+        let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
+        for (id, slot) in table.slots.iter_mut().enumerate() {
+            let id = id as u32;
+            if slot.is_some() && !marks.is_marked(id) {
+                *slot = None;
+                freed.insert(id);
+            }
+        }
+        table.free.extend(freed.iter().copied());
+        table.live -= freed.len();
+        table.collections += 1;
+        table.freed += freed.len() as u64;
+        table.collect_at = if every { table.live + 1 } else { table.live.saturating_mul(2).max(min) };
+        drop(table);
+        if let Some(busy) = &self.busy {
+            lock(busy).retain(|id| !freed.contains(id));
+        }
+        if let Some(holders) = &self.holders {
+            lock(&holders.books).forget(&freed);
         }
     }
 
@@ -1047,7 +1311,24 @@ impl Shared {
         if self.config.recording {
             events.by.push(who.clone());
         }
-        events.trace.push(label);
+        let output = matches!(label, Label::Out(..));
+        // Kept only when asked (`Config::trace`) or recorded: a long run keeps no labels.
+        if self.config.trace || self.config.recording {
+            events.trace.push(label);
+        }
+        // Backpressure: an output waits while the host has too many unread ones. It holds
+        // no other lock here, and a stop ends the wait.
+        if let Some(max) = self.config.max_pending
+            && output
+        {
+            while events.pending.len() > max && !self.stopping.load(Ordering::SeqCst) {
+                events = self
+                    .events_taken
+                    .wait_timeout(events, Duration::from_millis(20))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        }
         drop(events);
         self.events_ready.notify_all();
     }
@@ -1066,7 +1347,7 @@ impl Shared {
             out.push_str(&format!("alloc {who} {}{id}\n", if *future { "f" } else { "" }));
         }
         let resources = self.resources.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for r in resources.iter() {
+        for r in resources.slots.iter().flatten() {
             if let Resource::Chan(c) = r {
                 for (who, send) in &lock(&c.inner).log {
                     out.push_str(&format!("chan {} {} {who}\n", c.id, if *send { "send" } else { "recv" }));
@@ -1098,6 +1379,7 @@ impl Shared {
         let mut events = lock(&self.events);
         loop {
             if let Some(event) = events.pending.pop_front() {
+                self.events_taken.notify_all();
                 return event;
             }
             events = self.events_ready.wait(events).unwrap_or_else(PoisonError::into_inner);
@@ -1110,6 +1392,7 @@ impl Shared {
         let mut events = lock(&self.events);
         loop {
             if let Some(event) = events.pending.pop_front() {
+                self.events_taken.notify_all();
                 return Some(event);
             }
             let now = Instant::now();

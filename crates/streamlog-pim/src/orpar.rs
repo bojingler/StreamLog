@@ -157,6 +157,35 @@ impl Job {
     pub fn key(&self) -> &[u32] {
         &self.key
     }
+
+    /// The names the part of a search holds (`collect`): its store, its answers, the
+    /// tuples of its sub-searches.
+    pub fn visit(&self, marks: &mut crate::collect::Marks) {
+        marks.store(&self.store);
+        for t in &self.found {
+            marks.term(t);
+        }
+        self.search.for_each_term(|t| marks.term(t));
+    }
+}
+
+impl Record {
+    /// The names the record of a search holds (`collect`): the answers handed in, the
+    /// job the owner keeps, and the jobs stopped at an answer.
+    pub fn visit(&self, marks: &mut crate::collect::Marks) {
+        let state = lock(&self.state);
+        for t in &state.answers {
+            marks.term(t);
+        }
+        if let Some(job) = &state.mine {
+            job.visit(marks);
+        }
+        for place in state.order.values() {
+            if let Place::Answered(job) = place {
+                job.visit(marks);
+            }
+        }
+    }
 }
 
 /// Registers a part that was split off a search: it counts as open, and for `once` and
@@ -273,7 +302,9 @@ pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
             lock(&record.state).changes += 1;
             record.changed.notify_all();
         }
-        return next;
+        // `None`: the run is over (then `next_work` says so at once) or a collection is
+        // wanted, which the worker waits for now that the owner has been told.
+        return next.or_else(|| rt.next_work(false));
     }
 }
 

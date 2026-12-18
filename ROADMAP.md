@@ -121,8 +121,8 @@ suites.
   both tasks and the channel each waits on.
 - **Missing.** A failure that reaches the receivers of a dead task; a promise sent in a
   message; time, files, sockets, random numbers; structured data at the boundary; every
-  interleaving from the command line; groups of tasks with a budget; memory over long runs,
-  which is unmeasured.
+  interleaving from the command line; groups of tasks with a budget; a run of several days
+  (futures and channels that nothing reaches are reclaimed since `0.3.36`).
 
 ### Knowing
 
@@ -574,7 +574,13 @@ layer follow.
   keeps its `% events:` lines: since `0.3.16`.
 
 **Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
-runs, measured first. A run of several days.
+runs, measured first. Measured on 2026-12-18 with the release binary of `0.3.28`: tail calls
+and ended tasks stay flat, but every future and channel was kept, and a loop that makes one
+of each per round reached the limit of 8 GiB in about 25 s. Since `0.3.36` the parallel
+runtime collects them at safe points (*Decided*, item 39), with their numbers from a free
+list, keeps the labels of a run only when asked, and makes a task wait at an output while
+the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. Still to
+come: a run of several days, with the memory sampled every minute, which `0.4.0` waits for.
 
 Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
 linear recursion runs over a binary relation whose constants are few enough for a matrix,
@@ -950,6 +956,14 @@ user and, where it reached the language, by specification v0.11:
     every execution (the lifting, `0.3.29`); then Lemma 11 and Theorems 1 to 3 with ends,
     capabilities in messages and groups, and Theorem 3(c) with clause (iii) of fairness,
     each part pushed on its own; then the release round.
+39. **Memory over long runs** (W5), decided by the owner on 2026-12-18 from the design
+    note `plans/0.4-w5-memory.md`, after measurements of the release binary of `0.3.28`
+    showed a loop of futures and channels reaching the limit of 8 GiB in about 25 s. The
+    parallel runtime collects at safe points: when its table of futures and channels has
+    doubled since the last collection, the workers end their turns, and one of them frees
+    what no task, mailbox or future can reach. The numbers of freed resources are given to
+    new ones from a free list, so they never pass the largest live count. And `0.4.0`
+    waits for a run of several days in which the memory stays flat.
 
 ## Standing work
 

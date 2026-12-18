@@ -114,7 +114,7 @@ impl ControlledRun {
             Batching::Unforced(policy) => Some(*policy),
         };
         let record = batch.map(|_| SharedLog::new());
-        let rt = Shared::new(code, Config { workers: 0, batch, record, engine, ..Config::default() });
+        let rt = Shared::new(code, Config { workers: 0, batch, record, engine, ..Config::traced() });
         let root = crate::initial_task(&rt);
         if !rt.born() {
             return Err("the limit on live tasks is zero".into());

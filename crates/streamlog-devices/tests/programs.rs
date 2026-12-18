@@ -143,7 +143,7 @@ fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, boo
 
     // Under the machine's own scheduler: the flush conditions fire by themselves.
     let config =
-        Config { workers: 1 + (seed % 4) as usize, engine: Some(on_device.clone()), ..Config::default() };
+        Config { workers: 1 + (seed % 4) as usize, engine: Some(on_device.clone()), ..Config::traced() };
     let (labels, _) = device_run(&code, config, &named(device), what);
     assert_eq!(labels, expected, "{what}: the runtime differs from the reference\n{src}");
 
@@ -251,7 +251,7 @@ fn many_queries_at_once_are_batched_and_each_task_gets_its_own_answer_on_every_d
                     quantum: if seed % 2 == 0 { 1 } else { 256 },
                     batch: Some(policy),
                     engine: Some(on_device.clone()),
-                    ..Config::default()
+                    ..Config::traced()
                 };
                 let (mut labels, batches) = device_run(&code, config, &named(device), &what);
                 let batches: Vec<usize> = batches.into_iter().map(|(n, _)| n).collect();
@@ -313,7 +313,7 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
             workers: 4,
             batch: Some(Policy { size: 1, timeout: None }),
             engine: Some(engine),
-            ..Config::default()
+            ..Config::traced()
         };
 
         let xpu = xpu_engine(&code.extensions(), code.instances(), Route::Each)

@@ -1890,7 +1890,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.35 (alpha), commit c77a75a, specification v0.13.2
+streamlog 0.3.36 (alpha), commit 190f743, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 
@@ -1980,6 +1980,24 @@ run may take before it pauses (`Event::Paused`), steps of pure searches included
 takes the transitions of a turn from the budget before the turn and gives back what it did
 not use, so a run takes exactly its budget; with a budget no search hands parts to other
 workers, so that every step is counted in its own task's turn.
+
+Three fields concern long runs (since 0.3.36). `trace` keeps every visible label for
+`Machine::trace()`; it is off by default, so `trace()` is empty unless it is set
+(`Config::traced()` is the default with it), and a run that is not checked against a trace
+does not grow by its labels. A recorded run (`recording`) keeps them in any case.
+`collect` reclaims the futures and channels that nothing can reach any more: when the table
+of them has doubled since the last collection, and grown by at least this many (default
+65,536), every worker ends its turn at its next safe point and one of them frees what no
+task, queued message or future value reaches; the number of a freed resource goes to the
+next one allocated. `None` never collects, `Some(0)` collects at every allocation (for
+tests); recorded runs and the controlled harness never collect. A task keeps every cell of
+its store until a call in tail position at the bottom of the task starts it afresh, so a
+name it no longer uses can stay reachable until then. `max_pending` bounds the outputs the
+host has not yet taken with `next_event` or `wait_event`: a task at an output waits while
+more are pending. `None` (the default) sets no bound; `streamlog run` sets 65,536, so a
+program that writes faster than its output is printed waits instead of filling memory.
+`Machine::resources_live()` gives the live futures and channels, the size of their table,
+the collections made and the resources freed.
 
 The controlled harness of §5.1 is `streamlog_pim::ControlledRun`. Its `Batching` says how
 the requests of `@gpu all` are grouped: `Separate` (every request in a batch of its own),

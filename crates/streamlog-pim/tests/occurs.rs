@@ -48,7 +48,8 @@ P₀ = (∃r:list(bit)) if {query}(r) then out⟨cons(a, nil)⟩ . 0 else out⟨
 fn fails_at_once(src: &str, what: &str) {
     let code = load(src);
     for (workers, quantum) in [(1, 256), (4, 1), (16, 7)] {
-        let machine = Machine::start(code.clone(), Config { workers, quantum, ..Config::default() });
+        let machine =
+            Machine::start(code.clone(), Config { collect: Some(1), workers, quantum, ..Config::default() });
         let mut sent = None;
         loop {
             let Some(event) = machine.next_event(Duration::from_secs(5)) else {
@@ -129,7 +130,7 @@ P₀ = (∃w:list(bit)) once twice(w) . out⟨w⟩ . 0
     );
     let code = load(&src);
     for workers in [1, 4] {
-        let machine = Machine::start(code.clone(), Config { workers, ..Config::default() });
+        let machine = Machine::start(code.clone(), Config { collect: Some(1), workers, ..Config::default() });
         let mut sent = None;
         loop {
             match machine.next_event(Duration::from_secs(60)).expect("the run ends within a minute") {

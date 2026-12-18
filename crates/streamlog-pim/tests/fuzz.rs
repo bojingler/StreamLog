@@ -422,11 +422,12 @@ fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
             .map_err(|e| format!("the reference machine: {e}"))?;
         // The runtime, for a short while, with a silent environment.
         let config = Config {
+            collect: Some(1),
             workers: 1 + (seed % 4) as usize,
             quantum: 1 + (seed % 50) as u32,
             jitter: Some(seed),
             max_tasks: 10_000,
-            ..Config::default()
+            ..Config::traced()
         };
         let mut machine = Pim::start(code, config);
         let deadline = Instant::now() + Duration::from_millis(300);

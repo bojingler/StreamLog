@@ -658,6 +658,9 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         }
     };
     let mut config = options.config.clone();
+    // The output of a long run is printed as it comes; a program that writes faster than
+    // that waits at its outputs rather than filling memory with them.
+    config.max_pending = Some(1 << 16);
     if let Some(device) = &options.device {
         match streamlog_devices::engine(device, &code.extensions(), code.instances()) {
             Ok(engine) => config.engine = Some(engine),

@@ -65,13 +65,14 @@ fn some_run_hands_over(tries: usize, mut once: impl FnMut() -> u64) -> bool {
 #[test]
 fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
     let code = load(&words(12));
-    let (alone, outcome, splits) = run(&code, Config { workers: 1, ..Config::default() });
+    let (alone, outcome, splits) = run(&code, Config { collect: Some(1), workers: 1, ..Config::traced() });
     assert_eq!((outcome, splits), (Outcome::Completed, 0), "one worker hands nothing over");
     let Term::Set(answers) = &alone else { panic!("not a set: {alone}") };
     assert_eq!(answers.len(), 1 << 12);
     for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
         let handed = some_run_hands_over(TRIES, || {
-            let (set, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+            let (set, outcome, splits) =
+                run(&code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
             assert_eq!(
                 (set == alone, outcome),
                 (true, Outcome::Completed),
@@ -103,7 +104,10 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : anyn(x))) . out⟨r⟩ . 0
 ";
     let code = load(src);
     for workers in [1, 16] {
-        let machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+        let machine = Machine::start(
+            code.clone(),
+            Config { collect: Some(1), workers, quantum: 64, ..Config::traced() },
+        );
         assert_eq!(machine.next_event(Duration::from_millis(400)), None, "{workers} workers");
         assert!(machine.trace().is_empty(), "{workers} workers");
         assert_eq!(machine.splits() > 0, workers > 1, "{workers} workers");
@@ -128,7 +132,10 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : two(x))) . out⟨r⟩ . 0
 ";
     let code = load(src);
     for workers in [2, 16] {
-        let mut machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+        let mut machine = Machine::start(
+            code.clone(),
+            Config { collect: Some(1), workers, quantum: 64, ..Config::traced() },
+        );
         // A slow runner may take a while to start the idle worker that asks for a part
         // (CI, Windows, 2026-12-11): wait for the hand-over, then require exactly one.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -206,13 +213,15 @@ fn once_and_if_take_the_first_answer_of_the_traversal_with_every_number_of_worke
     ];
     for (what, main) in queries {
         let code = load(&first_answers(12, main));
-        let (alone, outcome, splits) = run(&code, Config { workers: 1, ..Config::default() });
+        let (alone, outcome, splits) =
+            run(&code, Config { collect: Some(1), workers: 1, ..Config::traced() });
         assert_eq!((outcome, splits), (Outcome::Completed, 0), "{what}: one worker hands nothing over");
         // The first leaf answers before there is a part to hand over, so one run suffices.
         let tries = if what == "once word" { 1 } else { TRIES };
         for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
             let handed = some_run_hands_over(tries, || {
-                let (first, outcome, splits) = run(&code, Config { workers, quantum, ..Config::default() });
+                let (first, outcome, splits) =
+                    run(&code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
                 assert_eq!(
                     (&first, outcome),
                     (&alone, Outcome::Completed),
@@ -250,7 +259,10 @@ P₀ = (∃x:nat) {main}
         );
         let code = load(&src);
         for workers in [1, 16] {
-            let machine = Machine::start(code.clone(), Config { workers, quantum: 64, ..Config::default() });
+            let machine = Machine::start(
+                code.clone(),
+                Config { collect: Some(1), workers, quantum: 64, ..Config::traced() },
+            );
             assert_eq!(machine.next_event(Duration::from_millis(400)), None, "{main}: {workers} workers");
             assert!(machine.trace().is_empty(), "{main}: {workers} workers");
             assert_eq!(machine.splits() > 0, workers > 1, "{main}: {workers} workers");
@@ -326,7 +338,8 @@ P₀ = (∃w:list(bit)) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else 
     for delay in [400, 1_500, 4_000] {
         for (workers, quantum) in [(3, 1), (3, 16), (3, 64), (3, 256), (4, 16), (8, 64)] {
             let code = load(&main(delay, 2 * workers + 2));
-            let mut machine = Machine::start(code, Config { workers, quantum, ..Config::default() });
+            let mut machine =
+                Machine::start(code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
             match machine.next_event(Duration::from_secs(10)) {
                 Some(Event::Label(Label::Out(_, v))) => assert_eq!(v, expected),
                 other => panic!(
@@ -362,7 +375,7 @@ P₀ = (∃r:int) once down({n}, 0, r) . out⟨r⟩ . 0
 "
         ));
         let started = std::time::Instant::now();
-        let (sent, outcome, _) = run(&code, Config { workers: 16, ..Config::default() });
+        let (sent, outcome, _) = run(&code, Config { collect: Some(1), workers: 16, ..Config::traced() });
         assert_eq!((sent.to_string(), outcome), (n.to_string(), Outcome::Completed));
         assert!(started.elapsed() < Duration::from_secs(30), "{n} steps took {:?}", started.elapsed());
     }

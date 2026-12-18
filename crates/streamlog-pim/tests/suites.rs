@@ -85,14 +85,15 @@ fn repeats() -> u64 {
 fn configs() -> Vec<Config> {
     let mut out = Vec::new();
     for workers in [1, 2, 3, 4, 8, 16] {
-        out.push(Config { workers, ..Config::default() });
-        out.push(Config { workers, quantum: 1, ..Config::default() });
+        out.push(Config { collect: Some(1), workers, ..Config::traced() });
+        out.push(Config { collect: Some(1), workers, quantum: 1, ..Config::traced() });
         for seed in 0..repeats() {
             out.push(Config {
+                collect: Some(1),
                 workers,
                 quantum: 2 + (seed as u32 * 13) % 60,
                 jitter: Some(seed * 31 + workers as u64),
-                ..Config::default()
+                ..Config::traced()
             });
         }
     }
@@ -308,7 +309,7 @@ fn next(machine: &Machine) -> Event {
 fn the_deadlock_diagnostic_names_the_task_the_future_and_its_owner() {
     let fixture = conformance("fixtures/controls.sl");
     let (_, code) = load(&format!("{fixture}\nmain = (νφ:int) wait φ(x) . (φ! := 0) . 0\n"));
-    let machine = Machine::start(code, Config { workers: 2, ..Config::default() });
+    let machine = Machine::start(code, Config { collect: Some(1), workers: 2, ..Config::traced() });
     assert_eq!(next(&machine), Event::Halt(Outcome::Deadlocked));
     let report = machine.deadlock_report();
     assert!(report.starts_with("deadlock: 1 task remains, and none can move"), "{report}");
@@ -324,7 +325,7 @@ fn the_deadlock_diagnostic_names_the_task_the_future_and_its_owner() {
                full(c) :- c⟨1⟩ . c⟨2⟩ . 0\n\
                main = (νφ:int) (νψ:int) (νc:int, 1) spawn a(φ, ψ!) . spawn a(ψ, φ!) . spawn full(c) . 0\n";
     let (_, code) = load(src);
-    let machine = Machine::start(code, Config { workers: 4, ..Config::default() });
+    let machine = Machine::start(code, Config { collect: Some(1), workers: 4, ..Config::traced() });
     assert_eq!(next(&machine), Event::Halt(Outcome::Deadlocked));
     let report = machine.deadlock_report();
     assert!(report.starts_with("deadlock: 3 tasks remain, and none can move"), "{report}");
@@ -337,7 +338,7 @@ fn the_deadlock_diagnostic_names_the_task_the_future_and_its_owner() {
 fn a_run_ended_from_outside_says_whether_it_was_waiting() {
     let fixture = conformance("fixtures/spawn.sl");
     let (_, code) = load(&format!("{fixture}\nmain = (νφ:int) spawn late(φ!) . spawn show(φ) . 0\n"));
-    let mut machine = Machine::start(code, Config { workers: 3, ..Config::default() });
+    let mut machine = Machine::start(code, Config { collect: Some(1), workers: 3, ..Config::traced() });
     assert_eq!(next(&machine), Event::Quiescent);
     assert_eq!(machine.receiving().iter().map(ToString::to_string).collect::<Vec<_>>(), ["go"]);
     let report = machine.interrupt();
@@ -350,7 +351,8 @@ fn a_run_ended_from_outside_says_whether_it_was_waiting() {
 fn the_task_limit_stops_the_run_with_a_diagnostic() {
     let fixture = conformance("fixtures/spawn.sl");
     let (_, code) = load(&format!("{fixture}\nmain = spawn fork(0) . 0\n"));
-    let mut machine = Machine::start(code, Config { workers: 4, max_tasks: 500, ..Config::default() });
+    let mut machine =
+        Machine::start(code, Config { collect: Some(1), workers: 4, max_tasks: 500, ..Config::traced() });
     match next(&machine) {
         Event::Stopped(Stop::Resource(why)) => assert!(why.contains("500 live tasks"), "{why}"),
         other => panic!("expected a resource stop, found {other:?}"),

@@ -64,7 +64,7 @@ fn pim_run_replayed(
     inputs: usize,
     what: &str,
 ) -> (Vec<Label>, Ending) {
-    let mut machine = Pim::start(code.clone(), Config { recording: true, ..config });
+    let mut machine = Pim::start(code.clone(), Config { collect: Some(1), recording: true, ..config });
     let (trace, ending) = pim_events(&machine, inputs, what);
     let errors = trace.iter().any(|l| matches!(l, Label::Err(_)));
     let status = match ending {
@@ -118,10 +118,22 @@ fn show(trace: &[Label], ending: Ending) -> String {
 /// The configurations a generated program is run under.
 fn configs(seed: u64) -> Vec<Config> {
     vec![
-        Config { workers: 1, ..Config::default() },
-        Config { workers: 2, quantum: 1, ..Config::default() },
-        Config { workers: 4, quantum: 1 + (seed % 7) as u32, jitter: Some(seed), ..Config::default() },
-        Config { workers: 16, quantum: 3 + (seed % 40) as u32, jitter: Some(seed + 1), ..Config::default() },
+        Config { collect: Some(1), workers: 1, ..Config::traced() },
+        Config { collect: Some(1), workers: 2, quantum: 1, ..Config::traced() },
+        Config {
+            collect: Some(1),
+            workers: 4,
+            quantum: 1 + (seed % 7) as u32,
+            jitter: Some(seed),
+            ..Config::traced()
+        },
+        Config {
+            collect: Some(1),
+            workers: 16,
+            quantum: 3 + (seed % 40) as u32,
+            jitter: Some(seed + 1),
+            ..Config::traced()
+        },
     ]
 }
 
@@ -250,7 +262,8 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
                 first_compared += matches!(op, "once" | "if") as usize;
 
                 // Under the machine's own scheduler.
-                let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
+                let config =
+                    Config { collect: Some(1), workers: 1 + (seed % 4) as usize, ..Config::traced() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
                     show(&trace, ending),
@@ -364,7 +377,7 @@ last(y) :- bits(12, y) . only_b(y) . 0
     let (_, code) = load(&src, what);
     let expected = Term::int(if all { 4096 } else { 1 });
     for _ in 0..TRIES {
-        let config = Config { workers: 4, quantum: 1, ..Config::default() };
+        let config = Config { collect: Some(1), workers: 4, quantum: 1, ..Config::traced() };
         let ((trace, ending), split) = pim_run_counted(&code, config, 0, what);
         assert_eq!(ending, Ending::Halted(Outcome::Completed), "{what}");
         match &trace[..] {
@@ -384,7 +397,7 @@ const TRIES: usize = 20;
 /// One run with turns of one step on four workers, which must give the events of the
 /// reference; returns the parts that idle workers took over.
 fn or_parallel(code: &Arc<Code>, expected: &str, what: &str, src: &str) -> u64 {
-    let config = Config { workers: 4, quantum: 1, ..Config::default() };
+    let config = Config { collect: Some(1), workers: 4, quantum: 1, ..Config::traced() };
     let ((trace, ending), split) = pim_run_counted(code, config, 0, what);
     assert_eq!(show(&trace, ending), expected, "{what}: the or-parallel run differs\n{src}");
     split
@@ -468,7 +481,8 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                 tabled += (op == "tabled all") as usize;
                 relational += (op == "tabled all" && q.call.starts_with("r0(")) as usize;
                 gpu_relational += (op == "@gpu all" && q.call.starts_with("r0(")) as usize;
-                let config = Config { workers: 1 + (seed % 4) as usize, ..Config::default() };
+                let config =
+                    Config { collect: Some(1), workers: 1 + (seed % 4) as usize, ..Config::traced() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
                     show(&trace, ending),

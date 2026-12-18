@@ -22,7 +22,8 @@ fn load(src: &str) -> Arc<Code> {
 
 /// The visible labels of a run that must complete within a few seconds.
 fn completed(code: &Arc<Code>, workers: usize, quantum: u32) -> Vec<String> {
-    let machine = Machine::start(code.clone(), Config { workers, quantum, ..Config::default() });
+    let machine =
+        Machine::start(code.clone(), Config { collect: Some(1), workers, quantum, ..Config::default() });
     let mut labels = Vec::new();
     loop {
         let Some(event) = machine.next_event(Duration::from_secs(5)) else {

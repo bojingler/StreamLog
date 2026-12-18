@@ -365,7 +365,13 @@ fn g19(workers: usize, policy: Policy, watchdog: Duration) -> (Result<(), String
     let (prog, code) = load(&format!("{fixture}\n{case}"));
     let script = parse_script(&prog, &directive(&case, "script").unwrap()).unwrap();
     let record = SharedLog::new();
-    let config = Config { workers, batch: Some(policy), record: Some(record.clone()), ..Config::default() };
+    let config = Config {
+        collect: Some(1),
+        workers,
+        batch: Some(policy),
+        record: Some(record.clone()),
+        ..Config::traced()
+    };
     let mut run = UncontrolledRun::new(code, config);
     run.watchdog = watchdog;
     let result = run_uncontrolled(&mut run, &script).map(|_| ());
@@ -454,8 +460,13 @@ fn concurrent_queries_share_batches_and_each_task_gets_its_own_result() {
     // One worker, no timer: the batches are filled by size, eight requests at a time.
     let record = SharedLog::new();
     let policy = Policy { size: 8, timeout: None };
-    let config =
-        Config { workers: 1, batch: Some(policy), record: Some(record.clone()), ..Config::default() };
+    let config = Config {
+        collect: Some(1),
+        workers: 1,
+        batch: Some(policy),
+        record: Some(record.clone()),
+        ..Config::traced()
+    };
     assert_eq!(run_to_end(code.clone(), config), expected);
     let log = record.snapshot();
     assert_eq!(log.batches.iter().map(|b| b.requests.len()).collect::<Vec<_>>(), vec![8, 8, 8, 8], "{log}");
@@ -466,8 +477,13 @@ fn concurrent_queries_share_batches_and_each_task_gets_its_own_result() {
     // with one worker.
     let record = SharedLog::new();
     let policy = Policy { size: 1000, timeout: None };
-    let config =
-        Config { workers: 1, batch: Some(policy), record: Some(record.clone()), ..Config::default() };
+    let config = Config {
+        collect: Some(1),
+        workers: 1,
+        batch: Some(policy),
+        record: Some(record.clone()),
+        ..Config::traced()
+    };
     assert_eq!(run_to_end(code.clone(), config), expected);
     let log = record.snapshot();
     assert_eq!(log.batches.iter().map(|b| b.requests.len()).collect::<Vec<_>>(), vec![32], "{log}");
@@ -485,11 +501,12 @@ fn concurrent_queries_share_batches_and_each_task_gets_its_own_result() {
             for quantum in [1, 256] {
                 let record = SharedLog::new();
                 let config = Config {
+                    collect: Some(1),
                     workers,
                     quantum,
                     batch: Some(policy),
                     record: Some(record.clone()),
-                    ..Config::default()
+                    ..Config::traced()
                 };
                 assert_eq!(run_to_end(code.clone(), config), expected, "{workers} workers, {policy:?}");
                 let log = record.snapshot();
@@ -503,6 +520,6 @@ fn concurrent_queries_share_batches_and_each_task_gets_its_own_result() {
     }
 
     // Without a batcher the labels are the same and there is no record.
-    let config = Config { workers: 4, batch: None, ..Config::default() };
+    let config = Config { collect: Some(1), workers: 4, batch: None, ..Config::traced() };
     assert_eq!(run_to_end(code, config), expected);
 }

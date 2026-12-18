@@ -1,0 +1,78 @@
+% A service that stays up: the program of the run of several days that release 0.4.0 waits
+% for (ROADMAP, *Decided* 39).
+%
+% Each round runs the publish and subscribe hub of `hub.kl1` afresh: a hub, three
+% subscribers, one of which leaves before anything is published, three messages and a stop.
+% So every round makes futures and channels, closes streams, abandons a channel, catches a
+% failed delivery in a group and drops that subscriber, and lets the hub's channels go when
+% it stops. Once the round is over, nothing of it is reachable, and the runtime reclaims
+% it. Every 10,000 rounds the program reports on `beat`; at the end it reports how many
+% messages the subscribers received, five a round. With a very large number of rounds it
+% runs for days, and its memory must stay flat:
+%
+%     echo 'rounds?1000000000' | streamlog run examples/soak.kl1 > /dev/null
+%
+% input: rounds?3
+% events: rounds?3 caught(closed) caught(closed) caught(closed) total!15 ✓
+
+:- include(listkit).
+:- data sub = sub(string, snd(string)).
+:- data hubmsg = subscribe(string, snd(string), snd(int)) | publish(string, string) | stop.
+:- ext rounds : ch(int).
+:- ext beat : ch(int).
+:- ext total : ch(int).
+
+% The hub of `hub.kl1`, unchanged.
+:- proc hub(+rcv(hubmsg), +list(sub)).
+hub(In, Subs) :- In ? M, handle(M, In, Subs).
+
+:- proc handle(+hubmsg, +rcv(hubmsg), +list(sub)).
+handle(subscribe(T, C, Ack), In, Subs) :- Ack ! 0, hub(In, [sub(T, C) | Subs]).
+handle(publish(T, Text), In, Subs) :- deliver(T, Text, Subs, Kept), hub(In, Kept).
+handle(stop, _, _) :- true.
+
+:- proc deliver(+string, +string, +list(sub), -list(sub)).
+deliver(_, _, [], Kept) :- Kept = [].
+deliver(T, Text, [sub(U, C) | Rest], Kept) :-
+    if ord::eq(T, U) then
+        new W : fut(std::outcome), group W! send_one(C, Text), wait(W, O),
+        deliver(T, Text, Rest, K), once kept(O, sub(U, C), K, Kept)
+    else deliver(T, Text, Rest, K), Kept = [sub(U, C) | K].
+
+:- proc send_one(+snd(string), +string).
+send_one(C, Text) :- C ! Text.
+
+:- pred kept(+std::outcome, +sub, +list(sub), -list(sub)).
+kept(std::done, S, K, Kept) :- Kept = [S | K].
+kept(std::failed(_), _, K, Kept) :- Kept = K.
+
+:- proc listen(+rcv(string), +list(string), prom(list(string))).
+listen(C, Got, F) :-
+    on C ? M then listen(C, [M | Got], F)
+    else once listkit::reverse(Got, R), F := R.
+
+:- proc subscribe_to(+snd(hubmsg), +string, +snd(string)).
+subscribe_to(H, T, C) :- new Ack : ch(int, 1), H ! subscribe(T, C, Ack⁺), Ack⁻ ? _.
+
+% One round of the hub, as the initial process of `hub.kl1` runs it; then the next round.
+:- proc round(+int, +int, +int).
+round(I, R, Acc) :-
+    if I < R then
+        new H : ch(hubmsg, 8), spawn hub(H⁻, []),
+        new A : ch(string, 4), new FA : fut(list(string)), spawn listen(A⁻, [], FA!),
+        new B : ch(string, 4), new FB : fut(list(string)), spawn listen(B⁻, [], FB!),
+        new G : ch(string, 4),
+        subscribe_to(H⁺, "news", A⁺), subscribe_to(H⁺, "news", B⁺),
+        subscribe_to(H⁺, "sports", B⁺), subscribe_to(H⁺, "news", G⁺),
+        H⁺ ! publish("news", "a"), H⁺ ! publish("sports", "b"), H⁺ ! publish("news", "c"),
+        H⁺ ! stop,
+        wait(FA, LA), wait(FB, LB),
+        once listkit::length(LA, NA), once listkit::length(LB, NB),
+        report(I + 1),
+        round(I + 1, R, Acc + NA + NB)
+    else total ! Acc.
+
+:- proc report(+int).
+report(N) :- if N mod 10000 == 0 then beat ! N else true.
+
+main :- rounds ? R, round(0, R, 0).

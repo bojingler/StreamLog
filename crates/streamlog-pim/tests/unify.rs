@@ -20,7 +20,7 @@ fn load(src: &str) -> Arc<Code> {
 /// Runs to completion with this many workers and returns what was sent; waits two
 /// minutes at most for each event.
 fn run(code: &Arc<Code>, workers: usize) -> Vec<Term> {
-    let machine = Machine::start(code.clone(), Config { workers, ..Config::default() });
+    let machine = Machine::start(code.clone(), Config { collect: Some(1), workers, ..Config::default() });
     let mut sent = Vec::new();
     loop {
         match machine.next_event(Duration::from_secs(120)) {

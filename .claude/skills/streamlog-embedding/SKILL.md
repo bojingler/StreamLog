@@ -77,7 +77,8 @@ Other calls on `Machine`:
 - `receiving()`: the environment channels a task is receiving on (stable while quiescent).
 - `inspect(&φ)`: the state of a future bound by the `ν` prefix of the initial process
   (`FutState::None`, `Some(v)` or `Err(e)`).
-- `trace()`: the visible labels so far, inputs included.
+- `trace()`: the visible labels so far, inputs included, if the run keeps them
+  (`Config { trace: true, .. }`, or `Config::traced()`); empty otherwise.
 - `interrupt()`: ends the run from outside; returns whether it was waiting and whether an
   `err` had been emitted. Needs `&mut self`.
 - `device_diagnostics()`: what a device failed on, if a batch had to fall back to `cpu`.
@@ -93,6 +94,9 @@ Other calls on `Machine`:
 | `batch` | `Some(Policy { size, timeout })` batches `@gpu all`; `None` evaluates each at its own step | size 256, timeout 1 ms |
 | `engine` | `Some(streamlog_devices::engine(name, &code.extensions(), code.instances())?)` evaluates batches on a device (`instances` are the relation instances that requests may name, computed at the request) | `cpu` |
 | `record` | test mode only | `None` |
+| `trace` | keep every visible label for `trace()` (a long run should not) | `false` |
+| `collect` | reclaim unreachable futures and channels when their table has doubled and grown by at least this many; `None` never | 65,536 |
+| `max_pending` | outputs the host may leave unread before a task at an output waits; `None` no bound | `None` |
 
 A complete host, which compiles against the crates and runs on `cpu` and `metal`, is in
 [references/host.rs](references/host.rs). Read it before writing a host: it shows the
@@ -109,6 +113,9 @@ Things to know:
   `hold()` pauses it at once whatever is left, and `budget_left()` says what is. A pause is
   no outcome: the run goes on when it gets more. With a budget no search is split across
   workers, and on one worker the point of every pause is the same in every run.
+- A host that runs for days should read the events as they come: without `max_pending`,
+  outputs it does not take accumulate. Set `max_pending: Some(n)` if it may fall behind.
+  Futures and channels that nothing reaches are reclaimed by themselves (`collect`).
 - A run that waits for input never ends by itself (that is the semantics, not a hang).
   Decide in the host when the environment is done, and call `interrupt()`.
 - Inputs can be offered only while a task is receiving. To queue inputs ahead, keep them

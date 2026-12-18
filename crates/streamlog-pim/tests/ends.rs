@@ -27,7 +27,10 @@ fn always(src: &str, expected: &[&str]) {
     let code = load(src);
     for (workers, quantum) in [(1, 256), (1, 1), (4, 1), (16, 7), (16, 256)] {
         for round in 0..8 {
-            let machine = Machine::start(code.clone(), Config { workers, quantum, ..Config::default() });
+            let machine = Machine::start(
+                code.clone(),
+                Config { collect: Some(1), workers, quantum, ..Config::default() },
+            );
             let mut labels = Vec::new();
             loop {
                 let Some(event) = machine.next_event(Duration::from_secs(5)) else {
@@ -139,8 +142,10 @@ P₀ = (νc:int, 4) spawn consume(c⁻, 0) . many(c⁺, 16) . 0"
 /// The record of a run: its lines in order, and the id of the first channel it allocated.
 fn recorded(src: &str, workers: usize) -> (Vec<String>, String) {
     let code = load(src);
-    let mut machine =
-        Machine::start(code, Config { workers, quantum: 1, recording: true, ..Config::default() });
+    let mut machine = Machine::start(
+        code,
+        Config { collect: Some(1), workers, quantum: 1, recording: true, ..Config::default() },
+    );
     loop {
         match machine.next_event(Duration::from_secs(5)) {
             Some(Event::Halt(_)) => break,
