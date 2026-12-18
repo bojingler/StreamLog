@@ -129,6 +129,8 @@ theorem HasTy.names_nil {D : Decls} {Γ : Ctx} {t : Term} {τ : Ty}
   | @con Γ g args τs δ targs _ hl _ ih => exact Term.namesL_zip args τs hl ih
   | chan h => simp [NCtx.empty] at h
   | fut h => simp [NCtx.empty] at h
+  | sndEnd h => simp [NCtx.empty] at h
+  | rcvEnd h => simp [NCtx.empty] at h
   | @set Γ vs τ _ _ ih => exact Term.namesL_eq_nil vs ih
 
 theorem QArgs.names_nil {D : Decls} {Γ : Ctx} {sig : List (IO × Ty)} {ū : List Term}

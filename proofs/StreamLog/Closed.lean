@@ -76,6 +76,8 @@ theorem Action.tsubst_TClosed {σ : Inst} (h : σ.Closed) : ∀ a : Action, (a.t
   | .spawn q _ => Ref.tsubst_TClosed h q
   | .once p _ => PredSym.tsubst_TClosed h p
   | .all _ _ _ p _ => PredSym.tsubst_TClosed h p
+  | .sendc _ _ _ => trivial
+  | .group _ q _ => Ref.tsubst_TClosed h q
 
 /-- **Lemma 10(b), the variant.** A process at a closed instance has closed
 written types. -/
@@ -87,6 +89,9 @@ theorem Proc.tsubst_TClosed {σ : Inst} (h : σ.Closed) : ∀ P : Proc, (P.tsubs
   | .newc _ τ _ P => ⟨Ty.isubst_closed h τ, Proc.tsubst_TClosed h P⟩
   | .newf _ τ P => ⟨Ty.isubst_closed h τ, Proc.tsubst_TClosed h P⟩
   | .ex _ τ P => ⟨Ty.isubst_closed h τ, Proc.tsubst_TClosed h P⟩
+  | .recvc _ _ _ P => Proc.tsubst_TClosed h P
+  | .on _ _ _ P Q => ⟨Proc.tsubst_TClosed h P, Proc.tsubst_TClosed h Q⟩
+  | .newce _ _ _ τ _ P => ⟨Ty.isubst_closed h τ, Proc.tsubst_TClosed h P⟩
 
 /-! ### Closed written types are left alone by instance substitutions -/
 
@@ -113,6 +118,8 @@ theorem Action.TClosed.tsubst_eq {a : Action} (h : a.TClosed) (σ : Inst) : a.ts
   | unify => rfl
   | bind => rfl
   | wait => rfl
+  | sendc => rfl
+  | group w q es => exact congrArg (Action.group w · es) (Ref.TClosed.tsubst_eq h σ)
 
 theorem Proc.TClosed.tsubst_eq (σ : Inst) : ∀ {P : Proc}, P.TClosed → P.tsubst σ = P
   | .nil, _ => rfl
@@ -133,6 +140,15 @@ theorem Proc.TClosed.tsubst_eq (σ : Inst) : ∀ {P : Proc}, P.TClosed → P.tsu
     rw [hτ.isubst_eq σ, Proc.TClosed.tsubst_eq σ hP]
   | .ex x τ P, ⟨hτ, hP⟩ => by
     show Proc.ex x (τ.isubst σ) (P.tsubst σ) = _
+    rw [hτ.isubst_eq σ, Proc.TClosed.tsubst_eq σ hP]
+  | .recvc k x ys P, hP => by
+    show Proc.recvc k x ys (P.tsubst σ) = _
+    rw [Proc.TClosed.tsubst_eq σ (P := P) hP]
+  | .on k x ys P Q, ⟨hP, hQ⟩ => by
+    show Proc.on k x ys (P.tsubst σ) (Q.tsubst σ) = _
+    rw [Proc.TClosed.tsubst_eq σ hP, Proc.TClosed.tsubst_eq σ hQ]
+  | .newce c cp cm τ κ P, ⟨hτ, hP⟩ => by
+    show Proc.newce c cp cm (τ.isubst σ) κ (P.tsubst σ) = _
     rw [hτ.isubst_eq σ, Proc.TClosed.tsubst_eq σ hP]
 
 theorem Ctx.tsubst_of_closed {Γ : Ctx} (h : Γ.Closed) (σ : Inst) : Γ.tsubst σ = Γ := by
@@ -210,6 +226,9 @@ theorem Proc.TClosed.subst : ∀ {P : Proc}, P.TClosed → ∀ θ : Subst, (P.su
   | .newc _ _ _ P, ⟨hτ, hP⟩, θ => ⟨hτ, Proc.TClosed.subst (P := P) hP θ⟩
   | .newf _ _ P, ⟨hτ, hP⟩, θ => ⟨hτ, Proc.TClosed.subst (P := P) hP θ⟩
   | .ex _ _ P, ⟨hτ, hP⟩, _ => ⟨hτ, Proc.TClosed.subst (P := P) hP _⟩
+  | .recvc _ _ _ P, hP, _ => Proc.TClosed.subst (P := P) hP _
+  | .on _ _ _ P Q, ⟨hP, hQ⟩, θ => ⟨Proc.TClosed.subst (P := P) hP _, Proc.TClosed.subst (P := Q) hQ θ⟩
+  | .newce _ _ _ _ _ P, ⟨hτ, hP⟩, θ => ⟨hτ, Proc.TClosed.subst (P := P) hP θ⟩
 
 theorem Action.TClosed.csubst {a : Action} (h : a.TClosed) (ρ : CapSubst) :
     (a.csubst ρ).TClosed := by
@@ -224,6 +243,9 @@ theorem Proc.TClosed.csubst : ∀ {P : Proc}, P.TClosed → ∀ ρ : CapSubst, (
   | .newc _ _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
   | .newf _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
   | .ex _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
+  | .recvc _ _ _ P, hP, ρ => Proc.TClosed.csubst (P := P) hP ρ
+  | .on _ _ _ P Q, ⟨hP, hQ⟩, ρ => ⟨Proc.TClosed.csubst (P := P) hP ρ, Proc.TClosed.csubst (P := Q) hQ ρ⟩
+  | .newce _ _ _ _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
 
 theorem Proc.TClosed.thread {Q : Proc} (hQ : Q.TClosed) : ∀ {B : Proc}, B.TClosed →
     (B.thread Q).TClosed
@@ -235,6 +257,9 @@ theorem Proc.TClosed.thread {Q : Proc} (hQ : Q.TClosed) : ∀ {B : Proc}, B.TClo
   | .newc _ _ _ B, ⟨hτ, hB⟩ => ⟨hτ, Proc.TClosed.thread hQ (B := B) hB⟩
   | .newf _ _ B, ⟨hτ, hB⟩ => ⟨hτ, Proc.TClosed.thread hQ (B := B) hB⟩
   | .ex _ _ B, ⟨hτ, hB⟩ => ⟨hτ, Proc.TClosed.thread hQ (B := B) hB⟩
+  | .recvc _ _ _ B, hB => Proc.TClosed.thread hQ (B := B) hB
+  | .on _ _ _ B₁ B₂, ⟨h₁, h₂⟩ => ⟨Proc.TClosed.thread hQ (B := B₁) h₁, Proc.TClosed.thread hQ (B := B₂) h₂⟩
+  | .newce _ _ _ _ _ B, ⟨hτ, hB⟩ => ⟨hτ, Proc.TClosed.thread hQ (B := B) hB⟩
 
 theorem expand_TClosed {ys : List Var} {B : Proc} {es : List Actual} {Q : Proc}
     (hB : B.TClosed) (hQ : Q.TClosed) : (expand ys B es Q).TClosed :=

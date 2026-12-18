@@ -164,6 +164,8 @@ theorem HasTy.vars_dom {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     exact ih _ hτ x hxt
   | chan _ => intro x hx; simp [Term.vars] at hx
   | fut _ => intro x hx; simp [Term.vars] at hx
+  | sndEnd _ => intro x hx; simp [Term.vars] at hx
+  | rcvEnd _ => intro x hx; simp [Term.vars] at hx
   | set _ _ ih =>
     intro x hx
     simp only [Term.vars] at hx
@@ -192,6 +194,8 @@ theorem HasTy.congr_ctx {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
     exact Term.mem_varsL.mpr ⟨p.1, (List.of_mem_zip hp).1, hx⟩
   | chan h => exact .chan h
   | fut h => exact .fut h
+  | sndEnd h => exact .sndEnd h
+  | rcvEnd h => exact .rcvEnd h
   | set h hnf _ => exact .set h hnf
 
 /-- Weakening of the value context for terms. -/
@@ -215,6 +219,8 @@ theorem HasTy.weaken_names {D : Decls} {Δ Δp : NCtx} {Γ : Ctx} {t : Term} {τ
   | con hs hl _ ih => exact .con hs hl ih
   | chan h => exact .chan (hΔ _ _ h)
   | fut h => exact .fut (hΔ _ _ h)
+  | sndEnd h => exact .sndEnd (hΔ _ _ h)
+  | rcvEnd h => exact .rcvEnd (hΔ _ _ h)
   | set _ hnf ih => exact .set ih hnf
 
 /-! ### Admissible substitutions: the image of a context variable -/
@@ -296,6 +302,8 @@ theorem F1 (hθ : Admissible D Δ Γ θ) {t : Term} {τ : Ty} (h : HasTy D Δ Γ
     exact ih p₀ hp₀ hθ
   | chan h => exact .chan h
   | fut h => exact .fut h
+  | sndEnd h => exact .sndEnd h
+  | rcvEnd h => exact .rcvEnd h
   | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have : Term.substL θ vs = vs := Term.substL_eq_self (fun x hx => by

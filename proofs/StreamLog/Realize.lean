@@ -195,6 +195,13 @@ theorem Action.subst_congr {σ₁ σ₂ : Subst} (a : Action)
     rw [Term.subst_congr' d (fun x hx => h x (by simp [Action.vars, hx])),
       Term.subst_congr' t (fun x hx => h x (by simp [Action.vars, hx])),
       Term.substL_congr' ū (fun x hx => h x (by simp [Action.vars, hx]))]
+  | sendc k t ws =>
+    show Action.sendc (k.subst σ₁) (t.subst σ₁) ws = Action.sendc (k.subst σ₂) (t.subst σ₂) ws
+    rw [Term.subst_congr' k (fun x hx => h x (by simp [Action.vars, hx])),
+      Term.subst_congr' t (fun x hx => h x (by simp [Action.vars, hx]))]
+  | group w q es =>
+    show Action.group w q (es.map (Actual.subst σ₁)) = Action.group w q (es.map (Actual.subst σ₂))
+    rw [Actual.substL_congr es (fun x hx => h x hx)]
 
 /-- `(Pρ)θ = P(ρθ)` with the ordinary composite, for a representative of `P`
 in which no binder is both in the domain of `θ` and in the range of `ρ`. -/
@@ -256,6 +263,37 @@ theorem Proc.subst_comp : ∀ (P : Proc) (ρ θ : Subst),
     show Proc.ex x τ ((P.subst (ρ.erase x)).subst (θ.erase x)) =
       Proc.ex x τ (P.subst ((ρ.comp θ).erase x))
     rw [ih, Subst.comp_erase (h x hx)]
+  | .recvc k x ys P, ρ, θ, h => by
+    have hx : x ∈ (Proc.recvc k x ys P).bv := by
+      show x ∈ x :: P.bv
+      exact List.mem_cons_self
+    have ih := Proc.subst_comp P (ρ.erase x) (θ.erase x)
+      (fun y hy hθ z t hz => h y (by
+        show y ∈ x :: P.bv
+        exact List.mem_cons_of_mem _ hy) (Subst.erase_dom_sub hθ) z t (Subst.erase_eq_some hz))
+    show Proc.recvc ((k.subst ρ).subst θ) x ys ((P.subst (ρ.erase x)).subst (θ.erase x)) =
+      Proc.recvc (k.subst (ρ.comp θ)) x ys (P.subst ((ρ.comp θ).erase x))
+    rw [ih, Subst.comp_erase (h x hx), Term.subst_comp]
+  | .on k x ys P Q, ρ, θ, h => by
+    have hx : x ∈ (Proc.on k x ys P Q).bv := by
+      show x ∈ x :: (P.bv ++ Q.bv)
+      exact List.mem_cons_self
+    have ihP := Proc.subst_comp P (ρ.erase x) (θ.erase x)
+      (fun y hy hθ z t hz => h y (by
+        show y ∈ x :: (P.bv ++ Q.bv)
+        exact List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+        (Subst.erase_dom_sub hθ) z t (Subst.erase_eq_some hz))
+    have ihQ := Proc.subst_comp Q ρ θ (fun y hy => h y (by
+      show y ∈ x :: (P.bv ++ Q.bv)
+      exact List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
+    show Proc.on ((k.subst ρ).subst θ) x ys ((P.subst (ρ.erase x)).subst (θ.erase x))
+        ((Q.subst ρ).subst θ) =
+      Proc.on (k.subst (ρ.comp θ)) x ys (P.subst ((ρ.comp θ).erase x)) (Q.subst (ρ.comp θ))
+    rw [ihP, ihQ, Subst.comp_erase (h x hx), Term.subst_comp]
+  | .newce c cp cm τ κ P, ρ, θ, h => by
+    have ih := Proc.subst_comp P ρ θ (fun y hy => h y hy)
+    show Proc.newce c cp cm τ κ ((P.subst ρ).subst θ) = Proc.newce c cp cm τ κ (P.subst (ρ.comp θ))
+    rw [ih]
 
 /-- A substitution acts on a process only through its values on the
 variables of the process. -/
@@ -293,6 +331,25 @@ theorem Proc.subst_congr : ∀ (P : Proc) (σ₁ σ₂ : Subst),
     have ih := Proc.subst_congr P (σ₁.erase y) (σ₂.erase y)
       (fun x hx => Subst.erase_congr y (h x (by simp [Proc.vars, hx])))
     show Proc.ex y τ (P.subst (σ₁.erase y)) = Proc.ex y τ (P.subst (σ₂.erase y))
+    rw [ih]
+  | .recvc k y ys P, σ₁, σ₂, h => by
+    have ek := Term.subst_congr' k (fun x hx => h x (by simp [Proc.vars, hx]))
+    have ih := Proc.subst_congr P (σ₁.erase y) (σ₂.erase y)
+      (fun x hx => Subst.erase_congr y (h x (by simp [Proc.vars, hx])))
+    show Proc.recvc (k.subst σ₁) y ys (P.subst (σ₁.erase y)) =
+      Proc.recvc (k.subst σ₂) y ys (P.subst (σ₂.erase y))
+    rw [ek, ih]
+  | .on k y ys P Q, σ₁, σ₂, h => by
+    have ek := Term.subst_congr' k (fun x hx => h x (by simp [Proc.vars, hx]))
+    have ihP := Proc.subst_congr P (σ₁.erase y) (σ₂.erase y)
+      (fun x hx => Subst.erase_congr y (h x (by simp [Proc.vars, hx])))
+    have ihQ := Proc.subst_congr Q σ₁ σ₂ (fun x hx => h x (by simp [Proc.vars, hx]))
+    show Proc.on (k.subst σ₁) y ys (P.subst (σ₁.erase y)) (Q.subst σ₁) =
+      Proc.on (k.subst σ₂) y ys (P.subst (σ₂.erase y)) (Q.subst σ₂)
+    rw [ek, ihP, ihQ]
+  | .newce c cp cm τ κ P, σ₁, σ₂, h => by
+    have ih := Proc.subst_congr P σ₁ σ₂ (fun x hx => h x hx)
+    show Proc.newce c cp cm τ κ (P.subst σ₁) = Proc.newce c cp cm τ κ (P.subst σ₂)
     rw [ih]
 
 /-- `Pρ[x ↦ u] = P(ρ, x ↦ u)` for a variable `x` outside the domain and the

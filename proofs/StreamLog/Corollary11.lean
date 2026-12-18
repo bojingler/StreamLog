@@ -75,6 +75,32 @@ theorem Proc.thread_subst_gen (Q : Proc) : ∀ (B : Proc) (θ : Subst),
       have hzx : z ≠ x := fun e => hxQ (e ▸ hz)
       simp [Subst.erase, hzx]
     rw [e]
+  | .recvc k x ys B, θ, h => by
+    show Proc.recvc (k.subst θ) x ys ((B ▹ Q).subst (θ.erase x)) =
+      Proc.recvc (k.subst θ) x ys ((B.subst (θ.erase x)) ▹ Q.subst θ)
+    rw [Proc.thread_subst_gen Q B (θ.erase x) (fun y hy => h y (by simp [Proc.bv, hy]))]
+    have hxQ : x ∉ Q.vars := h x (by simp [Proc.bv])
+    have e : Q.subst (θ.erase x) = Q.subst θ := by
+      apply Proc.subst_congr
+      intro z hz
+      have hzx : z ≠ x := fun e => hxQ (e ▸ hz)
+      simp [Subst.erase, hzx]
+    rw [e]
+  | .on k x ys B₁ B₂, θ, h => by
+    show Proc.on (k.subst θ) x ys ((B₁ ▹ Q).subst (θ.erase x)) ((B₂ ▹ Q).subst θ) =
+      Proc.on (k.subst θ) x ys ((B₁.subst (θ.erase x)) ▹ Q.subst θ) ((B₂.subst θ) ▹ Q.subst θ)
+    rw [Proc.thread_subst_gen Q B₁ (θ.erase x) (fun y hy => h y (by simp [Proc.bv, hy])),
+      Proc.thread_subst_gen Q B₂ θ (fun y hy => h y (by simp [Proc.bv, hy]))]
+    have hxQ : x ∉ Q.vars := h x (by simp [Proc.bv])
+    have e : Q.subst (θ.erase x) = Q.subst θ := by
+      apply Proc.subst_congr
+      intro z hz
+      have hzx : z ≠ x := fun e => hxQ (e ▸ hz)
+      simp [Subst.erase, hzx]
+    rw [e]
+  | .newce c cp cm τ κ B, θ, h => by
+    show Proc.newce c cp cm τ κ ((B ▹ Q).subst θ) = Proc.newce c cp cm τ κ ((B.subst θ) ▹ Q.subst θ)
+    rw [Proc.thread_subst_gen Q B θ h]
 
 /-! ### Helpers: the empty substitution, variables and associativity of `▹` -/
 
@@ -107,6 +133,11 @@ theorem Action.subst_empty : ∀ a : Action, a.subst Subst.empty = a
     exact List.map_id'' Actual.subst_empty args
   | .once p ū => by simp [Action.subst, Term.substL_empty]
   | .all kd d t p ū => by simp [Action.subst, Term.subst_empty, Term.substL_empty]
+  | .sendc k t ws => by simp [Action.subst, Term.subst_empty]
+  | .group w q args => by
+    simp only [Action.subst]
+    congr 1
+    exact List.map_id'' Actual.subst_empty args
 
 theorem Proc.subst_empty : ∀ P : Proc, P.subst Subst.empty = P
   | .nil => rfl
@@ -128,6 +159,16 @@ theorem Proc.subst_empty : ∀ P : Proc, P.subst Subst.empty = P
   | .ex x τ P => by
     show Proc.ex x τ (P.subst (Subst.empty.erase x)) = _
     rw [Subst.erase_empty, Proc.subst_empty P]
+  | .recvc k x ys P => by
+    show Proc.recvc (k.subst Subst.empty) x ys (P.subst (Subst.empty.erase x)) = _
+    rw [Term.subst_empty, Subst.erase_empty, Proc.subst_empty P]
+  | .on k x ys P Q => by
+    show Proc.on (k.subst Subst.empty) x ys (P.subst (Subst.empty.erase x))
+      (Q.subst Subst.empty) = _
+    rw [Term.subst_empty, Subst.erase_empty, Proc.subst_empty P, Proc.subst_empty Q]
+  | .newce c cp cm τ κ P => by
+    show Proc.newce c cp cm τ κ (P.subst Subst.empty) = _
+    rw [Proc.subst_empty P]
 
 /-- A substitution undefined on the variables of `P` leaves it alone. -/
 theorem Proc.subst_eq_self {θ : Subst} {P : Proc} (h : ∀ x, x ∈ P.vars → θ x = none) :
@@ -165,6 +206,25 @@ theorem Proc.mem_vars_thread (Q : Proc) (x : Var) :
     · rcases Proc.mem_vars_thread Q x B h with h | h
       · exact Or.inl (by simp [Proc.vars, h])
       · exact Or.inr h
+  | .recvc k y ys B, h => by
+    have h' : x ∈ (y :: k.vars) ++ (B ▹ Q).vars := h
+    rcases List.mem_append.mp h' with h | h
+    · exact Or.inl (List.mem_append_left _ h)
+    · rcases Proc.mem_vars_thread Q x B h with h | h
+      · exact Or.inl (List.mem_append_right _ h)
+      · exact Or.inr h
+  | .on k y ys B₁ B₂, h => by
+    have h' : x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars := h
+    rcases List.mem_append.mp h' with h | h
+    · rcases List.mem_append.mp h with h | h
+      · exact Or.inl (List.mem_append_left _ (List.mem_append_left _ h))
+      · rcases Proc.mem_vars_thread Q x B₁ h with h | h
+        · exact Or.inl (List.mem_append_left _ (List.mem_append_right _ h))
+        · exact Or.inr h
+    · rcases Proc.mem_vars_thread Q x B₂ h with h | h
+      · exact Or.inl (List.mem_append_right _ h)
+      · exact Or.inr h
+  | .newce _ _ _ _ _ B, h => Proc.mem_vars_thread Q x B h
 
 theorem Proc.thread_assoc (B C : Proc) : ∀ A : Proc, (A ▹ B) ▹ C = A ▹ (B ▹ C)
   | .nil => rfl
@@ -183,6 +243,15 @@ theorem Proc.thread_assoc (B C : Proc) : ∀ A : Proc, (A ▹ B) ▹ C = A ▹ (
     rw [Proc.thread_assoc B C A]
   | .ex x τ A => by
     show Proc.ex x τ ((A ▹ B) ▹ C) = Proc.ex x τ (A ▹ (B ▹ C))
+    rw [Proc.thread_assoc B C A]
+  | .recvc k x ys A => by
+    show Proc.recvc k x ys ((A ▹ B) ▹ C) = Proc.recvc k x ys (A ▹ (B ▹ C))
+    rw [Proc.thread_assoc B C A]
+  | .on k x ys A₁ A₂ => by
+    show Proc.on k x ys ((A₁ ▹ B) ▹ C) ((A₂ ▹ B) ▹ C) = Proc.on k x ys (A₁ ▹ (B ▹ C)) (A₂ ▹ (B ▹ C))
+    rw [Proc.thread_assoc B C A₁, Proc.thread_assoc B C A₂]
+  | .newce c cp cm τ κ A => by
+    show Proc.newce c cp cm τ κ ((A ▹ B) ▹ C) = Proc.newce c cp cm τ κ (A ▹ (B ▹ C))
     rw [Proc.thread_assoc B C A]
 
 theorem paramSubst_none : ∀ (ys : List Var) (es : List Actual) {x : Var},
@@ -279,6 +348,25 @@ theorem Proc.mem_bv_thread (Q : Proc) (x : Var) :
     · rcases Proc.mem_bv_thread Q x B h with h | h
       · exact Or.inl (List.mem_cons_of_mem y h)
       · exact Or.inr h
+  | .recvc _ y _ B, h => by
+    have h' : x ∈ y :: (B ▹ Q).bv := h
+    rcases List.mem_cons.mp h' with e | h
+    · exact Or.inl (by simp [Proc.bv, e])
+    · rcases Proc.mem_bv_thread Q x B h with h | h
+      · exact Or.inl (List.mem_cons_of_mem y h)
+      · exact Or.inr h
+  | .on _ y _ B₁ B₂, h => by
+    have h' : x ∈ y :: ((B₁ ▹ Q).bv ++ (B₂ ▹ Q).bv) := h
+    rcases List.mem_cons.mp h' with e | h
+    · exact Or.inl (by simp [Proc.bv, e])
+    · rcases List.mem_append.mp h with h | h
+      · rcases Proc.mem_bv_thread Q x B₁ h with h | h
+        · exact Or.inl (by simp [Proc.bv, h])
+        · exact Or.inr h
+      · rcases Proc.mem_bv_thread Q x B₂ h with h | h
+        · exact Or.inl (by simp [Proc.bv, h])
+        · exact Or.inr h
+  | .newce _ _ _ _ _ B, h => Proc.mem_bv_thread Q x B h
 
 theorem Proc.mem_bn_thread (Q : Proc) (c : Name) :
     ∀ (B : Proc), c ∈ (B ▹ Q).bn → c ∈ B.bn ∨ c ∈ Q.bn
@@ -309,6 +397,27 @@ theorem Proc.mem_bn_thread (Q : Proc) (c : Name) :
       · exact Or.inl (List.mem_cons_of_mem d h)
       · exact Or.inr h
   | .ex _ _ B, h => Proc.mem_bn_thread Q c B h
+  | .recvc _ _ _ B, h => Proc.mem_bn_thread Q c B h
+  | .on _ _ _ B₁ B₂, h => by
+    have h' : c ∈ (B₁ ▹ Q).bn ++ (B₂ ▹ Q).bn := h
+    rcases List.mem_append.mp h' with h | h
+    · rcases Proc.mem_bn_thread Q c B₁ h with h | h
+      · exact Or.inl (List.mem_append.mpr (Or.inl h))
+      · exact Or.inr h
+    · rcases Proc.mem_bn_thread Q c B₂ h with h | h
+      · exact Or.inl (List.mem_append.mpr (Or.inr h))
+      · exact Or.inr h
+  | .newce d dp dm τ κ B, h => by
+    have h' : c ∈ d :: dp :: dm :: (B ▹ Q).bn := h
+    rcases List.mem_cons.mp h' with e | h
+    · exact Or.inl (by simp [Proc.bn, e])
+    · rcases List.mem_cons.mp h with e | h
+      · exact Or.inl (by simp [Proc.bn, e])
+      · rcases List.mem_cons.mp h with e | h
+        · exact Or.inl (by simp [Proc.bn, e])
+        · rcases Proc.mem_bn_thread Q c B h with h | h
+          · exact Or.inl (by simp [Proc.bn, h])
+          · exact Or.inr h
 
 theorem QForm.thread {Q : Proc} {H : Proc} {p : PredSym} {ū : List Term} {ot : Option Term}
     (h : QForm H p ū ot) : QForm (H ▹ Q) p ū ot := by
@@ -1024,6 +1133,24 @@ theorem Proc.bn_sub_thread (Q : Proc) (c : Name) : ∀ (B : Proc), c ∈ B.bn �
     · exact List.mem_cons.mpr (Or.inl e)
     · exact List.mem_cons_of_mem d (Proc.bn_sub_thread Q c B h)
   | .ex _ _ B, h => Proc.bn_sub_thread Q c B h
+  | .recvc _ _ _ B, h => Proc.bn_sub_thread Q c B h
+  | .on _ _ _ B₁ B₂, h => by
+    have h' : c ∈ B₁.bn ++ B₂.bn := h
+    show c ∈ (B₁ ▹ Q).bn ++ (B₂ ▹ Q).bn
+    rcases List.mem_append.mp h' with h | h
+    · exact List.mem_append.mpr (Or.inl (Proc.bn_sub_thread Q c B₁ h))
+    · exact List.mem_append.mpr (Or.inr (Proc.bn_sub_thread Q c B₂ h))
+  | .newce d dp dm _ _ B, h => by
+    have h' : c ∈ d :: dp :: dm :: B.bn := h
+    show c ∈ d :: dp :: dm :: (B ▹ Q).bn
+    rcases List.mem_cons.mp h' with e | h
+    · exact List.mem_cons.mpr (Or.inl e)
+    · rcases List.mem_cons.mp h with e | h
+      · exact List.mem_cons_of_mem d (List.mem_cons.mpr (Or.inl e))
+      · rcases List.mem_cons.mp h with e | h
+        · exact List.mem_cons_of_mem d (List.mem_cons_of_mem dp (List.mem_cons.mpr (Or.inl e)))
+        · exact List.mem_cons_of_mem d (List.mem_cons_of_mem dp
+            (List.mem_cons_of_mem dm (Proc.bn_sub_thread Q c B h)))
 
 /-- The induction invariant: the state is well-typed under `Δ`, task `i`
 stands at the represented process, and the invariant of the sketch holds
@@ -1264,6 +1391,11 @@ theorem Action.subst_idLike {σ : Subst} (h : σ.IdLike) : ∀ a : Action, a.sub
     exact List.map_id'' (fun e => by cases e <;> simp [Actual.subst, Term.subst_idLike h]) args
   | .once p ū => by simp [Action.subst, Term.substL_idLike h]
   | .all kd d t p ū => by simp [Action.subst, Term.subst_idLike h, Term.substL_idLike h]
+  | .sendc k t ws => by simp [Action.subst, Term.subst_idLike h]
+  | .group w q args => by
+    simp only [Action.subst]
+    congr 1
+    exact List.map_id'' (fun e => by cases e <;> simp [Actual.subst, Term.subst_idLike h]) args
 
 theorem Proc.subst_idLike : ∀ (P : Proc) {σ : Subst}, σ.IdLike → P.subst σ = P
   | .nil, _, _ => rfl
@@ -1285,6 +1417,15 @@ theorem Proc.subst_idLike : ∀ (P : Proc) {σ : Subst}, σ.IdLike → P.subst �
   | .ex x τ P, σ, h => by
     show Proc.ex x τ (P.subst (σ.erase x)) = _
     rw [Proc.subst_idLike P (h.erase x)]
+  | .recvc k x ys P, σ, h => by
+    show Proc.recvc (k.subst σ) x ys (P.subst (σ.erase x)) = _
+    rw [Term.subst_idLike h, Proc.subst_idLike P (h.erase x)]
+  | .on k x ys P Q, σ, h => by
+    show Proc.on (k.subst σ) x ys (P.subst (σ.erase x)) (Q.subst σ) = _
+    rw [Term.subst_idLike h, Proc.subst_idLike P (h.erase x), Proc.subst_idLike Q h]
+  | .newce c cp cm τ κ P, σ, h => by
+    show Proc.newce c cp cm τ κ (P.subst σ) = _
+    rw [Proc.subst_idLike P h]
 
 /-- `[x̄ ↦ x̄]` is the identity: before R-PROC the task is `q(ē) . P[x̄ ↦ x̄]`. -/
 theorem Subst.zip_vars_idLike : ∀ xs : List Var, (Subst.zip xs (xs.map Term.var)).IdLike
@@ -1359,6 +1500,8 @@ theorem HasTy.subst_ctx {D : Decls} {Δ : NCtx} {Γ₀ Γ : Ctx} {t : Term} {τ 
       exact Term.mem_varsL.mpr ⟨p₀.1, (List.of_mem_zip hp₀).1, hz⟩))
   | chan h => exact .chan h
   | fut h => exact .fut h
+  | sndEnd h => exact .sndEnd h
+  | rcvEnd h => exact .rcvEnd h
   | @set Γ₀ vs τ h hnf _ =>
     simp only [Term.subst]
     have e : Term.substL σ vs = vs := Term.substL_eq_self (fun x hx => by

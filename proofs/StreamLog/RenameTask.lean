@@ -710,6 +710,12 @@ theorem HasTy.ren_names {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty} (ρ ν : Ren
   | @fut Γ φ τ hφ =>
     show Term.name (ν.f φ) = Term.name φ
     rw [hν φ (by simp [hφ])]
+  | @sndEnd Γ φ τ hφ =>
+    show Term.name (ν.f φ) = Term.name φ
+    rw [hν φ (by simp [hφ])]
+  | @rcvEnd Γ φ τ hφ =>
+    show Term.name (ν.f φ) = Term.name φ
+    rw [hν φ (by simp [hφ])]
   | @set Γ vs τ _ _ ih =>
     simp only [Term.ren]
     rw [Term.renL_eq_map, Term.renL_eq_map]
@@ -778,6 +784,8 @@ theorem HasTy.name_dom {Δ : NCtx} {Γ : Ctx} {n : Name} {τ : Ty}
   cases h with
   | chan h => simp [h]
   | fut h => simp [h]
+  | sndEnd h => simp [h]
+  | rcvEnd h => simp [h]
 
 end Names
 

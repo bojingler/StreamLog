@@ -245,6 +245,7 @@ def Action.TClosed : Action → Prop
   | .spawn q _ => q.TClosed
   | .once p _ => p.TClosed
   | .all _ _ _ p _ => p.TClosed
+  | .group _ q _ => q.TClosed
   | _ => True
 
 /-- Every type written in a binder and every instance recorded at a call is
@@ -257,6 +258,9 @@ def Proc.TClosed : Proc → Prop
   | .newc _ τ _ P => τ.Closed ∧ P.TClosed
   | .newf _ τ P => τ.Closed ∧ P.TClosed
   | .ex _ τ P => τ.Closed ∧ P.TClosed
+  | .recvc _ _ _ P => P.TClosed
+  | .on _ _ _ P Q => P.TClosed ∧ Q.TClosed
+  | .newce _ _ _ τ _ P => τ.Closed ∧ P.TClosed
 
 /-- The processes of all tasks have closed written types. -/
 def State.TClosed (S : State) : Prop := ∀ i t, S.T i = some t → t.proc.TClosed

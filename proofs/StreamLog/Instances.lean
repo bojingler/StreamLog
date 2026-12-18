@@ -368,6 +368,9 @@ def Ty.ints : Ty → Nat
   | .ch τ => τ.ints
   | .fut τ => τ.ints
   | .set τ => τ.ints
+  | .snd τ => τ.ints
+  | .rcv τ => τ.ints
+  | .msg τ σs => τ.ints + Ty.intsL σs
 def Ty.intsL : List Ty → Nat
   | [] => 0
   | τ :: τs => τ.ints + Ty.intsL τs

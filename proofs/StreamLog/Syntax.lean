@@ -42,6 +42,14 @@ inductive Ty where
   | ch (τ : Ty)
   | fut (τ : Ty)
   | set (τ : Ty)
+  /-- v0.13: the send end `snd(μ)` of a channel with message type `μ`. -/
+  | snd (τ : Ty)
+  /-- v0.13: the receive end `rcv(μ)`. -/
+  | rcv (τ : Ty)
+  /-- v0.13: the message type `τ ; prom(σ₁),…,prom(σₙ)` of a channel whose messages
+  carry `n ≥ 1` capabilities; for `n = 0` the message type is `τ` itself. Not a
+  value type: it occurs only under `ch`, `snd` and `rcv`. -/
+  | msg (τ : Ty) (σs : List Ty)
   deriving Repr
 
 mutual
@@ -70,36 +78,93 @@ def Ty.decEq : (a b : Ty) → Decidable (a = b)
     match Ty.decEq x y with
     | isTrue h => isTrue (by rw [h])
     | isFalse h => isFalse (fun e => by cases e; exact h rfl)
+  | .snd x, .snd y =>
+    match Ty.decEq x y with
+    | isTrue h => isTrue (by rw [h])
+    | isFalse h => isFalse (fun e => by cases e; exact h rfl)
+  | .rcv x, .rcv y =>
+    match Ty.decEq x y with
+    | isTrue h => isTrue (by rw [h])
+    | isFalse h => isFalse (fun e => by cases e; exact h rfl)
+  | .msg x xs, .msg y ys =>
+    match Ty.decEq x y with
+    | isTrue h =>
+      match Ty.decEqL xs ys with
+      | isTrue h' => isTrue (by rw [h, h'])
+      | isFalse h' => isFalse (fun e => by cases e; exact h' rfl)
+    | isFalse h => isFalse (fun e => by cases e; exact h rfl)
   | .base _, .param _ => isFalse nofun
   | .base _, .data _ _ => isFalse nofun
   | .base _, .ch _ => isFalse nofun
   | .base _, .fut _ => isFalse nofun
   | .base _, .set _ => isFalse nofun
+  | .base _, .snd _ => isFalse nofun
+  | .base _, .rcv _ => isFalse nofun
+  | .base _, .msg _ _ => isFalse nofun
   | .param _, .base _ => isFalse nofun
   | .param _, .data _ _ => isFalse nofun
   | .param _, .ch _ => isFalse nofun
   | .param _, .fut _ => isFalse nofun
   | .param _, .set _ => isFalse nofun
+  | .param _, .snd _ => isFalse nofun
+  | .param _, .rcv _ => isFalse nofun
+  | .param _, .msg _ _ => isFalse nofun
   | .data _ _, .base _ => isFalse nofun
   | .data _ _, .param _ => isFalse nofun
   | .data _ _, .ch _ => isFalse nofun
   | .data _ _, .fut _ => isFalse nofun
   | .data _ _, .set _ => isFalse nofun
+  | .data _ _, .snd _ => isFalse nofun
+  | .data _ _, .rcv _ => isFalse nofun
+  | .data _ _, .msg _ _ => isFalse nofun
   | .ch _, .base _ => isFalse nofun
   | .ch _, .param _ => isFalse nofun
   | .ch _, .data _ _ => isFalse nofun
   | .ch _, .fut _ => isFalse nofun
   | .ch _, .set _ => isFalse nofun
+  | .ch _, .snd _ => isFalse nofun
+  | .ch _, .rcv _ => isFalse nofun
+  | .ch _, .msg _ _ => isFalse nofun
   | .fut _, .base _ => isFalse nofun
   | .fut _, .param _ => isFalse nofun
   | .fut _, .data _ _ => isFalse nofun
   | .fut _, .ch _ => isFalse nofun
   | .fut _, .set _ => isFalse nofun
+  | .fut _, .snd _ => isFalse nofun
+  | .fut _, .rcv _ => isFalse nofun
+  | .fut _, .msg _ _ => isFalse nofun
   | .set _, .base _ => isFalse nofun
   | .set _, .param _ => isFalse nofun
   | .set _, .data _ _ => isFalse nofun
   | .set _, .ch _ => isFalse nofun
   | .set _, .fut _ => isFalse nofun
+  | .set _, .snd _ => isFalse nofun
+  | .set _, .rcv _ => isFalse nofun
+  | .set _, .msg _ _ => isFalse nofun
+  | .snd _, .base _ => isFalse nofun
+  | .snd _, .param _ => isFalse nofun
+  | .snd _, .data _ _ => isFalse nofun
+  | .snd _, .ch _ => isFalse nofun
+  | .snd _, .fut _ => isFalse nofun
+  | .snd _, .set _ => isFalse nofun
+  | .snd _, .rcv _ => isFalse nofun
+  | .snd _, .msg _ _ => isFalse nofun
+  | .rcv _, .base _ => isFalse nofun
+  | .rcv _, .param _ => isFalse nofun
+  | .rcv _, .data _ _ => isFalse nofun
+  | .rcv _, .ch _ => isFalse nofun
+  | .rcv _, .fut _ => isFalse nofun
+  | .rcv _, .set _ => isFalse nofun
+  | .rcv _, .snd _ => isFalse nofun
+  | .rcv _, .msg _ _ => isFalse nofun
+  | .msg _ _, .base _ => isFalse nofun
+  | .msg _ _, .param _ => isFalse nofun
+  | .msg _ _, .data _ _ => isFalse nofun
+  | .msg _ _, .ch _ => isFalse nofun
+  | .msg _ _, .fut _ => isFalse nofun
+  | .msg _ _, .set _ => isFalse nofun
+  | .msg _ _, .snd _ => isFalse nofun
+  | .msg _ _, .rcv _ => isFalse nofun
 def Ty.decEqL : (xs ys : List Ty) → Decidable (xs = ys)
   | [], [] => isTrue rfl
   | [], _ :: _ => isFalse nofun
@@ -156,6 +221,9 @@ def Ty.isubst (σ : Inst) : Ty → Ty
   | .ch τ => .ch (τ.isubst σ)
   | .fut τ => .fut (τ.isubst σ)
   | .set τ => .set (τ.isubst σ)
+  | .snd τ => .snd (τ.isubst σ)
+  | .rcv τ => .rcv (τ.isubst σ)
+  | .msg τ σs => .msg (τ.isubst σ) (Ty.isubstL σ σs)
 /-- `τ̄σ`, componentwise. -/
 def Ty.isubstL (σ : Inst) : List Ty → List Ty
   | [] => []
@@ -333,6 +401,12 @@ inductive Action where
   | spawn (q : Ref) (args : List Actual)
   | once (p : PredSym) (args : List Term)
   | all (kind : AllKind) (d t : Term) (p : PredSym) (args : List Term)
+  /-- v0.13: `k⟨t ; w̄⟩`, a send whose message carries the capabilities `w̄`
+  (`n = 0` included; the v0.13 relations use this form for every send). -/
+  | sendc (k t : Term) (ws : List Cap)
+  /-- v0.13: `group w q(ē)`: `q(ē)` in a new task, the first member of a new group
+  that resolves `w` with its outcome. -/
+  | group (w : Cap) (q : Ref) (args : List Actual)
   deriving Repr
 
 /-- Processes (§1.5). -/
@@ -344,6 +418,16 @@ inductive Proc where
   | newc (c : Name) (τ : Ty) (κ : Nat) (P : Proc)
   | newf (φ : Name) (τ : Ty) (P : Proc)
   | ex (x : Var) (τ : Ty) (P : Proc)
+  /-- v0.13: `k(x ; ȳ) . P`, a receive that binds the value to `x` and the
+  capabilities of the message to the promise variables `ȳ` (the v0.13 relations use
+  this form for every receive). A process constructor, not an action, because it
+  binds promise variables. -/
+  | recvc (k : Term) (x : Var) (ys : List Var) (P : Proc)
+  /-- v0.13: `on k(x ; ȳ) then P else Q`. -/
+  | on (k : Term) (x : Var) (ys : List Var) (P Q : Proc)
+  /-- v0.13: `(νc:τ,κ) P`, which binds the channel `c` and its two ends, the send
+  end `c⁺` and the receive end `c⁻`: three names (§1.3), written here `c cp cm`. -/
+  | newce (c cp cm : Name) (τ : Ty) (κ : Nat) (P : Proc)
   deriving Repr
 
 /-! ### Binders -/
@@ -363,6 +447,9 @@ def Proc.bv : Proc → List Var
   | .newc _ _ _ P => P.bv
   | .newf _ _ P => P.bv
   | .ex x _ P => x :: P.bv
+  | .recvc _ x _ P => x :: P.bv
+  | .on _ x _ P Q => x :: (P.bv ++ Q.bv)
+  | .newce _ _ _ _ _ P => P.bv
 
 /-- All name binders of a process (`ν`). -/
 def Proc.bn : Proc → List Name
@@ -373,6 +460,9 @@ def Proc.bn : Proc → List Name
   | .newc c _ _ P => c :: P.bn
   | .newf φ _ P => φ :: P.bn
   | .ex _ _ P => P.bn
+  | .recvc _ _ _ P => P.bn
+  | .on _ _ _ P Q => P.bn ++ Q.bn
+  | .newce c cp cm _ _ P => c :: cp :: cm :: P.bn
 
 def Goal.bv : Goal → List Var
   | .nil => []
@@ -391,6 +481,9 @@ def Proc.Seq : Proc → Prop
   | .newc _ _ _ P => P.Seq
   | .newf _ _ P => P.Seq
   | .ex _ _ P => P.Seq
+  | .recvc _ _ _ P => P.Seq
+  | .on _ _ _ P Q => P.Seq ∧ Q.Seq
+  | .newce _ _ _ _ _ P => P.Seq
 
 /-! ### Value substitution
 
@@ -414,6 +507,8 @@ def Action.subst (θ : Subst) : Action → Action
   | .spawn q args => .spawn q (args.map (Actual.subst θ))
   | .once p ū => .once p (Term.substL θ ū)
   | .all kd d t p ū => .all kd (d.subst θ) (t.subst θ) p (Term.substL θ ū)
+  | .sendc k t ws => .sendc (k.subst θ) (t.subst θ) ws
+  | .group w q args => .group w q (args.map (Actual.subst θ))
 
 /-- The substitution that acts under the binder of an action. -/
 def Subst.under (θ : Subst) (a : Action) : Subst :=
@@ -429,6 +524,9 @@ def Proc.subst (θ : Subst) : Proc → Proc
   | .newc c τ κ P => .newc c τ κ (P.subst θ)
   | .newf φ τ P => .newf φ τ (P.subst θ)
   | .ex x τ P => .ex x τ (P.subst (θ.erase x))
+  | .recvc k x ys P => .recvc (k.subst θ) x ys (P.subst (θ.erase x))
+  | .on k x ys P Q => .on (k.subst θ) x ys (P.subst (θ.erase x)) (Q.subst θ)
+  | .newce c cp cm τ κ P => .newce c cp cm τ κ (P.subst θ)
 
 def Goal.subst (θ : Subst) : Goal → Goal
   | .nil => .nil
@@ -450,6 +548,9 @@ def Ty.params : Ty → List TParam
   | .ch τ => τ.params
   | .fut τ => τ.params
   | .set τ => τ.params
+  | .snd τ => τ.params
+  | .rcv τ => τ.params
+  | .msg τ σs => τ.params ++ Ty.paramsL σs
 def Ty.paramsL : List Ty → List TParam
   | [] => []
   | τ :: τs => τ.params ++ Ty.paramsL τs
@@ -476,6 +577,7 @@ def Action.tsubst (σ : Inst) : Action → Action
   | .spawn q args => .spawn (q.tsubst σ) args
   | .once p ū => .once (p.tsubst σ) ū
   | .all kd d t p ū => .all kd d t (p.tsubst σ) ū
+  | .group w q args => .group w (q.tsubst σ) args
   | a => a
 
 /-- `Pσ`: `σ` applied to the types written in binders and to the instances
@@ -488,6 +590,9 @@ def Proc.tsubst (σ : Inst) : Proc → Proc
   | .newc c τ κ P => .newc c (τ.isubst σ) κ (P.tsubst σ)
   | .newf φ τ P => .newf φ (τ.isubst σ) (P.tsubst σ)
   | .ex x τ P => .ex x (τ.isubst σ) (P.tsubst σ)
+  | .recvc k x ys P => .recvc k x ys (P.tsubst σ)
+  | .on k x ys P Q => .on k x ys (P.tsubst σ) (Q.tsubst σ)
+  | .newce c cp cm τ κ P => .newce c cp cm (τ.isubst σ) κ (P.tsubst σ)
 
 /-- `Gσ`. -/
 def Goal.tsubst (σ : Inst) : Goal → Goal
@@ -502,7 +607,10 @@ def Goal.tsubst (σ : Inst) : Goal → Goal
 
 `[ȳ ↦ w̄]` on promise parameters. It is given on promise *variables*; concrete
 capabilities `φ!` are fixed by construction, as Lemma 2(i) requires. Promise
-variables are bound only by clause heads, so there is no binder to respect;
+variables are bound by clause heads and, since v0.13, by the receives `k(x ; ȳ)` and
+`on k(x ; ȳ)`. As value substitution renames no binder, capability substitution does
+not stop at those binders: it is capture-avoiding for representatives whose promise
+binders are apart from its domain, which typing gives (a binder is fresh for `Π`), and
 `ν`-bound futures must be apart from the range (hypothesis where used). -/
 
 abbrev CapSubst := Var → Option Cap
@@ -519,6 +627,8 @@ def Action.csubst (ρ : CapSubst) : Action → Action
   | .bind w t => .bind (w.csubst ρ) t
   | .call q args => .call q (args.map (Actual.csubst ρ))
   | .spawn q args => .spawn q (args.map (Actual.csubst ρ))
+  | .sendc k t ws => .sendc k t (ws.map (Cap.csubst ρ))
+  | .group w q args => .group (w.csubst ρ) q (args.map (Actual.csubst ρ))
   | a => a
 
 def Proc.csubst (ρ : CapSubst) : Proc → Proc
@@ -529,6 +639,9 @@ def Proc.csubst (ρ : CapSubst) : Proc → Proc
   | .newc c τ κ P => .newc c τ κ (P.csubst ρ)
   | .newf φ τ P => .newf φ τ (P.csubst ρ)
   | .ex x τ P => .ex x τ (P.csubst ρ)
+  | .recvc k x ys P => .recvc k x ys (P.csubst ρ)
+  | .on k x ys P Q => .on k x ys (P.csubst ρ) (Q.csubst ρ)
+  | .newce c cp cm τ κ P => .newce c cp cm τ κ (P.csubst ρ)
 
 /-! ### Continuation threading `▹` (§1.7)
 
@@ -545,6 +658,9 @@ def Proc.thread : Proc → Proc → Proc
   | .newc c τ κ B, P => .newc c τ κ (B.thread P)
   | .newf φ τ B, P => .newf φ τ (B.thread P)
   | .ex x τ B, P => .ex x τ (B.thread P)
+  | .recvc k x ys B, P => .recvc k x ys (B.thread P)
+  | .on k x ys B₁ B₂, P => .on k x ys (B₁.thread P) (B₂.thread P)
+  | .newce c cp cm τ κ B, P => .newce c cp cm τ κ (B.thread P)
 
 def Goal.thread : Goal → Goal → Goal
   | .nil, G => G
@@ -556,6 +672,20 @@ def Goal.thread : Goal → Goal → Goal
 
 infixr:65 " ▹ " => Proc.thread
 infixr:65 " ▹ₚ " => Goal.thread
+
+/-- v0.13: the promise variables bound in a process, by its receives `k(x ; ȳ)` and
+`on k(x ; ȳ)`. -/
+def Proc.pbv : Proc → List Var
+  | .nil => []
+  | .act _ P => P.pbv
+  | .ite _ _ P Q => P.pbv ++ Q.pbv
+  | .par P Q => P.pbv ++ Q.pbv
+  | .newc _ _ _ P => P.pbv
+  | .newf _ _ P => P.pbv
+  | .ex _ _ P => P.pbv
+  | .recvc _ _ ys P => ys ++ P.pbv
+  | .on _ _ ys P Q => ys ++ P.pbv ++ Q.pbv
+  | .newce _ _ _ _ _ P => P.pbv
 
 /-! ### Free write capabilities `fwc` (§3.3), with promise variables -/
 
@@ -569,10 +699,14 @@ def Action.caps : Action → List Cap
   | .bind w _ => [w]
   | .call _ args => Actual.caps args
   | .spawn _ args => Actual.caps args
+  | .sendc _ _ ws => ws
+  | .group w _ args => w :: Actual.caps args
   | _ => []
 
 /-- Free capabilities of a process: every `φ!` outside the scope of its own
-`(νφ:τ)`, and every promise variable. -/
+`(νφ:τ)`, and every promise variable, those that a v0.13 receive binds included
+(capability substitution does not stop at them either); the v0.13 layer separates the
+free ones where it needs them. -/
 def Proc.fcaps : Proc → List Cap
   | .nil => []
   | .act a P => a.caps ++ P.fcaps
@@ -581,5 +715,8 @@ def Proc.fcaps : Proc → List Cap
   | .newc _ _ _ P => P.fcaps
   | .newf φ _ P => P.fcaps.filter (fun w => w ≠ .fut φ)
   | .ex _ _ P => P.fcaps
+  | .recvc _ _ ys P => ys.map Cap.pvar ++ P.fcaps
+  | .on _ _ ys P Q => ys.map Cap.pvar ++ P.fcaps ++ Q.fcaps
+  | .newce _ _ _ _ _ P => P.fcaps
 
 end StreamLog

@@ -104,6 +104,13 @@ theorem Action.mem_vars_subst_of {θ : Subst} {x : Var} {u : Term} (hθ : θ x =
       · exact List.mem_append_left _ (List.mem_append_left _ (Term.mem_vars_subst_of hθ h hv))
       · exact List.mem_append_left _ (List.mem_append_right _ (Term.mem_vars_subst_of hθ h hv))
     · exact List.mem_append_right _ (Term.mem_varsL_substL_of hθ h hv)
+  | .sendc k t _, h, _ => by
+    have h' : x ∈ k.vars ++ t.vars := h
+    show v ∈ (k.subst θ).vars ++ (t.subst θ).vars
+    rcases List.mem_append.mp h' with h | h
+    · exact List.mem_append_left _ (Term.mem_vars_subst_of hθ h hv)
+    · exact List.mem_append_right _ (Term.mem_vars_subst_of hθ h hv)
+  | .group _ _ es, h, _ => Actual.mem_varsL_subst_of hθ hv es h
 
 theorem Proc.mem_bv_act_iff {a : Action} {P : Proc} {x : Var} :
     x ∈ (Proc.act a P).bv ↔ a.bv = some x ∨ x ∈ P.bv := by
@@ -168,6 +175,37 @@ theorem Proc.mem_vars_subst_of {v : Var} :
     show v ∈ y :: (P.subst (θ.erase y)).vars
     exact List.mem_cons_of_mem y
       (Proc.mem_vars_subst_of P hθ' hx (fun hm => hb' (List.mem_cons_of_mem y hm)) hv)
+  | .recvc k y ys P, θ, x, u, hθ, h, hb, hv => by
+    have hb' : x ∉ y :: P.bv := hb
+    have hxy : x ≠ y := fun e => hb' (List.mem_cons.mpr (Or.inl e))
+    have h' : x ∈ (y :: k.vars) ++ P.vars := h
+    have hθ' : (θ.erase y) x = some u := by simp [Subst.erase, hxy, hθ]
+    show v ∈ (y :: (k.subst θ).vars) ++ (P.subst (θ.erase y)).vars
+    rcases List.mem_append.mp h' with h | h
+    · rcases List.mem_cons.mp h with e | h
+      · exact absurd e hxy
+      · exact List.mem_append_left _ (List.mem_cons_of_mem y (Term.mem_vars_subst_of hθ h hv))
+    · exact List.mem_append_right _
+        (Proc.mem_vars_subst_of P hθ' h (fun hm => hb' (List.mem_cons_of_mem y hm)) hv)
+  | .on k y ys P Q, θ, x, u, hθ, h, hb, hv => by
+    have hb' : x ∉ y :: (P.bv ++ Q.bv) := hb
+    have hxy : x ≠ y := fun e => hb' (List.mem_cons.mpr (Or.inl e))
+    have h' : x ∈ (y :: k.vars) ++ P.vars ++ Q.vars := h
+    have hθ' : (θ.erase y) x = some u := by simp [Subst.erase, hxy, hθ]
+    show v ∈ (y :: (k.subst θ).vars) ++ (P.subst (θ.erase y)).vars ++ (Q.subst θ).vars
+    rcases List.mem_append.mp h' with h | h
+    · rcases List.mem_append.mp h with h | h
+      · rcases List.mem_cons.mp h with e | h
+        · exact absurd e hxy
+        · exact List.mem_append_left _ (List.mem_append_left _
+            (List.mem_cons_of_mem y (Term.mem_vars_subst_of hθ h hv)))
+      · exact List.mem_append_left _ (List.mem_append_right _
+          (Proc.mem_vars_subst_of P hθ' h
+            (fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_left _ hm))) hv))
+    · exact List.mem_append_right _
+        (Proc.mem_vars_subst_of Q hθ h
+          (fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_right _ hm))) hv)
+  | .newce _ _ _ _ _ P, θ, x, u, hθ, h, hb, hv => Proc.mem_vars_subst_of P hθ h hb hv
 
 /-! ### Moving the unused variables of a tuple apart -/
 
@@ -340,6 +378,9 @@ def Proc.Returns : Proc → Prop
   | .newc _ _ _ B => B.Returns
   | .newf _ _ B => B.Returns
   | .ex _ _ B => B.Returns
+  | .recvc _ _ _ B => B.Returns
+  | .on _ _ _ B₁ B₂ => B₁.Returns ∨ B₂.Returns
+  | .newce _ _ _ _ _ B => B.Returns
 
 /-- `▹` keeps the variables of the body. -/
 theorem Proc.vars_sub_thread (Q : Proc) {x : Var} : ∀ (B : Proc), x ∈ B.vars → x ∈ (B ▹ Q).vars
@@ -368,6 +409,21 @@ theorem Proc.vars_sub_thread (Q : Proc) {x : Var} : ∀ (B : Proc), x ∈ B.vars
     · rw [e]
       exact List.mem_cons_self
     · exact List.mem_cons_of_mem y (Proc.vars_sub_thread Q B h)
+  | .recvc k y _ B, h => by
+    have h' : x ∈ (y :: k.vars) ++ B.vars := h
+    show x ∈ (y :: k.vars) ++ (B ▹ Q).vars
+    rcases List.mem_append.mp h' with h | h
+    · exact List.mem_append_left _ h
+    · exact List.mem_append_right _ (Proc.vars_sub_thread Q B h)
+  | .on k y _ B₁ B₂, h => by
+    have h' : x ∈ (y :: k.vars) ++ B₁.vars ++ B₂.vars := h
+    show x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
+    rcases List.mem_append.mp h' with h | h
+    · rcases List.mem_append.mp h with h | h
+      · exact List.mem_append_left _ (List.mem_append_left _ h)
+      · exact List.mem_append_left _ (List.mem_append_right _ (Proc.vars_sub_thread Q B₁ h))
+    · exact List.mem_append_right _ (Proc.vars_sub_thread Q B₂ h)
+  | .newce _ _ _ _ _ B, h => Proc.vars_sub_thread Q B h
 
 /-- A body that returns keeps the variables of the continuation. -/
 theorem Proc.Returns.vars_thread {Q : Proc} {x : Var} (hx : x ∈ Q.vars) :
@@ -388,6 +444,16 @@ theorem Proc.Returns.vars_thread {Q : Proc} {x : Var} (hx : x ∈ Q.vars) :
   | .ex y _ B, h => by
     show x ∈ y :: (B ▹ Q).vars
     exact List.mem_cons_of_mem y (Proc.Returns.vars_thread hx B h)
+  | .recvc k y _ B, h => by
+    show x ∈ (y :: k.vars) ++ (B ▹ Q).vars
+    exact List.mem_append_right _ (Proc.Returns.vars_thread hx B h)
+  | .on k y _ B₁ B₂, h => by
+    have h' : B₁.Returns ∨ B₂.Returns := h
+    show x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
+    rcases h' with h | h
+    · exact List.mem_append_left _ (List.mem_append_right _ (Proc.Returns.vars_thread hx B₁ h))
+    · exact List.mem_append_right _ (Proc.Returns.vars_thread hx B₂ h)
+  | .newce _ _ _ _ _ B, h => Proc.Returns.vars_thread hx B h
 
 theorem thread_subst_empty (B Q : Proc) : B ▹ Q = B ▹ Q.subst Subst.empty := by
   rw [Proc.subst_empty]
@@ -408,6 +474,9 @@ theorem Proc.thread_eq_act {B Q Y : Proc} {a : Action} (hB : B ≠ .nil)
   | newc _ _ _ _ => exact absurd h (by simp [Proc.thread])
   | newf _ _ _ => exact absurd h (by simp [Proc.thread])
   | ex _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_eq_ite {B Q Y₁ Y₂ : Proc} {p : PredSym} {ū : List Term} (hB : B ≠ .nil)
     (h : B ▹ Q = .ite p ū Y₁ Y₂) :
@@ -424,6 +493,9 @@ theorem Proc.thread_eq_ite {B Q Y₁ Y₂ : Proc} {p : PredSym} {ū : List Term}
   | newc _ _ _ _ => exact absurd h (by simp [Proc.thread])
   | newf _ _ _ => exact absurd h (by simp [Proc.thread])
   | ex _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_eq_newc {B Q Y : Proc} {c : Name} {τ : Ty} {κ : Nat} (hB : B ≠ .nil)
     (h : B ▹ Q = .newc c τ κ Y) : ∃ B₁, B = .newc c τ κ B₁ ∧ Y = B₁ ▹ Q := by
@@ -439,6 +511,9 @@ theorem Proc.thread_eq_newc {B Q Y : Proc} {c : Name} {τ : Ty} {κ : Nat} (hB :
   | par _ _ => exact absurd h (by simp [Proc.thread])
   | newf _ _ _ => exact absurd h (by simp [Proc.thread])
   | ex _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_eq_newf {B Q Y : Proc} {φ : Name} {τ : Ty} (hB : B ≠ .nil)
     (h : B ▹ Q = .newf φ τ Y) : ∃ B₁, B = .newf φ τ B₁ ∧ Y = B₁ ▹ Q := by
@@ -454,6 +529,9 @@ theorem Proc.thread_eq_newf {B Q Y : Proc} {φ : Name} {τ : Ty} (hB : B ≠ .ni
   | par _ _ => exact absurd h (by simp [Proc.thread])
   | newc _ _ _ _ => exact absurd h (by simp [Proc.thread])
   | ex _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_eq_ex {B Q Y : Proc} {x : Var} {τ : Ty} (hB : B ≠ .nil)
     (h : B ▹ Q = .ex x τ Y) : ∃ B₁, B = .ex x τ B₁ ∧ Y = B₁ ▹ Q := by
@@ -469,6 +547,9 @@ theorem Proc.thread_eq_ex {B Q Y : Proc} {x : Var} {τ : Ty} (hB : B ≠ .nil)
   | par _ _ => exact absurd h (by simp [Proc.thread])
   | newc _ _ _ _ => exact absurd h (by simp [Proc.thread])
   | newf _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_eq_par {B Q Y₁ Y₂ : Proc} (hB : B ≠ .nil) (h : B ▹ Q = .par Y₁ Y₂) :
     B = .par Y₁ Y₂ := by
@@ -480,6 +561,9 @@ theorem Proc.thread_eq_par {B Q Y₁ Y₂ : Proc} (hB : B ≠ .nil) (h : B ▹ Q
   | newc _ _ _ _ => exact absurd h (by simp [Proc.thread])
   | newf _ _ _ => exact absurd h (by simp [Proc.thread])
   | ex _ _ _ => exact absurd h (by simp [Proc.thread])
+  | recvc _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | on _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
+  | newce _ _ _ _ _ _ => exact absurd h (by simp [Proc.thread])
 
 theorem Proc.thread_ne_nil {B Q : Proc} (hB : B ≠ .nil) : B ▹ Q ≠ .nil := by
   cases B with
@@ -511,6 +595,15 @@ theorem QForm.unthread {B Q : Proc} {p : PredSym} {ū : List Term} {ot : Option 
     cases h'
   | ex x τ B₁ =>
     have h' : QForm (.ex x τ (B₁ ▹ Q)) p ū ot := h
+    cases h'
+  | recvc k x ys B₁ =>
+    have h' : QForm (.recvc k x ys (B₁ ▹ Q)) p ū ot := h
+    cases h'
+  | on k x ys B₁ B₂ =>
+    have h' : QForm (.on k x ys (B₁ ▹ Q) (B₂ ▹ Q)) p ū ot := h
+    cases h'
+  | newce c cp cm τ κ B₁ =>
+    have h' : QForm (.newce c cp cm τ κ (B₁ ▹ Q)) p ū ot := h
     cases h'
 
 /-- **A step of the represented process is a step of the body** (the converse

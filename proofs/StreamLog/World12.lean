@@ -51,6 +51,8 @@ theorem HasTy.vw_subst {D : Decls} {Γ : Ctx} {t : Term} {τ : Ty}
         exact Term.mem_varsL.mpr ⟨p₀.1, (List.of_mem_zip hp₀).1, hz⟩))
     | chan hc => simp [NCtx.empty] at hc
     | fut hc => simp [NCtx.empty] at hc
+    | sndEnd hc => simp [NCtx.empty] at hc
+    | rcvEnd hc => simp [NCtx.empty] at hc
     | @set Γ vs τ hvs hnf _ =>
       simp only [Term.subst]
       have e : Term.substL σ vs = vs := Term.substL_eq_self (fun x hx => by
@@ -99,6 +101,8 @@ theorem HasTy.vw_inv {D : Decls} {Δ' : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
       simpa [Term.substL_eq_map] using this
   | chan _ => simp [Term.vars] at hx
   | fut _ => simp [Term.vars] at hx
+  | sndEnd _ => simp [Term.vars] at hx
+  | rcvEnd _ => simp [Term.vars] at hx
   | @set Γ vs τ hvs _ _ =>
     simp only [Term.vars] at hx
     obtain ⟨v, hv, hxv⟩ := Term.mem_varsL.mp hx

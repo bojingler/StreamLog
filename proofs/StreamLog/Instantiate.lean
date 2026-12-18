@@ -66,6 +66,16 @@ theorem Ty.isubst_congr {σ σ' : Inst} :
   | .set τ, h => by
     simp only [Ty.isubst]
     rw [Ty.isubst_congr τ (fun π hπ => h π (by simpa [Ty.params] using hπ))]
+  | .snd τ, h => by
+    simp only [Ty.isubst]
+    rw [Ty.isubst_congr τ (fun π hπ => h π (by simpa [Ty.params] using hπ))]
+  | .rcv τ, h => by
+    simp only [Ty.isubst]
+    rw [Ty.isubst_congr τ (fun π hπ => h π (by simpa [Ty.params] using hπ))]
+  | .msg τ σs, h => by
+    simp only [Ty.isubst]
+    rw [Ty.isubst_congr τ (fun π hπ => h π (by simp [Ty.params, hπ])),
+      Ty.isubstL_congr σs (fun π hπ => h π (by simp [Ty.params, hπ]))]
 theorem Ty.isubstL_congr {σ σ' : Inst} :
     ∀ τs : List Ty, (∀ π, π ∈ Ty.paramsL τs → σ π = σ' π) → Ty.isubstL σ τs = Ty.isubstL σ' τs
   | [], _ => rfl
@@ -102,6 +112,21 @@ theorem Ty.params_isubst {σ : Inst} {π' : TParam} :
     simp only [Ty.isubst, Ty.params] at h
     obtain ⟨π, hπ, h'⟩ := Ty.params_isubst τ h
     exact ⟨π, by simpa [Ty.params] using hπ, h'⟩
+  | .snd τ, h => by
+    simp only [Ty.isubst, Ty.params] at h
+    obtain ⟨π, hπ, h'⟩ := Ty.params_isubst τ h
+    exact ⟨π, by simpa [Ty.params] using hπ, h'⟩
+  | .rcv τ, h => by
+    simp only [Ty.isubst, Ty.params] at h
+    obtain ⟨π, hπ, h'⟩ := Ty.params_isubst τ h
+    exact ⟨π, by simpa [Ty.params] using hπ, h'⟩
+  | .msg τ σs, h => by
+    simp only [Ty.isubst, Ty.params, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨π, hπ, h'⟩ := Ty.params_isubst τ h
+      exact ⟨π, by simp [Ty.params, hπ], h'⟩
+    · obtain ⟨π, hπ, h'⟩ := Ty.paramsL_isubstL σs h
+      exact ⟨π, by simp [Ty.params, hπ], h'⟩
 theorem Ty.paramsL_isubstL {σ : Inst} {π' : TParam} :
     ∀ τs : List Ty, π' ∈ Ty.paramsL (Ty.isubstL σ τs) →
       ∃ π, π ∈ Ty.paramsL τs ∧ π' ∈ (σ π).params
@@ -186,6 +211,9 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | ch _ => exact .ch
     | fut _ => cases e
     | set _ => cases e
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
   | fut =>
     intro τ e
     cases τ with
@@ -195,6 +223,27 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | ch _ => cases e
     | fut _ => exact .fut
     | set _ => cases e
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
+  | snd =>
+    intro τ e
+    cases τ with
+    | param π => exact hpar π .snd e.symm
+    | snd _ => exact .snd
+    | _ => cases e
+  | rcv =>
+    intro τ e
+    cases τ with
+    | param π => exact hpar π .rcv e.symm
+    | rcv _ => exact .rcv
+    | _ => cases e
+  | msg =>
+    intro τ e
+    cases τ with
+    | param π => exact hpar π .msg e.symm
+    | msg _ _ => exact .msg
+    | _ => cases e
   | param hnf' =>
     intro τ e
     cases τ with
@@ -204,6 +253,9 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | ch _ => cases e
     | fut _ => cases e
     | set _ => cases e
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
   | set h₀ ih =>
     intro τ e
     cases τ with
@@ -215,6 +267,9 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | set τ₁ =>
       rw [Ty.isubst_set] at e
       exact .set (ih τ₁ (Ty.set.inj e))
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
   | arg hm h₀ ih =>
     intro τ e
     cases τ with
@@ -228,6 +283,9 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | ch _ => cases e
     | fut _ => cases e
     | set _ => cases e
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
   | @data δ g τs πs targs' τc hg hp hl hτ h₀ ih =>
     intro τ e
     cases τ with
@@ -242,6 +300,9 @@ theorem Ty.HasNames.of_isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ' : Ty}
     | ch _ => cases e
     | fut _ => cases e
     | set _ => cases e
+    | snd _ => cases e
+    | rcv _ => cases e
+    | msg _ _ => cases e
 
 /-- **Lemma 10(a), first part.** If `τ` is name-free, so is `τσ`. -/
 theorem Ty.NameFree.isubst (hD : D.DataWF) (hσ : InstSubst D σ) {τ : Ty}
@@ -428,6 +489,8 @@ theorem HasTy.inst (hD : D.DataWF) (hσ : InstSubst D σ) {Δ : NCtx} {Γ : Ctx}
     exact ih _ hp₀
   | chan h => exact .chan (NCtx.tsubst_some h)
   | fut h => exact .fut (NCtx.tsubst_some h)
+  | sndEnd h => exact .sndEnd (NCtx.tsubst_some h)
+  | rcvEnd h => exact .rcvEnd (NCtx.tsubst_some h)
   | set _ hnf ih => exact .set (fun v hv => ih v hv) (hnf.isubst hD hσ)
 
 end Terms
@@ -738,6 +801,9 @@ theorem Proc.seq_tsubst (σ : Inst) : ∀ {P : Proc}, P.Seq → (P.tsubst σ).Se
   | .newc _ _ _ P, h => Proc.seq_tsubst σ (P := P) h
   | .newf _ _ P, h => Proc.seq_tsubst σ (P := P) h
   | .ex _ _ P, h => Proc.seq_tsubst σ (P := P) h
+  | .recvc _ _ _ P, h => Proc.seq_tsubst σ (P := P) h
+  | .on _ _ _ P Q, h => ⟨Proc.seq_tsubst σ (P := P) h.1, Proc.seq_tsubst σ (P := Q) h.2⟩
+  | .newce _ _ _ _ _ P, h => Proc.seq_tsubst σ (P := P) h
 
 theorem NCtx.tsubst_of_closed {Δ : NCtx} (h : ∀ n τ, Δ n = some τ → τ.Closed) :
     Δ.tsubst σ = Δ := by

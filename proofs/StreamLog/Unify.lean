@@ -427,6 +427,8 @@ theorem HasTy.subst_of {D : Decls} {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty}
       exact Term.mem_varsL.mpr ⟨p₀.1, (List.of_mem_zip hp₀).1, hz⟩))
   | chan h => exact .chan h
   | fut h => exact .fut h
+  | sndEnd h => exact .sndEnd h
+  | rcvEnd h => exact .rcvEnd h
   | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have e : Term.substL σ vs = vs := Term.substL_eq_self (fun x hx => by

@@ -358,6 +358,8 @@ theorem Ty.isubstL_eq_map (σ : Inst) : ∀ τs : List Ty, Ty.isubstL σ τs = �
 @[simp] theorem Ty.isubst_ch (σ : Inst) (τ : Ty) : (Ty.ch τ).isubst σ = .ch (τ.isubst σ) := rfl
 @[simp] theorem Ty.isubst_fut (σ : Inst) (τ : Ty) : (Ty.fut τ).isubst σ = .fut (τ.isubst σ) := rfl
 @[simp] theorem Ty.isubst_set (σ : Inst) (τ : Ty) : (Ty.set τ).isubst σ = .set (τ.isubst σ) := rfl
+@[simp] theorem Ty.isubst_snd (σ : Inst) (τ : Ty) : (Ty.snd τ).isubst σ = .snd (τ.isubst σ) := rfl
+@[simp] theorem Ty.isubst_rcv (σ : Inst) (τ : Ty) : (Ty.rcv τ).isubst σ = .rcv (τ.isubst σ) := rfl
 @[simp] theorem Ty.isubst_data (σ : Inst) (d : Sym) (args : List Ty) :
     (Ty.data d args).isubst σ = .data d (args.map (Ty.isubst σ)) := by
   simp [Ty.isubst, Ty.isubstL_eq_map]
@@ -371,6 +373,9 @@ theorem Ty.isubst_id : ∀ τ : Ty, τ.isubst Inst.id = τ
   | .ch τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
   | .fut τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
   | .set τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+  | .snd τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+  | .rcv τ => by simp only [Ty.isubst]; rw [Ty.isubst_id τ]
+  | .msg τ σs => by simp only [Ty.isubst]; rw [Ty.isubst_id τ, Ty.isubstL_id σs]
 theorem Ty.isubstL_id : ∀ τs : List Ty, Ty.isubstL Inst.id τs = τs
   | [] => rfl
   | τ :: τs => by simp only [Ty.isubstL]; rw [Ty.isubst_id τ, Ty.isubstL_id τs]
@@ -385,6 +390,9 @@ theorem Ty.isubst_comp (σ' σ : Inst) : ∀ τ : Ty, (τ.isubst σ').isubst σ 
   | .ch τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
   | .fut τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
   | .set τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+  | .snd τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+  | .rcv τ => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ]
+  | .msg τ σs => by simp only [Ty.isubst]; rw [Ty.isubst_comp σ' σ τ, Ty.isubstL_comp σ' σ σs]
 theorem Ty.isubstL_comp (σ' σ : Inst) :
     ∀ τs : List Ty, Ty.isubstL σ (Ty.isubstL σ' τs) = Ty.isubstL (σ'.comp σ) τs
   | [] => rfl

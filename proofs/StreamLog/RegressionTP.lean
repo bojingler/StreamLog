@@ -185,6 +185,9 @@ theorem list_nameFree {τ : Ty} (hτ : τ.NameFree Dt) : (listTy τ).NameFree Dt
   induction h with
   | ch => cases e
   | fut => cases e
+  | snd => cases e
+  | rcv => cases e
+  | msg => cases e
   | param _ => cases e
   | set _ _ => cases e
   | arg hm h₀ _ =>
@@ -399,10 +402,12 @@ theorem query_typed : Query Dt Δc Γn (.user ⟨"len", σc⟩) ūc (Γn.mark [n
     simp [consT, nilT, Term.vars, Term.varsL] at hx
 
 theorem name_ty {Δ : NCtx} {Γ : Ctx} {n : Name} {τ : Ty} (h : HasTy Dt Δ Γ (.name n) τ) :
-    ∃ τ', τ = .ch τ' ∨ τ = .fut τ' := by
+    ∃ τ', τ = .ch τ' ∨ τ = .fut τ' ∨ τ = .snd τ' ∨ τ = .rcv τ' := by
   cases h with
   | chan _ => exact ⟨_, Or.inl rfl⟩
-  | fut _ => exact ⟨_, Or.inr rfl⟩
+  | fut _ => exact ⟨_, Or.inr (Or.inl rfl)⟩
+  | sndEnd _ => exact ⟨_, Or.inr (Or.inr (Or.inl rfl))⟩
+  | rcvEnd _ => exact ⟨_, Or.inr (Or.inr (Or.inr rfl))⟩
 
 /-- Wrong: the call is not typed with `α` left in place (at the identity
 instance): `cons(c, nil)` is not of type `list(α)`. -/
@@ -422,7 +427,7 @@ example (Γ' : Ctx) : ¬ Query Dt Δc Γn (.user (.plain "len")) ūc Γ' := by
     obtain ⟨τ₀, e, hc, _⟩ := cons_inv h1
     simp only [listTy, Ty.data.injEq, List.cons.injEq, and_true, true_and] at e
     subst e
-    obtain ⟨τ', h | h⟩ := name_ty hc <;> cases h
+    obtain ⟨τ', h | h | h | h⟩ := name_ty hc <;> cases h
 
 /-- The variant of the second clause at `α ↦ ch(int)` has the binders
 `(∃h:ch(int)) (∃t:list(ch(int)))`. -/
@@ -499,7 +504,7 @@ example (O : VSet) (Γ : Ctx) (G : Goal) :
             some (.param α, .u) := by simp [Ctx.ext, hv, tv]
         rw [hm'] at hm
         cases hm
-        obtain ⟨τ', h | h⟩ := name_ty hc <;> cases h
+        obtain ⟨τ', h | h | h | h⟩ := name_ty hc <;> cases h
 
 end R26
 

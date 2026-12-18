@@ -187,8 +187,13 @@ theorem progress_run {P : Program} (hP : P.Ok) (hpv : ProcVariantsExist P)
     obtain ⟨x', hx'⟩ := exists_fresh (x :: Q'.vars)
     exact loc (LStep.ex (x' := x') (fun h => hx' (by simp [h])) (fun h => hx' (by simp [h])))
   | ite p ū Q₁ Q₂ => exact loc (LStep.query QForm.ite)
+  | recvc _ _ _ _ => cases hty
+  | on _ _ _ _ _ => cases hty
+  | newce _ _ _ _ _ _ => cases hty
   | act a Q' =>
     cases a with
+    | sendc _ _ _ => cases hty
+    | group _ _ _ => cases hty
     | send k u =>
       cases hty with
       | send hk hgk _ hgu _ =>

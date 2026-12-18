@@ -49,6 +49,8 @@ def Action.erase : Action → Action
   | .unify t₁ t₂ => .unify t₁ t₂
   | .bind w t => .bind w t
   | .wait k x => .wait k x
+  | .sendc k t ws => .sendc k t ws
+  | .group w q es => .group w q.erase es
 
 /-- Every written type replaced by `int`, every recorded instance by the
 identity. -/
@@ -60,6 +62,9 @@ def Proc.erase : Proc → Proc
   | .newc c _ κ P => .newc c (.base .int) κ P.erase
   | .newf φ _ P => .newf φ (.base .int) P.erase
   | .ex x _ P => .ex x (.base .int) P.erase
+  | .recvc k x ys P => .recvc k x ys P.erase
+  | .on k x ys P Q => .on k x ys P.erase Q.erase
+  | .newce c cp cm _ κ P => .newce c cp cm (.base .int) κ P.erase
 
 def Status.erase : Status → Status
   | .run => .run
@@ -109,6 +114,9 @@ theorem Proc.erase_subst : ∀ (P : Proc) (θ : Subst), (P.subst θ).erase = P.e
   | .newc c τ κ P, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P]
   | .newf φ τ P, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P]
   | .ex x τ P, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P]
+  | .recvc k x ys P, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P]
+  | .on k x ys P Q, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P, Proc.erase_subst Q]
+  | .newce c cp cm τ κ P, θ => by simp only [Proc.subst, Proc.erase, Proc.erase_subst P]
 
 theorem Proc.erase_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).erase = P.erase.csubst ρ
   | .nil, _ => rfl
@@ -120,6 +128,9 @@ theorem Proc.erase_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).erase 
   | .newc c τ κ P, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P]
   | .newf φ τ P, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P]
   | .ex x τ P, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P]
+  | .recvc k x ys P, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P]
+  | .on k x ys P Q, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P, Proc.erase_csubst Q]
+  | .newce c cp cm τ κ P, ρ => by simp only [Proc.csubst, Proc.erase, Proc.erase_csubst P]
 
 theorem Proc.erase_thread (P : Proc) : ∀ B : Proc, (B ▹ P).erase = B.erase ▹ P.erase
   | .nil => rfl
@@ -130,6 +141,10 @@ theorem Proc.erase_thread (P : Proc) : ∀ B : Proc, (B ▹ P).erase = B.erase �
   | .newc c τ κ B => by simp only [Proc.thread, Proc.erase, Proc.erase_thread P B]
   | .newf φ τ B => by simp only [Proc.thread, Proc.erase, Proc.erase_thread P B]
   | .ex x τ B => by simp only [Proc.thread, Proc.erase, Proc.erase_thread P B]
+  | .recvc k x ys B => by simp only [Proc.thread, Proc.erase, Proc.erase_thread P B]
+  | .on k x ys B₁ B₂ => by
+    simp only [Proc.thread, Proc.erase, Proc.erase_thread P B₁, Proc.erase_thread P B₂]
+  | .newce c cp cm τ κ B => by simp only [Proc.thread, Proc.erase, Proc.erase_thread P B]
 
 theorem Proc.erase_expand (ys : List Var) (B : Proc) (es : List Actual) (Q : Proc) :
     (expand ys B es Q).erase = expand ys B.erase es Q.erase := by
@@ -148,6 +163,9 @@ theorem Proc.erase_tsubst (σ : Inst) : ∀ P : Proc, (P.tsubst σ).erase = P.er
   | .newc c τ κ P => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P]
   | .newf φ τ P => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P]
   | .ex x τ P => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P]
+  | .recvc k x ys P => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P]
+  | .on k x ys P Q => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P, Proc.erase_tsubst σ Q]
+  | .newce c cp cm τ κ P => by simp only [Proc.tsubst, Proc.erase, Proc.erase_tsubst σ P]
 
 theorem Proc.vars_erase : ∀ P : Proc, P.erase.vars = P.vars
   | .nil => rfl
@@ -157,6 +175,9 @@ theorem Proc.vars_erase : ∀ P : Proc, P.erase.vars = P.vars
   | .newc c τ κ P => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P]
   | .newf φ τ P => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P]
   | .ex x τ P => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P]
+  | .recvc k x ys P => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P]
+  | .on k x ys P Q => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P, Proc.vars_erase Q]
+  | .newce c cp cm τ κ P => by simp only [Proc.erase, Proc.vars, Proc.vars_erase P]
 
 theorem Proc.bn_erase : ∀ P : Proc, P.erase.bn = P.bn
   | .nil => rfl
@@ -166,6 +187,9 @@ theorem Proc.bn_erase : ∀ P : Proc, P.erase.bn = P.bn
   | .newc c τ κ P => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P]
   | .newf φ τ P => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P]
   | .ex x τ P => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P]
+  | .recvc k x ys P => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P]
+  | .on k x ys P Q => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P, Proc.bn_erase Q]
+  | .newce c cp cm τ κ P => by simp only [Proc.erase, Proc.bn, Proc.bn_erase P]
 
 theorem Proc.fcaps_erase : ∀ P : Proc, P.erase.fcaps = P.fcaps
   | .nil => rfl
@@ -175,6 +199,9 @@ theorem Proc.fcaps_erase : ∀ P : Proc, P.erase.fcaps = P.fcaps
   | .newc c τ κ P => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P]
   | .newf φ τ P => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P]
   | .ex x τ P => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P]
+  | .recvc k x ys P => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P]
+  | .on k x ys P Q => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P, Proc.fcaps_erase Q]
+  | .newce c cp cm τ κ P => by simp only [Proc.erase, Proc.fcaps, Proc.fcaps_erase P]
 
 /-- Processes with the same erasure have the same variables, bound names and
 free capabilities. -/
@@ -198,6 +225,9 @@ theorem Proc.erase_eq_nil {P : Proc} (h : P.erase = .nil) : P = .nil := by
   | newc => cases h
   | newf => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_act {P Q : Proc} {a : Action} (h : P.erase = .act a Q) :
     ∃ a' Q', P = .act a' Q' ∧ a'.erase = a ∧ Q'.erase = Q := by
@@ -211,6 +241,9 @@ theorem Proc.erase_eq_act {P Q : Proc} {a : Action} (h : P.erase = .act a Q) :
   | newc => cases h
   | newf => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_ite {P Q₁ Q₂ : Proc} {p : PredSym} {ū : List Term}
     (h : P.erase = .ite p ū Q₁ Q₂) :
@@ -226,6 +259,9 @@ theorem Proc.erase_eq_ite {P Q₁ Q₂ : Proc} {p : PredSym} {ū : List Term}
   | newc => cases h
   | newf => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_par {P Q₁ Q₂ : Proc} (h : P.erase = .par Q₁ Q₂) :
     ∃ Q₁' Q₂', P = .par Q₁' Q₂' ∧ Q₁'.erase = Q₁ ∧ Q₂'.erase = Q₂ := by
@@ -239,6 +275,9 @@ theorem Proc.erase_eq_par {P Q₁ Q₂ : Proc} (h : P.erase = .par Q₁ Q₂) :
   | newc => cases h
   | newf => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_newc {P Q : Proc} {c : Name} {τ : Ty} {κ : Nat}
     (h : P.erase = .newc c τ κ Q) : ∃ τ' Q', P = .newc c τ' κ Q' ∧ Q'.erase = Q := by
@@ -253,6 +292,9 @@ theorem Proc.erase_eq_newc {P Q : Proc} {c : Name} {τ : Ty} {κ : Nat}
   | par => cases h
   | newf => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_newf {P Q : Proc} {φ : Name} {τ : Ty}
     (h : P.erase = .newf φ τ Q) : ∃ τ' Q', P = .newf φ τ' Q' ∧ Q'.erase = Q := by
@@ -267,6 +309,9 @@ theorem Proc.erase_eq_newf {P Q : Proc} {φ : Name} {τ : Ty}
   | par => cases h
   | newc => cases h
   | ex => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 theorem Proc.erase_eq_ex {P Q : Proc} {x : Var} {τ : Ty}
     (h : P.erase = .ex x τ Q) : ∃ τ' Q', P = .ex x τ' Q' ∧ Q'.erase = Q := by
@@ -281,10 +326,13 @@ theorem Proc.erase_eq_ex {P Q : Proc} {x : Var} {τ : Ty}
   | par => cases h
   | newc => cases h
   | newf => cases h
+  | recvc => cases h
+  | on => cases h
+  | newce => cases h
 
 /-- The actions that erasure leaves alone: those without a symbol. -/
 def Action.Plain : Action → Prop
-  | .send .. | .recv .. | .unify .. | .bind .. | .wait .. => True
+  | .send .. | .recv .. | .unify .. | .bind .. | .wait .. | .sendc .. => True
   | _ => False
 
 /-- An action that erasure leaves alone is determined by its erasure. -/
@@ -307,6 +355,8 @@ theorem Action.erase_eq_call {a : Action} {q : Ref} {es : List Actual}
   | unify => cases h
   | bind => cases h
   | wait => cases h
+  | sendc => cases h
+  | group => cases h
 
 theorem Action.erase_eq_spawn {a : Action} {q : Ref} {es : List Actual}
     (h : a.erase = (Action.spawn q es).erase) : ∃ q', a = .spawn q' es ∧ q'.sym = q.sym := by
@@ -323,6 +373,8 @@ theorem Action.erase_eq_spawn {a : Action} {q : Ref} {es : List Actual}
   | unify => cases h
   | bind => cases h
   | wait => cases h
+  | sendc => cases h
+  | group => cases h
 
 theorem Action.erase_eq_once {a : Action} {p : PredSym} {ū : List Term}
     (h : a.erase = (Action.once p ū).erase) : ∃ p', a = .once p' ū ∧ p'.erase = p.erase := by
@@ -339,6 +391,8 @@ theorem Action.erase_eq_once {a : Action} {p : PredSym} {ū : List Term}
   | unify => cases h
   | bind => cases h
   | wait => cases h
+  | sendc => cases h
+  | group => cases h
 
 theorem Action.erase_eq_all {a : Action} {kd : AllKind} {d t : Term} {p : PredSym}
     {ū : List Term} (h : a.erase = (Action.all kd d t p ū).erase) :
@@ -356,6 +410,8 @@ theorem Action.erase_eq_all {a : Action} {kd : AllKind} {d t : Term} {p : PredSy
   | unify => cases h
   | bind => cases h
   | wait => cases h
+  | sendc => cases h
+  | group => cases h
 
 theorem Status.erase_eq_run {s : Status} (h : s.erase = .run) : s = .run := by
   cases s with

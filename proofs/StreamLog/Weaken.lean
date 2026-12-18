@@ -62,6 +62,8 @@ theorem mem_bv_act {a : Action} {P : Proc} {x : Var} (h : x ∈ P.bv) :
   | spawn q es => rw [bv_spawn]; exact h
   | once p ū => rw [bv_once]; exact h
   | all kd d t p ū => rw [bv_all]; exact h
+  | sendc k t ws => exact h
+  | group w q es => exact h
 
 theorem mem_bv_recv {k : Term} {x : Var} {P : Proc} : x ∈ (Proc.act (.recv k x) P).bv := by
   rw [bv_recv]; exact List.mem_cons.mpr (Or.inl rfl)

@@ -77,7 +77,11 @@ def Action.vars : Action → List Var
   | .spawn _ es => Actual.varsL es
   | .once _ ū => Term.varsL ū
   | .all _ d t _ ū => d.vars ++ t.vars ++ Term.varsL ū
+  | .sendc k t _ => k.vars ++ t.vars
+  | .group _ _ es => Actual.varsL es
 
+/-- The value variables of a process, binders included (promise variables are not
+value variables). -/
 def Proc.vars : Proc → List Var
   | .nil => []
   | .act a P => a.vars ++ P.vars
@@ -86,6 +90,9 @@ def Proc.vars : Proc → List Var
   | .newc _ _ _ P => P.vars
   | .newf _ _ P => P.vars
   | .ex x _ P => x :: P.vars
+  | .recvc k x _ P => (x :: k.vars) ++ P.vars
+  | .on k x _ P Q => (x :: k.vars) ++ P.vars ++ Q.vars
+  | .newce _ _ _ _ _ P => P.vars
 
 /-! ### §3.1 States and tasks -/
 

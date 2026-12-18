@@ -58,6 +58,13 @@ theorem bv_subst : ∀ (P : Proc) (θ : Subst), (P.subst θ).bv = P.bv
   | .ex x τ P, θ => by
     show x :: (P.subst (θ.erase x)).bv = x :: P.bv
     rw [bv_subst P (θ.erase x)]
+  | .recvc k x ys P, θ => by
+    show x :: (P.subst (θ.erase x)).bv = x :: P.bv
+    rw [bv_subst P (θ.erase x)]
+  | .on k x ys P Q, θ => by
+    show x :: ((P.subst (θ.erase x)).bv ++ (Q.subst θ).bv) = x :: (P.bv ++ Q.bv)
+    rw [bv_subst P (θ.erase x), bv_subst Q θ]
+  | .newce _ _ _ _ _ P, θ => bv_subst P θ
 
 theorem bn_subst : ∀ (P : Proc) (θ : Subst), (P.subst θ).bn = P.bn
   | .nil, _ => rfl
@@ -75,6 +82,13 @@ theorem bn_subst : ∀ (P : Proc) (θ : Subst), (P.subst θ).bn = P.bn
     show φ :: (P.subst θ).bn = φ :: P.bn
     rw [bn_subst P θ]
   | .ex x _ P, θ => bn_subst P (θ.erase x)
+  | .recvc _ x _ P, θ => bn_subst P (θ.erase x)
+  | .on _ x _ P Q, θ => by
+    show (P.subst (θ.erase x)).bn ++ (Q.subst θ).bn = P.bn ++ Q.bn
+    rw [bn_subst P (θ.erase x), bn_subst Q θ]
+  | .newce c cp cm τ κ P, θ => by
+    show c :: cp :: cm :: (P.subst θ).bn = c :: cp :: cm :: P.bn
+    rw [bn_subst P θ]
 
 theorem seq_subst : ∀ (P : Proc) (θ : Subst), P.Seq → (P.subst θ).Seq
   | .nil, _, _ => trivial
@@ -86,6 +100,12 @@ theorem seq_subst : ∀ (P : Proc) (θ : Subst), P.Seq → (P.subst θ).Seq
   | .newc _ _ _ P, θ, h => seq_subst P θ h
   | .newf _ _ P, θ, h => seq_subst P θ h
   | .ex x _ P, θ, h => seq_subst P (θ.erase x) h
+  | .recvc _ x _ P, θ, h => seq_subst P (θ.erase x) h
+  | .on _ x _ P Q, θ, h =>
+    have h' : P.Seq ∧ Q.Seq := h
+    show (P.subst (θ.erase x)).Seq ∧ (Q.subst θ).Seq from
+      ⟨seq_subst P (θ.erase x) h'.1, seq_subst Q θ h'.2⟩
+  | .newce _ _ _ _ _ P, θ, h => seq_subst P θ h
 
 theorem bv_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bv = P.bv
   | .nil, _ => rfl
@@ -103,6 +123,13 @@ theorem bv_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bv = P.bv
   | .ex x τ P, ρ => by
     show x :: (P.csubst ρ).bv = x :: P.bv
     rw [bv_csubst P ρ]
+  | .recvc k x ys P, ρ => by
+    show x :: (P.csubst ρ).bv = x :: P.bv
+    rw [bv_csubst P ρ]
+  | .on k x ys P Q, ρ => by
+    show x :: ((P.csubst ρ).bv ++ (Q.csubst ρ).bv) = x :: (P.bv ++ Q.bv)
+    rw [bv_csubst P ρ, bv_csubst Q ρ]
+  | .newce _ _ _ _ _ P, ρ => bv_csubst P ρ
 
 theorem bn_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bn = P.bn
   | .nil, _ => rfl
@@ -120,6 +147,13 @@ theorem bn_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bn = P.bn
     show φ :: (P.csubst ρ).bn = φ :: P.bn
     rw [bn_csubst P ρ]
   | .ex _ _ P, ρ => bn_csubst P ρ
+  | .recvc _ _ _ P, ρ => bn_csubst P ρ
+  | .on _ _ _ P Q, ρ => by
+    show (P.csubst ρ).bn ++ (Q.csubst ρ).bn = P.bn ++ Q.bn
+    rw [bn_csubst P ρ, bn_csubst Q ρ]
+  | .newce c cp cm τ κ P, ρ => by
+    show c :: cp :: cm :: (P.csubst ρ).bn = c :: cp :: cm :: P.bn
+    rw [bn_csubst P ρ]
 
 theorem seq_csubst : ∀ (P : Proc) (ρ : CapSubst), P.Seq → (P.csubst ρ).Seq
   | .nil, _, _ => trivial
@@ -131,6 +165,11 @@ theorem seq_csubst : ∀ (P : Proc) (ρ : CapSubst), P.Seq → (P.csubst ρ).Seq
   | .newc _ _ _ P, ρ, h => seq_csubst P ρ h
   | .newf _ _ P, ρ, h => seq_csubst P ρ h
   | .ex _ _ P, ρ, h => seq_csubst P ρ h
+  | .recvc _ _ _ P, ρ, h => seq_csubst P ρ h
+  | .on _ _ _ P Q, ρ, h =>
+    have h' : P.Seq ∧ Q.Seq := h
+    show (P.csubst ρ).Seq ∧ (Q.csubst ρ).Seq from ⟨seq_csubst P ρ h'.1, seq_csubst Q ρ h'.2⟩
+  | .newce _ _ _ _ _ P, ρ, h => seq_csubst P ρ h
 
 end Proc
 
@@ -419,6 +458,8 @@ theorem Subst.under_dom_sub {θ : Subst} (a : Action) {x : Var} (h : (θ.under a
   | spawn q es => exact h
   | once p ū => exact h
   | all kd d t p ū => exact h
+  | sendc k t ws => exact h
+  | group w q es => exact h
 
 /-- A substitution apart from `Γ` stays apart under a binder. -/
 theorem Subst.erase_apart_ext {θ : Subst} {Γ : Ctx} {x : Var} {τ : Ty} {m : Mode}
@@ -529,6 +570,9 @@ theorem Cap.csubst_id {ρ : CapSubst} {w : Cap} (h : ∀ y, w = Cap.pvar y → �
     have e : ρ y = none := h y rfl
     simp [Cap.csubst, e]
 
+/-- `w` is left alone by `ρ`: as `Cap.csubst_id` needs it. -/
+def Cap.pvar_mem_ok (ρ : CapSubst) (w : Cap) : Prop := ∀ y, w = Cap.pvar y → ρ y = none
+
 theorem Actual.map_csubst_id {ρ : CapSubst} : ∀ {es : List Actual},
     (∀ y, Cap.pvar y ∈ Actual.caps es → ρ y = none) → es.map (Actual.csubst ρ) = es
   | [], _ => rfl
@@ -576,6 +620,25 @@ theorem Action.csubst_id {ρ : CapSubst} {a : Action}
     rw [hes]
   | once p ū => rfl
   | all kd d t p ū => rfl
+  | sendc k t ws =>
+    have hws : ∀ l : List Cap, (∀ w, w ∈ l → Cap.pvar_mem_ok ρ w) → l.map (Cap.csubst ρ) = l := by
+      intro l hl
+      induction l with
+      | nil => rfl
+      | cons w l ih =>
+        show w.csubst ρ :: l.map (Cap.csubst ρ) = w :: l
+        rw [Cap.csubst_id (hl w List.mem_cons_self),
+          ih (fun w' hw' => hl w' (List.mem_cons_of_mem _ hw'))]
+    have hws := hws ws (fun w hw y e => h y (by rw [← e]; exact hw))
+    show Action.sendc k t (ws.map (Cap.csubst ρ)) = Action.sendc k t ws
+    rw [hws]
+  | group w q es =>
+    have hw : w.csubst ρ = w :=
+      Cap.csubst_id (fun y e => h y (by rw [← e]; exact List.mem_cons_self))
+    have hes : es.map (Actual.csubst ρ) = es :=
+      Actual.map_csubst_id (es := es) (fun y hy => h y (List.mem_cons_of_mem _ hy))
+    show Action.group (w.csubst ρ) q (es.map (Actual.csubst ρ)) = Action.group w q es
+    rw [hw, hes]
 
 theorem Proc.csubst_id {ρ : CapSubst} : ∀ (P : Proc),
     (∀ y, Cap.pvar y ∈ P.fcaps → ρ y = none) → P.csubst ρ = P
@@ -614,6 +677,22 @@ theorem Proc.csubst_id {ρ : CapSubst} : ∀ (P : Proc),
   | .ex x τ P, h => by
     have hP : P.csubst ρ = P := Proc.csubst_id P h
     show Proc.ex x τ (P.csubst ρ) = Proc.ex x τ P
+    rw [hP]
+  | .recvc k x ys P, h => by
+    have hP : P.csubst ρ = P :=
+      Proc.csubst_id P (fun y hy => h y (List.mem_append_right _ hy))
+    show Proc.recvc k x ys (P.csubst ρ) = Proc.recvc k x ys P
+    rw [hP]
+  | .on k x ys P Q, h => by
+    have hP : P.csubst ρ = P :=
+      Proc.csubst_id P (fun y hy => h y (List.mem_append_left _ (List.mem_append_right _ hy)))
+    have hQ : Q.csubst ρ = Q :=
+      Proc.csubst_id Q (fun y hy => h y (List.mem_append_right _ hy))
+    show Proc.on k x ys (P.csubst ρ) (Q.csubst ρ) = Proc.on k x ys P Q
+    rw [hP, hQ]
+  | .newce c cp cm τ κ P, h => by
+    have hP : P.csubst ρ = P := Proc.csubst_id P h
+    show Proc.newce c cp cm τ κ (P.csubst ρ) = Proc.newce c cp cm τ κ P
     rw [hP]
 
 /-- A typed process mentions only capabilities of its linear context
@@ -657,6 +736,20 @@ theorem Proc.thread_subst (P : Proc) : ∀ (B : Proc) (θ : Subst),
       Proc.ex x τ ((B.subst (θ.erase x)) ▹ P)
     rw [Proc.thread_subst P B (θ.erase x)
       (fun θ' hθ' => h θ' (fun y hy => Subst.erase_dom_sub (hθ' y hy)))]
+  | .recvc k x ys B, θ, h => by
+    show Proc.recvc (k.subst θ) x ys ((B ▹ P).subst (θ.erase x)) =
+      Proc.recvc (k.subst θ) x ys ((B.subst (θ.erase x)) ▹ P)
+    rw [Proc.thread_subst P B (θ.erase x)
+      (fun θ' hθ' => h θ' (fun y hy => Subst.erase_dom_sub (hθ' y hy)))]
+  | .on k x ys B₁ B₂, θ, h => by
+    show Proc.on (k.subst θ) x ys ((B₁ ▹ P).subst (θ.erase x)) ((B₂ ▹ P).subst θ) =
+      Proc.on (k.subst θ) x ys ((B₁.subst (θ.erase x)) ▹ P) ((B₂.subst θ) ▹ P)
+    rw [Proc.thread_subst P B₁ (θ.erase x)
+      (fun θ' hθ' => h θ' (fun y hy => Subst.erase_dom_sub (hθ' y hy))),
+      Proc.thread_subst P B₂ θ h]
+  | .newce c cp cm τ κ B, θ, h => by
+    show Proc.newce c cp cm τ κ ((B ▹ P).subst θ) = Proc.newce c cp cm τ κ ((B.subst θ) ▹ P)
+    rw [Proc.thread_subst P B θ h]
 
 /-- `(B ▹ P)ρ = Bρ ▹ Pρ`: a capability substitution meets no binder. -/
 theorem Proc.thread_csubst (ρ : CapSubst) (P : Proc) : ∀ B : Proc,
@@ -680,6 +773,18 @@ theorem Proc.thread_csubst (ρ : CapSubst) (P : Proc) : ∀ B : Proc,
     rw [Proc.thread_csubst ρ P B]
   | .ex x τ B => by
     show Proc.ex x τ ((B ▹ P).csubst ρ) = Proc.ex x τ ((B.csubst ρ) ▹ (P.csubst ρ))
+    rw [Proc.thread_csubst ρ P B]
+  | .recvc k x ys B => by
+    show Proc.recvc k x ys ((B ▹ P).csubst ρ) =
+      Proc.recvc k x ys ((B.csubst ρ) ▹ (P.csubst ρ))
+    rw [Proc.thread_csubst ρ P B]
+  | .on k x ys B₁ B₂ => by
+    show Proc.on k x ys ((B₁ ▹ P).csubst ρ) ((B₂ ▹ P).csubst ρ) =
+      Proc.on k x ys ((B₁.csubst ρ) ▹ (P.csubst ρ)) ((B₂.csubst ρ) ▹ (P.csubst ρ))
+    rw [Proc.thread_csubst ρ P B₁, Proc.thread_csubst ρ P B₂]
+  | .newce c cp cm τ κ B => by
+    show Proc.newce c cp cm τ κ ((B ▹ P).csubst ρ) =
+      Proc.newce c cp cm τ κ ((B.csubst ρ) ▹ (P.csubst ρ))
     rw [Proc.thread_csubst ρ P B]
 
 /-! ### The parameter lists of a call

@@ -138,6 +138,8 @@ def Action.ren (ρ ν : Ren) : Action → Action
   | .spawn q es => .spawn q (es.map (Actual.ren ρ ν))
   | .once p ū => .once p (ū.map (Term.ren ρ ν))
   | .all kd d t p ū => .all kd (d.ren ρ ν) (t.ren ρ ν) p (ū.map (Term.ren ρ ν))
+  | .sendc k t ws => .sendc (k.ren ρ ν) (t.ren ρ ν) (ws.map (Cap.ren ρ ν))
+  | .group w q es => .group (w.ren ρ ν) q (es.map (Actual.ren ρ ν))
 
 /-- `P` with every variable renamed by `ρ` and every name by `ν`, binders
 included. Types and the instances recorded at calls are not touched. -/
@@ -149,6 +151,9 @@ def Proc.ren (ρ ν : Ren) : Proc → Proc
   | .newc c τ κ P => .newc (ν.f c) τ κ (P.ren ρ ν)
   | .newf φ τ P => .newf (ν.f φ) τ (P.ren ρ ν)
   | .ex x τ P => .ex (ρ.f x) τ (P.ren ρ ν)
+  | .recvc k x ys P => .recvc (k.ren ρ ν) (ρ.f x) (ys.map ρ.f) (P.ren ρ ν)
+  | .on k x ys P Q => .on (k.ren ρ ν) (ρ.f x) (ys.map ρ.f) (P.ren ρ ν) (Q.ren ρ ν)
+  | .newce c cp cm τ κ P => .newce (ν.f c) (ν.f cp) (ν.f cm) τ κ (P.ren ρ ν)
 
 /-- `G` with every variable renamed by `ρ` and every name by `ν`. -/
 def Goal.ren (ρ ν : Ren) : Goal → Goal
@@ -168,6 +173,9 @@ theorem Proc.seq_ren (ρ ν : Ren) : ∀ {P : Proc}, P.Seq → (P.ren ρ ν).Seq
   | .newc _ _ _ P, h => Proc.seq_ren ρ ν (P := P) h
   | .newf _ _ P, h => Proc.seq_ren ρ ν (P := P) h
   | .ex _ _ P, h => Proc.seq_ren ρ ν (P := P) h
+  | .recvc _ _ _ P, h => Proc.seq_ren ρ ν (P := P) h
+  | .on _ _ _ P Q, h => ⟨Proc.seq_ren ρ ν (P := P) h.1, Proc.seq_ren ρ ν (P := Q) h.2⟩
+  | .newce _ _ _ _ _ P, h => Proc.seq_ren ρ ν (P := P) h
 
 /-! ### Renaming of contexts
 
@@ -311,6 +319,8 @@ theorem HasTy.ren {Δ : NCtx} {Γ : Ctx} {t : Term} {τ : Ty} (h : HasTy D Δ Γ
     exact ih _ hp₀
   | chan h => exact .chan (by rw [NCtx.ren_apply]; exact h)
   | fut h => exact .fut (by rw [NCtx.ren_apply]; exact h)
+  | sndEnd h => exact .sndEnd (by rw [NCtx.ren_apply]; exact h)
+  | rcvEnd h => exact .rcvEnd (by rw [NCtx.ren_apply]; exact h)
   | @set Γ vs τ _ hnf ih =>
     simp only [Term.ren]
     rw [Term.renL_eq_map]

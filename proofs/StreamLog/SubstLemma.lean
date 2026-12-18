@@ -55,6 +55,8 @@ theorem hasTy (hθ : SubstTyped D Δ Γ θ Γ') {t : Term} {τ : Ty} (h : HasTy 
     exact ih p₀ hp₀ hθ
   | chan h => exact .chan h
   | fut h => exact .fut h
+  | sndEnd h => exact .sndEnd h
+  | rcvEnd h => exact .rcvEnd h
   | @set Γ vs τ h hnf _ =>
     simp only [Term.subst]
     have : Term.substL θ vs = vs := Term.substL_eq_self (fun x hx => by

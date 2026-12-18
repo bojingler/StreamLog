@@ -101,6 +101,12 @@ theorem Action.mem_vars_of_mem_bvL {a : Action} {x : Var} (h : x ∈ a.bvL) : x 
   | all kd d t p ū =>
     have h' : x ∈ ([] : List Var) := h
     cases h'
+  | sendc k t ws =>
+    have h' : x ∈ ([] : List Var) := h
+    cases h'
+  | group w q es =>
+    have h' : x ∈ ([] : List Var) := h
+    cases h'
 
 /-- A binder of a process is one of its variables. -/
 theorem Proc.mem_vars_of_mem_bv {x : Var} : ∀ {P : Proc}, x ∈ P.bv → x ∈ P.vars
@@ -134,6 +140,21 @@ theorem Proc.mem_vars_of_mem_bv {x : Var} : ∀ {P : Proc}, x ∈ P.bv → x ∈
     rcases List.mem_cons.mp h' with e | h''
     · exact List.mem_cons.mpr (Or.inl e)
     · exact List.mem_cons.mpr (Or.inr (Proc.mem_vars_of_mem_bv h''))
+  | .recvc k y _ P, h => by
+    have h' : x ∈ y :: P.bv := h
+    show x ∈ (y :: k.vars) ++ P.vars
+    rcases List.mem_cons.mp h' with e | h''
+    · exact List.mem_append_left _ (List.mem_cons.mpr (Or.inl e))
+    · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h'')
+  | .on k y _ P Q, h => by
+    have h' : x ∈ y :: (P.bv ++ Q.bv) := h
+    show x ∈ (y :: k.vars) ++ P.vars ++ Q.vars
+    rcases List.mem_cons.mp h' with e | h''
+    · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_cons.mpr (Or.inl e)))
+    · rcases List.mem_append.mp h'' with h₁ | h₂
+      · exact List.mem_append_left _ (List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₁))
+      · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₂)
+  | .newce _ _ _ _ _ P, h => Proc.mem_vars_of_mem_bv (P := P) h
 
 /-! ### Restriction of a context -/
 

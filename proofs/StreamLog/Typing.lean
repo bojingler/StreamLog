@@ -178,6 +178,9 @@ parameters. Least fixpoint: the occurrence is reached along a finite path. -/
 inductive Ty.HasNames (D : Decls) : Ty → Prop where
   | ch {τ : Ty} : Ty.HasNames D (.ch τ)
   | fut {τ : Ty} : Ty.HasNames D (.fut τ)
+  | snd {τ : Ty} : Ty.HasNames D (.snd τ)
+  | rcv {τ : Ty} : Ty.HasNames D (.rcv τ)
+  | msg {τ : Ty} {σs : List Ty} : Ty.HasNames D (.msg τ σs)
   | param {π : TParam} : π.nf = false → Ty.HasNames D (.param π)
   | set {τ : Ty} : Ty.HasNames D τ → Ty.HasNames D (.set τ)
   | arg {δ : Sym} {targs : List Ty} {τ : Ty} :
@@ -270,6 +273,12 @@ inductive HasTy (D : Decls) (Δ : NCtx) : Ctx → Term → Ty → Prop where
       Δ c = some (.ch τ) → HasTy D Δ Γ (.name c) (.ch τ)
   | fut {Γ : Ctx} {φ : Name} {τ : Ty} :
       Δ φ = some (.fut τ) → HasTy D Δ Γ (.name φ) (.fut τ)
+  /-- v0.13: a send end `c⁺`, a name of its own (§1.3). -/
+  | sndEnd {Γ : Ctx} {c : Name} {τ : Ty} :
+      Δ c = some (.snd τ) → HasTy D Δ Γ (.name c) (.snd τ)
+  /-- v0.13: a receive end `c⁻`. -/
+  | rcvEnd {Γ : Ctx} {c : Name} {τ : Ty} :
+      Δ c = some (.rcv τ) → HasTy D Δ Γ (.name c) (.rcv τ)
   | set {Γ : Ctx} {vs : List Term} {τ : Ty} :
       (∀ v, v ∈ vs → HasTy D Δ Ctx.empty v τ) → τ.NameFree D →
       HasTy D Δ Γ (.setv vs) (.set τ)
