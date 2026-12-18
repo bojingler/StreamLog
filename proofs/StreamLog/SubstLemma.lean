@@ -389,6 +389,56 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     show Typed D (O.act θ) Γ' Δ Pi (.ex x τ (P.subst (θ.erase x)))
     rw [hθx]
     exact .ex hx' hpi hP'
+  | sendc hk gk ht gt hnd hlen hcaps _ ih =>
+    intro θ Γ' hθ hbv
+    exact .sendc (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) (hθ.hasTy ht) (hθ.gr_subst gt)
+      hnd hlen hcaps (ih hθ (fun x hx => hbv x (Proc.mem_bv_act hx)))
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpi hys hnd hlen hP ih =>
+    intro θ Γ' hθ hbv
+    have hx' : Γ' x = none := hbv x List.mem_cons_self
+    have hθx : θ.erase x = θ := Subst.erase_of_none (hθ.fresh hx)
+    have hP' : Typed D (O.act θ) (Γ'.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs))
+        (P.subst θ) :=
+      ih (hθ.ext hx hx' τ .g) (fun y hy => by
+        rw [Ctx.ext_other _ _ (Ctx.ext_eq_none (hP.bv_fresh y hy)).2]
+        exact hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
+    show Typed D (O.act θ) Γ' Δ Pi (.recvc (k.subst θ) x ys (P.subst (θ.erase x)))
+    rw [hθx]
+    exact .recvc (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) hx' hpi
+      (fun y hy => ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩)
+      hnd hlen hP'
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpi hys hnd hlen hP _ ih₁ ih₂ =>
+    intro θ Γ' hθ hbv
+    have hx' : Γ' x = none := hbv x List.mem_cons_self
+    have hθx : θ.erase x = θ := Subst.erase_of_none (hθ.fresh hx)
+    have hP' : Typed D (O.act θ) (Γ'.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs))
+        (P.subst θ) :=
+      ih₁ (hθ.ext hx hx' τ .g) (fun y hy => by
+        rw [Ctx.ext_other _ _ (Ctx.ext_eq_none (hP.bv_fresh y hy)).2]
+        exact hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_left _ hy))))
+    have hQ' := ih₂ hθ (fun y hy =>
+      hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ hy))))
+    show Typed D (O.act θ) Γ' Δ Pi (.on (k.subst θ) x ys (P.subst (θ.erase x)) (Q.subst θ))
+    rw [hθx]
+    exact .on (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) hx' hpi
+      (fun y hy => ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩)
+      hnd hlen hP' hQ'
+  | @group Γ Δ Pi w q sig es P hs hai ha hnd hcaps hw hpw _ ih =>
+    intro θ Γ' hθ hbv
+    have ha' : PArgs D Δ Γ' sig (es.map (Actual.subst θ)) := ha.subst hθ
+    have hP' := ih hθ (fun x hx => hbv x (Proc.mem_bv_act hx))
+    show Typed D (O.act θ) Γ' Δ Pi (.act (.group w q (es.map (Actual.subst θ))) (P.subst θ))
+    refine .group hs hai ha' ?_ ?_ ?_ hpw ?_
+    · rw [pCaps_map_subst]; exact hnd
+    · intro w' τ hw'
+      rw [pCaps_map_subst] at hw'
+      exact hcaps w' τ hw'
+    · rw [pCaps_map_subst]; exact hw
+    · rw [pCaps_map_subst]; exact hP'
+  | @newce Γ Δ Pi c cp cm μ κ P hc hcp hcm h₁ h₂ h₃ _ ih =>
+    intro θ Γ' hθ hbv
+    exact .newce hc hcp hcm h₁ h₂ h₃
+      (ih (hθ.weaken_names (NCtx.le_ext3 hc hcp hcm _ _ _)) (fun x hx => hbv x hx))
 
 /-- The general substitution lemma for the pure judgment. (p-exists) adds the
 bound variable to the obligation, and `(O ∪ {x})θ = Oθ ∪ {x}` by (F6). -/

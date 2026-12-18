@@ -207,14 +207,14 @@ theorem Proc.mem_vars_thread (Q : Proc) (x : Var) :
       · exact Or.inl (by simp [Proc.vars, h])
       · exact Or.inr h
   | .recvc k y ys B, h => by
-    have h' : x ∈ (y :: k.vars) ++ (B ▹ Q).vars := h
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ (B ▹ Q).vars := h
     rcases List.mem_append.mp h' with h | h
     · exact Or.inl (List.mem_append_left _ h)
     · rcases Proc.mem_vars_thread Q x B h with h | h
       · exact Or.inl (List.mem_append_right _ h)
       · exact Or.inr h
   | .on k y ys B₁ B₂, h => by
-    have h' : x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars := h
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars := h
     rcases List.mem_append.mp h' with h | h
     · rcases List.mem_append.mp h with h | h
       · exact Or.inl (List.mem_append_left _ (List.mem_append_left _ h))
@@ -296,10 +296,10 @@ theorem expand_thread {ys : List Var} {Bq B₁ Q : Proc} {es : List Actual}
   rw [← Proc.thread_assoc B₁ Q Bq, Proc.thread_subst_gen Q (Bq ▹ B₁) _ hbv]
   have e₁ : Q.subst (paramSubst ys es) = Q :=
     Proc.subst_eq_self (fun x hx => paramSubst_none ys es (hys x hx))
-  rw [e₁, Proc.thread_csubst]
-  have e₂ : Q.csubst (paramCSubst ys es) = Q :=
-    Proc.csubst_id Q (fun y hy => paramCSubst_none ys es (hpv y hy))
-  rw [e₂]
+  rw [e₁, Proc.thread_csubst Q _ _ (fun ρ' hρ' => Proc.csubst_id Q (fun y hy => by
+    by_cases h : ρ' y = none
+    · exact h
+    · exact absurd (paramCSubst_none ys es (hpv y hy)) (hρ' y h)))]
 
 /-! ### The represented process `B ▹ P[x̄ ↦ r̄]` -/
 
@@ -348,24 +348,28 @@ theorem Proc.mem_bv_thread (Q : Proc) (x : Var) :
     · rcases Proc.mem_bv_thread Q x B h with h | h
       · exact Or.inl (List.mem_cons_of_mem y h)
       · exact Or.inr h
-  | .recvc _ y _ B, h => by
-    have h' : x ∈ y :: (B ▹ Q).bv := h
-    rcases List.mem_cons.mp h' with e | h
-    · exact Or.inl (by simp [Proc.bv, e])
-    · rcases Proc.mem_bv_thread Q x B h with h | h
-      · exact Or.inl (List.mem_cons_of_mem y h)
-      · exact Or.inr h
-  | .on _ y _ B₁ B₂, h => by
-    have h' : x ∈ y :: ((B₁ ▹ Q).bv ++ (B₂ ▹ Q).bv) := h
+  | .recvc _ y ys B, h => by
+    have h' : x ∈ y :: (ys ++ (B ▹ Q).bv) := h
     rcases List.mem_cons.mp h' with e | h
     · exact Or.inl (by simp [Proc.bv, e])
     · rcases List.mem_append.mp h with h | h
-      · rcases Proc.mem_bv_thread Q x B₁ h with h | h
+      · exact Or.inl (by simp [Proc.bv, h])
+      · rcases Proc.mem_bv_thread Q x B h with h | h
         · exact Or.inl (by simp [Proc.bv, h])
         · exact Or.inr h
-      · rcases Proc.mem_bv_thread Q x B₂ h with h | h
-        · exact Or.inl (by simp [Proc.bv, h])
-        · exact Or.inr h
+  | .on _ y ys B₁ B₂, h => by
+    have h' : x ∈ y :: (ys ++ ((B₁ ▹ Q).bv ++ (B₂ ▹ Q).bv)) := h
+    rcases List.mem_cons.mp h' with e | h
+    · exact Or.inl (by simp [Proc.bv, e])
+    · rcases List.mem_append.mp h with h | h
+      · exact Or.inl (by simp [Proc.bv, h])
+      · rcases List.mem_append.mp h with h | h
+        · rcases Proc.mem_bv_thread Q x B₁ h with h | h
+          · exact Or.inl (by simp [Proc.bv, h])
+          · exact Or.inr h
+        · rcases Proc.mem_bv_thread Q x B₂ h with h | h
+          · exact Or.inl (by simp [Proc.bv, h])
+          · exact Or.inr h
   | .newce _ _ _ _ _ B, h => Proc.mem_bv_thread Q x B h
 
 theorem Proc.mem_bn_thread (Q : Proc) (c : Name) :

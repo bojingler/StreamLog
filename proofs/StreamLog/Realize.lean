@@ -265,27 +265,28 @@ theorem Proc.subst_comp : ∀ (P : Proc) (ρ θ : Subst),
     rw [ih, Subst.comp_erase (h x hx)]
   | .recvc k x ys P, ρ, θ, h => by
     have hx : x ∈ (Proc.recvc k x ys P).bv := by
-      show x ∈ x :: P.bv
+      show x ∈ x :: (ys ++ P.bv)
       exact List.mem_cons_self
     have ih := Proc.subst_comp P (ρ.erase x) (θ.erase x)
       (fun y hy hθ z t hz => h y (by
-        show y ∈ x :: P.bv
-        exact List.mem_cons_of_mem _ hy) (Subst.erase_dom_sub hθ) z t (Subst.erase_eq_some hz))
+        show y ∈ x :: (ys ++ P.bv)
+        exact List.mem_cons_of_mem _ (List.mem_append_right _ hy))
+        (Subst.erase_dom_sub hθ) z t (Subst.erase_eq_some hz))
     show Proc.recvc ((k.subst ρ).subst θ) x ys ((P.subst (ρ.erase x)).subst (θ.erase x)) =
       Proc.recvc (k.subst (ρ.comp θ)) x ys (P.subst ((ρ.comp θ).erase x))
     rw [ih, Subst.comp_erase (h x hx), Term.subst_comp]
   | .on k x ys P Q, ρ, θ, h => by
     have hx : x ∈ (Proc.on k x ys P Q).bv := by
-      show x ∈ x :: (P.bv ++ Q.bv)
+      show x ∈ x :: (ys ++ (P.bv ++ Q.bv))
       exact List.mem_cons_self
     have ihP := Proc.subst_comp P (ρ.erase x) (θ.erase x)
       (fun y hy hθ z t hz => h y (by
-        show y ∈ x :: (P.bv ++ Q.bv)
-        exact List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+        show y ∈ x :: (ys ++ (P.bv ++ Q.bv))
+        exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_left _ hy)))
         (Subst.erase_dom_sub hθ) z t (Subst.erase_eq_some hz))
     have ihQ := Proc.subst_comp Q ρ θ (fun y hy => h y (by
-      show y ∈ x :: (P.bv ++ Q.bv)
-      exact List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
+      show y ∈ x :: (ys ++ (P.bv ++ Q.bv))
+      exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ hy))))
     show Proc.on ((k.subst ρ).subst θ) x ys ((P.subst (ρ.erase x)).subst (θ.erase x))
         ((Q.subst ρ).subst θ) =
       Proc.on (k.subst (ρ.comp θ)) x ys (P.subst ((ρ.comp θ).erase x)) (Q.subst (ρ.comp θ))
@@ -613,6 +614,63 @@ theorem Typed.vars_dom {O : VSet} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi
       · refine Or.inr ?_
         show y ∈ x :: P.bv
         exact List.mem_cons_of_mem _ h'
+  | @sendc Γ Δ Pi k t τ σs ws P hk _ ht _ _ _ _ _ ih =>
+    intro y hy
+    have hy' : y ∈ (k.vars ++ t.vars) ++ P.vars := hy
+    rcases List.mem_append.mp hy' with hy' | hy'
+    · rcases List.mem_append.mp hy' with hy' | hy'
+      · exact Or.inl (hk.elim (·.vars_dom y hy') (·.vars_dom y hy'))
+      · exact Or.inl (ht.vars_dom y hy')
+    · rcases ih y hy' with h' | h'
+      · exact Or.inl h'
+      · exact Or.inr (Proc.mem_bv_act h')
+  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ ih =>
+    intro y hy
+    have hy' : y ∈ (x :: (ys ++ k.vars)) ++ P.vars := hy
+    have hbv : (Proc.recvc k x ys P).bv = x :: (ys ++ P.bv) := rfl
+    rw [hbv]
+    rcases List.mem_append.mp hy' with hy' | hy'
+    · rcases List.mem_cons.mp hy' with hy' | hy'
+      · rw [hy']; exact Or.inr List.mem_cons_self
+      · rcases List.mem_append.mp hy' with hy' | hy'
+        · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_left _ hy'))
+        · exact Or.inl (hk.elim (·.vars_dom y hy') (·.vars_dom y hy'))
+    · rcases ih y hy' with h' | h'
+      · rcases Ctx.ext_ne_none h' with h' | h'
+        · rw [h']; exact Or.inr List.mem_cons_self
+        · exact Or.inl h'
+      · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_right _ h'))
+  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ ih₁ ih₂ =>
+    intro y hy
+    have hy' : y ∈ ((x :: (ys ++ k.vars)) ++ P.vars) ++ Q.vars := hy
+    have hbv : (Proc.on k x ys P Q).bv = x :: (ys ++ (P.bv ++ Q.bv)) := rfl
+    rw [hbv]
+    rcases List.mem_append.mp hy' with hy' | hy'
+    · rcases List.mem_append.mp hy' with hy' | hy'
+      · rcases List.mem_cons.mp hy' with hy' | hy'
+        · rw [hy']; exact Or.inr List.mem_cons_self
+        · rcases List.mem_append.mp hy' with hy' | hy'
+          · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_left _ hy'))
+          · exact Or.inl (hk.elim (·.vars_dom y hy') (·.vars_dom y hy'))
+      · rcases ih₁ y hy' with h' | h'
+        · rcases Ctx.ext_ne_none h' with h' | h'
+          · rw [h']; exact Or.inr List.mem_cons_self
+          · exact Or.inl h'
+        · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_right _
+            (List.mem_append_left _ h')))
+    · rcases ih₂ y hy' with h' | h'
+      · exact Or.inl h'
+      · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_append_right _ h')))
+  | @group Γ Δ Pi w q sig es P _ _ ha _ _ _ _ _ ih =>
+    intro y hy
+    have hy' : y ∈ Actual.varsL es ++ P.vars := hy
+    rcases List.mem_append.mp hy' with hy' | hy'
+    · exact Or.inl (ha.vars_dom y hy')
+    · rcases ih y hy' with h' | h'
+      · exact Or.inl h'
+      · exact Or.inr (Proc.mem_bv_act h')
+  | @newce Γ Δ Pi c cp cm μ κ P _ _ _ _ _ _ _ ih => exact ih
 
 end VarsDom
 

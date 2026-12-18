@@ -140,20 +140,25 @@ theorem Proc.mem_vars_of_mem_bv {x : Var} : ∀ {P : Proc}, x ∈ P.bv → x ∈
     rcases List.mem_cons.mp h' with e | h''
     · exact List.mem_cons.mpr (Or.inl e)
     · exact List.mem_cons.mpr (Or.inr (Proc.mem_vars_of_mem_bv h''))
-  | .recvc k y _ P, h => by
-    have h' : x ∈ y :: P.bv := h
-    show x ∈ (y :: k.vars) ++ P.vars
+  | .recvc k y ys P, h => by
+    have h' : x ∈ y :: (ys ++ P.bv) := h
+    show x ∈ (y :: (ys ++ k.vars)) ++ P.vars
     rcases List.mem_cons.mp h' with e | h''
     · exact List.mem_append_left _ (List.mem_cons.mpr (Or.inl e))
-    · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h'')
-  | .on k y _ P Q, h => by
-    have h' : x ∈ y :: (P.bv ++ Q.bv) := h
-    show x ∈ (y :: k.vars) ++ P.vars ++ Q.vars
+    · rcases List.mem_append.mp h'' with h₁ | h₂
+      · exact List.mem_append_left _ (List.mem_cons_of_mem _ (List.mem_append_left _ h₁))
+      · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₂)
+  | .on k y ys P Q, h => by
+    have h' : x ∈ y :: (ys ++ (P.bv ++ Q.bv)) := h
+    show x ∈ (y :: (ys ++ k.vars)) ++ P.vars ++ Q.vars
     rcases List.mem_cons.mp h' with e | h''
     · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_cons.mpr (Or.inl e)))
-    · rcases List.mem_append.mp h'' with h₁ | h₂
-      · exact List.mem_append_left _ (List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₁))
-      · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₂)
+    · rcases List.mem_append.mp h'' with h₀ | h''
+      · exact List.mem_append_left _ (List.mem_append_left _
+          (List.mem_cons_of_mem _ (List.mem_append_left _ h₀)))
+      · rcases List.mem_append.mp h'' with h₁ | h₂
+        · exact List.mem_append_left _ (List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₁))
+        · exact List.mem_append_right _ (Proc.mem_vars_of_mem_bv h₂)
   | .newce _ _ _ _ _ P, h => Proc.mem_vars_of_mem_bv (P := P) h
 
 /-! ### Restriction of a context -/
@@ -469,6 +474,52 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
     refine .ex (Ctx.restrictL_eq_none hx) hpx ?_
     rw [← Ctx.restrictL_ext k2]
     exact ih k3 hO
+  | @sendc Γ Δ Pi k t τ σs ws P hk hgk ht hgt hnd hlen hcaps _ ih =>
+    intro ks hks hO
+    have k1 : ∀ x, x ∈ k.vars → x ∈ ks :=
+      fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
+    have k2 : ∀ x, x ∈ t.vars → x ∈ ks :=
+      fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
+    have k3 : ∀ x, x ∈ P.vars → x ∈ ks :=
+      fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
+    exact .sendc (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
+      (ht.restrictL k2) ((Ctx.gr_restrictL k2).mpr hgt) hnd hlen hcaps (ih k3 hO)
+  | @recvc Γ Δ Pi k x ys τ σs P hk hgk hx hpx hys hnd hlen _ ih =>
+    intro ks hks hO
+    have k1 : ∀ y, y ∈ k.vars → y ∈ ks :=
+      fun y hy => hks y (by simp [Proc.vars, hy])
+    have k2 : x ∈ ks := hks x (by simp [Proc.vars])
+    have k3 : ∀ y, y ∈ P.vars → y ∈ ks :=
+      fun y hy => hks y (by simp [Proc.vars, hy])
+    refine .recvc (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
+      (Ctx.restrictL_eq_none hx) hpx
+      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen ?_
+    rw [← Ctx.restrictL_ext k2]
+    exact ih k3 hO
+  | @on Γ Δ Pi k x ys τ σs P Q hk hgk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+    intro ks hks hO
+    have k1 : ∀ y, y ∈ k.vars → y ∈ ks :=
+      fun y hy => hks y (by simp [Proc.vars, hy])
+    have k2 : x ∈ ks := hks x (by simp [Proc.vars])
+    have k3 : ∀ y, y ∈ P.vars → y ∈ ks :=
+      fun y hy => hks y (by simp [Proc.vars, hy])
+    have k4 : ∀ y, y ∈ Q.vars → y ∈ ks :=
+      fun y hy => hks y (by simp [Proc.vars, hy])
+    refine .on (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
+      (Ctx.restrictL_eq_none hx) hpx
+      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen ?_ (ih₂ k4 hO)
+    rw [← Ctx.restrictL_ext k2]
+    exact ih₁ k3 hO
+  | @group Γ Δ Pi w q sig es P hs hall ha hnd hcaps hw hpw _ ih =>
+    intro ks hks hO
+    have k1 : ∀ x, x ∈ Actual.varsL es → x ∈ ks :=
+      fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
+    have k2 : ∀ x, x ∈ P.vars → x ∈ ks :=
+      fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
+    exact .group hs hall (ha.restrictL k1) hnd hcaps hw hpw (ih k2 hO)
+  | @newce Γ Δ Pi c cp cm μ κ P hc hcp hcm h₁ h₂ h₃ _ ih =>
+    intro ks hks hO
+    exact .newce hc hcp hcm h₁ h₂ h₃ (ih hks hO)
 
 end RestrictProc
 

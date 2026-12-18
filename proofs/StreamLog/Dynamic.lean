@@ -80,8 +80,8 @@ def Action.vars : Action → List Var
   | .sendc k t _ => k.vars ++ t.vars
   | .group _ _ es => Actual.varsL es
 
-/-- The value variables of a process, binders included (promise variables are not
-value variables). -/
+/-- The variables of a process, binders included: value variables, and the promise
+variables that a v0.13 receive binds (not those in capability positions). -/
 def Proc.vars : Proc → List Var
   | .nil => []
   | .act a P => a.vars ++ P.vars
@@ -90,9 +90,30 @@ def Proc.vars : Proc → List Var
   | .newc _ _ _ P => P.vars
   | .newf _ _ P => P.vars
   | .ex x _ P => x :: P.vars
-  | .recvc k x _ P => (x :: k.vars) ++ P.vars
-  | .on k x _ P Q => (x :: k.vars) ++ P.vars ++ Q.vars
+  | .recvc k x ys P => (x :: (ys ++ k.vars)) ++ P.vars
+  | .on k x ys P Q => (x :: (ys ++ k.vars)) ++ P.vars ++ Q.vars
   | .newce _ _ _ _ _ P => P.vars
+
+/-- The actions of v0.12: all but the send with capabilities and `group` of v0.13. -/
+def Action.V12 : Action → Prop
+  | .sendc _ _ _ => False
+  | .group _ _ _ => False
+  | _ => True
+
+/-- The processes of v0.12: no construct of v0.13 anywhere (no send with capabilities,
+receive with promises, `on`, `group`, or `ν` with ends). The step relations of this file
+are those of v0.12 and have rules for this fragment only. -/
+def Proc.V12 : Proc → Prop
+  | .nil => True
+  | .act a P => a.V12 ∧ P.V12
+  | .ite _ _ P Q => P.V12 ∧ Q.V12
+  | .par P Q => P.V12 ∧ Q.V12
+  | .newc _ _ _ P => P.V12
+  | .newf _ _ P => P.V12
+  | .ex _ _ P => P.V12
+  | .recvc _ _ _ _ => False
+  | .on _ _ _ _ _ => False
+  | .newce _ _ _ _ _ _ => False
 
 /-! ### §3.1 States and tasks -/
 

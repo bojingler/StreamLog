@@ -76,6 +76,10 @@ def empty : PCtx := fun _ => none
 def ins (Pi : PCtx) (w : Cap) (τ : Ty) : PCtx := fun v => if v = w then some τ else Pi v
 def erase (Pi : PCtx) (w : Cap) : PCtx := fun v => if v = w then none else Pi v
 def eraseL (Pi : PCtx) (ws : List Cap) : PCtx := fun v => if v ∈ ws then none else Pi v
+/-- `Π, w₁:prom(σ₁), …` (v0.13: the capabilities a receive binds). -/
+def insL (Pi : PCtx) : List (Cap × Ty) → PCtx
+  | [] => Pi
+  | (w, τ) :: ws => (insL Pi ws).ins w τ
 /-- `Π = Π₁, Π₂` (disjoint union). -/
 def Split (Pi Pi₁ Pi₂ : PCtx) : Prop :=
   ∀ w, (Pi₁ w = none ∧ Pi₂ w = Pi w) ∨ (Pi₂ w = none ∧ Pi₁ w = Pi w)
@@ -377,6 +381,15 @@ def pCaps : List ParamTy → List Actual → List (Cap × Ty)
 /-- All value positions of a signature have mode `+` (premise of (spawn)). -/
 def AllInputs (sig : List ParamTy) : Prop := ∀ m τ, ParamTy.val m τ ∈ sig → m = .inp
 
+/-- v0.13: the message type `τ ; prom(σ₁),…,prom(σₙ)` (§1.2); for `n = 0` it is
+`τ` itself. -/
+def Ty.msgOf (τ : Ty) : List Ty → Ty
+  | [] => τ
+  | σ :: σs => .msg τ (σ :: σs)
+
+/-- v0.13: the prelude type `std::outcome` of the future that a group resolves. -/
+def Ty.outcome : Ty := .data "std::outcome" []
+
 inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop where
   | nil {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} :
       (∀ x, O x → Γ.isG x = true) → (∀ w, Pi w = none) → Typed D O Γ Δ Pi .nil
@@ -439,6 +452,51 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
   | ex {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {x : Var} {τ : Ty} {P : Proc} :
       Γ x = none → Pi (.pvar x) = none →
       Typed D O (Γ.ext x τ .u) Δ Pi P → Typed D O Γ Δ Pi (.ex x τ P)
+  /-- v0.13 (send): on a channel or a send end; the capabilities `w̄` move into the
+  message, so the continuation is typed without them. -/
+  | sendc {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {k t : Term} {τ : Ty} {σs : List Ty}
+      {ws : List Cap} {P : Proc} :
+      (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.snd (τ.msgOf σs))) → Γ.gr k →
+      HasTy D Δ Γ t τ → Γ.gr t →
+      ws.Nodup → ws.length = σs.length →
+      (∀ w σ, (w, σ) ∈ ws.zip σs → Pi w = some σ) →
+      Typed D O Γ Δ (Pi.eraseL ws) P → Typed D O Γ Δ Pi (.act (.sendc k t ws) P)
+  /-- v0.13 (recv): on a channel or a receive end; the binders `x` and `ȳ` are fresh
+  for both contexts, and the capabilities of the message enter `Π` under `ȳ`. -/
+  | recvc {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {k : Term} {x : Var} {ys : List Var} {τ : Ty}
+      {σs : List Ty} {P : Proc} :
+      (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) → Γ.gr k →
+      Γ x = none → Pi (.pvar x) = none →
+      (∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none) → (x :: ys).Nodup →
+      ys.length = σs.length →
+      Typed D O (Γ.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs)) P →
+      Typed D O Γ Δ Pi (.recvc k x ys P)
+  /-- v0.13 (on): as (recv) for the then-branch; the else-branch, at the end of the
+  stream, is typed with `Γ` and `Π` alone. -/
+  | on {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {k : Term} {x : Var} {ys : List Var} {τ : Ty}
+      {σs : List Ty} {P Q : Proc} :
+      (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) → Γ.gr k →
+      Γ x = none → Pi (.pvar x) = none →
+      (∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none) → (x :: ys).Nodup →
+      ys.length = σs.length →
+      Typed D O (Γ.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs)) P →
+      Typed D O Γ Δ Pi Q →
+      Typed D O Γ Δ Pi (.on k x ys P Q)
+  /-- v0.13 (group): (spawn) with one more capability, `w : prom(std::outcome)`,
+  which moves to the new group. -/
+  | group {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {w : Cap} {q : Ref} {sig : List ParamTy}
+      {es : List Actual} {P : Proc} :
+      D.HasProcSig q sig → AllInputs sig → PArgs D Δ Γ sig es →
+      ((pCaps sig es).map Prod.fst).Nodup →
+      (∀ w' τ, (w', τ) ∈ pCaps sig es → Pi w' = some τ) →
+      w ∉ (pCaps sig es).map Prod.fst → Pi w = some Ty.outcome →
+      Typed D O Γ Δ (Pi.eraseL (w :: (pCaps sig es).map Prod.fst)) P →
+      Typed D O Γ Δ Pi (.act (.group w q es) P)
+  /-- v0.13 (newc): `ν` binds the channel and its two ends, three fresh names. -/
+  | newce {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {c cp cm : Name} {μ : Ty} {κ : Nat} {P : Proc} :
+      Δ c = none → Δ cp = none → Δ cm = none → c ≠ cp → c ≠ cm → cp ≠ cm →
+      Typed D O Γ (((Δ.ext c (.ch μ)).ext cp (.snd μ)).ext cm (.rcv μ)) Pi P →
+      Typed D O Γ Δ Pi (.newce c cp cm μ κ P)
 
 /-- Well-formedness of a judgment `O;Γ;Δ;Π ⊢ P` (§2.1): obligations are in
 scope, and every variable in scope is in exactly one of `Γ` and `pv(Π)`. -/

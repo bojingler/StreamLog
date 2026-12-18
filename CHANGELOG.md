@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.29` (2026-12-18), the twenty-ninth push after the release `0.3.0`; `0.3.28` to
+Version `0.3.30` (2026-12-18), the thirtieth push after the release `0.3.0`; `0.3.29` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -38,7 +38,46 @@ dense plan of `ext(p)`; `0.3.26` adds the Apple Neural Engine for its products, 
 placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure;
 `0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
 timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for every execution
-(the lifting); the proofs of v0.13 come next, before `0.4.0`.
+(the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
+with the syntax and typing of v0.13 in Lean.
+
+### Added (0.3.30)
+
+- **The syntax and typing of v0.13 in Lean** (W6 slice 4a, the first of five parts). The constructs of v0.13 are part of the one syntax and the one typing of the
+  development, not a second copy:
+  - the types `snd τ`, `rcv τ` and message types `msg τ σs`; a send with capabilities, a
+    receive that binds promise variables, `on … then … else`, `group`, and `ν` binding a
+    channel with its two ends;
+  - their typing rules (§2.5 of v0.13), with the ends as names of their own;
+  - a receive's promise variables are binders: they are not free capabilities, and a
+    capability substitution leaves them alone, as a value substitution leaves the received
+    variable alone.
+- **Every static lemma holds for them**: Lemmas 1 to 4, weakening, strengthening,
+  instantiation (Lemma 10(a)), renaming, closedness, realization and the obligations of a
+  process. Each induction over the typing has the five new cases. Lemma 2(i) is now
+  proved in a form where the substitution varies under binders (`Typed.csubst_gen'`).
+- **Regression cases first** (`Regression13.lean`): the bound promise variable, a promise
+  that the receive's body must fulfil (a body `0` is not typed), and the ends of `ν` (a
+  send on the send end is typed, a receive on it is not).
+
+### Changed (0.3.30)
+
+- **Theorem 2 of v0.12 assumes the fragment of v0.12** (`State.V12`). The typing now covers
+  v0.13 and the step relations do not yet, so a typed task can be a v0.13 process without
+  a v0.12 step. That v0.12 steps keep a state in the fragment is register D17. Progress for
+  v0.13 is the fourth part. No other theorem changed: Theorems 1, 3, 4 and 5 and Corollary
+  1.1 speak of v0.12 steps.
+- Register D16: Theorem 4 and Corollary 1.1 for the calculus of v0.13 are not part of this
+  slice.
+
+### Verified (0.3.30)
+
+- I ran these on the final sources, on studio1. `lake build` builds 134 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant of the development (6,219 constants: 2,959
+  theorems and 2,482 definitions) finds only `propext`, `Classical.choice` and
+  `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.29)
 

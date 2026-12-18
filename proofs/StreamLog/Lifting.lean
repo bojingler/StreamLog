@@ -176,35 +176,43 @@ theorem Proc.mem_vars_subst_of {v : Var} :
     exact List.mem_cons_of_mem y
       (Proc.mem_vars_subst_of P hθ' hx (fun hm => hb' (List.mem_cons_of_mem y hm)) hv)
   | .recvc k y ys P, θ, x, u, hθ, h, hb, hv => by
-    have hb' : x ∉ y :: P.bv := hb
+    have hb' : x ∉ y :: (ys ++ P.bv) := hb
     have hxy : x ≠ y := fun e => hb' (List.mem_cons.mpr (Or.inl e))
-    have h' : x ∈ (y :: k.vars) ++ P.vars := h
+    have hxys : x ∉ ys := fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_left _ hm))
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ P.vars := h
     have hθ' : (θ.erase y) x = some u := by simp [Subst.erase, hxy, hθ]
-    show v ∈ (y :: (k.subst θ).vars) ++ (P.subst (θ.erase y)).vars
+    show v ∈ (y :: (ys ++ (k.subst θ).vars)) ++ (P.subst (θ.erase y)).vars
     rcases List.mem_append.mp h' with h | h
     · rcases List.mem_cons.mp h with e | h
       · exact absurd e hxy
-      · exact List.mem_append_left _ (List.mem_cons_of_mem y (Term.mem_vars_subst_of hθ h hv))
+      · rcases List.mem_append.mp h with h | h
+        · exact absurd h hxys
+        · exact List.mem_append_left _ (List.mem_cons_of_mem y
+            (List.mem_append_right _ (Term.mem_vars_subst_of hθ h hv)))
     · exact List.mem_append_right _
-        (Proc.mem_vars_subst_of P hθ' h (fun hm => hb' (List.mem_cons_of_mem y hm)) hv)
+        (Proc.mem_vars_subst_of P hθ' h
+          (fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_right _ hm))) hv)
   | .on k y ys P Q, θ, x, u, hθ, h, hb, hv => by
-    have hb' : x ∉ y :: (P.bv ++ Q.bv) := hb
+    have hb' : x ∉ y :: (ys ++ (P.bv ++ Q.bv)) := hb
     have hxy : x ≠ y := fun e => hb' (List.mem_cons.mpr (Or.inl e))
-    have h' : x ∈ (y :: k.vars) ++ P.vars ++ Q.vars := h
+    have hxys : x ∉ ys := fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_left _ hm))
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ P.vars ++ Q.vars := h
     have hθ' : (θ.erase y) x = some u := by simp [Subst.erase, hxy, hθ]
-    show v ∈ (y :: (k.subst θ).vars) ++ (P.subst (θ.erase y)).vars ++ (Q.subst θ).vars
+    show v ∈ (y :: (ys ++ (k.subst θ).vars)) ++ (P.subst (θ.erase y)).vars ++ (Q.subst θ).vars
     rcases List.mem_append.mp h' with h | h
     · rcases List.mem_append.mp h with h | h
       · rcases List.mem_cons.mp h with e | h
         · exact absurd e hxy
-        · exact List.mem_append_left _ (List.mem_append_left _
-            (List.mem_cons_of_mem y (Term.mem_vars_subst_of hθ h hv)))
+        · rcases List.mem_append.mp h with h | h
+          · exact absurd h hxys
+          · exact List.mem_append_left _ (List.mem_append_left _
+              (List.mem_cons_of_mem y (List.mem_append_right _ (Term.mem_vars_subst_of hθ h hv))))
       · exact List.mem_append_left _ (List.mem_append_right _
-          (Proc.mem_vars_subst_of P hθ' h
-            (fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_left _ hm))) hv))
+          (Proc.mem_vars_subst_of P hθ' h (fun hm => hb' (List.mem_cons_of_mem y
+            (List.mem_append_right _ (List.mem_append_left _ hm)))) hv))
     · exact List.mem_append_right _
-        (Proc.mem_vars_subst_of Q hθ h
-          (fun hm => hb' (List.mem_cons_of_mem y (List.mem_append_right _ hm))) hv)
+        (Proc.mem_vars_subst_of Q hθ h (fun hm => hb' (List.mem_cons_of_mem y
+          (List.mem_append_right _ (List.mem_append_right _ hm)))) hv)
   | .newce _ _ _ _ _ P, θ, x, u, hθ, h, hb, hv => Proc.mem_vars_subst_of P hθ h hb hv
 
 /-! ### Moving the unused variables of a tuple apart -/
@@ -342,6 +350,25 @@ theorem Typed.obl_vars {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx}
       · exact Or.inl h
       · exact Or.inr (by rw [e]; exact List.mem_cons_self)
     · exact Or.inr (List.mem_cons_of_mem _ h)
+  | sendc _ _ _ _ _ _ _ _ ih => exact fun x hx => (ih x hx).imp id Proc.mem_vars_act_right
+  | recvc _ _ _ _ _ _ _ _ ih =>
+    intro x hx
+    rcases ih x hx with h | h
+    · rcases Ctx.isG_ext_or h with h | e
+      · exact Or.inl h
+      · exact Or.inr (by rw [e]; exact List.mem_append_left _ List.mem_cons_self)
+    · exact Or.inr (List.mem_append_right _ h)
+  | on _ _ _ _ _ _ _ _ _ ih₁ _ =>
+    intro x hx
+    rcases ih₁ x hx with h | h
+    · rcases Ctx.isG_ext_or h with h | e
+      · exact Or.inl h
+      · refine Or.inr ?_
+        rw [e]
+        exact List.mem_append_left _ (List.mem_append_left _ List.mem_cons_self)
+    · exact Or.inr (List.mem_append_left _ (List.mem_append_right _ h))
+  | group _ _ _ _ _ _ _ _ ih => exact fun x hx => (ih x hx).imp id Proc.mem_vars_act_right
+  | newce _ _ _ _ _ _ _ ih => exact ih
 
 /-- Under an all-`ᵘ` context, the obligations are variables of the process. -/
 theorem Typed.obl_vars_allU {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {P : Proc}
@@ -409,15 +436,15 @@ theorem Proc.vars_sub_thread (Q : Proc) {x : Var} : ∀ (B : Proc), x ∈ B.vars
     · rw [e]
       exact List.mem_cons_self
     · exact List.mem_cons_of_mem y (Proc.vars_sub_thread Q B h)
-  | .recvc k y _ B, h => by
-    have h' : x ∈ (y :: k.vars) ++ B.vars := h
-    show x ∈ (y :: k.vars) ++ (B ▹ Q).vars
+  | .recvc k y ys B, h => by
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ B.vars := h
+    show x ∈ (y :: (ys ++ k.vars)) ++ (B ▹ Q).vars
     rcases List.mem_append.mp h' with h | h
     · exact List.mem_append_left _ h
     · exact List.mem_append_right _ (Proc.vars_sub_thread Q B h)
-  | .on k y _ B₁ B₂, h => by
-    have h' : x ∈ (y :: k.vars) ++ B₁.vars ++ B₂.vars := h
-    show x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
+  | .on k y ys B₁ B₂, h => by
+    have h' : x ∈ (y :: (ys ++ k.vars)) ++ B₁.vars ++ B₂.vars := h
+    show x ∈ (y :: (ys ++ k.vars)) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
     rcases List.mem_append.mp h' with h | h
     · rcases List.mem_append.mp h with h | h
       · exact List.mem_append_left _ (List.mem_append_left _ h)
@@ -444,12 +471,12 @@ theorem Proc.Returns.vars_thread {Q : Proc} {x : Var} (hx : x ∈ Q.vars) :
   | .ex y _ B, h => by
     show x ∈ y :: (B ▹ Q).vars
     exact List.mem_cons_of_mem y (Proc.Returns.vars_thread hx B h)
-  | .recvc k y _ B, h => by
-    show x ∈ (y :: k.vars) ++ (B ▹ Q).vars
+  | .recvc k y ys B, h => by
+    show x ∈ (y :: (ys ++ k.vars)) ++ (B ▹ Q).vars
     exact List.mem_append_right _ (Proc.Returns.vars_thread hx B h)
-  | .on k y _ B₁ B₂, h => by
+  | .on k y ys B₁ B₂, h => by
     have h' : B₁.Returns ∨ B₂.Returns := h
-    show x ∈ (y :: k.vars) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
+    show x ∈ (y :: (ys ++ k.vars)) ++ (B₁ ▹ Q).vars ++ (B₂ ▹ Q).vars
     rcases h' with h | h
     · exact List.mem_append_left _ (List.mem_append_right _ (Proc.Returns.vars_thread hx B₁ h))
     · exact List.mem_append_right _ (Proc.Returns.vars_thread hx B₂ h)

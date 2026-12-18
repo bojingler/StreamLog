@@ -243,8 +243,8 @@ theorem Proc.TClosed.csubst : ∀ {P : Proc}, P.TClosed → ∀ ρ : CapSubst, (
   | .newc _ _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
   | .newf _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
   | .ex _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
-  | .recvc _ _ _ P, hP, ρ => Proc.TClosed.csubst (P := P) hP ρ
-  | .on _ _ _ P Q, ⟨hP, hQ⟩, ρ => ⟨Proc.TClosed.csubst (P := P) hP ρ, Proc.TClosed.csubst (P := Q) hQ ρ⟩
+  | .recvc _ _ _ P, hP, _ => Proc.TClosed.csubst (P := P) hP _
+  | .on _ _ _ P Q, ⟨hP, hQ⟩, ρ => ⟨Proc.TClosed.csubst (P := P) hP _, Proc.TClosed.csubst (P := Q) hQ ρ⟩
   | .newce _ _ _ _ _ P, ⟨hτ, hP⟩, ρ => ⟨hτ, Proc.TClosed.csubst (P := P) hP ρ⟩
 
 theorem Proc.TClosed.thread {Q : Proc} (hQ : Q.TClosed) : ∀ {B : Proc}, B.TClosed →

@@ -287,6 +287,25 @@ theorem PCtx.ren_ins (Pi : PCtx) (w : Cap) (τ : Ty) :
   funext v
   simp only [PCtx.ren, PCtx.ins, Cap.ren_inv_eq_iff]
 
+theorem PCtx.ren_insL (Pi : PCtx) : ∀ L : List (Cap × Ty),
+    (Pi.insL L).ren ρ ν = (Pi.ren ρ ν).insL (L.map fun p => (p.1.ren ρ ν, p.2))
+  | [] => rfl
+  | (w, τ) :: L => by
+    show ((Pi.insL L).ins w τ).ren ρ ν = ((Pi.ren ρ ν).insL _).ins (w.ren ρ ν) τ
+    rw [PCtx.ren_ins, PCtx.ren_insL Pi L]
+
+/-- v0.13: the capabilities a receive binds, renamed. -/
+theorem zip_pvar_ren : ∀ (ys : List Var) (σs : List Ty),
+    ((ys.map Cap.pvar).zip σs).map (fun p => (p.1.ren ρ ν, p.2)) =
+      ((ys.map ρ.f).map Cap.pvar).zip σs
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | y :: ys, σ :: σs => by
+    have ih := zip_pvar_ren ys σs
+    simp only [List.map_cons, List.zip_cons_cons] at ih ⊢
+    rw [ih]
+    rfl
+
 theorem PCtx.Split.ren {Pi Pi₁ Pi₂ : PCtx} (h : Pi.Split Pi₁ Pi₂) :
     (Pi.ren ρ ν).Split (Pi₁.ren ρ ν) (Pi₂.ren ρ ν) :=
   fun w => h (w.ren ρ.inv ν.inv)
@@ -507,6 +526,61 @@ theorem Typed.ren {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {P : Proc}
   | @ex Γ Δ Pi x τ P hx hpx _ ih =>
     refine .ex (by rw [Ctx.ren_apply]; exact hx) ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
     rw [← Ctx.ren_ext]
+    exact ih
+  | @sendc Γ Δ Pi k t τ σs ws P hk gk ht gt hnd hlen hcaps _ ih =>
+    refine .sendc (hk.imp (·.ren ρ ν) (·.ren ρ ν)) ((Ctx.gr_ren ρ ν).mpr gk) (ht.ren ρ ν)
+      ((Ctx.gr_ren ρ ν).mpr gt) (nodup_map_capRen ρ ν hnd) (by rw [List.length_map]; exact hlen)
+      ?_ ?_
+    · intro w σ hm
+      rw [List.zip_map_left] at hm
+      obtain ⟨⟨w₀, σ₀⟩, hm₀, e⟩ := List.mem_map.mp hm
+      simp only [Prod.map, Prod.mk.injEq, id] at e
+      obtain ⟨rfl, rfl⟩ := e
+      rw [PCtx.ren_apply]
+      exact hcaps w₀ σ₀ hm₀
+    · rw [← PCtx.ren_eraseL]
+      exact ih
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen _ ih =>
+    refine .recvc (hk.imp (·.ren ρ ν) (·.ren ρ ν)) ((Ctx.gr_ren ρ ν).mpr gk)
+      (by rw [Ctx.ren_apply]; exact hx) ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
+      (List.Pairwise.map ρ.f (fun _ _ hab e => hab (ρ.f_inj e)) hnd)
+      (by rw [List.length_map]; exact hlen) ?_
+    · intro y hy
+      obtain ⟨y₀, hy₀, rfl⟩ := List.mem_map.mp hy
+      exact ⟨by rw [Ctx.ren_apply]; exact (hys y₀ hy₀).1,
+        (PCtx.ren_apply ρ ν Pi (.pvar y₀)).trans (hys y₀ hy₀).2⟩
+    · rw [← zip_pvar_ren, ← PCtx.ren_insL, ← Ctx.ren_ext]
+      exact ih
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+    refine .on (hk.imp (·.ren ρ ν) (·.ren ρ ν)) ((Ctx.gr_ren ρ ν).mpr gk)
+      (by rw [Ctx.ren_apply]; exact hx) ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
+      (List.Pairwise.map ρ.f (fun _ _ hab e => hab (ρ.f_inj e)) hnd)
+      (by rw [List.length_map]; exact hlen) ?_ ih₂
+    · intro y hy
+      obtain ⟨y₀, hy₀, rfl⟩ := List.mem_map.mp hy
+      exact ⟨by rw [Ctx.ren_apply]; exact (hys y₀ hy₀).1,
+        (PCtx.ren_apply ρ ν Pi (.pvar y₀)).trans (hys y₀ hy₀).2⟩
+    · rw [← zip_pvar_ren, ← PCtx.ren_insL, ← Ctx.ren_ext]
+      exact ih₁
+  | @group Γ Δ Pi w q sig es P hq hin ha hnd hcaps hw hpw _ ih =>
+    refine .group hq hin (ha.ren ρ ν) ?_ (pCaps_ren_mem ρ ν hcaps) ?_
+      ((PCtx.ren_apply ρ ν Pi w).trans hpw) ?_
+    · rw [pCaps_ren_fst]
+      exact nodup_map_capRen ρ ν hnd
+    · rw [pCaps_ren_fst]
+      intro hm
+      obtain ⟨w₀, hw₀, e⟩ := List.mem_map.mp hm
+      rw [Cap.ren_inj ρ ν e] at hw₀
+      exact hw hw₀
+    · have e := PCtx.ren_eraseL ρ ν Pi (w :: (pCaps sig es).map Prod.fst)
+      rw [List.map_cons] at e
+      rw [pCaps_ren_fst, ← e]
+      exact ih
+  | @newce Γ Δ Pi c cp cm μ κ P hc hcp hcm h₁ h₂ h₃ _ ih =>
+    refine .newce (by rw [NCtx.ren_apply]; exact hc) (by rw [NCtx.ren_apply]; exact hcp)
+      (by rw [NCtx.ren_apply]; exact hcm) (fun e => h₁ (ν.f_inj e)) (fun e => h₂ (ν.f_inj e))
+      (fun e => h₃ (ν.f_inj e)) ?_
+    rw [← NCtx.ren_ext, ← NCtx.ren_ext, ← NCtx.ren_ext]
     exact ih
 
 end Judgments

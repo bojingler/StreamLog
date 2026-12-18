@@ -438,7 +438,8 @@ def Action.bv : Action → Option Var
   | .wait _ x => some x
   | _ => none
 
-/-- All value-variable binders of a process (`∃`, receive, `wait`). -/
+/-- All variable binders of a process (`∃`, receive, `wait`; since v0.13 also the
+promise variables a receive binds, which are fresh for both contexts, §2.1). -/
 def Proc.bv : Proc → List Var
   | .nil => []
   | .act a P => (match a.bv with | some x => [x] | none => []) ++ P.bv
@@ -447,8 +448,8 @@ def Proc.bv : Proc → List Var
   | .newc _ _ _ P => P.bv
   | .newf _ _ P => P.bv
   | .ex x _ P => x :: P.bv
-  | .recvc _ x _ P => x :: P.bv
-  | .on _ x _ P Q => x :: (P.bv ++ Q.bv)
+  | .recvc _ x ys P => x :: (ys ++ P.bv)
+  | .on _ x ys P Q => x :: (ys ++ (P.bv ++ Q.bv))
   | .newce _ _ _ _ _ P => P.bv
 
 /-- All name binders of a process (`ν`). -/
@@ -608,12 +609,14 @@ def Goal.tsubst (σ : Inst) : Goal → Goal
 `[ȳ ↦ w̄]` on promise parameters. It is given on promise *variables*; concrete
 capabilities `φ!` are fixed by construction, as Lemma 2(i) requires. Promise
 variables are bound by clause heads and, since v0.13, by the receives `k(x ; ȳ)` and
-`on k(x ; ȳ)`. As value substitution renames no binder, capability substitution does
-not stop at those binders: it is capture-avoiding for representatives whose promise
-binders are apart from its domain, which typing gives (a binder is fresh for `Π`), and
-`ν`-bound futures must be apart from the range (hypothesis where used). -/
+`on k(x ; ȳ)`, under which `ρ` continues without `ȳ`; `ν`-bound futures must be apart
+from the range (hypothesis where used). -/
 
 abbrev CapSubst := Var → Option Cap
+
+/-- `ρ` without the promise variables `ys` (under the binders of a v0.13 receive). -/
+def CapSubst.eraseL (ρ : CapSubst) (ys : List Var) : CapSubst :=
+  fun y => if y ∈ ys then none else ρ y
 
 def Cap.csubst (ρ : CapSubst) : Cap → Cap
   | .fut φ => .fut φ
@@ -639,8 +642,8 @@ def Proc.csubst (ρ : CapSubst) : Proc → Proc
   | .newc c τ κ P => .newc c τ κ (P.csubst ρ)
   | .newf φ τ P => .newf φ τ (P.csubst ρ)
   | .ex x τ P => .ex x τ (P.csubst ρ)
-  | .recvc k x ys P => .recvc k x ys (P.csubst ρ)
-  | .on k x ys P Q => .on k x ys (P.csubst ρ) (Q.csubst ρ)
+  | .recvc k x ys P => .recvc k x ys (P.csubst (ρ.eraseL ys))
+  | .on k x ys P Q => .on k x ys (P.csubst (ρ.eraseL ys)) (Q.csubst ρ)
   | .newce c cp cm τ κ P => .newce c cp cm τ κ (P.csubst ρ)
 
 /-! ### Continuation threading `▹` (§1.7)
@@ -673,20 +676,6 @@ def Goal.thread : Goal → Goal → Goal
 infixr:65 " ▹ " => Proc.thread
 infixr:65 " ▹ₚ " => Goal.thread
 
-/-- v0.13: the promise variables bound in a process, by its receives `k(x ; ȳ)` and
-`on k(x ; ȳ)`. -/
-def Proc.pbv : Proc → List Var
-  | .nil => []
-  | .act _ P => P.pbv
-  | .ite _ _ P Q => P.pbv ++ Q.pbv
-  | .par P Q => P.pbv ++ Q.pbv
-  | .newc _ _ _ P => P.pbv
-  | .newf _ _ P => P.pbv
-  | .ex _ _ P => P.pbv
-  | .recvc _ _ ys P => ys ++ P.pbv
-  | .on _ _ ys P Q => ys ++ P.pbv ++ Q.pbv
-  | .newce _ _ _ _ _ P => P.pbv
-
 /-! ### Free write capabilities `fwc` (§3.3), with promise variables -/
 
 def Actual.caps : List Actual → List Cap
@@ -703,10 +692,22 @@ def Action.caps : Action → List Cap
   | .group w _ args => w :: Actual.caps args
   | _ => []
 
+/-- v0.13: the promise variables that the receives of a process bind. -/
+def Proc.pbv : Proc → List Var
+  | .nil => []
+  | .act _ P => P.pbv
+  | .ite _ _ P Q => P.pbv ++ Q.pbv
+  | .par P Q => P.pbv ++ Q.pbv
+  | .newc _ _ _ P => P.pbv
+  | .newf _ _ P => P.pbv
+  | .ex _ _ P => P.pbv
+  | .recvc _ _ ys P => ys ++ P.pbv
+  | .on _ _ ys P Q => ys ++ (P.pbv ++ Q.pbv)
+  | .newce _ _ _ _ _ P => P.pbv
+
 /-- Free capabilities of a process: every `φ!` outside the scope of its own
-`(νφ:τ)`, and every promise variable, those that a v0.13 receive binds included
-(capability substitution does not stop at them either); the v0.13 layer separates the
-free ones where it needs them. -/
+`(νφ:τ)`, and every promise variable outside the scope of a v0.13 receive that
+binds it. -/
 def Proc.fcaps : Proc → List Cap
   | .nil => []
   | .act a P => a.caps ++ P.fcaps
@@ -715,8 +716,8 @@ def Proc.fcaps : Proc → List Cap
   | .newc _ _ _ P => P.fcaps
   | .newf φ _ P => P.fcaps.filter (fun w => w ≠ .fut φ)
   | .ex _ _ P => P.fcaps
-  | .recvc _ _ ys P => ys.map Cap.pvar ++ P.fcaps
-  | .on _ _ ys P Q => ys.map Cap.pvar ++ P.fcaps ++ Q.fcaps
+  | .recvc _ _ ys P => P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar)
+  | .on _ _ ys P Q => P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar) ++ Q.fcaps
   | .newce _ _ _ _ _ P => P.fcaps
 
 end StreamLog

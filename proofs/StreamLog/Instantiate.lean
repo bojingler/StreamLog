@@ -433,12 +433,36 @@ theorem PCtx.tsubst_eraseL (Pi : PCtx) (ws : List Cap) :
   · simp [PCtx.tsubst, PCtx.eraseL, hv]
   · simp [PCtx.tsubst, PCtx.eraseL, hv]
 
+/-- v0.13: an instance substitution on a message type acts on its parts. -/
+theorem Ty.msgOf_isubst (τ : Ty) : ∀ σs : List Ty,
+    (τ.msgOf σs).isubst σ = (τ.isubst σ).msgOf (σs.map (Ty.isubst σ))
+  | [] => rfl
+  | σ' :: σs => by
+    show Ty.msg (τ.isubst σ) (Ty.isubstL σ (σ' :: σs)) = Ty.msg (τ.isubst σ) ((σ' :: σs).map (Ty.isubst σ))
+    rw [Ty.isubstL_eq_map]
+
 theorem PCtx.tsubst_ins (Pi : PCtx) (w : Cap) (τ : Ty) :
     (Pi.ins w τ).tsubst σ = (Pi.tsubst σ).ins w (τ.isubst σ) := by
   funext v
   by_cases hv : v = w
   · subst hv; simp [PCtx.tsubst, PCtx.ins]
   · simp [PCtx.tsubst, PCtx.ins, hv]
+
+/-- v0.13: `σ` on `Π` extended by the capabilities of a receive. -/
+theorem PCtx.tsubst_insL (Pi : PCtx) : ∀ ws : List (Cap × Ty),
+    (Pi.insL ws).tsubst σ = (Pi.tsubst σ).insL (ws.map fun w => (w.1, w.2.isubst σ))
+  | [] => rfl
+  | (w, τ) :: ws => by
+    show ((Pi.insL ws).ins w τ).tsubst σ = ((Pi.tsubst σ).insL (ws.map _)).ins w (τ.isubst σ)
+    rw [PCtx.tsubst_ins, PCtx.tsubst_insL Pi ws]
+
+theorem zip_map_right_eq {α β : Type} (f : β → β) : ∀ (as : List α) (bs : List β),
+    (as.zip bs).map (fun p => (p.1, f p.2)) = as.zip (bs.map f)
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by
+    show (a, f b) :: (as.zip bs).map _ = (a, f b) :: as.zip (bs.map f)
+    rw [zip_map_right_eq f as bs]
 
 theorem PCtx.Split.tsubst {Pi Pi₁ Pi₂ : PCtx} (h : Pi.Split Pi₁ Pi₂) :
     (Pi.tsubst σ).Split (Pi₁.tsubst σ) (Pi₂.tsubst σ) := by
@@ -730,6 +754,71 @@ theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) {O : VSet} {Γ : Ctx} 
   | ex hx hpx _ ih =>
     refine .ex (Ctx.tsubst_none hx) (PCtx.tsubst_none hpx) ?_
     rw [← Ctx.tsubst_ext]
+    exact ih
+  | @sendc Γ Δ Pi k t τ σs ws P hk gk ht gt hnd hlen hcaps _ ih =>
+    refine .sendc (τ := τ.isubst σ) (σs := σs.map (Ty.isubst σ)) ?_ (Ctx.gr_tsubst.mpr gk)
+      (ht.inst hD hσ) (Ctx.gr_tsubst.mpr gt) hnd (by rw [List.length_map]; exact hlen) ?_ ?_
+    · rcases hk with hk | hk
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_ch, Ty.msgOf_isubst] at this
+        exact Or.inl this
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_snd, Ty.msgOf_isubst] at this
+        exact Or.inr this
+    · intro w σ' hm
+      rw [← zip_map_right_eq] at hm
+      obtain ⟨⟨w₀, σ₀⟩, hm₀, e⟩ := List.mem_map.mp hm
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact PCtx.tsubst_some (hcaps w₀ σ₀ hm₀)
+    · rw [← PCtx.tsubst_eraseL]
+      exact ih
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen _ ih =>
+    refine .recvc (τ := τ.isubst σ) (σs := σs.map (Ty.isubst σ)) ?_ (Ctx.gr_tsubst.mpr gk)
+      (Ctx.tsubst_none hx) (PCtx.tsubst_none hpx)
+      (fun y hy => ⟨Ctx.tsubst_none (hys y hy).1, PCtx.tsubst_none (hys y hy).2⟩) hnd
+      (by rw [List.length_map]; exact hlen) ?_
+    · rcases hk with hk | hk
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_ch, Ty.msgOf_isubst] at this
+        exact Or.inl this
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_rcv, Ty.msgOf_isubst] at this
+        exact Or.inr this
+    · rw [← Ctx.tsubst_ext, ← zip_map_right_eq, ← PCtx.tsubst_insL]
+      exact ih
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+    refine .on (τ := τ.isubst σ) (σs := σs.map (Ty.isubst σ)) ?_ (Ctx.gr_tsubst.mpr gk)
+      (Ctx.tsubst_none hx) (PCtx.tsubst_none hpx)
+      (fun y hy => ⟨Ctx.tsubst_none (hys y hy).1, PCtx.tsubst_none (hys y hy).2⟩) hnd
+      (by rw [List.length_map]; exact hlen) ?_ ih₂
+    · rcases hk with hk | hk
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_ch, Ty.msgOf_isubst] at this
+        exact Or.inl this
+      · have := hk.inst hD hσ
+        rw [Ty.isubst_rcv, Ty.msgOf_isubst] at this
+        exact Or.inr this
+    · rw [← Ctx.tsubst_ext, ← zip_map_right_eq, ← PCtx.tsubst_insL]
+      exact ih₁
+  | @group Γ Δ Pi w q sig es P hq hin ha hnd hcaps hw hpw _ ih =>
+    refine .group (hq.inst hD hσ) hin.inst (ha.inst hD hσ) ?_ ?_ ?_ ?_ ?_
+    · rw [pCaps_inst_fst]
+      exact hnd
+    · intro w' τ hm
+      rw [pCaps_inst] at hm
+      obtain ⟨⟨w₀, τ₀⟩, hm₀, e⟩ := List.mem_map.mp hm
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact PCtx.tsubst_some (hcaps w₀ τ₀ hm₀)
+    · rw [pCaps_inst_fst]
+      exact hw
+    · exact PCtx.tsubst_some hpw
+    · rw [pCaps_inst_fst, ← PCtx.tsubst_eraseL]
+      exact ih
+  | @newce Γ Δ Pi c cp cm μ κ P hc hcp hcm h₁ h₂ h₃ _ ih =>
+    refine .newce (NCtx.tsubst_none hc) (NCtx.tsubst_none hcp) (NCtx.tsubst_none hcm) h₁ h₂ h₃ ?_
+    rw [NCtx.tsubst_ext, NCtx.tsubst_ext, NCtx.tsubst_ext] at ih
     exact ih
 
 end Judgments

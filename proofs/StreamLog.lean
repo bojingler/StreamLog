@@ -3,6 +3,7 @@ import StreamLog.Typing
 import StreamLog.Subst
 import StreamLog.Basic
 import StreamLog.Regression
+import StreamLog.Regression13
 import StreamLog.Facts
 import StreamLog.Weaken
 import StreamLog.SubstLemma

@@ -59,10 +59,10 @@ theorem bv_subst : ∀ (P : Proc) (θ : Subst), (P.subst θ).bv = P.bv
     show x :: (P.subst (θ.erase x)).bv = x :: P.bv
     rw [bv_subst P (θ.erase x)]
   | .recvc k x ys P, θ => by
-    show x :: (P.subst (θ.erase x)).bv = x :: P.bv
+    show x :: (ys ++ (P.subst (θ.erase x)).bv) = x :: (ys ++ P.bv)
     rw [bv_subst P (θ.erase x)]
   | .on k x ys P Q, θ => by
-    show x :: ((P.subst (θ.erase x)).bv ++ (Q.subst θ).bv) = x :: (P.bv ++ Q.bv)
+    show x :: (ys ++ ((P.subst (θ.erase x)).bv ++ (Q.subst θ).bv)) = x :: (ys ++ (P.bv ++ Q.bv))
     rw [bv_subst P (θ.erase x), bv_subst Q θ]
   | .newce _ _ _ _ _ P, θ => bv_subst P θ
 
@@ -124,11 +124,11 @@ theorem bv_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bv = P.bv
     show x :: (P.csubst ρ).bv = x :: P.bv
     rw [bv_csubst P ρ]
   | .recvc k x ys P, ρ => by
-    show x :: (P.csubst ρ).bv = x :: P.bv
-    rw [bv_csubst P ρ]
+    show x :: (ys ++ (P.csubst (ρ.eraseL ys)).bv) = x :: (ys ++ P.bv)
+    rw [bv_csubst P (ρ.eraseL ys)]
   | .on k x ys P Q, ρ => by
-    show x :: ((P.csubst ρ).bv ++ (Q.csubst ρ).bv) = x :: (P.bv ++ Q.bv)
-    rw [bv_csubst P ρ, bv_csubst Q ρ]
+    show x :: (ys ++ ((P.csubst (ρ.eraseL ys)).bv ++ (Q.csubst ρ).bv)) = x :: (ys ++ (P.bv ++ Q.bv))
+    rw [bv_csubst P (ρ.eraseL ys), bv_csubst Q ρ]
   | .newce _ _ _ _ _ P, ρ => bv_csubst P ρ
 
 theorem bn_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bn = P.bn
@@ -147,10 +147,10 @@ theorem bn_csubst : ∀ (P : Proc) (ρ : CapSubst), (P.csubst ρ).bn = P.bn
     show φ :: (P.csubst ρ).bn = φ :: P.bn
     rw [bn_csubst P ρ]
   | .ex _ _ P, ρ => bn_csubst P ρ
-  | .recvc _ _ _ P, ρ => bn_csubst P ρ
-  | .on _ _ _ P Q, ρ => by
-    show (P.csubst ρ).bn ++ (Q.csubst ρ).bn = P.bn ++ Q.bn
-    rw [bn_csubst P ρ, bn_csubst Q ρ]
+  | .recvc _ _ ys P, ρ => bn_csubst P (ρ.eraseL ys)
+  | .on _ _ ys P Q, ρ => by
+    show (P.csubst (ρ.eraseL ys)).bn ++ (Q.csubst ρ).bn = P.bn ++ Q.bn
+    rw [bn_csubst P (ρ.eraseL ys), bn_csubst Q ρ]
   | .newce c cp cm τ κ P, ρ => by
     show c :: cp :: cm :: (P.csubst ρ).bn = c :: cp :: cm :: P.bn
     rw [bn_csubst P ρ]
@@ -165,10 +165,11 @@ theorem seq_csubst : ∀ (P : Proc) (ρ : CapSubst), P.Seq → (P.csubst ρ).Seq
   | .newc _ _ _ P, ρ, h => seq_csubst P ρ h
   | .newf _ _ P, ρ, h => seq_csubst P ρ h
   | .ex _ _ P, ρ, h => seq_csubst P ρ h
-  | .recvc _ _ _ P, ρ, h => seq_csubst P ρ h
-  | .on _ _ _ P Q, ρ, h =>
+  | .recvc _ _ ys P, ρ, h => seq_csubst P (ρ.eraseL ys) h
+  | .on _ _ ys P Q, ρ, h =>
     have h' : P.Seq ∧ Q.Seq := h
-    show (P.csubst ρ).Seq ∧ (Q.csubst ρ).Seq from ⟨seq_csubst P ρ h'.1, seq_csubst Q ρ h'.2⟩
+    show (P.csubst (ρ.eraseL ys)).Seq ∧ (Q.csubst ρ).Seq from
+      ⟨seq_csubst P (ρ.eraseL ys) h'.1, seq_csubst Q ρ h'.2⟩
   | .newce _ _ _ _ _ P, ρ, h => seq_csubst P ρ h
 
 end Proc
@@ -388,6 +389,100 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
         (fun Γl Δl hr hg => hexit Γl Δl
           (hr.bind hx Proc.mem_bv_ex_self (fun _ h => Proc.mem_bv_ex h)
             (fun _ h => Proc.mem_bn_ex h)) hg))
+  | @sendc Γ Δ PiB k t τ σs ws B hk gk ht gt hnd hlen hcaps _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hcaps' : ∀ w σ, (w, σ) ∈ ws.zip σs → Pi w = some σ :=
+      fun w σ hw => (hsplit.left_some (hcaps w σ hw)).1
+    have hfree : ∀ w, w ∈ ws → PiP w = none := by
+      intro w hw
+      obtain ⟨σ, hσ⟩ := List.exists_mem_zip_left hw hlen
+      exact (hsplit.left_some (hcaps w σ hσ)).2
+    exact .sendc hk gk ht gt hnd hlen hcaps'
+      (ih hseq (hsplit.eraseL_left hfree) (fun x hx => hbv x (Proc.mem_bv_act hx))
+        (fun c hc => hbn c (Proc.mem_bn_act hc))
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (hr.same (Ctx.Le.refl _) (fun _ e => e) (fun _ h => Proc.mem_bv_act h)
+            (fun _ h => Proc.mem_bn_act h)) hg))
+  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
+    have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
+      ⟨(hys y hy).1, hsplit.eq_none (hys y hy).2
+        (hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)))⟩
+    have hL : ∀ p, p ∈ (ys.map Cap.pvar).zip σs → PiP p.1 = none := by
+      intro p hp
+      obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
+      rw [← e]
+      exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+    exact .recvc hk gk hx hpi' hys' hnd hlen
+      (ih hseq (hsplit.insL_left hL)
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
+        (fun c hc => hbn c hc)
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (hr.bind hx List.mem_cons_self
+            (fun _ h => List.mem_cons_of_mem _ (List.mem_append_right _ h)) (fun _ h => h)) hg))
+  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen _ _ ih₁ ih₂ =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hseq' : B₁.Seq ∧ B₂.Seq := hseq
+    have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
+    have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
+      ⟨(hys y hy).1, hsplit.eq_none (hys y hy).2
+        (hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)))⟩
+    have hL : ∀ p, p ∈ (ys.map Cap.pvar).zip σs → PiP p.1 = none := by
+      intro p hp
+      obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
+      rw [← e]
+      exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+    exact .on hk gk hx hpi' hys' hnd hlen
+      (ih₁ hseq'.1 (hsplit.insL_left hL)
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_append_left _ hy))))
+        (fun c hc => hbn c (List.mem_append_left _ hc))
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (hr.bind hx List.mem_cons_self
+            (fun _ h => List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_left _ h)))
+            (fun _ h => List.mem_append_left _ h)) hg))
+      (ih₂ hseq'.2 hsplit
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_append_right _ hy))))
+        (fun c hc => hbn c (List.mem_append_right _ hc))
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (hr.same (Ctx.Le.refl _) (fun _ e => e)
+            (fun _ h => List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ h)))
+            (fun _ h => List.mem_append_right _ h)) hg))
+  | @group Γ Δ PiB w q sig es B hs hai ha hnd hcaps hw hpw _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hcaps' : ∀ w' τ, (w', τ) ∈ pCaps sig es → Pi w' = some τ :=
+      fun w' τ hw' => (hsplit.left_some (hcaps w' τ hw')).1
+    have hfree : ∀ w', w' ∈ w :: (pCaps sig es).map Prod.fst → PiP w' = none := by
+      intro w' hw'
+      rcases List.mem_cons.mp hw' with e | hw'
+      · rw [e]; exact (hsplit.left_some hpw).2
+      · obtain ⟨p, hp, hpw'⟩ := List.mem_map.mp hw'
+        rw [← hpw']
+        exact (hsplit.left_some (hcaps p.1 p.2 hp)).2
+    exact .group hs hai ha hnd hcaps' hw (hsplit.left_some hpw).1
+      (ih hseq (hsplit.eraseL_left hfree) (fun x hx => hbv x (Proc.mem_bv_act hx))
+        (fun c hc => hbn c (Proc.mem_bn_act hc))
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (hr.same (Ctx.Le.refl _) (fun _ e => e) (fun _ h => Proc.mem_bv_act h)
+            (fun _ h => Proc.mem_bn_act h)) hg))
+  | @newce Γ Δ PiB c cp cm μ κ B hc hcp hcm h₁ h₂ h₃ _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hcp' : (Δ.ext c (.ch μ)) cp = none := by rw [NCtx.ext_other _ (Ne.symm h₁)]; exact hcp
+    have hcm' : ((Δ.ext c (.ch μ)).ext cp (.snd μ)) cm = none := by
+      rw [NCtx.ext_other _ (Ne.symm h₃), NCtx.ext_other _ (Ne.symm h₂)]; exact hcm
+    have m₁ : c ∈ (Proc.newce c cp cm μ κ B).bn := List.mem_cons_self
+    have m₂ : cp ∈ (Proc.newce c cp cm μ κ B).bn := List.mem_cons_of_mem _ List.mem_cons_self
+    have m₃ : cm ∈ (Proc.newce c cp cm μ κ B).bn :=
+      List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    have mB : ∀ c', c' ∈ B.bn → c' ∈ (Proc.newce c cp cm μ κ B).bn := fun c' h =>
+      List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h))
+    exact .newce hc hcp hcm h₁ h₂ h₃
+      (ih hseq hsplit (fun x hx => hbv x hx) (fun c' hc' => hbn c' (mB c' hc'))
+        (fun Γl Δl hr hg => hexit Γl Δl
+          (((hr.name hcm' m₃ (fun _ h => h) mB).name hcp' m₂ (fun _ h => h) (fun _ h => h)).name
+            hc m₁ (fun _ h => h) (fun _ h => h)) hg))
 
 end ComposeReach
 
@@ -557,6 +652,30 @@ theorem Typed.subst_id (h : Typed D O Γ Δ Pi P) :
     intro θ hθ
     show Proc.ex x τ (P.subst (θ.erase x)) = Proc.ex x τ P
     rw [ih (θ := θ.erase x) (Subst.erase_apart_ext hθ)]
+  | @sendc Γ Δ Pi k t τ σs ws P hk _ ht _ _ _ _ _ ih =>
+    intro θ hθ
+    show Proc.act (.sendc (k.subst θ) (t.subst θ) ws) (P.subst θ) = Proc.act (.sendc k t ws) P
+    have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)
+    rw [ek, ht.subst_id hθ, ih hθ]
+  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ ih =>
+    intro θ hθ
+    show Proc.recvc (k.subst θ) x ys (P.subst (θ.erase x)) = Proc.recvc k x ys P
+    have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)
+    rw [ek, ih (θ := θ.erase x) (Subst.erase_apart_ext hθ)]
+  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ ih₁ ih₂ =>
+    intro θ hθ
+    show Proc.on (k.subst θ) x ys (P.subst (θ.erase x)) (Q.subst θ) = Proc.on k x ys P Q
+    have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)
+    rw [ek, ih₁ (θ := θ.erase x) (Subst.erase_apart_ext hθ), ih₂ hθ]
+  | @group Γ Δ Pi w q sig es P _ _ ha _ _ _ _ _ ih =>
+    intro θ hθ
+    show Proc.act (.group w q (es.map (Actual.subst θ))) (P.subst θ) =
+      Proc.act (.group w q es) P
+    rw [ha.subst_id hθ, ih hθ]
+  | @newce Γ Δ Pi c cp cm μ κ P _ _ _ _ _ _ _ ih =>
+    intro θ hθ
+    show Proc.newce c cp cm μ κ (P.subst θ) = Proc.newce c cp cm μ κ P
+    rw [ih hθ]
 
 end ProcId
 
@@ -679,16 +798,24 @@ theorem Proc.csubst_id {ρ : CapSubst} : ∀ (P : Proc),
     show Proc.ex x τ (P.csubst ρ) = Proc.ex x τ P
     rw [hP]
   | .recvc k x ys P, h => by
-    have hP : P.csubst ρ = P :=
-      Proc.csubst_id P (fun y hy => h y (List.mem_append_right _ hy))
-    show Proc.recvc k x ys (P.csubst ρ) = Proc.recvc k x ys P
+    have hP : P.csubst (ρ.eraseL ys) = P := Proc.csubst_id P (fun y hy => by
+      by_cases hy' : y ∈ ys
+      · simp [CapSubst.eraseL, hy']
+      · have hm : Cap.pvar y ∈ (Proc.recvc k x ys P).fcaps :=
+          List.mem_filter.mpr ⟨hy, by simpa using hy'⟩
+        simp [CapSubst.eraseL, hy', h y hm])
+    show Proc.recvc k x ys (P.csubst (ρ.eraseL ys)) = Proc.recvc k x ys P
     rw [hP]
   | .on k x ys P Q, h => by
-    have hP : P.csubst ρ = P :=
-      Proc.csubst_id P (fun y hy => h y (List.mem_append_left _ (List.mem_append_right _ hy)))
+    have hP : P.csubst (ρ.eraseL ys) = P := Proc.csubst_id P (fun y hy => by
+      by_cases hy' : y ∈ ys
+      · simp [CapSubst.eraseL, hy']
+      · have hm : Cap.pvar y ∈ (Proc.on k x ys P Q).fcaps :=
+          List.mem_append_left _ (List.mem_filter.mpr ⟨hy, by simpa using hy'⟩)
+        simp [CapSubst.eraseL, hy', h y hm])
     have hQ : Q.csubst ρ = Q :=
       Proc.csubst_id Q (fun y hy => h y (List.mem_append_right _ hy))
-    show Proc.on k x ys (P.csubst ρ) (Q.csubst ρ) = Proc.on k x ys P Q
+    show Proc.on k x ys (P.csubst (ρ.eraseL ys)) (Q.csubst ρ) = Proc.on k x ys P Q
     rw [hP, hQ]
   | .newce c cp cm τ κ P, h => by
     have hP : P.csubst ρ = P := Proc.csubst_id P h
@@ -751,41 +878,61 @@ theorem Proc.thread_subst (P : Proc) : ∀ (B : Proc) (θ : Subst),
     show Proc.newce c cp cm τ κ ((B ▹ P).subst θ) = Proc.newce c cp cm τ κ ((B.subst θ) ▹ P)
     rw [Proc.thread_subst P B θ h]
 
-/-- `(B ▹ P)ρ = Bρ ▹ Pρ`: a capability substitution meets no binder. -/
-theorem Proc.thread_csubst (ρ : CapSubst) (P : Proc) : ∀ B : Proc,
-    (B ▹ P).csubst ρ = (B.csubst ρ) ▹ (P.csubst ρ)
-  | .nil => rfl
-  | .act a B => by
-    show Proc.act (a.csubst ρ) ((B ▹ P).csubst ρ) =
-      Proc.act (a.csubst ρ) ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
-  | .ite p ū B₁ B₂ => by
+/-- `ρ` is unchanged by erasing variables outside its domain. -/
+theorem CapSubst.eraseL_of_none {ρ : CapSubst} {ys : List Var} (h : ∀ y, y ∈ ys → ρ y = none) :
+    ρ.eraseL ys = ρ := by
+  funext y
+  by_cases hy : y ∈ ys
+  · simp [CapSubst.eraseL, hy, h y hy]
+  · simp [CapSubst.eraseL, hy]
+
+/-- `(B ▹ P)ρ = Bρ ▹ P` when no part of `ρ` reaches `P`: under the promise binders
+of a v0.13 receive in `B` the substitution loses part of its domain, hence the
+hypothesis about every `ρ'` below `ρ` (as in `Proc.thread_subst`). -/
+theorem Proc.thread_csubst (P : Proc) : ∀ (B : Proc) (ρ : CapSubst),
+    (∀ ρ' : CapSubst, (∀ y, ρ' y ≠ none → ρ y ≠ none) → P.csubst ρ' = P) →
+    (B ▹ P).csubst ρ = (B.csubst ρ) ▹ P
+  | .nil, ρ, h => h ρ (fun _ hy => hy)
+  | .act a B, ρ, h => by
+    show Proc.act (a.csubst ρ) ((B ▹ P).csubst ρ) = Proc.act (a.csubst ρ) ((B.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B ρ h]
+  | .ite p ū B₁ B₂, ρ, h => by
     show Proc.ite p ū ((B₁ ▹ P).csubst ρ) ((B₂ ▹ P).csubst ρ) =
-      Proc.ite p ū ((B₁.csubst ρ) ▹ (P.csubst ρ)) ((B₂.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B₁, Proc.thread_csubst ρ P B₂]
-  | .par _ _ => rfl
-  | .newc c τ κ B => by
-    show Proc.newc c τ κ ((B ▹ P).csubst ρ) =
-      Proc.newc c τ κ ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
-  | .newf φ τ B => by
-    show Proc.newf φ τ ((B ▹ P).csubst ρ) = Proc.newf φ τ ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
-  | .ex x τ B => by
-    show Proc.ex x τ ((B ▹ P).csubst ρ) = Proc.ex x τ ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
-  | .recvc k x ys B => by
-    show Proc.recvc k x ys ((B ▹ P).csubst ρ) =
-      Proc.recvc k x ys ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
-  | .on k x ys B₁ B₂ => by
-    show Proc.on k x ys ((B₁ ▹ P).csubst ρ) ((B₂ ▹ P).csubst ρ) =
-      Proc.on k x ys ((B₁.csubst ρ) ▹ (P.csubst ρ)) ((B₂.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B₁, Proc.thread_csubst ρ P B₂]
-  | .newce c cp cm τ κ B => by
-    show Proc.newce c cp cm τ κ ((B ▹ P).csubst ρ) =
-      Proc.newce c cp cm τ κ ((B.csubst ρ) ▹ (P.csubst ρ))
-    rw [Proc.thread_csubst ρ P B]
+      Proc.ite p ū ((B₁.csubst ρ) ▹ P) ((B₂.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B₁ ρ h, Proc.thread_csubst P B₂ ρ h]
+  | .par _ _, _, _ => rfl
+  | .newc c τ κ B, ρ, h => by
+    show Proc.newc c τ κ ((B ▹ P).csubst ρ) = Proc.newc c τ κ ((B.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B ρ h]
+  | .newf φ τ B, ρ, h => by
+    show Proc.newf φ τ ((B ▹ P).csubst ρ) = Proc.newf φ τ ((B.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B ρ h]
+  | .ex x τ B, ρ, h => by
+    show Proc.ex x τ ((B ▹ P).csubst ρ) = Proc.ex x τ ((B.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B ρ h]
+  | .recvc k x ys B, ρ, h => by
+    have h' : ∀ ρ' : CapSubst, (∀ y, ρ' y ≠ none → (ρ.eraseL ys) y ≠ none) →
+        P.csubst ρ' = P := fun ρ' hρ' => h ρ' (fun y hy => by
+          have := hρ' y hy
+          by_cases hm : y ∈ ys
+          · simp [CapSubst.eraseL, hm] at this
+          · simpa [CapSubst.eraseL, hm] using this)
+    show Proc.recvc k x ys ((B ▹ P).csubst (ρ.eraseL ys)) =
+      Proc.recvc k x ys ((B.csubst (ρ.eraseL ys)) ▹ P)
+    rw [Proc.thread_csubst P B (ρ.eraseL ys) h']
+  | .on k x ys B₁ B₂, ρ, h => by
+    have h' : ∀ ρ' : CapSubst, (∀ y, ρ' y ≠ none → (ρ.eraseL ys) y ≠ none) →
+        P.csubst ρ' = P := fun ρ' hρ' => h ρ' (fun y hy => by
+          have := hρ' y hy
+          by_cases hm : y ∈ ys
+          · simp [CapSubst.eraseL, hm] at this
+          · simpa [CapSubst.eraseL, hm] using this)
+    show Proc.on k x ys ((B₁ ▹ P).csubst (ρ.eraseL ys)) ((B₂ ▹ P).csubst ρ) =
+      Proc.on k x ys ((B₁.csubst (ρ.eraseL ys)) ▹ P) ((B₂.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B₁ (ρ.eraseL ys) h', Proc.thread_csubst P B₂ ρ h]
+  | .newce c cp cm τ κ B, ρ, h => by
+    show Proc.newce c cp cm τ κ ((B ▹ P).csubst ρ) = Proc.newce c cp cm τ κ ((B.csubst ρ) ▹ P)
+    rw [Proc.thread_csubst P B ρ h]
 
 /-! ### The parameter lists of a call
 
@@ -1400,15 +1547,17 @@ theorem lemma4_iv {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {q :
       · exact hθx
       · exact absurd
           (Ctx.mark_eq_none.mpr (hys x (paramSubst_mem ys es x (hθ' x hθx))).1) hx
-    have hρP : P.csubst (paramCSubst ys es) = P := by
+    have hρP : ∀ ρ' : CapSubst, (∀ y, ρ' y ≠ none → paramCSubst ys es y ≠ none) →
+        P.csubst ρ' = P := by
+      intro ρ' hρ'
       apply hP.csubst_id
       intro y hy
-      exact PCtx.eraseL_eq_none (hys y (paramCSubst_mem ys es y hy)).2
+      exact PCtx.eraseL_eq_none (hys y (paramCSubst_mem ys es y (hρ' y hy))).2
     have e : expand ys B es P =
         ((B.subst (paramSubst ys es)).csubst (paramCSubst ys es)) ▹ P := by
       show ((B ▹ P).subst (paramSubst ys es)).csubst (paramCSubst ys es) =
         ((B.subst (paramSubst ys es)).csubst (paramCSubst ys es)) ▹ P
-      rw [Proc.thread_subst P B (paramSubst ys es) hθP, Proc.thread_csubst, hρP]
+      rw [Proc.thread_subst P B (paramSubst ys es) hθP, Proc.thread_csubst P _ _ hρP]
     rw [e]
     exact hcomp
 

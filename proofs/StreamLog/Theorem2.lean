@@ -27,6 +27,10 @@ The sketch of §4.3 takes several facts for granted that the mechanization has t
 * `BulkSetsExist`: the answers of a bulk query form a set value (Lemma 7(a), the finiteness
   of `ext(p)`, is outside Lean) — for R-TAB-ALL, R-GPU-ALL and their failures.
 * `ExtInhabited`: an external payload type has a value (§3.2) — for R-IN.
+* `State.V12`: the processes of the tasks are in the fragment of v0.12 (`Proc.V12`). The
+  typing of this development covers v0.13 too, its step relations only v0.12: a typed
+  task whose head is a construct of v0.13 has no step here. Progress for v0.13 is the
+  theorem of its own dynamics.
 
 Fresh identities (R-PAR, R-SPAWN), variables (R-EXISTS) and names come from finiteness;
 mgus from `mguExists` and `exists_mgu`; the search from Lemma 5 (`lemma5_trav`,
@@ -53,6 +57,9 @@ def SetValuesExist (P : Program) : Prop := ∀ A : List Term, ∃ s, SetOf P (fu
 /-- The answers of a bulk query have a set value (Lemma 7(a)). -/
 def BulkSetsExist (P : Program) : Prop :=
   ∀ (t : Term) (p : Sym) (ū : List Term), ∃ s, SetOf P (BulkAns P t p ū) s
+
+/-- The tasks of `S` are processes of v0.12. -/
+def State.V12 (S : State) : Prop := ∀ i t, S.T i = some t → t.proc.V12
 
 /-- Every external payload type has a value in the empty world (§3.2). -/
 def ExtInhabited (P : Program) : Prop :=
@@ -161,7 +168,7 @@ abbrev Others (S : State) (i : Ident) : Name → Prop :=
 theorem progress_run {P : Program} (hP : P.Ok) (hpv : ProcVariantsExist P)
     (hbulk : BulkSetsExist P) (hinh : ExtInhabited P) {Δ : NCtx} {S : State}
     {Pis : Ident → PCtx} (hw : WTW P Δ S Pis) (hap : S.BindersApart) {i : Ident} {Q : Proc}
-    (hi : S.T i = some ⟨Q, .run⟩) {Γ : Ctx} (hU : Γ.AllU)
+    (hi : S.T i = some ⟨Q, .run⟩) (h12 : Q.V12) {Γ : Ctx} (hU : Γ.AllU)
     (hty : Typed P.D VSet.empty Γ Δ (Pis i) Q) :
     ∃ ℓ S', TStep P S ℓ i S' := by
   have hnot : ∀ c, c ∈ Q.bn → ¬ Others S i c := by
@@ -187,13 +194,13 @@ theorem progress_run {P : Program} (hP : P.Ok) (hpv : ProcVariantsExist P)
     obtain ⟨x', hx'⟩ := exists_fresh (x :: Q'.vars)
     exact loc (LStep.ex (x' := x') (fun h => hx' (by simp [h])) (fun h => hx' (by simp [h])))
   | ite p ū Q₁ Q₂ => exact loc (LStep.query QForm.ite)
-  | recvc _ _ _ _ => cases hty
-  | on _ _ _ _ _ => cases hty
-  | newce _ _ _ _ _ _ => cases hty
+  | recvc _ _ _ _ => exact (h12 : False).elim
+  | on _ _ _ _ _ => exact (h12 : False).elim
+  | newce _ _ _ _ _ _ => exact (h12 : False).elim
   | act a Q' =>
     cases a with
-    | sendc _ _ _ => cases hty
-    | group _ _ _ => cases hty
+    | sendc _ _ _ => exact (h12.1 : False).elim
+    | group _ _ _ => exact (h12.1 : False).elim
     | send k u =>
       cases hty with
       | send hk hgk _ hgu _ =>
@@ -325,12 +332,12 @@ theorem progress_srch {P : Program} (hP : P.Ok) (hvar : VariantsExist P)
     · obtain ⟨Ξ'', hs⟩ := lemma5_b_progress' hvar hP.aggTyped Ξ' hb hG
       exact loc hi (LStep.search hq hs)
 
-/-- **Theorem 2 (Progress).** In a well-typed state whose tasks have their binders apart,
-a task in status `run` or `srch` has a transition with a program label. -/
+/-- **Theorem 2 (Progress).** In a well-typed state of v0.12 whose tasks have their
+binders apart, a task in status `run` or `srch` has a transition with a program label. -/
 theorem theorem2 {P : Program} (hP : P.Ok) (hvar : VariantsExist P) (hpv : ProcVariantsExist P)
     (hset : SetValuesExist P) (hbulk : BulkSetsExist P) (hinh : ExtInhabited P)
     {Δ : NCtx} {S : State} {Pis : Ident → PCtx} (hw : WTW P Δ S Pis) (hap : S.BindersApart)
-    {i : Ident} {t : Task} (hi : S.T i = some t)
+    (h12 : S.V12) {i : Ident} {t : Task} (hi : S.T i = some t)
     (hst : t.st = .run ∨ ∃ Ξ A, t.st = .srch Ξ A) :
     ∃ ℓ S', TStep P S ℓ i S' := by
   obtain ⟨⟨Γ, hU, hty⟩, _, hinv⟩ := hw.tasks i t hi
@@ -338,7 +345,7 @@ theorem theorem2 {P : Program} (hP : P.Ok) (hvar : VariantsExist P) (hpv : ProcV
   rcases hst with hrun | ⟨Ξ, A, hsrch⟩
   · simp only at hrun
     subst hrun
-    exact progress_run hP hpv hbulk hinh hw hap hi hU hty
+    exact progress_run hP hpv hbulk hinh hw hap hi (h12 i _ hi) hU hty
   · simp only at hsrch
     subst hsrch
     exact progress_srch hP hvar hset hi hU hty (hinv Ξ A rfl)
@@ -348,15 +355,15 @@ halt with `δ` leaves no task in status `run` or `srch`. -/
 theorem theorem2_dead {P : Program} (hP : P.Ok) (hvar : VariantsExist P)
     (hpv : ProcVariantsExist P) (hset : SetValuesExist P) (hbulk : BulkSetsExist P)
     (hinh : ExtInhabited P) {Δ : NCtx} {S : State} {Pis : Ident → PCtx}
-    (hw : WTW P Δ S Pis) (hap : S.BindersApart) (hdead : Step P S .dead none)
+    (hw : WTW P Δ S Pis) (hap : S.BindersApart) (h12 : S.V12) (hdead : Step P S .dead none)
     {i : Ident} {t : Task} (hi : S.T i = some t) :
     t.st ≠ .run ∧ ∀ Ξ A, t.st ≠ .srch Ξ A := by
   cases hdead with
   | haltDead _ hno =>
     refine ⟨fun h => ?_, fun Ξ A h => ?_⟩
-    · obtain ⟨ℓ, S', hs⟩ := theorem2 hP hvar hpv hset hbulk hinh hw hap hi (Or.inl h)
+    · obtain ⟨ℓ, S', hs⟩ := theorem2 hP hvar hpv hset hbulk hinh hw hap h12 hi (Or.inl h)
       exact hno ⟨ℓ, i, S', hs⟩
-    · obtain ⟨ℓ, S', hs⟩ := theorem2 hP hvar hpv hset hbulk hinh hw hap hi (Or.inr ⟨Ξ, A, h⟩)
+    · obtain ⟨ℓ, S', hs⟩ := theorem2 hP hvar hpv hset hbulk hinh hw hap h12 hi (Or.inr ⟨Ξ, A, h⟩)
       exact hno ⟨ℓ, i, S', hs⟩
 
 end StreamLog

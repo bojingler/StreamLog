@@ -24,6 +24,17 @@ namespace StreamLog
 
 /-! ### Linear contexts -/
 
+/-- An element of the first of two lists of one length has a partner in their zip. -/
+theorem List.exists_mem_zip_left {α β : Type} {a : α} :
+    ∀ {as : List α} {bs : List β}, a ∈ as → as.length = bs.length → ∃ b, (a, b) ∈ as.zip bs
+  | [], _, h, _ => absurd h List.not_mem_nil
+  | _ :: _, [], _, hl => by simp at hl
+  | a' :: as, b' :: bs, h, hl => by
+    rcases List.mem_cons.mp h with e | h
+    · exact ⟨b', by rw [e]; exact List.mem_cons_self⟩
+    · obtain ⟨b, hb⟩ := List.exists_mem_zip_left h (by simpa using hl)
+      exact ⟨b, List.mem_cons_of_mem _ hb⟩
+
 theorem mem_nil_or {α : Type} {a : α} {p : Prop} : (a ∈ ([] : List α) ∨ p) ↔ p :=
   ⟨fun h => h.elim (fun h' => by cases h') id, Or.inr⟩
 
@@ -107,6 +118,34 @@ theorem Split.ins_left {Pi Pi₁ Pi₂ : PCtx} (h : Pi.Split Pi₁ Pi₂) {w : C
     exact Or.inr ⟨hw, (PCtx.ins_same Pi₁ w τ).trans (PCtx.ins_same Pi w τ).symm⟩
   · rw [PCtx.ins_other τ hv, PCtx.ins_other τ hv]
     exact h v
+
+/-- v0.13: the capabilities a receive binds, put on the left of a split. -/
+theorem Split.insL_left {Pi Pi₁ Pi₂ : PCtx} (h : Pi.Split Pi₁ Pi₂) :
+    ∀ {L : List (Cap × Ty)}, (∀ p, p ∈ L → Pi₂ p.1 = none) → (Pi.insL L).Split (Pi₁.insL L) Pi₂
+  | [], _ => h
+  | (w, τ) :: L, hL => by
+    show ((Pi.insL L).ins w τ).Split ((Pi₁.insL L).ins w τ) Pi₂
+    exact (Split.insL_left h (L := L) (fun p hp => hL p (List.mem_cons_of_mem _ hp))).ins_left
+      (hL (w, τ) List.mem_cons_self) τ
+
+theorem insL_of_not_mem {Pi : PCtx} {v : Cap} :
+    ∀ {L : List (Cap × Ty)}, v ∉ L.map Prod.fst → Pi.insL L v = Pi v
+  | [], _ => rfl
+  | (w, τ) :: L, hv => by
+    have hvw : v ≠ w := fun e => hv (by rw [e]; exact List.mem_cons_self)
+    show (Pi.insL L).ins w τ v = Pi v
+    rw [PCtx.ins_other τ hvw]
+    exact insL_of_not_mem (fun h => hv (List.mem_cons_of_mem _ h))
+
+theorem insL_of_mem {Pi : PCtx} {v : Cap} :
+    ∀ {L : List (Cap × Ty)}, v ∈ L.map Prod.fst → Pi.insL L v ≠ none
+  | [], h => absurd h List.not_mem_nil
+  | (w, τ) :: L, hv => by
+    show (Pi.insL L).ins w τ v ≠ none
+    by_cases hvw : v = w
+    · rw [hvw, PCtx.ins_same]; exact Option.some_ne_none _
+    · rw [PCtx.ins_other τ hvw]
+      exact insL_of_mem (List.mem_of_ne_of_mem hvw hv)
 
 end PCtx
 
@@ -266,6 +305,53 @@ theorem lemma2_iii (h : Typed D O Γ Δ Pi P) : ∀ v, v ∈ P.fcaps ↔ Pi v �
     intro v
     rw [Proc.fcaps_ex]
     exact ih v
+  | @sendc Γ Δ Pi k t τ σs ws P _ _ _ _ _ hlen hcaps _ ih =>
+    intro v
+    have e : ws = (ws.zip σs).map Prod.fst := (List.map_fst_zip (by omega)).symm
+    rw [Proc.mem_fcaps_act, ih v]
+    show v ∈ ws ∨ (Pi.eraseL ws) v ≠ none ↔ Pi v ≠ none
+    rw [e]
+    exact PCtx.mem_or_eraseL hcaps v
+  | @recvc Γ Δ Pi k x ys τ σs P _ _ _ _ hys _ _ _ ih =>
+    intro v
+    show v ∈ P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar) ↔ Pi v ≠ none
+    rw [List.mem_filter, ih v]
+    by_cases hv : v ∈ ys.map Cap.pvar
+    · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hv
+      have hy' : Pi (Cap.pvar y) = none := (hys y hy).2
+      simp [hv, hy']
+    · have hv' : v ∉ ((ys.map Cap.pvar).zip σs).map Prod.fst := by
+        intro h
+        obtain ⟨p, hp, e⟩ := List.mem_map.mp h
+        rw [← e] at hv
+        exact hv (List.of_mem_zip hp).1
+      rw [PCtx.insL_of_not_mem hv']
+      simp [hv]
+  | @on Γ Δ Pi k x ys τ σs P Q _ _ _ _ hys _ _ _ _ ih₁ ih₂ =>
+    intro v
+    show v ∈ P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar) ++ Q.fcaps ↔ Pi v ≠ none
+    rw [List.mem_append, List.mem_filter, ih₁ v, ih₂ v]
+    by_cases hv : v ∈ ys.map Cap.pvar
+    · simp [hv]
+    · have hv' : v ∉ ((ys.map Cap.pvar).zip σs).map Prod.fst := by
+        intro h
+        obtain ⟨p, hp, e⟩ := List.mem_map.mp h
+        rw [← e] at hv
+        exact hv (List.of_mem_zip hp).1
+      rw [PCtx.insL_of_not_mem hv']
+      simp [hv]
+  | @group Γ Δ Pi w q sig es P _ _ ha _ hcaps _ hpw _ ih =>
+    intro v
+    rw [Proc.mem_fcaps_act, ih v]
+    show v ∈ w :: Actual.caps es ∨ _ ↔ _
+    rw [ha.caps_eq]
+    have hcs : ∀ w' τ, (w', τ) ∈ (w, Ty.outcome) :: pCaps sig es → Pi w' = some τ := by
+      intro w' τ hm
+      rcases List.mem_cons.mp hm with e | hm
+      · cases e; exact hpw
+      · exact hcaps w' τ hm
+    exact PCtx.mem_or_eraseL hcs v
+  | newce _ _ _ _ _ _ _ ih => exact ih
 
 end FreeCaps
 
@@ -371,6 +457,23 @@ inductive Exit (D : Decls) : Ctx → NCtx → Proc → Ctx → NCtx → Prop whe
       Exit D Γ (Δ.ext φ (.fut τ)) P Γl Δl → Exit D Γ Δ (.newf φ τ P) Γl Δl
   | ex {Γ Γl : Ctx} {Δ Δl : NCtx} {x : Var} {τ : Ty} {P : Proc} :
       Exit D (Γ.ext x τ .u) Δ P Γl Δl → Exit D Γ Δ (.ex x τ P) Γl Δl
+  | sendc {Γ Γl : Ctx} {Δ Δl : NCtx} {k t : Term} {ws : List Cap} {P : Proc} :
+      Exit D Γ Δ P Γl Δl → Exit D Γ Δ (.act (.sendc k t ws) P) Γl Δl
+  | recvc {Γ Γl : Ctx} {Δ Δl : NCtx} {k : Term} {x : Var} {ys : List Var} {τ : Ty}
+      {σs : List Ty} {P : Proc} :
+      (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) →
+      Exit D (Γ.ext x τ .g) Δ P Γl Δl → Exit D Γ Δ (.recvc k x ys P) Γl Δl
+  | onThen {Γ Γl : Ctx} {Δ Δl : NCtx} {k : Term} {x : Var} {ys : List Var} {τ : Ty}
+      {σs : List Ty} {P Q : Proc} :
+      (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) →
+      Exit D (Γ.ext x τ .g) Δ P Γl Δl → Exit D Γ Δ (.on k x ys P Q) Γl Δl
+  | onElse {Γ Γl : Ctx} {Δ Δl : NCtx} {k : Term} {x : Var} {ys : List Var} {P Q : Proc} :
+      Exit D Γ Δ Q Γl Δl → Exit D Γ Δ (.on k x ys P Q) Γl Δl
+  | group {Γ Γl : Ctx} {Δ Δl : NCtx} {w : Cap} {q : Ref} {es : List Actual} {P : Proc} :
+      Exit D Γ Δ P Γl Δl → Exit D Γ Δ (.act (.group w q es) P) Γl Δl
+  | newce {Γ Γl : Ctx} {Δ Δl : NCtx} {c cp cm : Name} {μ : Ty} {κ : Nat} {P : Proc} :
+      Exit D Γ (((Δ.ext c (.ch μ)).ext cp (.snd μ)).ext cm (.rcv μ)) P Γl Δl →
+      Exit D Γ Δ (.newce c cp cm μ κ P) Γl Δl
 
 section Composition
 
@@ -504,6 +607,79 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       (ih hseq hsplit (fun y hy => hbv y (Proc.mem_bv_ex hy))
         (fun c hc => hbn c (Proc.mem_bn_ex hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.ex hl) hg))
+  | @sendc Γ Δ PiB k t τ σs ws B hk gk ht gt hnd hlen hcaps _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hcaps' : ∀ w σ, (w, σ) ∈ ws.zip σs → Pi w = some σ :=
+      fun w σ hw => (hsplit.left_some (hcaps w σ hw)).1
+    have hfree : ∀ w, w ∈ ws → PiP w = none := by
+      intro w hw
+      obtain ⟨σ, hσ⟩ := List.exists_mem_zip_left hw hlen
+      exact (hsplit.left_some (hcaps w σ hσ)).2
+    exact .sendc hk gk ht gt hnd hlen hcaps'
+      (ih hseq (hsplit.eraseL_left hfree) (fun x hx => hbv x (Proc.mem_bv_act hx))
+        (fun c hc => hbn c (Proc.mem_bn_act hc))
+        (fun Γl Δl hl hg => hexit Γl Δl (.sendc hl) hg))
+  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
+    have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
+      ⟨(hys y hy).1, hsplit.eq_none (hys y hy).2
+        (hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)))⟩
+    have hL : ∀ p, p ∈ (ys.map Cap.pvar).zip σs → PiP p.1 = none := by
+      intro p hp
+      obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
+      rw [← e]
+      exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+    exact .recvc hk gk hx hpi' hys' hnd hlen
+      (ih hseq (hsplit.insL_left hL)
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
+        (fun c hc => hbn c hc)
+        (fun Γl Δl hl hg => hexit Γl Δl (.recvc hk hl) hg))
+  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen _ _ ih₁ ih₂ =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hseq' : B₁.Seq ∧ B₂.Seq := hseq
+    have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
+    have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
+      ⟨(hys y hy).1, hsplit.eq_none (hys y hy).2
+        (hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)))⟩
+    have hL : ∀ p, p ∈ (ys.map Cap.pvar).zip σs → PiP p.1 = none := by
+      intro p hp
+      obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
+      rw [← e]
+      exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
+    exact .on hk gk hx hpi' hys' hnd hlen
+      (ih₁ hseq'.1 (hsplit.insL_left hL)
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_append_left _ hy))))
+        (fun c hc => hbn c (List.mem_append_left _ hc))
+        (fun Γl Δl hl hg => hexit Γl Δl (.onThen hk hl) hg))
+      (ih₂ hseq'.2 hsplit
+        (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_append_right _ hy))))
+        (fun c hc => hbn c (List.mem_append_right _ hc))
+        (fun Γl Δl hl hg => hexit Γl Δl (.onElse hl) hg))
+  | @group Γ Δ PiB w q sig es B hs hai ha hnd hcaps hw hpw _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    have hcaps' : ∀ w' τ, (w', τ) ∈ pCaps sig es → Pi w' = some τ :=
+      fun w' τ hw' => (hsplit.left_some (hcaps w' τ hw')).1
+    have hfree : ∀ w', w' ∈ w :: (pCaps sig es).map Prod.fst → PiP w' = none := by
+      intro w' hw'
+      rcases List.mem_cons.mp hw' with e | hw'
+      · rw [e]; exact (hsplit.left_some hpw).2
+      · obtain ⟨p, hp, hpw'⟩ := List.mem_map.mp hw'
+        rw [← hpw']
+        exact (hsplit.left_some (hcaps p.1 p.2 hp)).2
+    exact .group hs hai ha hnd hcaps' hw (hsplit.left_some hpw).1
+      (ih hseq (hsplit.eraseL_left hfree) (fun x hx => hbv x (Proc.mem_bv_act hx))
+        (fun c hc => hbn c (Proc.mem_bn_act hc))
+        (fun Γl Δl hl hg => hexit Γl Δl (.group hl) hg))
+  | newce hc hcp hcm h₁ h₂ h₃ _ ih =>
+    intro Pi hseq hsplit hbv hbn hexit
+    exact .newce hc hcp hcm h₁ h₂ h₃
+      (ih hseq hsplit (fun x hx => hbv x hx)
+        (fun c' hc' => hbn c' (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ hc'))))
+        (fun Γl Δl hl hg => hexit Γl Δl (.newce hl) hg))
 
 /-- **Lemma 2(ii) (Composition).** Let `B` be a sequential body with a
 derivation of `O;Γ;Δ;Π_B ⊢ B`, let `dom Π_B ∩ dom Π_P = ∅`, and let `P` be
