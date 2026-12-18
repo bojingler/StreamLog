@@ -39,6 +39,14 @@ placement on `xpu`, the case at 16,384 constants and a contract case with a dens
 `0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
 timed run with CUDA on the Linux machine.
 
+### Changed (0.3.28)
+
+- **ROADMAP, *Decided*, item 37: a tune-in at startup** (the owner, 2026-12-18). Since
+  where a GPU pays depends on the machine (below), `xpu` keeps the GPU first for dense
+  rounds until 1.0, with no fixed size limit; after 1.0 (*Engines that scale*) the runtime
+  measures the CPUs, GPUs and NPUs it finds when it starts and sets the scheduler's basic
+  routing parameters from that.
+
 ### Measured (0.3.28)
 
 - **The dense plan on the Linux machine** (x1: AMD Threadripper PRO 9985WX, 128 threads;
