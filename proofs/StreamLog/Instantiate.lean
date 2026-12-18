@@ -679,9 +679,19 @@ theorem GpuEligible.inst {p : PredSym} (h : GpuEligible D p) : GpuEligible D (p.
   | builtin _ => exact h
   | user _ => exact h
 
-/-- **Lemma 10(a), processes.** If `O;Γ;Δ;Π ⊢ P` then `O;Γσ;Δσ;Πσ ⊢ Pσ`. -/
-theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) {O : VSet} {Γ : Ctx} {Δ : NCtx}
-    {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi P) :
+/-- A payload that is no message type stays one under an instance whose values are none. -/
+theorem Ty.NotMsg.isubst {τ : Ty} (h : τ.NotMsg) {σ : Inst} (hσm : σ.NoMsg) :
+    (τ.isubst σ).NotMsg := by
+  intro a b e
+  cases τ with
+  | param π => exact hσm π a b (by simpa [Ty.isubst] using e)
+  | msg a' b' => exact h a' b' rfl
+  | _ => simp [Ty.isubst] at e
+
+/-- **Lemma 10(a), processes.** If `O;Γ;Δ;Π ⊢ P` then `O;Γσ;Δσ;Πσ ⊢ Pσ`, for an instance
+whose values are value types (no message types, v0.13). -/
+theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) (hσm : σ.NoMsg) {O : VSet} {Γ : Ctx}
+    {Δ : NCtx} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi P) :
     Typed D O (Γ.tsubst σ) (Δ.tsubst σ) (Pi.tsubst σ) (P.tsubst σ) := by
   induction h with
   | nil ho hpi =>
@@ -689,9 +699,9 @@ theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) {O : VSet} {Γ : Ctx} 
       (fun w => PCtx.tsubst_none (hpi w))
   | send hk gk ht gt _ ih =>
     exact .send (hk.inst hD hσ) (Ctx.gr_tsubst.mpr gk) (ht.inst hD hσ) (Ctx.gr_tsubst.mpr gt) ih
-  | recv hk gk hx hpx _ ih =>
+  | recv hk gk hx hpx hτm _ ih =>
     refine .recv (hk.inst hD hσ) (Ctx.gr_tsubst.mpr gk) (Ctx.tsubst_none hx)
-      (PCtx.tsubst_none hpx) ?_
+      (PCtx.tsubst_none hpx) (hτm.isubst hσm) ?_
     rw [← Ctx.tsubst_ext]
     exact ih
   | unify h₁ h₂ _ ih =>
@@ -773,11 +783,11 @@ theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) {O : VSet} {Γ : Ctx} 
       exact PCtx.tsubst_some (hcaps w₀ σ₀ hm₀)
     · rw [← PCtx.tsubst_eraseL]
       exact ih
-  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen hτm _ ih =>
     refine .recvc (τ := τ.isubst σ) (σs := σs.map (Ty.isubst σ)) ?_ (Ctx.gr_tsubst.mpr gk)
       (Ctx.tsubst_none hx) (PCtx.tsubst_none hpx)
       (fun y hy => ⟨Ctx.tsubst_none (hys y hy).1, PCtx.tsubst_none (hys y hy).2⟩) hnd
-      (by rw [List.length_map]; exact hlen) ?_
+      (by rw [List.length_map]; exact hlen) (hτm.isubst hσm) ?_
     · rcases hk with hk | hk
       · have := hk.inst hD hσ
         rw [Ty.isubst_ch, Ty.msgOf_isubst] at this
@@ -787,11 +797,11 @@ theorem Typed.inst (hD : D.DataWF) (hσ : InstSubst D σ) {O : VSet} {Γ : Ctx} 
         exact Or.inr this
     · rw [← Ctx.tsubst_ext, ← zip_map_right_eq, ← PCtx.tsubst_insL]
       exact ih
-  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen hτm _ _ ih₁ ih₂ =>
     refine .on (τ := τ.isubst σ) (σs := σs.map (Ty.isubst σ)) ?_ (Ctx.gr_tsubst.mpr gk)
       (Ctx.tsubst_none hx) (PCtx.tsubst_none hpx)
       (fun y hy => ⟨Ctx.tsubst_none (hys y hy).1, PCtx.tsubst_none (hys y hy).2⟩) hnd
-      (by rw [List.length_map]; exact hlen) ?_ ih₂
+      (by rw [List.length_map]; exact hlen) (hτm.isubst hσm) ?_ ih₂
     · rcases hk with hk | hk
       · have := hk.inst hD hσ
         rw [Ty.isubst_ch, Ty.msgOf_isubst] at this
@@ -919,14 +929,14 @@ theorem PureClauseOk.inst (hD : D.DataWF) (hσ : InstSubst D σ) {sig : List (IO
 with the parameters of its signature is well-typed at every instance, the
 payload types of `Ext` being closed. -/
 theorem ProcClauseOk.inst (hD : D.DataWF) (hE : D.ExtClosed) (hσ : InstSubst D σ)
-    {sig : List ParamTy} {ys : List Var} {B : Proc} (h : ProcClauseOk D sig ys B) :
+    (hσm : σ.NoMsg) {sig : List ParamTy} {ys : List Var} {B : Proc} (h : ProcClauseOk D sig ys B) :
     ProcClauseOk D (sig.map (ParamTy.isubst σ)) ys (B.tsubst σ) where
   arity := by rw [h.arity]; simp
   linear := h.linear
   seq := Proc.seq_tsubst σ h.seq
   typed := by
     rw [paramCtx_inst, paramObl_inst, paramProm_inst]
-    have := h.typed.inst hD hσ
+    have := h.typed.inst hD hσ hσm
     rwa [NCtx.tsubst_of_closed hE] at this
 
 end Clauses

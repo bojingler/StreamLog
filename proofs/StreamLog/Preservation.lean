@@ -132,7 +132,7 @@ theorem lstep_preserves {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NC
   | @recv c x Q v q κ hc =>
     have hty' : Typed P.D VSet.empty Γ Δ (Pis i) (.act (.recv (.name c) x) Q) := hty
     cases hty' with
-    | recv hk _ hx hpx hQ =>
+    | recv hk _ hx hpx _ hQ =>
       cases hk with
       | chan hΔc =>
         obtain ⟨τ₀, hΔ₀, hlen, hold⟩ := h.mbox c (v :: q) κ hc
@@ -152,7 +152,7 @@ theorem lstep_preserves {P : Program} (hP : P.Ok) (hmgu : MguTyped P.D) {Δ : NC
   | @inp c x Q v τ hext hv =>
     have hty' : Typed P.D VSet.empty Γ Δ (Pis i) (.act (.recv (.name c) x) Q) := hty
     cases hty' with
-    | recv hk _ hx hpx hQ =>
+    | recv hk _ hx hpx _ hQ =>
       cases hk with
       | chan hΔc =>
         have e₀ := Ty.ch.inj (Option.some.inj ((h.agree c _ hext).symm.trans hΔc))

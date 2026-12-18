@@ -863,7 +863,7 @@ theorem TaskTyped.ren (hV : P.VariantsRen) (hB : BuiltinsOk P) (hI : P.InterpGro
   | waitc c =>
     obtain ⟨⟨x, Q', rfl⟩, hM⟩ := hc
     cases ht with
-    | recv hk _ _ _ _ =>
+    | recv hk _ _ _ _ _ =>
       refine TaskTyped.susp hproc ?_
         (fun Ξ A e => by have e' : Status.waitc c = Status.srch Ξ A := e; cases e')
       show (∃ y Q'', Proc.act (.recv (.name (ν.f c)) (ρ.f x)) (Q'.ren ρ ν) =

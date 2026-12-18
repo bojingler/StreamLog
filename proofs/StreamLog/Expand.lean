@@ -262,10 +262,10 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
         (fun Γl Δl hr hg => hexit Γl Δl
           (hr.same (Ctx.Le.refl _) (fun _ e => e) (fun _ h => Proc.mem_bv_act h)
             (fun _ h => Proc.mem_bn_act h)) hg))
-  | @recv Γ Δ PiB k x τ B hk gk hx hpi _ ih =>
+  | @recv Γ Δ PiB k x τ B hk gk hx hpi hτm _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x Proc.mem_bv_recv)
-    exact .recv hk gk hx hpi'
+    exact .recv hk gk hx hpi' hτm
       (ih hseq hsplit (fun y hy => hbv y (Proc.mem_bv_act hy))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hr hg => hexit Γl Δl
@@ -403,7 +403,7 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
         (fun Γl Δl hr hg => hexit Γl Δl
           (hr.same (Ctx.Le.refl _) (fun _ e => e) (fun _ h => Proc.mem_bv_act h)
             (fun _ h => Proc.mem_bn_act h)) hg))
-  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen _ ih =>
+  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen hτm _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
     have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
@@ -414,14 +414,14 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
       obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
       rw [← e]
       exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
-    exact .recvc hk gk hx hpi' hys' hnd hlen
+    exact .recvc hk gk hx hpi' hys' hnd hlen hτm
       (ih hseq (hsplit.insL_left hL)
         (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
         (fun c hc => hbn c hc)
         (fun Γl Δl hr hg => hexit Γl Δl
           (hr.bind hx List.mem_cons_self
             (fun _ h => List.mem_cons_of_mem _ (List.mem_append_right _ h)) (fun _ h => h)) hg))
-  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen _ _ ih₁ ih₂ =>
+  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen hτm _ _ ih₁ ih₂ =>
     intro Pi hseq hsplit hbv hbn hexit
     have hseq' : B₁.Seq ∧ B₂.Seq := hseq
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
@@ -433,7 +433,7 @@ theorem lemma2_ii_reach (hB : Typed D O Γ Δ PiB B) :
       obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
       rw [← e]
       exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
-    exact .on hk gk hx hpi' hys' hnd hlen
+    exact .on hk gk hx hpi' hys' hnd hlen hτm
       (ih₁ hseq'.1 (hsplit.insL_left hL)
         (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
           (List.mem_append_left _ hy))))
@@ -591,7 +591,7 @@ theorem Typed.subst_id (h : Typed D O Γ Δ Pi P) :
     intro θ hθ
     show Proc.act (.send (k.subst θ) (t.subst θ)) (P.subst θ) = Proc.act (.send k t) P
     rw [hk.subst_id hθ, ht.subst_id hθ, ih hθ]
-  | @recv Γ Δ Pi k x τ P hk _ _ _ _ ih =>
+  | @recv Γ Δ Pi k x τ P hk _ _ _ _ _ ih =>
     intro θ hθ
     show Proc.act (.recv (k.subst θ) x) (P.subst (θ.erase x)) = Proc.act (.recv k x) P
     rw [hk.subst_id hθ, ih (θ := θ.erase x) (Subst.erase_apart_ext hθ)]
@@ -657,12 +657,12 @@ theorem Typed.subst_id (h : Typed D O Γ Δ Pi P) :
     show Proc.act (.sendc (k.subst θ) (t.subst θ) ws) (P.subst θ) = Proc.act (.sendc k t ws) P
     have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)
     rw [ek, ht.subst_id hθ, ih hθ]
-  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ _ ih =>
     intro θ hθ
     show Proc.recvc (k.subst θ) x ys (P.subst (θ.erase x)) = Proc.recvc k x ys P
     have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)
     rw [ek, ih (θ := θ.erase x) (Subst.erase_apart_ext hθ)]
-  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
     intro θ hθ
     show Proc.on (k.subst θ) x ys (P.subst (θ.erase x)) (Q.subst θ) = Proc.on k x ys P Q
     have ek : k.subst θ = k := hk.elim (·.subst_id hθ) (·.subst_id hθ)

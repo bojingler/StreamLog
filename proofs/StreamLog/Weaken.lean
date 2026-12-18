@@ -341,7 +341,7 @@ theorem Typed.bv_fresh (h : Typed D O Γ Δ Pi P) : ∀ y, y ∈ P.bv → Γ y =
   induction h with
   | nil _ _ => intro y hy; rw [Proc.bv_nil] at hy; cases hy
   | send _ _ _ _ _ ih => intro y hy; rw [Proc.bv_send] at hy; exact ih y hy
-  | recv _ _ hx _ _ ih =>
+  | recv _ _ hx _ _ _ ih =>
     intro y hy
     rw [Proc.bv_recv] at hy
     rcases List.mem_cons.mp hy with hy' | hy'
@@ -384,7 +384,7 @@ theorem Typed.bv_fresh (h : Typed D O Γ Δ Pi P) : ∀ y, y ∈ P.bv → Γ y =
     · rw [hy']; exact hx
     · exact (Ctx.ext_eq_none (ih y hy')).1
   | sendc _ _ _ _ _ _ _ _ ih => intro y hy; exact ih y hy
-  | @recvc Γ Δ Pi k x ys τ σs P _ _ hx _ hys _ _ _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P _ _ hx _ hys _ _ _ _ ih =>
     intro y hy
     have hy' : y ∈ x :: (ys ++ P.bv) := hy
     rcases List.mem_cons.mp hy' with e | hy'
@@ -392,7 +392,7 @@ theorem Typed.bv_fresh (h : Typed D O Γ Δ Pi P) : ∀ y, y ∈ P.bv → Γ y =
     · rcases List.mem_append.mp hy' with hy' | hy'
       · exact (hys y hy').1
       · exact (Ctx.ext_eq_none (ih y hy')).1
-  | @on Γ Δ Pi k x ys τ σs P Q _ _ hx _ hys _ _ _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q _ _ hx _ hys _ _ _ _ _ ih₁ ih₂ =>
     intro y hy
     have hy' : y ∈ x :: (ys ++ (P.bv ++ Q.bv)) := hy
     rcases List.mem_cons.mp hy' with e | hy'
@@ -409,7 +409,7 @@ theorem Typed.bn_fresh (h : Typed D O Γ Δ Pi P) : ∀ c, c ∈ P.bn → Δ c =
   induction h with
   | nil _ _ => intro c hc; rw [Proc.bn_nil] at hc; cases hc
   | send _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
-  | recv _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
+  | recv _ _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
   | unify _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
   | bind _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
   | wait _ _ _ _ _ ih => intro c hc; rw [Proc.bn_act] at hc; exact ih c hc
@@ -443,8 +443,8 @@ theorem Typed.bn_fresh (h : Typed D O Γ Δ Pi P) : ∀ c, c ∈ P.bn → Δ c =
     · exact (NCtx.ext_eq_none (ih c' hc')).1
   | ex _ _ _ ih => intro c hc; rw [Proc.bn_ex] at hc; exact ih c hc
   | sendc _ _ _ _ _ _ _ _ ih => intro c hc; exact ih c hc
-  | recvc _ _ _ _ _ _ _ _ ih => intro c hc; exact ih c hc
-  | @on Γ Δ Pi k x ys τ σs P Q _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
+  | recvc _ _ _ _ _ _ _ _ _ ih => intro c hc; exact ih c hc
+  | @on Γ Δ Pi k x ys τ σs P Q _ _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
     intro c hc
     have hc' : c ∈ P.bn ++ Q.bn := hc
     rcases List.mem_append.mp hc' with hc' | hc'
@@ -510,10 +510,10 @@ theorem Typed.weaken (h : Typed D O Γ Δ Pi P) :
       ((ht.weaken hΓ).weaken_names hΔ) (hΓ.gr gt)
       (ih hΓ hΔ (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
-  | @recv Γ Δ Pi k x τ P hk gk hx hpi hP ih =>
+  | @recv Γ Δ Pi k x τ P hk gk hx hpi hτm hP ih =>
     intro Γp Δp hΓ hΔ hbv hbn
     have hx' : Γp x = none := hbv x Proc.mem_bv_recv
-    refine .recv ((hk.weaken hΓ).weaken_names hΔ) (hΓ.gr gk) hx' hpi
+    refine .recv ((hk.weaken hΓ).weaken_names hΔ) (hΓ.gr gk) hx' hpi hτm
       (ih (hΓ.ext x τ .g) hΔ (fun y hy => ?_) (fun c hc => hbn c (Proc.mem_bn_act hc)))
     rw [Ctx.ext_other _ _ (Ctx.ext_eq_none (hP.bv_fresh y hy)).2]
     exact hbv y (Proc.mem_bv_act hy)
@@ -603,25 +603,25 @@ theorem Typed.weaken (h : Typed D O Γ Δ Pi P) :
       (hΓ.gr gk) ((ht.weaken hΓ).weaken_names hΔ) (hΓ.gr gt) hnd hlen hcaps
       (ih hΓ hΔ (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
-  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpi hys hnd hlen hP ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpi hys hnd hlen hτm hP ih =>
     intro Γp Δp hΓ hΔ hbv hbn
     have hx' : Γp x = none := hbv x List.mem_cons_self
     have hys' : ∀ y, y ∈ ys → Γp y = none ∧ Pi (.pvar y) = none := fun y hy =>
       ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩
     refine .recvc (hk.imp (fun h => (h.weaken hΓ).weaken_names hΔ)
         (fun h => (h.weaken hΓ).weaken_names hΔ))
-      (hΓ.gr gk) hx' hpi hys' hnd hlen
+      (hΓ.gr gk) hx' hpi hys' hnd hlen hτm
       (ih (hΓ.ext x _ .g) hΔ (fun y hy => ?_) (fun c hc => hbn c hc))
     rw [Ctx.ext_other _ _ (Ctx.ext_eq_none (hP.bv_fresh y hy)).2]
     exact hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy))
-  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpi hys hnd hlen hP hQ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpi hys hnd hlen hτm hP hQ ih₁ ih₂ =>
     intro Γp Δp hΓ hΔ hbv hbn
     have hx' : Γp x = none := hbv x List.mem_cons_self
     have hys' : ∀ y, y ∈ ys → Γp y = none ∧ Pi (.pvar y) = none := fun y hy =>
       ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩
     refine .on (hk.imp (fun h => (h.weaken hΓ).weaken_names hΔ)
         (fun h => (h.weaken hΓ).weaken_names hΔ))
-      (hΓ.gr gk) hx' hpi hys' hnd hlen
+      (hΓ.gr gk) hx' hpi hys' hnd hlen hτm
       (ih₁ (hΓ.ext x _ .g) hΔ (fun y hy => ?_) (fun c hc => hbn c (List.mem_append_left _ hc)))
       (ih₂ hΓ hΔ (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
           (List.mem_append_right _ hy))))

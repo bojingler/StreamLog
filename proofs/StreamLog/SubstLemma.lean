@@ -287,7 +287,7 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     intro θ Γ' hθ hbv
     exact .send (hθ.hasTy hk) (hθ.gr_subst gk) (hθ.hasTy ht) (hθ.gr_subst gt)
       (ih hθ (fun x hx => hbv x (Proc.mem_bv_act hx)))
-  | @recv Γ Δ Pi k x τ P hk gk hx hpi hP ih =>
+  | @recv Γ Δ Pi k x τ P hk gk hx hpi hτm hP ih =>
     intro θ Γ' hθ hbv
     have hx' : Γ' x = none := hbv x Proc.mem_bv_recv
     have hθx : θ.erase x = θ := Subst.erase_of_none (hθ.fresh hx)
@@ -297,7 +297,7 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
         exact hbv y (Proc.mem_bv_act hy))
     show Typed D (O.act θ) Γ' Δ Pi (.act (.recv (k.subst θ) x) (P.subst (θ.erase x)))
     rw [hθx]
-    exact .recv (hθ.hasTy hk) (hθ.gr_subst gk) hx' hpi hP'
+    exact .recv (hθ.hasTy hk) (hθ.gr_subst gk) hx' hpi hτm hP'
   | unify h₁ h₂ _ ih =>
     intro θ Γ' hθ hbv
     exact .unify (hθ.hasTy h₁) (hθ.hasTy h₂)
@@ -393,7 +393,7 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     intro θ Γ' hθ hbv
     exact .sendc (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) (hθ.hasTy ht) (hθ.gr_subst gt)
       hnd hlen hcaps (ih hθ (fun x hx => hbv x (Proc.mem_bv_act hx)))
-  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpi hys hnd hlen hP ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpi hys hnd hlen hτm hP ih =>
     intro θ Γ' hθ hbv
     have hx' : Γ' x = none := hbv x List.mem_cons_self
     have hθx : θ.erase x = θ := Subst.erase_of_none (hθ.fresh hx)
@@ -406,8 +406,8 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     rw [hθx]
     exact .recvc (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) hx' hpi
       (fun y hy => ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩)
-      hnd hlen hP'
-  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpi hys hnd hlen hP _ ih₁ ih₂ =>
+      hnd hlen hτm hP'
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpi hys hnd hlen hτm hP _ ih₁ ih₂ =>
     intro θ Γ' hθ hbv
     have hx' : Γ' x = none := hbv x List.mem_cons_self
     have hθx : θ.erase x = θ := Subst.erase_of_none (hθ.fresh hx)
@@ -422,7 +422,7 @@ theorem Typed.subst_gen (h : Typed D O Γ Δ Pi P) :
     rw [hθx]
     exact .on (hk.imp hθ.hasTy hθ.hasTy) (hθ.gr_subst gk) hx' hpi
       (fun y hy => ⟨hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy)), (hys y hy).2⟩)
-      hnd hlen hP' hQ'
+      hnd hlen hτm hP' hQ'
   | @group Γ Δ Pi w q sig es P hs hai ha hnd hcaps hw hpw _ ih =>
     intro θ Γ' hθ hbv
     have ha' : PArgs D Δ Γ' sig (es.map (Actual.subst θ)) := ha.subst hθ

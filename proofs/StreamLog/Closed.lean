@@ -54,6 +54,8 @@ theorem κint_ok (D : Decls) : InstSubst D κint := fun _ _ => Ty.NameFree.base 
 
 theorem κint_closed : κint.Closed := fun _ => rfl
 
+theorem κint_noMsg : κint.NoMsg := fun _ _ _ h => by cases h
+
 /-! ### Instances at closed instance substitutions -/
 
 theorem Inst.Closed.comp {σ : Inst} (h : σ.Closed) (σ' : Inst) : (σ'.comp σ).Closed :=
@@ -189,7 +191,7 @@ theorem Typed.close {D : Decls} (hD : D.DataWF) {O : VSet} {Γ : Ctx} {Δ : NCtx
     {P : Proc} (hΓ : Γ.Closed) (hΔ : Δ.Closed) (hPi : Pi.Closed) (h : Typed D O Γ Δ Pi P) :
     Typed D O Γ Δ Pi (P.tsubst κint) ∧ (P.tsubst κint).TClosed := by
   refine ⟨?_, Proc.tsubst_TClosed κint_closed P⟩
-  have := h.inst hD (κint_ok D)
+  have := h.inst hD (κint_ok D) κint_noMsg
   rwa [Ctx.tsubst_of_closed hΓ, hΔ.tsubst_eq, PCtx.tsubst_of_closed hPi] at this
 
 /-- The same for a query: a query typed under contexts of closed types is
@@ -371,7 +373,7 @@ theorem WTW.close {P : Program} (hD : P.D.DataWF) (hE : P.D.ExtClosed) {Δ : NCt
     refine ⟨?_, ht.coh, ht.inv⟩
     obtain ⟨Γ, hU, hP⟩ := ht.proc
     refine ⟨Γ.tsubst κint, hU.tsubst, ?_⟩
-    have := hP.inst hD (κint_ok P.D)
+    have := hP.inst hD (κint_ok P.D) κint_noMsg
     rwa [Proc.TClosed.tsubst_eq κint (hS i t hi)] at this
   empty := fun i hi w => PCtx.tsubst_none (h.empty i hi w)
   disjoint := by
@@ -471,7 +473,7 @@ theorem WTW.closeC {P : Program} (hD : P.D.DataWF) (hE : P.D.ExtClosed) {Δ : NC
   refine ⟨hS i t hi, PCtx.tsubst_closed κint_closed (Pis i), ?_⟩
   obtain ⟨Γ, hU, hP⟩ := (h.tasks i t hi).proc
   refine ⟨Γ.tsubst κint, hU.tsubst, Ctx.tsubst_closed κint_closed Γ, ?_⟩
-  have := hP.inst hD (κint_ok P.D)
+  have := hP.inst hD (κint_ok P.D) κint_noMsg
   rwa [Proc.TClosed.tsubst_eq κint (hS i t hi)] at this
 
 /-- `Δ ⊢ S` of v0.10 (`WT` with closed `Δ`) and closed written types in the

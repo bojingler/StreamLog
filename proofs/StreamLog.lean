@@ -67,3 +67,8 @@ import StreamLog.Dynamic13
 import StreamLog.RegressionDyn13
 import StreamLog.Names13
 import StreamLog.Lemma11
+import StreamLog.ConfigTyping13
+import StreamLog.Settle13
+import StreamLog.RegressionWT13
+import StreamLog.Pres13Aux
+import StreamLog.Preservation13

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.31` (2026-12-18), the thirty-first push after the release `0.3.0`; `0.3.30`
+Version `0.3.32` (2026-12-18), the thirty-second push after the release `0.3.0`; `0.3.31`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -39,7 +39,66 @@ placement on `xpu`, the case at 16,384 constants and a contract case with a dens
 `0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
 timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for every execution
 (the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
-with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11.
+with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11, and
+`0.3.32` its configuration typing and Theorem 1.
+
+### Added (0.3.32)
+
+- **Theorem 1 of v0.13 in Lean** (W6 slice 4c, the third of five parts): a step of a
+  well-typed state of v0.13 gives a well-typed state, in a world that may have grown
+  (`theorem1_13`, `theorem1_13_star`, `proofs/StreamLog/Preservation13.lean`).
+  Hypotheses (P\*): `Program.Ok`, and that the outcome a group reports has the type
+  `std::outcome` (`Program.OutcomesTyped`).
+- **The well-typed state of v0.13** (`ConfigTyping13.lean`), with the promise contexts of
+  the tasks explicit:
+  - typed mailboxes (a channel type `ch(τ ; prom(σ̄))`, ends of the same message type, a
+    queue within its capacity, messages with a value of `τ` and distinct capabilities of
+    the types `σ̄`);
+  - groups that reach `⊤`, capabilities of type `fut(std::outcome)`, marks inherited
+    downwards;
+  - status coherence with the receive, `on` and send forms of v0.13.
+  - **Ownership has three kinds of owner**: every unbound future has exactly one, a task,
+    a message in a queue, or a group. With tasks as the only owners the equation fails,
+    as R36's typing half shows: it is now a checked example (`RegressionWT13.lean`).
+- **The proof has two halves.**
+  - A rule gives a state that is well typed but for one thing: a group may be left without
+    members (`rule13_preserves`). The thirty rules that rewrite one task are in
+    `lstep13_preserves`. R-END, R-PAR, R-SPAWN, R-GROUP, R-ERROR with `err` or `caught`,
+    R-WAKE of a doomed task and R-KILL are the other cases.
+  - Settling restores the members (`settle_wt`, `Settle13.lean`): it ends the groups
+    without members and drops the messages nobody can read, and resolves their futures.
+  - The effect of each kind of rule on the three owners is a lemma of its own
+    (`Pres13Aux.lean`): a send moves capabilities from the task to the message and a
+    receive moves them back. A new group takes the capability of its outcome, and R-ERROR
+    marks channels and groups.
+  - A receive with promises substitutes the message's capabilities for its promise
+    variables. Its typing step (`typed_recv_step`) is Lemma 2(i) with that substitution.
+
+### Fixed (0.3.32)
+
+- **Two gaps in the typing rules of 0.3.30, found by the proof of Theorem 1.** In the
+  rules, a message type `τ ; prom(σ̄)` is a type `msg τ σ̄` whose payload alone, without
+  promises, is `τ` itself. So the rules for receiving could split a channel's message
+  type in two ways. The specification's rule allows only one, since a message type is not
+  a type a value has.
+  - (recv) and (on) of v0.13 could type `c(x ; ).P` on `c : ch(int ; prom(int))` with
+    `x : int ; prom(int)`.
+  - The receive `c(x).P` of v0.12 could do the same on such a channel.
+  - In both cases the received payload is an `int`, so Theorem 1 failed at R-RECV.
+  - The fix: both rules ask that the payload type is not a message type (`Ty.NotMsg`), and
+    instantiation keeps that (`Inst.NoMsg`, a condition on the instances of procedure
+    variants). `RegressionWT13.lean` checks that both receives are now rejected.
+  - No proof of v0.12 needed more than the extra premise. Theorems 2 to 5 and Corollary
+    1.1 are unchanged.
+  - The specification is not affected: this is our encoding of its message types.
+
+### Verified (0.3.32)
+
+- I ran these on the final sources, on studio1. `lake build` builds 152 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant (7,086: 3,374 theorems and 2,803 definitions)
+  finds only `propext`, `Classical.choice` and `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.31)
 
@@ -65,7 +124,7 @@ with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemm
   - The proof needs where the names of a process come from (`Names13.lean`), among them
     that an mgu brings no name its problem lacks.
   - Hypotheses (P\*): the parts of `Δ ⊢ S` that the proof uses (`State13.NamesOk`, to be
-    derived from the configuration typing of v0.13 in the third part), and that procedure
+    derived from the configuration typing of v0.13), and that procedure
     bodies and the rows of `ext(p)` hold no names but those of `Ext` (`Program.NamesOk`).
 
 ### Found (0.3.31)

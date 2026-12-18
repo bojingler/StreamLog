@@ -610,8 +610,8 @@ what failure and capabilities in transit change: Theorem 2 and Theorem 3 are pro
 since `0.3.29` for every execution, by the lifting (L1)–(L3) that gives each one its
 tracking. Next, all of them with failure and capabilities in transit, before `0.4.0`
 (*Decided*, item 38), in five parts: the syntax and typing of v0.13 with every static
-lemma (`0.3.30`); the dynamics of v0.13 with Lemma 11 (`0.3.31`); then Theorem 1;
-Theorem 2; Theorem 3. That completes §6, item 8.
+lemma (`0.3.30`); the dynamics of v0.13 with Lemma 11 (`0.3.31`); its configuration
+typing with Theorem 1 (`0.3.32`); then Theorem 2; Theorem 3. That completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 

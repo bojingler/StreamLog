@@ -561,9 +561,9 @@ theorem Typed.csubst_gen' (h : Typed D O Γ Δ Pi B) :
     exact .send hk gk ht gt
       (ih hρ himg (fun x hx => hr x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
-  | @recv Γ Δ Pi k x τ B hk gk hx hpi _ ih =>
+  | @recv Γ Δ Pi k x τ B hk gk hx hpi hτm _ ih =>
     intro ρ Pi' hρ himg hr hbn
-    exact .recv hk gk hx (himg.pvar_none hpi (hr x Proc.mem_bv_recv))
+    exact .recv hk gk hx (himg.pvar_none hpi (hr x Proc.mem_bv_recv)) hτm
       (ih hρ himg (fun y hy => hr y (Proc.mem_bv_act hy))
         (fun c hc => hbn c (Proc.mem_bn_act hc)))
   | unify h₁ h₂ _ ih =>
@@ -683,7 +683,7 @@ theorem Typed.csubst_gen' (h : Typed D O Γ Δ Pi B) :
     simp only [Prod.map, Prod.mk.injEq, id] at e
     obtain ⟨rfl, rfl⟩ := e
     exact himg.fwd w σ₀ (hcaps w σ₀ hm)
-  | @recvc Γ Δ Pi k x ys τ σs B hk gk hx hpi hys hnd hlen _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs B hk gk hx hpi hys hnd hlen hτm _ ih =>
     intro ρ Pi' hρ himg hr hbn
     have hy : ∀ y, y ∈ ys → Pi (.pvar y) = none := fun y hy => (hys y hy).2
     have hy' : ∀ y, y ∈ ys → Pi' (.pvar y) = none := fun y hyy =>
@@ -707,8 +707,8 @@ theorem Typed.csubst_gen' (h : Typed D O Γ Δ Pi B) :
         rw [PCtx.insL_not_mem hm]
         exact hbn c hc)
     exact .recvc hk gk hx (himg.pvar_none hpi (hr x List.mem_cons_self))
-      (fun y hyy => ⟨(hys y hyy).1, hy' y hyy⟩) hnd hlen hP'
-  | @on Γ Δ Pi k x ys τ σs B Q hk gk hx hpi hys hnd hlen _ _ ih₁ ih₂ =>
+      (fun y hyy => ⟨(hys y hyy).1, hy' y hyy⟩) hnd hlen hτm hP'
+  | @on Γ Δ Pi k x ys τ σs B Q hk gk hx hpi hys hnd hlen hτm _ _ ih₁ ih₂ =>
     intro ρ Pi' hρ himg hr hbn
     have hy : ∀ y, y ∈ ys → Pi (.pvar y) = none := fun y hy => (hys y hy).2
     have hy' : ∀ y, y ∈ ys → Pi' (.pvar y) = none := fun y hyy =>
@@ -736,7 +736,7 @@ theorem Typed.csubst_gen' (h : Typed D O Γ Δ Pi B) :
       (fun z hz => hr z (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ hz))))
       (fun c hc => hbn c (List.mem_append_right _ hc))
     exact .on hk gk hx (himg.pvar_none hpi (hr x List.mem_cons_self))
-      (fun y hyy => ⟨(hys y hyy).1, hy' y hyy⟩) hnd hlen hP' hQ'
+      (fun y hyy => ⟨(hys y hyy).1, hy' y hyy⟩) hnd hlen hτm hP' hQ'
   | @group Γ Δ Pi w q sig es B hs hai ha hnd hcaps hw hpw _ ih =>
     intro ρ Pi' hρ himg hr hbn
     have hcs : ∀ w' τ, (w', τ) ∈ (w, Ty.outcome) :: pCaps sig es → Pi w' = some τ := by

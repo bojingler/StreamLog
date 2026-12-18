@@ -533,14 +533,14 @@ example : ¬ WF OP Ctx.empty PCtx.empty := fun h => h.obl z rfl rfl
 /-- Wrong: read without the scope condition, the rules let a body-local
 binder discharge the obligation by its spelling … -/
 example : Typed D0 OP Ctx.empty Δ₀ PCtx.empty (B ▹ .nil) :=
-  .recv (τ := int) (.chan (by decide)) (gr_name _ _) rfl rfl
+  .recv (τ := int) (.chan (by decide)) (gr_name _ _) rfl rfl (fun _ _ h => by cases h)
     (.nil (fun v h => by subst h; decide) (fun _ => rfl))
 
 /-- … and with `src(w) . 0`, which is the same body, the same test fails. -/
 example : ¬ Typed D0 OP Ctx.empty Δ₀ PCtx.empty (Bw ▹ .nil) := by
   intro h
   cases h with
-  | recv _ _ _ _ h =>
+  | recv _ _ _ _ _ h =>
     cases h with
     | nil ho _ =>
       have hzw : z ≠ w := by decide
@@ -559,7 +559,7 @@ def P₁ : Proc := .act (.send (.name out) (.var z)) .nil
 def P : Proc := .act (.recv (.name src) z) P₁
 
 example : Typed D0 noObl Ctx.empty Δ₀ PCtx.empty P :=
-  .recv (τ := int) (.chan (by decide)) (gr_name _ _) rfl rfl
+  .recv (τ := int) (.chan (by decide)) (gr_name _ _) rfl rfl (fun _ _ h => by cases h)
     (.send (τ := int) (.chan (by decide)) (gr_name _ _) (.var (m := .g) (by decide))
       (gr_var (by decide)) typed_nil)
 
@@ -618,7 +618,7 @@ def Pw : Proc := .act (.recv (.name src) w) P₁
 
 /-- The typing of `P` keeps its binder apart from `dom Γ` only. -/
 example : Typed D0 noObl Γ Δ₀ PCtx.empty P :=
-  .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl
+  .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl (fun _ _ h => by cases h)
     (.unify (τ := str) (.var (m := .u) (by decide)) (.const (by constructor)) typed_nil)
 
 example : ¬ P.BindersApart Γ' := fun h => absurd (h z (by simp [P, Proc.bv, Action.bv])) (by decide)
@@ -738,7 +738,7 @@ step of the body the output is `7`, before any return, in an execution that
 may never return. -/
 example : Typed D0 noObl Γ Δ₀ PCtx.empty (expand [y₀] qBody [.tm (.var x)] P) := by
   refine .unify (τ := int) (.var (m := .u) (by decide)) (.const (by constructor)) ?_
-  refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl ?_
+  refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl (fun _ _ h => by cases h) ?_
   refine .send (τ := int) (.chan (by decide)) (gr_name _ _) (.var (m := .g) (by decide))
     (gr_var (by decide)) typed_nil
 
@@ -754,7 +754,7 @@ example : expand [y₀] qBody [.tm (lit 7)] .nil =
 
 example : Typed D0 noObl Γ Δ₀ PCtx.empty (expand [y₀] qBody [.tm (lit 7)] .nil) := by
   refine .unify (τ := int) (.const (by constructor)) (.const (by constructor)) ?_
-  refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl typed_nil
+  refine .recv (τ := int) (.chan (by decide)) (gr_name _ _) (by decide) rfl (fun _ _ h => by cases h) typed_nil
 
 end R17
 

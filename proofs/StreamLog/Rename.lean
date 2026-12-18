@@ -474,9 +474,9 @@ theorem Typed.ren {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {P : Proc}
     exact .nil (fun x hx => ho (ρ.g x) hx) (fun w => hpi _)
   | send hk gk ht gt _ ih =>
     exact .send (hk.ren ρ ν) ((Ctx.gr_ren ρ ν).mpr gk) (ht.ren ρ ν) ((Ctx.gr_ren ρ ν).mpr gt) ih
-  | @recv Γ Δ Pi k x τ P hk gk hx hpx _ ih =>
+  | @recv Γ Δ Pi k x τ P hk gk hx hpx hτm _ ih =>
     refine .recv (hk.ren ρ ν) ((Ctx.gr_ren ρ ν).mpr gk) (by rw [Ctx.ren_apply]; exact hx)
-      ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
+      ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) hτm ?_
     rw [← Ctx.ren_ext]
     exact ih
   | unify h₁ h₂ _ ih =>
@@ -540,22 +540,22 @@ theorem Typed.ren {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {P : Proc}
       exact hcaps w₀ σ₀ hm₀
     · rw [← PCtx.ren_eraseL]
       exact ih
-  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk gk hx hpx hys hnd hlen hτm _ ih =>
     refine .recvc (hk.imp (·.ren ρ ν) (·.ren ρ ν)) ((Ctx.gr_ren ρ ν).mpr gk)
       (by rw [Ctx.ren_apply]; exact hx) ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
       (List.Pairwise.map ρ.f (fun _ _ hab e => hab (ρ.f_inj e)) hnd)
-      (by rw [List.length_map]; exact hlen) ?_
+      (by rw [List.length_map]; exact hlen) hτm ?_
     · intro y hy
       obtain ⟨y₀, hy₀, rfl⟩ := List.mem_map.mp hy
       exact ⟨by rw [Ctx.ren_apply]; exact (hys y₀ hy₀).1,
         (PCtx.ren_apply ρ ν Pi (.pvar y₀)).trans (hys y₀ hy₀).2⟩
     · rw [← zip_pvar_ren, ← PCtx.ren_insL, ← Ctx.ren_ext]
       exact ih
-  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk gk hx hpx hys hnd hlen hτm _ _ ih₁ ih₂ =>
     refine .on (hk.imp (·.ren ρ ν) (·.ren ρ ν)) ((Ctx.gr_ren ρ ν).mpr gk)
       (by rw [Ctx.ren_apply]; exact hx) ((PCtx.ren_apply ρ ν Pi (.pvar x)).trans hpx) ?_
       (List.Pairwise.map ρ.f (fun _ _ hab e => hab (ρ.f_inj e)) hnd)
-      (by rw [List.length_map]; exact hlen) ?_ ih₂
+      (by rw [List.length_map]; exact hlen) hτm ?_ ih₂
     · intro y hy
       obtain ⟨y₀, hy₀, rfl⟩ := List.mem_map.mp hy
       exact ⟨by rw [Ctx.ren_apply]; exact (hys y₀ hy₀).1,
@@ -688,7 +688,7 @@ structure Program.VariantsOf (P : Program) (cls : Sym → List (List Var × Goal
     (∃ sig₀, P.D.predSig p.sym = some sig₀) ∧ InstSubst P.D p.inst ∧
     ∀ c, c ∈ cs → ∃ c₀, c₀ ∈ cls p.sym ∧ ∃ ρ ν : Ren,
       c = (c₀.1.map ρ.f, (c₀.2.ren ρ ν).tsubst p.inst)
-  proc : ∀ q ys B, P.procVariant q ys B → InstSubst P.D q.inst ∧
+  proc : ∀ q ys B, P.procVariant q ys B → InstSubst P.D q.inst ∧ q.inst.NoMsg ∧
     ∃ ys₀ B₀, P.D.procClause q.sym = some (ys₀, B₀) ∧ ∃ ρ ν : Ren, P.D.ext.ren ν = P.D.ext ∧
       ys = ys₀.map ρ.f ∧ B = (B₀.ren ρ ν).tsubst q.inst
 
@@ -734,10 +734,10 @@ theorem Program.OkC.ok {P : Program} {cls : Sym → List (List Var × Goal)} (h 
     exact ((h.clauses.pred p.sym sig₀ hs c₀ hc₀).ren ρ ν).inst h.dataWF hi
   procOk := by
     intro q ys B hq
-    obtain ⟨hi, ys₀, B₀, hcl, ρ, ν, hν, rfl, rfl⟩ := h.variants.proc q ys B hq
+    obtain ⟨hi, hm, ys₀, B₀, hcl, ρ, ν, hν, rfl, rfl⟩ := h.variants.proc q ys B hq
     obtain ⟨sig₀, hs, hok⟩ := h.clauses.proc q.sym ys₀ B₀ hcl
     exact ⟨sig₀.map (ParamTy.isubst q.inst), ⟨sig₀, hs, hi, rfl⟩,
-      (hok.ren ρ ν hν).inst h.dataWF h.extClosed hi⟩
+      (hok.ren ρ ν hν).inst h.dataWF h.extClosed hi hm⟩
   bulkTyped := h.bulkTyped
   builtins := h.builtins
   aggTyped := h.aggTyped
@@ -755,7 +755,7 @@ the hypothesis `VariantsClosed` of `theorem1_closed` holds. -/
 theorem Program.VariantsOf.closed {P : Program} {cls : Sym → List (List Var × Goal)}
     (h : P.VariantsOf cls) : VariantsClosed P := by
   intro q ys B hq hc
-  obtain ⟨_, ys₀, B₀, _, ρ, ν, _, _, rfl⟩ := h.proc q ys B hq
+  obtain ⟨_, _, ys₀, B₀, _, ρ, ν, _, _, rfl⟩ := h.proc q ys B hq
   exact Proc.tsubst_TClosed hc _
 
 /-- The same for the variants of pure clauses (`PredVariantsClosed`). -/

@@ -477,7 +477,7 @@ theorem Typed.vars_dom {O : VSet} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi
     · rcases ih y hy' with h' | h'
       · exact Or.inl h'
       · exact Or.inr (Proc.mem_bv_act h')
-  | @recv Γ Δ Pi k x τ P hk _ _ _ _ ih =>
+  | @recv Γ Δ Pi k x τ P hk _ _ _ _ _ ih =>
     intro y hy
     have hy' : y ∈ (x :: k.vars) ++ P.vars := hy
     have hhead : x ∈ (Proc.act (.recv k x) P).bv := by
@@ -624,7 +624,7 @@ theorem Typed.vars_dom {O : VSet} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi
     · rcases ih y hy' with h' | h'
       · exact Or.inl h'
       · exact Or.inr (Proc.mem_bv_act h')
-  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk _ _ _ _ _ _ _ _ ih =>
     intro y hy
     have hy' : y ∈ (x :: (ys ++ k.vars)) ++ P.vars := hy
     have hbv : (Proc.recvc k x ys P).bv = x :: (ys ++ P.bv) := rfl
@@ -640,7 +640,7 @@ theorem Typed.vars_dom {O : VSet} {Pi : PCtx} {P : Proc} (h : Typed D O Γ Δ Pi
         · rw [h']; exact Or.inr List.mem_cons_self
         · exact Or.inl h'
       · exact Or.inr (List.mem_cons_of_mem _ (List.mem_append_right _ h'))
-  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
     intro y hy
     have hy' : y ∈ ((x :: (ys ++ k.vars)) ++ P.vars) ++ Q.vars := hy
     have hbv : (Proc.on k x ys P Q).bv = x :: (ys ++ (P.bv ++ Q.bv)) := rfl

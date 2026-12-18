@@ -48,7 +48,7 @@ def Δ₁ : NCtx := NCtx.empty.ext cm (.rcv (.msg int [int]))
 /-- The receive takes the promise into `Π` under `y`, and the body fulfils it. -/
 example : Typed D0 noObl Ctx.empty Δ₁ PCtx.empty P := by
   refine .recvc (τ := int) (σs := [int]) (Or.inr (.rcvEnd rfl)) (gr_name _ _) rfl rfl
-    (fun z hz => ?_) (by decide) rfl ?_
+    (fun z hz => ?_) (by decide) rfl (fun _ _ h => by cases h) ?_
   · rw [List.mem_singleton.mp hz]; exact ⟨rfl, rfl⟩
   refine .bind rfl (.const (by constructor)) (gr_const _ _) (.nil (fun _ h => h.elim) ?_)
   intro v
@@ -63,7 +63,7 @@ example : Typed D0 noObl Ctx.empty Δ₁ PCtx.empty P := by
 example : ¬ Typed D0 noObl Ctx.empty Δ₁ PCtx.empty (.recvc (.name cm) x [y] .nil) := by
   intro h
   cases h with
-  | @recvc _ _ _ _ _ _ _ σs _ _ _ _ _ _ _ hlen hP =>
+  | @recvc _ _ _ _ _ _ _ σs _ _ _ _ _ _ _ hlen _ hP =>
     cases σs with
     | nil => cases hlen
     | cons σ σs' =>
@@ -90,7 +90,7 @@ example : ¬ Typed D0 noObl Ctx.empty Δ₂ PCtx.empty (.recvc (.name cp) x [] .
   intro h
   have e' : Δ₂ cp = some (.snd int) := rfl
   cases h with
-  | recvc hk _ _ _ _ _ _ _ =>
+  | recvc hk _ _ _ _ _ _ _ _ =>
     rcases hk with hk | hk
     · cases hk with
       | chan e => rw [e'] at e; cases e

@@ -291,7 +291,7 @@ theorem Typed.obl_vars {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx}
   induction h with
   | nil ho _ => exact fun x hx => Or.inl (ho x hx)
   | send _ _ _ _ _ ih => exact fun x hx => (ih x hx).imp id Proc.mem_vars_act_right
-  | recv _ _ _ _ _ ih =>
+  | recv _ _ _ _ _ _ ih =>
     intro x hx
     rcases ih x hx with h | h
     · rcases Ctx.isG_ext_or h with h | e
@@ -351,14 +351,14 @@ theorem Typed.obl_vars {D : Decls} {O : VSet} {Γ : Ctx} {Δ : NCtx} {Pi : PCtx}
       · exact Or.inr (by rw [e]; exact List.mem_cons_self)
     · exact Or.inr (List.mem_cons_of_mem _ h)
   | sendc _ _ _ _ _ _ _ _ ih => exact fun x hx => (ih x hx).imp id Proc.mem_vars_act_right
-  | recvc _ _ _ _ _ _ _ _ ih =>
+  | recvc _ _ _ _ _ _ _ _ _ ih =>
     intro x hx
     rcases ih x hx with h | h
     · rcases Ctx.isG_ext_or h with h | e
       · exact Or.inl h
       · exact Or.inr (by rw [e]; exact List.mem_append_left _ List.mem_cons_self)
     · exact Or.inr (List.mem_append_right _ h)
-  | on _ _ _ _ _ _ _ _ _ ih₁ _ =>
+  | on _ _ _ _ _ _ _ _ _ _ ih₁ _ =>
     intro x hx
     rcases ih₁ x hx with h | h
     · rcases Ctx.isG_ext_or h with h | e

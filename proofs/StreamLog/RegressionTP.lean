@@ -690,7 +690,7 @@ def S' : State :=
   ⟨fun _ => none, setAt (fun _ => none) c (some ([], 1)), setAt S.T i₀ (some ⟨Q, .run⟩)⟩
 
 theorem typed : Typed Dd VSet.empty Ctx.empty NCtx.empty PCtx.empty P₃₀ :=
-  .newc rfl (.recv (.chan rfl) (gr_name _ _) rfl rfl
+  .newc rfl (.recv (.chan rfl) (gr_name _ _) rfl rfl (fun _ _ h => by cases h)
     (.ex rfl rfl (.unify (.var (m := .u) rfl) (.var (m := .g) rfl) typed_nil)))
 
 /-- With only "every type in `Δ` is closed" (v0.10), the state is well-typed
@@ -766,7 +766,7 @@ theorem not_typed_closed {O : VSet} {Γ : Ctx} {Δ' : NCtx} {Pi : PCtx} (hΔ : �
   have h' : Typed Dd O Γ Δ' Pi (.act (.recv (.name c) y)
       (.ex x (.param nα) (.act (.unify (.var x) (.var y)) .nil))) := h
   cases h' with
-  | @recv _ _ _ _ _ τ _ hk _ _ _ hR =>
+  | @recv _ _ _ _ _ τ _ hk _ _ _ _ hR =>
     cases hk with
     | chan hc =>
       cases hR with
@@ -795,7 +795,7 @@ theorem not_wt_closed (Δ' : NCtx) (hΔ : Δ'.Closed) : ¬ WT Pd Δ' S' := by
 /-- Without the closedness of `Δ` the successor's task is typed, in the world
 `c : ch(⋄α)`. -/
 example : Typed Dd VSet.empty Ctx.empty (NCtx.empty.ext c (.ch (.param nα))) PCtx.empty Q :=
-  .recv (.chan rfl) (gr_name _ _) rfl rfl
+  .recv (.chan rfl) (gr_name _ _) rfl rfl (fun _ _ h => by cases h)
     (.ex rfl rfl (.unify (.var (m := .u) rfl) (.var (m := .g) rfl) typed_nil))
 
 end R30

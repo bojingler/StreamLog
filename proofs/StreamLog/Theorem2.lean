@@ -213,7 +213,7 @@ theorem progress_run {P : Program} (hP : P.Ok) (hpv : ProcVariantsExist P)
         · exact loc (LStep.out hE hu0)
     | recv k x =>
       cases hty with
-      | recv hk hgk _ _ _ =>
+      | recv hk hgk _ _ _ _ =>
         obtain ⟨c, rfl, hcase⟩ := hw.chan_pos hU hk hgk
         rcases hcase with ⟨q, κ, hM, _⟩ | hE
         · cases q with

@@ -1269,7 +1269,7 @@ theorem TGood.own (hP : P.Ok) (hxs : ∀ x, x ∈ Term.varsL outs → x ∈ xs)
     | @recv c x B₁ v q κ hc =>
       obtain ⟨Γ, hU, hty, hr, hpv, hfut⟩ := hinv
       cases hty with
-      | recv hk _ hx _ hQ =>
+      | recv hk _ hx _ _ hQ =>
         cases hk with
         | chan hΔc =>
           obtain ⟨τ₀, hΔ₀, _, hold⟩ := hw.mbox c (v :: q) κ hc
@@ -1281,7 +1281,7 @@ theorem TGood.own (hP : P.Ok) (hxs : ∀ x, x ∈ Term.varsL outs → x ∈ xs)
     | @inp c x B₁ v τ' he hv =>
       obtain ⟨Γ, hU, hty, hr, hpv, hfut⟩ := hinv
       cases hty with
-      | recv hk _ hx _ hQ =>
+      | recv hk _ hx _ _ hQ =>
         cases hk with
         | chan hΔc =>
           have e₀ := Ty.ch.inj (Option.some.inj ((hw.agree c _ he).symm.trans hΔc))

@@ -368,7 +368,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
       fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
     exact .send (hk.restrictL k1) ((Ctx.gr_restrictL k1).mpr hgk) (ht.restrictL k2)
       ((Ctx.gr_restrictL k2).mpr hgt) (ih k3 hO)
-  | @recv Γ Δ Pi k x τ P hk hgk hx hpx _ ih =>
+  | @recv Γ Δ Pi k x τ P hk hgk hx hpx hτm _ ih =>
     intro ks hks hO
     have k1 : ∀ y, y ∈ k.vars → y ∈ ks :=
       fun y hy => hks y (by simp [Proc.vars, Action.vars, hy])
@@ -376,7 +376,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
     have k3 : ∀ y, y ∈ P.vars → y ∈ ks :=
       fun y hy => hks y (by simp [Proc.vars, Action.vars, hy])
     refine .recv (hk.restrictL k1) ((Ctx.gr_restrictL k1).mpr hgk)
-      (Ctx.restrictL_eq_none hx) hpx ?_
+      (Ctx.restrictL_eq_none hx) hpx hτm ?_
     rw [← Ctx.restrictL_ext k2]
     exact ih k3 hO
   | @unify Γ Δ Pi t₁ t₂ τ P h₁ h₂ _ ih =>
@@ -484,7 +484,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
       fun x hx => hks x (by simp [Proc.vars, Action.vars, hx])
     exact .sendc (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
       (ht.restrictL k2) ((Ctx.gr_restrictL k2).mpr hgt) hnd hlen hcaps (ih k3 hO)
-  | @recvc Γ Δ Pi k x ys τ σs P hk hgk hx hpx hys hnd hlen _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P hk hgk hx hpx hys hnd hlen hτm _ ih =>
     intro ks hks hO
     have k1 : ∀ y, y ∈ k.vars → y ∈ ks :=
       fun y hy => hks y (by simp [Proc.vars, hy])
@@ -493,10 +493,10 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
       fun y hy => hks y (by simp [Proc.vars, hy])
     refine .recvc (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
       (Ctx.restrictL_eq_none hx) hpx
-      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen ?_
+      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen hτm ?_
     rw [← Ctx.restrictL_ext k2]
     exact ih k3 hO
-  | @on Γ Δ Pi k x ys τ σs P Q hk hgk hx hpx hys hnd hlen _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q hk hgk hx hpx hys hnd hlen hτm _ _ ih₁ ih₂ =>
     intro ks hks hO
     have k1 : ∀ y, y ∈ k.vars → y ∈ ks :=
       fun y hy => hks y (by simp [Proc.vars, hy])
@@ -507,7 +507,7 @@ theorem Typed.restrictL (h : Typed D O Γ Δ Pi P) :
       fun y hy => hks y (by simp [Proc.vars, hy])
     refine .on (hk.imp (·.restrictL k1) (·.restrictL k1)) ((Ctx.gr_restrictL k1).mpr hgk)
       (Ctx.restrictL_eq_none hx) hpx
-      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen ?_ (ih₂ k4 hO)
+      (fun y hy => ⟨Ctx.restrictL_eq_none (hys y hy).1, (hys y hy).2⟩) hnd hlen hτm ?_ (ih₂ k4 hO)
     rw [← Ctx.restrictL_ext k2]
     exact ih₁ k3 hO
   | @group Γ Δ Pi w q sig es P hs hall ha hnd hcaps hw hpw _ ih =>

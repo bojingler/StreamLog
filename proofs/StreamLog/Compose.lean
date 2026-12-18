@@ -228,7 +228,7 @@ theorem lemma2_iii (h : Typed D O Γ Δ Pi P) : ∀ v, v ∈ P.fcaps ↔ Pi v �
     intro v
     rw [Proc.mem_fcaps_act, Action.caps_send, mem_nil_or]
     exact ih v
-  | recv _ _ _ _ _ ih =>
+  | recv _ _ _ _ _ _ ih =>
     intro v
     rw [Proc.mem_fcaps_act, Action.caps_recv, mem_nil_or]
     exact ih v
@@ -312,7 +312,7 @@ theorem lemma2_iii (h : Typed D O Γ Δ Pi P) : ∀ v, v ∈ P.fcaps ↔ Pi v �
     show v ∈ ws ∨ (Pi.eraseL ws) v ≠ none ↔ Pi v ≠ none
     rw [e]
     exact PCtx.mem_or_eraseL hcaps v
-  | @recvc Γ Δ Pi k x ys τ σs P _ _ _ _ hys _ _ _ ih =>
+  | @recvc Γ Δ Pi k x ys τ σs P _ _ _ _ hys _ _ _ _ ih =>
     intro v
     show v ∈ P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar) ↔ Pi v ≠ none
     rw [List.mem_filter, ih v]
@@ -327,7 +327,7 @@ theorem lemma2_iii (h : Typed D O Γ Δ Pi P) : ∀ v, v ∈ P.fcaps ↔ Pi v �
         exact hv (List.of_mem_zip hp).1
       rw [PCtx.insL_of_not_mem hv']
       simp [hv]
-  | @on Γ Δ Pi k x ys τ σs P Q _ _ _ _ hys _ _ _ _ ih₁ ih₂ =>
+  | @on Γ Δ Pi k x ys τ σs P Q _ _ _ _ hys _ _ _ _ _ ih₁ ih₂ =>
     intro v
     show v ∈ P.fcaps.filter (fun w => w ∉ ys.map Cap.pvar) ++ Q.fcaps ↔ Pi v ≠ none
     rw [List.mem_append, List.mem_filter, ih₁ v, ih₂ v]
@@ -506,10 +506,10 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       (ih hseq hsplit (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.send hl) hg))
-  | @recv Γ Δ PiB k x τ B hk gk hx hpi _ ih =>
+  | @recv Γ Δ PiB k x τ B hk gk hx hpi hτm _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x Proc.mem_bv_recv)
-    exact .recv hk gk hx hpi'
+    exact .recv hk gk hx hpi' hτm
       (ih hseq hsplit (fun y hy => hbv y (Proc.mem_bv_act hy))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.recv hk hl) hg))
@@ -619,7 +619,7 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       (ih hseq (hsplit.eraseL_left hfree) (fun x hx => hbv x (Proc.mem_bv_act hx))
         (fun c hc => hbn c (Proc.mem_bn_act hc))
         (fun Γl Δl hl hg => hexit Γl Δl (.sendc hl) hg))
-  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen _ ih =>
+  | @recvc Γ Δ PiB k x ys τ σs B hk gk hx hpi hys hnd hlen hτm _ ih =>
     intro Pi hseq hsplit hbv hbn hexit
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
     have hys' : ∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none := fun y hy =>
@@ -630,12 +630,12 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
       rw [← e]
       exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
-    exact .recvc hk gk hx hpi' hys' hnd hlen
+    exact .recvc hk gk hx hpi' hys' hnd hlen hτm
       (ih hseq (hsplit.insL_left hL)
         (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _ hy)))
         (fun c hc => hbn c hc)
         (fun Γl Δl hl hg => hexit Γl Δl (.recvc hk hl) hg))
-  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen _ _ ih₁ ih₂ =>
+  | @on Γ Δ PiB k x ys τ σs B₁ B₂ hk gk hx hpi hys hnd hlen hτm _ _ ih₁ ih₂ =>
     intro Pi hseq hsplit hbv hbn hexit
     have hseq' : B₁.Seq ∧ B₂.Seq := hseq
     have hpi' : Pi (.pvar x) = none := hsplit.eq_none hpi (hbv x List.mem_cons_self)
@@ -647,7 +647,7 @@ theorem lemma2_ii_strong (hB : Typed D O Γ Δ PiB B) :
       obtain ⟨y, hy, e⟩ := List.mem_map.mp (List.of_mem_zip hp).1
       rw [← e]
       exact hbv y (List.mem_cons_of_mem _ (List.mem_append_left _ hy))
-    exact .on hk gk hx hpi' hys' hnd hlen
+    exact .on hk gk hx hpi' hys' hnd hlen hτm
       (ih₁ hseq'.1 (hsplit.insL_left hL)
         (fun y hy => hbv y (List.mem_cons_of_mem _ (List.mem_append_right _
           (List.mem_append_left _ hy))))

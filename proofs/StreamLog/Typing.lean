@@ -387,6 +387,14 @@ def Ty.msgOf (τ : Ty) : List Ty → Ty
   | [] => τ
   | σ :: σs => .msg τ (σ :: σs)
 
+/-- `τ` is no message type: a payload is a value type (§1.2), so the decomposition of a
+message type `τ ; prom(σ̄)` into payload and promises is unique. -/
+def Ty.NotMsg (τ : Ty) : Prop := ∀ a b, τ ≠ .msg a b
+
+/-- An instance substitution whose values are no message types (they are value types,
+§1.9). -/
+def Inst.NoMsg (σ : Inst) : Prop := ∀ π, (σ π).NotMsg
+
 /-- v0.13: the prelude type `std::outcome` of the future that a group resolves. -/
 def Ty.outcome : Ty := .data "std::outcome" []
 
@@ -398,6 +406,7 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
       Typed D O Γ Δ Pi P → Typed D O Γ Δ Pi (.act (.send k t) P)
   | recv {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {k : Term} {x : Var} {τ : Ty} {P : Proc} :
       HasTy D Δ Γ k (.ch τ) → Γ.gr k → Γ x = none → Pi (.pvar x) = none →
+      τ.NotMsg →
       Typed D O (Γ.ext x τ .g) Δ Pi P → Typed D O Γ Δ Pi (.act (.recv k x) P)
   | unify {Γ : Ctx} {Δ : NCtx} {Pi : PCtx} {t₁ t₂ : Term} {τ : Ty} {P : Proc} :
       HasTy D Δ Γ t₁ τ → HasTy D Δ Γ t₂ τ →
@@ -468,7 +477,7 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
       (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) → Γ.gr k →
       Γ x = none → Pi (.pvar x) = none →
       (∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none) → (x :: ys).Nodup →
-      ys.length = σs.length →
+      ys.length = σs.length → τ.NotMsg →
       Typed D O (Γ.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs)) P →
       Typed D O Γ Δ Pi (.recvc k x ys P)
   /-- v0.13 (on): as (recv) for the then-branch; the else-branch, at the end of the
@@ -478,7 +487,7 @@ inductive Typed (D : Decls) (O : VSet) : Ctx → NCtx → PCtx → Proc → Prop
       (HasTy D Δ Γ k (.ch (τ.msgOf σs)) ∨ HasTy D Δ Γ k (.rcv (τ.msgOf σs))) → Γ.gr k →
       Γ x = none → Pi (.pvar x) = none →
       (∀ y, y ∈ ys → Γ y = none ∧ Pi (.pvar y) = none) → (x :: ys).Nodup →
-      ys.length = σs.length →
+      ys.length = σs.length → τ.NotMsg →
       Typed D O (Γ.ext x τ .g) Δ (Pi.insL ((ys.map Cap.pvar).zip σs)) P →
       Typed D O Γ Δ Pi Q →
       Typed D O Γ Δ Pi (.on k x ys P Q)
