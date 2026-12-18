@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.3.27`, twenty-seven pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.28`, twenty-eight pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
@@ -146,8 +146,9 @@ on the device (`streamlog plan` says `dense, n = …`). Timed on the M4 Max (202
 `streamlog bench --dense`): on `cores` its rounds are 22 to 31 times faster than the joins
 at 1,024 and 2,048 constants, and from 2,048 (random) or 4,096 (ring) constants on the joins
 no longer fit under the engine's row limit while the dense plan finishes in seconds; the
-GPU is the fastest device from 4,096 constants on, `cores` below. Details in the CHANGELOG
-(0.3.27).
+GPU is the fastest device from 4,096 constants on, `cores` below; on the Linux machine (RTX
+4090, CUDA) the GPU is level with `cores` up to 512 constants and faster from 1,024 on (3 to
+4 times at 4,096 and 8,192). Details in the CHANGELOG (0.3.27, 0.3.28).
 
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |

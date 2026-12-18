@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.27` (2026-12-18), the twenty-seventh push after the release `0.3.0`; `0.3.26` to
+Version `0.3.28` (2026-12-18), the twenty-eighth push after the release `0.3.0`; `0.3.27` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -36,7 +36,38 @@ which corrects erratum E6, and puts the browser page online; `0.3.24` replays ev
 `0.3.25` begins the dense relations of W5 (A8): the device primitive `product` and the
 dense plan of `ext(p)`; `0.3.26` adds the Apple Neural Engine for its products, their
 placement on `xpu`, the case at 16,384 constants and a contract case with a dense closure;
-`0.3.27` measures the dense plan against the joins in a timed run.
+`0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
+timed run with CUDA on the Linux machine.
+
+### Measured (0.3.28)
+
+- **The dense plan on the Linux machine** (x1: AMD Threadripper PRO 9985WX, 128 threads;
+  NVIDIA RTX 4090), timed 2026-12-18 11:55–12:02 under ManyTalk's `LINUX-MEASURING`, the
+  machine idle (load 0.00 at the start); the same command and build as on the M4 Max
+  (`0.3.27`), the median of 5; the raw output is kept with the plans. Rounds alone (the
+  whole of `ext(p)` in brackets):
+
+  | Graph, n | joins, `cores` | dense, `cores` | dense, `opencl` | dense, `cuda` |
+  | --- | --- | --- | --- | --- |
+  | ring, 512 | 0.148 s (0.197) | 0.005 s (0.026) | 0.007 s (0.029) | 0.004 s (0.026) |
+  | ring, 1024 | 1.524 s (1.700) | 0.021 s (0.076) | 0.015 s (0.071) | 0.012 s (0.062) |
+  | ring, 2048 | 11.598 s (12.716) | 0.091 s (0.335) | 0.047 s (0.295) | 0.041 s (0.276) |
+  | ring, 4096 | over the row limit | 0.447 s (1.493) | 0.159 s (1.123) | 0.142 s (1.116) |
+  | ring, 8192 | over the row limit | 2.675 s (6.707) | 0.704 s (4.876) | 0.668 s (4.439) |
+  | random, 1024 | 1.113 s (1.202) | 0.012 s (0.053) | 0.011 s (0.055) | 0.008 s (0.051) |
+  | random, 4096 | over the row limit | 0.315 s (1.216) | 0.111 s (0.928) | 0.094 s (0.948) |
+  | random, 8192 | over the row limit | 1.644 s (5.190) | 0.399 s (3.967) | 0.377 s (3.793) |
+
+  The dense plan's rounds on `cores` are 73 times faster than the joins at 1024 constants
+  and 127 times at 2048 (on this machine the joins are five to six times slower than on the
+  M4 Max). The GPU is level with `cores` up to 512 constants and faster from 1024 on: 1.75
+  times at 1024, 2.2 times at 2048, 3 to 4 times at 4096 and 8192 (rounds). So where the GPU
+  starts to pay depends on the machine: from about 1024 constants here, from about 4096 on
+  the M4 Max, where the GPU's fixed cost per product is higher against faster cores. With
+  the GPU first, as `xpu` places the products, the M4 Max loses at most about 30
+  milliseconds below 2048 constants, while a threshold of 4096 would cost this machine up to
+  2.2 times in the rounds at 1024 to 2048. Where the time is seconds, the GPU is the fastest
+  on both machines.
 
 ### Measured (0.3.27)
 
