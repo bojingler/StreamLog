@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
-    Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, evaluate_within, naive,
+    Atom, Dense, Rule, Rules, Site, Slot, evaluate, evaluate_spread, evaluate_within, naive,
 };
 use streamlog_delta::{Cores, Cpu, Host, Parallel};
 
@@ -650,4 +650,89 @@ fn generated_rules_compute_values_too() {
         }
     }
     assert!(computing > 15, "{computing}");
+}
+
+/// A random relation of `n` constants, with each pair in it at `percent` per cent.
+fn random(rng: &mut Rng, n: usize, percent: usize) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            if rng.chance(percent) {
+                out.push(vec![i, j]);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_dense_plan_gives_what_the_joins_give() {
+    // A8: a recursion over a binary relation, its rounds products of bit matrices. The rows,
+    // the rounds and the inferences are those of the joins, on every device; every shape
+    // the plan takes, alone and together, at sizes on both sides of a multiple of 32.
+    let rng = &mut Rng::new(8);
+    let base = || Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("b", &[v(0), v(1)])] };
+    let right = |e: &str| Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: vec![atom("p", &[v(0), v(1)]), atom(e, &[v(1), v(2)])],
+    };
+    // The mirror, with the atoms in the other order.
+    let left = |e: &str| Rule {
+        head: atom("p", &[v(5), v(7)]),
+        body: vec![atom("p", &[v(6), v(7)]), atom(e, &[v(5), v(6)])],
+    };
+    let square = || Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: vec![atom("p", &[v(0), v(1)]), atom("p", &[v(1), v(2)])],
+    };
+    let shapes: Vec<(&str, Vec<Rule>)> = vec![
+        ("right", vec![base(), right("e")]),
+        ("left", vec![base(), left("e")]),
+        ("square", vec![base(), square()]),
+        ("all three", vec![base(), right("e"), left("f"), square()]),
+    ];
+    for n in [1usize, 5, 31, 33, 70] {
+        for percent in [3, 20, 60] {
+            for (what, rules) in &shapes {
+                let (b, e, f) =
+                    (random(rng, n, percent / 2 + 1), random(rng, n, percent), random(rng, n, percent));
+                fn as_refs(r: &[Vec<usize>]) -> Vec<&[usize]> {
+                    r.iter().map(|x| x.as_slice()).collect()
+                }
+                let (b, e, f) = (as_refs(&b), as_refs(&e), as_refs(&f));
+                let mut dense =
+                    program(&[("b", 2, &b), ("e", 2, &e), ("f", 2, &f)], &[("p", 2)], rules.clone());
+                dense.dense = Dense::Always;
+                let joins = Rules { dense: Dense::Never, ..dense.clone() };
+                let expected = evaluate(&Cpu, &joins).unwrap();
+                assert_eq!(expected.ext, naive(&joins).unwrap(), "{what}, n = {n}");
+                for (device, found) in [
+                    ("cpu", evaluate(&Cpu, &dense)),
+                    ("cores", evaluate(&Cores::with(3, 1), &dense)),
+                    ("host", evaluate(&Parallel(Host), &dense)),
+                    ("spread", spread(&dense)),
+                ] {
+                    let found = found.unwrap();
+                    assert_eq!(
+                        found, expected,
+                        "{what}, n = {n}, {percent}%, {device}: rows, rounds or inferences"
+                    );
+                    let took =
+                        found.components.iter().find(|c| c.preds == [Symbol::new("p")]).and_then(|c| c.dense);
+                    assert!(took.is_some(), "{what}, n = {n}, {device}: the dense plan was not taken");
+                }
+            }
+        }
+    }
+    // Not the form: a constant, a test, a third atom, a head with one variable twice.
+    let constant_in_body = Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: vec![atom("p", &[v(0), v(1)]), atom("e", &[v(1), c(0)]), atom("e", &[c(0), v(2)])],
+    };
+    let mut other =
+        program(&[("b", 2, &[&[0, 1]]), ("e", 2, &[&[1, 0]])], &[("p", 2)], vec![base(), constant_in_body]);
+    other.dense = Dense::Always;
+    let found = evaluate(&Cpu, &other).unwrap();
+    assert_eq!(found.ext, naive(&other).unwrap());
+    assert!(found.components.iter().all(|c| c.dense.is_none()), "a rule of another form keeps the joins");
 }

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.24` (2026-12-17), the twenty-fourth push after the release `0.3.0`; `0.3.23` to
+Version `0.3.25` (2026-12-18), the twenty-fifth push after the release `0.3.0`; `0.3.24` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -33,6 +33,53 @@ programs that must run (W7), and cancellable timers to the module `host`.
 the record of programs with v0.13's ends and groups (C39).
 `0.3.22` adds the inspector on the command line, `0.3.23` takes specification v0.13.2,
 which corrects erratum E6, and puts the browser page online; `0.3.24` replays every program and adds the agent of the *Outlook*.
+`0.3.25` begins the dense relations of W5 (A8): the device primitive `product` and the
+dense plan of `ext(p)`.
+
+### Changed (0.3.25)
+
+- **README, *What the language has*: one line per entry**, each linked to its section of the
+  new `docs/features.md`, which holds the detailed descriptions the entries used to carry
+  (the owner, 2026-12-18), and gains the entry the list lacked: failure and capabilities
+  (v0.13: channel ends that close, promises in messages, groups).
+
+### Verified (0.3.25)
+
+- `device check` with `sl_product` and the dense rounds, and the tests of `streamlog-delta`'s
+  devices and evaluations: on an RTX 4090 under Linux (`cuda`, `opencl`, `host`, `cores`,
+  `xpu`), on two RTX 5090 under Windows (`cuda`, `cuda:1`, `opencl`, `cores`), and on an
+  Apple M3 Ultra (`metal`, `cores`, `xpu`). All green. On x1, `verify-linux.sh all`: fmt, clippy, 381
+  tests, 366 cases on PIM and every device, PSI 356, every device check, 14
+  generated-program tests, loom (clippy after grouping a hex literal's digits).
+
+### Added (0.3.25)
+
+- **The device primitive `product`** (A8, W5; `docs/device-abi.md`): the Boolean product of
+  two bit matrices of `n` constants, `n` rows of `⌈n/32⌉` elements whose bits read in order
+  are the columns in canonical order. On `cpu` as the oracle, on `cores` by rows over the
+  threads, and as the seventeenth kernel, `sl_product`, one index per element of the
+  result, on `host`, Metal, OpenCL and CUDA. `device check` compares it with `cpu` at sizes
+  on both sides of a multiple of 32, sparse and dense, with the padding bits of both inputs
+  set at random; two new injected faults (a row of the second matrix one too far, the
+  padding of the result left) are caught (29 faults).
+- **The dense plan of `ext(p)`**: a component of one binary predicate whose recursive
+  clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)` or
+  `p(x, z) :- p(x, y), p(y, z)` (two products a round, `Δ·P ∨ P·Δ`, so that it stays
+  semi-naive) evaluates the base clauses as the joins do, then each round as products on
+  the device and the new pairs, those not known, on the host. Its constants are numbered
+  in the order of their codes, so the bits come back as rows in canonical order without a
+  sort. Rows, rounds and inferences are those of the joins: an inference is counted for
+  every pair a join would have produced. `Rules::dense`: by default the plan is taken for
+  256 to 16,384 constants with at least one pair in 32 among the rows multiplied;
+  `streamlog plan` and `--bulk-report` say `dense, n = …`. No speed is claimed before the
+  timed run.
+- Tests: the three shapes alone and together, at 1 to 70 constants and three densities, on
+  `cpu`, `cores`, the host kernels and spread over the three, equal to the joins in rows,
+  rounds and inferences, and the plan taken; a rule of another form keeps the joins; an
+  injected fault (the square without `P·Δ`) is caught. `device check` runs a dense round
+  every tenth round, forced dense, against the definition and the joins.
+- Not yet: the Neural Engine through Core ML, a case at 16,384 constants, the placement of
+  dense rounds (GPU, then the Neural Engine, then `cores`), and the timed run.
 
 ### Verified (0.3.24)
 

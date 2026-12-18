@@ -23,7 +23,7 @@
 
 use crate::device::{
     ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, arith_of, check_arith, check_reduce, check_tests,
-    group_starts, need, operand_of, passes, request_of,
+    group_starts, need, operand_of, passes, product_rows, request_of,
 };
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -748,5 +748,19 @@ impl Device for Cores {
             return Err("arith: a result does not fit in 32 bits".into());
         }
         Ok((results, flags))
+    }
+
+    /// Whole rows of the result in each part, so that no element is written by two threads.
+    fn product(&self, a: &Vec<u32>, b: &Vec<u32>, n: usize) -> Res<Vec<u32>> {
+        let w = n.div_ceil(32);
+        need("product", a, n * w)?;
+        need("product", b, n * w)?;
+        let mut out = vec![0; n * w];
+        if w == 0 {
+            return Ok(out);
+        }
+        let per = self.size(n);
+        self.each(out.chunks_mut(per * w).collect(), |k, piece| product_rows(a, b, n, k * per, piece));
+        Ok(out)
     }
 }

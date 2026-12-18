@@ -1283,6 +1283,14 @@ component 2 of 2: the query (query)
 cores: 2 components, 6 rounds, 10 rows derived, 12 inferences, 98 µs
 ```
 
+A recursive component that takes the **dense plan** (since 0.3.25, A8) says so under its
+first line: `dense, n = 4096: after the first round, each round is a product of bit
+matrices of 4096 constants`. It is a component of one binary predicate whose recursive
+clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)`, or
+`p(x, z) :- p(x, y), p(y, z)`, with between 256 and 16,384 constants, and with at least one
+pair in 32 among the rows it multiplies. Its rows, its rounds and its inferences are those
+of the joins; only how a round is computed differs.
+
 **What it shows.** The derived predicates the query reaches, by the strongly connected
 components of their dependency graph, in the order they were evaluated; a component is
 recursive if a rule of it reads a predicate of it. Each rule is written as the engine sees
@@ -1866,7 +1874,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.24 (alpha), commit efbfbbd, specification v0.13.2
+streamlog 0.3.25 (alpha), commit bb5fa00, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, xpu
 ```
 

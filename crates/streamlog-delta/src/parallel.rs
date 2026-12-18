@@ -304,6 +304,17 @@ impl<L: Launcher> Device for Parallel<L> {
         let kept = self.filter(&flags, rows, 1, &[EQ, COLUMN, 0, CODE, 1])?;
         Ok((out, kept))
     }
+
+    /// One index per element of the result (`sl_product`).
+    fn product(&self, a: &L::Buffer, b: &L::Buffer, n: usize) -> Res<L::Buffer> {
+        let w = n.div_ceil(32);
+        let out = self.0.alloc(n * w)?;
+        if w == 0 {
+            return Ok(out);
+        }
+        self.launch(Kernel::Product, n * w, &[n, w], &[a, b], &[&out])?;
+        Ok(out)
+    }
 }
 
 /// The launcher that runs the kernels in Rust. A fresh buffer is filled with a value that

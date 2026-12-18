@@ -158,6 +158,7 @@ accepts the length zero.
 | `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
 | `reduce` | A table; the number of key columns; an aggregate; a value column | One row per run of rows with equal keys: the keys, then the count, the sum, the least or the greatest element; and the number of runs |
 | `arith` | A table; an operation; two operands on the host | Per row the result of the operation on two numbers, and flags: 0 where it divides by zero |
+| `product` | Two bit matrices of `n` rows and columns | Their Boolean product: row `i` holds column `j` if some `k` has `(i, k)` in the first and `(k, j)` in the second |
 
 **`filter`** reads a list of five elements per test: the operation (0 `<`, 1 `≤`, 2 `=`,
 3 `≠`) and two operands, each a kind and a value: kind 0 is the column of that number,
@@ -192,6 +193,16 @@ completion), 1 on every other row; the element of a row with flag 0 is unspecifi
 outside −2³¹ … 2³¹ − 2 is an error, never a wrapped value and never a dropped row: the
 integer exists, and the engine has the CPU compute it. An unknown operation, operands that
 are not two, an unknown kind and a column the table does not have are errors too.
+
+**`product`** (since 0.3.25; A8, `plans/0.4-w5-dense.md`) is the step of the dense plan of
+`ext(p)`, where a round of a recursion over a binary relation is a product of bit matrices.
+A bit matrix of `n` columns is `n` rows of `w = ⌈n/32⌉` elements; column `k` of a row is
+bit `k mod 32` of its element `⌊k/32⌋`, the least significant bit first, so that its bits
+read in order are the columns in the canonical order of their codes. Row `i` of the result
+is the OR of the rows `k < n` of the second matrix whose bit is set in row `i` of the first.
+The bits at `n` or beyond (the padding of the last element of a row) are ignored in the
+first matrix and zero in the result, whatever the second matrix holds there. `n = 0` gives
+an empty result; a matrix shorter than `n · w` elements is an error.
 
 The engine builds everything else from these.
 
@@ -266,10 +277,10 @@ that does not accept C ports the kernels by hand and passes the same tests.
 
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
-the result does not depend on the order of the indices. There are sixteen: `sl_match`,
+the result does not depend on the order of the indices. There are seventeen: `sl_match`,
 `sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
 `sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`,
-`sl_filter`, `sl_reduce`, `sl_arith`. The preludes also name a signed 64-bit integer,
+`sl_filter`, `sl_reduce`, `sl_arith`, `sl_product`. The preludes also name a signed 64-bit integer,
 `i64`, in which `sl_reduce` adds up a sum and `sl_arith` computes.
 
 The algorithms built from them are data-parallel and deterministic
@@ -278,7 +289,9 @@ over a permutation that is padded to a power of two, `join` and `difference` by 
 search in a sorted table, the join followed by `scan` and an expansion step, `reduce` by
 `unique` on the key columns, `scan` and `compact` (the first row of every group) and one
 index per group that reads its rows, `arith` by one index per row and `filter` and `scan`
-on its flags (the rows that overflow, then the rows with a result). They are
+on its flags (the rows that overflow, then the rows with a result), `product` by one index
+per element of the result, which reads a row of the first matrix and a column of words of
+the second. They are
 written once, over a small interface that a GPU API implements (`Launcher`: allocate,
 upload, download, read one element, launch a kernel over a grid). A device may replace any
 of them, as long as each primitive returns exactly what the table above says.
@@ -355,9 +368,9 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | `cpu` | The reference device: every primitive in the plainest way, sequentially | The oracle |
 | `host` | The GPU kernels in Rust, on the calling thread | Passes 1 to 5; a test vehicle, not a fast device |
 | `cores` | The primitives on every core of the machine, with CPU algorithms and no kernels | **Conforming** on the development machine (Apple M4 Max, 16 threads, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`. Also on an AMD Threadripper PRO 9985WX under Linux (Ubuntu 26.04, 128 threads) and under Windows 11 (64 threads: Rust sees one processor group): items 1 to 5 passed on 2026-12-09 |
-| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` |
-| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (`OpenCL.dll` on Windows) | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter`. On an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09, again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On an NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01): items 1 to 5 passed on 2026-12-13, and again on 2026-12-16 with `sl_reduce` and `sl_arith`. macOS has deprecated OpenCL |
-| `cuda`, `cuda:1`, … | The kernels through the CUDA driver API and NVRTC, loaded at run time (`nvcuda.dll` and the toolkit's `nvrtc64_*.dll` on Windows); one device per GPU, `cuda` the first | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09, the first time it ran (it was written without the hardware, and nothing in it had to change), again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On two NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01, NVRTC 13.0), as `cuda` and `cuda:1`: items 1 to 5 passed on 2026-12-13 on each, and again on 2026-12-16 with `sl_reduce` and `sl_arith` |
+| `metal` | The kernels on an Apple GPU, through the Objective-C runtime | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter` With `sl_product` (0.3.25), items 1 to 5 passed on 2026-12-18 on an Apple M3 Ultra (macOS 27.0); on the M4 Max not yet |
+| `opencl` | The kernels through the OpenCL library of the system, loaded at run time (`OpenCL.dll` on Windows) | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter`. On an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09, again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On an NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01): items 1 to 5 passed on 2026-12-13, and again on 2026-12-16 with `sl_reduce` and `sl_arith`. macOS has deprecated OpenCL With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on the RTX 5090 |
+| `cuda`, `cuda:1`, … | The kernels through the CUDA driver API and NVRTC, loaded at run time (`nvcuda.dll` and the toolkit's `nvrtc64_*.dll` on Windows); one device per GPU, `cuda` the first | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09, the first time it ran (it was written without the hardware, and nothing in it had to change), again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On two NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01, NVRTC 13.0), as `cuda` and `cuda:1`: items 1 to 5 passed on 2026-12-13 on each, and again on 2026-12-16 with `sl_reduce` and `sl_arith` With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on both RTX 5090, as `cuda` and `cuda:1` |
 | `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be

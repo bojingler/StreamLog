@@ -114,7 +114,11 @@ How to restructure:
   the rows and time of every round; `run --bulk-report` prints the same for the evaluation
   at load on standard error. Atoms are evaluated in the order written: put the most
   selective atom first, and the atom on the recursive predicate after the table that
-  binds its join variable.
+  binds its join variable. A closure over a dense binary relation (256 to 16,384
+  constants, at least one pair in 32) is evaluated as products of bit matrices instead of
+  joins: the plan says `dense, n = …`. Keep such a recursion in that form (`p(x, z) :-
+  p(x, y), e(y, z)`, its mirror, or `p(x, z) :- p(x, y), p(y, z)`, no constants or tests
+  in those clauses) if you want it to qualify; the answers are the same either way.
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays

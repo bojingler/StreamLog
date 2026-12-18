@@ -67,10 +67,13 @@ pub enum Kernel {
     /// result of every row, and its flag: 1 for a result, 0 for a division by zero, 2 for
     /// a result that is no number of 32 bits (`Device::arith`).
     Arith,
+    /// One index per element of the result (`Device::product`). Parameters `[n, w]`;
+    /// inputs the bit matrices `a` and `b`; output their Boolean product.
+    Product,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 16] = [
+    pub const ALL: [Kernel; 17] = [
         Kernel::Match,
         Kernel::ScanStep,
         Kernel::Minus,
@@ -87,6 +90,7 @@ impl Kernel {
         Kernel::Filter,
         Kernel::Reduce,
         Kernel::Arith,
+        Kernel::Product,
     ];
 
     /// The name of the kernel in [`SOURCE`].
@@ -108,6 +112,7 @@ impl Kernel {
             Kernel::Filter => "sl_filter",
             Kernel::Reduce => "sl_reduce",
             Kernel::Arith => "sl_arith",
+            Kernel::Product => "sl_product",
         }
     }
 
@@ -130,6 +135,7 @@ impl Kernel {
             Kernel::Filter => (2, 1),
             Kernel::Reduce => (2, 2),
             Kernel::Arith => (1, 2),
+            Kernel::Product => (2, 1),
         }
     }
 
@@ -137,7 +143,12 @@ impl Kernel {
     pub fn parameters(self) -> usize {
         match self {
             Kernel::Match | Kernel::Minus | Kernel::Compact | Kernel::Iota => 1,
-            Kernel::ScanStep | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
+            Kernel::ScanStep
+            | Kernel::Project
+            | Kernel::Unique
+            | Kernel::Expand
+            | Kernel::Filter
+            | Kernel::Product => 2,
             Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
             Kernel::SortStep | Kernel::Reduce => 5,
             Kernel::Arith => 6,
@@ -435,6 +446,26 @@ KERNEL(sl_arith) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags
     if (flag == 1 && (n < -zero || n > zero - 2)) { flag = 2; }
     dst[g] = flag == 1 ? (u32)(n + zero) : 0;
     flags[g] = flag;
+}
+
+/* product: one index per element of the result, n rows of w = ceil(n / 32) elements. The
+   parameters are n and w. Element j of row i is the OR of element j of every row k of b
+   whose bit k is set in row i of a; the bits of the last element at n or beyond are
+   cleared. */
+KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+{
+    u32 g = GID;
+    u32 n = P[0];
+    u32 w = P[1];
+    if (g >= n * w) { return; }
+    u32 i = g / w;
+    u32 j = g - i * w;
+    u32 c = 0u;
+    for (u32 k = 0u; k < n; k++) {
+        if (((a[i * w + k / 32u] >> (k % 32u)) & 1u) != 0u) { c = c | b[k * w + j]; }
+    }
+    if (j == w - 1u && (n % 32u) != 0u) { c = c & ((1u << (n % 32u)) - 1u); }
+    dst[g] = c;
 }
 
 KERNEL(sl_bounds) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, order), RW_ARG(4, starts), RW_ARG(5, counts) END_ARGS
@@ -823,6 +854,24 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
             }
             outs[0][at(g)] = if flag == 1 { (n + zero) as u32 } else { 0 };
             outs[1][at(g)] = flag;
+        }
+        Kernel::Product => {
+            let (a, b) = (ins[0], ins[1]);
+            let (n, w) = (p[0], p[1]);
+            if g >= n * w {
+                return;
+            }
+            let (i, j) = (g / w, g % w);
+            let mut c = 0;
+            for k in 0..n {
+                if a[at(i * w + k / 32)] >> (k % 32) & 1 == 1 {
+                    c |= b[at(k * w + j)];
+                }
+            }
+            if j == w - 1 && n % 32 != 0 {
+                c &= (1 << (n % 32)) - 1;
+            }
+            outs[0][at(g)] = c;
         }
     }
 }

@@ -204,6 +204,40 @@ pub trait Device: Send + Sync + 'static {
         op: u32,
         operands: &[u32],
     ) -> Res<(Self::Buffer, Self::Buffer)>;
+
+    /// The Boolean product of two `n × n` bit matrices (A8, the dense plan of `ext(p)`):
+    /// each is `n` rows of `w = ⌈n/32⌉` elements, bit `k` of a row in element `k / 32` at
+    /// bit `k % 32`. Row `i` of the result is the OR of the rows `b[k]` for every `k < n`
+    /// whose bit is set in row `i` of `a`. Bits of `a` at `n` or beyond are ignored, and
+    /// those of the result are zero (`product_rows`).
+    fn product(&self, a: &Self::Buffer, b: &Self::Buffer, n: usize) -> Res<Self::Buffer>;
+}
+
+/// The bits of the last element of a row of a bit matrix of `n` columns that are columns.
+pub fn last_mask(n: usize) -> u32 {
+    if n % 32 == 0 { u32::MAX } else { (1u32 << (n % 32)) - 1 }
+}
+
+/// Rows `first ..` of the product of the bit matrices `a` and `b` of `n` columns, into
+/// `out` (whole rows): the plain reading of `Device::product`, shared by the reference
+/// devices.
+pub fn product_rows(a: &[u32], b: &[u32], n: usize, first: usize, out: &mut [u32]) {
+    let w = n.div_ceil(32);
+    if w == 0 {
+        return;
+    }
+    for (r, row) in out.chunks_mut(w).enumerate() {
+        let i = first + r;
+        row.fill(0);
+        for k in 0..n {
+            if a[i * w + k / 32] >> (k % 32) & 1 == 1 {
+                for (x, y) in row.iter_mut().zip(&b[k * w..(k + 1) * w]) {
+                    *x |= *y;
+                }
+            }
+        }
+        row[w - 1] &= last_mask(n);
+    }
 }
 
 /// The operands of an `arith` checked against the table it reads: two, each a kind and a
@@ -619,5 +653,14 @@ impl Device for Cpu {
             }
         }
         Ok((results, flags))
+    }
+
+    fn product(&self, a: &Vec<u32>, b: &Vec<u32>, n: usize) -> Res<Vec<u32>> {
+        let w = n.div_ceil(32);
+        need("product", a, n * w)?;
+        need("product", b, n * w)?;
+        let mut out = vec![0; n * w];
+        product_rows(a, b, n, 0, &mut out);
+        Ok(out)
     }
 }

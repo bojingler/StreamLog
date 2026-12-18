@@ -7,7 +7,7 @@
 //! test suite and from the command line on the hardware at hand.
 
 use crate::columnar::ColumnEngine;
-use crate::datalog::{Aggregate, Atom, Rule, Rules, Slot, evaluate, naive, strata};
+use crate::datalog::{Aggregate, Atom, Dense, Rule, Rules, Slot, evaluate, naive, strata};
 use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
 use crate::engine::{Engine, RowEngine, Rows};
 use crate::request::{Arg, Request};
@@ -254,6 +254,28 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
             ));
         }
     }
+
+    // product (A8): bit matrices at sizes on both sides of a multiple of 32, sparse or dense,
+    // with the padding bits of both inputs set at random (those of `a` are ignored, those
+    // of the result cleared)
+    let n = [0, 1, 31, 32, 33, 64, 100, 257][rng.below(8)].min(most.max(1));
+    let w = n.div_ceil(32);
+    let density = [2, 30, 90][rng.below(3)];
+    let bits = |rng: &mut Rng| -> Vec<u32> {
+        let mut m = vec![0u32; n * w];
+        for (e, x) in m.iter_mut().enumerate() {
+            for bit in 0..32 {
+                let column = (e % w) * 32 + bit;
+                if (column >= n && rng.chance(50)) || (column < n && rng.chance(density)) {
+                    *x |= 1 << bit;
+                }
+            }
+        }
+        m
+    };
+    let (a, b) = (bits(rng), bits(rng));
+    let expected = cpu.product(&a, &b, n)?;
+    same("product", seed, &expected, &d.download(&d.product(&up(&a)?, &up(&b)?, n)?, n * w)?)?;
 
     // arith: columns of numbers, small (zeros among them, so that some rows divide by
     // zero, negative ones for the rounding of a division) or large (so that some results
@@ -641,6 +663,59 @@ fn rules_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// One round of the dense plan (A8): a recursion over random binary relations of a few to
+/// 64 constants, sparse or dense, in the shapes the plan takes (`P · E`, `E · P`, `P · P`,
+/// one or several), with the dense plan forced on the device. The rows must be the
+/// definition's, and the rounds and inferences those of the joins on `cpu`.
+fn dense_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
+    let rng = &mut Rng::new(seed ^ 0x0de5_e0a8);
+    let n = [1, 5, 31, 33, 64][rng.below(5)];
+    let percent = [3, 15, 50][rng.below(3)];
+    let mut rules = Rules { dense: Dense::Always, ..Rules::default() };
+    for t in ["b", "e", "f"] {
+        let mut rows = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                if rng.chance(if t == "b" { percent / 2 + 1 } else { percent }) {
+                    rows.push(vec![constant(i), constant(j)]);
+                }
+            }
+        }
+        rules.tables.insert(Symbol::new(t), rows);
+        rules.arity.insert(Symbol::new(t), 2);
+    }
+    rules.arity.insert(Symbol::new("p"), 2);
+    let var = Slot::Var;
+    let atom = |p: &str, a: usize, b: usize| Atom::new(&Symbol::new(p), vec![var(a), var(b)]);
+    rules.rules.push(Rule { head: atom("p", 0, 1), body: vec![atom("b", 0, 1)] });
+    let shapes = 1 + rng.below(7);
+    if shapes & 1 != 0 {
+        rules.rules.push(Rule { head: atom("p", 0, 2), body: vec![atom("p", 0, 1), atom("e", 1, 2)] });
+    }
+    if shapes & 2 != 0 {
+        rules.rules.push(Rule { head: atom("p", 0, 2), body: vec![atom("p", 1, 2), atom("f", 0, 1)] });
+    }
+    if shapes & 4 != 0 {
+        rules.rules.push(Rule { head: atom("p", 0, 2), body: vec![atom("p", 0, 1), atom("p", 1, 2)] });
+    }
+    let definition = naive(&rules)?;
+    let joins = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() })?;
+    let found = evaluate(d, &rules).map_err(|why| format!("dense ext (seed {seed}): {why}"))?;
+    if found.ext != definition {
+        return Err(format!("dense ext (seed {seed}, n = {n}): the rows of `p` differ from the definition"));
+    }
+    if (found.rounds, found.inferences) != (joins.rounds, joins.inferences) {
+        return Err(format!(
+            "dense ext (seed {seed}, n = {n}): {} inferences in {} rounds on the device, {} in {} by the joins on `cpu`",
+            found.inferences, found.rounds, joins.inferences, joins.rounds
+        ));
+    }
+    if found.components.iter().all(|c| c.dense.is_none()) {
+        return Err(format!("dense ext (seed {seed}, n = {n}): the dense plan was not taken"));
+    }
+    Ok(())
+}
+
 /// Runs `rounds` rounds of every check, with inputs of at most `most` rows. Returns the
 /// number of rounds, or the first difference found.
 pub fn check<D: Device + Clone>(device: &D, seed: u64, rounds: usize, most: usize) -> Result<usize, String> {
@@ -648,6 +723,9 @@ pub fn check<D: Device + Clone>(device: &D, seed: u64, rounds: usize, most: usiz
         primitives_once(device, seed.wrapping_add(round), most)?;
         batches_once(device, seed.wrapping_add(round), most)?;
         rules_once(device, seed.wrapping_add(round))?;
+        if round % 10 == 0 {
+            dense_once(device, seed.wrapping_add(round))?;
+        }
     }
     Ok(rounds)
 }

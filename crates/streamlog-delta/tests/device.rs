@@ -133,7 +133,7 @@ fn the_reference_device_passes_its_own_conformance_tests() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 27] = [
+const FAULTS: [&str; 29] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -161,6 +161,8 @@ const FAULTS: [&str; 27] = [
     "arith takes the right operand for the left",
     "arith drops a row whose result does not fit",
     "arith keeps a row that divides by zero",
+    "product ORs the row of b after the one a names",
+    "product leaves the bits of the result at n or beyond",
 ];
 
 impl Device for Faulty {
@@ -382,6 +384,83 @@ impl Device for Faulty {
             }
         }
         Ok((results, flags))
+    }
+    fn product(&self, a: &Vec<u32>, b: &Vec<u32>, n: usize) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.product(a, b, n)?;
+        let w = n.div_ceil(32);
+        if (self.0 == 27 || self.0 == 28) && w > 0 {
+            for i in 0..n {
+                let row = &mut out[i * w..(i + 1) * w];
+                row.fill(0);
+                for k in 0..n {
+                    if a[i * w + k / 32] >> (k % 32) & 1 == 1 {
+                        let from = if self.0 == 27 { (k + 1) % n } else { k };
+                        for j in 0..w {
+                            row[j] |= b[from * w + j];
+                        }
+                    }
+                }
+                if self.0 == 27 {
+                    row[w - 1] &= streamlog_delta::device::last_mask(n);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The product of bit matrices given as sets of pairs, by its definition.
+fn compose(a: &[(usize, usize)], b: &[(usize, usize)]) -> std::collections::BTreeSet<(usize, usize)> {
+    a.iter()
+        .flat_map(|&(i, k)| b.iter().filter(move |&&(k2, _)| k2 == k).map(move |&(_, j)| (i, j)))
+        .collect()
+}
+
+/// A bit matrix of `n` columns with these pairs set, and every padding bit set as well.
+fn matrix(n: usize, pairs: &[(usize, usize)]) -> Vec<u32> {
+    let w = n.div_ceil(32);
+    let mut m = vec![0; n * w];
+    for i in 0..n {
+        if w > 0 {
+            m[i * w + w - 1] |= !streamlog_delta::device::last_mask(n);
+        }
+    }
+    for &(i, j) in pairs {
+        m[i * w + j / 32] |= 1 << (j % 32);
+    }
+    m
+}
+
+#[test]
+fn product_is_the_composition_of_relations() {
+    // A8: row i of the product holds j when some k has (i, k) in a and (k, j) in b. The
+    // padding bits of the inputs are all set: those of a are ignored, those of the result
+    // cleared.
+    fn on<D: Device<Buffer = Vec<u32>>>(d: &D) {
+        for n in [0usize, 1, 5, 32, 33, 70] {
+            let a: Vec<(usize, usize)> = (0..n).map(|i| (i, (i * 7 + 3) % n.max(1))).collect();
+            let b: Vec<(usize, usize)> =
+                (0..n).flat_map(|i| [(i, (i + 1) % n.max(1)), (i, (i * i) % n.max(1))]).collect();
+            let found = d.product(&matrix(n, &a), &matrix(n, &b), n).unwrap();
+            let expected = compose(&a, &b);
+            let mut clean = matrix(n, &expected.iter().copied().collect::<Vec<_>>());
+            let w = n.div_ceil(32);
+            for i in 0..n {
+                clean[i * w + w - 1] &= streamlog_delta::device::last_mask(n);
+            }
+            assert_eq!(found, clean, "{}, n = {n}", d.name());
+        }
+        assert!(d.product(&vec![0; 3], &vec![0; 4], 4).is_err(), "{}: a matrix too short", d.name());
+    }
+    on(&Cpu);
+    on(&streamlog_delta::Cores::with(3, 1));
+    let host = streamlog_delta::Parallel(streamlog_delta::Host);
+    for n in [0usize, 1, 33, 70] {
+        let a: Vec<(usize, usize)> = (0..n).map(|i| (i, (i * 5 + 1) % n.max(1))).collect();
+        let (ma, mb) = (matrix(n, &a), matrix(n, &a));
+        let expected = Cpu.product(&ma, &mb, n).unwrap();
+        let found = host.product(&host.upload(&ma).unwrap(), &host.upload(&mb).unwrap(), n).unwrap();
+        assert_eq!(host.download(&found, n * n.div_ceil(32)).unwrap(), expected, "host, n = {n}");
     }
 }
 

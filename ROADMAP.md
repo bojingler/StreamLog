@@ -589,7 +589,12 @@ Apple Neural Engine where one is present (macOS 14.4 or later). The engine is re
 through Core ML, which says beforehand where it will run each step, and is used only where
 that plan names it. A test slice on the M4 Max found every result exact on all three; how
 they compare waits for a timed run, with `cores` and the row engine as baselines. As for
-every device, each result equals what `cpu` returns.
+every device, each result equals what `cpu` returns. **Built so far** (`0.3.25`): the device
+primitive `product` on every device (`cpu`, `host`, `cores`, and the kernel `sl_product` on
+Metal, OpenCL and CUDA), and the dense plan of `ext(p)` for the three recursions, with the
+rows, rounds and inferences of the joins; `streamlog plan` names it. Still to come: the
+Neural Engine through Core ML, a case at 16,384 constants, the placement of dense rounds
+on a GPU, then the Neural Engine, then `cores`, and the timed run.
 
 **Proofs.** The process layer, first for the calculus as it is, so that the proof shows
 what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since

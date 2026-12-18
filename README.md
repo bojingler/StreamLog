@@ -49,111 +49,46 @@ main :- S = @gpu all(Y : path(a, Y)), report ! S.
 
 Both syntaxes are defined in [`docs/syntax.md`](docs/syntax.md).
 
-What the language has:
+What the language has, each in a line; [`docs/features.md`](docs/features.md) describes them in detail:
 
-- **Two worlds.** `pred` is pure and backtracks; `proc` is deterministic and has effects.
-  Search is encapsulated: `once`, `if … then … else`, and `all` are the only doors.
-- **Modes and linear promises.** Parameters are inputs (`+`) or outputs (`−`). The right to
-  bind a future (`φ!`) is a linear capability: used exactly once, moved by calls and `spawn`.
-- **Tasks, channels, futures.** `spawn` creates tasks; channels are bounded; a failing task
-  poisons the futures it still owns.
-- **Bulk queries.** `tabled all` and `@gpu all` compute the model of a Datalog fragment
-  bottom-up. `@gpu` is a placement annotation and never changes a result.
-- **Negation, aggregates and relations as values.** A pure clause may negate a call whose
-  arguments are ground, `allowed(U, P, R) :- granted(U, P, R), not denied(U, P, R).`, and
-  aggregate over the answers of a call, `N = count{R | allowed(U, "read", R)}`, with
-  `sum`, `min` and `max` beside `count`, as long as no predicate depends on itself through
-  either (stratification). `tabled all` and `@gpu all` take such rules, integer arithmetic
-  outside recursion, and sets passed as arguments and read with `member`: knowledge that
-  changes is a set value that a task holds, replaces and hands to its queries.
-- **Built-in predicates.** Exact integer arithmetic (`int::add`, `int::sub`, `int::mul`,
-  and `int::div` and `int::mod`, which round toward minus infinity), comparison in the
-  canonical order (`ord::lt`, `ord::le`, `ord::eq`, `ord::ne`), and operations on strings
-  and sets, besides `member` (§1.8). They are pure predicates: a call that has no answer,
-  such as a division by zero, fails its branch of the search. Integers have no size limit,
-  sets can be written in a program (`{2, 1, 2}` is the set `{1, 2}`), and the order tests
-  may be used inside predicates that `@gpu all` evaluates.
-- **Type parameters and the prelude.** `data tree(α) = …`, `pred len : +list(α) × −int`:
-  a declaration is checked once and used at its instances, and a parameter written `⋄α`
-  stands for types without channels and futures, so that it may be compared and put in a
-  set. Every program has `list(α)`, `option(α)` and `pair(α, β)`, and `set::to_list` turns
-  a set into a list in canonical order, over which a sum or any other fold is written. The
-  instances of each clause must be determined; `(nil : list(int))` says which one is
-  meant where nothing else does.
-- **Exact rationals.** The base type `rat`, with literals `1/2`, nine built-ins
-  (`rat::add`, `rat::make`, `rat::floor`, …) and the integers among its values: `4/2` is
-  `2`, written `2` in a trace.
-- **Operators and lists.** `x + 1`, `n div 2`, `q / 3`, `x < y`, `a == b` and `[h | t]`, in
-  both syntaxes. The notation is syntax: the checker expands it into calls of the
-  built-ins, `int::` or `rat::` by the types of the operands, and a condition may be a
-  sequence such as `if edge(x, y) . y > 3 then …`, which becomes a call of a generated
-  predicate. `streamlog fmt --expand` prints what runs.
-- **Patterns and clause sets.** Clause heads take their arguments apart,
-  `app([H | T], M, [H | U]) :- app(T, M, U).`, and a procedure may have several clauses
-  with patterns and guards, `serve(withdraw(N, C), In, B) :- N =< B | …`, the first that
-  applies being taken. The front end proves that the clauses cover every value and that
-  each can apply. `_` is the anonymous variable, and `streamlog check` warns about a named
-  variable used only once.
-- **Qualified names.** A program may give its own names a namespace: `geo::area`,
-  `lists::len`. The namespace is spelling only and opens no scope, so `lists::len` and
-  `len` are two predicates. The namespaces of the built-ins (`int`, `rat`, `string`, `ord`,
-  `set`, `std` and six more) are reserved.
-- **Included files and a standard library.** `:- include("shapes.kl1").` or
-  `include "shapes.sl"` makes a program of several files, in either syntax, each read once;
-  every name is declared in one file, with its clauses. `include listkit` brings in a
-  module of the standard library, written in StreamLog and built into the binary:
-  `listkit` for lists (`listkit::append`, `listkit::msort`, …), `mapkit` for finite maps
-  as sets of pairs, `numkit` for numbers (`numkit::gcd`, `numkit::between`, …), and
-  `host` for the clock, timers, random numbers, arguments, environment variables and
-  files of a run (`host::now`, `host::read_file`, …), which `run` and `ref run` answer.
-- **Tables from files, results to files.** `table edge : −node × −node from "edges.tsv"` reads a table's
-  rows when the program is loaded, decimals such as `12.50` read exactly as rationals:
-  tab-separated, JSON or JSON Lines by the extension, in
-  UTF-8, UTF-16 or UTF-32 by the byte order mark or the declaration, with every bad byte
-  or cell reported at its line and column. `streamlog run … --write report=reach.tsv`
-  writes what a channel sends to a file in the same formats, rationals exact or with
-  `--decimals`, and the file reads back as a table. Program sources may be UTF-16 or
-  UTF-32 too, when they start with a byte order mark. `examples/knowledge/` has the
-  programs of 0.3 on such files (points-to analysis, RDFS closure over FOAF, vulnerable
-  packages, a chart parser, an authorization check with rules that deny, counted triangles,
-  a reachability service whose links change while it answers, and an authorization
-  service whose memberships do), and `public-data/` runs
-  three of them on public data at pinned releases: the RDFS closure of schema.org,
-  RustSec's advisories against a real `Cargo.lock`, and a points-to analysis on the facts
-  Doop generates from a Java program.
-- **Talking to other programs.** `run` and `ref run` read and write the environment's
-  channels one event per line, as text (`out!42`) or with `--io json` as JSON
-  (`{"channel": "out", "value": 42}`, rationals that are no decimal as `{"rat": "1/3"}`).
-  Inputs are read when the run waits, so that a run is reproducible from them, or with
-  `--inputs eager` as soon as a task receives. The module `host` (above) asks the
-  command line for the time, timers, random numbers, arguments and files; environment
-  variables only with `--allow-env`, files only inside the directories of
-  `--allow-read` and `--allow-write`.
-- **Queries at a prompt.** `streamlog query family.kl1 'ancestor(ann, Y)'` prints the
-  answers of a pure query, `Y = bob`, `Y = cid`, …, and without a query a `?-` prompt
-  gives them one at a time, `;` for the next. The query is checked like a clause, and its
-  answers come in the order of the reference machine. `streamlog explain reach.sl
-  'path(a, d)'` shows why an answer of a GPU-eligible predicate holds: the shortest
-  derivation, with every clause and table row located by file and line, negated calls and
-  aggregates included (`¬dst(a)`, `count{y | path(a, y)} = 3` over the rows it counts), and
-  `streamlog plan` how the bulk engine evaluates it: components, joins, and the rows of every round.
-- **Runs you can check.** `streamlog run --record run.rec` records what the parallel
-  runtime did, and `streamlog replay prog.kl1 run.rec` runs the reference machine along it:
-  the run is shown to be one of the specification's executions, or the first step where it
-  is not is named. Both machines name tasks alike (`0.L.s1`), in their reports too. `run
-  --counters` says what a run did (calls per procedure, messages per channel, how often
-  tasks waited), `run --batches` how its bulk queries were batched, and `run --inspect
-  <ms>` where every task stands, while the run goes on.
-- **A workspace for an assistant.** `streamlog mcp` serves the programs of a directory over
-  the Model Context Protocol: check, show, define and remove definitions (a file is written
-  only if the whole program still checks), queries and runs that pause at a budget of steps
-  and go on, live runs that wait for the inputs offered to them and can be inspected task
-  by task between calls, the reference machine one named transition at a time, every
-  interleaving, tests, and a transcript you can watch.
+- **[Two worlds](docs/features.md#two-worlds).** `pred` is pure and backtracks; `proc` is deterministic
+  and has effects; `once`, `if` and `all` are the only doors into a search.
+- **[Modes and linear promises](docs/features.md#modes-and-linear-promises).** Inputs `+`, outputs `−`;
+  the right to bind a future (`φ!`) is used exactly once.
+- **[Tasks, channels, futures](docs/features.md#tasks-channels-futures).** `spawn`, bounded channels, and
+  futures that a failing task poisons.
+- **[Failure and capabilities](docs/features.md#failure-and-capabilities).** Channel ends that close,
+  promises sent in messages, groups of tasks that report how their members ended (v0.13).
+- **[Bulk queries](docs/features.md#bulk-queries).** `tabled all` and `@gpu all`: Datalog bottom-up, on
+  the cores or a GPU; `@gpu` never changes a result.
+- **[Negation, aggregates, relations as values](docs/features.md#negation-aggregates-and-relations-as-values).**
+  Stratified `not`, `count`, `sum`, `min`, `max`; knowledge that changes as a set value.
+- **[Built-in predicates](docs/features.md#built-in-predicates).** Exact integers, strings, sets, and
+  comparison in the canonical order.
+- **[Type parameters and the prelude](docs/features.md#type-parameters-and-the-prelude).** `list(α)`,
+  `option(α)`, `pair(α, β)`; every instance determined.
+- **[Exact rationals](docs/features.md#exact-rationals).** The base type `rat`: `1/2`, and `4/2` is `2`.
+- **[Operators and lists](docs/features.md#operators-and-lists).** `x + 1`, `x < y`, `[h | t]`, expanded
+  into calls of the built-ins.
+- **[Patterns and clause sets](docs/features.md#patterns-and-clause-sets).** Heads that take arguments
+  apart, guards, and coverage checked.
+- **[Qualified names](docs/features.md#qualified-names).** `geo::area`: a namespace that is spelling only.
+- **[Included files and a standard library](docs/features.md#included-files-and-a-standard-library).**
+  `listkit`, `mapkit`, `numkit`, and `host` for the clock, timers and files.
+- **[Tables from files, results to files](docs/features.md#tables-from-files-results-to-files).** TSV,
+  JSON and JSON Lines, read and written exactly; programs on public data.
+- **[Talking to other programs](docs/features.md#talking-to-other-programs).** One event per line, as text
+  or JSON; host services granted on the command line.
+- **[Queries and explanations](docs/features.md#queries-and-explanations).** `streamlog query`, `explain`
+  and `plan`.
+- **[Runs you can check](docs/features.md#runs-you-can-check).** Record and replay on the reference
+  machine, counters, batches, and an inspector.
+- **[A workspace for an assistant](docs/features.md#a-workspace-for-an-assistant).** `streamlog mcp`, over
+  the Model Context Protocol.
 
 ## Status
 
-Version `0.3.24`, twenty-four pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.25`, twenty-five pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines; the proofs of what v0.13 adds to the process layer
@@ -205,7 +140,9 @@ engines are made correct and complete first, and fast after 1.0 (ROADMAP, *After
 and fair work stealing. It also covers the measurements that need them: where a GPU
 pays, and the gigalips. The numbers below are where that work will start, and the tree
 of tasks is one of its benchmarks. One piece comes earlier, as a first take in 0.4:
-dense relations as bit matrices.
+dense relations as bit matrices. Since `0.3.25` a recursion over a binary relation of
+256 to 16,384 constants that is dense enough runs its rounds as products of bit matrices
+on the device (`streamlog plan` says `dense, n = …`); its speed is not measured yet.
 
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |
@@ -619,7 +556,7 @@ the same commit as what they describe.
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
-| `docs/` | What the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
+| `docs/` | What the language and its tools have, in detail (`features.md`); what the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |
 | `editors/` | Syntax highlighting: TextMate grammars of both syntaxes, as an extension that Visual Studio Code loads from the directory |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
