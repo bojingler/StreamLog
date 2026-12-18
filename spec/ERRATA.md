@@ -151,3 +151,25 @@ be late (the reported program is now B46). Where a receive end survives but nobo
 reach it, R-SEND is allowed beside R-SEND-GONE, the message is dropped at once, and a new
 fairness clause (iii) says such sends do not go on for ever (§4.5, R39). §5 lists exactly
 what an implementation may notice late.
+
+## E7 (v0.13.2, §4.2): Lemma 11 forgets the names of `Ext` that a procedure body brings
+
+**Found by** the Lean proof of Lemma 11 (W6 slice 4b, 2026-12-18).
+
+**Statement.** Lemma 11 says that every name of `reach(S')` is in `reach(S)` or is a name
+allocated by the step. Its sketch notes that R-PROC brings the body of a clause, "which has
+no free name but those of `Ext`", and treats that as adding nothing. But a name of `Ext`
+need not be in `reach(S)`: in the state with the one task `emit(1) . 0`, for `emit(n) :-
+out⟨n⟩ . 0` and `out ∈ Ext`, no task holds `out`, so `out ∉ reach(S)`; after R-PROC the
+task is `out⟨1⟩ . 0`, and `out ∈ reach(S')`. `out` is not allocated by the step. So the
+first sentence of the lemma is false as written.
+
+**Consequence.** None for what the lemma is used for. A channel of `Ext` has no mailbox and
+is never closed or abandoned, so the stability of closed and abandoned channels, and the
+empty queue of a closed one, hold as stated. The Lean statement (`lemma11`,
+`proofs/StreamLog/Lemma11.lean`) admits the names of `Ext` as a third case: every name of
+`reach(S')` is in `reach(S)`, was not allocated in `S`, or is a name of `Ext`; the three
+corollaries are proved from it as the specification states them. A possible wording: "…
+is in `reach(S)`, is a name allocated by the step, or is a name of `Ext`."
+
+**Status.** To be reported to the author with W6 slice 4b (register C44).

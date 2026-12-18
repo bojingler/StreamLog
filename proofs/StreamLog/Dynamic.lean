@@ -120,10 +120,15 @@ def Proc.V12 : Proc → Prop
 /-- Task identities. -/
 abbrev Ident := Nat
 
-/-- Errors `e ::= fail | poisoned(e)`. -/
+/-- Errors `e ::= fail | poisoned(e)`, and those of v0.13 (§3.1): `closed` (the end of a
+stream, a send to nobody), `dropped` (a capability in a queue that nobody can read) and
+`aborted` (a member of a failed group). The rules of this file raise only the first two. -/
 inductive Err where
   | fail
   | poisoned (e : Err)
+  | closed
+  | dropped
+  | aborted
   deriving Repr
 
 /-- An entry of the future store: `None | Some(v) | Err(e)`. -/

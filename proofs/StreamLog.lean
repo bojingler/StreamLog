@@ -63,3 +63,7 @@ import StreamLog.Theorem2
 import StreamLog.Theorem3c
 import StreamLog.Corollary11
 import StreamLog.Lifting
+import StreamLog.Dynamic13
+import StreamLog.RegressionDyn13
+import StreamLog.Names13
+import StreamLog.Lemma11

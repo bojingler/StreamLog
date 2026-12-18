@@ -17,8 +17,8 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.30` (2026-12-18), the thirtieth push after the release `0.3.0`; `0.3.29` to
-`0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
+Version `0.3.31` (2026-12-18), the thirty-first push after the release `0.3.0`; `0.3.30`
+to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
@@ -39,7 +39,51 @@ placement on `xpu`, the case at 16,384 constants and a contract case with a dens
 `0.3.27` measures the dense plan against the joins in a timed run, and `0.3.28` adds the
 timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for every execution
 (the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
-with the syntax and typing of v0.13 in Lean.
+with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11.
+
+### Added (0.3.31)
+
+- **The dynamics of v0.13 in Lean** (W6 slice 4b, the second of five parts;
+  `proofs/StreamLog/Dynamic13.lean`). They are step relations of their own beside those of
+  v0.12, over the shared syntax:
+  - states with messages that carry capabilities, mailboxes with a failure mark and the
+    names of their ends, and groups;
+  - reachable names, closed, abandoned and plainly abandoned channels, doomed tasks;
+  - settling, and the rules of §3.3: sends and receives with capabilities, `on`, R-GROUP,
+    R-ERROR with `err` or `caught` and its marks, R-WAKE of a doomed task, R-KILL.
+  - A step is a rule followed by settling. A send and a receive of v0.12 are read as ones
+    without capabilities, so every v0.12 process is a v0.13 process.
+- **Regression cases first** (`RegressionDyn13.lean`): R35, R37, R38 and R39, and the
+  dynamic half of R36, as checked examples. Among them: an end in a queue that nobody can
+  read keeps no channel open; a receiver at a closed channel is woken and fails with
+  `closed`, while one that holds the channel's name is deadlocked as in v0.12; a failed
+  group's future is resolved only when its last member is gone; on a channel that is
+  abandoned but not plainly so, both R-SEND and R-SEND-GONE apply.
+- **Lemma 11** (`Lemma11.lean`): the names reachable after a step were reachable before,
+  were allocated by the step, or are names of `Ext`. So a closed channel stays closed, an
+  abandoned one stays abandoned, and a closed channel with an empty queue keeps it empty.
+  - The proof needs where the names of a process come from (`Names13.lean`), among them
+    that an mgu brings no name its problem lacks.
+  - Hypotheses (P\*): the parts of `Δ ⊢ S` that the proof uses (`State13.NamesOk`, to be
+    derived from the configuration typing of v0.13 in the third part), and that procedure
+    bodies and the rows of `ext(p)` hold no names but those of `Ext` (`Program.NamesOk`).
+
+### Found (0.3.31)
+
+- **Erratum E7** (`spec/ERRATA.md`; register C44, to be reported to the author). Lemma 11
+  says every reachable name after a step was reachable before or was allocated by the
+  step. But R-PROC can bring a name of `Ext` that no task held: `emit(1) . 0` with `emit(n)
+  :- out⟨n⟩ . 0`. The consequences are unaffected, because a channel of `Ext` is never
+  closed or abandoned. The Lean statement admits names of `Ext` as a third case, and the
+  counterexample is checked in `RegressionDyn13.lean`.
+
+### Verified (0.3.31)
+
+- I ran these on the final sources, on studio1. `lake build` builds 142 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant (6,853: 3,209 theorems and 2,752 definitions)
+  finds only `propext`, `Classical.choice` and `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.30)
 
