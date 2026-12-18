@@ -74,3 +74,4 @@ import StreamLog.Pres13Aux
 import StreamLog.Preservation13
 import StreamLog.NamesOk13
 import StreamLog.Progress13
+import StreamLog.Theorem3v13

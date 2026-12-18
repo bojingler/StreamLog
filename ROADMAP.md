@@ -208,8 +208,8 @@ of its own.
   its proposals are decided by a bulk query, refused with their reasons, run as groups,
   rolled back when the tool fails, learned from when they succeed, and its recorded run
   replays on the reference machine. **Missing:** a deadline per call in the same program
-  (the workflow shows it with the host's timers), a budget for a group (not in v0.13), the
-  proof of Theorem 3 for v0.13's process layer (0.4, W6), and sockets (0.4.x). With a host
+  (the workflow shows it with the host's timers), a budget for a group (not in v0.13), and
+  sockets (0.4.x); the proof of Theorem 3 for v0.13's process layer is done (`0.3.35`). With a host
   that reaches a real model it is the same program, and through a bridge to the Model
   Context Protocol the tools that assistants already have become its channels.
 - **What it asks of speed.** Every call of every agent asks what it reaches, over all the
@@ -612,7 +612,7 @@ tracking. Next, all of them with failure and capabilities in transit, before `0.
 (*Decided*, item 38), in five parts: the syntax and typing of v0.13 with every static
 lemma (`0.3.30`); the dynamics of v0.13 with Lemma 11 (`0.3.31`); its configuration
 typing with Theorem 1 (`0.3.32`), from which Lemma 11's hypotheses follow (`0.3.33`);
-Theorem 2 (`0.3.34`); then Theorem 3. That completes §6, item 8.
+Theorem 2 (`0.3.34`); Theorem 3 (`0.3.35`). That completes §6, item 8: **done**.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 

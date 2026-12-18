@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.34` (2026-12-18), the thirty-fourth push after the release `0.3.0`; `0.3.33`
+Version `0.3.35` (2026-12-18), the thirty-fifth push after the release `0.3.0`; `0.3.34`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -41,7 +41,44 @@ timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for ever
 (the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
 with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11, and
 `0.3.32` its configuration typing and Theorem 1, and `0.3.33` derives the hypotheses of
-Lemma 11 from that typing. `0.3.34` proves Theorem 2 for v0.13.
+Lemma 11 from that typing. `0.3.34` proves Theorem 2 for v0.13, and `0.3.35` Theorem 3:
+the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks before `0.4.0`.
+
+### Added (0.3.35)
+
+- **Theorem 3 of v0.13 in Lean** (W6 slice 4e, the last part;
+  `proofs/StreamLog/Theorem3v13.lean`).
+  - (a) A task whose head is a bind `φ! := t` owns `φ!`, and `Φ(φ) = None`
+    (`theorem3_a_13`). No owner of any kind holds a resolved future, so none is bound
+    twice (`theorem3_no_second_bind_13`).
+  - (b) Each unresolved future has exactly one owner holding `φ!`, of three kinds: a task,
+    a message in the queue of a channel that is not abandoned, or a group that has a
+    member (`theorem3_b_13`, and `theorem3_b_13_reach` in every reachable state).
+  - That a queued message is never in an abandoned channel holds after every step
+    (`State13.Settled`). Settling empties those queues and changes no reachable name
+    (`reach_settle`, `settle_settled`).
+  - (c) In a fair maximal execution, a task occurrence that stays in `waitf(φ)` sees `φ`
+    unresolved, with exactly one owner, at every later point (`theorem3_c_13`).
+  - Executions of v0.13 with actors (`AExec13`) carry all three clauses of fairness
+    (§3.7): weak fairness for running tasks, strong fairness for waking, and clause
+    (iii), eventual notice of abandoned channels. The proof uses clause (ii), and that
+    resolution is stable (`tstep13_store_stable`): settling resolves only unbound futures.
+- **The three conditions that v0.13 makes stable** (§3.7, `stable13`): a closed channel
+  stays closed, an abandoned one stays abandoned (Lemma 11), and a doomed task stays
+  doomed while it exists (`doomed_stable`).
+- Hypotheses (P\*): `Program.Ok` and `Program.OutcomesTyped` (from Theorem 1), and
+  `Program.BulkNames` for the stable channels (from Lemma 11).
+- **W6 is complete.** Lemma 11 and Theorems 1, 2 and 3 hold for v0.13, with ends,
+  capabilities in messages and groups, and Theorem 3(c) with clause (iii) of fairness.
+  So §6, item 8 is done for the process layer.
+
+### Verified (0.3.35)
+
+- I ran these on the final sources, on studio1. `lake build` builds 158 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant (7,291: 3,501 theorems and 2,878 definitions)
+  finds only `propext`, `Classical.choice` and `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.34)
 
