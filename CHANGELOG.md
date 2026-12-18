@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.33` (2026-12-18), the thirty-third push after the release `0.3.0`; `0.3.32`
+Version `0.3.34` (2026-12-18), the thirty-fourth push after the release `0.3.0`; `0.3.33`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -41,7 +41,39 @@ timed run with CUDA on the Linux machine. `0.3.29` proves Corollary 1.1 for ever
 (the lifting); the proofs of v0.13 come next, before `0.4.0`, and `0.3.30` begins them
 with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemma 11, and
 `0.3.32` its configuration typing and Theorem 1, and `0.3.33` derives the hypotheses of
-Lemma 11 from that typing.
+Lemma 11 from that typing. `0.3.34` proves Theorem 2 for v0.13.
+
+### Added (0.3.34)
+
+- **Theorem 2 of v0.13 in Lean** (W6 slice 4d, `proofs/StreamLog/Progress13.lean`). In a
+  well-typed state of v0.13, a task in status `run` or `srch` has a step with a program
+  label: `τ`, `c!v`, `c?v`, `err(e)` or `caught(e)` (`theorem2_13`). So R-HALT-δ applies
+  only when every task is suspended (`theorem2_13_dead`).
+  - A doomed task has R-KILL.
+  - A send on `c` or `c⁺` has R-SEND, R-SEND-BLK or R-SEND-GONE. A receive on `c` or `c⁻`
+    has R-RECV, R-RECV-EMPTY or R-RECV-END. `on` has R-ON-RECV, R-ON-EMPTY, R-ON-END or
+    R-ON-ERR.
+  - `group` has R-GROUP, with a fresh task and a fresh group.
+  - A failure is R-ERROR, with `err(e)` outside a group and `caught(e)` in one.
+  - The other cases are those of v0.12.
+  - The position of a send or a receive is a mailbox reached by `c` or by one of its ends,
+    or a channel of `Ext` (`WTW13U.send_pos`, `recv_pos`).
+- Hypotheses (P\*): those of v0.12: `Program.Ok`, `VariantsExist`, `ProcVariantsExist`,
+  `SetValuesExist`, `BulkSetsExist`, `ExtInhabited`, and the binders of distinct tasks
+  apart (`State13.BindersApart`). No new ones.
+  - `ExtInhabited` also gives that an `Ext` channel carries no promises. A value never has
+    a message type, so the payload type of an external channel is not one, and a send or
+    receive on it has no capabilities.
+  - Unlike v0.12's statement, no restriction to a fragment is needed: every construct of
+    v0.13 has its rules here.
+
+### Verified (0.3.34)
+
+- I ran these on the final sources, on studio1. `lake build` builds 156 jobs with no
+  warning. No `sorry`, `admit`, `native_decide` or `axiom` occurs outside `Open.lean`.
+- `Lean.collectAxioms` over every constant (7,234: 3,473 theorems and 2,852 definitions)
+  finds only `propext`, `Classical.choice` and `Quot.sound`.
+- No Rust code changed, only the version; CI runs the Rust builds and tests.
 
 ### Added (0.3.33)
 

@@ -611,8 +611,8 @@ since `0.3.29` for every execution, by the lifting (L1)–(L3) that gives each o
 tracking. Next, all of them with failure and capabilities in transit, before `0.4.0`
 (*Decided*, item 38), in five parts: the syntax and typing of v0.13 with every static
 lemma (`0.3.30`); the dynamics of v0.13 with Lemma 11 (`0.3.31`); its configuration
-typing with Theorem 1 (`0.3.32`), from which Lemma 11's hypotheses follow (`0.3.33`); then
-Theorem 2; Theorem 3. That completes §6, item 8.
+typing with Theorem 1 (`0.3.32`), from which Lemma 11's hypotheses follow (`0.3.33`);
+Theorem 2 (`0.3.34`); then Theorem 3. That completes §6, item 8.
 Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
 lost. It promises an owner and not an answer, so a deadline still needs a timer.
 
