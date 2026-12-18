@@ -1683,7 +1683,9 @@ standard error (*Plans*).
   together, under its name), and outputs per environment channel. Each worker counts in a
   table of its own, so counting adds no lock; without the option the run counts nothing.
   The counts of calls, spawns and messages are fixed by the program wherever its
-  interleavings agree on them; transitions and turns vary with the schedule.
+  interleavings agree on them; transitions and turns vary with the schedule. A run with
+  relation instances adds a line (0.3.37): `streamlog: relation instances: N computed on
+  the device (D by the dense plan), M on the CPU`.
 - **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
   run is held at its workers' next safe points, standard error gets a line `streamlog:
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where
@@ -1890,7 +1892,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.36 (alpha), commit 190f743, specification v0.13.2
+streamlog 0.3.37 (alpha), commit 0440922, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

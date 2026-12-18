@@ -92,7 +92,7 @@ Other calls on `Machine`:
 | `max_tasks` | live tasks before a resource stop | 1,000,000 |
 | `jitter` | `Some(seed)`: random turn lengths, to shake out schedule assumptions in tests | `None` |
 | `batch` | `Some(Policy { size, timeout })` batches `@gpu all`; `None` evaluates each at its own step | size 256, timeout 1 ms |
-| `engine` | `Some(streamlog_devices::engine(name, &code.extensions(), code.instances())?)` evaluates batches on a device (`instances` are the relation instances that requests may name, computed at the request) | `cpu` |
+| `engine` | `Some(streamlog_devices::engine(name, &code.extensions(), code.instances())?)` evaluates batches on a device (`instances` are the relation instances that requests may name, computed at the request on that device; the default engine computes them on the CPU) | `cpu` |
 | `record` | test mode only | `None` |
 | `trace` | keep every visible label for `trace()` (a long run should not) | `false` |
 | `collect` | reclaim unreachable futures and channels when their table has doubled and grown by at least this many; `None` never | 65,536 |

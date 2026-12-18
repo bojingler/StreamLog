@@ -21,8 +21,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use streamlog_core::{Goal, Mode, PredKind, Program, PureClause, Query, Symbol, Term, Var, builtin};
+use streamlog_core::{
+    Goal, MEMBER, Mode, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin,
+};
 use streamlog_delta::Kept;
+use streamlog_delta::datalog::Rules;
 
 /// A relation instance `q[W̄]`: a predicate and the set values at its relation positions,
 /// in order (none for a table or a predicate without them).
@@ -42,6 +45,8 @@ struct Rel {
     inputs: Vec<usize>,
     /// The other positions, whose values the rows hold.
     outputs: Vec<usize>,
+    /// The type of every position, from the signature.
+    types: Vec<Ty>,
     body: Body,
 }
 
@@ -51,7 +56,8 @@ enum Body {
 }
 
 /// The bulk engine reads the instances that requests name from here: their rows are
-/// computed, or read where they are kept, on the CPU.
+/// computed, or read where they are kept, on the CPU; or their rules, which an engine that
+/// computes instances evaluates on its device.
 impl streamlog_delta::Instances for Relations {
     fn inputs(&self, p: &Symbol) -> Option<Vec<usize>> {
         Relations::inputs(self, p).map(<[usize]>::to_vec)
@@ -61,6 +67,10 @@ impl streamlog_delta::Instances for Relations {
         let mut rows: Vec<Vec<Term>> = self.ext_at(p, vs)?.iter().cloned().collect();
         rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
         Ok(Arc::new(rows))
+    }
+
+    fn rules(&self, p: &Symbol, vs: &[Term]) -> Result<Option<(Rules, Symbol)>, String> {
+        Ok(self.instance_rules(p, vs))
     }
 }
 
@@ -88,7 +98,8 @@ impl Relations {
                     }
                     PredKind::Pred => Body::Clauses(prog.clauses.get(&q).cloned().unwrap_or_default()),
                 };
-                preds.insert(q, Rel { inputs, outputs, body });
+                let types = sig.params.iter().map(|(_, t)| t.clone()).collect();
+                preds.insert(q, Rel { inputs, outputs, types, body });
             }
         }
         Relations { preds, kept: Mutex::new(Kept::default()) }
@@ -119,6 +130,104 @@ impl Relations {
     /// The number of relation instances whose extensions are kept.
     pub fn kept(&self) -> usize {
         self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
+    }
+
+    /// `p[V̄]` as rules that the bulk engine evaluates on a device, and the predicate of the
+    /// rules that stands for it. Every instance it uses, transitively, is a predicate of
+    /// its own: `q#k` for an instance with relation positions, numbered in the order of the
+    /// instances, while a table and a predicate without relation positions keep their
+    /// names. Each clause of an instance is a rule, its relation parameters bound to the
+    /// instance's sets and left out with the positions they stand at, and its equations
+    /// solved as at load (`tabled`). Every call of `member` of a set, negated or not, reads
+    /// a table of its own: the elements that match its pattern, by the pattern's variables.
+    ///
+    /// `None` where the rules cannot say what the clauses do: a value that the device does
+    /// not compute (the load leaves such predicates to the CPU too), a `member` of what is
+    /// no set value or by a pattern without variables, a column whose type is not closed,
+    /// or a clause that is not as the bulk engine takes it. [`Relations::ext_at`] computes
+    /// the instance then, and reports what is wrong with it.
+    pub fn instance_rules(&self, p: &Symbol, vs: &[Term]) -> Option<(Rules, Symbol)> {
+        let root: Instance = (p.clone(), vs.to_vec());
+        let graph = self.instances(&root, &Kept::default()).ok()?;
+        self.translate(&root, &graph).ok()
+    }
+
+    fn translate(&self, root: &Instance, graph: &Graph) -> Result<(Rules, Symbol), String> {
+        let names: BTreeMap<&Instance, Symbol> = graph
+            .keys()
+            .enumerate()
+            .map(|(k, inst)| {
+                let name =
+                    if inst.1.is_empty() { inst.0.clone() } else { Symbol::new(&format!("{}#{k}", inst.0)) };
+                (inst, name)
+            })
+            .collect();
+        let mut rules = Rules::default();
+        // The tables of the calls of `member`, made while the clauses are translated.
+        let mut sets: Vec<(Symbol, Elements)> = Vec::new();
+        for (inst, atoms_of_clauses) in graph {
+            let rel = self.rel(&inst.0)?;
+            let name = &names[inst];
+            let types: Vec<Ty> = rel.outputs.iter().map(|&i| rel.types[i].clone()).collect();
+            if !types.iter().all(closed) {
+                return Err(format!("a column of `{}` has a type that is not closed", inst.0));
+            }
+            rules.arity.insert(name.clone(), types.len());
+            rules.types.insert(name.clone(), types);
+            let clauses = match &rel.body {
+                Body::Rows(rows) => {
+                    rules.tables.insert(name.clone(), rows.iter().cloned().collect());
+                    continue;
+                }
+                Body::Clauses(clauses) => clauses,
+            };
+            if crate::tabled::beyond_the_device(clauses, true) {
+                return Err(format!(
+                    "a clause of `{}` makes values that the device does not compute",
+                    inst.0
+                ));
+            }
+            for (clause, atoms) in clauses.iter().zip(atoms_of_clauses) {
+                let env = self.clause_env(clause, inst)?;
+                if env.is_failed() {
+                    continue;
+                }
+                let typed = variable_types(clause, &rel.types);
+                let params: Vec<Term> =
+                    rel.outputs.iter().map(|&i| Term::Var(clause.params[i].clone())).collect();
+                // The instances of the clause's atoms, in the order the translation asks for
+                // them: the order of the body, which is the order of `atoms_of`.
+                let mut used = atoms.iter();
+                let mut rename = |q: &Query| -> Result<Option<(Symbol, Vec<Term>)>, String> {
+                    if q.pred.as_str() == MEMBER {
+                        let table = Symbol::new(&format!("{name}.{}", sets.len()));
+                        let mut table_of = elements(q, &env, &typed)?;
+                        let vars = std::mem::take(&mut table_of.vars);
+                        sets.push((table.clone(), table_of));
+                        return Ok(Some((table, vars)));
+                    }
+                    if builtin(q.pred.as_str()).is_some() {
+                        return Ok(None);
+                    }
+                    let (inst, _) =
+                        used.next().ok_or_else(|| format!("a call of `{}` without its instance", q.pred))?;
+                    let args = self.rel(&q.pred)?.outputs.iter().map(|&i| env.value(&q.args[i])).collect();
+                    Ok(Some((names[inst].clone(), args)))
+                };
+                if let Some(rule) =
+                    crate::tabled::clause_rule(&inst.0, name, &params, &clause.body, &mut rename)?
+                {
+                    rules.rules.push(rule);
+                }
+            }
+        }
+        for (table, Elements { types, rows, .. }) in sets {
+            rules.arity.insert(table.clone(), types.len());
+            rules.types.insert(table.clone(), types);
+            rules.tables.insert(table, rows);
+        }
+        rules.check()?;
+        Ok((rules, names[root].clone()))
     }
 
     fn rel(&self, q: &Symbol) -> Result<&Rel, String> {
@@ -324,6 +433,90 @@ fn atoms_of(g: &Goal) -> Vec<(&Query, bool)> {
         }
         g = rest;
     }
+}
+
+/// Whether a type has no parameter and no unknown in it: the device codes a column by its
+/// type (numbers for `int`, ranks otherwise), so the type must be known.
+fn closed(t: &Ty) -> bool {
+    match t {
+        Ty::Param(..) | Ty::Meta(_) => false,
+        Ty::Data(_, args) | Ty::Ch(_, args) => args.iter().all(closed),
+        Ty::Fut(t) | Ty::Set(t) => closed(t),
+        Ty::Int | Ty::Rat | Ty::Str => true,
+    }
+}
+
+/// The type of every variable of a clause that has one: the parameters, by the signature,
+/// the variables the body declares, and the tuple variables of its aggregates.
+fn variable_types(clause: &PureClause, params: &[Ty]) -> BTreeMap<Var, Ty> {
+    let mut types: BTreeMap<Var, Ty> = clause.params.iter().cloned().zip(params.iter().cloned()).collect();
+    let mut g = &clause.body;
+    loop {
+        g = match g {
+            Goal::True => return types,
+            Goal::Exists(x, ty, rest) => {
+                types.insert(x.clone(), ty.clone());
+                rest
+            }
+            Goal::Agg(a, rest) => {
+                types.extend(a.tuple.iter().cloned());
+                rest
+            }
+            Goal::Unify(_, _, rest) | Goal::Call(_, rest) | Goal::Not(_, rest) => rest,
+        };
+    }
+}
+
+/// The call `member(t, S)` as a table.
+struct Elements {
+    /// The variables of the pattern `t`, in the order they first occur.
+    vars: Vec<Term>,
+    /// Their types.
+    types: Vec<Ty>,
+    /// The values they take in the elements of `S` that match `t`.
+    rows: Vec<Vec<Term>>,
+}
+
+/// The call `member(t, S)` as a table ([`Elements`]). `S` must be a set value under `env`,
+/// and `t` must have a variable.
+fn elements(q: &Query, env: &Env, typed: &BTreeMap<Var, Ty>) -> Result<Elements, String> {
+    let (pattern, set) = match q.args.as_slice() {
+        [pattern, set] => (env.value(pattern), env.value(set)),
+        _ => return Err("`member` takes two arguments".into()),
+    };
+    let Term::Set(members) = &set else {
+        return Err(format!("`member` of `{set}`, which is no set value"));
+    };
+    let mut vars: Vec<Var> = Vec::new();
+    fn collect(t: &Term, vars: &mut Vec<Var>) {
+        match t {
+            Term::Var(x) if !vars.contains(x) => vars.push(x.clone()),
+            Term::Ctor(_, args) | Term::Tup(args) => args.iter().for_each(|a| collect(a, vars)),
+            _ => {}
+        }
+    }
+    collect(&pattern, &mut vars);
+    if vars.is_empty() {
+        return Err(format!("`member` by the pattern `{pattern}`, which has no variable"));
+    }
+    let types: Vec<Ty> = vars
+        .iter()
+        .map(|x| {
+            typed
+                .get(x)
+                .cloned()
+                .filter(closed)
+                .ok_or_else(|| format!("the variable `{x}` has no closed type"))
+        })
+        .collect::<Result<_, _>>()?;
+    let mut rows: BTreeSet<Vec<Term>> = BTreeSet::new();
+    for element in members.iter() {
+        let mut matched = Env::default();
+        if matched.unify(&pattern, element) {
+            rows.insert(vars.iter().map(|x| matched.value(&Term::Var(x.clone()))).collect());
+        }
+    }
+    Ok(Elements { vars: vars.into_iter().map(Term::Var).collect(), types, rows: rows.into_iter().collect() })
 }
 
 /// The strongly connected components of the graph, each after the components it uses

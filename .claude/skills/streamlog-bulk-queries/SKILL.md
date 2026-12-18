@@ -119,7 +119,8 @@ How to restructure:
   joins: the plan says `dense, n = …` and the device of the products. Keep such a
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
   p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
-  the answers are the same either way. On a Mac with Apple silicon, `--device ane` puts
+  the answers are the same either way, and the columns may be constants of a data type,
+  strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. Measured on
   an M4 Max: the dense plan's rounds run 20 to 30 times faster than the joins at 1,000 to
   2,000 constants, and the joins cannot hold such a closure beyond that; for under about
@@ -172,12 +173,19 @@ serve(stop, _).
 main :- service({}).
 ```
 
-The extension of `link` is computed for each set when a query first passes it, on the CPU,
-and matched on the device; it is kept while some task holds the set, so asking again
-about the same links costs nothing, and released once none does, so a service that runs
-long with ever new links does not grow with them. The program above is complete; the
-StreamLog repository has the same service with four nodes, as
-`examples/knowledge/reachability.kl1`, if you have a clone.
+The extension of `link` is computed for each set when a query first passes it: on the
+device when the run names one (`--device cores`, `metal`, `ane`, …), joins and the dense
+plan included, and on the CPU without `--device`. Give large sets a device: the CPU's
+evaluator reads every row of an instance for each call, so a closure over a few hundred
+constants can take minutes there and a fraction of a second on `cores`. `run --counters`
+ends with how many instances were computed on the device, how many of them by the dense
+plan, and how many on the CPU. What is computed is kept while some task holds the set, so
+asking again about the same links costs nothing, and released once none does, so a
+service that runs long with ever new links does not grow with them. The program above is
+complete; the StreamLog repository has the same service with four nodes, as
+`examples/knowledge/reachability.kl1`, and a network exposure service large enough to keep
+a GPU or the Neural Engine busy, as `examples/knowledge/exposure.kl1`, if you have a
+clone.
 
 ## Results
 

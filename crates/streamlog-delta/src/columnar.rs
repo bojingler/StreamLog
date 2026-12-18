@@ -12,17 +12,27 @@
 //!
 //! A predicate whose extension depends on the sets a query passes (relation positions,
 //! specification v0.12, §3.6) has no extension at load. A request on one names an instance
-//! `p[V̄]`: its rows are computed on the CPU when a batch first asks for it
-//! ([`Instances`]), and uploaded as a store of its own, numbered by a dictionary of its
-//! own. A request reads one relation, so codes need to be ranks only within the relation
-//! it reads; the requests of a batch on one store form its plans. The instances are kept,
-//! like their rows on the CPU.
+//! `p[V̄]`: its rows are computed when a batch first asks for it ([`Instances`]), and
+//! uploaded as a store of its own, numbered by a dictionary of its own. A request reads one
+//! relation, so codes need to be ranks only within the relation it reads; the requests of
+//! a batch on one store form its plans. The instances are kept while their sets are alive.
+//!
+//! Where an instance is computed: on the CPU, by the machine that runs the program
+//! ([`Instances::rows`]), unless the engine computes instances itself
+//! ([`ColumnEngine::computing_instances`], the engine of a device a run names). Then the
+//! machine gives the instance as rules ([`Instances::rules`]), and they are evaluated on
+//! this engine's device (`datalog`), joins, closures by the dense plan and all; only the
+//! rows of `p[V̄]` come back. An instance whose rules the machine cannot give is computed on
+//! the CPU as before, and an evaluation that fails on the device is an error of the batch,
+//! which the engine that stands in for the device computes again.
 
+use crate::datalog;
 use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
-use crate::engine::{Engine, Instances, Kept, Rows, instance_of};
+use crate::engine::{Computed, Engine, Instances, Kept, Rows, instance_of};
 use crate::request::{Answer, Arg, Request};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, PoisonError};
 use streamlog_core::{Symbol, Term, canon_cmp};
 
@@ -135,6 +145,12 @@ pub struct ColumnEngine<D: Device> {
     /// The instances that batches asked for, each a store of its own, kept while their sets
     /// are alive.
     kept: Mutex<Kept<Arc<Store<D::Buffer>>>>,
+    /// Whether the instances are computed on this engine's device from the rules the
+    /// machine gives, rather than on the CPU.
+    computes_instances: bool,
+    /// How many instances were computed on the device, how many of those took the dense
+    /// plan, and how many were computed on the CPU.
+    computed: [AtomicUsize; 3],
     /// The most pairs of one plan; a larger batch is evaluated as several plans.
     pub max_pairs: usize,
 }
@@ -176,6 +192,8 @@ impl<D: Device> ColumnEngine<D> {
             load,
             instances: None,
             kept: Mutex::new(Kept::default()),
+            computes_instances: false,
+            computed: [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)],
             max_pairs: MAX_PAIRS,
         })
     }
@@ -183,6 +201,14 @@ impl<D: Device> ColumnEngine<D> {
     /// The engine that also answers requests on the relation instances of `instances`.
     pub fn with_instances(mut self, instances: Option<Arc<dyn Instances>>) -> ColumnEngine<D> {
         self.instances = instances;
+        self
+    }
+
+    /// The engine that computes the relation instances on its own device, from the rules
+    /// that [`Instances::rules`] gives; those it does not give are still computed on the
+    /// CPU.
+    pub fn computing_instances(mut self) -> ColumnEngine<D> {
+        self.computes_instances = true;
         self
     }
 
@@ -215,7 +241,23 @@ impl<D: Device> ColumnEngine<D> {
         let Some(instances) = &self.instances else {
             return Err(format!("`{p}` has no extension: it is not GPU-eligible"));
         };
-        let rows = instances.rows(p, vs)?;
+        let rules = if self.computes_instances { instances.rules(p, vs)? } else { None };
+        let rows = match rules {
+            Some((rules, root)) => {
+                let rules = datalog::Rules { wanted: Some([root.clone()].into()), ..rules };
+                let mut evaluation = datalog::evaluate(&self.device, &rules)
+                    .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
+                self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
+                if evaluation.components.iter().any(|c| c.dense.is_some()) {
+                    self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
+                }
+                Arc::new(evaluation.ext.remove(&root).unwrap_or_default())
+            }
+            None => {
+                self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
+                instances.rows(p, vs)?
+            }
+        };
         let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
         kept.insert(p.clone(), vs.to_vec(), store.clone());
         Ok(store)
@@ -224,6 +266,12 @@ impl<D: Device> ColumnEngine<D> {
     /// The number of relation instances kept on the device.
     pub fn instances_kept(&self) -> usize {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// How the relation instances this engine asked for so far were computed.
+    pub fn instances_computed(&self) -> Computed {
+        let [on_device, dense, on_cpu] = self.computed.each_ref().map(|c| c.load(AtomicOrdering::Relaxed));
+        Computed { on_device, dense, on_cpu }
     }
 
     /// The plans of the requests `(slot, request)` on one store.
@@ -424,5 +472,9 @@ impl<D: Device> Engine for ColumnEngine<D> {
             }
         }
         Ok(answers)
+    }
+
+    fn instances_computed(&self) -> Computed {
+        ColumnEngine::instances_computed(self)
     }
 }

@@ -1648,3 +1648,60 @@ fn the_workflow_meets_its_deadline_or_compensates() {
         assert!(took < std::time::Duration::from_millis(1900), "{machine:?}: the run took {took:?}");
     }
 }
+
+/// Relation values on the device (0.3.37): under `--device`, a relation instance is
+/// computed on that device, its closure by the dense plan once its domain is large enough;
+/// without `--device`, by the machine's own evaluator on the CPU. The exposure service of
+/// the examples at 512 hosts: its trace was established by the joins, with the dense plan
+/// off. At 128 hosts the CPU's evaluator gives what the device gives (at 512 it takes
+/// minutes), and the dense plan is not taken below 256 constants.
+#[test]
+fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_plan() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/knowledge/exposure.kl1");
+    let file = file.to_str().expect("a UTF-8 path");
+    let counted = |options: &[&str], input: &str, expected: &str, computed: &str| {
+        let ran = run(&["run"], file, options, input);
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{options:?} {input}\n{}", ran.stderr);
+        assert!(
+            ran.stderr.contains(&format!("streamlog: relation instances: {computed}\n")),
+            "{}",
+            ran.stderr
+        );
+    };
+    let large = "net?run(8, 64, 20, 3, 1)\n";
+    let trace = "beat!seen(1,384,512)\nbeat!seen(2,384,0)\nbeat!seen(3,384,448)\ndone!3\n";
+    counted(
+        &["--device", "cores", "--counters"],
+        large,
+        trace,
+        "6 computed on the device (6 by the dense plan), 0 on the CPU",
+    );
+    let small = "net?run(8, 16, 20, 4, 1)\n";
+    let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
+    counted(&["--counters"], small, trace, "0 computed on the device (0 by the dense plan), 8 on the CPU");
+    counted(
+        &["--device", "cores", "--counters"],
+        small,
+        trace,
+        "8 computed on the device (0 by the dense plan), 0 on the CPU",
+    );
+    // Two instances of one predicate in one evaluation, each a predicate of its own.
+    let two = program(
+        "two-instances.kl1",
+        ":- data node = a | b | c | d.\n:- ext out : ch(set(node)).\n\
+         :- pred has(+set(node), -node).\nhas(S, X) :- member(X, S).\n\
+         :- pred both(+set(node), +set(node), -node).\nboth(S, T, X) :- has(S, X), has(T, X).\n\
+         main :- A = @gpu all(X : both({b, c}, {a, b}, X)), out ! A.\n",
+    );
+    for (machine, options) in
+        [(&["ref", "run"][..], &[][..]), (&["run"], &[]), (&["run"], &["--device", "cores"])]
+    {
+        let ran = run(machine, &two, options, "");
+        assert_eq!(
+            (ran.status, ran.stdout.as_str()),
+            (0, "out!{b}\n"),
+            "{machine:?} {options:?}\n{}",
+            ran.stderr
+        );
+    }
+}

@@ -101,4 +101,8 @@ impl Engine for Xpu {
         let flight = self.take(batch.len().max(1));
         self.engines[flight.member].evaluate_on(batch)
     }
+
+    fn instances_computed(&self) -> streamlog_delta::Computed {
+        self.engines.iter().map(|e| e.instances_computed()).fold(Default::default(), |a, b| a + b)
+    }
 }

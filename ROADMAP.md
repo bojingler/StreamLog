@@ -579,8 +579,10 @@ and ended tasks stay flat, but every future and channel was kept, and a loop tha
 of each per round reached the limit of 8 GiB in about 25 s. Since `0.3.36` the parallel
 runtime collects them at safe points (*Decided*, item 39), with their numbers from a free
 list, keeps the labels of a run only when asked, and makes a task wait at an output while
-the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. Still to
-come: a run of several days, with the memory sampled every minute, which `0.4.0` waits for.
+the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. The run of
+several days that `0.4.0` waits for began on 2026-12-18 on an M3 Ultra, with the memory
+sampled every minute, and ends on 2026-12-21. Beside it, since `0.3.37`, an application
+keeps the GPU and the Neural Engine at work for the same days (*Decided*, item 40).
 
 Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
 linear recursion runs over a binary relation whose constants are few enough for a matrix,
@@ -608,7 +610,10 @@ joins cannot hold larger dense closures, and the fixed order of `xpu` holds from
 constants on but not below 2,048, where `cores` beats the GPUs. Timed with CUDA on the Linux
 machine with `0.3.28`: there the GPU pays from about 1,024 constants on, so where it starts
 to pay depends on the machine; placement by measured cost stays after 1.0 (*Engines that
-scale*).
+scale*). Since `0.3.37` a relation value's extension is computed on the device a run names
+(`--device`), so its closure takes the dense plan as well, and the plan takes columns of
+numbers as well as ranks: what a program asks of a changing set now runs on the GPU or the
+Neural Engine, not only what it asks of the tables at load.
 
 **Proofs.** The process layer, first for the calculus as it is, so that the proof shows
 what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since
@@ -964,6 +969,15 @@ user and, where it reached the language, by specification v0.11:
     what no task, mailbox or future can reach. The numbers of freed resources are given to
     new ones from a free list, so they never pass the largest live count. And `0.4.0`
     waits for a run of several days in which the memory stays flat.
+40. **Applications on the GPU and the Neural Engine in the run of several days**, decided by
+    the owner on 2026-12-18, who saw the memory run leave both idle: beside it, an
+    application that keeps them at work as an application would, not the device checks in
+    a loop. For it, `0.3.37` computes a relation instance under `@gpu all` on the device a
+    run names, with the dense plan where its shape fits: the follow-up that the design note
+    of 2026-12-16 left open (*Decided*, item 34). Without `--device` the CPU computes it, as
+    before. The application is a network exposure service whose policy changes all the
+    time (`examples/knowledge/exposure.kl1`), one copy on the GPU and one on the Neural
+    Engine. They end with the memory run, so `0.4.0` waits no longer.
 
 ## Standing work
 

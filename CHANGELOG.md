@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.36` (2026-12-18), the thirty-sixth push after the release `0.3.0`; `0.3.35`
+Version `0.3.37` (2026-12-18), the thirty-seventh push after the release `0.3.0`; `0.3.36`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -44,6 +44,84 @@ with the syntax and typing of v0.13 in Lean. `0.3.31` adds its dynamics and Lemm
 Lemma 11 from that typing. `0.3.34` proves Theorem 2 for v0.13, and `0.3.35` Theorem 3:
 the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks before `0.4.0`.
 `0.3.36` reclaims the futures and channels of long runs (W5, the last part; *Decided* 39).
+`0.3.37` computes relation values on the device a run names, and adds the application that
+keeps the GPU and the Neural Engine at work beside the run of several days (*Decided* 40).
+
+### Added (0.3.37)
+
+- **Relation instances computed on the device** (specification v0.12, §3.6; ROADMAP
+  *Decided* 40, the owner's decision of 2026-12-18; the follow-up that the design note of
+  2026-12-16 left open, item 4). Under `--device`, the extension of an instance `p[V̄]`, a
+  predicate with relation positions at the sets a query passes, is computed on that device.
+  Before, the CPU computed every instance (`relations.rs`) and the device only matched the
+  requests against its rows, so an application asking about a changing set never got the
+  device's joins or the dense plan.
+  - The machine gives the instance as rules (`Instances::rules`, `Relations::instance_rules`):
+    every instance it uses is a predicate of its own, the relation parameters are bound to
+    the instance's sets and left out with their positions, and every call of `member` of a
+    set, negated or not, reads a table of the elements that match its pattern. The clauses
+    are translated as at load (`tabled::clause_rule`, now shared).
+  - The engine of a named device (`ColumnEngine::computing_instances`, set by
+    `streamlog_devices::engine` and so for the members of `xpu`) evaluates them on its
+    device, joins, anti-joins, `reduce`, `arith` and the dense plan included, and keeps only
+    the rows of `p[V̄]` (`Rules::wanted`): the closure it reads is never downloaded.
+  - Without `--device` the CPU still computes every instance, and so does any engine for an
+    instance whose rules cannot be given (a value the device does not compute, a `member`
+    of what is no set value, a column whose type is not closed). An evaluation that fails on
+    the device fails the batch, which the CPU's engine computes again, with a diagnostic,
+    as for any batch a device fails on.
+- **`run --counters`** ends with how the instances were computed: `relation instances: N
+  computed on the device (D by the dense plan), M on the CPU` (`Engine::instances_computed`);
+  on `ane` and `xpu` also where Core ML planned the products of each size, as `device check`
+  says it.
+- **`examples/knowledge/exposure.kl1`**, a network exposure service whose firewall policy
+  changes all the time: hosts in subnets, the sensitive data in subnet 0, rules `allow(S,
+  T)`. Each change replaces the oldest rule by one drawn by the program's own generator,
+  and the service then asks how many hosts reach the sensitive subnet (an aggregate over a
+  closure) and how many hosts one host drawn at random reaches. At 64 subnets of 64 hosts
+  and 200 rules it keeps a GPU or the Neural Engine at work: the application beside the run
+  of several days. `streamlog test` runs it at 15 hosts.
+
+### Changed (0.3.37)
+
+- **The dense plan takes columns of type `int`** as well as ranks, provided all its columns
+  are of one kind; before, it took ranks only, so a closure over numbers (host numbers,
+  addresses) always went to the joins. A number's code is the number offset by 2³¹, so for
+  both kinds the codes ascend in the canonical order, which is what the plan relies on to
+  read the pairs back from the matrix without a sort.
+
+### Verified (0.3.37)
+
+- `verify.sh full devices` on the M4 Max: 401 tests; 367 conformance cases on PIM and on
+  `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `ane` and `xpu`, and on the reference
+  machine; every device check; 18 tests of generated programs per device. Clippy failed
+  once on a complex type, and `verify.sh quick` passed after the fix.
+- The generated v0.12 programs on every device of the M4 Max (`cpu`, `host`, `cores`,
+  `metal`, `opencl`, `ane`, `xpu`): 521 programs, 149 of them over relation instances, all
+  188 instances computed on the device and none on the CPU, with the events of the
+  reference. The test now asserts that every instance is computed on the device.
+- The dense plan's test runs every case over columns of numbers too: the rows, rounds and
+  inferences of the joins on `cpu`, `cores`, `host` and spread over devices.
+- `exposure.kl1`: at 15 hosts the reference machine, the CPU and every device give its
+  events; at 64 and 128 hosts the CPU's evaluator and `cores`, `metal` and `ane` agree; at
+  512 hosts the dense plan gives the trace of the joins (a CLI test, with the counts); at
+  4,096 hosts `metal`, `ane` and `cores` agree over 30 rounds, every instance by the dense
+  plan. The CPU's evaluator did not finish 512 hosts in 10 minutes: it reads every row of
+  an instance for each call (register A11).
+- Measured on the M4 Max, no timed run, so no speed is claimed: at 4,096 hosts `metal` ran
+  30 changes in 30.6 s, with the GPU at 69 to 75 % by the system's count of its use, `ane`
+  in 23.6 s, `cores` in 17 s. One evaluation holds between 1.12 and 1.34 GiB of heap (it
+  stops under a limit of 1,280 MiB and runs under 1,536); resident memory swings between 6
+  and 10 GB over 100 changes without a trend, as macOS's allocator keeps freed large blocks
+  (register A13). Each instance recomputes what it uses, so the two questions of one change
+  compute the closure twice (A12). Core ML plans the products at 4,096 on the Neural Engine.
+- Faults injected, each alone, against the generated v0.12 programs on every device and the
+  CLI test of relation values; each was caught: a `member` table losing an element and the
+  relation parameters left unbound (both tests), a negated `member` read as a positive one
+  (the generated programs), every member column ranked and the engine answering from
+  another predicate of the instance (the CLI test, at 512 hosts), and every instance of a
+  predicate given one name (the CLI test's two instances of one predicate, added for it:
+  the first run missed it).
 
 ### Added (0.3.36)
 

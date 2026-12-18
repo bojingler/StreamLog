@@ -27,6 +27,34 @@ pub trait Engine: Send + Sync {
     fn evaluate_on(&self, batch: &[Request]) -> (String, Result<Vec<Answer>, String>) {
         (self.device().to_string(), self.evaluate(batch))
     }
+
+    /// How the relation instances (specification v0.12, §3.6) that the engine asked for so
+    /// far were computed.
+    fn instances_computed(&self) -> Computed {
+        Computed::default()
+    }
+}
+
+/// How an engine's relation instances were computed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Computed {
+    /// On the engine's device(s), from rules.
+    pub on_device: usize,
+    /// Of those, the ones with a component that took the dense plan.
+    pub dense: usize,
+    /// On the CPU, by the machine that runs the program.
+    pub on_cpu: usize,
+}
+
+impl std::ops::Add for Computed {
+    type Output = Computed;
+    fn add(self, other: Computed) -> Computed {
+        Computed {
+            on_device: self.on_device + other.on_device,
+            dense: self.dense + other.dense,
+            on_cpu: self.on_cpu + other.on_cpu,
+        }
+    }
 }
 
 /// The relation instances `p[V̄]` of specification v0.12 (§3.6). A predicate with
@@ -42,6 +70,15 @@ pub trait Instances: Send + Sync {
     /// `ext(p)(V̄)` at the values `vs` of its relation positions: the tuples at its other
     /// positions, distinct and ascending in the canonical order.
     fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<Rows, String>;
+
+    /// The rules whose evaluation computes `ext(p)(V̄)` on a device, and the predicate of
+    /// the rules that stands for `p[V̄]`: every instance it uses is a predicate of its own,
+    /// and the sets it reads with `member` are tables. `None` if the instance needs what
+    /// the rules cannot say (a value that the device does not compute, say); then
+    /// [`rows`](Instances::rows) computes it.
+    fn rules(&self, _p: &Symbol, _vs: &[Term]) -> Result<Option<(crate::datalog::Rules, Symbol)>, String> {
+        Ok(None)
+    }
 }
 
 /// What is kept for relation instances `p[V̄]` (`ext(p)(V̄)`, a store on a device), for as

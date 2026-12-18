@@ -175,6 +175,11 @@ pub struct Rules {
     pub types: BTreeMap<Symbol, Vec<Ty>>,
     /// Whether a component may take the dense plan (A8).
     pub dense: Dense,
+    /// The derived predicates whose rows an evaluation gives back; every one if `None`.
+    /// The others are computed on the device as the wanted ones need them and never
+    /// downloaded: a relation value's extension asks for its own predicate only, and the
+    /// closure it reads may be far larger.
+    pub wanted: Option<BTreeSet<Symbol>>,
 }
 
 /// Whether a component of `ext(p)` may take the dense plan (A8, `plans/0.4-w5-dense.md`): a
@@ -1647,7 +1652,7 @@ pub fn evaluate_placed(
     }
 
     let mut ext = BTreeMap::new();
-    for p in &derived {
+    for p in derived.iter().filter(|p| rules.wanted.as_ref().is_none_or(|w| w.contains(*p))) {
         let t = match host.get(p) {
             Some(t) => t.clone(),
             None => Arc::new(sites[owner[p]].0.download(p)?),
@@ -2023,7 +2028,8 @@ enum Shape<'a> {
 
 /// The shape of a compiled rule of `p` that reads `p`, if the dense plan takes it: two
 /// atoms of two distinct variables each, without constants, tests or computations, that
-/// chain the head's first variable to its second, on `p` and a binary relation of ranks.
+/// chain the head's first variable to its second, on `p` and a binary relation whose
+/// columns are of the kind of `p`'s.
 fn shape<'a>(rule: &'a Compiled, p: &Symbol, rules: &Rules) -> Option<Shape<'a>> {
     let plain = |s: &Step| {
         !s.negated && s.aggregate.is_none() && s.pattern == [(ANY, 0), (ANY, 0)] && s.vars.len() == 2
@@ -2048,8 +2054,7 @@ fn shape<'a>(rule: &'a Compiled, p: &Symbol, rules: &Rules) -> Option<Shape<'a>>
     if y == x || y == z {
         return None;
     }
-    let binary =
-        |q: &Symbol| rules.arity.get(q) == Some(&2) && kinds(rules, q).iter().all(|k| *k == Kind::Rank);
+    let binary = |q: &Symbol| rules.arity.get(q) == Some(&2) && kinds(rules, q) == kinds(rules, p);
     match (&l.pred == p, &r.pred == p) {
         (true, true) => Some(Shape::Square),
         (true, false) if binary(&r.pred) => Some(Shape::Right(&r.pred)),
@@ -2134,7 +2139,11 @@ fn dense<D: Device>(
     p: &Symbol,
     placed: &[&dyn Multiplier],
 ) -> Res<Option<Evaluated<D>>> {
-    if rules.arity.get(p) != Some(&2) || kinds(rules, p).iter().any(|k| *k != Kind::Rank) {
+    // Both columns of one kind: the rows and the columns of the matrices are one domain of
+    // codes, ranks or numbers. Either kind's codes ascend in the canonical order (a number's
+    // code is the number offset by 2³¹), so the bits of a row-major matrix, read in order,
+    // are the pairs in that order.
+    if rules.arity.get(p) != Some(&2) || kinds(rules, p).windows(2).any(|k| k[0] != k[1]) {
         return Ok(None);
     }
     let (mut base, mut shapes) = (Vec::new(), Vec::new());

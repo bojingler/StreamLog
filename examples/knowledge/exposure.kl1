@@ -1,0 +1,113 @@
+% A network exposure service whose firewall policy changes while it answers. It is one of
+% the applications of the run of several days that release 0.4.0 waits for (ROADMAP,
+% *Decided* 39): one that keeps a GPU or the Neural Engine at work as an application would.
+%
+% The network has hosts in subnets, and the subnet 0 holds the sensitive data. The policy is
+% a set of rules `allow(S, T)`: a host of the subnet S may open connections to the hosts of
+% the subnet T. The service holds the inventory and the policy as set values (ROADMAP,
+% *Decided*, item 7: knowledge that changes is a set value). Each change of the policy gives
+% a new value, and the service answers two questions about it, each a bulk query that takes
+% the sets as relation arguments (specification v0.12):
+%
+% - how many hosts can reach the sensitive subnet, over any number of hops (`exposure`);
+% - how many hosts a host drawn at random can reach (`from`).
+%
+% Under `--device`, each answer is computed on that device: the links by joins, and their
+% closure by products of bit matrices once the network is large and dense enough (the
+% dense plan): on the GPU with `--device metal`, on the Neural Engine with `--device ane`.
+% Without `--device`, on the CPU. A change replaces the oldest rule by a new one, drawn by
+% a generator of the program, so that every run is the same.
+%
+% The input `net?run(Subnets, Hosts, Rules, Rounds, Every)` sets the size: `Subnets`
+% subnets of `Hosts` hosts each, a policy of `Rules` rules, `Rounds` changes, and a report
+% on `beat` every `Every` rounds: the round, the exposed hosts, and the hosts that the drawn
+% host reaches. With 64 subnets of 64 hosts, 200 rules and a very large number of rounds,
+% it runs for days:
+%
+%     echo 'net?run(64, 64, 200, 1000000000000, 100)' | streamlog run --device metal examples/knowledge/exposure.kl1
+%
+% input: net?run(5, 3, 8, 5, 1)
+% events: net?run(5,3,8,5,1) beat!seen(1,9,15) beat!seen(2,9,6) beat!seen(3,6,9) beat!seen(4,6,9) beat!seen(5,15,12) done!5 ✓
+
+:- include(listkit).
+
+:- data rule = allow(int, int).
+:- data place = at(int, int).
+:- data job = run(int, int, int, int, int).
+:- data report = seen(int, int, int).
+:- ext net : ch(job).
+:- ext beat : ch(report).
+:- ext done : ch(int).
+
+% The hosts X and Y that the policy P lets connect, by the inventory I.
+:- pred link(+set(rule), +set(place), -int, -int).
+link(P, I, X, Y) :- member(allow(S, T), P), member(at(X, S), I), member(at(Y, T), I).
+
+% The hosts that X reaches over any number of links.
+:- pred reach(+set(rule), +set(place), -int, -int).
+reach(P, I, X, Y) :- link(P, I, X, Y).
+reach(P, I, X, Y) :- link(P, I, X, Z), reach(P, I, Z, Y).
+
+% The hosts that reach a host of the sensitive subnet 0, and how many they are.
+:- pred exposed(+set(rule), +set(place), -int).
+exposed(P, I, X) :- reach(P, I, X, Y), member(at(Y, 0), I).
+
+:- pred exposure(+set(rule), +set(place), -int).
+exposure(P, I, N) :- N = count{X | exposed(P, I, X)}.
+
+% The hosts that the hosts of Q reach.
+:- pred from(+set(rule), +set(place), +set(int), -int).
+from(P, I, Q, Y) :- member(X, Q), reach(P, I, X, Y).
+
+% The inventory: the hosts H to N - 1, K to a subnet.
+:- pred inventory(+int, +int, +int, +set(place), -set(place)).
+inventory(H, N, _, A, I) :- H >= N, I = A.
+inventory(H, N, K, A, I) :- H < N, set::insert(at(H, H div K), A, B), inventory(H + 1, N, K, B, I).
+
+% A generator of numbers (a linear congruence modulo 2³¹), and a number below M drawn
+% from the high bits of the next one.
+:- pred next(+int, -int).
+next(S, T) :- T = (S * 1103515245 + 12345) mod 2147483648.
+
+:- pred draw(+int, +int, -int, -int).
+draw(M, S, X, T) :- next(S, T), X = (T div 65536) mod M.
+
+% The rules R followed by K rules between M subnets, drawn from the state S; T is the
+% state after them.
+:- pred rules(+int, +int, +int, +list(rule), -list(rule), -int).
+rules(K, _, S, R, L, T) :- K == 0, L = R, T = S.
+rules(K, M, S, R, L, T) :- K > 0, draw(M, S, A, S1), draw(M, S1, B, S2),
+    listkit::append(R, [allow(A, B)], R1), rules(K - 1, M, S2, R1, L, T).
+
+% A change of the policy: the oldest rule goes, a new one comes.
+:- pred change(+list(rule), +int, +int, -list(rule), -int).
+change([], M, S, L, T) :- rules(1, M, S, [], L, T).
+change([_ | R], M, S, L, T) :- rules(1, M, S, R, L, T).
+
+% Round R of N: the questions about the policy of the rules L, then the change. E is how
+% often it reports, G the subnets, H the hosts of a subnet, I the inventory, S the state of
+% the generator.
+:- proc serve(+int, +int, +int, +int, +int, +set(place), +list(rule), +int).
+serve(R, N, E, G, H, I, L, S) :-
+    if R < N then
+        once listkit::to_set(L, P),
+        A = @gpu all(C : exposure(P, I, C)),
+        once draw(G * H, S, X, S1),
+        once set::insert(X, {}, Q),
+        B = @gpu all(Y : from(P, I, Q, Y)),
+        once set::min(A, C), once set::card(B, M),
+        report(R + 1, E, C, M),
+        once change(L, G, S1, L1, S2),
+        serve(R + 1, N, E, G, H, I, L1, S2)
+    else done ! R.
+
+:- proc report(+int, +int, +int, +int).
+report(R, E, C, M) :- if R mod E == 0 then beat ! seen(R, C, M) else true.
+
+:- proc start(+job).
+start(run(G, H, K, N, E)) :-
+    once inventory(0, G * H, H, {}, I),
+    once rules(K, G, 1, [], L, S),
+    serve(0, N, E, G, H, I, L, S).
+
+main :- net ? J, start(J).

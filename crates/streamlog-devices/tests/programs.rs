@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Program};
-use streamlog_delta::{Answer, Engine, Request};
+use streamlog_delta::{Answer, Computed, Engine, Request};
 use streamlog_devices::xpu::{Route, Xpu};
 use streamlog_devices::{engine, extensions, probe, xpu_engine, xpu_members};
 use streamlog_gen::{Eligible, Rng, eligible, eligible_v012};
@@ -133,7 +133,9 @@ fn tasks(fragment: &Eligible) -> Vec<String> {
 /// One program of a single task on `device`, under the machine's own scheduler and under
 /// the controlled harness, against the reference: whether it ends in `err(fail)`, and
 /// whether it reports rows.
-fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, bool) {
+/// Whether the reference failed and whether it reported rows, and how many relation
+/// instances the device computed itself and how many it took from the CPU.
+fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, bool, Computed) {
     let (prog, code) = load(src, device, what);
     let expected = reference(&prog, what);
     let failure = expected.iter().any(|l| l == "err(fail)");
@@ -148,7 +150,7 @@ fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, boo
     assert_eq!(labels, expected, "{what}: the runtime differs from the reference\n{src}");
 
     // Under the controlled harness, every request in a batch of its own.
-    let mut test_mode = ControlledRun::on(code.clone(), &[], Batching::Separate, Some(on_device))
+    let mut test_mode = ControlledRun::on(code.clone(), &[], Batching::Separate, Some(on_device.clone()))
         .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
     let controlled = run_default(&mut test_mode, &[]).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
     let mut expected_trace = expected.clone();
@@ -158,7 +160,7 @@ fn compare(device: &'static str, src: &str, seed: u64, what: &str) -> (bool, boo
     let log = test_mode.test_log().expect("a record");
     check_record(&log, &Shape::Separate(vec![])).unwrap_or_else(|e| panic!("{what}: {e}\n{log}"));
     assert!(log.batches.iter().all(|b| named(device).contains(&b.device.as_str())), "{what}\n{log}");
-    (failure, nonempty)
+    (failure, nonempty, on_device.instances_computed())
 }
 
 #[test]
@@ -170,7 +172,7 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
             for (i, task) in tasks(&fragment).iter().enumerate() {
                 let what = format!("`{device}`, seed {seed}, task {i}");
                 let src = format!("{}\nmain = {task}\n", fragment.decls);
-                let (failure, rows) = compare(device, &src, seed, &what);
+                let (failure, rows, _) = compare(device, &src, seed, &what);
                 failures += failure as usize;
                 nonempty += rows as usize;
                 compared += 1;
@@ -191,13 +193,16 @@ fn a_generated_query_gives_the_events_of_the_reference_on_every_device() {
 fn a_generated_v012_query_gives_the_events_of_the_reference_on_every_device() {
     for device in devices() {
         let (mut compared, mut negating, mut nonempty, mut relational) = (0, 0, 0, 0);
+        let (mut on_device, mut on_cpu) = (0, 0);
         for seed in 0..runs() {
             let fragment = eligible_v012(&mut Rng::new(3000 + seed));
             for (i, task) in tasks(&fragment).iter().enumerate() {
                 let src = format!("{}\nmain = {task}\n", fragment.decls);
                 let Ok(prog) = streamlog_syntax::load_formal(&src) else { panic!("{src}") };
                 let what = format!("`{device}`, v0.12 seed {seed}, task {i}");
-                let (_, rows) = compare(device, &src, seed, &what);
+                let (_, rows, computed) = compare(device, &src, seed, &what);
+                on_device += computed.on_device;
+                on_cpu += computed.on_cpu;
                 negating += streamlog_check::bulk_query_needs_v012(&prog).is_some() as usize;
                 relational += task.contains("r0(") as usize;
                 nonempty += rows as usize;
@@ -205,8 +210,16 @@ fn a_generated_v012_query_gives_the_events_of_the_reference_on_every_device() {
             }
         }
         eprintln!(
-            "`{device}`: {compared} v0.12 programs compared, {negating} of them over negated calls or aggregates, {relational} over relation instances; {nonempty} report rows"
+            "`{device}`: {compared} v0.12 programs compared, {negating} of them over negated calls or aggregates, {relational} over relation instances ({on_device} instances computed on the device, {on_cpu} on the CPU); {nonempty} report rows"
         );
+        // Every instance of these programs can be said as rules, so a device computes each
+        // itself (the engine over rows takes them all from the CPU).
+        if device != "rows" {
+            assert!(
+                on_device > 0 && on_cpu == 0,
+                "`{device}`: {on_device} instances on the device, {on_cpu} on the CPU"
+            );
+        }
         assert!(
             compared > 0 && negating > 0 && nonempty > 0 && relational > 0,
             "the generated queries are not varied enough"

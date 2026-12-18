@@ -35,8 +35,10 @@ specification allows, status 1 with the first step it cannot follow if not. Use 
 allows that output, and the cause is in the program, not the runtime. It works for every
 program, ends, groups and the module `host` included (host replies are recorded as inputs).
 `run --counters` reports at the end what the run did: calls and spawns per procedure,
-messages per channel, outputs, transitions, and how turns ended. Use it to find the
-procedure that does the work or the channel that carries the traffic; `run --batches`
+messages per channel, outputs, transitions, and how turns ended, and for a program with
+relation arguments where their instances were computed (on the device, by the dense plan,
+or on the CPU). Use it to find the procedure that does the work or the channel that
+carries the traffic; `run --batches`
 lists the batches of `@gpu all` requests (streamlog-bulk-queries). `run --inspect <ms>`
 lists every task and what it waits for, every `<ms>` milliseconds while the run goes on:
 use it on a run that seems stuck or slow, to see where its tasks stand.

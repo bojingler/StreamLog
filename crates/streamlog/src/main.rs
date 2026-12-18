@@ -692,20 +692,9 @@ fn device_check(name: &str, args: &[&str]) -> ExitCode {
 /// After a check of `ane` or `xpu`: where Core ML planned the products of each size the
 /// Neural Engine was given.
 fn neural_engine_plan(name: &str) {
-    let plan = streamlog_devices::ane_plan();
-    if !matches!(name, "ane" | "xpu") || plan.is_empty() {
-        return;
+    if let Some(plan) = runs::neural_engine_plan(name) {
+        println!("      {plan}");
     }
-    let sizes = |on: bool| -> Vec<String> {
-        plan.iter().filter(|(_, e)| *e == on).map(|(m, _)| m.to_string()).collect()
-    };
-    let (engine, elsewhere) = (sizes(true), sizes(false));
-    println!(
-        "      Core ML's plan for the products: on the Neural Engine at sizes {}; elsewhere (not counted as \
-         the Neural Engine's) at {}",
-        if engine.is_empty() { "none".to_string() } else { engine.join(", ") },
-        if elsewhere.is_empty() { "none".to_string() } else { elsewhere.join(", ") }
-    );
 }
 
 fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {

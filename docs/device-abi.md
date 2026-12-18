@@ -64,8 +64,8 @@ ascend lexicographically by code (the order `≺` on tuples), all in one buffer,
 **Instances.** A predicate with relation positions (specification v0.12, §3.6), or one
 that reaches such a predicate, has no extension at load: its extension depends on the sets
 a query passes. A request on it names an instance `p[V̄]`, the predicate at the values of
-its relation positions. When a batch first names an instance, the CPU computes its rows
-(the tuples at the other positions) and the engine uploads them as a store of their own,
+its relation positions. When a batch first names an instance, its rows (the tuples at the
+other positions) are computed, and the engine uploads them as a store of their own,
 with a numbering of their own: a request reads one relation, so codes need to be ranks only
 within the relation it reads, and nothing on the device compares codes of two stores. The
 request is renumbered to the instance's columns (the relation arguments are values, and
@@ -74,6 +74,21 @@ decoded by it. The instance's store is kept for later batches (since 0.2.32) whi
 task holds a set that asked for it, and released, before the next instance is uploaded,
 once none does (since 0.2.39): the key holds copies of the sets, and the store only weak
 references to the tasks' own, so keeping it does not keep them alive.
+
+**Where an instance is computed** (since 0.3.37). The engine of a device that a run names
+(`--device`, `streamlog_devices::engine`) computes an instance on that device: the machine
+gives it as rules (`Instances::rules`), in which every instance it uses is a predicate of
+its own, the relation parameters are bound to the instance's sets and left out with their
+positions, and every `member` of a set reads a table of the elements that match its
+pattern; the device evaluates them as it evaluates `ext(p)` at load, joins, anti-joins,
+`reduce`, `arith` and the dense plan included, and only the rows of `p[V̄]` come back
+(`Rules::wanted`). The engine of the CPU that a run uses without `--device`, and that
+stands in for a device on a batch it fails, takes the rows from the machine, which
+computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
+instance whose rules cannot be given (a value the device does not compute, a `member` of
+what is no set value, a column whose type is not closed). An evaluation that fails on the
+device fails the batch, as any device failure does. `run --counters` reports how many
+instances were computed where.
 
 ## Requests
 

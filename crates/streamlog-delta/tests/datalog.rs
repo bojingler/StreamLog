@@ -700,29 +700,46 @@ fn the_dense_plan_gives_what_the_joins_give() {
                     r.iter().map(|x| x.as_slice()).collect()
                 }
                 let (b, e, f) = (as_refs(&b), as_refs(&e), as_refs(&f));
-                let mut dense =
+                let mut ranks =
                     program(&[("b", 2, &b), ("e", 2, &e), ("f", 2, &f)], &[("p", 2)], rules.clone());
-                dense.dense = Dense::Always;
-                let joins = Rules { dense: Dense::Never, ..dense.clone() };
-                let expected = evaluate(&Cpu, &joins).unwrap();
-                assert_eq!(expected.ext, naive(&joins).unwrap(), "{what}, n = {n}");
-                for (device, found) in [
-                    ("cpu", evaluate(&Cpu, &dense)),
-                    ("cores", evaluate(&Cores::with(3, 1), &dense)),
-                    ("host", evaluate(&Parallel(Host), &dense)),
-                    ("spread", spread(&dense)),
-                ] {
-                    let found = found.unwrap();
-                    assert_eq!(
-                        found, expected,
-                        "{what}, n = {n}, {percent}%, {device}: rows, rounds or inferences"
-                    );
-                    let took = found
-                        .components
-                        .iter()
-                        .find(|c| c.preds == [Symbol::new("p")])
-                        .and_then(|c| c.dense.clone());
-                    assert!(took.is_some(), "{what}, n = {n}, {device}: the dense plan was not taken");
+                ranks.dense = Dense::Always;
+                // The same relations in columns of type `int`, which hold numbers: the
+                // plan takes either kind, as long as all its columns are of one.
+                let mut numbers = ranks.clone();
+                for rows in numbers.tables.values_mut() {
+                    for row in rows.iter_mut() {
+                        for t in row.iter_mut() {
+                            let Term::Ctor(c, _) = t else { unreachable!("a constant k{{i}}") };
+                            *t = Term::Int((3 * i64::from(c.idx) - 40).into());
+                        }
+                    }
+                }
+                for p in ["b", "e", "f", "p"] {
+                    numbers.types.insert(Symbol::new(p), vec![Ty::Int, Ty::Int]);
+                }
+                for (kind, dense) in [("ranks", &ranks), ("numbers", &numbers)] {
+                    let what = format!("{what}, {kind}");
+                    let joins = Rules { dense: Dense::Never, ..dense.clone() };
+                    let expected = evaluate(&Cpu, &joins).unwrap();
+                    assert_eq!(expected.ext, naive(&joins).unwrap(), "{what}, n = {n}");
+                    for (device, found) in [
+                        ("cpu", evaluate(&Cpu, dense)),
+                        ("cores", evaluate(&Cores::with(3, 1), dense)),
+                        ("host", evaluate(&Parallel(Host), dense)),
+                        ("spread", spread(dense)),
+                    ] {
+                        let found = found.unwrap();
+                        assert_eq!(
+                            found, expected,
+                            "{what}, n = {n}, {percent}%, {device}: rows, rounds or inferences"
+                        );
+                        let took = found
+                            .components
+                            .iter()
+                            .find(|c| c.preds == [Symbol::new("p")])
+                            .and_then(|c| c.dense.clone());
+                        assert!(took.is_some(), "{what}, n = {n}, {device}: the dense plan was not taken");
+                    }
                 }
             }
         }

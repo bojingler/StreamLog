@@ -277,8 +277,10 @@ pub fn cores() -> Cores {
 
 /// The engine that evaluates the batches of a program on the named device. `ext` is
 /// `ext(p)` for every GPU-eligible predicate of the program that has one at load;
-/// `instances` computes the rows of the relation instances that requests name
-/// (specification v0.12, §3.6), if the program has any.
+/// `instances` gives the relation instances that requests name (specification v0.12,
+/// §3.6), if the program has any. The engine computes an instance on its device from the
+/// rules `instances` gives for it, and takes the rows of one it gives no rules for, which
+/// are computed on the CPU (`rows` takes them all).
 pub fn engine(
     name: &str,
     ext: &BTreeMap<Symbol, Rows>,
@@ -286,16 +288,18 @@ pub fn engine(
 ) -> Result<Arc<dyn Engine>, String> {
     let i = instances.clone();
     if let Some(ordinal) = cuda_ordinal(name) {
-        return Ok(Arc::new(ColumnEngine::new(cuda_at(ordinal)?, ext)?.with_instances(i)));
+        return Ok(Arc::new(
+            ColumnEngine::new(cuda_at(ordinal)?, ext)?.with_instances(i).computing_instances(),
+        ));
     }
     Ok(match name {
-        "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?.with_instances(i)),
+        "cpu" => Arc::new(ColumnEngine::new(Cpu, ext)?.with_instances(i).computing_instances()),
         "rows" => Arc::new(RowEngine::new(ext.clone()).with_instances(i)),
-        "host" => Arc::new(ColumnEngine::new(Parallel(Host), ext)?.with_instances(i)),
-        "cores" => Arc::new(ColumnEngine::new(cores(), ext)?.with_instances(i)),
-        "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?.with_instances(i)),
-        "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?.with_instances(i)),
-        "ane" => Arc::new(ColumnEngine::new(ane()?, ext)?.with_instances(i)),
+        "host" => Arc::new(ColumnEngine::new(Parallel(Host), ext)?.with_instances(i).computing_instances()),
+        "cores" => Arc::new(ColumnEngine::new(cores(), ext)?.with_instances(i).computing_instances()),
+        "metal" => Arc::new(ColumnEngine::new(metal()?, ext)?.with_instances(i).computing_instances()),
+        "opencl" => Arc::new(ColumnEngine::new(opencl()?, ext)?.with_instances(i).computing_instances()),
+        "ane" => Arc::new(ColumnEngine::new(ane()?, ext)?.with_instances(i).computing_instances()),
         "xpu" => Arc::new(xpu_engine(ext, instances, xpu::Route::Finish)?),
         other => return Err(format!("there is no device `{other}`; the devices are {}", NAMES.join(", "))),
     })
