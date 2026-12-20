@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.37` (2026-12-18), the thirty-seventh push after the release `0.3.0`; `0.3.36`
+Version `0.3.38` (2026-12-20), the thirty-eighth push after the release `0.3.0`; `0.3.37`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -46,6 +46,49 @@ the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks befo
 `0.3.36` reclaims the futures and channels of long runs (W5, the last part; *Decided* 39).
 `0.3.37` computes relation values on the device a run names, and adds the application that
 keeps the GPU and the Neural Engine at work beside the run of several days (*Decided* 40).
+`0.3.38` fixes the memory limit's count for threads that end, which stopped the Neural
+Engine's copy of that application.
+
+### Fixed (0.3.38)
+
+- **The memory limit counted memory that ended threads had freed.** Each thread adds its
+  own count to the total every 64 KiB; what a thread had not yet added when it ended was
+  lost. Threads that came and went therefore moved the total away from what was in use,
+  up or down, by up to 64 KiB each. The copy of `exposure.kl1` on `--device ane` (limit
+  3,072 MiB) stopped on 2026-12-18 after 2 h 10 min and about 8,700 rounds, its limit
+  refusing an allocation of 244 MiB. Its conversions of the Neural Engine's products run on
+  scoped threads, some 1,500 a round. A probe on the same machine printed the heap's low and
+  high each minute: on `ane` the lows rose by about 1 GiB an hour, to 8.1 GiB after seven
+  hours; on `cores`, the same path with the pool of threads that it starts once, they stayed
+  at 0 and the highs at 830 to 1,260 MiB. Now a thread's remainder reaches the total when it
+  ends (`streamlog-memory`: a thread-local whose destructor adds it, armed at the thread's
+  first count; the registration may allocate, and that allocation is counted without arming
+  again). A new test, `tests/threads.rs`: 40,000 threads that end, each freeing what its
+  parent allocated or allocating what the parent keeps, left 4.5 MB adrift before and
+  nothing now. The probe on `ane` with the fix: lows of 0 in each of its first minutes,
+  where they had risen by 17 MiB a minute (2, 19, 35, 55, 73, 89, 107 MiB).
+- `verify.sh quick` on the M4 Max: 402 tests.
+
+### Verified (0.3.38)
+
+- `0.3.37` on the Linux machine (RTX 4090), 2026-12-18, alongside other work there:
+  `verify-linux.sh full devices` green, with 399 tests, 367 cases on PIM, the reference
+  machine and `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, every device
+  check, and 16 tests of generated programs per device; `exposure.kl1` at 4,096 hosts on
+  `cuda` and `opencl` gave the Macs' answers over 20 rounds, every instance by the dense
+  plan.
+- On an Apple M3 Ultra (macOS 27.0), `metal` and `ane` passed `device check` and `conform`
+  (367 cases) before the application started there.
+- **The Neural Engine runs the products**, shown by more than Core ML's plan. On the M4 Max,
+  powermetrics shows it drawing 0.45 to 1.04 W while `exposure.kl1` runs on `ane`. On the
+  M3 Ultra its driver's debug log shows the requests of the process, about 20 a second with
+  one in flight 40 to 48 % of the time; powermetrics reads 0 mW for the Neural Engine on that
+  machine, also while Apple's own models run there (image classification sent it 2,212
+  requests in 15 s; the owner saw the same with Whisper), so its reading cannot show it.
+- On the M3 Ultra (80 GPU cores) the GPU copy ran about 0.7 changes a second against about
+  1 on the M4 Max (40 cores), untimed and on a machine shared with other GPU work: a sample
+  shows the evaluating thread waiting for one kernel after another, mostly sorts, each in a
+  command buffer of its own (register A14).
 
 ### Added (0.3.37)
 

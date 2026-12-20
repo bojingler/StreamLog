@@ -22,8 +22,11 @@
 //! What is counted is what the program asks of the allocator. The system allocator rounds
 //! requests up and keeps some memory of its own, so the resident size of the process is
 //! somewhat larger. Each thread counts locally and adds its count to the total every
-//! 64 KiB, so the total may be off by that much per thread; the counter costs no shared
-//! write on most allocations.
+//! 64 KiB, so the total may be off by that much per live thread; the counter costs no
+//! shared write on most allocations. When a thread ends, what it has not yet added is added
+//! (since 0.3.38): before, threads that came and went left their remainders behind, and a
+//! device that started some 1,500 threads a round made the total drift by about 290 KB a
+//! round with nothing allocated.
 //!
 //! Without [`Counting`] installed, nothing is counted and [`exceeded`] is always `false`.
 
@@ -51,6 +54,48 @@ const BATCH: isize = 64 << 10;
 thread_local! {
     /// The bytes this thread allocated, less those it freed, not yet added to the total.
     static LOCAL: Cell<isize> = const { Cell::new(0) };
+    /// Whether this thread's [`Flush`] is armed (see [`arm`]).
+    static STATE: Cell<u8> = const { Cell::new(UNARMED) };
+    /// Adds this thread's remainder to the total when the thread ends.
+    static FLUSH: Flush = const { Flush };
+}
+
+/// The states of [`STATE`]. A thread starts `UNARMED`; its first count arms the flush,
+/// `ARMING` while the destructor is registered (registering may allocate: those counts must
+/// not arm it again); `FLUSHED` once the thread is ending, when every count goes to the
+/// total at once.
+const UNARMED: u8 = 0;
+const ARMING: u8 = 1;
+const ARMED: u8 = 2;
+const FLUSHED: u8 = 3;
+
+/// The thread-local whose destructor adds the thread's remainder to the total. The other
+/// two thread-locals have no destructor, so they can be read from it and after it.
+struct Flush;
+
+impl Drop for Flush {
+    fn drop(&mut self) {
+        STATE.set(FLUSHED);
+        IN_USE.fetch_add(LOCAL.replace(0), Ordering::Relaxed);
+    }
+}
+
+/// Before a thread counts locally: arms its flush the first time. `false` once the thread
+/// is ending, when the count goes to the total directly. A thread-local with a destructor
+/// registers it at its first use, and on some systems the registration allocates, which
+/// comes back here: in state `ARMING` that allocation is counted locally, without arming
+/// again (std aborts when an allocator registers a destructor from within a registration).
+fn local_counting() -> bool {
+    match STATE.get() {
+        UNARMED => {
+            STATE.set(ARMING);
+            let armed = FLUSH.try_with(|_| ()).is_ok();
+            STATE.set(if armed { ARMED } else { FLUSHED });
+            armed
+        }
+        FLUSHED => false,
+        _ => true,
+    }
 }
 
 /// The global allocator that counts. It passes every call on to the system allocator.
@@ -98,6 +143,14 @@ pub fn exceeded() -> bool {
 /// Counts an allocation of `size` bytes. `false` if it would pass the limit.
 fn grow(size: usize) -> bool {
     let size = isize::try_from(size).unwrap_or(isize::MAX);
+    if !local_counting() {
+        let total = IN_USE.fetch_add(size, Ordering::Relaxed).saturating_add(size);
+        if total <= LIMIT.load(Ordering::Relaxed) || EXITING.load(Ordering::Relaxed) {
+            return true;
+        }
+        IN_USE.fetch_sub(size, Ordering::Relaxed);
+        return false;
+    }
     LOCAL.with(|local| {
         let pending = local.get().saturating_add(size);
         if pending < BATCH {
@@ -119,6 +172,10 @@ fn grow(size: usize) -> bool {
 /// Counts the release of `size` bytes.
 fn shrink(size: usize) {
     let size = isize::try_from(size).unwrap_or(isize::MAX);
+    if !local_counting() {
+        IN_USE.fetch_sub(size, Ordering::Relaxed);
+        return;
+    }
     LOCAL.with(|local| {
         let pending = local.get().saturating_sub(size);
         if pending > -BATCH {
@@ -144,8 +201,9 @@ fn at_limit(size: usize) {
 
 // SAFETY: every method passes its arguments on to `System`, which implements `GlobalAlloc`,
 // and returns what `System` returned, or null when the limit refuses the allocation, which
-// the contract allows. The counting touches only atomics and a thread-local `Cell` with a
-// constant initializer and no destructor, neither of which allocates.
+// the contract allows. The counting touches atomics and thread-local `Cell`s with constant
+// initializers and no destructor, which do not allocate, and once per thread registers the
+// destructor of `FLUSH`, guarded against coming back here (`local_counting`).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if !grow(layout.size()) {
