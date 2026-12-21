@@ -121,8 +121,8 @@ suites.
   both tasks and the channel each waits on.
 - **Missing.** A failure that reaches the receivers of a dead task; a promise sent in a
   message; time, files, sockets, random numbers; structured data at the boundary; every
-  interleaving from the command line; groups of tasks with a budget; a run of several days
-  (futures and channels that nothing reaches are reclaimed since `0.3.36`).
+  interleaving from the command line; groups of tasks with a budget; a run that a signal
+  stops and that still reports.
 
 ### Knowing
 
@@ -580,9 +580,11 @@ of each per round reached the limit of 8 GiB in about 25 s. Since `0.3.36` the p
 runtime collects them at safe points (*Decided*, item 39), with their numbers from a free
 list, keeps the labels of a run only when asked, and makes a task wait at an output while
 the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. The run of
-several days that `0.4.0` waits for began on 2026-12-18 on an M3 Ultra, with the memory
-sampled every minute, and ends on 2026-12-21. Beside it, since `0.3.37`, an application
-keeps the GPU and the Neural Engine at work for the same days (*Decided*, item 40).
+several days that `0.4.0` waited for is done: 72 hours to 2026-12-21 on an M3 Ultra, 473
+million rounds, the memory rising from 47 to 68 MiB in the first three hours and flat in the
+69 after (CHANGELOG, `0.3.39`). Beside it, an application kept the GPU and the Neural Engine
+at work (*Decided*, item 40). Still to come for `0.4.0`: a run that SIGTERM or Ctrl-C stops
+says where it stood and still gives its counters and its record.
 
 Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
 linear recursion runs over a binary relation whose constants are few enough for a matrix,
@@ -968,7 +970,11 @@ user and, where it reached the language, by specification v0.11:
     doubled since the last collection, the workers end their turns, and one of them frees
     what no task, mailbox or future can reach. The numbers of freed resources are given to
     new ones from a free list, so they never pass the largest live count. And `0.4.0`
-    waits for a run of several days in which the memory stays flat.
+    waits for a run of several days in which the memory stays flat. The run ended on
+    2026-12-21, and the owner accepted it on 2026-12-22: it had missed the criterion of 10 %
+    in its first three hours and was flat for the 69 after, and what the program held never
+    grew. A later run is to be judged by the heap and the runtime's own counts, since the
+    resident size also measures the allocator and the machine's other work.
 40. **Applications on the GPU and the Neural Engine in the run of several days**, decided by
     the owner on 2026-12-18, who saw the memory run leave both idle: beside it, an
     application that keeps them at work as an application would, not the device checks in
@@ -977,7 +983,8 @@ user and, where it reached the language, by specification v0.11:
     of 2026-12-16 left open (*Decided*, item 34). Without `--device` the CPU computes it, as
     before. The application is a network exposure service whose policy changes all the
     time (`examples/knowledge/exposure.kl1`), one copy on the GPU and one on the Neural
-    Engine. They end with the memory run, so `0.4.0` waits no longer.
+    Engine. They ended with the memory run, after 69 and 33 hours, without a trend in memory
+    that can be told from zero.
 
 ## Standing work
 

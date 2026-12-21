@@ -1676,10 +1676,11 @@ run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one
 (default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
 standard error (*Plans*).
 
-- **`--counters`** (0.3.17): at the end of the run, whatever ended it, standard error
-  tells what the run did: transitions and turns, tasks that ended, how turns ended
-  (waiting in a queue, parked on an environment channel, at a bulk query), calls and
-  spawns per procedure, messages per channel (all channels made by one `ν` count
+- **`--counters`** (0.3.17): at the end of the run, standard error tells what the run did
+  (not when the process is ended at once: by a signal such as SIGTERM or Ctrl-C, or by an
+  allocation that the memory limit refuses): transitions and turns, tasks that ended, how
+  turns ended (waiting in a queue, parked on an environment channel, at a bulk query),
+  calls and spawns per procedure, messages per channel (all channels made by one `ν` count
   together, under its name), and outputs per environment channel. Each worker counts in a
   table of its own, so counting adds no lock; without the option the run counts nothing.
   The counts of calls, spawns and messages are fixed by the program wherever its
@@ -1892,7 +1893,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.38 (alpha), commit 6358192, specification v0.13.2
+streamlog 0.3.39 (alpha), commit 918294a, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

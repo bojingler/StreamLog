@@ -1,5 +1,5 @@
 % A network exposure service whose firewall policy changes while it answers. It is one of
-% the applications of the run of several days that release 0.4.0 waits for (ROADMAP,
+% the applications of the run of several days before release 0.4.0 (ROADMAP,
 % *Decided* 39): one that keeps a GPU or the Neural Engine at work as an application would.
 %
 % The network has hosts in subnets, and the subnet 0 holds the sensitive data. The policy is

@@ -30,7 +30,7 @@ and also the large sizes that the reference machine is too slow for.
 | [`hub.kl1`](hub.kl1) | A publish and subscribe hub: each delivery in a group of its own (v0.13), so a subscriber that left is dropped and the hub goes on; the end of each stream tells the subscribers to report (0.4, *Programs that must run*) |
 | [`workflow.kl1`](workflow.kl1) | A trip booked in steps as a group (v0.13) with a deadline from a cancellable alarm of the host, and a compensation when the deadline passes (0.4, *Programs that must run*) |
 | [`pipeline.kl1`](pipeline.kl1) | Three stages over bounded mailboxes: the slow consumer holds the producer back, and `run --counters` shows the waits (0.4, *Programs that must run*) |
-| [`soak.kl1`](soak.kl1) | The hub of `hub.kl1` run afresh round after round, with a beat every 10,000 rounds: the program of the run of several days in which the memory must stay flat (0.4, *Engines*; ROADMAP *Decided* 39) |
+| [`soak.kl1`](soak.kl1) | The hub of `hub.kl1` run afresh round after round, with a beat every 10,000 rounds: the program of the run of several days before `0.4.0`: 473 million rounds in 72 hours, the memory flat after the first three (ROADMAP *Decided* 39) |
 | [`tree.kl1`](tree.kl1) | A tree of tasks that sums its leaves: a million tasks for 500,000 leaves |
 
 Programs that read their size from the environment can be run at any size:

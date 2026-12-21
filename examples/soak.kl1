@@ -1,5 +1,5 @@
-% A service that stays up: the program of the run of several days that release 0.4.0 waits
-% for (ROADMAP, *Decided* 39).
+% A service that stays up: the program of the run of several days before release 0.4.0
+% (ROADMAP, *Decided* 39).
 %
 % Each round runs the publish and subscribe hub of `hub.kl1` afresh: a hub, three
 % subscribers, one of which leaves before anything is published, three messages and a stop.

@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.38` (2026-12-20), the thirty-eighth push after the release `0.3.0`; `0.3.37`
+Version `0.3.39` (2026-12-22), the thirty-ninth push after the release `0.3.0`; `0.3.38`
 to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -47,7 +47,57 @@ the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks befo
 `0.3.37` computes relation values on the device a run names, and adds the application that
 keeps the GPU and the Neural Engine at work beside the run of several days (*Decided* 40).
 `0.3.38` fixes the memory limit's count for threads that end, which stopped the Neural
-Engine's copy of that application.
+Engine's copy of that application. `0.3.39` records the run of several days, which its owner
+accepted: the last condition of W5.
+
+### Verified (0.3.39)
+
+- **The run of several days** (W5; ROADMAP *Decided* 39), on an Apple M3 Ultra (32 cores,
+  macOS 27.0) that did other work meanwhile, from 2026-12-18 18:47 to 2026-12-21 18:48. The
+  soak (`examples/soak.kl1`, `0.3.36`, 8 workers) ran 472,950,000 rounds; beside it a loop
+  that makes a future and a channel per round and drops them. Resident size, sampled every
+  minute:
+
+  | | soak | loop |
+  | --- | --- | --- |
+  | start | 47.4 MiB | 43.5 MiB |
+  | hours 0 to 3 | 47.4 to 67.5, in nine steps of 0.2 or more | 43.5 to 47.4, in two |
+  | hours 3 to 29.5 | 67.52 to 67.53 | 47.44 to 47.83 |
+  | hour 29.6 | 67.5 to 61.5, in one step | 47.8 to 41.4, in the same minute |
+  | hours 29.7 to 72 | 61.45 to 61.48 | 41.44 to 41.45 |
+
+  **It missed the criterion set beforehand**, within 10 % of the first hour's value: the soak
+  reached 26 % above its 53.6 MiB at one hour, all of it in the first 2 h 36 min. In the 69
+  hours after it grew by no more than 0.03 MiB. The owner accepted it on 2026-12-22 on
+  these terms, after the following showed where the memory goes.
+- **What the program holds does not grow.** The soak again for four hours after the stop, by
+  a build of `0.3.38` that also prints the heap and the runtime's counts each minute: never
+  more than 65,542 futures and channels (the collection's threshold is 65,536), 8,846
+  collections, 579,660,686 numbers freed, the heap between 1 and 31 MiB in every half hour,
+  and the resident size at 50.4 MiB from the fifth minute to the end. The allocator's zone
+  held 42.3 MB resident, of which 5 to 32 MB were allocated.
+- **No leak.** macOS's `leaks` reported two blocks of the soak that nothing points to, always
+  the same two. They are the tables of two live sets of the runtime (`Books::closed` and
+  `Books::abandoned`): the tool reports any live `HashSet<u32>` of 2¹⁴ slots or more, with
+  exactly these sizes, in a program of ten lines too.
+- **Other work on the machine raises the resident size.** On the M4 Max, the soak took one
+  step of 0.9 to 1.2 MiB within a second or two after 24 busy processes started, in four of
+  four trials, and kept it; in four trials without them it took none. The table and the
+  heap were the same in both. The trials do not show the size of the steps in the long run,
+  up to 6.9 MiB, nor what caused the drop.
+- **The applications beside it**, `exposure.kl1` at 4,096 hosts, to the same end: on the GPU
+  (`0.3.37`) 185,000 changes of the policy in 69 hours, on the Neural Engine (`0.3.38`) 120,500
+  in 33 hours after the first copy's stop (*Fixed (0.3.38)*). The slope of the hourly means of
+  the resident size is +3.6 MiB an hour (95 %: -4.0 to +11.0) on 7,541 MiB, and +0.3 (-2.0 to
+  +2.6) on 8,630 MiB: no trend that can be told from zero, though a few MiB an hour are not
+  excluded. The GPU was in use 92 % of the time, by the other work too; the Neural Engine
+  41 %, by its driver's log.
+
+### Changed (0.3.39)
+
+- `docs/syntax.md` says when `run --counters` does not report: when a signal, or an allocation
+  that the memory limit refuses, ends the process at once. Both had happened to the
+  application copies. That a stopped run reports comes before `0.4.0` (register C45).
 
 ### Fixed (0.3.38)
 
