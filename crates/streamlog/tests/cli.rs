@@ -1794,6 +1794,44 @@ fn the_workflow_meets_its_deadline_or_compensates() {
     }
 }
 
+/// A client of the host removed with its group while its reply is still to come (0.4.3):
+/// the other clients keep the host. Until then the server's reply to nobody failed the
+/// server, and every later request waited for a server that had gone. In each round a
+/// member of a group fails while three others ask the host without end; after it the
+/// program asks again.
+#[test]
+fn a_client_removed_while_it_waits_leaves_the_host_to_the_others() {
+    let file = program(
+        "removed.kl1",
+        ":- include(host).
+:- ext out : ch(int).
+:- proc asker(+snd(host::message)).
+asker(K) :- host::random(K, 5, _), asker(K).
+:- proc sleeper(+snd(host::message)).
+sleeper(K) :- new D : fut(int), host::after(K, 60, D!), wait(D, _), 1 = 2.
+:- proc breaker(+snd(host::message), +int).
+breaker(K, Ms) :- new D : fut(int), host::after(K, Ms, D!), wait(D, _), 1 = 2.
+:- proc crowd(+snd(host::message), +int).
+crowd(K, Ms) :- spawn asker(K), spawn asker(K), spawn sleeper(K), breaker(K, Ms).
+:- proc rounds(+snd(host::message), +int).
+rounds(K, N) :-
+    if N = 0 then true
+    else new W : fut(std::outcome), group W! crowd(K, N), wait(W, _),
+        host::now(K, _), out ! N, rounds(K, N - 1).
+main :- host::start(K), rounds(K, 4), new D : fut(int), host::after(K, 80, D!), wait(D, _), out ! 0.
+",
+    );
+    for machine in MACHINES {
+        for options in [&["--seed", "1"][..], &["--seed", "1", "--inputs", "eager"]] {
+            let ran = run(machine, &file, options, "");
+            assert_eq!(ran.status, 0, "{machine:?} {options:?}: {}", ran.stderr);
+            assert_eq!(ran.stdout, "out!4\nout!3\nout!2\nout!1\nout!0\n", "{machine:?} {options:?}");
+            // The replies to the clients that were gone.
+            assert!(ran.stderr.contains("caught(closed)"), "{machine:?} {options:?}: {}", ran.stderr);
+        }
+    }
+}
+
 /// Relation values on the device (0.3.37): under `--device`, a relation instance is
 /// computed on that device, its closure by the dense plan once its domain is large enough;
 /// without `--device`, by the machine's own evaluator on the CPU. The exposure service of

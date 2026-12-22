@@ -12,12 +12,18 @@
 %   main :- host::start(K), host::now(K, T), out ! T.
 %
 % The server numbers each request, sends it to the host, and routes each reply back to
-% the task that asked. StreamLog has no receive on two channels at once, so each request
-% spawns a task that takes one reply from host_in, whichever it is, and hands it to the
-% server; the task that asked waits only for its own, so a quick reply never waits behind
-% a slow one. The server ends when no task holds its channel any more (a closed channel,
-% specification v0.13), so a program that uses the host still completes; a timer that is
-% still running keeps it going until it fires.
+% the task that asked. StreamLog has no receive on two channels at once, so for each
+% request the server spawns a task that takes one reply from host_in, whichever it is, and
+% hands it to the server; the task that asked waits only for its own, so a quick reply
+% never waits behind a slow one. The server ends when no task holds its channel any more (a
+% closed channel, specification v0.13), so a program that uses the host still completes; a
+% timer that is still running keeps it going until it fires.
+%
+% A task that asks may be removed with its group before its reply comes (R-KILL). Nothing
+% that belongs to the request goes with it: the task that takes the reply is the server's,
+% and the server hands every reply over in a group of its own, where a send to nobody
+% (R-SEND-GONE) is caught, reported as caught(closed), and harms no other request. A timer
+% that nobody waits for any more is cancelled, so that it does not keep the run going.
 % docs/syntax.md, *Services of the host*, is the reference.
 
 :- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
@@ -27,10 +33,20 @@
 :- data host::reply = host::time(int) | host::fired(int) | host::number(int)
                     | host::strings(list(string)) | host::text(string) | host::unset
                     | host::done | host::failed(string) | host::cancelled.
-:- data host::numbered = host::req(int, host::request).
+% host::hang_up(n): nobody waits for request n any more. It has no reply of its own; the
+% timer of that request is answered host::cancelled.
+:- data host::numbered = host::req(int, host::request) | host::hang_up(int).
 :- data host::answer = host::rep(int, host::reply).
-:- data host::entry = host::entry(int, snd(host::reply)).
-:- data host::message = host::put(host::request, snd(host::reply)) | host::back(host::answer).
+% Who waits for a reply: a task; a task whose removal is watched, by the channel on which it
+% says that it has its reply; or nobody any more.
+:- data host::asker = host::plain(snd(host::reply)) | host::watched(snd(host::reply), rcv(int))
+                    | host::nobody.
+:- data host::entry = host::entry(int, host::asker).
+% A request comes with who waits for its reply, and with an end of the server's own channel,
+% on which the reply is handed to the server: the server holds none itself, or its channel
+% would never close. host::gone(n): who waited for request n is gone.
+:- data host::message = host::put(host::request, host::asker, snd(host::message))
+                      | host::back(host::answer) | host::gone(int).
 :- ext host_out : ch(host::numbered), host_in : ch(host::answer).
 
 % The server's channel, and the server, which runs until no task holds the channel. The
@@ -47,21 +63,71 @@ host::serve(In, N, Waiting) :-
     on In ? M then host::handle(M, In, N, Waiting) else true.
 
 :- proc host::handle(+host::message, +rcv(host::message), +int, +list(host::entry)).
-host::handle(host::put(R, C), In, N, Waiting) :-
-    host_out ! host::req(N, R), host::serve(In, N + 1, [host::entry(N, C) | Waiting]).
+host::handle(host::put(R, C, K), In, N, Waiting) :-
+    host_out ! host::req(N, R), spawn host::fetch(K), host::watch(C, N, K),
+    host::serve(In, N + 1, [host::entry(N, C) | Waiting]).
 host::handle(host::back(host::rep(J, Y)), In, N, Waiting) :-
-    once host::take(J, Waiting, C, Rest), C ! Y, host::serve(In, N, Rest).
+    once host::take(J, Waiting, C, Rest),
+    host::hand_over(C, Y), host::serve(In, N, Rest).
+host::handle(host::gone(J), In, N, Waiting) :-
+    host_out ! host::hang_up(J), once host::forget(J, Waiting, Rest), host::serve(In, N, Rest).
 
-% The reply channel of request J, and the requests left waiting.
-:- pred host::take(+int, +list(host::entry), -snd(host::reply), -list(host::entry)).
+% The reply to the task that asked, which may be gone. The channel has room for it, so this
+% never blocks; the server waits for it, since its own end would take the delivery with it.
+:- proc host::hand_over(+host::asker, +host::reply).
+host::hand_over(host::plain(C), Y) :-
+    new W : fut(std::outcome), group W! host::deliver(C, Y), wait(W, _).
+host::hand_over(host::watched(C, _), Y) :- host::hand_over(host::plain(C), Y).
+host::hand_over(host::nobody, _) :- true.
+
+:- proc host::deliver(+snd(host::reply), +host::reply).
+host::deliver(C, Y) :- C ! Y.
+
+% Watches a task that waits for request N, if it asked for it: its channel brings a word when
+% it has its reply, and ends without one when it was removed.
+:- proc host::watch(+host::asker, +int, +snd(host::message)).
+host::watch(host::plain(_), _, _) :- true.
+host::watch(host::nobody, _, _) :- true.
+host::watch(host::watched(_, A), N, K) :- spawn host::watcher(A, N, K).
+
+:- proc host::watcher(+rcv(int), +int, +snd(host::message)).
+host::watcher(A, N, K) :-
+    new W : fut(std::outcome), group W! host::word_of(A), wait(W, O), host::report(O, N, K).
+
+:- proc host::word_of(+rcv(int)).
+host::word_of(A) :- A ? _.
+
+:- proc host::report(+std::outcome, +int, +snd(host::message)).
+host::report(std::done, _, _) :- true.
+host::report(std::failed(_), N, K) :- K ! host::gone(N).
+
+% The requests, with nobody waiting for request J any more.
+:- pred host::forget(+int, +list(host::entry), -list(host::entry)).
+host::forget(_, [], R) :- R = [].
+host::forget(J, [host::entry(I, C) | T], R) :-
+    host::asker_now(I, J, C, D), host::forget(J, T, R1), R = [host::entry(I, D) | R1].
+
+:- pred host::asker_now(+int, +int, +host::asker, -host::asker).
+host::asker_now(I, J, _, D) :- I == J, D = host::nobody.
+host::asker_now(I, J, C, D) :- I \== J, D = C.
+
+% Who waits for request J, and the requests left waiting.
+:- pred host::take(+int, +list(host::entry), -host::asker, -list(host::entry)).
 host::take(J, [host::entry(I, D) | T], C, R) :- I = J, C = D, R = T.
 host::take(J, [E | T], C, R) :- host::take(J, T, C, R1), R = [E | R1].
 
 % One request and its reply. Every request is matched by one receive on host_in, by the
-% task it spawns, so no reply is lost and none is taken twice.
+% task the server spawns for it, so no reply is lost and none is taken twice.
 :- proc host::ask(+snd(host::message), +host::request, -host::reply).
 host::ask(K, R, Y) :-
-    new C : ch(host::reply, 1), K ! host::put(R, C⁺), spawn host::fetch(K), C⁻ ? Z, Y = Z.
+    new C : ch(host::reply, 1), K ! host::put(R, host::plain(C⁺), K), C⁻ ? Z, Y = Z.
+
+% The same for a request that may take long: if the task that asked is removed, the host is
+% told that nobody waits any more. The task keeps the end A⁺ until it has its reply.
+:- proc host::ask_watched(+snd(host::message), +host::request, -host::reply).
+host::ask_watched(K, R, Y) :-
+    new C : ch(host::reply, 1), new A : ch(int, 1),
+    K ! host::put(R, host::watched(C⁺, A⁻), K), C⁻ ? Z, A⁺ ! 0, Y = Z.
 
 % One reply of the host, whichever it is, handed to the server.
 :- proc host::fetch(+snd(host::message)).
@@ -74,13 +140,13 @@ host::now(K, T) :- host::ask(K, host::time_now, Y), once host::time_of(Y, T).
 % A timer: F is bound, to the time it fired, at least Ms milliseconds later. Spawn it to
 % race it against an answer.
 :- proc host::after(+snd(host::message), +int, prom(int)).
-host::after(K, Ms, F) :- host::ask(K, host::timer(Ms), Y), once host::time_of(Y, T), F := T.
+host::after(K, Ms, F) :- host::ask_watched(K, host::timer(Ms), Y), once host::time_of(Y, T), F := T.
 
 % A timer with a name: F is bound to host::fired(T), at least Ms milliseconds later, or to
 % host::cancelled as soon as host::cancel(K, Name) cancels it. Spawn it to race it against
 % the work it bounds, and cancel it when the work is done, so that nobody waits for it.
 :- proc host::alarm(+snd(host::message), +int, +string, prom(host::reply)).
-host::alarm(K, Ms, Name, F) :- host::ask(K, host::named_timer(Ms, Name), Y), F := Y.
+host::alarm(K, Ms, Name, F) :- host::ask_watched(K, host::named_timer(Ms, Name), Y), F := Y.
 
 % Cancels every timer named Name that has not fired: each is answered host::cancelled at
 % once. Cancelling a name that has none is no error.

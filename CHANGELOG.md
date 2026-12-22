@@ -17,8 +17,31 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.4.2` (2026-12-22), the second push after the release `0.4.0`; `0.4.1` came before
-and changed only the documents. `0.4.2` takes specification v0.13.3, which corrects erratum E7.
+Version `0.4.3` (2026-12-22), the third push after the release `0.4.0`. It repairs the library
+module `host`. `0.4.2` took specification v0.13.3, which corrects erratum E7; `0.4.1` changed
+only the documents.
+
+### Fixed (0.4.3)
+
+- **The host survives its clients** (`lib/host.kl1`). A task that a group removed while it
+  waited for a reply of the host took the module's server with it: the server's reply went to
+  a channel nobody could receive from, that send failed, and the server failed with it. Every
+  other task then lost the clock, timers, files and the rest, with `closed` or
+  `poisoned(closed)`. The task that was to fetch the reply went with the client too, so one
+  reply was left unread. Now the server fetches the replies itself and hands each over in a
+  group of its own; a reply that finds nobody shows as `caught(closed)`. A timer whose task was
+  removed is cancelled, so that it does not keep the run going. This concerns `0.3.14`
+  to `0.4.2`, the release `0.4.0` included, and programs that use the host inside groups that
+  can fail. Found while designing TCP. Test:
+  `a_client_removed_while_it_waits_leaves_the_host_to_the_others`, on both machines, with
+  quiescent and eager inputs. The types of the messages between the module's tasks changed
+  (`host::put`, `host::entry`), and `host_out` can carry `host::hang_up(n)`; a program that calls
+  the module's procedures needs no change.
+
+### Verified (0.4.3)
+
+- On the M4 Max, 2026-12-22: formatting and lints; 421 tests; 367 conformance cases on the
+  parallel runtime, 357 on the reference machine. No engine, device or proof changed.
 
 ### Verified (0.4.2)
 

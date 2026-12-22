@@ -1562,6 +1562,11 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
   removes (R-KILL) leaves the server's stream marked `aborted`, and the server, reading
   to its end, fails (R-ON-ERR); in its own group that is caught, shows as
   `caught(poisoned(aborted))`, and is no error of the run.
+- **A client removed while it waits for a reply** harms no other (0.4.3): its reply comes
+  all the same, finds nobody, and shows as `caught(closed)`. Until then the server failed
+  with it, and the rest of the program lost the host. A timer (`after`, `alarm`) that the
+  removed client waited for is cancelled, so the run does not wait for it: the server sends
+  `host::hang_up(n)` on `host_out`, `n` the number of the request.
 - A program without the module `host` is not affected: `host_out` and `host_in` are then
   ordinary channels of the line protocol. The test runner `streamlog test` and the
   workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines
@@ -1931,7 +1936,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.2 (alpha), commit bcddbe9, specification v0.13.3
+streamlog 0.4.3 (alpha), commit 8c21562, specification v0.13.3
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

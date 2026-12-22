@@ -99,7 +99,9 @@ for the host or for inputs. If the work computes without a pause, the timer is s
 afterwards, unless the run has `--inputs eager`. The end of standard input does not end a run
 whose timers are still pending: a service that lives on timers runs with `< /dev/null` and is
 stopped by a signal. When a group removes a task that used the host, the run shows
-`caught(poisoned(aborted))` from the module's server; that is no error of the run.
+`caught(poisoned(aborted))` from the module, and `caught(closed)` for a reply the task was
+still waiting for; neither is an error of the run. The other tasks keep the host, and a timer
+the task waited for is cancelled.
 
 `streamlog test` has no host: give the replies as `% input:` lines,
 `host_in?host::rep(0, host::time(1000))`, numbered from 0 in the order of the requests. The

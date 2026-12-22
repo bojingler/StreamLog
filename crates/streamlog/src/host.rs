@@ -170,6 +170,16 @@ impl Host {
     /// error, if there is one to tell (the seed of the random numbers, once).
     pub fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
         let Term::Ctor(req, args) = value else { return None };
+        // Nobody waits for that request any more: its timer, if it is one that is still
+        // pending, is answered now, so that the run does not wait for it.
+        if req.name.as_str() == "host::hang_up" && args.len() == 1 {
+            let gone = args[0].to_string();
+            if let Some(at) = self.timers.iter().position(|(_, n, _)| *n == gone) {
+                self.timers.remove(at);
+                self.ready.extend(Host::answer(prog, &gone, "host::cancelled"));
+            }
+            return None;
+        }
         if req.name.as_str() != "host::req" || args.len() != 2 {
             return None;
         }

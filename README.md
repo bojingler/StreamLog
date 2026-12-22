@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.2`, two pushes after the fourth alpha release `0.4.0`, implementing specification
+Version `0.4.3`, three pushes after the fourth alpha release `0.4.0`, implementing specification
 v0.13.3: its checker, the reference machine and the parallel runtime run all of it,
 `explain` and `@gpu all` cover the rules of v0.12 on every device, and the process layer is
 proved: Lemma 11 and Theorems 1 to 3 hold for v0.13 as for v0.12 (`streamlog --version`
