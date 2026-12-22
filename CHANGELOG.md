@@ -17,6 +17,37 @@ at that commit.
 
 ## [Unreleased]
 
+Version `0.4.1` (2026-12-22), the first push after the release `0.4.0`. Only the documents
+change.
+
+### Verified (0.4.1)
+
+- `0.4.0` (`6397d5b`) on fresh clones, each with a target directory of its own, on
+  2026-12-22:
+  - on an Apple M3 Ultra (macOS), ended at 02:31: formatting, lints and the build; 419 tests;
+    the 367 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`,
+    `metal`, `opencl`, `ane` and `xpu`, 357 on the reference machine; `device check` on each
+    device (`xpu` 1,200 rounds); the generated programs on every device (18 tests); the Lean
+    build (158 jobs), the proof scan and the audit of all 7,291 constants, on the three
+    standard axioms only; the 24 loom programs;
+  - there too the heavy property runs (`STREAMLOG_PROPERTY_RUNS=2000`,
+    `STREAMLOG_PIM_REPEATS=50`): 419 passed, 0 failed;
+  - on Linux with an RTX 4090, ended at 02:18: 417 tests; the same cases on the parallel
+    runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`; the device
+    checks, the generated programs and loom;
+  - both clones unchanged afterwards.
+
+  Continuous integration was green on all five checks: the tests on Linux, macOS and
+  Windows, loom and the Lean build. The GPUs under Windows were not run; `0.3.26` was the
+  last version verified there.
+
+### Changed (0.4.1)
+
+- `0.4.0` is released on GitHub (tag `v0.4.0`) with its five packages and their checksums; the
+  README names the releases that have them.
+- The page at <https://bojingler.github.io/StreamLog/> is that of `0.4.0`, with specification
+  v0.13.2 (README, *In the browser*).
+
 ## [0.4.0] - 2026-12-22
 
 The fourth alpha release, *Systems that stay up*: channels that close, promises carried by
@@ -204,7 +235,7 @@ and with it where dense rounds run, from a measurement at startup.
   constants, which rest on the three standard axioms only.
 - Not run: the GPUs under Windows, whose machine was not available. `0.3.26` was the last version
   verified there; CI runs the tests and the CPU devices on Windows at every push.
-- The verification of the release commit on a fresh clone is recorded with the next push.
+- The release commit itself was verified on fresh clones; `0.4.1` records it.
 
 ## [0.3.0] - 2026-12-17
 

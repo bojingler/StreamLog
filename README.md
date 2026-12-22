@@ -88,10 +88,11 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.0`, the fourth alpha release, implementing specification v0.13.2: its checker, the
-reference machine and the parallel runtime run all of it, `explain` and `@gpu all` cover the
-rules of v0.12 on every device, and the process layer is proved: Lemma 11 and Theorems 1 to 3
-hold for v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release `0.x.0`
+Version `0.4.1`, one push after the fourth alpha release `0.4.0`, implementing specification
+v0.13.2: its checker, the reference machine and the parallel runtime run all of it,
+`explain` and `@gpu all` cover the rules of v0.12 on every device, and the process layer is
+proved: Lemma 11 and Theorems 1 to 3 hold for v0.13 as for v0.12 (`streamlog --version`
+names the build). An alpha release `0.x.0`
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
@@ -362,8 +363,9 @@ example, and packs it with `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` 
 SHA-256 checksum, and packs the browser page with its WebAssembly module (*In the
 browser*). It runs when a tag `v*` is pushed, and by hand from the Actions page; the
 packages are the artifacts of the run. It publishes nothing: a GitHub release, with the
-packages attached, is made by whoever publishes it. The release `v0.2.0` on GitHub has its
-five packages and their checksums attached.
+packages attached, is made by whoever publishes it. The
+[releases on GitHub](https://github.com/bojingler/StreamLog/releases) from `v0.2.0` on have
+their five packages and checksums attached.
 
 The wake protocol of the runtime is model-checked with [loom](https://github.com/tokio-rs/loom),
 the only external crate, and one that is fetched and built only for this check:
@@ -450,7 +452,7 @@ The page needs a server, even a local one: a browser starts no worker from a fil
 and the release workflow packs it. **It is online** at <https://bojingler.github.io/StreamLog/>,
 so the first hour needs no installation at all: `.github/workflows/pages.yml` publishes the
 web package of a release, checked against its `.sha256`, on GitHub Pages. Today that is
-0.3.0's page, specification v0.12.1, without v0.13; each release brings its own.
+0.4.0's page, specification v0.13.2; each release brings its own.
 
 ### Devices
 
