@@ -31,6 +31,7 @@ and also the large sizes that the reference machine is too slow for.
 | [`workflow.kl1`](workflow.kl1) | A trip booked in steps as a group (v0.13) with a deadline from a cancellable alarm of the host, and a compensation when the deadline passes (0.4, *Programs that must run*) |
 | [`pipeline.kl1`](pipeline.kl1) | Three stages over bounded mailboxes: the slow consumer holds the producer back, and `run --counters` shows the waits (0.4, *Programs that must run*) |
 | [`soak.kl1`](soak.kl1) | The hub of `hub.kl1` run afresh round after round, with a beat every 10,000 rounds: the program of the run of several days before `0.4.0`: 473 million rounds in 72 hours, the memory flat after the first three (ROADMAP *Decided* 39) |
+| [`kv-server.kl1`](kv-server.kl1) | A key-value server on TCP under a supervisor: a worker for each connection in a group of its own, the store outside all of them, so a `put` that was answered is there whatever becomes of its worker. `kill?3` on standard input makes worker 3 fail; the test suite does that at random moments while eight clients are at work (`crates/streamlog/tests/servers.rs`). It has no trace line, since it needs a network (0.4, *Programs that must run*) |
 | [`tree.kl1`](tree.kl1) | A tree of tasks that sums its leaves: a million tasks for 500,000 leaves |
 
 Programs that read their size from the environment can be run at any size:

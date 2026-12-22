@@ -17,9 +17,49 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.4.4` (2026-12-22), the fourth push after the release `0.4.0`. It brings TCP to the
-library module `host`. `0.4.3` repaired that module; `0.4.2` took specification v0.13.3, which
+Version `0.4.5` (2026-12-22), the fifth after the release `0.4.0`. It brings a key-value server
+and makes the walk down a received list take linear time. `0.4.4` brought TCP to the library
+module `host`; it failed two tests on Windows and came to `main` only with `0.4.5`, which repairs
+them. `0.4.3` repaired that module; `0.4.2` took specification v0.13.3, which
 corrects erratum E7; `0.4.1` changed only the documents.
+
+### Added (0.4.5)
+
+- **A key-value server under a supervisor** (`examples/kv-server.kl1`), one of the programs that
+  0.4 names (ROADMAP): `put`, `get`, `del` and `list`, a line each. Every connection has a worker
+  in a group of its own; the store is a task outside these groups; the supervisor numbers the
+  connections and says when one opens, closes or fails. `kill?n` on standard input makes a
+  worker fail.
+- **Its fault test** (`crates/streamlog/tests/servers.rs`): eight clients at work, each keeping
+  its own books, while 60 workers are killed at random moments, with four workers of the runtime
+  and with one. Every `put` and `del` that was answered is kept; only the clients of killed
+  workers see their connections end; no other worker fails. It catches a store that answers
+  outside a group, and one that loses a `put` it has answered: both were injected, and each was
+  caught in three runs of three. The server also runs on the reference machine, and a recorded
+  run with a kill replays.
+
+### Fixed (0.4.5)
+
+- **A walk down a list that came as a value takes time in its length, not in its square**
+  (`streamlog-core`, `Term`). A list from a message, a future, the environment or a built-in such
+  as `set::to_list` was copied from each element on as a program took it apart. Terms now share
+  their arguments, and a copy of a term counts a reference. The library's maps walk such lists:
+  400 calls of `mapkit::put` on a map of 800 keys took 10.6 s and take 0.17 s, on the M4 Max with
+  other work on it, so the factor and not the times is the result. Found with the key-value
+  server. Tests: `a_walk_down_a_received_list_copies_no_rest_of_it`,
+  `copies_share_their_arguments_until_one_is_changed`.
+
+  A term that holds the same part many times is now small in memory, and its size as a tree can
+  be exponential in it: `node(t, t)` again and again. Whatever looks at all of a term (sending
+  it, printing it, the validator of the reference machine) still takes the time of the tree,
+  where before a copy had met the memory limit.
+- **TCP on Windows** (`crates/streamlog/src/net.rs`, `streamlog-signal`). A connection that was
+  let go of kept its place, its socket and two threads for up to two minutes when the other
+  side neither read nor closed, since Windows does not end a read or write that is blocked when
+  the connection is shut down; now they are cancelled (`CancelIoEx`). And a long text was sent
+  in one write, which Windows takes whole although nobody reads, so that `host::send` was done
+  before its time limit; now it is written in pieces of 64 KiB. Found by CI; a test of its own
+  checks the first (`crates/streamlog-signal/tests/unblock.rs`).
 
 ### Added (0.4.4)
 
@@ -65,6 +105,14 @@ corrects erratum E7; `0.4.1` changed only the documents.
   quiescent and eager inputs. The types of the messages between the module's tasks changed
   (`host::put`, `host::entry`), and `host_out` can carry `host::hang_up(n)`; a program that calls
   the module's procedures needs no change.
+
+### Verified (0.4.5)
+
+- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 439 tests; 367 conformance
+  cases on the parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the
+  model check of the wake protocol. `streamlog bench` before and after the change of the terms,
+  three times in turn: no difference beyond that between runs. Tests on Windows and Linux run in
+  CI. No proof changed; CUDA was not run.
 
 ### Verified (0.4.4)
 

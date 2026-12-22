@@ -3,102 +3,13 @@
 //! sides. The parts that need no socket (lines, characters, addresses) have their tests in
 //! `src/net.rs`.
 
-use std::io::{BufRead, BufReader, Read, Write};
+mod sockets;
+
+use sockets::{Server, WAYS, command, program};
+use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
-
-/// The ways to run a program: the runtime with either way of offering inputs, and the
-/// reference machine.
-const WAYS: [&[&str]; 3] = [&["run"], &["run", "--inputs", "eager"], &["ref", "run"]];
-
-/// Writes a program to a file of its own and returns the path.
-fn program(file: &str, src: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(file);
-    std::fs::write(&path, src).unwrap();
-    path.to_str().expect("a UTF-8 path").to_string()
-}
-
-fn command(way: &[&str], file: &str, options: &[&str]) -> Command {
-    let commands = way.iter().take_while(|a| !a.starts_with("--")).count();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_streamlog"));
-    command.args(&way[..commands]).arg(file).args(&way[commands..]).args(options);
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    command
-}
-
-/// A program that listens on a port the system chose and says so in its first line,
-/// `at!"127.0.0.1:port"`.
-struct Server {
-    child: Child,
-    out: BufReader<ChildStdout>,
-    port: u16,
-}
-
-impl Server {
-    fn start(way: &[&str], file: &str, options: &[&str]) -> Server {
-        let mut all = vec!["--allow-listen", "127.0.0.1:0"];
-        all.extend_from_slice(options);
-        let mut child = command(way, file, &all).spawn().unwrap();
-        let mut out = BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        out.read_line(&mut line).unwrap();
-        let port = line.trim_end().trim_end_matches('"').rsplit(':').next().and_then(|p| p.parse().ok());
-        let Some(port) = port else {
-            let mut told = String::new();
-            child.stderr.take().unwrap().read_to_string(&mut told).unwrap();
-            panic!("{way:?}: no address in {line:?}\n{told}");
-        };
-        Server { child, out, port }
-    }
-
-    fn client(&self) -> Client {
-        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        Client(BufReader::new(stream))
-    }
-
-    fn line(&mut self) -> String {
-        let mut line = String::new();
-        self.out.read_line(&mut line).unwrap();
-        line.trim_end().to_string()
-    }
-
-    /// Its status, the lines it had still to say, and its diagnostics.
-    fn end(mut self) -> (Option<i32>, String, String) {
-        let (mut out, mut err) = (String::new(), String::new());
-        self.out.read_to_string(&mut out).unwrap();
-        self.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
-        (self.child.wait().unwrap().code(), out, err)
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-    }
-}
-
-struct Client(BufReader<TcpStream>);
-
-impl Client {
-    fn say(&mut self, text: &str) {
-        self.0.get_mut().write_all(text.as_bytes()).unwrap();
-    }
-
-    /// The next line; empty at the end.
-    fn hear(&mut self) -> String {
-        let mut line = String::new();
-        self.0.read_line(&mut line).unwrap();
-        line
-    }
-
-    fn ask(&mut self, line: &str) -> String {
-        self.say(line);
-        self.hear()
-    }
-}
 
 /// Serves so many connections, each by a worker in a group of its own, and says how each
 /// ended.
@@ -424,7 +335,7 @@ fn a_signal_ends_a_server_that_waits() {
         let mut client = server.client();
         assert_eq!(client.ask("on\n"), "on\n");
         let pid = server.child.id().to_string();
-        assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+        assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
         assert_eq!(client.hear(), "", "{way:?}");
         let (status, _, told) = server.end();
         assert_eq!(status, Some(4), "{way:?}: {told}");

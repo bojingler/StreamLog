@@ -1779,12 +1779,15 @@ the run is an execution of the reference machine: 1744 steps, outcome ✓
 the memory the process may ask of the system allocator. A run that passes seven eighths of
 it stops at its next safe point, a transition of a task or a turn of a part of a search,
 with status 5 and the report of an interrupted run. A single transition may allocate much
-(a term that the reference machine copies, say), so if the limit itself is reached first,
+(two long strings joined, say), so if the limit itself is reached first,
 the process writes `streamlog: resource stop: the memory limit of N MiB is reached` and
 exits with status 5 at once, without a report. What is counted is what the program asks
 for; the system allocator keeps some memory of its own, so the size of the process seen
 by the system is somewhat larger. With `--max-memory none`, running out of memory ends the
-process with an abort: a Rust program cannot report a failed allocation.
+process with an abort: a Rust program cannot report a failed allocation. A term that holds
+the same part many times counts that part once, so a small term can be very large as a tree
+(`node(t, t)` made again and again): whatever looks at all of it, such as sending or printing
+it, takes the time of the tree, and no limit on memory ends that.
 
 A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
@@ -2024,7 +2027,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.4 (alpha), commit 2dff6e3, specification v0.13.3
+streamlog 0.4.5 (alpha), commit 209f71d, specification v0.13.3
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

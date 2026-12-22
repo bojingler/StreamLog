@@ -31,6 +31,8 @@ const LINE_BYTES: usize = 4 * LINE + 8;
 /// How long a link that was hung up may take to send what was still to be sent, and then how
 /// long to wait for the other side to finish, before its socket is closed regardless.
 const LINGER: Duration = Duration::from_secs(1);
+/// How much is written to a connection at a time.
+const WRITE: usize = 64 << 10;
 
 /// How long the end of a run waits for its connections to close.
 const AT_THE_END: Duration = Duration::from_millis(500);
@@ -850,7 +852,12 @@ fn write_all(conn: &Conn, orders: &Receiver<ToWrite>, to: &Arrivals, link: &str)
     let mut broken: Option<String> = None;
     for order in orders {
         let (request, done) = match order {
-            ToWrite::Text(request, text) => (request, (&conn.stream).write_all(&text)),
+            // In pieces, since Windows takes a single write whole, however large it is and
+            // though nobody reads: a send would be done at once, and all of the text in the
+            // system's memory.
+            ToWrite::Text(request, text) => {
+                (request, text.chunks(WRITE).try_for_each(|piece| (&conn.stream).write_all(piece)))
+            }
             ToWrite::Finish(request) => (request, conn.stream.shutdown(Shutdown::Write)),
         };
         if let (None, Err(e)) = (&broken, done) {
@@ -882,6 +889,15 @@ impl Conn {
             }
         }
         let _ = self.stream.shutdown(Shutdown::Both);
+        // The place of the connection is free, and its socket closed, when both threads have
+        // ended. They do so now, on Windows with some help.
+        let until = Instant::now() + 10 * linger;
+        let mut inbox = lock(&self.inbox);
+        while !(inbox.written && inbox.end.is_some()) && Instant::now() < until {
+            streamlog_signal::unblock(&self.stream);
+            let wait = self.changed.wait_timeout(inbox, Duration::from_millis(20));
+            inbox = wait.unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 }
 
