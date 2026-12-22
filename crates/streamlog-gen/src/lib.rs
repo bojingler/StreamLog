@@ -6,6 +6,10 @@
 //! produce is well-typed by construction; a test that loads one and finds it rejected has
 //! found a fault in the generator or in the checker.
 
+mod values;
+
+pub use values::values_program;
+
 /// A small deterministic random number generator (SplitMix64).
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
