@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.41` (2026-12-22), the forty-first push after the release `0.3.0`; `0.3.40` to
+Version `0.3.42` (2026-12-22), the forty-second push after the release `0.3.0`; `0.3.41` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -51,7 +51,42 @@ Engine's copy of that application. `0.3.39` records the run of several days, whi
 accepted: the last condition of W5. `0.3.40` ends a run on SIGTERM or Ctrl-C with its reports.
 `0.3.41` evaluates the skills with nine programs of 0.4's kind, and fixes what that found:
 input lines lost while a timer was pending, and passages of the skills that v0.13 had made
-wrong.
+wrong. `0.3.42` compares the two machines on random programs with v0.13's features, and fixes
+what that found: three places where the parallel runtime took a step of §3.3 in parts that
+another task could tell apart, and records that did not hold enough to be replayed.
+
+### Fixed (0.3.42)
+
+- **The parallel runtime could show traces that the specification does not allow**, in programs
+  with channel ends or groups and with unlucky timing (about one generated program in a
+  thousand). Six new loom programs fail without the fixes and pass with them, under every
+  interleaving of two workers with up to three preemptions:
+  - a task that handed an end to a new task (`spawn`, `group`, `|`) counted as its holder until
+    its own next step. A send could so go through on a channel that nobody could read any more,
+    where R-SEND-GONE is the only rule that applies;
+  - a failing task gave up its names after it had woken those who waited for its futures, with
+    the same effect; and of two holders of a send end that failed at the same time, the
+    channel could take its mark from the second;
+  - in a group, what the removal of a member caused could be shown before the failure that it
+    followed: `err(poisoned(aborted))` before `caught(fail)`.
+- **`streamlog replay` refused correct runs** of programs with `on` or groups. The record left
+  out which task a message went to at `on`, and how far the members of a group had come when one
+  of them failed (the new entry `member`), and the replay did not try both orders of a failure
+  and a removal that mark the same channel. The record's format is now 2; a record of format 1
+  is refused, with the advice to record the run again.
+- **`--inputs eager` could hold outputs back** until the next input line, or until a timer
+  fired: a report that the run waits, out of date since an input had been offered, was taken for
+  a new one while outputs were still to be read. Found by the test of `0.3.41` on a CI machine
+  with four CPUs, on which `0.3.41` failed; it never reached `main` alone.
+
+### Added (0.3.42)
+
+- **Random programs with v0.13's features** (`streamlog_gen::concurrent_v013`): ends that close
+  and are abandoned, `on`, ends and promises in messages, groups, nested and failing ones. The
+  reference machine checks Theorems 1 to 3 on them after every step, and every run of the
+  parallel runtime on them, cut off or not, must replay on the reference machine.
+- `STREAMLOG_PROPERTY_FIRST`, the first seed of the property tests, by which a long run is split
+  into parts that run at the same time; `Machine::unread()`, the events a host has not taken.
 
 ### Fixed (0.3.41)
 

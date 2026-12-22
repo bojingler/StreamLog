@@ -128,7 +128,9 @@ fn explore_within(
         for worker in workers {
             worker.join().expect("a worker does not panic");
         }
-        assert_eq!(seen.join(" "), expected);
+        // One trace, or several with ` | ` between them.
+        let seen = seen.join(" ");
+        assert!(expected.split(" | ").any(|trace| trace == seen), "`{seen}` is not `{expected}`");
         assert_eq!(rt.next_event(Duration::ZERO), None, "an event after the outcome");
         let counts = [&rt.splits, &rt.answered[0], &rt.answered[1]];
         for (count, executions) in counts.iter().zip(parts.iter()) {
@@ -453,5 +455,108 @@ fn a_drop_without_a_send_ends_a_waiting_receive() {
         1,
         None,
         "err(closed) ✓",
+    );
+}
+
+/// A task gives up a name in the step that hands it to a new task (R-SPAWN, R-PAR, R-GROUP),
+/// however long it is delayed after that: once the new task has received and gone, nobody holds
+/// `c⁻`, and the second send must fail, although it finds room (R-SEND-GONE, v0.13.2 *plainly
+/// abandoned*). Found by the generated programs of v0.13 (0.3.42).
+#[test]
+fn a_spawner_holds_nothing_that_it_has_handed_over() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc one : +rcv(int)\n\
+         one(i) :- i(x) . 0\n\
+         proc two : +snd(int)\n\
+         two(o) :- o⟨1⟩ . o⟨2⟩ . out⟨0⟩ . 0\n\
+         main = (νc:int, 1) spawn two(c⁺) . spawn one(c⁻) . 0\n",
+        256,
+        None,
+        "err(closed) ✓",
+    );
+}
+
+/// The same for a call that starts a group, and for `|`.
+#[test]
+fn a_maker_of_a_group_holds_nothing_that_it_has_handed_over() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc one : +rcv(int)\n\
+         one(i) :- i(x) . 0\n\
+         proc two : +snd(int)\n\
+         two(o) :- o⟨1⟩ . o⟨2⟩ . out⟨0⟩ . 0\n\
+         main = (νc:int, 1) (νw:std::outcome) spawn two(c⁺) . group w! one(c⁻) . 0\n",
+        256,
+        None,
+        "err(closed) ✓",
+    );
+}
+
+#[test]
+fn a_component_holds_nothing_that_only_the_other_uses() {
+    explore(
+        "Ext: out : ch(int)\n\
+         main = (νc:int, 1) ( 0 | ( c⁻(x) . 0 | c⁺⟨1⟩ . c⁺⟨2⟩ . out⟨0⟩ . 0 ) )\n",
+        256,
+        None,
+        "err(closed) ✓",
+    );
+}
+
+/// R-ERROR is one step: who is woken by a future that the failing task poisons finds the names
+/// of that task gone. Here the waiter's failure closes `d`, which lets the third task send on
+/// `c`, whose receive end only the first task held.
+#[test]
+fn a_failure_gives_up_its_names_before_it_wakes_anyone() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc fails : +rcv(int) × prom(int)\n\
+         fails(i, u) :- (1 = 2) . i(x) . (u := x) . 0\n\
+         proc waits : +fut(int) × +snd(int)\n\
+         waits(f, o) :- wait f(x) . o⟨x⟩ . 0\n\
+         proc sends : +fut(std::outcome) × +snd(int)\n\
+         sends(w, o) :- wait w(r) . o⟨1⟩ . out⟨0⟩ . 0\n\
+         main = (νc:int, 1) (νd:int, 1) (νφ:int) (νw:std::outcome) \
+                spawn sends(w, c⁺) . group w! waits(φ, d⁺) . fails(c⁻, φ!) . 0\n",
+        256,
+        None,
+        "err(fail) caught(poisoned(fail)) err(closed) ✓",
+    );
+}
+
+/// Two holders of a send end fail, with different errors: the channel's mark, which its reader
+/// finds at the end of the stream, is that of the failure shown first.
+#[test]
+fn the_mark_of_a_channel_is_that_of_the_first_failure_shown() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc fails : +snd(int)\n\
+         fails(o) :- (1 = 2) . o⟨1⟩ . 0\n\
+         proc gone : +snd(int) × +snd(int)\n\
+         gone(o, d) :- d⟨1⟩ . o⟨1⟩ . 0\n\
+         main = (νc:int, 1) (νd:int, 1) spawn fails(c⁺) . spawn gone(c⁺, d⁺) . c⁻(x) . out⟨x⟩ . 0\n",
+        256,
+        None,
+        "err(fail) err(closed) err(poisoned(fail)) ✓ | err(closed) err(fail) err(poisoned(closed)) ✓",
+    );
+}
+
+/// The failure of a member shows before what the removal of another member causes: the future
+/// that the removed one owned is poisoned after `caught(fail)`.
+#[test]
+fn a_failure_in_a_group_shows_before_the_removals_it_causes() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc owner : prom(int) × +fut(int)\n\
+         owner(u, g) :- wait g(x) . (u := x) . 0\n\
+         proc crew : prom(int) × +fut(int)\n\
+         crew(u, g) :- spawn owner(u, g) . (1 = 2) . 0\n\
+         proc hold : +fut(int) × prom(int)\n\
+         hold(f, v) :- wait f(x) . (v := x) . 0\n\
+         main = (νφ:int) (νγ:int) (νw:std::outcome) spawn hold(φ, γ!) . group w! crew(φ!, γ) . 0\n",
+        256,
+        None,
+        "caught(fail) err(poisoned(aborted)) ✓",
     );
 }

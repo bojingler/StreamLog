@@ -17,7 +17,9 @@
 //! of a task or a group, raising an error), and is removed instead if the group is marked
 //! (R-KILL): so no effect follows a failure in the order of the run. Steps without such an
 //! effect may still be taken until the member notices the mark at its next step; nobody can
-//! see them. Suspended members are woken when their group is marked, and removed at their
+//! see them. The failing task shows `caught(e)` before it releases the lock of its group, and a
+//! doomed member passes that lock before it is removed, so nothing that a removal causes is seen
+//! before the failure. Suspended members are woken when their group is marked, and removed at their
 //! next step.
 
 use crate::rt::{Resource, Shared, lock};

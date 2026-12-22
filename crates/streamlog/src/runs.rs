@@ -498,7 +498,8 @@ impl Lines<'_> {
 }
 
 /// Whether the parallel runtime is quiescent now: no task can move, some task waits for an
-/// input, and the run has neither halted nor been stopped.
+/// input, and the run has neither halted nor been stopped. It stays so until an input is
+/// offered, and every label it has shown is among its events by then.
 fn still_quiescent(census: &streamlog_pim::Census) -> bool {
     census.active == 0 && census.parked > 0 && census.halted.is_none() && census.stopped.is_none()
 }
@@ -832,8 +833,11 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 // made stale: the run moved on, and the runtime reports again when it is
                 // quiescent again or halts. Taken as quiescent, it would read the next input
                 // for no receiver, and at the end of the input end a run that was still
-                // going (seen under load: the last outputs lost, status 4).
-                Event::Quiescent if !still_quiescent(&machine.census()) => {}
+                // going (seen under load: the last outputs lost, status 4). If it is quiescent
+                // *again*, its outputs and requests to the host since then are still to be
+                // read, before the next report: waiting for an input here would hold them back
+                // until a line came or a timer fired.
+                Event::Quiescent if !still_quiescent(&machine.census()) || machine.unread() > 0 => {}
                 // Quiescent: only the environment can move the program on.
                 Event::Quiescent => match env.next_input(&machine.receiving()) {
                     Some((c, v)) => match machine.offer(&c, &v) {

@@ -1243,6 +1243,58 @@ fn eager_inputs_lose_no_output_when_the_input_comes_after_quiescence() {
     }
 }
 
+/// With `--inputs eager`, a report of quiescence can be out of date although the run is
+/// quiescent again: an input was offered since, and what the program did with it waits behind
+/// the report. The outputs come at once all the same, and not only with the next line (seen on
+/// a CI runner with four CPUs; before 0.3.42 about one start in five showed it).
+#[test]
+fn an_eager_run_shows_its_outputs_before_it_waits_for_the_next_line() {
+    let file = program(
+        "eager-outputs.kl1",
+        ":- ext req : ch(int), out : ch(int).\n\
+         :- proc echo(+int).\n\
+         echo(_) :- req ? X, out ! X, echo(X).\n\
+         main :- echo(0).\n",
+    );
+    for start in 0..40 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .args(["run", &file, "--inputs", "eager"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(stdout) {
+                if tell.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        // Three lines at once, then none until all three outputs have come.
+        let mut late = None;
+        for round in 0..5 {
+            stdin.write_all(b"req?1\nreq?2\nreq?3\n").and_then(|()| stdin.flush()).unwrap();
+            for n in 1..=3 {
+                match told.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(out) => assert_eq!(out, format!("out!{n}")),
+                    Err(why) => late = late.or(Some(format!("start {start}, round {round}, out!{n}: {why}"))),
+                }
+            }
+            if late.is_some() {
+                break;
+            }
+        }
+        drop(stdin);
+        child.wait().unwrap();
+        reader.join().unwrap();
+        assert_eq!(late, None, "an output that did not come within 10 s");
+    }
+}
+
 /// An input line that comes while a timer of the host is pending and no task receives on its
 /// channel waits for the program to come to its receive, and so do the lines behind it: the
 /// run waits, but the timer can still move it on. (Before 0.3.41 the line was reported and

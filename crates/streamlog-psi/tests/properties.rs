@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::elaborate;
 use streamlog_core::{Action, FutState, Name, Outcome, Proc, Program, Query, Supply, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible, eligible_v012};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, concurrent_v013, eligible, eligible_v012};
 use streamlog_harness::run_default;
 use streamlog_psi::ext::{Premise, Staged, derivations, ext, ext_at, ext_literal, stages_within};
 use streamlog_psi::search::{Traversal, stack_variant};
@@ -18,6 +18,20 @@ use streamlog_syntax::load_formal;
 
 fn runs() -> u64 {
     std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(150)
+}
+
+/// The seeds of the generated programs: `STREAMLOG_PROPERTY_RUNS` of them, from
+/// `STREAMLOG_PROPERTY_FIRST` (default 0), by which a long run is split into parts that run at
+/// the same time.
+fn seeds() -> std::ops::Range<u64> {
+    let first = std::env::var("STREAMLOG_PROPERTY_FIRST").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    first..first + runs()
+}
+
+/// Whether the seeds are those of a whole run: a part of one need not reach every kind of
+/// program, so only a whole run asserts that its programs are varied enough.
+fn whole_run() -> bool {
+    std::env::var("STREAMLOG_PROPERTY_FIRST").is_err()
 }
 
 /// Loads a generated program. The generators produce well-typed programs by construction,
@@ -51,9 +65,21 @@ impl Environment for Inputs {
 
 #[test]
 fn theorems_1_2_3_preservation_progress_and_ownership() {
+    theorems_1_2_3(program);
+}
+
+/// The same for programs with channel ends, capabilities in messages and groups, where a
+/// promise may be owned by a task, by a message in a queue or by a group (specification v0.13,
+/// Theorem 3), and where a step may close and abandon channels and end groups.
+#[test]
+fn theorems_1_2_3_hold_for_programs_of_v013() {
+    theorems_1_2_3(|seed| concurrent_v013(&mut Rng::new(seed), 4 + (seed % 20) as usize));
+}
+
+fn theorems_1_2_3(program: impl Fn(u64) -> String) {
     let (mut completed, mut deadlocked, mut waiting, mut with_errors, mut steps, mut inputs) =
         (0, 0, 0, 0, 0usize, 0usize);
-    for seed in 0..runs() {
+    for seed in seeds() {
         let src = program(seed);
         let what = format!("seed {seed}");
         let prog = load(&src, &what);
@@ -117,10 +143,8 @@ fn theorems_1_2_3_preservation_progress_and_ownership() {
         "{completed} completed, {deadlocked} deadlocked, {waiting} waiting, {with_errors} with errors; {inputs} inputs; {steps} transitions validated"
     );
     // The generator must reach every kind of run, or the properties are checked on too little.
-    assert!(
-        completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && inputs > 0,
-        "the generated programs are not varied enough"
-    );
+    let varied = completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && inputs > 0;
+    assert!(varied || !whole_run(), "the generated programs are not varied enough");
 }
 
 /// The visible trace of a single-task program, or `None` if it has no outcome within the

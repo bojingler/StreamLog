@@ -310,6 +310,13 @@ impl Machine {
         self.rt.next_event(timeout)
     }
 
+    /// How many events wait for the host now. A host that offers inputs before the run is
+    /// quiescent can take a report of quiescence that is out of date: the run may have gone on
+    /// and be quiescent again, with its labels and the next report still to be read.
+    pub fn unread(&self) -> usize {
+        self.rt.unread()
+    }
+
     /// The next thing the host can see; waits for it without limit. After the outcome or
     /// a stop nothing more comes.
     pub fn wait_event(&self) -> Event {

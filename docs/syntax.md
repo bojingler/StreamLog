@@ -1632,14 +1632,18 @@ that the run of the parallel runtime is one of its executions, validating every 
 the replay). Status 0 and a line on standard output if it is; status 1 and the first step
 the reference machine cannot follow if not.
 
-The record is text, one entry per line after the header `% streamlog record 1`:
-`alloc <task> <n>`, the channels each task allocated, in order, by the runtime's numbers;
-`chan <n> send|recv <task>`, the steps on each channel in their order; `event <task>
-<label>`, the visible events in their order, inputs and errors included; and `status <s>`,
-the exit status. Tasks are named as in the reports (*Task names*). Nothing else is needed:
-every other step of a task is its own and commutes with every other task's, and a future is
-bound once, before anyone reads it. A task runs its allocations in program order on both
-machines, so the replay pairs the runtime's numbers with the reference machine's names.
+The record is text, one entry per line after the header `% streamlog record 2`: `alloc
+<task> <n>`, the channels each task allocated, in order, by the runtime's numbers; `chan <n>
+send|recv <task>`, the steps on each channel in their order, those of `on` included; `member
+<task> <k>`, for a member of a group, how many times it bound a future, made a task or a
+group, or ended (a failure in the group cuts such steps off); `event <task> <label>`, the
+visible events in their order, inputs and errors included; and `status <s>`, the exit
+status. (Format 1, of 0.3.19 to 0.3.41, had no `member` and left out the receives of `on`;
+such a record is refused.) Tasks are named as in the reports (*Task names*). Nothing else is
+needed: every other step of a task is its own and commutes with every other task's, and a
+future is bound once, before anyone reads it. A task runs its allocations in program order
+on both machines, so the replay pairs the runtime's numbers with the reference machine's
+names.
 
 A run that waited for input at its end (status 4) replays to the same wait. A run that was
 stopped while its tasks could move, by a signal or by the limit on live tasks, has the entry
@@ -1651,11 +1655,13 @@ the limit of 8 GiB.
 **Programs with v0.13's ends, capabilities in messages or groups** (since 0.3.24), and so
 every program that uses the module `host` (its server runs in a group; its replies are
 inputs of the record). Whether a channel is closed or abandoned depends on when tasks drop
-names, which the order of the operations does not fix, so the replay searches: a step
-that drops no name for good is taken at once; a step that does (a task's last use of an
-end, its end, a failure, R-KILL) waits until nothing else can move, so that every decision
-sees the names held as long as possible; then each such step is tried in turn, depth
-first, every visited state remembered. The summary says how many such choices it made.
+names, which the order of the operations does not fix, so the replay searches: a step that
+drops no name for good is taken at once; a step that does (a task's last use of an end, its
+end, a failure, R-KILL) waits until nothing else can move, so that every decision sees the
+names held as long as possible; then each such step is tried in turn, depth first, every
+visited state remembered. So is a step that gives a group or a channel its mark: a member
+fails only when the others have done what they did in the run. The summary says how many
+such choices it made.
 The runtime adds, for these programs, what its books saw, in the order of their lock: `drop
 <task> <occ>…`, the names a task no longer holds (`12`, the send end `12+`, the receive end
 `12-`); `held <task> <n>` and `gone <task> <n>`, what a send on an end read about
@@ -1925,7 +1931,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.41 (alpha), commit ecbfcf5, specification v0.13.2
+streamlog 0.3.42 (alpha), commit fe931d5, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

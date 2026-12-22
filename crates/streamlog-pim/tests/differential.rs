@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
-use streamlog_gen::{Rng, concurrent_program, concurrent_twin, eligible, eligible_v012};
+use streamlog_gen::{Rng, concurrent_program, concurrent_twin, concurrent_v013, eligible, eligible_v012};
 use streamlog_harness::run_default;
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, ControlledRun, Event, Machine as Pim};
@@ -24,6 +24,20 @@ const WATCHDOG: Duration = Duration::from_secs(30);
 
 fn runs() -> u64 {
     std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(150)
+}
+
+/// The seeds of the generated programs: `STREAMLOG_PROPERTY_RUNS` of them, from
+/// `STREAMLOG_PROPERTY_FIRST` (default 0), by which a long run is split into parts that run at
+/// the same time.
+fn seeds() -> std::ops::Range<u64> {
+    let first = std::env::var("STREAMLOG_PROPERTY_FIRST").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    first..first + runs()
+}
+
+/// Whether the seeds are those of a whole run: a part of one need not reach every kind of
+/// program, so only a whole run asserts that its programs are varied enough.
+fn whole_run() -> bool {
+    std::env::var("STREAMLOG_PROPERTY_FIRST").is_err()
 }
 
 fn load(src: &str, what: &str) -> (Program, Arc<Code>) {
@@ -141,9 +155,9 @@ fn pim_cut(code: &Arc<Code>, config: Config, inputs: usize, budget: u64, what: &
 
 /// A run that is ended while its tasks can move (specification §5, X4; since 0.3.40) has done
 /// the beginning of an execution: its record, marked `cut`, replays on the reference machine
-/// as far as it goes, wherever the run was cut. On generated programs, and on the soak of
-/// the examples, whose rounds close and abandon channels, send capabilities in messages and
-/// catch a failure in a group.
+/// as far as it goes, wherever the run was cut. On generated programs, those of v0.13 too, and
+/// on the soak of the examples, whose rounds close and abandon channels, send capabilities in
+/// messages and catch a failure in a group.
 #[test]
 fn a_run_cut_off_anywhere_replays_as_far_as_it_went() {
     let input = |v: &str| v.parse::<i64>().map(Term::int).map_err(|e| e.to_string());
@@ -167,12 +181,14 @@ fn a_run_cut_off_anywhere_replays_as_far_as_it_went() {
                 rejected += 1;
             }
         };
-    for seed in 0..runs() {
-        let what = format!("seed {seed}");
-        let (prog, code) = load(&program(seed), &what);
-        let rng = &mut Rng::new(70_000 + seed);
-        for config in configs(seed).into_iter().take(3) {
-            check(&prog, &code, config, (seed % 3) as usize, 1 + rng.below(60) as u64, &what);
+    for (kind, program) in [("v0.12", program as fn(u64) -> String), ("v0.13", program_v013)] {
+        for seed in seeds() {
+            let what = format!("{kind}, seed {seed}");
+            let (prog, code) = load(&program(seed), &what);
+            let rng = &mut Rng::new(70_000 + seed);
+            for config in configs(seed).into_iter().take(3) {
+                check(&prog, &code, config, (seed % 3) as usize, 1 + rng.below(60) as u64, &what);
+            }
         }
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/soak.kl1");
@@ -186,7 +202,8 @@ fn a_run_cut_off_anywhere_replays_as_far_as_it_went() {
         }
     }
     println!("{cut_off} runs cut off and {ended} ended before; {rejected} altered records rejected");
-    assert!(cut_off > 100 && ended > 0 && rejected > 50, "the runs are not varied enough");
+    let varied = cut_off > 100 && ended > 0 && rejected > 50;
+    assert!(varied || !whole_run(), "the runs are not varied enough");
 }
 
 fn show(trace: &[Label], ending: Ending) -> String {
@@ -223,10 +240,28 @@ fn configs(seed: u64) -> Vec<Config> {
 
 #[test]
 fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
+    every_run_is_an_execution(program, 400_000);
+}
+
+/// The same for programs with channel ends, `on`, ends and promises in messages, and groups
+/// (specification v0.13): the runtime decides from its books when a channel is closed or
+/// abandoned and which members of a group are removed, the reference machine from the state.
+#[test]
+fn every_run_of_a_generated_v013_program_is_an_execution_of_the_model() {
+    every_run_is_an_execution(program_v013, 3_000);
+}
+
+fn program_v013(seed: u64) -> String {
+    concurrent_v013(&mut Rng::new(seed), 4 + (seed % 14) as usize)
+}
+
+/// `limit` bounds the states of the search for an execution with the observed events, which
+/// grows fast with the number of tasks; the replay of the record decides every run.
+fn every_run_is_an_execution(program: fn(u64) -> String, limit: usize) {
     let (mut conclusive, mut open, mut completed, mut deadlocked, mut waiting, mut with_errors, mut rejected) =
         (0, 0, 0, 0, 0, 0, 0);
     let mut replayed = 0;
-    for seed in 0..runs() {
+    for seed in seeds() {
         let src = program(seed);
         let what = format!("seed {seed}");
         let (prog, code) = load(&src, &what);
@@ -244,7 +279,7 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
             }
             with_errors += trace.iter().any(|l| matches!(l, Label::Err(_))) as usize;
             let verdict = *verdicts.entry(shown.clone()).or_insert_with(|| {
-                admits(&reference, reference.initial(), &trace, ending, 400_000)
+                admits(&reference, reference.initial(), &trace, ending, limit)
                     .unwrap_or_else(|why| panic!("{what}: {why}\n{src}"))
             });
             match verdict {
@@ -259,7 +294,7 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
             if seed % 5 == 0 {
                 let mut altered = vec![Label::Out(Symbol::new("no-such-channel"), Term::int(0))];
                 altered.extend(trace.iter().cloned());
-                let verdict = admits(&reference, reference.initial(), &altered, ending, 400_000)
+                let verdict = admits(&reference, reference.initial(), &altered, ending, limit)
                     .unwrap_or_else(|why| panic!("{what}: {why}\n{src}"));
                 assert_ne!(verdict, Some(true), "{what}: an impossible observation is accepted\n{src}");
                 rejected += (verdict == Some(false)) as usize;
@@ -269,10 +304,8 @@ fn every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model() {
     println!(
         "{conclusive} runs are executions of the model, {open} without conclusion; {completed} completed, {deadlocked} deadlocked, {waiting} waiting, {with_errors} with errors; {rejected} altered observations rejected; {replayed} records replayed"
     );
-    assert!(
-        completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && rejected > 0,
-        "the runs are not varied enough"
-    );
+    let varied = completed > 0 && deadlocked > 0 && waiting > 0 && with_errors > 0 && rejected > 0;
+    assert!(varied || !whole_run(), "the runs are not varied enough");
     assert!(conclusive > 9 * open, "too many runs without conclusion: {open} of {}", conclusive + open);
 }
 

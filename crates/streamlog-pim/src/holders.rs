@@ -15,9 +15,13 @@
 //! says.
 //!
 //! **Late by internal steps only.** A task books what it no longer holds after its step and
-//! before its next one (and before it leaves the worker). Any chain from that step to another
-//! task passes through a later step of the same task, so an execution of the reference
-//! machine can always take the dropping step before what the other tasks did meanwhile.
+//! before its next one. After an internal step nobody can tell: any chain from it to another
+//! task passes through a later step of the same task, so an execution of the reference machine
+//! can take the dropping step just when it is booked. A step that itself reaches another task
+//! books its losses before the other can act: a send and a receive in their critical sections,
+//! R-SPAWN, R-GROUP and R-PAR before the new task can run, and R-ERROR in one with the label
+//! that shows it, before anyone is woken. (Before 0.3.42 the last two were late: a send could go
+//! through on a channel that nobody could read any more. `crate::model` checks the orders.)
 //!
 //! **Exact where it shows.** A send on `c⁺` that finds room decides abandonment from the
 //! books at that moment (`plans/0.4-w6-slice3-pim.md`, *The question of exactness*); so does

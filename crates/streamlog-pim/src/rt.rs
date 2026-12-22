@@ -31,9 +31,10 @@
 //! evaluates what is pending. The task comes back to the run queue with its answer and
 //! takes its transition, R-GPU-ALL or R-GPU-FAIL, in its next turn.
 //!
-//! Lock order: a resource or an environment channel, then the census, then the events or
-//! the run queue, then the state of the batcher. No lock is taken in the other direction;
-//! the batcher delivers answers while it holds no lock.
+//! Lock order: a resource (several, in the order of their numbers) or an environment channel,
+//! then the books (`crate::holders`), then the census, then the events or the run queue, then
+//! the state of the batcher. No lock is taken in the other direction; the batcher delivers
+//! answers while it holds no lock.
 
 use crate::Config;
 use crate::code::{CProc, Code, NodeId};
@@ -237,6 +238,9 @@ pub struct Shared {
     /// With `Config::recording`: the channels each task allocated, in the order of the
     /// allocations (record and replay, W4).
     pub allocations: Mutex<Vec<(streamlog_core::TaskId, u32, bool)>>,
+    /// In a recorded run, how many steps each member of a group has taken that the failure of
+    /// another member would have kept from it and that no other entry shows ([`Shared::did`]).
+    pub effects: Mutex<BTreeMap<streamlog_core::TaskId, u32>>,
     resources: RwLock<Table>,
     /// A collection of the table is wanted (W5): no work is handed out, and the worker
     /// that ends the last turn collects (`Shared::next_work`).
@@ -327,6 +331,7 @@ impl Shared {
                 config,
                 counters: Mutex::new(crate::counters::Counters::default()),
                 allocations: Mutex::new(Vec::new()),
+                effects: Mutex::new(BTreeMap::new()),
                 resources: RwLock::new(Table { collect_at, ..Table::default() }),
                 collect_wanted: AtomicBool::new(false),
                 collecting: AtomicBool::new(false),
@@ -1333,12 +1338,19 @@ impl Shared {
         self.events_ready.notify_all();
     }
 
-    pub fn emit_error(&self, who: &streamlog_core::TaskId, e: &ErrorValue) {
-        self.emit(who, Label::Err(e.clone()));
+    /// Notes, in a recorded run, that `task` has bound a future, made a task or a group, or
+    /// ended, if it is a member of a group. A failure in the group cuts such steps off, so the
+    /// replay must know how many of them came before it. Called in the critical section of the
+    /// group's lock that the step holds.
+    pub fn did(&self, task: &Task) {
+        if self.config.recording && task.group.is_some() {
+            *lock(&self.effects).entry(task.path.clone()).or_default() += 1;
+        }
     }
 
     /// The record of the run for `streamlog replay` (W4), once the workers have stopped:
-    /// the allocations of channels by each task, the steps on each channel in order, and
+    /// the allocations of channels by each task, the steps on each channel in order, the
+    /// steps of the members of groups that a failure can cut off ([`Shared::did`]), and
     /// the visible labels with their tasks. `docs/syntax.md`, *Record and replay*.
     pub fn record(&self) -> String {
         let mut out = String::new();
@@ -1355,6 +1367,9 @@ impl Shared {
             }
         }
         drop(resources);
+        for (who, steps) in lock(&self.effects).iter() {
+            out.push_str(&format!("member {who} {steps}\n"));
+        }
         let events = lock(&self.events);
         for (who, label) in events.by.iter().zip(&events.trace) {
             out.push_str(&format!("event {who} {label}\n"));
@@ -1384,6 +1399,11 @@ impl Shared {
             }
             events = self.events_ready.wait(events).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// How many events the host has not taken yet.
+    pub fn unread(&self) -> usize {
+        lock(&self.events).pending.len()
     }
 
     /// The next event for the host; waits for one for at most `timeout`.

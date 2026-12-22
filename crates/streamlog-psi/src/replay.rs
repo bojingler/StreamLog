@@ -3,19 +3,24 @@
 //! runs the reference machine along it and checks that the run is one of its executions.
 //!
 //! The record names tasks by their paths (`Task::path`, the reference machine's `TaskId`)
-//! and holds, for each channel, the order of its R-SEND and R-RECV steps; the visible labels
-//! in their order, each with its task; and the channels each task allocated, in order, by
-//! which the replay pairs the runtime's numbers with the reference machine's names. Every
-//! other step of a task is its own and commutes with every other task's, so the replay
+//! and holds, for each channel, the order of its sends (R-SEND) and receives (R-RECV and
+//! R-ON-RECV); the visible labels in their order, each with its task; how many of its steps
+//! that a failure cuts off each member of a group took; and the channels each task allocated,
+//! in order, by which the replay pairs the runtime's numbers with the reference machine's
+//! names. Every other step of a task is its own and commutes with every other task's, so the replay
 //! takes those freely, in turn. Futures need no entry: one binder, and every reader after it.
 
-use crate::machine::{Enabled, Machine, Rule, State, held_names};
+use crate::machine::{Enabled, Machine, Rule, State, doomed, held_names};
 use crate::validate;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use streamlog_core::{Action, Label, Name, Proc, Program, TaskId, Term};
 
 /// The first line of a record.
-pub const HEADER: &str = "% streamlog record 1";
+pub const HEADER: &str = "% streamlog record 2";
+
+/// The first line of the records of `0.3.19` to `0.3.41`, which left out the receives of `on`:
+/// where two tasks read one channel so, such a record does not say which of them got a message.
+const HEADER_1: &str = "% streamlog record 1";
 
 /// A record, read.
 #[derive(Default, Debug)]
@@ -24,6 +29,8 @@ struct Record {
     allocs: BTreeMap<String, VecDeque<u32>>,
     /// Per channel (the runtime's number), its steps: the task, and whether a send.
     chans: BTreeMap<u32, VecDeque<(String, bool)>>,
+    /// Per member of a group, how many of its steps ([`cut_by_a_failure`]) the run took.
+    members: BTreeMap<String, usize>,
     /// The visible labels, each with its task.
     events: VecDeque<(String, String)>,
     /// The tasks of the `drop` entries of the books log, in order (programs that keep books,
@@ -38,15 +45,23 @@ struct Record {
 /// What the replay of a cut run says when it has followed the record to its end.
 const AS_FAR: &str = "as far as the run went before it was ended";
 
-/// In a run that was cut off, how many steps in turn may bring the record no further before
-/// the replay also tries the steps that drop a name ([`search`]).
+/// In a run that was cut off, and before a step that sets a mark, how many steps in turn may
+/// bring the record no further before the replay also tries the steps it defers ([`search`]).
 const PATIENCE: usize = 256;
 
 fn read(text: &str) -> Result<Record, String> {
     let mut r = Record::default();
     let mut lines = text.lines();
-    if lines.next() != Some(HEADER) {
-        return Err(format!("not a record: the first line is not `{HEADER}`"));
+    match lines.next() {
+        Some(HEADER) => {}
+        Some(HEADER_1) => {
+            return Err(
+                "a record of format 1, written by 0.3.19 to 0.3.41, which left out the receives of `on`: \
+                        record the run again"
+                    .to_string(),
+            );
+        }
+        _ => return Err(format!("not a record: the first line is not `{HEADER}`")),
     }
     let mut status = None;
     for (n, line) in lines.enumerate() {
@@ -73,6 +88,9 @@ fn read(text: &str) -> Result<Record, String> {
                 };
                 r.chans.entry(id.parse().map_err(|_| bad())?).or_default().push_back((who.to_string(), send));
             }
+            (Some("member"), Some(who), Some(steps)) => {
+                r.members.insert(who.to_string(), steps.parse().map_err(|_| bad())?);
+            }
             (Some("event"), Some(who), Some(label)) => {
                 r.events.push_back((who.to_string(), label.to_string()))
             }
@@ -87,10 +105,12 @@ fn read(text: &str) -> Result<Record, String> {
     Ok(r)
 }
 
-/// The channel a task's R-SEND or R-RECV is about to use.
+/// The channel a task's R-SEND, R-RECV or R-ON-RECV is about to use.
 fn channel_of(s: &State, id: &streamlog_core::TaskId) -> Option<Name> {
     let task = s.tasks.get(id)?;
-    let Proc::Act(Action::Send(k, ..) | Action::Recv(k, ..), _) = &task.proc else { return None };
+    let (Proc::Act(Action::Send(k, ..) | Action::Recv(k, ..), _) | Proc::On(k, ..)) = &task.proc else {
+        return None;
+    };
     match k {
         Term::Name(n) | Term::End(n, _) => Some(n.clone()),
         _ => None,
@@ -297,6 +317,7 @@ pub fn replay(
 struct Cursor {
     allocs: BTreeMap<String, usize>,
     chans: BTreeMap<u32, usize>,
+    members: BTreeMap<String, usize>,
     events: usize,
 }
 
@@ -319,6 +340,7 @@ struct Node {
 struct Logs {
     allocs: BTreeMap<String, Vec<u32>>,
     chans: BTreeMap<u32, Vec<(String, bool)>>,
+    members: BTreeMap<String, usize>,
     events: Vec<(String, String)>,
     drops: Vec<String>,
     status: u8,
@@ -328,6 +350,7 @@ struct Logs {
 impl Logs {
     fn followed(&self, cur: &Cursor) -> bool {
         cur.events == self.events.len()
+            && self.members.iter().all(|(t, k)| cur.members.get(t).copied().unwrap_or(0) == *k)
             && self.chans.iter().all(|(c, q)| cur.chans.get(c).copied().unwrap_or(0) == q.len())
     }
 
@@ -340,7 +363,19 @@ impl Logs {
     }
 
     fn progress(&self, cur: &Cursor) -> usize {
-        cur.events + cur.chans.values().sum::<usize>()
+        cur.events + cur.chans.values().sum::<usize>() + cur.members.values().sum::<usize>()
+    }
+
+    /// Whether the task has nothing left to do that the record shows: no step on a channel, no
+    /// visible label, no channel to allocate, and no step that a failure in its group cuts off.
+    fn done(&self, who: &str, cur: &Cursor) -> bool {
+        cur.members.get(who).copied().unwrap_or(0) == self.members.get(who).copied().unwrap_or(0)
+            && cur.allocs.get(who).copied().unwrap_or(0) == self.allocs.get(who).map_or(0, Vec::len)
+            && self.events[cur.events..].iter().all(|(w, _)| w != who)
+            && self
+                .chans
+                .iter()
+                .all(|(c, q)| q[cur.chans.get(c).copied().unwrap_or(0)..].iter().all(|(w, _)| w != who))
     }
 
     fn expected(&self, cur: &Cursor) -> String {
@@ -356,22 +391,40 @@ impl Logs {
                 ));
             }
         }
+        if parts.is_empty() {
+            for (who, k) in &self.members {
+                if cur.members.get(who).copied().unwrap_or(0) < *k {
+                    parts.push(format!("a bind, a new task or group, or the end of task {who}"));
+                }
+            }
+        }
         if parts.is_empty() { "nothing more".to_string() } else { parts.join("; ") }
     }
 }
 
+/// Steps of a member of a group that have an effect outside the task, or end it, and that no
+/// other entry of the record shows. After a failure in the group its members take none, so the
+/// record counts them (`member <task> <k>`).
+fn cut_by_a_failure(rule: Rule) -> bool {
+    matches!(rule, Rule::Bind | Rule::Spawn | Rule::Group | Rule::Par | Rule::End)
+}
+
 /// A step the record allows from a node: the node it leads to, and whether it drops a name
-/// for good (`held_names` shrinks).
+/// for good (`held_names` shrinks) or marks a group, after which its members can do no more, or
+/// a channel, whose mark is that of the first holder to fail or to be removed.
 struct Move {
     who: String,
     next: Node,
     drops: bool,
+    marks: bool,
 }
 
 /// The steps the record allows from `n`: every program transition of every task (both of a
 /// send that may go through or fail, v0.13.2) whose channel operation is the next on its
 /// channel, whose visible label is the next event, and whose allocation of a channel is the
-/// task's next one; the other steps of a task are its own.
+/// task's next one. A member of a group takes no more of the steps that a failure cuts off
+/// than it took in the run, and a member fails only when those its failure dooms have done
+/// all that the record shows of them. The other steps of a task are its own.
 fn moves(
     machine: &Machine<'_>,
     logs: &Logs,
@@ -400,7 +453,7 @@ fn moves(
         };
         for (rule, value) in options {
             let mut cur = n.cur.clone();
-            if let Some(r @ (Rule::Send | Rule::Recv)) = rule {
+            if let Some(r @ (Rule::Send | Rule::Recv | Rule::OnRecv)) = rule {
                 let Some(number) = channel_of(&n.s, &id).and_then(|c| n.numbers.get(&c).copied()) else {
                     continue;
                 };
@@ -410,6 +463,13 @@ fn moves(
                         cur.chans.insert(number, k + 1);
                     }
                     _ => continue,
+                }
+            }
+            if rule.is_some_and(cut_by_a_failure) && n.s.tasks[&id].group.is_some() {
+                let k = cur.members.entry(who.clone()).or_default();
+                *k += 1;
+                if *k > logs.members.get(&who).copied().unwrap_or(0) {
+                    continue;
                 }
             }
             let mut s = n.s.clone();
@@ -423,6 +483,11 @@ fn moves(
                     Some((w, l)) if *w == who && *l == fired.label.to_string() => cur.events += 1,
                     _ => continue,
                 }
+            }
+            let caught = matches!(fired.label, Label::Caught(_));
+            if caught && s.tasks.iter().any(|(t, task)| doomed(&s, task) && !logs.done(&t.to_string(), &cur))
+            {
+                continue;
             }
             let mut numbers = n.numbers.clone();
             if fired.rule == Rule::NewC {
@@ -443,11 +508,16 @@ fn moves(
                     continue;
                 }
             }
+            let marks = caught
+                || s.mailboxes.iter().any(|(c, m)| {
+                    m.mark.is_some() && n.s.mailboxes.get(c).is_some_and(|was| was.mark.is_none())
+                });
             let drops = !before.is_subset(&held_names(&s));
             out.push(Move {
                 who: who.clone(),
                 next: Node { s, cur, numbers, hints: n.hints, turn: n.turn, idle: 0 },
-                drops,
+                drops: drops || marks,
+                marks,
             });
         }
     }
@@ -463,6 +533,12 @@ fn moves(
 /// the books log's order first, depth first, every visited state remembered. The run is an
 /// execution of the reference machine if some path follows the whole record.
 ///
+/// A step that marks a group is deferred in the same way: it dooms the other members, so they
+/// must first have done what they did in the run. So is one that gives a channel its mark: of a
+/// member removed and a task that fails, the record does not say which came first, and the
+/// reader at the end of the stream sees the first. A task that computes for ever would keep
+/// such a step waiting, so there too the patience of the next paragraph ends.
+///
 /// In a run that was cut off, a task may go on for ever without a step of the record, so
 /// that the moment when nothing else can move never comes. There, after [`PATIENCE`] steps
 /// that brought the record no further, the dropping steps are tried as well, and going on
@@ -477,6 +553,7 @@ fn search(
     let logs = Logs {
         allocs: r.allocs.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
         chans: r.chans.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect(),
+        members: r.members,
         events: r.events.into_iter().collect(),
         drops: r.drops,
         status: r.status,
@@ -563,7 +640,7 @@ fn search(
                 (i + tasks.len() - n.turn.min(tasks.len())) % tasks.len().max(1)
             };
             let free = (0..ms.len()).filter(|&i| !ms[i].drops).min_by_key(|&i| rank(&ms[i].who));
-            let impatient = logs.cut && n.idle >= PATIENCE && ms.iter().any(|m| m.drops);
+            let impatient = n.idle >= PATIENCE && ms.iter().any(|m| m.drops && (logs.cut || m.marks));
             if let Some(i) = free.filter(|_| !impatient) {
                 let m = ms.swap_remove(i);
                 let at = tasks.iter().position(|t| *t == m.who).unwrap_or(0);

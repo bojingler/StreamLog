@@ -124,6 +124,50 @@ proc count : +int
 count(n) :- if ord::eq(n, 0) then outc⟨blue⟩ . 0 else (∃t:int) once int::mod(n, 3, t) . out⟨t⟩ . 0
 ";
 
+/// Procedures over channel ends, capabilities in messages and groups, for the programs of
+/// specification v0.13 ([`concurrent_v013`]). They read streams to the end, pass ends on in
+/// messages, serve requests that bring a promise, fail in groups and nest groups.
+const V013_PRELUDE: &str = "\
+Ext: outo : ch(std::outcome)
+data end = se(snd(int)) | re(rcv(int))
+
+pred sending : +end × −snd(int)
+sending(e, o) :- (e = se(o)) . 0
+pred receiving : +end × −rcv(int)
+receiving(e, i) :- (e = re(i)) . 0
+
+proc feed : +snd(int) × +int
+feed(o, n) :- o⟨n⟩ . 0
+proc feeds : +snd(int) × +int
+feeds(o, n) :- o⟨n⟩ . o⟨7⟩ . 0
+proc spoil : +snd(int) × +int
+spoil(o, n) :- o⟨n⟩ . (1 = 2) . o⟨n⟩ . 0
+proc drain : +rcv(int)
+drain(i) :- on i(x) then out⟨x⟩ . drain(i) . 0 else outc⟨blue⟩ . 0
+proc sip : +rcv(int)
+sip(i) :- i(x) . out⟨x⟩ . 0
+proc link2 : +rcv(int) × +snd(int)
+link2(i, o) :- on i(x) then o⟨x⟩ . link2(i, o) . 0 else 0
+proc serve : +rcv(int ; prom(int))
+serve(i) :- on i(x ; u) then (u := x) . serve(i) . 0 else 0
+proc once_served : +rcv(int ; prom(int))
+once_served(i) :- i(x ; u) . (u := x) . 0
+proc request : +snd(int ; prom(int)) × prom(int) × +int
+request(a, u, n) :- a⟨n ; u⟩ . 0
+proc open : +rcv(end)
+open(j) :- on j(e) then using(e) . open(j) . 0 else 0
+proc using : +end
+using(e) :- (∃o:snd(int)) if sending(e, o) then o⟨9⟩ . 0 else (∃i:rcv(int)) once receiving(e, i) . sip(i) . 0
+proc try : +int
+try(n) :- (n = 1) . out⟨n⟩ . 0
+proc crew : +snd(int) × +int
+crew(o, n) :- spawn feed(o, n) . spawn try(n) . 0
+proc nest : +int
+nest(n) :- (νw:std::outcome) group w! try(n) . wait w(r) . outo⟨r⟩ . 0
+proc nested : prom(int) × +int
+nested(u, n) :- (νw:std::outcome) group w! fill(u, n) . (n = 1) . wait w(r) . outo⟨r⟩ . 0
+";
+
 /// What a process under construction may use.
 #[derive(Clone, Default)]
 struct Env {
@@ -136,6 +180,27 @@ struct Env {
     futs: Vec<String>,
     /// Ground variables of type `rat` (only programs with notation have them).
     rats: Vec<String>,
+    /// The terms of specification v0.13 in scope, by type: `snd(int)` and `rcv(int)`, the
+    /// ends of channels whose messages carry a promise, and those of channels of ends.
+    sends: Vec<String>,
+    recvs: Vec<String>,
+    asks: Vec<String>,
+    serves: Vec<String>,
+    end_sends: Vec<String>,
+    end_recvs: Vec<String>,
+    /// Futures of the outcomes of groups.
+    outcomes: Vec<String>,
+}
+
+/// The number in a generated name, which grows in the order of the binders.
+fn number(name: &str) -> usize {
+    name.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
+}
+
+/// How the capability `f` is written: a future's as `f!`, a promise variable (`u…`, received
+/// in a message) by its name.
+fn cap(f: &str) -> String {
+    if f.starts_with('u') { f.to_string() } else { format!("{f}!") }
 }
 
 /// A process written twice: with notation, and in the language of the specification. The
@@ -207,6 +272,8 @@ struct Gen<'r> {
     budget: usize,
     /// Whether to write notation: then each production gives both forms.
     notation: bool,
+    /// Whether to write the constructs of specification v0.13.
+    v013: bool,
     /// The predicates the core form needs for the conditions it spells out.
     extra: Vec<String>,
 }
@@ -350,7 +417,7 @@ impl Gen<'_> {
     fn finish(&mut self, env: &Env, caps: &[String]) -> String {
         let mut out = String::new();
         for f in caps {
-            out.push_str(&format!("({f}! := {}) . ", self.int(env)));
+            out.push_str(&format!("({} := {}) . ", cap(f), self.int(env)));
         }
         out.push('0');
         out
@@ -363,6 +430,9 @@ impl Gen<'_> {
             return same(self.finish(&env, &caps));
         }
         self.budget -= 1;
+        if self.v013 && self.rng.chance(2, 3) {
+            return same(self.v013(env, caps, depth));
+        }
         let rest = |g: &mut Self, env: Env, caps: Vec<String>| g.proc(env, caps, depth - 1);
         // With notation, every other action is one of the productions that write it; without,
         // the draws are those the generator made before the notation was added.
@@ -417,30 +487,30 @@ impl Gen<'_> {
             10 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let v = self.int(&env);
-                pre(&format!("({f}! := {v}) . "), rest(self, env, caps))
+                pre(&format!("({} := {v}) . ", cap(&f)), rest(self, env, caps))
             }
             11 | 12 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let n = self.int(&env);
                 let how = if self.rng.chance(2, 3) { "spawn " } else { "" };
-                pre(&format!("{how}fill({f}!, {n}) . "), rest(self, env, caps))
+                pre(&format!("{how}fill({}, {n}) . ", cap(&f)), rest(self, env, caps))
             }
             13 if !caps.is_empty() && env.futs.len() >= 2 => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let others: Vec<String> = env.futs.iter().filter(|g| **g != f).cloned().collect();
                 let g = self.rng.pick(&others).clone();
-                pre(&format!("spawn relay({g}, {f}!) . "), rest(self, env, caps))
+                pre(&format!("spawn relay({g}, {}) . ", cap(&f)), rest(self, env, caps))
             }
             14 if caps.len() >= 2 => {
                 let f = caps.remove(self.rng.below(caps.len()));
                 let g = caps.remove(self.rng.below(caps.len()));
                 let n = self.int(&env);
                 let how = if self.rng.chance(1, 2) { "spawn " } else { "" };
-                pre(&format!("{how}pass({f}!, {g}!, {n}) . "), rest(self, env, caps))
+                pre(&format!("{how}pass({}, {}, {n}) . ", cap(&f), cap(&g)), rest(self, env, caps))
             }
             15 if !caps.is_empty() => {
                 let f = caps.remove(self.rng.below(caps.len()));
-                pre(&format!("spawn failing({f}!) . "), rest(self, env, caps))
+                pre(&format!("spawn failing({}) . ", cap(&f)), rest(self, env, caps))
             }
             16 => {
                 let v = self.int(&env);
@@ -840,13 +910,197 @@ impl Gen<'_> {
     }
 }
 
+impl Gen<'_> {
+    /// One of `items`, if there is one.
+    fn one(&mut self, items: &[String]) -> Option<String> {
+        if items.is_empty() { None } else { Some(self.rng.pick(items).clone()) }
+    }
+
+    /// One of `caps`, taken out of it, if there is one.
+    fn take(&mut self, caps: &mut Vec<String>) -> Option<String> {
+        if caps.is_empty() { None } else { Some(caps.remove(self.rng.below(caps.len()))) }
+    }
+
+    /// A call that a group or a `spawn` can start: it moves what it needs out of `caps`.
+    fn member(&mut self, env: &Env, caps: &mut Vec<String>) -> String {
+        let n = self.int(env);
+        let call = match self.rng.below(12) {
+            0 | 1 => self.take(caps).map(|f| format!("fill({}, {n})", cap(&f))),
+            2 => self.take(caps).map(|f| format!("failing({})", cap(&f))),
+            3 => self.take(caps).map(|f| format!("nested({}, {n})", cap(&f))),
+            4 => self.one(&env.sends).map(|o| format!("feeds({o}, {n})")),
+            5 => self.one(&env.sends).map(|o| format!("spoil({o}, {n})")),
+            6 => self.one(&env.sends).map(|o| format!("crew({o}, {n})")),
+            7 => self.one(&env.recvs).map(|i| format!("drain({i})")),
+            8 => self.one(&env.recvs).map(|i| format!("sip({i})")),
+            9 => Some(format!("nest({n})")),
+            10 => self
+                .one(&env.asks)
+                .and_then(|a| self.take(caps).map(|f| format!("request({a}, {}, {n})", cap(&f)))),
+            _ => None,
+        };
+        call.unwrap_or_else(|| format!("try({n})"))
+    }
+
+    /// The next action, one of those that specification v0.13 adds, and the process after it.
+    /// A production that needs a channel, a capability or an outcome that is not in scope
+    /// makes one instead.
+    fn v013(&mut self, mut env: Env, mut caps: Vec<String>, depth: usize) -> String {
+        let choice = self.rng.below(22);
+        let action = match choice {
+            // Channels used through their ends: closed and abandoned as the ends go.
+            0 | 1 => self.end_channel(&mut env),
+            2 | 3 => match self.one(&env.sends) {
+                Some(o) => format!("{o}⟨{}⟩ . ", self.int(&env)),
+                None => self.end_channel(&mut env),
+            },
+            4 => match self.one(&env.recvs) {
+                Some(i) => {
+                    let x = self.fresh("x");
+                    env.ints.push(x.clone());
+                    format!("{i}({x}) . ")
+                }
+                None => self.end_channel(&mut env),
+            },
+            // `on` ends the sequence, and both branches use the same capabilities. A channel
+            // under its one name and one of the environment have no end.
+            5..=7 => {
+                let from = match self.rng.below(6) {
+                    0 => self.one(&env.chans),
+                    1 => Some("inp".to_string()),
+                    _ => self.one(&env.recvs),
+                };
+                match from {
+                    Some(i) => {
+                        let x = self.fresh("x");
+                        let mut then_env = env.clone();
+                        then_env.ints.push(x.clone());
+                        let p = self.proc(then_env, caps.clone(), depth - 1).1;
+                        let q = self.proc(env, caps, depth - 1).1;
+                        return format!("on {i}({x}) then {p} else {q}");
+                    }
+                    None => self.end_channel(&mut env),
+                }
+            }
+            8 => match (self.one(&env.recvs), self.one(&env.sends)) {
+                // Only to a channel made later, so that no message goes round for ever.
+                (Some(i), Some(o)) if number(&i) < number(&o) && self.rng.chance(1, 2) => {
+                    format!("spawn link2({i}, {o}) . ")
+                }
+                (Some(i), _) => format!("spawn drain({i}) . "),
+                _ => self.end_channel(&mut env),
+            },
+            // Promises in messages.
+            9 => {
+                let a = self.fresh("a");
+                let capacity = 1 + self.rng.below(2);
+                env.asks.push(format!("{a}⁺"));
+                env.serves.push(format!("{a}⁻"));
+                format!("(ν{a}:int ; prom(int), {capacity}) ")
+            }
+            10 | 11 if !env.asks.is_empty() => match self.take(&mut caps) {
+                Some(f) => {
+                    let a = self.rng.pick(&env.asks).clone();
+                    format!("{a}⟨{} ; {}⟩ . ", self.int(&env), cap(&f))
+                }
+                None => {
+                    let f = self.fresh("f");
+                    env.futs.push(f.clone());
+                    caps.push(f.clone());
+                    format!("(ν{f}:int) ")
+                }
+            },
+            12 if !env.serves.is_empty() => {
+                let i = self.rng.pick(&env.serves).clone();
+                let (x, u) = (self.fresh("x"), self.fresh("u"));
+                if self.rng.chance(1, 2) {
+                    env.ints.push(x.clone());
+                    caps.push(u.clone());
+                    format!("{i}({x} ; {u}) . ")
+                } else {
+                    let (mut then_env, mut then_caps) = (env.clone(), caps.clone());
+                    then_env.ints.push(x.clone());
+                    then_caps.push(u.clone());
+                    let p = self.proc(then_env, then_caps, depth - 1).1;
+                    let q = self.proc(env, caps, depth - 1).1;
+                    return format!("on {i}({x} ; {u}) then {p} else {q}");
+                }
+            }
+            13 if !env.serves.is_empty() => {
+                let i = self.rng.pick(&env.serves).clone();
+                format!("spawn {}({i}) . ", self.rng.pick(&["serve", "serve", "once_served"]))
+            }
+            // Ends in messages.
+            14 => {
+                let b = self.fresh("b");
+                env.end_sends.push(format!("{b}⁺"));
+                env.end_recvs.push(format!("{b}⁻"));
+                format!("(ν{b}:end, 1) ")
+            }
+            15 if !env.end_sends.is_empty() => {
+                let b = self.rng.pick(&env.end_sends).clone();
+                let send = self.rng.chance(1, 2);
+                match self.one(if send { &env.sends } else { &env.recvs }) {
+                    Some(e) => format!("{b}⟨{}({e})⟩ . ", if send { "se" } else { "re" }),
+                    None => self.end_channel(&mut env),
+                }
+            }
+            16 if !env.end_recvs.is_empty() => {
+                format!("spawn open({}) . ", self.rng.pick(&env.end_recvs))
+            }
+            // Groups and their outcomes.
+            17..=19 => {
+                let w = self.fresh("w");
+                let call = self.member(&env, &mut caps);
+                env.outcomes.push(w.clone());
+                format!("(ν{w}:std::outcome) group {w}! {call} . ")
+            }
+            20 if !env.outcomes.is_empty() => {
+                let w = self.rng.pick(&env.outcomes).clone();
+                let r = self.fresh("r");
+                if self.rng.chance(2, 3) {
+                    format!("wait {w}({r}) . outo⟨{r}⟩ . ")
+                } else {
+                    let p = self.proc(env.clone(), caps.clone(), depth - 1).1;
+                    let q = self.proc(env, caps, depth - 1).1;
+                    return format!("wait {w}({r}) . if ord::eq({r}, std::done) then {p} else {q}");
+                }
+            }
+            _ => format!("spawn {} . ", self.member(&env, &mut caps)),
+        };
+        format!("{action}{}", self.proc(env, caps, depth - 1).1)
+    }
+
+    /// A new channel of integers used through its ends, and sometimes also by its one name,
+    /// which holds both.
+    fn end_channel(&mut self, env: &mut Env) -> String {
+        let e = self.fresh("e");
+        let capacity = 1 + self.rng.below(3);
+        env.sends.push(format!("{e}⁺"));
+        env.recvs.push(format!("{e}⁻"));
+        if self.rng.chance(1, 6) {
+            env.chans.push(e.clone());
+        }
+        format!("(ν{e}:int, {capacity}) ")
+    }
+}
+
 /// A closed, well-typed program with tasks, channels, futures, moved capabilities, queries
 /// of all forms, failing tasks and environment input. `size` bounds the number of actions
 /// of the initial process.
 pub fn concurrent_program(rng: &mut Rng, size: usize) -> String {
-    let mut generator = Gen { rng, fresh: 0, budget: size, notation: false, extra: Vec::new() };
+    let mut generator = Gen { rng, fresh: 0, budget: size, notation: false, v013: false, extra: Vec::new() };
     let main = generator.proc(Env::default(), Vec::new(), 12).1;
     format!("{PRELUDE}\nmain = {main}\n")
+}
+
+/// A program of [`concurrent_program`]'s kind that also uses what specification v0.13 adds:
+/// channels through their ends, which close and are abandoned as the ends go, `on`, ends and
+/// promises in messages, and groups, nested ones and failing ones among them.
+pub fn concurrent_v013(rng: &mut Rng, size: usize) -> String {
+    let mut generator = Gen { rng, fresh: 0, budget: size, notation: false, v013: true, extra: Vec::new() };
+    let main = generator.proc(Env::default(), Vec::new(), 12).1;
+    format!("{PRELUDE}\n{V013_PRELUDE}\nmain = {main}\n")
 }
 
 /// A program of [`concurrent_program`]'s kind written twice: with the notation of the
@@ -860,7 +1114,7 @@ pub struct Twin {
 }
 
 pub fn concurrent_twin(rng: &mut Rng, size: usize) -> Twin {
-    let mut generator = Gen { rng, fresh: 0, budget: size, notation: true, extra: Vec::new() };
+    let mut generator = Gen { rng, fresh: 0, budget: size, notation: true, v013: false, extra: Vec::new() };
     let (notation, core) = generator.proc(Env::default(), Vec::new(), 12);
     let extra = generator.extra.join("\n");
     Twin {

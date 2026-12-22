@@ -503,7 +503,9 @@ fn wake_one(queue: &mut VecDeque<Box<Task>>, rt: &Shared) -> Option<Box<Task>> {
 }
 
 /// R-ERROR: the label `err(e)`, the removal of the task, and the poisoning of every future
-/// whose write capability it still holds; their waiters are woken.
+/// whose write capability it still holds; their waiters are woken. The rule is one step, so the
+/// label is shown and the task's names are given up at once ([`unbook`]), before anyone whom the
+/// step wakes can act on it.
 fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
     // A member of a group (v0.13): the label `caught(e)`, and the marks of its group and of
     // the groups below it; a doomed member does not fail but is removed (R-KILL).
@@ -514,13 +516,15 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
                 drop(inner);
                 return kill(task, rt);
             }
-            groups::mark(&group, &mut inner, &e)
+            let marked = groups::mark(&group, &mut inner, &e);
+            // Under the lock of the group: the members that are doomed now are removed only
+            // when the failure has been shown ([`kill`]).
+            unbook(&task, rt, Some(&e), Some(Label::Caught(e.clone())));
+            marked
         };
-        rt.emit(&task.path, Label::Caught(e.clone()));
         for f in &task.owned {
             rt.resolve(*f, FutState::Err(e.clone()));
         }
-        unbook(&task, rt, Some(&e));
         if let Some(record) = &task.record {
             orpar::close(record);
         }
@@ -530,11 +534,10 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
         rt.gone();
         return Ran::Failed;
     }
-    rt.emit_error(&task.path, &e);
+    unbook(&task, rt, Some(&e), Some(Label::Err(e.clone())));
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(e.clone()));
     }
-    unbook(&task, rt, Some(&e));
     drop(task);
     rt.gone();
     Ran::Failed
@@ -543,10 +546,18 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
 /// R-KILL (v0.13): a doomed task is removed silently; the futures it owns are poisoned with
 /// `aborted`, and it leaves its group, which may end.
 fn kill(task: Box<Task>, rt: &Shared) -> Ran {
+    // The mark is seen without a lock, perhaps before the failure that set it has been shown;
+    // the failing task holds the lock of its group, this one or one above it, until then. What
+    // the removal causes must not come first.
+    let mut above = task.group.clone();
+    while let Some(group) = above {
+        drop(lock(&group.inner));
+        above = group.parent.clone();
+    }
+    unbook(&task, rt, Some(&ErrorValue::Aborted), None);
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(ErrorValue::Aborted));
     }
-    unbook(&task, rt, Some(&ErrorValue::Aborted));
     if let Some(record) = &task.record {
         orpar::close(record);
     }
@@ -582,23 +593,39 @@ fn closed(rt: &Shared, who: &streamlog_core::TaskId, chan: u32) -> bool {
 
 /// A task leaves the books (v0.13, `crate::holders`): it ended, failed or was removed. With
 /// an error, R-ERROR and R-KILL first mark every channel the task could send on, by `c` or
-/// `c⁺`, that has no mark yet.
-fn unbook(task: &Task, rt: &Shared, error: Option<&ErrorValue>) {
-    let Some(holders) = &rt.holders else { return };
-    if let Some(e) = error {
-        for (c, pole) in task.holdings(&rt.code) {
-            if pole == Some(Pole::Recv) {
-                continue;
-            }
-            if let Some(chan) = rt.channel(c) {
-                let mut inner = lock(&chan.inner);
-                if inner.mark.is_none() {
-                    inner.mark = Some(e.clone());
-                }
-            }
+/// `c⁺`, that has no mark yet; and R-ERROR shows its `label`. All of it is one step for the
+/// others: the locks of those channels are held, in the order of their numbers, until the label
+/// is shown and the names are given up. So a mark is that of the first failure shown, and
+/// nobody finds a name held after the failure of its holder.
+fn unbook(task: &Task, rt: &Shared, error: Option<&ErrorValue>, label: Option<Label>) {
+    let Some(holders) = &rt.holders else {
+        if let Some(label) = label {
+            rt.emit(&task.path, label);
+        }
+        return;
+    };
+    let sends: BTreeSet<u32> = match error {
+        Some(_) => {
+            let held = task.holdings(&rt.code);
+            held.into_iter().filter(|(_, pole)| *pole != Some(Pole::Recv)).map(|(c, _)| c).collect()
+        }
+        None => BTreeSet::new(),
+    };
+    let channels: Vec<_> = sends.into_iter().filter_map(|c| rt.channel(c)).collect();
+    let mut marking: Vec<_> = channels.iter().map(|chan| lock(&chan.inner)).collect();
+    for inner in &mut marking {
+        if inner.mark.is_none() {
+            inner.mark = error.cloned();
         }
     }
-    let lost = lock(&holders.books).remove_task(task.id, &task.path);
+    let lost = {
+        let mut books = lock(&holders.books);
+        if let Some(label) = label {
+            rt.emit(&task.path, label);
+        }
+        books.remove_task(task.id, &task.path)
+    };
+    drop(marking);
     if lost {
         rt.settle_channels();
     }
@@ -618,6 +645,7 @@ pub fn split(mut task: Box<Task>, rt: &Shared) -> Result<(Box<Task>, Box<Task>),
     let CProc::Par { left, right, left_caps } = code.node(task.node) else {
         return Err(task);
     };
+    rt.did(&task);
     let left_owned: Vec<u32> = left_caps.iter().filter_map(|w| task.cap_at(code, *w)).collect();
     let mut other = task.clone();
     other.id = rt.next_task_id();
@@ -676,7 +704,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::Nil => match task.frames.pop() {
                 Some(frame) => (task.node, task.base) = (frame.ret, frame.base),
                 None => {
-                    unbook(&task, rt, None);
+                    rt.did(&task);
+                    unbook(&task, rt, None, None);
                     let group = task.group.clone();
                     drop(task);
                     if let Some(group) = group {
@@ -962,6 +991,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     return fault(task, rt, "no rule for binding a future twice");
                 }
                 task.owned.retain(|g| *g != f);
+                rt.did(&task);
                 task.node = *next;
             }
             // R-PROC
@@ -1040,6 +1070,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 if let Some(inner) = guard.as_mut() {
                     inner.members += 1;
                 }
+                rt.did(&task);
                 if !rt.born() {
                     rt.stop(Stop::Resource(format!(
                         "the limit of {} live tasks is reached",
@@ -1047,10 +1078,13 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     )));
                     return Ran::Stopped;
                 }
-                // The new task is in the books before it runs (`crate::holders`).
+                // The new task is in the books before it runs, and what the step took from this
+                // one is out of them (`crate::holders`): the step hands names over, and however
+                // long this task is delayed, it no longer holds them.
                 child.book(rt);
-                rt.dispatch(child);
                 task.node = *next;
+                task.book(rt);
+                rt.dispatch(child);
             }
             // R-GROUP (v0.13): R-SPAWN into a new group below the task's, which holds `w`.
             CProc::Group(w, q, es, next) => {
@@ -1083,6 +1117,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     _ => None,
                 };
                 let group = Group::new(parent, f);
+                rt.did(&task);
                 drop(guard);
                 let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
                 child.path = task.path.spawned(task.spawned);
@@ -1097,14 +1132,16 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     )));
                     return Ran::Stopped;
                 }
-                // The new task is in the books before it runs (`crate::holders`).
+                // The new task is in the books before it runs, and what the step took from this
+                // one is out of them (`crate::holders`): the step hands names over, and however
+                // long this task is delayed, it no longer holds them.
                 child.book(rt);
-                rt.dispatch(child);
                 task.node = *next;
+                task.book(rt);
+                rt.dispatch(child);
             }
-            // R-ON-RECV, R-ON-EMPTY, R-ON-IN (v0.13). The channel is used through its name, as
-            // the runtime takes no ends yet (they are refused at load), so it is never closed
-            // while the task waits on it, and R-ON-END and R-ON-ERR do not arise.
+            // R-ON-RECV, R-ON-EMPTY, R-ON-IN (v0.13); and with an end, whose channel can be
+            // closed, R-ON-END and R-ON-ERR.
             CProc::On { chan: chan_t, slot, caps, then, otherwise } => {
                 let grp = task.group.clone();
                 let guard = grp.as_deref().map(|g| lock(&g.inner));
@@ -1139,6 +1176,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         let end = task.end_at(code, *chan_t);
                         let mut inner = lock(&chan.inner);
                         let popped = inner.queue.pop_front();
+                        if popped.is_some() && rt.config.recording {
+                            inner.log.push((task.path.clone(), false));
+                        }
                         if popped.is_none() {
                             // The receiver may wait (`Shared::note_busy`), noted before the
                             // check for the end of the stream.
@@ -1209,7 +1249,9 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             )));
                             return Ran::Stopped;
                         }
+                        // As at R-SPAWN: each holds its own part before the other can run.
                         right.book(rt);
+                        left.book(rt);
                         rt.dispatch(right);
                         task = left;
                     }
