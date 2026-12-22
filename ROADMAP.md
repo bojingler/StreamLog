@@ -118,10 +118,12 @@ suites.
   default; bounded mailboxes that hold a sender back; futures whose promise is used exactly
   once; a fair scheduler; the deadlock report; the exit statuses; a line protocol and a
   Rust host. Two dining philosophers deadlock under some schedules, and the report names
-  both tasks and the channel each waits on.
-- **Missing.** A failure that reaches the receivers of a dead task; a promise sent in a
-  message; time, files, sockets, random numbers; structured data at the boundary; every
-  interleaving from the command line; groups of tasks with a budget.
+  both tasks and the channel each waits on. Every interleaving of a small program from the
+  command line (`ref explore`). Since 0.4 a failure reaches the receivers of a dead task and
+  the group it belongs to, a promise travels in a message, programs have time, files, random
+  numbers and JSON at the boundary, a run is recorded, replayed, inspected and stopped with
+  its reports, and its memory stays bounded.
+- **Missing.** Sockets (0.4.x); a group of tasks with a budget or a deadline.
 
 ### Knowing
 
@@ -142,8 +144,8 @@ suites.
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
   all` on every device (an anti-join), aggregates and integer arithmetic computed on the
   devices themselves (since 0.2.36), relations as arguments under `@gpu all` (each
-  instance computed on the CPU at its first request, and kept while a task holds its
-  sets); facts that change while the program runs, as set values a task holds (since
+  instance computed at its first request, on the device the run names since 0.3.37, and kept
+  while a task holds its sets); facts that change while the program runs, as set values a task holds (since
   0.2.37); tables read from files and results written to them; an explanation of each
   answer.
 - **Missing.** Rationals computed on the devices (they run on the CPU); the cores of a large
@@ -347,7 +349,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| A failure that reaches receivers, promises in messages, a host with time, files and sockets | Every program that must stay up | 0.4 |
+| Sockets | Servers that others connect to | 0.4.x |
 | A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
@@ -366,8 +368,8 @@ through the control room and the laboratory.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`), the second `0.2.0`, the third `0.3.0`;
-each push after it raises the last number until `0.4.0`. The specification has versions of
+The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
+each push after it raises the last number until `0.5.0`. The specification has versions of
 its own and is at v0.13.2 (2026-12-17, v0.13 of the same day with errata E5 and E6 corrected):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
@@ -500,149 +502,53 @@ What 0.3 leaves:
   that the checker's eligibility implies the eligibility of the clauses is a stated
   hypothesis, accepted by the owner for the time being.
 
-## 0.4 — Systems that stay up
+## 0.4 — Systems that stay up, released as `0.4.0`
 
-*Opens:* services, pipelines, workflows, simulations, the orchestration of tools and
+*Opened:* services, pipelines, workflows, simulations, the orchestration of tools and
 assistants.
 
-**For the specification: failure and capabilities, issued as v0.13 on 2026-12-17**, upon
-the implementation's proposal. A v0.12 program keeps its meaning. Its syntax and checker
-are in `0.3.7`, the reference machine in `0.3.8`, groups in the parallel runtime in
-`0.3.10`, its ends and capabilities in messages in `0.3.11`; the proofs of the process
-layer follow.
+Released on 2026-12-22 (CHANGELOG, `0.4.0`). Specification v0.13 to v0.13.2, upon the
+implementation's proposal: channels with a send end and a receive end, which close when no
+task can send any more and fail a sender when no one can receive; promises carried by
+messages; and groups of tasks that report one outcome, KL1's *shoen* as the unit of
+failure. The host as the owner decided it (*Decided*, item 36): JSON at the boundary, eager
+inputs, and the library module `host` with the clock, timers, random numbers, arguments,
+environment variables and files, each denied unless granted. Runs that are recorded and
+replayed on the reference machine, inspected, counted, and stopped by a signal with their
+reports. Memory that stays bounded, shown by a run of 72 hours (item 39), with an application
+beside it that kept a GPU and the Neural Engine at work (item 40). Dense relations as bit
+matrices, a first take, on the cores, the GPUs and the Apple Neural Engine (items 35 and 37),
+and the instances of relation arguments computed on the device. The proofs of the process
+layer, for v0.12 and again for v0.13: Lemma 11, Theorems 1 to 3, and Corollary 1.1 for v0.12
+(item 38; `proofs/README.md`), which completes §6, item 8. Theorem 3 is what the *Outlook*
+rests on: a request whose answer is a future is never lost. It promises an owner and not an
+answer, so a deadline still needs a timer. The programs of the release are in `examples/`: the
+pipeline, the workflow, the hub, the circuit, the authorization service, the agent of the
+*Outlook*, the soak and the exposure service. The evaluation of the skills is in
+`docs/evaluations/0.4.md`.
 
-- **Closing channels** (§6, item 2). A channel has a send end and a receive end. It closes
-  when no task can reach a send end any more: its receivers then see the end of the stream,
-  or fail if a holder of a send end failed, instead of waiting. A sender to a channel that
-  no one can receive from fails. This is the rule of the line: a stream of KL1 ended with
-  `[]`, and its merger closed the output when all the inputs were closed. A channel used
-  through its one name, as before v0.13, never closes while someone waits on it. Links and
-  monitors between single tasks can follow as an extension.
-- **Promises in messages** (§6, item 7): a queued message owns the capabilities it
-  carries, and the queue of a channel that no one can receive from poisons them.
-- **Groups of tasks that report one outcome.** In KL1 a failure did not travel along a
-  stream. It was an exception of the *shoen*, the group of goals that was the unit of
-  execution control, of exception handling and of resource control. A supervisor needs
-  just that: a way to learn of a failure without failing itself. A group resolves a future
-  with its outcome, `std::done` or `std::failed(e)`, when its last member has gone; its
-  members are removed one by one after the first failure, which is caught and does not
-  count as an error of the run.
-- **Not in v0.13:** a budget for groups (counted in steps it would make internal steps
-  observable), and deadlock-freedom as a check one asks for (§6, item 1a), which is to be
-  designed on the channels of v0.13 in a version of its own.
+What 0.4 leaves:
 
-**The host**, as the owner decided it on 2026-12-17 (*Decided*, item 36).
-
-- A host library in Rust that uses the standard library only. Each service is a
-  documented protocol on `Ext` channels, as the devices of PIMOS were streams: a request
-  channel and a reply channel, the requests numbered by the program, and a library
-  server task per service that routes each reply into the future of the task that asked.
-  The language does not change.
-- The services of 0.4: files, a clock and timers, random numbers, arguments and
-  environment variables. TCP follows in 0.4.x: it brings connection lifetimes, partial
-  reads and eager inputs all at once. Since `0.3.14` the library module `host` gives the
-  clock, timers, random numbers, arguments and environment variables, and since `0.3.15`
-  files; its replies are recorded as inputs and replayed since `0.3.24`.
-- Access is denied by default and granted on the command line: `--allow-read`,
-  `--allow-write`, `--allow-env` (environment variables can leak secrets), and for TCP
-  `--allow-net`.
-- Values as JSON at the boundary, beside the line protocol, with rationals tagged
-  (`{"rat": "1/3"}`) so that a rational never looks like a string: `--io json`, since
-  `0.3.13`, with the mapping of `--write`, whose JSON tags rationals the same way. Inputs offered whenever
-  a task is receiving, and not only when the run is quiescent, as an option of the line
-  protocol and not the default, so that runs stay reproducible unless asked:
-  `--inputs eager`, since `0.3.13`.
-- Later, once the Rust host library has settled: a C interface, the hardest thing here to
-  change afterwards; and the bridge to the Model Context Protocol, which needs JSON and
-  eager inputs in use first.
-
-**Tools.**
-- **Record and replay:** a run of the parallel runtime recorded as text, with its
-  schedule and every input. Timer replies, clock readings and random numbers from the
-  system count as inputs. The record is checked to be an execution of the reference
-  machine, as the tests check every generated program today. `run --record` and
-  `streamlog replay` since `0.3.19`; since `0.3.24` for every program, those with v0.13's
-  ends and groups and so those that use `host` included: the replay searches for an order
-  of the steps that drop names (C39).
-- **An inspector** of tasks and mailboxes: the workspace server's tool `inspect` for live
-  runs, since `0.3.20`; on the command line `run --inspect <ms>`, since `0.3.22`.
-- **Counters**, and with them a view of the batches on the command line: which request
-  went into which batch, on which device: `run --counters` and `run --batches`, since
-  `0.3.17`; through the MCP server's live runs, in the reply of `stop`, since `0.3.20`.
-- **`streamlog fmt` keeps comments**, so that a file converted between the syntaxes
-  keeps its `% events:` lines: since `0.3.16`.
-
-**Engines.** The memory of ended tasks, unreachable channels and resolved futures over long
-runs, measured first. Measured on 2026-12-18 with the release binary of `0.3.28`: tail calls
-and ended tasks stay flat, but every future and channel was kept, and a loop that makes one
-of each per round reached the limit of 8 GiB in about 25 s. Since `0.3.36` the parallel
-runtime collects them at safe points (*Decided*, item 39), with their numbers from a free
-list, keeps the labels of a run only when asked, and makes a task wait at an output while
-the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. The run of
-several days that `0.4.0` waited for is done: 72 hours to 2026-12-21 on an M3 Ultra, 473
-million rounds, the memory rising from 47 to 68 MiB in the first three hours and flat in the
-69 after (CHANGELOG, `0.3.39`). Beside it, an application kept the GPU and the Neural Engine
-at work (*Decided*, item 40). A run that SIGTERM or Ctrl-C stops says where it stood and
-still gives its counters and its record since `0.3.40`, by the owner's decision of 2026-12-22.
-
-Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
-linear recursion runs over a binary relation whose constants are few enough for a matrix,
-a round of `ext(p)` is a Boolean matrix product: a pair is new if some middle constant
-links it, and a recursion through `p` twice takes two products a round, so that the
-evaluation stays semi-naive. The joins of the row engine produce billions of intermediate
-rows there: a round over a few thousand nodes at half density joins that many pairs. The
-product is exact on any engine, even one that computes in 16-bit floats:
-the inputs are 0 and 1, and a sum of terms that are not negative stays positive however it
-is rounded. The scheduler places the round on the cores as bit sets, on a GPU, or on the
-Apple Neural Engine where one is present (macOS 14.4 or later). The engine is reached
-through Core ML, which says beforehand where it will run each step, and is used only where
-that plan names it. A test slice on the M4 Max found every result exact on all three; how
-they compare waits for a timed run, with `cores` and the row engine as baselines. As for
-every device, each result equals what `cpu` returns. **Built so far** (`0.3.25`): the device
-primitive `product` on every device (`cpu`, `host`, `cores`, and the kernel `sl_product` on
-Metal, OpenCL and CUDA), and the dense plan of `ext(p)` for the three recursions, with the
-rows, rounds and inferences of the joins; `streamlog plan` names it. Since `0.3.26`: the
-Neural Engine through Core ML (the device `ane`), the placement of the products on `xpu`
-(a GPU, then the Neural Engine where Core ML plans that size there, then `cores`), the case
-at 16,384 constants (`device check --dense-max`) and a contract case with a dense closure
-(C14). Timed on the M4 Max with `0.3.27` (`streamlog bench --dense`; CHANGELOG): the dense
-plan's rounds are 22 to 31 times faster than the joins at 1,024 and 2,048 constants, the
-joins cannot hold larger dense closures, and the fixed order of `xpu` holds from 4,096
-constants on but not below 2,048, where `cores` beats the GPUs. Timed with CUDA on the Linux
-machine with `0.3.28`: there the GPU pays from about 1,024 constants on, so where it starts
-to pay depends on the machine; placement by measured cost stays after 1.0 (*Engines that
-scale*). Since `0.3.37` a relation value's extension is computed on the device a run names
-(`--device`), so its closure takes the dense plan as well, and the plan takes columns of
-numbers as well as ranks: what a program asks of a changing set now runs on the GPU or the
-Neural Engine, not only what it asks of the tables at load.
-
-**Proofs.** The process layer, first for the calculus as it is, so that the proof shows
-what failure and capabilities in transit change: Theorem 2 and Theorem 3 are proved since
-`0.3.5` and `0.3.6`, Corollary 1.1 (ground outputs on normal return) since `0.3.12`, and
-since `0.3.29` for every execution, by the lifting (L1)–(L3) that gives each one its
-tracking. Next, all of them with failure and capabilities in transit, before `0.4.0`
-(*Decided*, item 38), in five parts: the syntax and typing of v0.13 with every static
-lemma (`0.3.30`); the dynamics of v0.13 with Lemma 11 (`0.3.31`); its configuration
-typing with Theorem 1 (`0.3.32`), from which Lemma 11's hypotheses follow (`0.3.33`);
-Theorem 2 (`0.3.34`); Theorem 3 (`0.3.35`). That completes §6, item 8: **done**.
-Theorem 3 is what the *Outlook* rests on: a request whose answer is a future is never
-lost. It promises an owner and not an answer, so a deadline still needs a timer.
-
-**Programs that must run.** A key-value server on TCP under a supervisor, with workers
-killed by fault injection; a publish and subscribe hub (`examples/hub.kl1`, since
-`0.3.20`); a pipeline whose slow consumer
-holds its producer back (`examples/pipeline.kl1`, since `0.3.20`); a workflow with a
-timeout and a compensation (`examples/workflow.kl1`, since `0.3.20`, with cancellable
-timers of the host; a deadline on a group is a question for v0.14). And the four of
-*All three at once*: the authorization service, with relationships that change while
-requests are answered (`examples/knowledge/authz-service.kl1`, since `0.3.20`); the agent of the *Outlook* with a stand-in for the model, which
-proposes tool calls: rules and facts decide on them, tasks run the tools under a deadline
-and a budget, a tool that fails is compensated, and the recorded trace replays
-(`examples/knowledge/agent.kl1`, since `0.3.24`, without the deadline and the budget: the
-first is the workflow's, with the host; the second is not in v0.13); a program
-analysis that serves an editor over a socket; a discrete-event simulation of a logic
-circuit whose gates consult tables and rules (`examples/circuit.kl1`, a full adder,
-since `0.3.20`).
+- **In the specification.** Erratum E7 (Lemma 11 does not name the channels of `Ext`), for its
+  author. A budget for groups, which counted in steps would make internal steps observable;
+  freedom from deadlock as a check one asks for (§6, item 1a), to be designed on the channels
+  of v0.13 in a version of its own; and a deadline on a group, a question for v0.14: today a
+  deadline is a timer of the host that races the work.
+- **The host.** TCP comes in 0.4.x, granted by `--allow-net`, for it brings connection
+  lifetimes, partial reads and eager inputs all at once. With it come two programs that 0.4
+  names: a key-value server under a supervisor, with workers killed by fault injection, and a
+  program analysis that serves an editor over a socket. A C interface, the hardest thing here
+  to change afterwards, and the bridge to the Model Context Protocol come once the host
+  library has settled.
+- **Tools.** The replay of programs with v0.13's features remembers every state it tries: a
+  record of some 30,000 entries passes 8 GiB. `explain` cannot take a relation as a literal,
+  so what an agent decided on a set it held cannot be explained from the command line.
+- **Engines**, all after 1.0 by the owner's decision (*Engines that scale*). A GPU device
+  launches one kernel at a time and waits for it, so a larger GPU hardly shortens a large
+  evaluation. Two questions about one relation value compute what they share twice. The CPU's
+  evaluator of relation instances has no index, so without `--device` a closure over a few
+  hundred constants takes minutes. Which device computes a dense round is a fixed order.
+- **Proofs.** Theorem 4 and Corollary 1.1 are proved for v0.12 and not for v0.13's calculus.
 
 ## 0.5 — Closing the language
 
