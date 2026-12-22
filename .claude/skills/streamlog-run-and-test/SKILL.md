@@ -91,7 +91,16 @@ passes arguments, `--allow-env` lets the program read environment variables, and
 a symbolic link leads out). Without a grant the reply is `host::failed("not allowed")`:
 match it like any other reply, `host::text(S)` or `host::failed(Why)`. A grant names a
 directory, never a single file; it and the program's paths are relative to the directory the
-command runs in. The types of all of them are in streamlog-programming
+command runs in.
+
+TCP needs grants too: `--allow-listen 127.0.0.1:7000` for `host::listen`, `--allow-connect
+example.org:7000` for `host::connect`, each repeatable, `*` for any port; an address is
+compared as it is written, so `localhost` does not grant `127.0.0.1`. `--max-connections n`
+(256) limits how many are open. Run a server with `--inputs eager`, or a long computation for
+one connection holds up the others; it goes on when standard input has ended, and SIGTERM or
+Ctrl-C ends it with status 4. For a test let the program listen on port 0 and print the
+address it got. Nothing is encrypted: keep a server on the loopback interface, behind a proxy
+with TLS. The types of all of them are in streamlog-programming
 (`references/syntax.md`, *The module `host`*).
 
 Replies are inputs: they arrive when the run waits, so a timer races work that itself waits

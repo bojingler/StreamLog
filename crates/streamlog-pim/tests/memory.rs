@@ -58,6 +58,39 @@ fn without_collection_the_table_grows_with_every_round() {
     assert!(live > 10_000 && size == live && collections == 0, "{live} live, table of {size}");
 }
 
+/// Every round a group whose end is waited for, and a request with an end for its answer,
+/// as a server makes for each connection.
+const SERVE: &str = "
+    :- data ask = ask(int, snd(int)).
+    :- proc double(+rcv(ask)).
+    double(In) :- on In ? M then answer(M, In) else true.
+    :- proc answer(+ask, +rcv(ask)).
+    answer(ask(N, R), In) :- R ! N * 2, double(In).
+    :- proc work(+int, +snd(ask)).
+    work(N, S) :- new R : ch(int, 1), S ! ask(N, R⁺), R⁻ ? _.
+    :- proc loop(+int, +snd(ask)).
+    loop(N, S) :- new W : fut(std::outcome), group W! work(N, S), wait(W, _), loop(N + 1, S).
+    main :- new S : ch(ask, 1), spawn double(S⁻), loop(0, S⁺).
+";
+
+/// What settling visits after every loss of a name (`Shared::busy_resources`) are the
+/// resources with a waiter or a message now. A future that had a waiter once stayed noted
+/// until the next collection before 0.4.4, so a server slowed down with every connection.
+#[test]
+fn what_settling_visits_does_not_grow_with_the_run() {
+    for workers in [1, 4] {
+        let config =
+            Config { workers, budget: Some(200_000), batch: None, collect: None, ..Config::default() };
+        let mut machine = Machine::start(code(SERVE), config);
+        assert!(matches!(machine.next_event(WATCH), Some(Event::Paused)));
+        let [live, ..] = machine.resources_live();
+        let noted = machine.resources_noted();
+        machine.interrupt();
+        assert!(live > 5_000, "{live} live: the run was too short to show anything");
+        assert!(noted <= 16, "{workers} worker(s): {noted} of {live} resources noted busy");
+    }
+}
+
 /// What a run shows, with and without collection at every chance.
 /// The collections made are counted in `COLLECTIONS`.
 fn labels(src: &str, workers: usize, collect: Option<usize>) -> (Vec<String>, Outcome) {

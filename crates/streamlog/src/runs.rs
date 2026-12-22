@@ -3,13 +3,14 @@
 //! the standard streams; `streamlog test` gives it the `% input:` lines of a file and keeps
 //! what it writes.
 
+use crate::arrivals::{Arrivals, Next};
 use crate::host::{Host, HostConfig};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use streamlog_check::{Checker, Delta, Gamma};
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
@@ -166,9 +167,9 @@ impl Output for Captured {
 pub struct Feed<'a> {
     pub lines: Input<'a>,
     pub json: bool,
-    /// Standard input read on a thread of its own, so that eager inputs, the timers of a host
-    /// and a request to end the run do not wait for a line.
-    pub queue: Option<Receiver<String>>,
+    /// Standard input read on a thread of its own, and the network of the host, so that eager
+    /// inputs, the host and a request to end the run do not wait for a line.
+    pub queue: Option<Arc<Arrivals>>,
     pub eager: bool,
     pub host: Option<HostConfig>,
 }
@@ -227,23 +228,6 @@ pub fn end_on_request() {
 /// The exit status of a run that was ended from outside (X4).
 const TERMINATED: u8 = 4;
 
-/// How many lines of standard input are read before the run has asked for them.
-const AHEAD: usize = 1024;
-
-/// Standard input read on a thread of its own, line by line, at most [`AHEAD`] lines before
-/// the run takes them. The channel disconnects when standard input ends.
-pub fn stdin_queue() -> Receiver<String> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(AHEAD);
-    std::thread::spawn(move || {
-        for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    rx
-}
-
 /// The output of a run with a host: a value sent on `host_out` is a request for the host,
 /// and is not printed (with `--trace` it is, as an event).
 pub struct HostOut<'h> {
@@ -290,8 +274,8 @@ pub struct Lines<'a> {
     pub out: &'a dyn Output,
     /// `--io json`: each line is `{"channel": "c", "value": v}`.
     pub json: bool,
-    /// Standard input read on a thread of its own, if it is.
-    pub queue: Option<Receiver<String>>,
+    /// Standard input read on a thread of its own, and the network, if they are.
+    pub queue: Option<Arc<Arrivals>>,
     /// Inputs read and not yet taken, oldest first.
     pub pending: VecDeque<(Symbol, Term)>,
     /// `--inputs eager`: inputs offered while the run goes on.
@@ -338,35 +322,26 @@ impl Environment for Lines<'_> {
     }
 }
 
-/// The next line of input, if it came in time.
-enum Next {
-    Line(String),
-    NotYet,
-    End,
-}
-
 impl Lines<'_> {
     /// The next line: waiting for it, at most `limit` if one is given, or not at all if
     /// `limit` is zero.
     fn next_line(&mut self, limit: Option<std::time::Duration>) -> Next {
-        use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
         match &self.queue {
             None => match self.lines.next() {
                 Some(line) => Next::Line(line),
                 None => Next::End,
             },
-            Some(rx) => match limit.unwrap_or(LOOK) {
-                d if d.is_zero() => match rx.try_recv() {
-                    Ok(line) => Next::Line(line),
-                    Err(TryRecvError::Empty) => Next::NotYet,
-                    Err(TryRecvError::Disconnected) => Next::End,
-                },
-                d => match rx.recv_timeout(d.min(LOOK)) {
-                    Ok(line) => Next::Line(line),
-                    Err(RecvTimeoutError::Timeout) => Next::NotYet,
-                    Err(RecvTimeoutError::Disconnected) => Next::End,
-                },
-            },
+            Some(arrivals) => arrivals.next_line(limit.unwrap_or(LOOK).min(LOOK)),
+        }
+    }
+
+    /// Waits for the host to have something: a timer is due after `due`, and the network may
+    /// bring something at any time.
+    fn wait_for_host(&self, due: Option<Duration>) {
+        let limit = due.map_or(LOOK, |d| d.min(LOOK));
+        match &self.queue {
+            Some(arrivals) => arrivals.wait_for_news(limit),
+            None => std::thread::sleep(limit),
         }
     }
 
@@ -411,7 +386,7 @@ impl Lines<'_> {
     }
 
     /// Whether the host can still move the waiting run on: it has a reply or a timer to
-    /// deliver, and a task receives on `host_in`.
+    /// deliver, or waits for the network, and a task receives on `host_in`.
     fn host_will_reply(&self, receiving: &[Symbol]) -> bool {
         receiving.contains(&crate::host::in_channel()) && self.host.is_some_and(|h| h.borrow().busy())
     }
@@ -441,7 +416,7 @@ impl Lines<'_> {
                     return self.pending.pop_front();
                 }
                 if self.receivable.contains(c) && self.host_will_reply(receiving) {
-                    std::thread::sleep(due.map_or(LOOK, |d| d.min(LOOK)));
+                    self.wait_for_host(due);
                 } else if let Some((c, v)) = self.pending.pop_front() {
                     self.ignored(&c, &v);
                 }
@@ -450,18 +425,18 @@ impl Lines<'_> {
             match self.next_line(due) {
                 // To the top, where it is taken, waits or is reported.
                 Next::Line(line) => self.pending.extend(self.parse(&line)),
-                // A timer may be due, or a request to end the run have come: to the top.
+                // A timer may be due, the network have brought something, or a request to end the
+                // run have come: to the top.
                 Next::NotYet => {}
                 Next::End => {
-                    // No more lines; the host may still have a timer to fire.
+                    // No more lines; the host may still have a timer to fire, or wait for the
+                    // network.
                     if !self.host_will_reply(receiving) {
                         // End of input: the environment has gone, and the run is ended from
                         // outside.
                         return None;
                     }
-                    if let Some(d) = due {
-                        std::thread::sleep(d.min(LOOK));
-                    }
+                    self.wait_for_host(due);
                 }
             }
         }
@@ -530,6 +505,11 @@ pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, 
     Ok(Some((c, value.strip())))
 }
 
+/// The host of a run whose program includes the module `host`, if the run has one.
+fn host_of(prog: &Program, input: &Feed<'_>) -> Option<Host> {
+    Host::of(prog, input.host.clone()?, input.queue.clone().unwrap_or_default())
+}
+
 pub struct RunOptions {
     pub schedule: Schedule,
     pub max_steps: usize,
@@ -543,7 +523,7 @@ pub struct RunOptions {
 /// exit status.
 pub fn reference(prog: &Program, options: &RunOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
     // The module `host`: its requests go to the host, its replies come as inputs.
-    let host = input.host.clone().and_then(|config| Host::of(prog, config)).map(RefCell::new);
+    let host = host_of(prog, &input).map(RefCell::new);
     let with_host = HostOut { prog, host: host.as_ref(), inner: out, trace: options.trace };
     let out: &dyn Output = &with_host;
     let machine = match Machine::new(prog) {
@@ -670,7 +650,7 @@ pub struct PimOptions {
 /// exit status.
 pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
     // The module `host`: its requests go to the host, its replies come as inputs.
-    let host = input.host.clone().and_then(|config| Host::of(prog, config)).map(RefCell::new);
+    let host = host_of(prog, &input).map(RefCell::new);
     let with_host = HostOut { prog, host: host.as_ref(), inner: out, trace: options.trace };
     let out: &dyn Output = &with_host;
     // A device that was asked for and cannot be used ends the run before it starts. A

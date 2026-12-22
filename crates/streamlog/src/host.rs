@@ -1,18 +1,22 @@
 //! The host's side of the library module `host` (`lib/host.kl1`; `docs/syntax.md`,
 //! *Services of the host*): `run` and `ref run` answer each request a program sends on
 //! `host_out` with a reply on `host_in`. The clock, timers, random numbers, the
-//! program's arguments, environment variables when `--allow-env` grants them, and files
-//! in the directories `--allow-read` and `--allow-write` grant. Replies
-//! are inputs of the run (§3.2): delivered when the run waits, or as soon as the requester
+//! program's arguments, environment variables when `--allow-env` grants them, files in the
+//! directories `--allow-read` and `--allow-write` grant, and TCP at the addresses
+//! `--allow-listen` and `--allow-connect` grant (`crate::net`). Replies are inputs of the run (§3.2): delivered when the run waits, or as soon as the requester
 //! receives with `--inputs eager`.
 
+use crate::arrivals::Arrivals;
+use crate::net::{Address, Demand, MAX_CONNECTIONS, Net, Want};
 use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use streamlog_core::{Program, Symbol, Term};
 
 /// What the command line grants the host: the arguments after `--`, environment
-/// variables, the directories it may read and write, and the seed of the random numbers.
+/// variables, the directories it may read and write, the addresses it may listen on and
+/// connect to, how many connections it may have open, and the seed of the random numbers.
 #[derive(Clone, Debug, Default)]
 pub struct HostConfig {
     pub args: Vec<String>,
@@ -20,6 +24,9 @@ pub struct HostConfig {
     pub seed: Option<u64>,
     pub read: Vec<Grant>,
     pub write: Vec<Grant>,
+    pub listen: Vec<Address>,
+    pub connect: Vec<Address>,
+    pub max_connections: Option<usize>,
 }
 
 /// A directory granted by `--allow-read` or `--allow-write`: as given, made absolute, and
@@ -105,14 +112,28 @@ fn granted(path: &str, grants: &[Grant], create: bool) -> Result<PathBuf, String
     if inside(&real, true) { Ok(real) } else { Err("not allowed".into()) }
 }
 
+/// Something that is due at its time: a timer of the program, or the time limit of a request
+/// to the network.
+struct Timer {
+    due: Instant,
+    /// The number of the request.
+    number: String,
+    kind: Kind,
+}
+
+enum Kind {
+    /// A timer, with its name if it can be cancelled (`host::alarm`).
+    Fires(Option<String>),
+    Limit,
+}
+
 /// The host of one run.
 pub struct Host {
     config: HostConfig,
     /// Replies ready to be delivered, oldest first.
     ready: VecDeque<Term>,
-    /// Timers not yet due: when, the number of the request, and the name of a timer that
-    /// can be cancelled (`host::alarm`).
-    timers: Vec<(Instant, String, Option<String>)>,
+    timers: Vec<Timer>,
+    net: Net,
     rng: u64,
     seed: u64,
     told_seed: bool,
@@ -132,17 +153,21 @@ fn now_ms() -> i128 {
 
 impl Host {
     /// The host of a program that includes the module `host`; `None` for any other.
-    pub fn of(prog: &Program, config: HostConfig) -> Option<Host> {
+    /// `arrivals` is where the run waits for its environment.
+    pub fn of(prog: &Program, config: HostConfig, arrivals: Arc<Arrivals>) -> Option<Host> {
         prog.ext_payload(&out_channel())?;
         prog.ext_payload(&in_channel())?;
         let seed = config.seed.unwrap_or_else(|| {
             let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
             (t as u64) ^ ((t >> 64) as u64) ^ 0x9E37_79B9_7F4A_7C15
         });
+        let max = config.max_connections.unwrap_or(MAX_CONNECTIONS);
+        let net = Net::new(config.listen.clone(), config.connect.clone(), max, arrivals);
         Some(Host {
             config,
             ready: VecDeque::new(),
             timers: Vec::new(),
+            net,
             rng: seed | 1,
             seed,
             told_seed: false,
@@ -170,14 +195,18 @@ impl Host {
     /// error, if there is one to tell (the seed of the random numbers, once).
     pub fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
         let Term::Ctor(req, args) = value else { return None };
-        // Nobody waits for that request any more: its timer, if it is one that is still
-        // pending, is answered now, so that the run does not wait for it.
+        // Nobody waits for that request, or holds the link it opened, any more: its timer, if it
+        // is one that is still pending, is answered now, so that the run does not wait for it.
         if req.name.as_str() == "host::hang_up" && args.len() == 1 {
             let gone = args[0].to_string();
-            if let Some(at) = self.timers.iter().position(|(_, n, _)| *n == gone) {
+            if let Some(at) =
+                self.timers.iter().position(|t| t.number == gone && matches!(t.kind, Kind::Fires(_)))
+            {
                 self.timers.remove(at);
                 self.ready.extend(Host::answer(prog, &gone, "host::cancelled"));
             }
+            let replies = self.net.hang_up(&gone);
+            self.reply(prog, replies);
             return None;
         }
         if req.name.as_str() != "host::req" || args.len() != 2 {
@@ -191,16 +220,12 @@ impl Host {
             ("host::time_now", []) => format!("host::time({})", now_ms()),
             ("host::timer", [Term::Int(ms)]) => {
                 let ms = ms.to_string().parse::<u64>().unwrap_or(0);
-                self.timers.push((Instant::now() + Duration::from_millis(ms), number, None));
+                self.at(ms, number, Kind::Fires(None));
                 return None;
             }
             ("host::named_timer", [Term::Int(ms), Term::Str(name)]) => {
                 let ms = ms.to_string().parse::<u64>().unwrap_or(0);
-                self.timers.push((
-                    Instant::now() + Duration::from_millis(ms),
-                    number,
-                    Some(name.to_string()),
-                ));
+                self.at(ms, number, Kind::Fires(Some(name.to_string())));
                 return None;
             }
             // Every pending timer of that name is answered `host::cancelled` now, before the
@@ -208,12 +233,10 @@ impl Host {
             ("host::stop_timer", [Term::Str(name)]) => {
                 let (stopped, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.timers)
                     .into_iter()
-                    .partition(|(_, _, n)| n.as_deref() == Some(name.as_ref()));
+                    .partition(|t| matches!(&t.kind, Kind::Fires(Some(n)) if n.as_str() == name.as_ref()));
                 self.timers = kept;
-                for (_, n, _) in stopped {
-                    if let Some(answer) = Host::answer(prog, &n, "host::cancelled") {
-                        self.ready.push_back(answer);
-                    }
+                for t in stopped {
+                    self.ready.extend(Host::answer(prog, &t.number, "host::cancelled"));
                 }
                 "host::done".to_string()
             }
@@ -299,6 +322,32 @@ impl Host {
                     Err(w) => format!("host::failed({})", quote(&w)),
                 }
             }
+            ("host::open_listener", [Term::Str(address)]) => self.net.listen(&number, address),
+            ("host::open_connection", [Term::Str(address), Term::Int(ms)]) => {
+                let limit = time_limit(ms);
+                match self.net.connect(&number, address, limit.map(Duration::from_millis)) {
+                    Some(reply) => reply,
+                    None => {
+                        if let Some(ms) = limit {
+                            self.at(ms, number, Kind::Limit);
+                        }
+                        return None;
+                    }
+                }
+            }
+            ("host::of_link", [Term::Int(link), demand, Term::Int(ms)]) => {
+                let replies = match demand_of(demand) {
+                    Some(demand) => self.net.order(&number, &link.to_string(), demand),
+                    None => vec![(number.clone(), format!("host::failed({})", quote("no such request")))],
+                };
+                if let Some(ms) = time_limit(ms)
+                    && !replies.iter().any(|(n, _)| *n == number)
+                {
+                    self.at(ms, number, Kind::Limit);
+                }
+                self.reply(prog, replies);
+                return None;
+            }
             _ => format!("host::failed({})", quote("no such request")),
         };
         if let Some(answer) = Host::answer(prog, &number, &reply) {
@@ -307,34 +356,71 @@ impl Host {
         told
     }
 
+    /// In so many milliseconds that is due.
+    fn at(&mut self, ms: u64, number: String, kind: Kind) {
+        // A time beyond what the clock can hold is one that never comes: thirty years will do.
+        let after = Duration::from_millis(ms.min(1_000_000_000_000));
+        self.timers.push(Timer { due: Instant::now() + after, number, kind });
+    }
+
+    /// Replies of the network become ready, and their time limits void.
+    fn reply(&mut self, prog: &Program, replies: Vec<(String, String)>) {
+        for (number, reply) in replies {
+            self.timers.retain(|t| t.number != number);
+            self.ready.extend(Host::answer(prog, &number, &reply));
+        }
+    }
+
     /// Moves the replies of the timers that are due to the ready ones.
-    pub fn fire_due(&mut self, prog: &Program) {
+    fn fire_due(&mut self, prog: &Program) {
         let now = Instant::now();
-        self.timers.sort_by_key(|(due, _, _)| *due);
-        while let Some((due, _, _)) = self.timers.first()
-            && *due <= now
-        {
-            let (_, number, _) = self.timers.remove(0);
-            if let Some(answer) = Host::answer(prog, &number, &format!("host::fired({})", now_ms())) {
-                self.ready.push_back(answer);
-            }
+        self.timers.sort_by_key(|t| t.due);
+        while self.timers.first().is_some_and(|t| t.due <= now) {
+            let Timer { number, kind, .. } = self.timers.remove(0);
+            let reply = match kind {
+                Kind::Fires(_) => Some(format!("host::fired({})", now_ms())),
+                Kind::Limit => self.net.late(&number),
+            };
+            self.ready.extend(reply.and_then(|reply| Host::answer(prog, &number, &reply)));
         }
     }
 
     /// The oldest reply that is ready.
     pub fn take_ready(&mut self, prog: &Program) -> Option<Term> {
+        // What has come is heard before a time limit is looked at: it came in time.
+        let heard = self.net.hear();
+        self.reply(prog, heard);
         self.fire_due(prog);
         self.ready.pop_front()
     }
 
-    /// How long until the next timer is due; `None` if no timer is pending.
+    /// How long until the next timer or time limit is due; `None` if none is pending.
     pub fn next_due(&self) -> Option<Duration> {
         let now = Instant::now();
-        self.timers.iter().map(|(due, _, _)| due.saturating_duration_since(now)).min()
+        self.timers.iter().map(|t| t.due.saturating_duration_since(now)).min()
     }
 
-    /// Whether a reply is ready or a timer is pending.
+    /// Whether a reply is ready, a timer is pending, or a request waits for the network.
     pub fn busy(&self) -> bool {
-        !self.ready.is_empty() || !self.timers.is_empty()
+        !self.ready.is_empty() || !self.timers.is_empty() || self.net.busy()
+    }
+}
+
+/// A time limit as the program gives it: in milliseconds, none if it is not positive.
+fn time_limit(ms: &streamlog_core::Integer) -> Option<u64> {
+    let ms = ms.to_string();
+    if ms.starts_with('-') || ms == "0" { None } else { Some(ms.parse().unwrap_or(u64::MAX)) }
+}
+
+/// What the program asks of a link (`host::demand`).
+fn demand_of(demand: &Term) -> Option<Demand> {
+    let Term::Ctor(kind, fields) = demand else { return None };
+    match (kind.name.as_str(), fields.as_slice()) {
+        ("host::next_peer", []) => Some(Demand::NextPeer),
+        ("host::some_text", []) => Some(Demand::Receive(Want::Text)),
+        ("host::one_line", []) => Some(Demand::Receive(Want::Line)),
+        ("host::put_text", [Term::Str(text)]) => Some(Demand::Send(text.to_string())),
+        ("host::end_output", []) => Some(Demand::Finish),
+        _ => None,
     }
 }

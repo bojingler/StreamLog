@@ -38,6 +38,11 @@ pub struct Spec {
     /// `--allow-read dir` and `--allow-write dir`: where the module `host` may read and write.
     pub read: Vec<crate::host::Grant>,
     pub write: Vec<crate::host::Grant>,
+    /// `--allow-listen address:port` and `--allow-connect host:port`: where the module `host`
+    /// may listen and connect to; `--max-connections n`: how many it may have open.
+    pub listen: Vec<crate::net::Address>,
+    pub connect: Vec<crate::net::Address>,
+    pub max_connections: Option<usize>,
 }
 
 impl Spec {
@@ -50,13 +55,16 @@ impl Spec {
             seed: self.seed,
             read: self.read.clone(),
             write: self.write.clone(),
+            listen: self.listen.clone(),
+            connect: self.connect.clone(),
+            max_connections: self.max_connections,
         });
-        // Standard input on a thread of its own, so that eager inputs, the host's timers and
-        // a request to end the run do not wait for a line; the iterator of lines is empty.
+        // Standard input on a thread of its own, so that eager inputs, the host and a request
+        // to end the run do not wait for a line; the iterator of lines is empty.
         crate::runs::Feed {
             lines: Box::new(std::iter::empty()),
             json: self.json,
-            queue: Some(crate::runs::stdin_queue()),
+            queue: Some(crate::arrivals::Arrivals::of_stdin()),
             eager: self.eager,
             host,
         }
@@ -75,7 +83,8 @@ fn pair<'a>(option: &str, value: Option<&'a str>) -> Result<(String, &'a str), S
 /// Takes the options of the boundary out of `args`: `--write c=target`, `--format c=f`,
 /// `--encoding c=e`, `--decimals c=n`, `--append`, `--crlf`, `--io text|json`,
 /// `--inputs quiescent|eager`, and for the module `host` `--allow-env`, `--allow-read dir`,
-/// `--allow-write dir`, `--seed n` and the arguments after `--`. The other options are returned in order.
+/// `--allow-write dir`, `--allow-listen a:p`, `--allow-connect h:p`, `--max-connections n`,
+/// `--seed n` and the arguments after `--`. The other options are returned in order.
 pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
     let mut spec = Spec::default();
     let mut rest = Vec::new();
@@ -124,6 +133,19 @@ pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
                 let dir = args.get(i).ok_or(format!("{option} needs a value, a directory"))?;
                 let grant = crate::host::Grant::of(dir).map_err(|why| format!("{option}: {why}"))?;
                 if option == "--allow-read" { spec.read.push(grant) } else { spec.write.push(grant) }
+            }
+            "--allow-listen" | "--allow-connect" => {
+                i += 1;
+                let address = args.get(i).ok_or(format!("{option} needs a value, host:port"))?;
+                let grant = crate::net::Address::grant(address).map_err(|why| format!("{option}: {why}"))?;
+                if option == "--allow-listen" { spec.listen.push(grant) } else { spec.connect.push(grant) }
+            }
+            "--max-connections" => {
+                i += 1;
+                spec.max_connections = match args.get(i).map(|s| s.parse::<usize>()) {
+                    Some(Ok(n)) if n > 0 => Some(n),
+                    _ => return Err("--max-connections takes a whole number, at least 1".into()),
+                };
             }
             "--seed" => {
                 i += 1;

@@ -22,6 +22,7 @@ correct as the implementation changes.
 13. A rewrite system in pure code
 14. Negation and aggregates
 15. Ends, groups and deadlines: a stream that ends, a failure contained
+16. A server on TCP: a worker for each connection
 
 ## 1. A result through a future
 
@@ -648,3 +649,59 @@ main :- host::start(K), round(K, "Lunch?", 5000), round(K, "Dinner?", 300).
 Work that ends before its alarm has even been asked for makes the cancel miss the alarm: the
 result is the same, but it comes only when the deadline has passed. So do not put a long
 deadline on work that may take no time at all.
+
+## 16. A server on TCP: a worker for each connection
+
+`host::listen` and `host::accept` give links, and a link is a send end: the connection is
+closed when no task holds it. So give each connection to one worker, in a group of its own,
+and let go of it; a worker that ends, fails or is removed closes its connection, and the
+others go on. State that all connections share belongs to a task outside those groups,
+which the workers ask through a channel, each with a channel of its own for the answer. Here
+the state is a counter, and every line a client sends is answered with its number.
+
+```kl1
+:- include(host).
+:- ext log : ch(string).
+:- data ask = next(snd(int)).
+
+% The state: outside the workers' groups, and read to its end in a group of its own, since a
+% worker that fails marks this stream.
+:- proc counter(+rcv(ask), +int).
+counter(In, N) :- on In ? M then reply(M, In, N) else true.
+:- proc reply(+ask, +rcv(ask), +int).
+reply(next(R), In, N) :- new W : fut(std::outcome), group W! give(R, N), wait(W, _), counter(In, N + 1).
+:- proc give(+snd(int), +int).
+give(R, N) :- R ! N.
+
+:- proc serve(+snd(host::order), +snd(ask)).
+serve(L, S) :- host::accept(L, 0, X), take(X, L, S).
+:- proc take(+host::link, +snd(host::order), +snd(ask)).
+take(host::link(C, _), L, S) :- new W : fut(std::outcome), group W! worker(C, S), serve(L, S).
+take(host::no_link(_), L, S) :- serve(L, S).
+
+% One connection: a line, its answer, and again. It ends when the other side has finished, is
+% silent for a minute, or is gone.
+:- proc worker(+snd(host::order), +snd(ask)).
+worker(C, S) :- host::receive_line(C, 60000, Y), heard(Y, C, S).
+:- proc heard(+host::reply, +snd(host::order), +snd(ask)).
+heard(Y, C, S) :- if host::text(T) = Y then number(T, C, S) else true.
+:- proc number(+string, +snd(host::order), +snd(ask)).
+number(T, C, S) :-
+    new R : ch(int, 1), S ! next(R⁺), R⁻ ? N, once line(N, T, A),
+    host::send_line(C, A, 60000, _), worker(C, S).
+:- pred line(+int, +string, -string).
+line(N, T, A) :- string::of_int(N, D), string::concat(D, " ", P), string::concat(P, T, A).
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
+:- proc begin(+host::link).
+begin(host::no_link(_)) :- log ! "cannot listen".
+begin(host::link(L, A)) :-
+    log ! A, new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).
+```
+
+Run it with `streamlog run server.kl1 --allow-listen 127.0.0.1:7000 --inputs eager`, and try
+it with `nc 127.0.0.1 7000`.
+
+The state's task answers each worker in a group of its own: a worker may be gone when its
+answer comes, and that send then fails (R-SEND-GONE). Without the group it would take the
+state with it.

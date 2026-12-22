@@ -5,8 +5,9 @@
 %
 % `streamlog run` and `streamlog ref run` answer the requests a program sends on the
 % channel host_out with replies on host_in: the clock and timers, random numbers, the
-% program's arguments, environment variables when the run allows them (--allow-env), and
-% files in the directories it grants (--allow-read, --allow-write).
+% program's arguments, environment variables when the run allows them (--allow-env), files
+% in the directories it grants (--allow-read, --allow-write), and TCP connections at the
+% addresses it grants (--allow-listen, --allow-connect).
 % Start the server once and ask through it from any number of tasks:
 %
 %   main :- host::start(K), host::now(K, T), out ! T.
@@ -24,29 +25,50 @@
 % and the server hands every reply over in a group of its own, where a send to nobody
 % (R-SEND-GONE) is caught, reported as caught(closed), and harms no other request. A timer
 % that nobody waits for any more is cancelled, so that it does not keep the run going.
+%
+% A listener or a connection is a link: a send end, on which tasks ask for the next
+% connection, for text, or to send some, with a keeper behind it that passes the orders on.
+% It lives as long as some task holds that end. When none does any more, because the last
+% one has let go of it, has ended, failed or been removed, the keeper sees its stream end
+% and the host closes the socket. So there is nothing to close and nothing to forget.
 % docs/syntax.md, *Services of the host*, is the reference.
 
 :- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
                       | host::variable(string) | host::read(string) | host::write(string, string)
                       | host::append(string, string) | host::list(string)
-                      | host::named_timer(int, string) | host::stop_timer(string).
+                      | host::named_timer(int, string) | host::stop_timer(string)
+                      | host::open_listener(string) | host::open_connection(string, int)
+                      | host::of_link(int, host::demand, int).
+% What is asked of a link, which has the number of the request that opened it. The last
+% argument of host::of_link is the time limit in milliseconds, 0 for none.
+:- data host::demand = host::next_peer | host::some_text | host::one_line
+                     | host::put_text(string) | host::end_output.
 :- data host::reply = host::time(int) | host::fired(int) | host::number(int)
                     | host::strings(list(string)) | host::text(string) | host::unset
-                    | host::done | host::failed(string) | host::cancelled.
-% host::hang_up(n): nobody waits for request n any more. It has no reply of its own; the
-% timer of that request is answered host::cancelled.
+                    | host::done | host::failed(string) | host::cancelled
+                    | host::late | host::ended | host::opened(string).
+% host::hang_up(n): nobody waits for request n, or holds the link it opened, any more. It has
+% no reply of its own; the timer of that request is answered host::cancelled, and what is
+% still asked of that link host::ended.
 :- data host::numbered = host::req(int, host::request) | host::hang_up(int).
 :- data host::answer = host::rep(int, host::reply).
-% Who waits for a reply: a task; a task whose removal is watched, by the channel on which it
-% says that it has its reply; or nobody any more.
-:- data host::asker = host::plain(snd(host::reply)) | host::watched(snd(host::reply), rcv(int))
-                    | host::nobody.
+% Who waits for a reply: a task, for the reply itself or for the link that it opens; a task
+% whose removal is watched, by the channel on which it says that it has its reply; or nobody
+% any more.
+:- data host::asker = host::plain(snd(host::reply)) | host::linking(snd(host::link))
+                    | host::watched(host::asker, rcv(int)) | host::nobody.
+% A listener or a connection: the end to ask on, and its address (of a listener the one it
+% listens on, of a connection the other side's); or why there is none: host::failed(Why),
+% host::late, or host::ended.
+:- data host::link = host::link(snd(host::order), string) | host::no_link(host::reply).
+:- data host::order = host::order(host::demand, int, host::asker).
 :- data host::entry = host::entry(int, host::asker).
 % A request comes with who waits for its reply, and with an end of the server's own channel,
 % on which the reply is handed to the server: the server holds none itself, or its channel
-% would never close. host::gone(n): who waited for request n is gone.
+% would never close. The reply brings that end back, for the keeper of a link. host::gone(n):
+% who waited for request n, or held its link, is gone.
 :- data host::message = host::put(host::request, host::asker, snd(host::message))
-                      | host::back(host::answer) | host::gone(int).
+                      | host::back(host::answer, snd(host::message)) | host::gone(int).
 :- ext host_out : ch(host::numbered), host_in : ch(host::answer).
 
 % The server's channel, and the server, which runs until no task holds the channel. The
@@ -66,27 +88,59 @@ host::serve(In, N, Waiting) :-
 host::handle(host::put(R, C, K), In, N, Waiting) :-
     host_out ! host::req(N, R), spawn host::fetch(K), host::watch(C, N, K),
     host::serve(In, N + 1, [host::entry(N, C) | Waiting]).
-host::handle(host::back(host::rep(J, Y)), In, N, Waiting) :-
+host::handle(host::back(host::rep(J, Y), K), In, N, Waiting) :-
     once host::take(J, Waiting, C, Rest),
-    host::hand_over(C, Y), host::serve(In, N, Rest).
+    host::hand_over(C, J, Y, K), host::serve(In, N, Rest).
 host::handle(host::gone(J), In, N, Waiting) :-
     host_out ! host::hang_up(J), once host::forget(J, Waiting, Rest), host::serve(In, N, Rest).
 
 % The reply to the task that asked, which may be gone. The channel has room for it, so this
 % never blocks; the server waits for it, since its own end would take the delivery with it.
-:- proc host::hand_over(+host::asker, +host::reply).
-host::hand_over(host::plain(C), Y) :-
+:- proc host::hand_over(+host::asker, +int, +host::reply, +snd(host::message)).
+host::hand_over(host::plain(C), _, Y, _) :-
     new W : fut(std::outcome), group W! host::deliver(C, Y), wait(W, _).
-host::hand_over(host::watched(C, _), Y) :- host::hand_over(host::plain(C), Y).
-host::hand_over(host::nobody, _) :- true.
+host::hand_over(host::linking(C), J, Y, K) :-
+    host::link_of(Y, J, K, L),
+    new W : fut(std::outcome), group W! host::deliver_link(C, L), wait(W, _).
+host::hand_over(host::watched(C, _), J, Y, K) :- host::hand_over(C, J, Y, K).
+host::hand_over(host::nobody, _, _, _) :- true.
 
 :- proc host::deliver(+snd(host::reply), +host::reply).
 host::deliver(C, Y) :- C ! Y.
+
+:- proc host::deliver_link(+snd(host::link), +host::link).
+host::deliver_link(C, L) :- C ! L.
+
+% A link that the host has opened, as the end to ask on, with its keeper.
+:- proc host::link_of(+host::reply, +int, +snd(host::message), -host::link).
+host::link_of(Y, J, K, L) :-
+    if host::opened(Address) = Y then
+        new S : ch(host::order, 4), spawn host::keep(S⁻, J, K), L = host::link(S⁺, Address)
+    else L = host::no_link(Y).
+
+% The keeper of link J: it passes on what is asked of it until no task holds the end to ask
+% on. If the last one was removed or failed, its stream ends with that mark, and the passing
+% on fails (R-ON-ERR): in a group of its own, so that the word that J is gone follows in any
+% case.
+:- proc host::keep(+rcv(host::order), +int, +snd(host::message)).
+host::keep(In, J, K) :-
+    new W : fut(std::outcome), group W! host::pass_on(In, J, K), wait(W, _), K ! host::gone(J).
+
+:- proc host::pass_on(+rcv(host::order), +int, +snd(host::message)).
+host::pass_on(In, J, K) :-
+    on In ? M then
+        once host::parts(M, D, Ms, C), K ! host::put(host::of_link(J, D, Ms), C, K),
+        host::pass_on(In, J, K)
+    else true.
+
+:- pred host::parts(+host::order, -host::demand, -int, -host::asker).
+host::parts(host::order(D, Ms, C), D, Ms, C).
 
 % Watches a task that waits for request N, if it asked for it: its channel brings a word when
 % it has its reply, and ends without one when it was removed.
 :- proc host::watch(+host::asker, +int, +snd(host::message)).
 host::watch(host::plain(_), _, _) :- true.
+host::watch(host::linking(_), _, _) :- true.
 host::watch(host::nobody, _, _) :- true.
 host::watch(host::watched(_, A), N, K) :- spawn host::watcher(A, N, K).
 
@@ -127,11 +181,11 @@ host::ask(K, R, Y) :-
 :- proc host::ask_watched(+snd(host::message), +host::request, -host::reply).
 host::ask_watched(K, R, Y) :-
     new C : ch(host::reply, 1), new A : ch(int, 1),
-    K ! host::put(R, host::watched(C⁺, A⁻), K), C⁻ ? Z, A⁺ ! 0, Y = Z.
+    K ! host::put(R, host::watched(host::plain(C⁺), A⁻), K), C⁻ ? Z, A⁺ ! 0, Y = Z.
 
 % One reply of the host, whichever it is, handed to the server.
 :- proc host::fetch(+snd(host::message)).
-host::fetch(K) :- host_in ? A, K ! host::back(A).
+host::fetch(K) :- host_in ? A, K ! host::back(A, K).
 
 % The time, in milliseconds since 1970-01-01 00:00 UTC.
 :- proc host::now(+snd(host::message), -int).
@@ -183,6 +237,65 @@ host::append_file(K, Path, S, Y) :- host::ask(K, host::append(Path, S), Y).
 % The names in a directory (--allow-read), sorted: host::strings(Names), or host::failed(Why).
 :- proc host::list_dir(+snd(host::message), +string, -host::reply).
 host::list_dir(K, Path, Y) :- host::ask(K, host::list(Path), Y).
+
+% A listener on an address, "127.0.0.1:7000", that --allow-listen grants; with port 0 the
+% system chooses a free port, and the link's address says which.
+:- proc host::listen(+snd(host::message), +string, -host::link).
+host::listen(K, Address, X) :-
+    new C : ch(host::link, 1), K ! host::put(host::open_listener(Address), host::linking(C⁺), K),
+    C⁻ ? Z, X = Z.
+
+% A connection to an address, "example.org:7000", that --allow-connect grants, within Ms
+% milliseconds (0: as long as the system tries).
+:- proc host::connect(+snd(host::message), +string, +int, -host::link).
+host::connect(K, Address, Ms, X) :-
+    new C : ch(host::link, 1), new A : ch(int, 1),
+    K ! host::put(host::open_connection(Address, Ms), host::watched(host::linking(C⁺), A⁻), K),
+    C⁻ ? Z, A⁺ ! 0, X = Z.
+
+% The next connection that reaches listener L, within Ms milliseconds (0: no limit).
+:- proc host::accept(+snd(host::order), +int, -host::link).
+host::accept(L, Ms, X) :-
+    new C : ch(host::link, 1), L ! host::order(host::next_peer, Ms, host::linking(C⁺)),
+    C⁻ ? Z, host::held(L), X = Z.
+
+% What is asked of a connection, with its reply.
+:- proc host::ask_link(+snd(host::order), +host::demand, +int, -host::reply).
+host::ask_link(S, D, Ms, Y) :-
+    new C : ch(host::reply, 1), S ! host::order(D, Ms, host::plain(C⁺)),
+    C⁻ ? Z, host::held(S), Y = Z.
+
+% A task that waits for a reply holds the link until it has it, also when the request is the
+% last thing it does with the link: this call comes after the reply and has the link as its
+% argument. Otherwise the link would be hung up while the request waits.
+:- proc host::held(+snd(host::order)).
+host::held(_) :- true.
+
+% Text from the other side, as much as has come, at least one character: host::text(T);
+% host::ended when the other side has finished and all was received; host::late when nothing
+% came within Ms milliseconds (0: no limit), and then nothing is lost; or host::failed(Why).
+:- proc host::receive(+snd(host::order), +int, -host::reply).
+host::receive(S, Ms, Y) :- host::ask_link(S, host::some_text, Ms, Y).
+
+% The next line from the other side, without its line end; the replies are those of
+% host::receive. A line of more than 65536 characters is host::failed("line too long").
+:- proc host::receive_line(+snd(host::order), +int, -host::reply).
+host::receive_line(S, Ms, Y) :- host::ask_link(S, host::one_line, Ms, Y).
+
+% Sends T to the other side: host::done when the system has taken all of it, host::late when
+% it has not within Ms milliseconds (0: no limit; the rest is still on its way), or
+% host::failed(Why).
+:- proc host::send(+snd(host::order), +string, +int, -host::reply).
+host::send(S, T, Ms, Y) :- host::ask_link(S, host::put_text(T), Ms, Y).
+
+% The same with a line end after T.
+:- proc host::send_line(+snd(host::order), +string, +int, -host::reply).
+host::send_line(S, T, Ms, Y) :- once string::concat(T, "\n", L), host::send(S, L, Ms, Y).
+
+% Tells the other side that nothing more will be sent; receiving goes on. host::done, or
+% host::failed(Why).
+:- proc host::finish(+snd(host::order), -host::reply).
+host::finish(S, Y) :- host::ask_link(S, host::end_output, 0, Y).
 
 :- pred host::time_of(+host::reply, -int).
 host::time_of(host::time(S), T) :- T = S.

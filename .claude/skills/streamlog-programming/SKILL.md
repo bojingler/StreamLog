@@ -125,7 +125,7 @@ before you go on.
     read once. Every name is declared in one file, its clauses with it, and `main` stands
     in the file you run. `:- include(listkit).` brings in a module of the library, built
     into the binary: `listkit` (lists), `mapkit` (maps as `set(pair(k, v))`), `numkit`
-    (numbers), and `host` (the clock, timers, random numbers, arguments and environment
+    (numbers), and `host` (the clock, timers, TCP, random numbers, arguments and environment
     variables of a run; see streamlog-run-and-test). Their names are qualified, `listkit::append`, so yours never clash. Before
     writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
     map lookup, use the library's.

@@ -415,6 +415,16 @@ answers, and the options that grant access, are in streamlog-run-and-test.
 | `host::read_file(+K, +path, −host::reply)` | the whole text, UTF-8: `host::text(s)`, or `host::failed(why)` |
 | `host::write_file(+K, +path, +text, −host::reply)`, `host::append_file` | `host::done`, or `host::failed(why)` |
 | `host::list_dir(+K, +path, −host::reply)` | `host::strings(names)`, sorted, or `host::failed(why)` |
+| `host::listen(+K, +address, −host::link)` | a TCP listener on `"127.0.0.1:7000"` (port 0: the system chooses): `host::link(L, address)`, or `host::no_link(why)` with a `host::reply` |
+| `host::connect(+K, +address, +ms, −host::link)` | a TCP connection to `"host:port"`: `host::link(C, address)` or `host::no_link(why)` |
+| `host::accept(+L, +ms, −host::link)` | the next connection to a listener, the same way |
+| `host::receive(+C, +ms, −host::reply)`, `host::receive_line` | what has come, or the next line without its end: `host::text(s)`, `host::ended`, `host::late`, or `host::failed(why)` |
+| `host::send(+C, +text, +ms, −host::reply)`, `host::send_line` | `host::done`, `host::late`, or `host::failed(why)` |
+| `host::finish(+C, −host::reply)` | nothing more will be sent; receiving goes on |
+
+`L` and `C` have the type `snd(host::order)`. There is no close: a listener or connection is
+closed when no task holds it any more. `ms` is a time limit, 0 for none; `host::late` loses
+nothing. Idiom 16 is a server.
 
 A clock that ticks without drift asks for the time left until the next tick is due, not for a
 fixed pause after the last one.

@@ -533,10 +533,10 @@ What 0.4 leaves:
   steps observable; freedom from deadlock as a check one asks for (§6, item 1a), to be
   designed on the channels of v0.13 in a version of its own; and a deadline on a group, a
   question for v0.14: today a deadline is a timer of the host that races the work.
-- **The host.** TCP comes in 0.4.x, granted by `--allow-net`, for it brings connection
-  lifetimes, partial reads and eager inputs all at once. With it come two programs that 0.4
-  names: a key-value server under a supervisor, with workers killed by fault injection, and a
-  program analysis that serves an editor over a socket. A C interface, the hardest thing here
+- **The host.** TCP is there since `0.4.4` (*Decided*, item 41). With it come the two
+  programs that 0.4 names, next: a key-value server under a supervisor, with workers killed
+  by fault injection, and a program analysis that serves an editor over a socket. Bytes that
+  are no text cannot be sent or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
 - **Tools.** The replay of programs with v0.13's features remembers every state it tries: a
@@ -889,6 +889,16 @@ user and, where it reached the language, by specification v0.11:
     time (`examples/knowledge/exposure.kl1`), one copy on the GPU and one on the Neural
     Engine. They ended with the memory run, after 69 and 33 hours, without a trend in memory
     that can be told from zero.
+
+41. **TCP as a service of the host**, decided by the owner on 2026-12-22 from a design note
+    outside the repository. A listener and a connection are send ends that the host closes
+    when no task holds them any more; there is no `close`, so a worker that is removed with
+    its group closes its connection without a line of code. Grants name addresses,
+    `--allow-listen <address:port>` and `--allow-connect <host:port>`, in place of the one
+    `--allow-net` of item 36. Every request that can wait has a time limit, 0 for none. The
+    data is text; bytes wait until a program needs them. The program that serves an editor
+    speaks plain lines of its own: the Language Server Protocol would be a project of its
+    own.
 
 ## Standing work
 

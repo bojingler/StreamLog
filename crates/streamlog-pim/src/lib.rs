@@ -377,6 +377,12 @@ impl Machine {
         self.rt.table_counts()
     }
 
+    /// The futures and channels that settling and the removal of doomed tasks visit: those
+    /// that may have a waiter or a message now (0 in a program that keeps no notes).
+    pub fn resources_noted(&self) -> usize {
+        self.rt.noted()
+    }
+
     pub fn census(&self) -> Census {
         self.rt.census()
     }

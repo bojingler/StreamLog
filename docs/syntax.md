@@ -1096,6 +1096,13 @@ built-in, which is the specification's matter.
 | `append_file(+K, +string, +string, −host::reply)` | adds text at the end of a file, creating it: `host::done`, or `host::failed(why)` |
 | `list_dir(+K, +string, −host::reply)` | the names in a directory, sorted: `host::strings(names)`, or `host::failed(why)` |
 | `ask(+K, +host::request, −host::reply)` | any request, with its reply: what the others are built on |
+| `listen(+K, +string, −host::link)` | a listener on an address, `"127.0.0.1:7000"` (*TCP*, below; 0.4.4) |
+| `connect(+K, +string, +int, −host::link)` | a connection to an address, within so many milliseconds |
+| `accept(+L, +int, −host::link)` | the next connection that reaches a listener |
+| `receive(+C, +int, −host::reply)` | text from the other side, as much as has come: `host::text(s)`, `host::ended`, `host::late`, or `host::failed(why)` |
+| `receive_line(+C, +int, −host::reply)` | the next line, without its line end; replies as `receive` |
+| `send(+C, +string, +int, −host::reply)`, `send_line` | text to the other side, `send_line` with a line end after it: `host::done`, `host::late`, or `host::failed(why)` |
+| `finish(+C, −host::reply)` | tells the other side that nothing more comes; receiving goes on |
 
 ## Queries
 
@@ -1515,8 +1522,8 @@ program (`Ext`) to the standard streams by the same line protocol.
 ### Services of the host
 
 A program that includes the module `host` (*The standard library*) asks the host for the
-time, timers, random numbers, its arguments, environment variables and files. The module sends
-each request on its environment channel `host_out` as `host::req(n, r)`, numbered by its
+time, timers, random numbers, its arguments, environment variables, files and TCP connections
+(*TCP*, below). The module sends each request on its environment channel `host_out` as `host::req(n, r)`, numbered by its
 server, and `run` and `ref run` answer it, instead of printing the line, with
 `host::rep(n, y)` on `host_in`. Replies are inputs of the run (§3.2): they are delivered
 when the run waits, as every input is, or as soon as they exist with `--inputs eager`. A
@@ -1571,6 +1578,87 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
   ordinary channels of the line protocol. The test runner `streamlog test` and the
   workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines
   (`lib/tests/host.kl1`).
+
+### TCP
+
+Since `0.4.4` the module `host` opens TCP listeners and connections for `run` and `ref run`.
+An echo server:
+
+```kl1
+:- include(host).
+:- ext log : ch(string).
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
+
+:- proc begin(+host::link).
+begin(host::link(L, Address)) :- log ! Address, serve(L).
+begin(host::no_link(_)) :- log ! "cannot listen".
+
+:- proc serve(+snd(host::order)).
+serve(L) :- host::accept(L, 0, X), take(X, L).
+
+% A worker for each connection, in a group of its own.
+:- proc take(+host::link, +snd(host::order)).
+take(host::link(C, _), L) :- new W : fut(std::outcome), group W! worker(C), serve(L).
+take(host::no_link(_), L) :- serve(L).
+
+:- proc worker(+snd(host::order)).
+worker(C) :- host::receive_line(C, 60000, Y), answer(Y, C).
+
+:- proc answer(+host::reply, +snd(host::order)).
+answer(Y, C) :-
+    if host::text(T) = Y then host::send_line(C, T, 60000, _), worker(C) else true.
+```
+
+```text
+$ streamlog run echo.kl1 --allow-listen 127.0.0.1:7000 --inputs eager
+log!"127.0.0.1:7000"
+```
+
+- **Links.** `listen`, `connect` and `accept` give `host::link(E, address)` or
+  `host::no_link(why)`. `E` is an end of type `snd(host::order)`, on which the other
+  procedures ask; the address is the one listened on, with the port that the system chose if
+  port 0 was asked for, or that of the other side. `why` is a reply: `host::failed(…)`,
+  `host::late`, or `host::ended`.
+- **A link lives as long as some task holds its end.** There is nothing to close: when no
+  task holds the end any more, because the last one has let go of it, has ended, failed or
+  been removed with its group, the host closes the socket. What was sent before still
+  arrives. A task that waits for a reply holds the link until it has it.
+- **Time limits.** The number in every request that can wait is a limit in milliseconds; 0
+  means none. After it the reply is `host::late`, and nothing is lost: a connection or a
+  text that comes later is there for the next request, and a text being sent goes on.
+- **Text** is UTF-8. A character that comes in pieces is held back until it is whole. Lines
+  end with `\n` or `\r\n`; the last one may have no end; one may have 65,536 characters.
+  After `host::failed("not UTF-8")` and `host::failed("line too long")` nothing more can be
+  received on that connection; sending goes on. Bytes that are not text cannot be sent or
+  received.
+- **Other reasons** of `host::failed` are `"not allowed"`, `"refused"`, `"connection lost"`,
+  `"address in use"`, `"address not available"`, `"unreachable"`, `"no such host"`,
+  `"permission denied"`, `"too many connections"` (of `connect`), an address that is none, or
+  the system's message. A send can be `host::done` although the other side has just gone:
+  the system took the text, and only a later request finds the connection lost.
+- **`--allow-listen <address:port>`** and **`--allow-connect <host:port>`**, each repeatable,
+  grant addresses; without them every request is `"not allowed"`. The port may be `*`, any
+  port. An address is compared as it is written, a name without regard to case: a grant of
+  `localhost:7000` does not grant `127.0.0.1:7000`. A program listens on every interface only
+  with an address that says so, `0.0.0.0:7000` or `[::]:7000`.
+- **`--max-connections <n>`** (256): how many connections are open at a time. Further ones
+  wait in the system's queue until one is closed; `connect` fails instead. Each connection
+  takes one open file, of which the system may allow a process few (`ulimit -n`), and two
+  threads: this is made for hundreds of connections, not for tens of thousands.
+- **A program that does not receive holds the other side back.** The host reads at most 64 KiB
+  ahead of it for each connection.
+- **When the run waits.** A run with a request open waits for it, also after standard input
+  has ended; SIGTERM or Ctrl-C ends a server, with status 4. Replies are inputs: by default
+  one is delivered when the run is quiescent, so a long computation for one connection holds up
+  the others. Run a server with `--inputs eager`.
+- **A recorded run** (`--record`) has what came over the network in its record, and its
+  replay needs no network. A test gives the replies as `% input:` lines
+  (`lib/tests/tcp.kl1`). In a trace a link has the number of the request that opened it, and
+  `host_out!host::hang_up(n)` is the end of link `n`.
+- **Nothing is encrypted.** The standard library has no TLS and StreamLog takes no
+  dependency for it: what is sent can be read and changed on the way. Listen on the
+  loopback interface, and put a proxy with TLS in front of a server that others reach.
 
 ### JSON at the boundary
 
@@ -1936,7 +2024,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.3 (alpha), commit 8c21562, specification v0.13.3
+streamlog 0.4.4 (alpha), commit 2dff6e3, specification v0.13.3
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

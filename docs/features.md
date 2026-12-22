@@ -126,8 +126,8 @@ either syntax, each read once; every name is declared in one file, with its clau
 built into the binary: `listkit` for lists (`listkit::append`, `listkit::msort`, …),
 `mapkit` for finite maps as sets of pairs, `numkit` for numbers (`numkit::gcd`,
 `numkit::between`, …), and `host` for the clock, timers, random numbers, arguments,
-environment variables and files of a run (`host::now`, `host::read_file`, …), which `run`
-and `ref run` answer (*Talking to other programs*).
+environment variables, files and TCP connections of a run (`host::now`, `host::listen`, …),
+which `run` and `ref run` answer (*Talking to other programs*).
 
 ## Tables from files, results to files
 
@@ -157,6 +157,12 @@ reproducible from them, or with `--inputs eager` as soon as a task receives. The
 numbers, arguments and files; environment variables only with `--allow-env`, files only
 inside the directories of `--allow-read` and `--allow-write`. Its replies are inputs of the
 run, so a run that uses it replays (*Runs you can check*).
+
+The module also speaks TCP, in text, at the addresses that `--allow-listen` and
+`--allow-connect` grant (since `0.4.4`; [syntax.md](syntax.md), *TCP*). A connection is a send
+end like any other, and lives as long as some task holds it: a worker that fails, or is
+removed with its group, closes its connection without a line of code for it. Every request
+that can wait has a time limit. There is no encryption.
 
 ## Queries and explanations
 

@@ -46,9 +46,21 @@ Fixes go into the next version and into the main branch; earlier versions are no
 
 ## What a StreamLog program can do
 
-A StreamLog program has no access to files, the network or other processes. It acts only
-through the environment channels (`Ext`) that its host connects: on the command line, the
-standard input and output; in the embedding API, the calls the host makes.
+A StreamLog program has no access to files, the network or other processes of its own. It
+acts only through the environment channels (`Ext`) that its host connects: in the embedding
+API, the calls the host makes; on the command line, the standard input and output, and what
+the options grant to a program that includes the library module `host`:
+
+- files inside the directories of `--allow-read` and `--allow-write`, links that lead out
+  excluded; environment variables with `--allow-env`;
+- since `0.4.4`, TCP at the addresses of `--allow-listen` and `--allow-connect`, and nowhere
+  else. Connections are **not encrypted** and nobody is authenticated: listen on the loopback
+  interface, and put a proxy with TLS in front of a server that others reach. What the other
+  side sends is bounded: 64 KiB read ahead of the program and 65,536 characters in a line for
+  each connection, and `--max-connections` (256) connections at a time. A connection that says
+  nothing takes one of these places until the program's own time limit ends it.
+
+Every grant is off unless the option is given.
 
 A program can still use processor time without bound: a recursive procedure may run for
 ever. Its memory is bounded by `--max-memory` (8 GiB unless you say otherwise), and its

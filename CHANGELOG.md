@@ -17,9 +17,37 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.4.3` (2026-12-22), the third push after the release `0.4.0`. It repairs the library
-module `host`. `0.4.2` took specification v0.13.3, which corrects erratum E7; `0.4.1` changed
-only the documents.
+Version `0.4.4` (2026-12-22), the fourth push after the release `0.4.0`. It brings TCP to the
+library module `host`. `0.4.3` repaired that module; `0.4.2` took specification v0.13.3, which
+corrects erratum E7; `0.4.1` changed only the documents.
+
+### Added (0.4.4)
+
+- **TCP** (`docs/syntax.md`, *TCP*; `lib/host.kl1`, `crates/streamlog/src/net.rs`). The module
+  `host` has `listen`, `connect`, `accept`, `receive`, `receive_line`, `send`, `send_line` and
+  `finish`, answered by `run` and `ref run`. A listener or a connection is a send end, and the
+  host closes it when no task holds it any more: a worker that ends, fails or is removed with
+  its group closes its connection, and there is no `close`. Every request that can wait has a
+  time limit, after which the reply is `host::late` and nothing is lost. Text only, in UTF-8.
+  No encryption. No dependency was added.
+- **`--allow-listen <address:port>`, `--allow-connect <host:port>`** grant addresses, each
+  repeatable, and **`--max-connections <n>`** (256) limits how many are open.
+- A run that uses the network can be recorded, and replays without one.
+- Tests with real sockets on the loopback interface (`crates/streamlog/tests/net.rs`): an echo
+  server whose workers fail while others go on, a recorded server and its replay, grants, 32 MiB
+  to a program that does not receive, places that are free again, time limits, and a signal. The
+  library's own test gives the host's replies as inputs (`lib/tests/tcp.kl1`). The programming
+  skill has a server as idiom 16.
+
+### Fixed (0.4.4)
+
+- **A server no longer slows down with every connection it has served** (`streamlog-pim`,
+  `Shared::resolve`). In a program with ends or groups, a future that a task had waited for
+  stayed on the list of resources that the runtime visits whenever a task lets go of a name,
+  until the next collection, up to 65,536 resources later. The cost of a round so grew with the
+  number of rounds before it. A resolved future leaves the list at once. No result was wrong.
+  Found with many short connections one after the other. Test:
+  `what_settling_visits_does_not_grow_with_the_run`.
 
 ### Fixed (0.4.3)
 
@@ -37,6 +65,14 @@ only the documents.
   quiescent and eager inputs. The types of the messages between the module's tasks changed
   (`host::put`, `host::entry`), and `host_out` can carry `host::hang_up(n)`; a program that calls
   the module's procedures needs no change.
+
+### Verified (0.4.4)
+
+- On the M4 Max, 2026-12-22: formatting and lints; 433 tests; 367 conformance cases on the
+  parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the model check of the
+  wake protocol. A server of the programming skill took 8,000 connections one after the other,
+  with quiescent and with eager inputs: its memory rose to 46 MiB and stayed there, and no
+  thread or socket was left. No device or proof changed; CUDA was not run.
 
 ### Verified (0.4.3)
 

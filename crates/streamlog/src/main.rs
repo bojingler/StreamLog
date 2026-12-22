@@ -11,7 +11,8 @@
 //!                          [--trace] [--no-validate] [--steps] [boundary]
 //! streamlog replay <file> <record> [--max-steps <n>] [--no-validate]
 //! boundary: [--io text | json] [--inputs quiescent | eager] [--seed <n>] [--allow-env]
-//!           [--allow-read <dir>]... [--allow-write <dir>]... [writing] [-- <argument>...]
+//!           [--allow-read <dir>]... [--allow-write <dir>]... [--allow-listen <address:port>]...
+//!           [--allow-connect <host:port>]... [--max-connections <n>] [writing] [-- <argument>...]
 //! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
 //!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
 //! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
@@ -80,6 +81,7 @@
 //! differs, and 69 if this machine does not have it. `bench` measures inference rates
 //! (see [`bench`]); it checks the counts it reports and asserts nothing about speed.
 
+mod arrivals;
 mod bench;
 mod conform;
 mod expect;
@@ -89,6 +91,7 @@ mod host;
 mod json;
 mod loading;
 mod mcp;
+mod net;
 mod plan;
 mod query;
 mod replay;
@@ -116,7 +119,9 @@ const USAGE: &str = "usage:
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace]
                            [--no-validate] [--steps] [boundary]
   boundary: [--io text | json] [--inputs quiescent | eager] [--write <channel>=<file> | <channel>=-]...
-            [--seed <n>] [--allow-env] [--allow-read <dir>]... [--allow-write <dir>]... [-- <argument>...]
+            [--seed <n>] [--allow-env] [--allow-read <dir>]... [--allow-write <dir>]...
+            [--allow-listen <address:port>]... [--allow-connect <host:port>]... [--max-connections <n>]
+            [-- <argument>...]
   streamlog replay <file> <record> [--max-steps <n>] [--no-validate]
   streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
@@ -167,8 +172,10 @@ was formed (when full, after the timeout, when the workers were idle).
 tasks, and the channels each task allocated. `replay <file> <record>` runs the reference machine along it and checks
 that the run is one of its executions (status 0), or says at which step it is not (status 1).
 The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
-its arguments (those after --), environment variables (only with --allow-env) and files (only inside the directories of
---allow-read <dir> and --allow-write <dir>, each repeatable) from `run` and `ref run`.
+its arguments (those after --), environment variables (only with --allow-env), files (only inside the directories of
+--allow-read <dir> and --allow-write <dir>, each repeatable) and TCP connections (only at the addresses of
+--allow-listen <address:port> and --allow-connect <host:port>, each repeatable, the port may be *; at most 256 at a
+time, or --max-connections <n>) from `run` and `ref run`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
 every run with the traces in its `% events:` lines (inputs from its `% input:` lines); a file with `% expect-error:`
 must be rejected with that message.

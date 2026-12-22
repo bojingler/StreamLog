@@ -477,6 +477,11 @@ impl Shared {
         }
     }
 
+    /// How many resources are noted busy.
+    pub fn noted(&self) -> usize {
+        self.busy.as_ref().map_or(0, |busy| lock(busy).len())
+    }
+
     /// The resources that may have waiters or queued messages, by number: those noted busy,
     /// or every resource in a program that keeps no notes.
     pub fn busy_resources(&self) -> Vec<Resource> {
@@ -555,6 +560,10 @@ impl Shared {
         }
         inner.state = to;
         let mut woken = std::mem::take(&mut inner.waiters);
+        if !woken.is_empty() {
+            // Nobody waits on a resolved future: settling need not visit it any more.
+            self.not_busy(id);
+        }
         for task in &mut woken {
             task.status = Status::Run;
         }
