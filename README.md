@@ -88,14 +88,14 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.7`, a release within the fourth alpha series `0.4`: `0.4.0` with TCP, two servers and
-a repaired host library. It implements specification v0.13.3: its checker, the reference
-machine and the parallel runtime run all of it, `explain` and `@gpu all` cover the rules of
-v0.12 on every device, and the process layer is proved: Lemma 11 and Theorems 1 to 3 hold for
-v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release
-promises that what the tools accept is sound as far as we know and that the build can be
-named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
-program that is accepted keeps its meaning.
+Version `0.4.8`, one push after `0.4.7`, a release within the fourth alpha series `0.4`: `0.4.0`
+with TCP, two servers and a repaired host library. It implements specification v0.13.3: its
+checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
+cover the rules of v0.12 on every device, and the process layer is proved: Lemma 11 and Theorems
+1 to 3 hold for v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release
+promises that what the tools accept is sound as far as we know and that the build can be named;
+Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a program that is
+accepted keeps its meaning.
 
 | Part | State |
 | --- | --- |
@@ -451,7 +451,7 @@ The page needs a server, even a local one: a browser starts no worker from a fil
 and the release workflow packs it. **It is online** at <https://bojingler.github.io/StreamLog/>,
 so the first hour needs no installation at all: `.github/workflows/pages.yml` publishes the
 web package of a release, checked against its `.sha256`, on GitHub Pages. Today that is
-0.4.0's page, specification v0.13.2; each release brings its own.
+0.4.7's page, specification v0.13.3; each release brings its own.
 
 ### Devices
 

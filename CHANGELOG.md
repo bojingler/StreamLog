@@ -18,7 +18,37 @@ stood at that commit.
 
 ## [Unreleased]
 
-Nothing yet.
+Version `0.4.8` (2026-12-22), the first push after the release `0.4.7`. Only the documents
+change.
+
+### Verified (0.4.8)
+
+- `0.4.7` (`7fb4d74`) on fresh clones, each with a target directory of its own, on
+  2026-12-22:
+  - on an Apple M3 Ultra (macOS), ended at 15:45: formatting, lints and the build; 442 tests;
+    the 367 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`,
+    `metal`, `opencl`, `ane` and `xpu`, 357 on the reference machine; `device check` on each
+    device (300 rounds, `xpu` 1,200); the generated programs on every device (18 tests); the
+    Lean build (158 jobs), the proof scan and the audit of all 7,296 constants, on the three
+    standard axioms only; the 24 loom programs;
+  - there too the heavy property runs (`STREAMLOG_PROPERTY_RUNS=2000`,
+    `STREAMLOG_PIM_REPEATS=50`): 442 passed, 0 failed;
+  - on Linux with an RTX 4090, ended at 22:17: 440 tests, the two of the Neural Engine being
+    for macOS alone; the same cases on the parallel runtime and on `cpu`, `rows`, `host`,
+    `cores`, `opencl`, `cuda` and `xpu`; the device checks (`xpu` 900 rounds), the generated
+    programs (16 tests) and loom;
+  - both clones unchanged afterwards.
+
+  The browser page, built from the same commit on an Apple M4 Max, passed its self-test in
+  Chrome (7 cases). Continuous integration was green on all five checks: the tests on Linux,
+  macOS and Windows, loom and the Lean build. The GPUs under Windows were not run; `0.3.26` was
+  the last version verified there.
+
+### Changed (0.4.8)
+
+- `0.4.7` is released on GitHub (tag `v0.4.7`) with its five packages and their checksums.
+- The page at <https://bojingler.github.io/StreamLog/> is that of `0.4.7`, with specification
+  v0.13.3 (README, *In the browser*).
 
 ## [0.4.7] - 2026-12-22
 
@@ -97,7 +127,7 @@ A server that took 8,000 connections one after the other stayed at 46 MiB (`0.4.
 - Each push on the M4 Max and by continuous integration on Linux, macOS and Windows; `0.4.4`
   failed two tests on Windows and came to `main` only with `0.4.5`, which repairs them. The code of
   the GPU devices has not changed since `0.4.0`. The verification of this release on fresh clones, GPUs
-  included, is in its release notes on GitHub and in the entry of the next push.
+  included, is in its release notes on GitHub and in the entry of `0.4.8`.
 
 ## [0.4.0] - 2026-12-22
 
