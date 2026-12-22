@@ -1322,7 +1322,10 @@ A query over other predicates is refused with the reason, status 64.
 
 **`run --bulk-report`** writes the same report of the evaluation of `ext(p)` at load, for
 all GPU-eligible predicates of the program, to standard error before the run starts, on
-the device of `--device` or else on `cores`; standard output is the run's as always.
+the device of `--device` or else on `cores`; standard output is the run's as always. What
+queries ask of sets that tasks hold (relation parameters) is computed when they ask, not at
+load: `run --counters` counts it, with the device, and the report says so if there is nothing
+else.
 
 ## The workspace server
 
@@ -1485,7 +1488,12 @@ program (`Ext`) to the standard streams by the same line protocol.
   waiting, that is, when the state is quiescent (§4.4): some task is receiving on an
   environment channel and nothing else can move. A line that is malformed, names a channel
   on which no task is receiving, or carries a value that is not of the channel's payload
-  type is reported on standard error and skipped; it is never delivered.
+  type is reported on standard error and skipped; it is never delivered. While the host has
+  something to deliver to the waiting run (a timer of the module `host` is pending), a line for
+  a channel on which no task receives yet is not skipped but waits, and the lines after it
+  wait behind it: the timer may bring the program to its receive (since 0.3.41; before, such a
+  line was lost). A line for a channel on which no task of the program ever receives, because
+  the program only sends on it, is reported at once.
 - **Diagnostics.** `err(e)` and `caught(e)` events, the deadlock report and all other
   messages go to standard error. `caught(e)` (v0.13) reports a failure of a member of a
   group, which the group caught: it is not an error of the run.
@@ -1496,8 +1504,8 @@ program (`Ext`) to the standard streams by the same line protocol.
 - **`--inputs eager`** (0.3.13): an input line is offered as soon as a task receives on its
   channel, while the program can still move, and not only when it waits. Lines keep their
   order: one for a channel on which no task receives yet waits, and the lines after it
-  wait behind it; when the run is quiescent such a line is reported and skipped, as
-  without the option. §3.2 allows both ways (item 2); the default, `--inputs quiescent`,
+  wait behind it; when the run is quiescent and no timer of the host is pending, such a line
+  is reported and skipped, as without the option. §3.2 allows both ways (item 2); the default, `--inputs quiescent`,
   keeps a run reproducible from its inputs, and an eager run is not.
 - **Errors** are `fail`, `poisoned(e)`, and since v0.13 `closed` (a receive at the end of a
   stream, or a send to a channel no one can receive from), `dropped` (a promise carried by
@@ -1705,8 +1713,9 @@ standard error (*Plans*).
   table of its own, so counting adds no lock; without the option the run counts nothing.
   The counts of calls, spawns and messages are fixed by the program wherever its
   interleavings agree on them; transitions and turns vary with the schedule. A run with
-  relation instances adds a line (0.3.37): `streamlog: relation instances: N computed on
-  the device (D by the dense plan), M on the CPU`.
+  relation instances adds a line (0.3.37): ``streamlog: relation instances: N computed on
+  the device `d` (D by the dense plan), M on the CPU``, or, without `--device`, how many the
+  CPU computed.
 - **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
   run is held at its workers' next safe points, standard error gets a line `streamlog:
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where
@@ -1855,7 +1864,10 @@ ends in `δ`, a shortest schedule that leads to it, as numbered moves `task <id>
 <label>`; and whether a run never ends. Inputs come from standard input, one per line as
 for `run` (unless standard input is a terminal), and every run reads the next line whenever
 it is waiting, so they are offered to every interleaving at the same point; a run that is
-waiting when they are used up ends there, without an outcome.
+waiting when they are used up ends there, without an outcome. They are read to their end
+before the first run; if that takes more than a second, a note on standard error says what the
+command waits for. A program of which no task ever receives on an environment channel takes no
+input, and standard input is not read (both since 0.3.41).
 
 - **States up to renaming** (§3.1). Two states that differ only in the identities of their
   tasks, the names allocated, their variables, and in mailboxes and futures that no task can
@@ -1913,7 +1925,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.40 (alpha), commit 1101dd7, specification v0.13.2
+streamlog 0.3.41 (alpha), commit ecbfcf5, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

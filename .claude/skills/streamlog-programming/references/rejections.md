@@ -55,7 +55,7 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `the write capability φ! is never used … no weakening (newf, end)` | a future is created and never bound | bind it on every path, or pass it to a `prom` parameter or a `spawn` |
 | `the write capability φ! is used more than once (bind)` | bound twice, or bound after it was passed on | one use per path; after `spawn q(φ!)` only the spawned task may bind it |
 | `u is not a write capability: it is not a promise variable of Π (bind)` | a receive, `wait` or `∃` reuses the name of a promise parameter, which shadows it | give the binder another name |
-| `expected >, found !` at `c⟨φ!⟩` | trying to send a write capability | send a reply channel instead, or spawn the task that will bind the future |
+| `expected >, found !` at `c⟨φ!⟩` | a write capability sent as a value | it travels after a semicolon, on a channel whose type says so: `(νc:int ; prom(int), 1)` and `c⟨0 ; φ!⟩`, in KL1 `C ! (0 ; F!)` (v0.13); or send a reply channel, or spawn the task that will bind the future |
 
 ## Tasks and procedures
 
@@ -85,7 +85,7 @@ The checker knows these forms, and `streamlog run` and `streamlog ref run` run t
 | --- | --- | --- |
 | `q is not a declared pure predicate (query)` | the predicate is undeclared, or it is a `proc` used in `once`/`if`/`all` | declare it with `pred` or `table`; procedures cannot be queried |
 | `p takes 1 argument(s), 2 given (query)` | wrong arity | match the signature |
-| `p is not GPU-eligible … it has an input parameter (gpu, §3.6)` | `tabled all`/`@gpu all` over a predicate with a `+` parameter | make every parameter `−` and select with constants in the query |
+| `p is not GPU-eligible … it has an input parameter (gpu, §3.6)` | `tabled all`/`@gpu all` over a predicate with a `+` parameter | make every parameter `−` and select with constants in the query; or, to hand the predicate facts that change, make it a relation parameter, `+set(ρ)`, read with `member` (streamlog-bulk-queries, *Knowledge that changes*) |
 | `p is not GPU-eligible … the equation x = w(z) is not function-free` | a reachable clause builds or matches a constructor or a set | move term building into the template of the query; keep clauses to variables and constants |
 | `` `p` is not GPU-eligible … in a clause of `p`, it computes a value with `int::add`, and its group is recursive: only predicates outside recursion create values, or the extension could be infinite (§3.6) `` | arithmetic (`X + 1`), another computing built-in or an aggregate in a predicate of a recursive group that `tabled all` or `@gpu all` evaluates | compute in a predicate outside the recursion (over the finished relation), replace the computation by a table of its pairs (`succ(X, Y)` for the values that can occur), or compute with `all` or in the process around the query |
 | `` … it calls the built-in `set::insert`, which is neither a test nor a computing built-in between base types (§3.6) `` | a built-in over sets or lists in such a predicate | keep set values out of the relation: tables of base values and constants, the set as a relation argument `+set(ρ)` read with `member` |
@@ -169,7 +169,7 @@ A message about an included file starts with its name: `shapes.kl1:4:1: …`, or
 | `` a clause of `area` stands apart from its declaration, which is in `shapes.sl` `` | clauses of a predicate or procedure in a file other than its declaration's | move the clauses next to the declaration |
 | `the initial process stands in the root file, and this file is included` | `main` in an included file | keep `main` in the file you run; a file to include has none |
 | `cannot read the included file` | a wrong path; it is relative to the including file | fix the path |
-| `` the standard library has no module `lists`; its modules are listkit, mapkit, numkit `` | a misspelt module | `listkit`, `mapkit` or `numkit` |
+| `` the standard library has no module `lists`; its modules are … `` | a misspelt module | `listkit`, `mapkit`, `numkit` or `host` |
 | `` would be read relative to the file that includes it, and this text was given without a directory `` | a host read text with `load_formal`/`load_kl1` | read it with `streamlog_syntax::load_file(path)` |
 | `the program has no initial process` | `streamlog check` on a file meant to be included | check the file that includes it |
 

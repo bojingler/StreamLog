@@ -42,10 +42,17 @@ A predicate `p` is GPU-eligible when
    (tables never have one). Constants of every base type work, `rat` included: a column
    `−rat` with rows `(1/2), (1/3)` is ordered numerically.
 
-That is the fragment both machines and every device run today. Specification v0.12 widens
-it to *flat* predicates: inputs of type `+set(ρ)` for a row type `ρ` (relation
-parameters, read only with `member` or passed on), arithmetic and other computing
-built-ins, negated calls and aggregates, with values computed only outside recursion.
+That is the core, plain Datalog. Specification v0.12 widens it, and both machines and every
+device run all of the wider fragment. *Flat* predicates may also have
+
+- **relation parameters**: inputs of type `+set(ρ)` for a row type `ρ`, which is a base type or
+  a data type whose constructors take nothing but base types and plain constants, such as
+  `pair(string, string)` or `data rule = allow(int, int)`. A clause may read one only with
+  `member`, whose first argument may be a pattern of the row (`member(pair(X, Y), E)`, in
+  recursive clauses too), or pass it on to another call;
+- arithmetic and the other computing built-ins, negated calls and aggregates, with values
+  computed only outside recursion.
+
 `streamlog check` judges programs by the wider rule, and both machines evaluate `tabled
 all` over such a predicate: `streamlog run` computes its extension when the query first
 asks, at the sets passed to its relation parameters, and keeps it while some task holds
@@ -55,11 +62,14 @@ relation of `q`; counts, least and greatest values, sums of integers and the int
 built-ins (`int::add`, `int::sub`, `int::mul`, `int::div`, `int::mod`) are computed on
 the device too, while a predicate that makes rationals, strings or sets is computed on the
 CPU when the program is loaded and read by the device as a table (`plan` shows each); and
-a predicate with relation parameters is computed on the CPU when a batch first passes its
-sets, kept, and matched on the device as a table of its own, so many requests at the same
-sets share one computation. On a device, integers hold 32 bits: a count, a sum or a result
-outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all, showing a negated call as `¬p(a)`, `no row
-of p`, and an aggregate with its value and the rows it ranges over. `plan` shows only what
+a predicate with relation parameters is computed when a batch first passes its sets, on the
+device that the run names (without `--device` on the CPU), and kept, so many requests at the
+same sets share one computation. On a device, integers hold 32 bits: a count, a sum or a result
+outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all except relation parameters, showing a negated call as `¬p(a)`, `no
+row of p`, and an aggregate with its value and the rows it ranges over; a set written in its
+query is refused (`the relation argument … is not a relation parameter of the clause`). To
+explain an answer over a set that a task holds, put its facts into a table for the question;
+`streamlog query` takes the set as it is. `plan` shows only what
 is evaluated at load: a query over relation parameters has no plan. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both
 machines.

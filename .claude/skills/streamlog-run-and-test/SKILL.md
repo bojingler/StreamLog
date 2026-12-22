@@ -16,6 +16,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each. Both machines run the negated calls and aggregates of specification v0.12, and `tabled all` and `@gpu all` over the predicates that only v0.12 makes eligible |
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and a fair run that never ends if there is one, as a schedule into a cycle and the cycle |
+| `streamlog replay <file> <record>` | check a run recorded with `run --record` against the reference machine (below) |
 | `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
@@ -50,11 +51,22 @@ Both `run` and `ref run` take `--io json`: each output is then a JSON line
 `{"channel": "out", "value": [1, 2]}`, and each input line is read in the same form, at
 the channel's type (`{"channel": "ask", "value": {"rat": "7/3"}}`, `"a"` for a string or
 for a constant, `{"some": [3]}` for a constructor). Use it when another program produces
-the inputs or reads the outputs. With `--trace`, errors and the outcome are JSON lines
-too: `{"err": "std::fail"}`, `{"outcome": "✓"}`.
+the inputs or reads the outputs. With `--trace`, inputs (with `"input": true`), errors, caught
+failures and the outcome are JSON lines too: `{"err": "std::fail"}`, `{"caught":
+"std::fail"}`, `{"outcome": "✓"}`.
+
+**Rationals in JSON are exact, and come in two forms.** One with a finite decimal is written
+as a number with all its digits (`0.5`, `3`), any other as `{"rat": "1/3"}`; there is no
+option to tag them all. So one channel may carry both, and the reader must take both, the
+numbers as decimals and not as binary floating point, which would round them. On input a
+`rat` channel takes a JSON number or `{"rat": "n/d"}`, always with a denominator (`"2/1"`, not
+`"2"`), and no bare string.
 
 Inputs are read only when the run waits (quiescent), so a run is reproducible from its
-input lines. `--inputs eager` offers each line as soon as a task receives on its
+input lines. A run that waits for a timer of the module `host` waits too: a line that comes
+then is taken if a task receives on its channel, and otherwise stays until one does, with
+the lines behind it (since 0.3.41). If no timer is pending, a line that no task receives on
+is reported and skipped. `--inputs eager` offers each line as soon as a task receives on its
 channel, also while other tasks still compute: use it for a program that must react
 before it is idle, and expect runs to differ from one to the next.
 
@@ -77,10 +89,23 @@ Options: `--seed n` repeats the random numbers (the run prints the seed it used)
 passes arguments, `--allow-env` lets the program read environment variables, and
 `--allow-read dir` / `--allow-write dir` grant files inside a directory (neither `..` nor
 a symbolic link leads out). Without a grant the reply is `host::failed("not allowed")`:
-match it like any other reply, `host::text(S)` or `host::failed(Why)`. Replies are inputs: they arrive when the run waits, or
-at once with `--inputs eager`, which a timeout needs. `streamlog test` has no host: give
-the replies as `% input: host_in?host::rep(0, host::time(1000))` lines, numbered in the
-order the requests are made.
+match it like any other reply, `host::text(S)` or `host::failed(Why)`. A grant names a
+directory, never a single file; it and the program's paths are relative to the directory the
+command runs in. The types of all of them are in streamlog-programming
+(`references/syntax.md`, *The module `host`*).
+
+Replies are inputs: they arrive when the run waits, so a timer races work that itself waits
+for the host or for inputs. If the work computes without a pause, the timer is seen only
+afterwards, unless the run has `--inputs eager`. The end of standard input does not end a run
+whose timers are still pending: a service that lives on timers runs with `< /dev/null` and is
+stopped by a signal. When a group removes a task that used the host, the run shows
+`caught(poisoned(aborted))` from the module's server; that is no error of the run.
+
+`streamlog test` has no host: give the replies as `% input:` lines,
+`host_in?host::rep(0, host::time(1000))`, numbered from 0 in the order of the requests. The
+requests are in the trace, `host_out!host::req(0,host::time_now)`, so `% events:` needs them
+too: take the line from a `run --trace`. Tasks that ask at the same time get their numbers in
+either order; then give one `% events:` line for each.
 
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
@@ -97,7 +122,7 @@ standard library, and refuses programs nested more than about a thousand levels 
 
 - **Standard output:** one line per output event `c!v` on an environment channel, values
   in canonical form (`pair(42,done)`, `{b,c,d}`). With `--trace`, the full visible trace
-  instead: `c!v`, inputs `c?v`, `err(e)`, and the outcome `✓` or `δ` at the end. A run
+  instead: `c!v`, inputs `c?v`, `err(e)`, `caught(e)`, and the outcome `✓` or `δ` at the end. A run
   ends with `✓` when no task is left, even if messages are still in mailboxes: a ring or
   pipeline may leave its last stop message unread.
 - **Standard error:** `err(e)` and `caught(e)` (without `--trace`), the deadlock report,
@@ -106,7 +131,8 @@ standard library, and refuses programs nested more than about a thousand levels 
 - **Standard input:** one input event per line, `c?v` or `c v`. A line is read only when
   the run is *waiting* (nothing can move without the environment). Blank lines and lines
   starting with `%` are skipped. A malformed line, an unknown channel, a channel nobody is
-  receiving on, or a value of the wrong type is reported and skipped, never delivered.
+  receiving on, or a value of the wrong type is reported and skipped, never delivered. The
+  exit status does not show it: look at standard error if the inputs come from elsewhere.
 
 ## Writing results to files
 
@@ -145,7 +171,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 | 1 | completed with errors: `✓`, and some task failed |
 | 2 | deadlocked: `δ`, no `err`; a deadlock report precedes the exit |
 | 3 | deadlocked with errors |
-| 4 | terminated from outside: standard input ended while the run was waiting, or SIGTERM or Ctrl-C stopped it (no outcome) |
+| 4 | terminated from outside: standard input ended while the run was waiting (and no timer of the host was pending), or SIGTERM or Ctrl-C stopped it (no outcome) |
 | 5 | resource stop: `run` hit `--max-tasks`; `ref run` hit `--max-steps`, or a task's process or search goal nested more than 50,000 levels (deep non-tail recursion); either hit `--max-memory` |
 | 64 | usage error (for example options before the file) |
 | 65 | the program was rejected by the checker |
@@ -324,8 +350,9 @@ that `0.s0` spawned. Both machines name them alike, whatever the schedule, so a 
 `waitc(c)`: receiving on an empty mailbox. `blk(c)`: sending to a full one.
 `waitf(φ)`: waiting for an unresolved future, and the report says which task owns `φ!`.
 `cycle: task 0 → task 0` means a task waits for something only it can provide. A server
-left waiting on its inbox after its last client has gone is a deadlock too: shut it down
-with a message.
+left waiting on its inbox `C ? M` after its last client has gone is a deadlock too: let it read
+the receive end with `on C⁻ ? M then … else …`, which ends with the last client, or shut it
+down with a message.
 
 **`err(fail)`**: in a procedure, an equation did not unify, `once` found no answer, or the
 destination of an `all` form did not unify with the collected set. The task is removed.
@@ -367,7 +394,9 @@ waiting or still running, and how many tasks remained.
    one (a fair scheduler would run that task), while a receiver that is woken every round
    and always loses the message is one. States are compared up to renaming, so a server
    that makes a fresh reply channel per request still closes its cycle. Inputs come from
-   standard input as for `run` and are offered to every run in the same order. Status 0
+   standard input as for `run` and are offered to every run in the same order. They are read
+   to their end before the first run, so end the input if the program receives on an
+   environment channel: `< inputs.txt`, or `< /dev/null` for none. Status 0
    means every run ends with `✓` or waits for input; 1 means some run deadlocks, emits an
    `err` or never ends; 5 means the exploration stopped at `--max-states` (default 1,000,000)
    and is incomplete: what it printed was found, but its `none` proves nothing. Keep the
@@ -428,8 +457,11 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
   typing a long term, take the line from a run, `streamlog run f.kl1 --trace | tr '\n' '
   '`, and read it before you paste it: a test that only repeats what the program printed
   proves nothing.
-- `% input:` lines are the standard input, in order. A run that ends at the end of input
-  has no outcome, so its events end without `✓`.
+- `% input:` lines are the standard input, in order, as `c?v`; `streamlog test` has no JSON.
+  To pin down a program's JSON, run it with `--io json` and compare the output with a file.
+  A run that ends at the end of input has no outcome, so its events end without `✓`.
+- A failure that a group catches is an event: `caught(fail)` stands in the line where it
+  happened (streamlog-programming, idioms 15).
 - `% expect-error: <text>`: the program must be rejected, with a message containing the
   text. Use it to pin down what must not compile.
 - `% max-steps: <n>`: the step limit of the reference runs of this file (default 100000);

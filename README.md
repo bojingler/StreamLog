@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.3.40`, forty pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.41`, forty-one pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines, and its process layer is proved: Lemma 11 and
@@ -527,7 +527,10 @@ went into the skills ([`docs/evaluations/0.2.md`](docs/evaluations/0.2.md)). For
 wrote all seven programs of knowledge at scale, from files, each right at its first attempt
 and without a diagnostic; the grammar of aggregates and what one gives for an empty group,
 which they had to guess, are in the skills now
-([`docs/evaluations/0.3.md`](docs/evaluations/0.3.md)).
+([`docs/evaluations/0.3.md`](docs/evaluations/0.3.md)). For 0.4.0 they wrote nine programs of
+streams, failures, time and JSON, all right; one of them showed that a run lost input lines
+while a timer was pending, which is fixed
+([`docs/evaluations/0.4.md`](docs/evaluations/0.4.md)).
 
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
 your own, add the repository as a plugin marketplace and install the plugin `streamlog`:

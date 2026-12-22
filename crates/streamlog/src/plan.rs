@@ -206,6 +206,14 @@ pub fn report(
     let n = evaluation.components.len();
     if n == 0 {
         let rows: usize = evaluation.ext.values().map(Vec::len).sum();
+        if evaluation.ext.is_empty() {
+            let _ = writeln!(
+                out,
+                "{device}: nothing to compute at load; what the queries ask of sets that tasks hold is \
+                 computed when they ask (`run --counters` counts it)"
+            );
+            return out;
+        }
         let _ = writeln!(
             out,
             "{device}: {rows} rows derived by the definition, the iteration of T_p, which counts no rounds"

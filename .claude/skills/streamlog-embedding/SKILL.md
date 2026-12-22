@@ -174,8 +174,10 @@ and the outcome on standard output):
 - write inputs to standard input as lines `c?v` (or `c v`). The runtime reads the next line
   only when the run is waiting, and delivers it only if a task is receiving on that
   channel at that moment; otherwise, and for malformed or ill-typed lines, it reports the
-  line on standard error and skips it. Writing ahead is therefore safe only when the
-  lines come in the order in which the program receives them;
+  line on standard error and skips it. While a timer of the module `host` is pending, the
+  line waits instead, for the timer may bring the program to its receive (since 0.3.41).
+  Writing ahead is therefore safe only when the lines come in the order in which the
+  program receives them;
 - close standard input to end a waiting run, or send SIGTERM to end a running one too: it
   prints what it had shown and exits with status 4 (keep reading its output until it ends:
   after 5 seconds it goes without its reports);

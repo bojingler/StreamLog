@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit, and host for the clock, timers, random numbers, arguments and environment). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels that close, groups of tasks that contain failures, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit, and host for the clock, timers, random numbers, arguments and environment). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -35,16 +35,21 @@ before you go on.
    `+` argument must be ground.
 5. **Futures.** `(νφ:τ)` (KL1: `new F : fut(τ)`) creates a future. The read side `φ` can be
    copied freely and read with `wait φ(x)`. The write side `φ!` is *linear*: on every path
-   it is used exactly once, by `φ! := t`, by passing it to a `prom(τ)` parameter, or by
-   handing it to a `spawn`. Dropping it and using it twice are both rejected. If the task
+   it is used exactly once: by `φ! := t`, by passing it to a `prom(τ)` parameter of a call,
+   a `spawn` or a `group`, by naming a new group with it (`group φ! q(…)`), or by sending it
+   in a message. Dropping it and using it twice are both rejected. If the task
    that owns `φ!` fails, `φ` is poisoned and its readers get `err(poisoned(e))`.
 6. **Channels** are shared mailboxes with a capacity of at least 1: `(νc:τ, κ)` (KL1:
    `new C : ch(τ, κ)`). A send blocks while the mailbox is full; a receive blocks while it
    is empty. A mailbox is first in, first out. Channel names are ordinary values: put a
-   reply channel inside a request. Write capabilities are not values and cannot be sent.
-   (Specification v0.13 adds channel ends, promises carried by messages, `on` and groups;
-   the checker and both machines know them: references/syntax.md,
-   *Ends, capabilities in messages, `on` and groups*.)
+   reply channel inside a request. A channel also has two **ends**, `c⁺` to send and `c⁻` to
+   receive (KL1 `C⁺`, `C⁻`; ASCII `c^+`, `c^-` in both), of types `snd(τ)` and `rcv(τ)`:
+   hand each task the end it needs, and the channel closes by itself once no task can send
+   any more, which `on c⁻(x) then … else …` sees as the end of the stream. A write
+   capability is not a value; it travels beside one, after a semicolon: `c⟨t ; φ!⟩`.
+   A **group** runs a call whose failure stays inside: `group φ! q(…)`, and `φ` holds the
+   outcome. See references/syntax.md, *Ends, capabilities in messages, `on` and groups*,
+   and idioms 15 for whole programs.
 7. **Tasks.** `P | Q` in the initial process, and `spawn q(…)` anywhere, start tasks.
    A procedure body is sequential: no `|` in it, ever. A call of a procedure may stand
    anywhere in a body, not only last: its body runs in the same task, and then the actions
@@ -195,11 +200,13 @@ checker and give the stated traces on both machines:
 - a generic predicate at two types, a fold over a set with `set::to_list`, and rationals;
 - patterns in pure clauses, and a server whose requests are a clause set with a guard;
 - the standard library: sorting, counting and looking up with `listkit`, `mapkit` and
-  `numkit`, and which of their predicates enumerate;
+  `numkit`, and which of their predicates enumerate (`host` is in streamlog-run-and-test);
 - the classic shapes of tasks: a pipeline that grows a stage per value (the sieve), a
   tree of tasks that sums over futures, and a rewrite system in pure code (simplifying a
   derivative);
-- negated calls and aggregates, and why a sum ranges over tuples, not values.
+- negated calls and aggregates, and why a sum ranges over tuples, not values;
+- a stream that ends when its writers are gone, a failure that a group contains, and a
+  deadline that races the work.
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -213,9 +220,9 @@ Don't invent these. Each has a usual workaround:
 | --- | --- |
 | operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
 | a fold over a set (sum, product) | for a sum, a least or a greatest element, an aggregate over `member` (rule 18): `(t = sum{w:int \| member(w, s)})`; otherwise `set::to_list`, then `listkit::sum` or a recursion over the list |
-| closing a channel, end of stream | a stop message in the data type (`item(int) \| stop`) |
+| closing a channel by hand | hand out its ends: `spawn producer(C⁺)`, and the reader's `on C⁻ ? X then … else …` sees the end once nobody can send any more (rule 6, idioms 15); or a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |
-| sending a write capability | send a reply channel, or `spawn` the task that must bind the future |
+| a deadline or a budget for a group | a timer of the module `host` that races the work (idioms 15) |
 | cut, assert | `if … then … else …`, or a negated call in pure code (rule 18); tables are fixed at load time (from the program or from files) |
 | a commit to the first clause that matches, in pure code | order the clauses, the most specific first and a catch-all last, and take the first answer with `once` (idioms: a rewrite system); or decide in a procedure clause set, which commits |
 | `map`, `filter`, `fold` over a list | no higher-order predicates: one recursive predicate per fold, as `listkit::sum` is |
@@ -223,8 +230,10 @@ Don't invent these. Each has a usual workaround:
 | rendezvous channels | capacity 1 and a reply channel |
 | private names, export lists | every name of every file of a program is visible to all of them; a namespace of your own (`geo::area`) keeps a family of names apart, but it is spelling only and opens no scope |
 
-A server that waits on its inbox after its last client has gone is *deadlocked* in the
-sense of the language (exit status 2), not idle. Stop servers with a message.
+A server that waits on a channel by its one name, `C ? M`, after its last client has gone is
+*deadlocked* in the sense of the language (exit status 2), not idle. Give it the receive end
+and let it read with `on C⁻ ? M then … else …`, so that it ends when its clients have gone,
+or stop it with a message.
 
 ## Reporting
 

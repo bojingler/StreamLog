@@ -15,7 +15,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Included files and the standard library
 - Built-ins
 - Negation and aggregates
-- Ends, capabilities in messages, `on` and groups (v0.13: checked, not run yet)
+- Ends, capabilities in messages, `on` and groups (v0.13)
 - Restrictions
 - Values in output, input and tests
 
@@ -71,7 +71,9 @@ alt     ::= name [ '(' type (',' type)* ')' ]
 sig     ::= param ('×' param)*
 param   ::= '+' type | '−' type | 'prom' '(' type ')'
 type    ::= 'int' | 'rat' | 'string' | tparam | name [ '(' type (',' type)* ')' ]
-          | 'ch' '(' type ')' | 'fut' '(' type ')' | 'set' '(' type ')'
+          | ('ch' | 'snd' | 'rcv') '(' msg ')'                 a channel, its send end, its receive end
+          | 'fut' '(' type ')' | 'set' '(' type ')'
+msg     ::= type [ ';' 'prom' '(' type ')' (',' 'prom' '(' type ')')* ]   promises in the message
 tparam  ::= α | ⋄α | 'a | ''a
 row     ::= '(' term (',' term)* ')'
 pattern ::= a term without operators
@@ -80,17 +82,21 @@ guard   ::= ( '(' '∃' ident ':' type ')' )* cond              procedure clause
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
           | 'if' cond 'then' seq 'else' seq
-          | '(' 'ν' ident ':' type ',' capacity ')' seq        new channel
+          | 'on' chan '(' ident [ ';' ident (',' ident)* ] ')' 'then' seq 'else' seq
+          | '(' 'ν' ident ':' msg ',' capacity ')' seq         new channel
           | '(' 'ν' ident ':' type ')' seq                     new future
           | '(' '∃' ident ':' type ')' seq
           | '(' proc ')'
           | action '.' seq
 
-action  ::= ident '⟨' term '⟩'                                 send
-          | ident '(' actual (',' actual)* ')'                 receive, or call
+chan    ::= ident [ '⁺' | '⁻' ]                                 a channel, or one of its ends
+action  ::= chan '⟨' term [ ';' cap (',' cap)* ] '⟩'           send
+          | chan '(' ident [ ';' ident (',' ident)* ] ')'      receive
+          | name '(' actual (',' actual)* ')'                  call
           | equation | '(' equation ')'
           | 'wait' ident '(' ident ')'
           | 'spawn' name '(' actual (',' actual)* ')'
+          | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group
           | 'once' atom | 'once' '(' cond ')'
           | ('¬' | 'not') query                                a negated call, in a pure clause
 equation ::= term '=' term
@@ -100,7 +106,8 @@ equation ::= term '=' term
 agg     ::= 'count' | 'sum' | 'min' | 'max'
 tvar    ::= ident ':' type                                    a tuple variable and its type
 
-actual  ::= term | ident '!'
+actual  ::= term | cap
+cap     ::= ident '!' | ident                                φ!, or a promise variable
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
 atom    ::= query | term cmp term | term '=' term
 cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
@@ -191,17 +198,20 @@ decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
 body    ::= seq [ '|' body ]
 seq     ::= 'true'
           | 'if' cond 'then' seq 'else' seq
+          | 'on' chan '?' recv 'then' seq 'else' seq
           | '(' body ')'
-          | 'new' Var ':' 'ch' '(' type ',' capacity ')' [ ',' seq ]
+          | 'new' Var ':' 'ch' '(' msg ',' capacity ')' [ ',' seq ]
           | 'new' Var ':' 'fut' '(' type ')' [ ',' seq ]
           | 'exists' Var ':' type [ ',' seq ]
           | goal [ ',' seq ]
 
 goal    ::= chan '!' term                                      send
-          | chan '?' Var                                       receive
+          | chan '!' '(' term ';' cap (',' cap)* ')'          send, with capabilities
+          | chan '?' recv                                      receive
           | Var '!' ':=' term | Var ':=' term                  bind
           | 'wait' '(' Var ',' Var ')'
           | 'spawn' name '(' actual (',' actual)* ')'
+          | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group
           | 'once' atom | 'once' '(' cond ')'
           | name '(' actual (',' actual)* ')'                  call
           | term '=' term
@@ -210,12 +220,14 @@ goal    ::= chan '!' term                                      send
           | ('¬' | 'not') query                                a negated call, in a pure clause
           | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
 ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
+chan    ::= Var [ '⁺' | '⁻' ]                                  a channel, or one of its ends
+recv    ::= Var | '(' Var ';' Var (',' Var)* ')'             with the capabilities of the message
 cond    ::= atom (',' atom)*
 ```
 
-`alt`, `param`, `type`, `row`, `actual`, `atom`, `cmp`, `query`, `term`, `agg` are as in the
-formal syntax, with `-` for the output mode. `if` and a parenthesized body end the sequence they are in: the
-branches of an `if` run to the end of the clause, and nothing can follow `( … | … )`.
+`alt`, `param`, `type`, `msg`, `cap`, `row`, `actual`, `atom`, `cmp`, `query`, `term`, `agg` are as in the
+formal syntax, with `-` for the output mode. `if`, `on` and a parenthesized body may follow a comma
+and end the sequence they are in: the branches of an `if` or an `on` run to the end of the clause, and nothing can follow `( … | … )`.
 
 ## Desugaring
 
@@ -232,6 +244,9 @@ branches of an `if` run to the end of the clause, and nothing can follow `( … 
 | `exists X : τ, …` | `(∃x:τ) …` |
 | `( B₁ \| B₂ )` | `( P₁ \| P₂ )` |
 | `if q then S₁ else S₂` | `if q then P₁ else P₂` |
+| `on C⁻ ? X then S₁ else S₂` | `on c⁻(x) then P₁ else P₂` |
+| `C⁺ ! (t ; F!)`, `C⁻ ? (X ; U)` | `c⁺⟨t ; φ!⟩`, `c⁻(x ; u)` |
+| `group F! q(…)` | `group φ! q(…)` |
 | `:- table t(…) = {rows}.` | `table t : … rows …` |
 | `:- table t(…) from "t.tsv".` | `table t : … from "t.tsv"` |
 | `not item(X)` | `¬item(x)` |
@@ -376,9 +391,33 @@ that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` pri
 | `listkit` | `length(+list(α), −int)`, `append(+, +, −)`, `reverse(+, −)`, `reverse_onto(+l, +acc, −r)`, `nth(+int, +list(α), −α)` (from 0; fails past the end), `last(+, −)` (fails on `[]`), `take(+int, +, −)`, `drop(+int, +, −)` (both total), `elem(−α, +list(α))`*, `select(−α, +list(α), −list(α))`*, `permutation(+, −)`*, `split(−prefix, −suffix, +list)`*, `zip(+list(α), +list(β), −list(pair(α, β)))` (fails on unequal lengths), `concat(+list(list(α)), −list(α))`, `sum(+list(int), −int)`, `rat_sum`, `msort(+list(''a), −list(''a))` (duplicates kept), `deal(+, −evens, −odds)`, `merge(+, +, −)`, `to_set(+list(''a), −set(''a))`, `max(+list(''a), −''a)`, `min` (fail on `[]`), `max_from(+l, +m0, −m)`, `min_from` |
 | `mapkit` | maps are `set(pair(''k, ''v))`, `{}` empty: `get(+k, +map, −v)` (fails when absent), `has(+k, +map)`, `put(+k, +v, +map, −map)` (replaces), `del(+k, +map, −map)`, `keys(+map, −set(k))`, `values(+map, −list(v))` (in key order), `of_list(+list(pair(k, v)), −map)` (a later pair wins), `put_all(+list(pair(k, v)), +map, −map)`, `with_key`, `firsts`, `seconds` |
 | `numkit` | `between(+lo, +hi, −int)`* (both ends included, ascending), `numlist(+lo, +hi, −list(int))` (both ends included; `[]` when `lo > hi`), `abs(+, −)`, `rat_abs`, `sign(+, −int)`, `rat_sign`, `min(+''a, +''a, −''a)`, `max`, `gcd(+, +, −)` (`gcd(0, 0)` is 0), `gcd_nat`, `lcm`, `pow(+base, +exp, −)` (`pow(0, 0)` is 1; fails for a negative exponent), `isqrt(+, −)`, `isqrt_from`, `divides(+d, +n)` (`d` divides `n`), `even(+)`, `odd(+)`, `rat_ceiling(+rat, −int)` |
+| `host` | the clock, timers, random numbers, arguments, environment variables and files, as procedures: next section |
 
 `*` marks the predicates that **enumerate**: one answer per solution, in order, so `once`
 takes the first and `all` collects them. The others have at most one answer.
+
+### The module `host`
+
+`:- include(host).`, start the server once, `host::start(K)`, and pass `K` to every task that
+asks: its type is `snd(host::message)`, so a parameter is `+snd(host::message)`. How `run`
+answers, and the options that grant access, are in streamlog-run-and-test.
+
+| Procedure | Does |
+| --- | --- |
+| `host::start(−snd(host::message))` | starts the server, which ends when no task holds `K` any more |
+| `host::now(+K, −int)` | the time in milliseconds since 1970 |
+| `host::after(+K, +ms, prom(int))` | waits at least `ms` milliseconds, then binds the promise to the time it fired, on the clock of `now`; `spawn` it if something else goes on meanwhile |
+| `host::alarm(+K, +ms, +name, prom(host::reply))` | a timer with a name: `host::fired(t)`, or `host::cancelled` as soon as it is cancelled; `spawn` it |
+| `host::cancel(+K, +name)` | cancels every timer of that name that has not fired; none is no error |
+| `host::random(+K, +n, −int)` | an integer from 0 to `n − 1` |
+| `host::args(+K, −list(string))` | the arguments after `--` |
+| `host::env(+K, +name, −host::reply)` | `host::text(v)`, `host::unset`, or `host::failed(why)` |
+| `host::read_file(+K, +path, −host::reply)` | the whole text, UTF-8: `host::text(s)`, or `host::failed(why)` |
+| `host::write_file(+K, +path, +text, −host::reply)`, `host::append_file` | `host::done`, or `host::failed(why)` |
+| `host::list_dir(+K, +path, −host::reply)` | `host::strings(names)`, sorted, or `host::failed(why)` |
+
+A clock that ticks without drift asks for the time left until the next tick is due, not for a
+fixed pause after the last one.
 
 ## Built-ins
 
@@ -400,7 +439,7 @@ parameter in it.
 | `string::length(s, n)` | `+string × −int` | `n` is the number of characters (Unicode scalar values) |
 | `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` then `t` |
 | `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` characters of `s` from position `i` (from 0), all present |
-| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i` |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i`; it counts from the front, so going through a long text this way takes quadratic time: halve it with `string::slice` first |
 | `string::of_code(n, s)` | `+int × −string` | `s` is the one character numbered `n` |
 | `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`; `to_int` accepts `-`, leading zeros and `-0` |
 | `set::insert(x, s, t)` | `+⋄α × +set(⋄α) × −set(⋄α)` | `t` is `s` with `x` |
@@ -464,7 +503,7 @@ before.
 
 | | Formal | KL1 |
 | --- | --- | --- |
-| send end, receive end | `c⁺`, `c⁻` (ASCII `c^+`, `c^-`) | `C⁺`, `C⁻` |
+| send end, receive end | `c⁺`, `c⁻` (ASCII `c^+`, `c^-`) | `C⁺`, `C⁻` (ASCII `C^+`, `C^-`) |
 | their types | `snd(int)`, `rcv(int)` | the same |
 | a message that carries a promise | `(νc:int ; prom(int), 1)` | `new C : ch(int ; prom(int), 1)` |
 | send it, receive it | `c⁺⟨0 ; φ!⟩`, `c⁻(x ; u)` | `C⁺ ! (0 ; F!)`, `C⁻ ? (X ; U)` |
@@ -473,8 +512,18 @@ before.
 
 - **Ends.** Only a channel bound by `ν` has ends; a channel of `Ext` and a variable have
   none. Hand a producer `c⁺` and a consumer `c⁻`: then the channel closes when no task
-  can reach a send end any more, and `on` sees the end of the stream. A channel used
-  through its one name `c` behaves as before v0.13.
+  can reach a send end any more, and `on` sees the end of the stream, after the messages
+  still in the mailbox. A task holds an end as long as what is left of its body names it,
+  or a value it holds contains it: a creator that never mentions `c` again does not keep it
+  open. A plain receive `c⁻(x)` at the end of the stream is `err(closed)`. Ends are values:
+  they may stand in parameters (`+snd(int)`), in messages and in the arguments of a `data`
+  type (`subscribe(string, snd(int))`). A channel used through its one name `c` holds both
+  ends, so whoever holds it keeps it open.
+- **When nobody can receive any more**, a send is `err(closed)`, and a sender that was
+  waiting at the full mailbox fails too. But a message that went into the mailbox before the
+  last receiver left is lost without an error. So how many sends fail depends on the
+  capacity and the schedule; with a capacity of 1 a reader that takes one message and leaves
+  lets exactly one more send through.
 - **No subtyping.** A send takes `ch(μ)` or `snd(μ)`, a receive `ch(μ)` or `rcv(μ)`; where
   `snd(int)` is wanted, pass `c⁺`, not `c` (`proc prod : +snd(int)`, `spawn prod(c⁺)`).
 - **Capabilities in messages move.** `c⟨0 ; φ!⟩` gives `φ!` away: binding it afterwards is
@@ -482,7 +531,10 @@ before.
   once on every path; in `on`, the else-branch has no `u`.
 - **Groups.** `group φ! q(…)` moves `φ!` to the group, which binds `φ` to `std::done` or
   `std::failed(e)` when its last member has gone; the maker keeps `φ` and waits on it. A
-  failure inside the group is caught there and does not make the run end with errors.
+  failure inside the group is caught there and does not make the run end with errors; it
+  shows as `caught(e)`. Tasks that a member spawns are members too. Read the outcome like
+  any value: `once kept(O, …)`, or a clause set with the patterns `std::done` and
+  `std::failed(E)` (`references/idioms.md`, section 15, has whole programs).
 - The prelude has two more types, `std::error` (`std::fail`, `std::poisoned(e)`,
   `std::closed`, `std::dropped`, `std::aborted`) and `std::outcome` (`std::done`,
   `std::failed(e)`). Their names are qualified, so `done` and `failed` stay free.

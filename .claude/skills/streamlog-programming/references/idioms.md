@@ -1,8 +1,8 @@
 # StreamLog idioms
 
-Every program here is complete. It passes `streamlog check`, and every run on both
-machines prints exactly the trace in its `% events:` line (the output of `--trace`,
-joined by spaces). The repository's test suite checks this, so the programs stay
+Every program here is complete, except where a block is called a fragment. It passes
+`streamlog check`, and every run on both machines prints exactly the trace in its
+`% events:` line (the output of `--trace`, joined by spaces). The repository's test suite checks this, so the programs stay
 correct as the implementation changes.
 
 ## Contents
@@ -21,6 +21,7 @@ correct as the implementation changes.
 12. Shapes of tasks: a pipeline that grows, a tree over futures
 13. A rewrite system in pure code
 14. Negation and aggregates
+15. Ends, groups and deadlines: a stream that ends, a failure contained
 
 ## 1. A result through a future
 
@@ -41,7 +42,8 @@ P₀ = (νφ:color) spawn pick(φ!) . wait φ(c) . out⟨c⟩ . 0
 
 ## 2. Producer and consumer with a stop message
 
-There is no channel closing; the data type carries the end of the stream. The consumer
+Here the data type carries the end of the stream; section 15 has a stream that ends when its
+writers are gone. The consumer
 receives a message and hands it to a clause set with one clause per form of the message.
 A clause whose pattern does not match is simply not taken, whereas an equation such as
 `M = item(N)` in a procedure body would make the task fail on `stop`. One producer and
@@ -509,17 +511,68 @@ main :- A = @gpu all(X : still(X)), stuck ! A,
 
 ## 15. Ends, groups and deadlines (v0.13)
 
-Three patterns that the specification's channel ends and groups call for; each is a whole
-program in `examples/`.
+Three patterns that the specification's channel ends and groups call for. (In a clone of the
+StreamLog repository, `examples/hub.kl1`, `circuit.kl1` and `workflow.kl1` are larger ones.)
 
 **Tell readers "no more" by letting go of the send end.** A reader in `on C ? M then … else
 …` takes the `else` branch at the end of the stream, which comes once no task holds a send
-end and the mailbox is empty. A server that stops therefore needs no `done` message to
-each client: it drops their channels, and each client reports what it got
-(`examples/hub.kl1`, `examples/circuit.kl1`).
+end and the mailbox is empty. A stage or a server that stops therefore needs no `done`
+message to anyone: when its last call no longer names the channel, the end is gone.
 
-```text
-listen(C, Got, F) :- on C ? M then listen(C, [M | Got], F) else F := Got.
+```kl1
+% events: out!4 out!10 out!18 total!32 ✓
+:- ext out : ch(int).
+:- ext total : ch(int).
+
+% Hands on the numbers from N to 3; after the last one no task holds the send end.
+:- proc source(+int, +snd(int)).
+source(N, Next) :- if N =< 3 then Next ! N, source(N + 1, Next) else true.
+
+% A stage: it reads one channel and writes another, and ends when its input has ended.
+:- proc stage(+rcv(int), +snd(int)).
+stage(In, Next) :- on In ? N then Next ! N * (N + 3), stage(In, Next) else true.
+
+:- proc sum(+rcv(int), +int).
+sum(In, Acc) :- on In ? N then out ! N, sum(In, Acc + N) else total ! Acc.
+
+main :- new A : ch(int, 2), new B : ch(int, 2),
+    spawn source(1, A⁺), spawn stage(A⁻, B⁺), sum(B⁻, 0).
+```
+
+Give each task only the end it needs. A reader that also holds the send end, or the channel's
+one name `C`, keeps the stream open, and waits for ever.
+
+**Contain a failure in a group.** A task that may fail runs in a group of its own. The group
+binds its future to the outcome when its last member has gone, so waiting on it is safe
+whatever happens. What the work produces comes back through a future of its own, which is
+bound only if the outcome is `std::done`: look at the outcome first, for waiting on a future
+whose task failed is a failure too. The trace shows the failure as `caught(e)`, in the
+place where it happened, and it belongs into the `% events:` line; the run still ends with
+`✓` and status 0.
+
+```kl1
+% events: report!ok(4,25) caught(fail) report!failed(0) report!ok(5,20) ✓
+:- data result = ok(int, int) | failed(int).
+:- ext report : ch(result).
+
+:- pred divide(+int, +int, -int).
+divide(A, B, Q) :- B \== 0, Q = A div B.
+
+% `once` fails when the query has no answer, and the task with it.
+:- proc work(+int, prom(int)).
+work(N, F) :- once divide(100, N, Q), F := Q.
+
+:- proc each(+list(int)).
+each([]) :- true.
+each([N | Rest]) :-
+    new F : fut(int), new W : fut(std::outcome),
+    group W! work(N, F!), wait(W, O), tell(O, N, F), each(Rest).
+
+:- proc tell(+std::outcome, +int, +fut(int)).
+tell(std::done, N, F) :- wait(F, Q), report ! ok(N, Q).
+tell(std::failed(_), N, _) :- report ! failed(N).
+
+main :- each([4, 0, 5]).
 ```
 
 **A send to a channel nobody can receive from fails.** Once every receive end of a channel
@@ -528,7 +581,7 @@ exists only where no task can reach it (in the value of a future nobody holds), 
 may also go through, and its message is dropped at once; it never waits, and it does not
 go through for ever (specification v0.13.2, R39). A server that sends to
 clients who may have left runs each delivery in a group of its own, so the failure is
-caught and the server goes on (`examples/hub.kl1`):
+caught and the server goes on (a fragment):
 
 ```text
 new W : fut(std::outcome), group W! send_one(C, Text), wait(W, O)   % O is std::failed(...) if C is gone
@@ -540,7 +593,58 @@ own, as the library module `host` runs its server.
 
 **A deadline races the work, and nobody waits for the loser.** StreamLog has no receive on
 two channels at once. Let the work and the deadline send on one channel, and let one task
-take every message that will come: on success it cancels the alarm (`host::alarm`,
-`host::cancel`), so the deadline's message comes at once; if the deadline comes first, it
-fails, and the group removes the rest. Leaving the loser's message unread is not an option,
-since its send would fail (`examples/workflow.kl1`).
+take every message that will come. If the work is first, it cancels the alarm
+(`host::cancel`), so the deadline's message comes at once, and takes that message too:
+leaving it unread is not an option, since its send would fail. If the deadline is first, the
+task fails, and its group removes the rest, here a `listen` that still waits. The requests to
+the host and their replies are in the trace; `streamlog run` answers them itself, so the
+`% input:` lines are for `streamlog test` only.
+
+```kl1
+% input: answer?"yes"
+% input: host_in?host::rep(0,host::cancelled)
+% input: host_in?host::rep(1,host::done)
+% input: host_in?host::rep(2,host::fired(1000))
+% events: ask!"Lunch?" host_out!host::req(0,host::named_timer(5000,"answer")) answer?"yes" host_out!host::req(1,host::stop_timer("answer")) host_in?host::rep(0,host::cancelled) host_in?host::rep(1,host::done) log!said("yes") ask!"Dinner?" host_out!host::req(2,host::named_timer(300,"answer")) host_in?host::rep(2,host::fired(1000)) caught(fail) log!silent ✓
+:- include(host).
+:- data note = answered(string) | late | off.
+:- data result = said(string) | silent.
+:- ext ask : ch(string), answer : ch(string), log : ch(result).
+
+% The work: here a person who may answer or not.
+:- proc listen(+snd(note)).
+listen(C) :- answer ? A, C ! answered(A).
+
+% The deadline: `late` when the alarm fires, `off` when it was cancelled.
+:- proc deadline(+snd(host::message), +int, +snd(note)).
+deadline(K, Ms, C) :- new F : fut(host::reply), host::alarm(K, Ms, "answer", F!), wait(F, Y), tell(Y, C).
+
+:- proc tell(+host::reply, +snd(note)).
+tell(host::fired(_), C) :- C ! late.
+tell(_, C) :- C ! off.
+
+% Runs in a group: gives the answer if it comes in time, and fails if it does not.
+:- proc question(+snd(host::message), +string, +int, prom(string)).
+question(K, Q, Ms, R) :-
+    ask ! Q, new C : ch(note, 2),
+    spawn listen(C⁺), spawn deadline(K, Ms, C⁺), C⁻ ? N, first(N, C⁻, K, R).
+
+:- proc first(+note, +rcv(note), +snd(host::message), prom(string)).
+first(answered(A), C, K, R) :- host::cancel(K, "answer"), C ? _, R := A.
+first(_, _, _, R) :- 1 = 2, R := "".        % too late: fail, and `listen` is removed
+
+:- proc round(+snd(host::message), +string, +int).
+round(K, Q, Ms) :-
+    new R : fut(string), new W : fut(std::outcome),
+    group W! question(K, Q, Ms, R!), wait(W, O), report(O, R).
+
+:- proc report(+std::outcome, +fut(string)).
+report(std::done, R) :- wait(R, A), log ! said(A).
+report(std::failed(_), _) :- log ! silent.
+
+main :- host::start(K), round(K, "Lunch?", 5000), round(K, "Dinner?", 300).
+```
+
+Work that ends before its alarm has even been asked for makes the cancel miss the alarm: the
+result is the same, but it comes only when the deadline has passed. So do not put a long
+deadline on work that may take no time at all.

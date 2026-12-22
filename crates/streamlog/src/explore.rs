@@ -3,9 +3,10 @@
 //! fair run that never ends if there is one (§3.7), as a schedule into a cycle and the
 //! cycle. States are taken up to renaming (`streamlog_psi::canon`).
 //!
-//! Inputs come from standard input, one per line as for `run`, unless it is a terminal:
-//! each run reads the next line whenever it is waiting, so the same lines are offered to
-//! every interleaving. The status is 0 if every run ends with `✓` or waits at the end of
+//! Inputs come from standard input, one per line as for `run`, unless it is a terminal or
+//! no task of the program ever receives on an environment channel: each run reads the next
+//! line whenever it is waiting, so the same lines are offered to every interleaving. They
+//! are read to their end first, and a note says so if that takes longer than a moment. The status is 0 if every run ends with `✓` or waits at the end of
 //! the input, without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5
 //! if the exploration stopped at `--max-states` or filled the memory, after printing what
 //! it found.
@@ -16,6 +17,9 @@ use std::io::{BufRead, IsTerminal};
 use std::process::ExitCode;
 use streamlog_core::{Label, Outcome};
 use streamlog_psi::{Exploration, Machine, Move, every_run};
+
+/// How long `ref explore` reads its inputs before it says that it does.
+const NOTE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub struct Options {
     pub max_states: usize,
@@ -55,7 +59,17 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
     };
     let mut inputs = Vec::new();
     let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
+    if !stdin.is_terminal() && !prog.receivable().is_empty() {
+        // All inputs are needed before the first run: say what the command waits for.
+        let (_done, waiting) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if waiting.recv_timeout(NOTE_AFTER) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                eprintln!(
+                    "streamlog: reading the inputs from standard input until it ends; without inputs, run it with \
+                     `< /dev/null`"
+                );
+            }
+        });
         for line in stdin.lock().lines().map_while(Result::ok) {
             match input_line(&prog, &line) {
                 Ok(Some(input)) => inputs.push(input),

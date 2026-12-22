@@ -3,7 +3,7 @@
 use crate::ids::{Name, Symbol, Var};
 use crate::proc::{Goal, Mapper, Proc, Query, Strip};
 use crate::term::{Ctor, Mode, ParamTy, Term, Ty, canon_cmp};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
 /// declaration order, which is the order `≺` uses at every instance.
@@ -541,6 +541,28 @@ impl Program {
     /// The payload type of an environment channel.
     pub fn ext_payload(&self, name: &Symbol) -> Option<&Ty> {
         self.ext.iter().find(|(n, _)| n == name).map(|(_, t)| t)
+    }
+
+    /// The environment channels on which a task of the program may ever receive: all but those
+    /// that occur only as the channel of a send. A channel that is handed on, in a call, a
+    /// message or a clause, counts, for whoever gets it may receive on it.
+    pub fn receivable(&self) -> BTreeSet<Symbol> {
+        struct Names(BTreeSet<Name>);
+        impl Mapper for Names {
+            fn term(&mut self, t: &Term) -> Term {
+                t.collect_names(&mut self.0);
+                t.clone()
+            }
+        }
+        let mut names = Names(BTreeSet::new());
+        for clause in self.clauses.values().flatten() {
+            clause.body.map(&mut names);
+        }
+        self.main.collect_names_not_sent_on(&mut names.0);
+        for clause in self.proc_clauses.values().flatten() {
+            clause.body.collect_names_not_sent_on(&mut names.0);
+        }
+        names.0.into_iter().filter_map(|n| if let Name::Ext(c) = n { Some(c) } else { None }).collect()
     }
 
     /// `Δ₀`: the typing of the environment channels.

@@ -1243,6 +1243,99 @@ fn eager_inputs_lose_no_output_when_the_input_comes_after_quiescence() {
     }
 }
 
+/// An input line that comes while a timer of the host is pending and no task receives on its
+/// channel waits for the program to come to its receive, and so do the lines behind it: the
+/// run waits, but the timer can still move it on. (Before 0.3.41 the line was reported and
+/// lost, found by the evaluation of the skills.) A line for a channel on which no task ever
+/// receives would hold up the others until the last timer, here for 20 seconds, so it is
+/// reported at once. Once nothing is pending, a line that no task receives is reported as
+/// before.
+#[test]
+fn an_input_line_waits_while_a_timer_can_bring_the_program_to_its_receive() {
+    let file = program(
+        "input-and-timer.kl1",
+        ":- include(host).\n\
+         :- ext req : ch(int), last : ch(int), out : ch(int).\n\
+         :- proc pause(+snd(host::message)).\n\
+         pause(K) :- new F : fut(int), host::after(K, 150, F!), wait(F, _).\n\
+         main :- host::start(K), new G : fut(host::reply), spawn host::alarm(K, 20000, \"beat\", G!),\n\
+         \x20   req ? A, out ! A, pause(K), req ? B, out ! B, pause(K),\n\
+         \x20   last ? C, out ! C, host::cancel(K, \"beat\"), req ? D, out ! D.\n",
+    );
+    for machine in MACHINES {
+        for inputs in ["quiescent", "eager"] {
+            let start = std::time::Instant::now();
+            let ran =
+                run(machine, &file, &["--inputs", inputs], "req?1\nout?9\nreq?2\nlast?3\nlast?4\nreq?5\n");
+            assert_eq!(
+                (ran.status, ran.stdout.as_str()),
+                (0, "out!1\nout!2\nout!3\nout!5\n"),
+                "{machine:?}, {inputs}: {}",
+                ran.stderr
+            );
+            let ignored: Vec<&str> = ran.stderr.lines().filter(|l| l.contains("ignored")).collect();
+            assert_eq!(
+                ignored,
+                [
+                    "streamlog: input `out?9` ignored: no task is receiving on `out`",
+                    "streamlog: input `last?4` ignored: no task is receiving on `last`"
+                ],
+                "{machine:?}, {inputs}"
+            );
+            let took = start.elapsed();
+            assert!(took < std::time::Duration::from_secs(10), "{machine:?}, {inputs}: {took:?}");
+        }
+    }
+}
+
+/// `ref explore` needs all inputs before the first run. A program that receives on no
+/// environment channel has none, and is explored at once although standard input stays open;
+/// for another one a note says what the command waits for.
+#[test]
+fn ref_explore_waits_for_inputs_only_if_the_program_can_take_some_and_says_so() {
+    let explore = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .args(["ref", "explore", file])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let sends = program("explore-sends.kl1", ":- ext out : ch(int).\nmain :- out ! 1.\n");
+    let mut child = explore(&sends);
+    let open = child.stdin.take();
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("`ref explore` waits for inputs that the program cannot take");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    drop(open);
+    assert_eq!(status.code(), Some(0));
+
+    // The channel is handed on, so its new owner may receive on it.
+    let takes = program(
+        "explore-takes.kl1",
+        ":- ext inp : ch(int), out : ch(int).\n:- proc copy(+ch(int)).\ncopy(C) :- C ? X, out ! X.\nmain :- copy(inp).\n",
+    );
+    let mut child = explore(&takes);
+    let mut open = child.stdin.take().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    open.write_all(b"inp?7\n").unwrap();
+    drop(open);
+    let ran = child.wait_with_output().unwrap();
+    let (stdout, stderr) = (String::from_utf8(ran.stdout).unwrap(), String::from_utf8(ran.stderr).unwrap());
+    assert_eq!(ran.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("\n  inp?7 out!7 ✓\n"), "{stdout}");
+    assert!(stderr.contains("reading the inputs from standard input until it ends"), "{stderr}");
+}
+
 /// The module `host` (0.3.13, W3 slice 3): `run` and `ref run` answer its requests. Random
 /// numbers repeat with `--seed`; the arguments are those after `--`; an environment variable
 /// is read only with `--allow-env`; and a clock reading is not held up by a timer that is
@@ -1674,16 +1767,16 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         &["--device", "cores", "--counters"],
         large,
         trace,
-        "6 computed on the device (6 by the dense plan), 0 on the CPU",
+        "6 computed on the device `cores` (6 by the dense plan), 0 on the CPU",
     );
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
-    counted(&["--counters"], small, trace, "0 computed on the device (0 by the dense plan), 8 on the CPU");
+    counted(&["--counters"], small, trace, "8 computed on the CPU; `--device` names a device for them");
     counted(
         &["--device", "cores", "--counters"],
         small,
         trace,
-        "8 computed on the device (0 by the dense plan), 0 on the CPU",
+        "8 computed on the device `cores` (0 by the dense plan), 0 on the CPU",
     );
     // Two instances of one predicate in one evaluation, each a predicate of its own.
     let two = program(

@@ -685,6 +685,45 @@ impl Proc {
         }
     }
 
+    /// The names that occur in the process other than as the channel of a send: what a task
+    /// may receive on, wait for, or hand on.
+    pub fn collect_names_not_sent_on(&self, out: &mut BTreeSet<Name>) {
+        let mut todo = vec![self];
+        while let Some(p) = todo.pop() {
+            match p {
+                Proc::Nil => {}
+                Proc::Act(a, rest) => {
+                    match a {
+                        Action::Send(_, t, _) => t.collect_names(out),
+                        a => a.walk(&mut |part| {
+                            if let Part::Term(t) = part {
+                                t.collect_names(out);
+                            }
+                        }),
+                    }
+                    todo.push(rest);
+                }
+                Proc::If(q, a, b) => {
+                    q.args.iter().for_each(|t| t.collect_names(out));
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::On(k, _, _, a, b) => {
+                    k.collect_names(out);
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::Par(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Proc::NewChan(_, _, _, rest) | Proc::NewFut(_, _, rest) | Proc::Exists(_, _, rest) => {
+                    todo.push(rest)
+                }
+            }
+        }
+    }
+
     /// Calls `f` on the procedure of every call, spawn and group in the process.
     pub fn walk_calls(&self, f: &mut dyn FnMut(&Symbol)) {
         let mut todo = vec![self];

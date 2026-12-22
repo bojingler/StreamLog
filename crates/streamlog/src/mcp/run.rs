@@ -259,6 +259,7 @@ impl OpenRun {
             pending: std::collections::VecDeque::new(),
             eager: false,
             host: None,
+            receivable: Default::default(),
         };
         let live = self.live;
         // A run left waiting is quiescent, and its notice has been taken: the next input, if
@@ -361,6 +362,7 @@ impl OpenRun {
             pending: std::collections::VecDeque::new(),
             eager: false,
             host: None,
+            receivable: Default::default(),
         };
         let mut taken = 0u64;
         let mut interrupted = false;

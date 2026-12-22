@@ -121,6 +121,22 @@ fn a_run_reports_the_evaluation_at_load_on_standard_error() {
     assert!(on_cpu.contains("\ncpu: 3 components, 8 rounds, 14 rows derived, 16 inferences, "), "{on_cpu}");
 }
 
+/// A program whose rules all read sets that tasks hold: nothing is computed at load, and the
+/// report says where to look instead.
+#[test]
+fn a_report_with_nothing_to_compute_at_load_points_to_the_counters() {
+    let d = dir("held");
+    std::fs::write(
+        d.join("held.kl1"),
+        ":- data node = a | b.\n:- ext out : ch(set(node)).\n:- pred has(+set(node), -node).\n\
+         has(S, X) :- member(X, S).\nmain :- R = @gpu all(X : has({a, b}, X)), out ! R.\n",
+    )
+    .unwrap();
+    let (status, out, err) = run(&d, &["run", "held.kl1", "--bulk-report"]);
+    assert_eq!((status, out.as_str()), (Some(0), "out!{a,b}\n"), "{err}");
+    assert!(err.contains("\ncores: nothing to compute at load; "), "{err}");
+}
+
 #[test]
 fn queries_outside_ext_and_unknown_devices_are_refused() {
     let d = dir("refused");

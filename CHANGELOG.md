@@ -17,7 +17,7 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.40` (2026-12-22), the fortieth push after the release `0.3.0`; `0.3.39` to
+Version `0.3.41` (2026-12-22), the forty-first push after the release `0.3.0`; `0.3.40` to
 `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
@@ -49,6 +49,38 @@ keeps the GPU and the Neural Engine at work beside the run of several days (*Dec
 `0.3.38` fixes the memory limit's count for threads that end, which stopped the Neural
 Engine's copy of that application. `0.3.39` records the run of several days, which its owner
 accepted: the last condition of W5. `0.3.40` ends a run on SIGTERM or Ctrl-C with its reports.
+`0.3.41` evaluates the skills with nine programs of 0.4's kind, and fixes what that found:
+input lines lost while a timer was pending, and passages of the skills that v0.13 had made
+wrong.
+
+### Fixed (0.3.41)
+
+- **Input lines are no longer lost while a timer is pending.** With the module `host`, a run
+  that waits for a timer waits, so `run` and `ref run` read the next line; if no task was
+  receiving on its channel, the line was reported and dropped, though the timer would have
+  brought the program to its receive. Now it waits, and the lines behind it, as long as the
+  host has something to deliver, also with `--inputs eager`. A line for a channel on which no
+  task of the program ever receives is reported at once, since it would hold up the others for
+  good. Found by the evaluation of the skills; `0.3.40` loses the second line of the new test.
+- `streamlog ref explore` waited without a word for standard input to end, also for a program
+  that takes no input. It reads none if no task ever receives on an environment channel, and
+  otherwise says after a second what it waits for.
+
+### Added (0.3.41)
+
+- **The evaluation of the skills for 0.4** (`docs/evaluations/0.4.md`): three assistants with
+  only the skills and the binary wrote nine programs, all with the answers derived beforehand.
+- Three whole programs in the skills' idioms: a pipeline that ends by itself, a failure that a
+  group contains, and a question with a deadline; the forms of v0.13 in both grammars of the
+  skills' syntax reference; a table of the module `host` with its types.
+
+### Changed (0.3.41)
+
+- The skills no longer say that channels cannot close and that a promise cannot be sent, and
+  describe the wider fragment of `@gpu all` with relation parameters as it is.
+- The usage text lists every option of `run` and `ref run`, and `replay`. `run --bulk-report`
+  says so if there is nothing to compute at load, and `run --counters` names the device on
+  which relation instances were computed.
 
 ### Added (0.3.40)
 

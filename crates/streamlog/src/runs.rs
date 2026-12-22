@@ -6,7 +6,7 @@
 use crate::host::{Host, HostConfig};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -297,6 +297,9 @@ pub struct Lines<'a> {
     /// `--inputs eager`: inputs offered while the run goes on.
     pub eager: bool,
     pub host: Option<&'a RefCell<Host>>,
+    /// The channels on which a task may ever receive: asked only with a host or eager inputs,
+    /// where an input can wait for its receiver.
+    pub receivable: BTreeSet<Symbol>,
 }
 
 impl<'a> Lines<'a> {
@@ -315,6 +318,7 @@ impl<'a> Lines<'a> {
             pending: VecDeque::new(),
             eager: feed.eager,
             host,
+            receivable: prog.receivable(),
         }
     }
 
@@ -406,10 +410,22 @@ impl Lines<'_> {
         host.borrow_mut().take_ready(self.prog).map(|v| (channel, v))
     }
 
+    /// Whether the host can still move the waiting run on: it has a reply or a timer to
+    /// deliver, and a task receives on `host_in`.
+    fn host_will_reply(&self, receiving: &[Symbol]) -> bool {
+        receiving.contains(&crate::host::in_channel()) && self.host.is_some_and(|h| h.borrow().busy())
+    }
+
     /// The next input for a channel on which a task is receiving, when the run waits: a
     /// reply of the host, an input read before, or the next line, waiting for it no longer
     /// than until the next timer of the host is due. `None` at the end of the input, when
     /// the host has nothing more to deliver, and when the run is to end.
+    ///
+    /// Inputs keep their order. One for a channel on which no task receives now waits, and
+    /// what comes after it waits behind it, as long as the host can move the program on: a
+    /// timer that fires may bring it to the receive. Otherwise it can never be taken, and is
+    /// reported and skipped; so is, at once, one for a channel on which no task ever receives,
+    /// which would hold up the others for good.
     pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
         loop {
             // The run is to end: it takes no further input.
@@ -419,28 +435,26 @@ impl Lines<'_> {
             if let Some(reply) = self.host_reply(receiving) {
                 return Some(reply);
             }
-            // At quiescence an input for a channel on which no task receives can never be
-            // taken, and is reported.
-            while let Some((c, v)) = self.pending.pop_front() {
-                if receiving.contains(&c) {
-                    return Some((c, v));
-                }
-                self.ignored(&c, &v);
-            }
             let due = self.host.and_then(|h| h.borrow().next_due());
+            if let Some((c, _)) = self.pending.front() {
+                if receiving.contains(c) {
+                    return self.pending.pop_front();
+                }
+                if self.receivable.contains(c) && self.host_will_reply(receiving) {
+                    std::thread::sleep(due.map_or(LOOK, |d| d.min(LOOK)));
+                } else if let Some((c, v)) = self.pending.pop_front() {
+                    self.ignored(&c, &v);
+                }
+                continue;
+            }
             match self.next_line(due) {
-                Next::Line(line) => match self.parse(&line) {
-                    None => {}
-                    Some((c, v)) if !receiving.contains(&c) => self.ignored(&c, &v),
-                    Some(input) => return Some(input),
-                },
+                // To the top, where it is taken, waits or is reported.
+                Next::Line(line) => self.pending.extend(self.parse(&line)),
                 // A timer may be due, or a request to end the run have come: to the top.
                 Next::NotYet => {}
                 Next::End => {
                     // No more lines; the host may still have a timer to fire.
-                    let waits = receiving.contains(&crate::host::in_channel())
-                        && self.host.is_some_and(|h| h.borrow().busy());
-                    if !waits {
+                    if !self.host_will_reply(receiving) {
                         // End of input: the environment has gone, and the run is ended from
                         // outside.
                         return None;
@@ -468,10 +482,18 @@ impl Lines<'_> {
                 self.pending.push_back(input);
             }
         }
-        match self.pending.front() {
-            Some((c, _)) if receiving.contains(c) => self.pending.pop_front(),
-            _ => None,
+        // One that no task ever takes would hold up the others for good.
+        while let Some((c, v)) = self.pending.front() {
+            if receiving.contains(c) {
+                return self.pending.pop_front();
+            }
+            if self.receivable.contains(c) {
+                break;
+            }
+            self.ignored(c, v);
+            self.pending.pop_front();
         }
+        None
     }
 }
 
@@ -883,7 +905,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         out.diagnostic(&counters_report(&counters));
         let computed = engines.iter().map(|e| e.instances_computed()).fold(Default::default(), |a, b| a + b);
         if computed != streamlog_delta::Computed::default() {
-            out.diagnostic(&instances_report(&computed));
+            out.diagnostic(&instances_report(&computed, options.device.as_deref()));
         }
         if let Some(plan) = options.device.as_deref().and_then(neural_engine_plan) {
             out.diagnostic(&format!("streamlog: {plan}\n"));
@@ -933,12 +955,18 @@ pub fn neural_engine_plan(device: &str) -> Option<String> {
     ))
 }
 
-/// How the relation instances of a run were computed (`run --counters`).
-pub fn instances_report(c: &streamlog_delta::Computed) -> String {
-    format!(
-        "streamlog: relation instances: {} computed on the device ({} by the dense plan), {} on the CPU\n",
-        c.on_device, c.dense, c.on_cpu
-    )
+/// How the relation instances of a run were computed (`run --counters`), and on which device.
+pub fn instances_report(c: &streamlog_delta::Computed, device: Option<&str>) -> String {
+    match device {
+        Some(device) => format!(
+            "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan), {} on the CPU\n",
+            c.on_device, c.dense, c.on_cpu
+        ),
+        None => format!(
+            "streamlog: relation instances: {} computed on the CPU; `--device` names a device for them\n",
+            c.on_cpu
+        ),
+    }
 }
 
 /// The counters of a run (`run --counters`), as standard error shows them: each table
