@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/streamlog-core",
     "crates/streamlog-memory",
+    "crates/streamlog-signal",
     "crates/streamlog-syntax",
     "crates/streamlog-check",
     "crates/streamlog-harness",
@@ -16,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.39"
+version = "0.3.40"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
@@ -24,6 +25,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 streamlog-core = { path = "crates/streamlog-core" }
 streamlog-memory = { path = "crates/streamlog-memory" }
+streamlog-signal = { path = "crates/streamlog-signal" }
 streamlog-syntax = { path = "crates/streamlog-syntax" }
 streamlog-check = { path = "crates/streamlog-check" }
 streamlog-harness = { path = "crates/streamlog-harness" }

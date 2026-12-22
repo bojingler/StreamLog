@@ -51,13 +51,12 @@ impl Spec {
             read: self.read.clone(),
             write: self.write.clone(),
         });
-        // Standard input on a thread of its own, so that eager inputs and the host's timers
-        // do not wait for a line; the iterator of lines then stays empty.
-        let queued = self.eager || host.is_some();
+        // Standard input on a thread of its own, so that eager inputs, the host's timers and
+        // a request to end the run do not wait for a line; the iterator of lines is empty.
         crate::runs::Feed {
-            lines: if queued { Box::new(std::iter::empty()) } else { crate::runs::stdin() },
+            lines: Box::new(std::iter::empty()),
             json: self.json,
-            queue: queued.then(crate::runs::stdin_queue),
+            queue: Some(crate::runs::stdin_queue()),
             eager: self.eager,
             host,
         }

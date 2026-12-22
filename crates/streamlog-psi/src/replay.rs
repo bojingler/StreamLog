@@ -31,7 +31,16 @@ struct Record {
     drops: Vec<String>,
     /// The exit status of the run.
     status: u8,
+    /// The run was ended while its tasks could move (`cut`): the record is all there was.
+    cut: bool,
 }
+
+/// What the replay of a cut run says when it has followed the record to its end.
+const AS_FAR: &str = "as far as the run went before it was ended";
+
+/// In a run that was cut off, how many steps in turn may bring the record no further before
+/// the replay also tries the steps that drop a name ([`search`]).
+const PATIENCE: usize = 256;
 
 fn read(text: &str) -> Result<Record, String> {
     let mut r = Record::default();
@@ -67,6 +76,7 @@ fn read(text: &str) -> Result<Record, String> {
             (Some("event"), Some(who), Some(label)) => {
                 r.events.push_back((who.to_string(), label.to_string()))
             }
+            (Some("cut"), None, None) => r.cut = true,
             (Some("status"), Some(s), None) => status = Some(s.parse().map_err(|_| bad())?),
             (Some(w), ..) if w.starts_with('%') => {}
             (None, ..) => {}
@@ -143,6 +153,15 @@ pub fn replay(
         if parts.is_empty() { "nothing more".to_string() } else { parts.join("; ") }
     };
     loop {
+        // A run that was cut off has no end to compare: its record, followed to the end, is
+        // the beginning of an execution. The tasks could go on, for ever perhaps.
+        if r.cut
+            && r.events.is_empty()
+            && r.chans.values().all(VecDeque::is_empty)
+            && r.allocs.values().all(VecDeque::is_empty)
+        {
+            return Ok(format!("the run is an execution of the reference machine: {steps} steps, {AS_FAR}"));
+        }
         if let Some(outcome) = machine.halt(&s) {
             let shown = Label::Halt(outcome).to_string();
             let ok = match outcome {
@@ -185,6 +204,12 @@ pub fn replay(
                         && r.events.front().is_some_and(|(w, _)| *w == who))
                     .then_some((*rule, None)),
                     Enabled::Step(Rule::Send | Rule::Recv) => None,
+                    // The run was cut off before the task came to this allocation.
+                    Enabled::Step(Rule::NewC)
+                        if r.cut && r.allocs.get(&who).is_none_or(VecDeque::is_empty) =>
+                    {
+                        None
+                    }
                     Enabled::Step(rule) if pass == 0 => Some((*rule, None)),
                     Enabled::Input(c) if pass == 1 => match r.events.front() {
                         Some((w, label)) if *w == who => match label.strip_prefix(&format!("{c}?")) {
@@ -286,6 +311,8 @@ struct Node {
     hints: usize,
     /// The task after which the next free step is looked for, so that every task gets its turn.
     turn: usize,
+    /// How many steps the path has taken since it last followed an entry of the record.
+    idle: usize,
 }
 
 /// The logs of a record, by position.
@@ -295,12 +322,21 @@ struct Logs {
     events: Vec<(String, String)>,
     drops: Vec<String>,
     status: u8,
+    cut: bool,
 }
 
 impl Logs {
     fn followed(&self, cur: &Cursor) -> bool {
         cur.events == self.events.len()
             && self.chans.iter().all(|(c, q)| cur.chans.get(c).copied().unwrap_or(0) == q.len())
+    }
+
+    /// Whether the record of a run that was cut off is followed to its end, the allocations
+    /// of its tasks included.
+    fn cut_off(&self, cur: &Cursor) -> bool {
+        self.cut
+            && self.followed(cur)
+            && self.allocs.iter().all(|(t, q)| cur.allocs.get(t).copied().unwrap_or(0) == q.len())
     }
 
     fn progress(&self, cur: &Cursor) -> usize {
@@ -410,7 +446,7 @@ fn moves(
             let drops = !before.is_subset(&held_names(&s));
             out.push(Move {
                 who: who.clone(),
-                next: Node { s, cur, numbers, hints: n.hints, turn: n.turn },
+                next: Node { s, cur, numbers, hints: n.hints, turn: n.turn, idle: 0 },
                 drops,
             });
         }
@@ -426,6 +462,11 @@ fn moves(
 /// possible (the runtime's books are never early); then each such step is tried in turn,
 /// the books log's order first, depth first, every visited state remembered. The run is an
 /// execution of the reference machine if some path follows the whole record.
+///
+/// In a run that was cut off, a task may go on for ever without a step of the record, so
+/// that the moment when nothing else can move never comes. There, after [`PATIENCE`] steps
+/// that brought the record no further, the dropping steps are tried as well, and going on
+/// without one stays open.
 fn search(
     prog: &Program,
     r: Record,
@@ -439,10 +480,17 @@ fn search(
         events: r.events.into_iter().collect(),
         drops: r.drops,
         status: r.status,
+        cut: r.cut,
     };
     let machine = Machine::new(prog)?;
-    let start =
-        Node { s: machine.initial(), cur: Cursor::default(), numbers: BTreeMap::new(), hints: 0, turn: 0 };
+    let start = Node {
+        s: machine.initial(),
+        cur: Cursor::default(),
+        numbers: BTreeMap::new(),
+        hints: 0,
+        turn: 0,
+        idle: 0,
+    };
     let mut stack = vec![start];
     let mut seen: HashSet<(State, Cursor)> = HashSet::new();
     let (mut steps, mut branchings) = (0usize, 0usize);
@@ -462,6 +510,11 @@ fn search(
                 .map_err(|why| format!("configuration typing fails after a dropping step: {why}"))?;
         }
         loop {
+            if logs.cut_off(&n.cur) {
+                return Ok(format!(
+                    "the run is an execution of the reference machine: {steps} steps, {AS_FAR} ({branchings} choices of a dropping step)"
+                ));
+            }
             if let Some(outcome) = machine.halt(&n.s) {
                 let shown = Label::Halt(outcome).to_string();
                 let ok = match outcome {
@@ -509,18 +562,26 @@ fn search(
                 let i = tasks.iter().position(|t| t == who).unwrap_or(0);
                 (i + tasks.len() - n.turn.min(tasks.len())) % tasks.len().max(1)
             };
-            if let Some(i) = (0..ms.len()).filter(|&i| !ms[i].drops).min_by_key(|&i| rank(&ms[i].who)) {
+            let free = (0..ms.len()).filter(|&i| !ms[i].drops).min_by_key(|&i| rank(&ms[i].who));
+            let impatient = logs.cut && n.idle >= PATIENCE && ms.iter().any(|m| m.drops);
+            if let Some(i) = free.filter(|_| !impatient) {
                 let m = ms.swap_remove(i);
                 let at = tasks.iter().position(|t| *t == m.who).unwrap_or(0);
-                n = Node { turn: at + 1, ..m.next };
+                let idle = if m.next.cur == n.cur { n.idle + 1 } else { 0 };
+                n = Node { turn: at + 1, idle, ..m.next };
                 if validating {
                     validate(&machine, &n.s)
                         .map_err(|why| format!("configuration typing fails after step {steps}: {why}"))?;
                 }
                 continue;
             }
-            // Only dropping steps: try each, those of the books log's next `drop` first.
+            // Only dropping steps, or no patience left for the others: try each, those of the
+            // books log's next `drop` first, and going on without one last.
             branchings += 1;
+            if free.is_some() {
+                stack.push(Node { idle: 0, ..n.clone() });
+                ms.retain(|m| m.drops);
+            }
             let hint = |who: &str| logs.drops[n.hints.min(logs.drops.len())..].iter().position(|w| w == who);
             ms.sort_by_key(|m| hint(&m.who).unwrap_or(usize::MAX));
             for m in ms.into_iter().rev() {

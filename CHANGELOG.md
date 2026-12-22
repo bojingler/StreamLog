@@ -17,8 +17,8 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.3.39` (2026-12-22), the thirty-ninth push after the release `0.3.0`; `0.3.38`
-to `0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
+Version `0.3.40` (2026-12-22), the fortieth push after the release `0.3.0`; `0.3.39` to
+`0.3.1` came before. Work on `0.4.0` has begun (ROADMAP, *0.4 — Systems that stay up*).
 `0.3.7` reads and checks specification v0.13, `0.3.8` runs it on the reference machine,
 `0.3.9` takes v0.13.1, which corrects erratum E5, `0.3.10` runs its groups on the parallel
 runtime, and `0.3.11` its ends and capabilities in messages: both machines run all of
@@ -48,7 +48,57 @@ the process layer is proved for v0.13 as well, as ROADMAP *Decided* 38 asks befo
 keeps the GPU and the Neural Engine at work beside the run of several days (*Decided* 40).
 `0.3.38` fixes the memory limit's count for threads that end, which stopped the Neural
 Engine's copy of that application. `0.3.39` records the run of several days, which its owner
-accepted: the last condition of W5.
+accepted: the last condition of W5. `0.3.40` ends a run on SIGTERM or Ctrl-C with its reports.
+
+### Added (0.3.40)
+
+- **Stopping a run** (register C45, for `0.4.0` by the owner's decision of 2026-12-22;
+  specification §5, X4). SIGTERM and SIGINT, or Ctrl-C and Ctrl-Break in a console of
+  Windows, end a run of `streamlog run`, not the process. The tasks stop at their next safe
+  points, the outputs that were still to be printed are printed, a diagnostic says what
+  ended the run, whether the state was quiescent and whether an `err` had been emitted,
+  `--counters`, `--record` and `--batches` report, and the status is 4. Before, the process
+  ended at once: the application copies of the run of several days lost their counters so.
+  A run that has not stopped after 5 seconds is given up with status 4 and a message; a
+  second signal of the same kind ends the process at once; a signal that the process was
+  started ignoring stays ignored.
+- **`cut`, an entry of the record** for a run that is ended while its tasks can move, by a
+  signal or by the limit on live tasks. The replay follows such a record as far as it goes.
+  Before, only a run that waited at its end could be replayed with status 4.
+- The crate `streamlog-signal`: the handler, for Unix and Windows, without a dependency.
+
+### Changed (0.3.40)
+
+- `streamlog run` reads standard input on a thread of its own in every run, at most 1,024
+  lines ahead; it did so before only with `--inputs eager` or the module `host`, and then
+  without a limit.
+
+### Verified (0.3.40)
+
+- On an Apple M3 Ultra: format, lints, 413 tests, and the conformance cases on the parallel
+  runtime, the reference machine and `cpu`, `cores`, `metal`, `opencl`, `ane` and `xpu`.
+- `tests/signals.rs`, seven tests on Unix: a running and a waiting program that are told to
+  end, with their counters and a record that replays; an interrupt; every output that the
+  run had shown is printed, as many as its record has; a run whose output nobody reads ends
+  after 5 seconds; a second signal ends the process at once; an ignored signal stays
+  ignored. The crate's own test starts itself as a child and asks it to end the way the
+  system does, on Windows by Ctrl-Break.
+- **A run cut off anywhere replays** (`tests/differential.rs`): generated programs and the soak,
+  each ended after a random number of transitions on 1 to 4 workers. Of 495 runs 252 were
+  cut off, and every record replays; 218 records with their last event altered are
+  rejected. With 2,000 generated programs, 3,456 cut runs replay and 2,952 altered records
+  are rejected. The test found a fault in the first version:
+  the reference machine ran a task on to an allocation that the record could not have.
+- 24 soaks on 1 to 8 workers, stopped by SIGTERM within a fraction of a second: 21 records,
+  of up to 25,000 entries, replay; for the three of some 33,000 the replay passed its limit
+  of 8 GiB, which is a limit of the replay (register C46).
+- Nine faults injected, each alone, and each caught by the test meant for it: no `cut` entry,
+  no end for a run that cannot stop, a second signal noted like the first, an ignored
+  signal taken, pending outputs dropped, a replay without patience for a task that goes on
+  for ever, one that lets a cut task allocate on, one that ignores the cut, and a waiting
+  run that does not look for a request.
+- The two programs of the run of several days, stopped by SIGTERM after 12 seconds, ended
+  within half a second with where they stood and their counters.
 
 ### Verified (0.3.39)
 

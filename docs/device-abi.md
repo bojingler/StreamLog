@@ -462,7 +462,7 @@ programs.
 
 The GPU APIs are foreign code, and the pool of `cores` lends the data of a step to threads
 that outlive it. `crates/streamlog-devices` is the one crate of the bulk engine that
-contains `unsafe` (the other in the workspace is `streamlog-memory`, for its allocator); it
+contains `unsafe` (others in the workspace are `streamlog-memory`, for its allocator, and `streamlog-signal`, for its handler); it
 has no dependency outside the workspace, and a build needs no SDK or toolkit: Metal is reached through the Objective-C runtime, OpenCL and CUDA through
 libraries loaded at run time, by `dlopen` on Unix and by `LoadLibraryExW` on Windows. The
 CUDA device needs the driver and the run-time compiler NVRTC: on Linux `libcuda` and

@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.3.39`, thirty-nine pushes after the third alpha release `0.3.0`. It implements
+Version `0.3.40`, forty pushes after the third alpha release `0.3.0`. It implements
 specification v0.12.1 in full: its checker, the reference machine, the parallel runtime,
 `explain` of its derivations, and `@gpu all` over it on every device. Of v0.13 it has the
 syntax, the checker and both machines, and its process layer is proved: Lemma 11 and
@@ -104,7 +104,7 @@ program that is accepted keeps its meaning.
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B46, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`, and both steps of a send on a channel abandoned but not plainly so, R39) included, with the typing of the state checked after every transition |
 | **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.12.1: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B46 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls and aggregates among them, is an execution of the reference machine, and the wake protocol is model-checked. Futures and channels that nothing reaches any more are reclaimed at safe points, so a run that makes them for ever stays in bounded memory; over 72 hours and 473 million rounds of the soak its memory rose from 47 to 68 MiB in the first three hours and stayed flat in the 69 after |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets are computed on the CPU at load and read as tables; the instance of a predicate with relation arguments is computed when a request first names it, on the device the run names (`--device`, since `0.3.37`; its closure by the dense plan where it fits) or else on the CPU, and kept with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows. A recursion over a dense binary relation runs its rounds as products of bit matrices, on the Apple Neural Engine too (`ane`, through Core ML) |
-| Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work; for 0.4 so far JSON at the boundary, eager inputs, the library module `host` (the clock, cancellable timers, random numbers, arguments, environment variables and files, each granted on the command line), counters, the view of the batches, record and replay (of every program, those that use the host included), and an inspector in the workspace server |
+| Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work; for 0.4 so far JSON at the boundary, eager inputs, the library module `host` (the clock, cancellable timers, random numbers, arguments, environment variables and files, each granted on the command line), counters, the view of the batches, record and replay (of every program, those that use the host included, and of a run that was stopped), runs that SIGTERM or Ctrl-C stops and that still report, and an inspector in the workspace server |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
 | The programs of 0.4 so far: a pipeline, a workflow with a deadline, a publish and subscribe hub, a logic circuit, an authorization service whose memberships change, the agent of the *Outlook* with a stand-in model, the hub round after round for a run of days, and a network exposure service that keeps a GPU or the Neural Engine at work | show their traces on both machines; the workflow runs with the host; the recorded runs of the hub, the workflow and the agent replay on the reference machine; the rounds of the hub ran for 72 hours, the exposure service for 69 hours on a GPU and 33 on the Neural Engine |
@@ -371,13 +371,14 @@ the only external crate, and one that is fetched and built only for this check:
 RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
 ```
 
-Three crates contain `unsafe` code: `streamlog-web`, whose WebAssembly exports read and
+Four crates contain `unsafe` code: `streamlog-web`, whose WebAssembly exports read and
 write the buffers the page hands them (only `src/wasm.rs`, which is built for WebAssembly
 alone), `streamlog-devices`, for the calls into Metal, OpenCL
 and CUDA and for the pool of threads of `cores`, which lends the data of a step to threads
-that outlive it, and `streamlog-memory`, whose allocator counts the bytes in use for
+that outlive it, `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
-of Rust is an unsafe trait). Every other crate forbids it.
+of Rust is an unsafe trait), and `streamlog-signal`, which hands the system a handler that
+notes SIGTERM and Ctrl-C. Every other crate forbids it.
 
 ## Running a program
 
@@ -548,6 +549,7 @@ the same commit as what they describe.
 | `spec/` | The specification. Normative; not edited by implementation work |
 | `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution |
 | `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use |
+| `crates/streamlog-signal` | The request to end a process: SIGTERM and Ctrl-C noted, so that a run ends by itself |
 | `crates/streamlog-syntax` | Parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value; the loader of included files |
 | `crates/streamlog-check` | Well-formedness and the static semantics of §2; the elaboration of operator notation into the program that runs |
 | `crates/streamlog-psi` | The reference machine, its validator, exhaustive exploration, test mode |

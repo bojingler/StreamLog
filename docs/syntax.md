@@ -1592,8 +1592,23 @@ Exit status (§5, X1 to X5):
 | 1 | Completed with errors: `✓`, and some `err` was emitted |
 | 2 | Deadlocked: `δ`, no `err`. The deadlock report precedes the exit |
 | 3 | Deadlocked with errors |
-| 4 | Terminated from outside: standard input ended while the run was waiting. No outcome is reported, since the run has none |
+| 4 | Terminated from outside: standard input ended while the run was waiting, or SIGTERM or Ctrl-C came (*Stopping a run*). No outcome is reported, since the run has none |
 | 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached, or the process of a task, or a goal of its search, nested more than 50,000 levels (it grows with every call that is not the last of its body). Both: the memory limit was reached (`--max-memory`). A diagnostic precedes the exit |
+
+**Stopping a run** (0.3.40). SIGTERM and SIGINT (Ctrl-C), or Ctrl-C and Ctrl-Break in a
+console of Windows, end a run of `streamlog run`, not the process: the tasks stop at their
+next safe points, what the run had shown is printed to the end, and a diagnostic says what
+ended the run, whether the state was quiescent, and whether an `err` had been emitted
+(specification §5, X4). Then come the reports that were asked for (`--counters`,
+`--record`, `--batches`), and the status is 4. If the run had halted just before, it has its
+outcome and that status.
+
+- A run that does not stop within 5 seconds, because nobody reads its output or a worker is
+  inside a long evaluation, is given up: the process ends with status 4 and says that its
+  last outputs, counters and record are missing.
+- A second signal of the same kind ends the process at once, as if it were not handled.
+- A signal that the process was started ignoring (`nohup`) stays ignored.
+- The other commands do not handle signals: they end at once.
 
 **Task names.** The deadlock report and the report of an interrupted run name each task by
 the path by which it came to exist (§3.1): `0` is the initial task, R-PAR makes `0.L` and
@@ -1618,7 +1633,12 @@ every other step of a task is its own and commutes with every other task's, and 
 bound once, before anyone reads it. A task runs its allocations in program order on both
 machines, so the replay pairs the runtime's numbers with the reference machine's names.
 
-A run that waited for input at its end (status 4) replays to the same wait.
+A run that waited for input at its end (status 4) replays to the same wait. A run that was
+stopped while its tasks could move, by a signal or by the limit on live tasks, has the entry
+`cut` before its status (0.3.40): its record is the beginning of an execution, and the replay
+follows it as far as it goes. With v0.13's features the replay remembers every state it
+tries: a stopped `soak.kl1` with 25,000 entries took it a minute, and one with 33,000 passed
+the limit of 8 GiB.
 
 **Programs with v0.13's ends, capabilities in messages or groups** (since 0.3.24), and so
 every program that uses the module `host` (its server runs in a group; its replies are
@@ -1676,9 +1696,9 @@ run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one
 (default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
 standard error (*Plans*).
 
-- **`--counters`** (0.3.17): at the end of the run, standard error tells what the run did
-  (not when the process is ended at once: by a signal such as SIGTERM or Ctrl-C, or by an
-  allocation that the memory limit refuses): transitions and turns, tasks that ended, how
+- **`--counters`** (0.3.17): at the end of the run, also of one that a signal stops
+  (*Stopping a run*), standard error tells what the run did (not when the process is ended
+  at once, by SIGKILL or by an allocation that the memory limit refuses): transitions and turns, tasks that ended, how
   turns ended (waiting in a queue, parked on an environment channel, at a bulk query),
   calls and spawns per procedure, messages per channel (all channels made by one `ν` count
   together, under its name), and outputs per environment channel. Each worker counts in a
@@ -1893,7 +1913,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.3.39 (alpha), commit 918294a, specification v0.13.2
+streamlog 0.3.40 (alpha), commit 1101dd7, specification v0.13.2
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

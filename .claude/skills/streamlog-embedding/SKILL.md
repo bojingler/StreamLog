@@ -176,7 +176,9 @@ and the outcome on standard output):
   channel at that moment; otherwise, and for malformed or ill-typed lines, it reports the
   line on standard error and skips it. Writing ahead is therefore safe only when the
   lines come in the order in which the program receives them;
-- close standard input to end a waiting run: it exits with status 4;
+- close standard input to end a waiting run, or send SIGTERM to end a running one too: it
+  prints what it had shown and exits with status 4 (keep reading its output until it ends:
+  after 5 seconds it goes without its reports);
 - read standard error for diagnostics and the deadlock report, and use the exit status
   (0–5 for runs, 64–73 for the tool) as the result;
 - or let the run write a channel's sets to a file, `--write report=out.tsv` (also `.json`,

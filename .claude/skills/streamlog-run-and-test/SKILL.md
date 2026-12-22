@@ -145,7 +145,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 | 1 | completed with errors: `✓`, and some task failed |
 | 2 | deadlocked: `δ`, no `err`; a deadlock report precedes the exit |
 | 3 | deadlocked with errors |
-| 4 | terminated from outside: standard input ended while the run was waiting (no outcome) |
+| 4 | terminated from outside: standard input ended while the run was waiting, or SIGTERM or Ctrl-C stopped it (no outcome) |
 | 5 | resource stop: `run` hit `--max-tasks`; `ref run` hit `--max-steps`, or a task's process or search goal nested more than 50,000 levels (deep non-tail recursion); either hit `--max-memory` |
 | 64 | usage error (for example options before the file) |
 | 65 | the program was rejected by the checker |
@@ -162,7 +162,10 @@ terms that a run builds have no such bound, except memory. Every command takes
 5 and says so. For programs you do not trust, set it, and `--max-tasks`, to what you can
 spare.
 
-A run that never halts and never waits has no status; it goes on until it is killed.
+A run that never halts and never waits has no status; it goes on until it is stopped.
+Stop it with SIGTERM or Ctrl-C: it prints what it had shown, says where it stood, gives its
+`--counters` and `--record`, and ends with status 4 (within 5 seconds, else without its
+reports; a second signal ends it at once). Don't use SIGKILL first, which loses all of that.
 `run` has no step or time limit. To bound a suspect program, use
 `ref run <file> --max-steps 1000`.
 

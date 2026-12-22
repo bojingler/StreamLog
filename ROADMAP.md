@@ -121,8 +121,7 @@ suites.
   both tasks and the channel each waits on.
 - **Missing.** A failure that reaches the receivers of a dead task; a promise sent in a
   message; time, files, sockets, random numbers; structured data at the boundary; every
-  interleaving from the command line; groups of tasks with a budget; a run that a signal
-  stops and that still reports.
+  interleaving from the command line; groups of tasks with a budget.
 
 ### Knowing
 
@@ -583,8 +582,8 @@ the command line has 65,536 unprinted: the same loops stay between 7 and 53 MB. 
 several days that `0.4.0` waited for is done: 72 hours to 2026-12-21 on an M3 Ultra, 473
 million rounds, the memory rising from 47 to 68 MiB in the first three hours and flat in the
 69 after (CHANGELOG, `0.3.39`). Beside it, an application kept the GPU and the Neural Engine
-at work (*Decided*, item 40). Still to come for `0.4.0`: a run that SIGTERM or Ctrl-C stops
-says where it stood and still gives its counters and its record.
+at work (*Decided*, item 40). A run that SIGTERM or Ctrl-C stops says where it stood and
+still gives its counters and its record since `0.3.40`, by the owner's decision of 2026-12-22.
 
 Dense relations as bit matrices, a first take (the owner's decision of 2026-12-17). When a
 linear recursion runs over a binary relation whose constants are few enough for a matrix,

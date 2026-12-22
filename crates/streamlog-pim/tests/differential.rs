@@ -105,6 +105,90 @@ fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) 
     }
 }
 
+/// One recorded run that is ended after `budget` transitions if it has not ended before, as
+/// a signal ends one: its record, and whether it was cut off.
+fn pim_cut(code: &Arc<Code>, config: Config, inputs: usize, budget: u64, what: &str) -> (String, bool) {
+    let config = Config { collect: Some(1), recording: true, budget: Some(budget), ..config };
+    let mut machine = Pim::start(code.clone(), config);
+    let (mut left, mut value) = (inputs, 40);
+    let status = loop {
+        match machine.next_event(WATCHDOG) {
+            Some(Event::Label(_)) => {}
+            Some(Event::Halt(outcome)) => {
+                let errors = u8::from(machine.trace().iter().any(|l| matches!(l, Label::Err(_))));
+                break if outcome == Outcome::Completed { errors } else { 2 + errors };
+            }
+            Some(Event::Quiescent) if left == 0 => break 4,
+            Some(Event::Quiescent) => {
+                left -= 1;
+                value += 1;
+                let receiving = machine.receiving();
+                machine.offer(&receiving[0], &Term::int(value)).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+            Some(Event::Paused) => {
+                machine.interrupt();
+                return (
+                    format!("{}\n{}cut\nstatus 4\n", streamlog_psi::replay::HEADER, machine.record()),
+                    true,
+                );
+            }
+            Some(Event::Stopped(why)) => panic!("{what}: the run was stopped: {why:?}"),
+            None => panic!("{what}: no event within {WATCHDOG:?}; {:?}", machine.census()),
+        }
+    };
+    (format!("{}\n{}status {status}\n", streamlog_psi::replay::HEADER, machine.record()), false)
+}
+
+/// A run that is ended while its tasks can move (specification §5, X4; since 0.3.40) has done
+/// the beginning of an execution: its record, marked `cut`, replays on the reference machine
+/// as far as it goes, wherever the run was cut. On generated programs, and on the soak of
+/// the examples, whose rounds close and abandon channels, send capabilities in messages and
+/// catch a failure in a group.
+#[test]
+fn a_run_cut_off_anywhere_replays_as_far_as_it_went() {
+    let input = |v: &str| v.parse::<i64>().map(Term::int).map_err(|e| e.to_string());
+    let (mut cut_off, mut ended, mut rejected) = (0, 0, 0);
+    let mut check =
+        |prog: &Program, code: &Arc<Code>, config: Config, inputs: usize, budget: u64, what: &str| {
+            let what = format!("{what}, {} workers, cut after {budget} transitions", config.workers);
+            let (record, cut) = pim_cut(code, config, inputs, budget, &what);
+            if let Err(why) = streamlog_psi::replay::replay(prog, &record, 200_000, false, &input) {
+                panic!("{what}: the record does not replay: {why}\n{record}");
+            }
+            cut_off += usize::from(cut);
+            ended += usize::from(!cut);
+            // A cut record is held to every entry it has: with its last event altered it is no
+            // beginning of an execution.
+            if cut && let Some(at) = record.rfind("\nevent ") {
+                let end = at + 1 + record[at + 1..].find('\n').unwrap();
+                let altered = format!("{}!{}", &record[..end], &record[end..]);
+                let replayed = streamlog_psi::replay::replay(prog, &altered, 20_000, false, &input);
+                assert!(replayed.is_err(), "{what}: an altered record is accepted\n{altered}");
+                rejected += 1;
+            }
+        };
+    for seed in 0..runs() {
+        let what = format!("seed {seed}");
+        let (prog, code) = load(&program(seed), &what);
+        let rng = &mut Rng::new(70_000 + seed);
+        for config in configs(seed).into_iter().take(3) {
+            check(&prog, &code, config, (seed % 3) as usize, 1 + rng.below(60) as u64, &what);
+        }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/soak.kl1");
+    let (mut prog, _) = streamlog_syntax::load_file(&path).unwrap_or_else(|d| panic!("{d:?}"));
+    elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}"));
+    let code = streamlog_pim::load(&prog).unwrap();
+    for seed in 0..runs() / 10 {
+        let rng = &mut Rng::new(80_000 + seed);
+        for config in configs(seed).into_iter().take(3) {
+            check(&prog, &code, config, 1, 1 + rng.below(1500) as u64, &format!("the soak, seed {seed}"));
+        }
+    }
+    println!("{cut_off} runs cut off and {ended} ended before; {rejected} altered records rejected");
+    assert!(cut_off > 100 && ended > 0 && rejected > 50, "the runs are not varied enough");
+}
+
 fn show(trace: &[Label], ending: Ending) -> String {
     let mut out: Vec<String> = trace.iter().map(ToString::to_string).collect();
     match ending {

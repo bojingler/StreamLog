@@ -8,7 +8,9 @@ use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 use streamlog_check::{Checker, Delta, Gamma};
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
 use streamlog_pim::{Config, Event, Stop};
@@ -19,11 +21,6 @@ use streamlog_syntax::parse_written_value;
 
 /// The lines of input a run reads, one input event each.
 pub type Input<'a> = Box<dyn Iterator<Item = String> + 'a>;
-
-/// Standard input, line by line, until it ends or cannot be read.
-pub fn stdin() -> Input<'static> {
-    Box::new(io::stdin().lock().lines().map_while(Result::ok))
-}
 
 /// The status with which [`parallel`] ends a run that spent its budget of transitions
 /// (`Config::budget`): no status of a run, and not concluded.
@@ -169,8 +166,8 @@ impl Output for Captured {
 pub struct Feed<'a> {
     pub lines: Input<'a>,
     pub json: bool,
-    /// Standard input read on a thread of its own: needed for eager inputs, and for a host
-    /// whose timers must not wait for a line.
+    /// Standard input read on a thread of its own, so that eager inputs, the timers of a host
+    /// and a request to end the run do not wait for a line.
     pub queue: Option<Receiver<String>>,
     pub eager: bool,
     pub host: Option<HostConfig>,
@@ -183,10 +180,60 @@ impl<'a> Feed<'a> {
     }
 }
 
-/// Standard input read on a thread of its own, line by line. The channel disconnects when
-/// standard input ends.
+/// How long the host of a run waits for an event or a line of input before it looks whether
+/// the run is to end ([`end_on_request`]).
+const LOOK: Duration = Duration::from_millis(100);
+
+/// How long a run that is to end may take to stop, before the process ends without it.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// Set once a run that was to end has stopped and shown its last events: what is left are
+/// its reports, which may take their time.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// From now on SIGTERM and Ctrl-C end the run rather than the process (specification §5,
+/// X4): the run stops at its next safe points, prints what it had shown, says where it
+/// stood, and gives its counters and its record; the status is 4. A run may be unable to
+/// stop: its output goes to a reader that does not read, or a worker is inside a long
+/// evaluation. Whoever asked must not wait for that, so after [`GRACE`] the process ends
+/// with the same status and says that the reports are missing.
+pub fn end_on_request() {
+    streamlog_signal::listen();
+    std::thread::spawn(|| {
+        let by = loop {
+            match streamlog_signal::asked() {
+                Some(by) => break by,
+                None => std::thread::sleep(LOOK),
+            }
+        };
+        std::thread::sleep(GRACE);
+        if STOPPED.load(Ordering::SeqCst) {
+            return;
+        }
+        // Standard error may have the same reader: the message has a moment, the end does
+        // not wait for it.
+        std::thread::spawn(move || {
+            let _ = writeln!(
+                io::stderr(),
+                "streamlog: terminated by {by}; the run did not stop within {} s: its last outputs, counters and record are missing",
+                GRACE.as_secs()
+            );
+        });
+        std::thread::sleep(LOOK);
+        std::process::exit(TERMINATED.into());
+    });
+}
+
+/// The exit status of a run that was ended from outside (X4).
+const TERMINATED: u8 = 4;
+
+/// How many lines of standard input are read before the run has asked for them.
+const AHEAD: usize = 1024;
+
+/// Standard input read on a thread of its own, line by line, at most [`AHEAD`] lines before
+/// the run takes them. The channel disconnects when standard input ends.
 pub fn stdin_queue() -> Receiver<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(AHEAD);
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             if tx.send(line).is_err() {
@@ -304,17 +351,13 @@ impl Lines<'_> {
                 Some(line) => Next::Line(line),
                 None => Next::End,
             },
-            Some(rx) => match limit {
-                None => match rx.recv() {
-                    Ok(line) => Next::Line(line),
-                    Err(_) => Next::End,
-                },
-                Some(d) if d.is_zero() => match rx.try_recv() {
+            Some(rx) => match limit.unwrap_or(LOOK) {
+                d if d.is_zero() => match rx.try_recv() {
                     Ok(line) => Next::Line(line),
                     Err(TryRecvError::Empty) => Next::NotYet,
                     Err(TryRecvError::Disconnected) => Next::End,
                 },
-                Some(d) => match rx.recv_timeout(d) {
+                d => match rx.recv_timeout(d.min(LOOK)) {
                     Ok(line) => Next::Line(line),
                     Err(RecvTimeoutError::Timeout) => Next::NotYet,
                     Err(RecvTimeoutError::Disconnected) => Next::End,
@@ -366,9 +409,13 @@ impl Lines<'_> {
     /// The next input for a channel on which a task is receiving, when the run waits: a
     /// reply of the host, an input read before, or the next line, waiting for it no longer
     /// than until the next timer of the host is due. `None` at the end of the input, when
-    /// the host has nothing more to deliver.
+    /// the host has nothing more to deliver, and when the run is to end.
     pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
         loop {
+            // The run is to end: it takes no further input.
+            if streamlog_signal::asked().is_some() {
+                return None;
+            }
             if let Some(reply) = self.host_reply(receiving) {
                 return Some(reply);
             }
@@ -387,7 +434,7 @@ impl Lines<'_> {
                     Some((c, v)) if !receiving.contains(&c) => self.ignored(&c, &v),
                     Some(input) => return Some(input),
                 },
-                // A timer is due: its reply is taken at the top.
+                // A timer may be due, or a request to end the run have come: to the top.
                 Next::NotYet => {}
                 Next::End => {
                     // No more lines; the host may still have a timer to fire.
@@ -399,7 +446,7 @@ impl Lines<'_> {
                         return None;
                     }
                     if let Some(d) = due {
-                        std::thread::sleep(d);
+                        std::thread::sleep(d.min(LOOK));
                     }
                 }
             }
@@ -686,6 +733,8 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     let every = options.inspect.map(std::time::Duration::from_millis);
     let mut next_look = every.map(|d| started + d);
     let mut holding = false;
+    // Once the run was asked to end and has stopped: by what, and where it stood.
+    let mut ended: Option<(&'static str, String)> = None;
     // The loop ends the run in several ways; the counters are told after each.
     let status = (|| -> u8 {
         loop {
@@ -695,9 +744,26 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 out.diagnostic(&format!("streamlog: {diagnostic}\n"));
             }
             told = diagnostics.len();
+            if ended.is_none()
+                && let Some(by) = streamlog_signal::asked()
+            {
+                ended = Some((by, machine.interrupt()));
+            }
             // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
             // 2), in the order of the lines.
-            let event = if env.is_eager() {
+            let event = if let Some((by, state)) = &ended {
+                // What the run had shown before it stopped is part of it; if it had halted,
+                // it has its outcome.
+                match machine.next_event(Duration::ZERO) {
+                    Some(Event::Quiescent | Event::Paused) => continue,
+                    Some(event) => event,
+                    None => {
+                        STOPPED.store(true, Ordering::SeqCst);
+                        out.diagnostic(&format!("streamlog: terminated by {by}; {state}"));
+                        return TERMINATED;
+                    }
+                }
+            } else if env.is_eager() {
                 while let Some((c, v)) = env.ready_input(&machine.receiving()) {
                     match machine.offer(&c, &v) {
                         Ok(()) if trace => out.event(&Label::In(c, v)),
@@ -706,15 +772,16 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                     }
                 }
                 // A line may come at any time: wait briefly, then look again.
-                match machine.next_event(std::time::Duration::from_millis(2)) {
+                match machine.next_event(Duration::from_millis(2)) {
                     Some(event) => event,
                     None => continue,
                 }
             } else if let Some(at) = next_look.filter(|_| !holding) {
                 // `--inspect`: wait for the next event until the next look, then hold the run.
-                let now = std::time::Instant::now();
-                match machine.next_event(at.saturating_duration_since(now)) {
+                let left = at.saturating_duration_since(std::time::Instant::now());
+                match machine.next_event(left.min(LOOK)) {
                     Some(event) => event,
+                    None if left > LOOK => continue,
                     None => {
                         machine.hold();
                         holding = true;
@@ -722,8 +789,12 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                     }
                 }
             } else {
-                // The run is not timed: the host waits for the next event as long as it takes.
-                machine.wait_event()
+                // The run is not timed: the host waits for the next event as long as it takes,
+                // unless the run is to end.
+                match machine.next_event(LOOK) {
+                    Some(event) => event,
+                    None => continue,
+                }
             };
             if env.is_eager() && !holding && next_look.is_some_and(|at| std::time::Instant::now() >= at) {
                 machine.hold();
@@ -748,13 +819,15 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                         Ok(()) => {}
                         Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
                     },
+                    // No input because the run is to end: to the top.
+                    None if streamlog_signal::asked().is_some() => {}
                     // End of input: the environment has gone, and the run is ended from outside.
                     None => {
                         out.diagnostic(&format!(
                             "streamlog: terminated at the end of input; {}",
                             machine.interrupt()
                         ));
-                        return 4;
+                        return TERMINATED;
                     }
                 },
                 Event::Halt(outcome) => {
@@ -817,7 +890,15 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         }
     }
     if let Some(file) = &options.record {
-        let text = format!("{}\n{}status {status}\n", crate::replay::HEADER, machine.record());
+        // A run ended while its tasks could move leaves no state in which the replay could
+        // end: the entry `cut` says that the record is what there was of it.
+        let cut = matches!(status, TERMINATED | 5) && !still_quiescent(&machine.census());
+        let text = format!(
+            "{}\n{}{}status {status}\n",
+            crate::replay::HEADER,
+            machine.record(),
+            if cut { "cut\n" } else { "" }
+        );
         if let Err(e) = std::fs::write(file, text) {
             out.diagnostic(&format!("streamlog: the record cannot be written to {file}: {e}\n"));
             return crate::write::EX_CANTCREAT as u8;

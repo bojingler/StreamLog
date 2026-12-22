@@ -376,6 +376,8 @@ fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode 
             match writing.resolve(&prog, inner, options.trace) {
                 Ok(out) => {
                     let input = writing.feed(&prog);
+                    // SIGTERM or Ctrl-C ends the run, not the process: it still reports.
+                    runs::end_on_request();
                     ExitCode::from(runs::parallel(&prog, options, input, &out))
                 }
                 Err(why) => usage(&why),
