@@ -192,18 +192,43 @@ main :- S = all(N : upto({N}, N)), T = all(N : odd(S, N)), once set::card(T, C),
     assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
 }
 
-/// Copies of a term share what is below it, and changing one leaves the other as it was.
+/// Copies of a term share what is below it, and two terms made apart are equal without sharing.
 #[test]
-fn copies_share_their_arguments_until_one_is_changed() {
-    let t = list(1000, "b");
-    let mut copy = t.clone();
-    let (Term::Ctor(_, xs), Term::Ctor(_, ys)) = (&t, &mut copy) else { panic!() };
-    assert!(xs.same(ys));
-    ys.make_mut()[0] = Term::int(7);
-    assert!(!xs.same(ys));
-    assert_ne!(t, copy);
-    assert_eq!(t, list(1000, "b"));
-    assert_eq!(length(&copy), 1000);
+fn copies_share_their_arguments() {
+    let (t, other) = (list(1000, "b"), list(1000, "b"));
+    let copy = t.clone();
+    let (Term::Ctor(_, xs), Term::Ctor(_, ys), Term::Ctor(_, zs)) = (&t, &copy, &other) else { panic!() };
+    assert!(xs.same(ys) && !xs.same(zs));
+    assert!(t == copy && t == other);
+}
+
+/// A task that carries a large value through many steps, in a program whose channels have ends:
+/// after each step the runtime looks for names in what the task holds, and passes by a value
+/// that has none, a list or a set. Until 0.4.6 it walked through all of it, two billion elements
+/// for each of the two here.
+#[test]
+fn a_large_value_costs_nothing_at_the_steps_that_only_carry_it() {
+    let program = |ty: &str, value: &str| {
+        format!(
+            ":- data bit = a | b.
+:- ext inp : ch(list(bit)), out : ch(int).
+:- pred upto(+int, -int).
+upto(N, N).
+upto(N, M) :- N > 1, upto(N - 1, M).
+:- proc rounds(+int, +{ty}, +snd(int), +rcv(int)).
+rounds(I, V, A, B) :- if I = 0 then out ! 1 else A ! I, B ? _, rounds(I - 1, V, A, B).
+main :- inp ? L, {value}, new C : ch(int, 1), rounds(20000, V, C⁺, C⁻).
+"
+        )
+    };
+    for (ty, value) in [("list(bit)", "V = L"), ("set(int)", "V = all(M : upto(100000, M))")] {
+        let mut prog = load_kl1(&program(ty, value)).unwrap_or_else(|ds| panic!("{ds:?}"));
+        elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
+        let code = streamlog_pim::load(&prog).unwrap();
+        let began = std::time::Instant::now();
+        assert_eq!(run_pim(&code, 2, vec![list(100_000, "b")]), vec![Term::int(1)]);
+        assert!(began.elapsed() < Duration::from_secs(8), "{ty}: {:?}", began.elapsed());
+    }
 }
 
 #[test]

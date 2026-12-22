@@ -536,8 +536,7 @@ What 0.4 leaves:
 - **The host.** TCP is there since `0.4.4` (*Decided*, item 41), and the two programs
   that waited for it: the key-value server under a supervisor since `0.4.5`, and the program
   analysis that serves an editor since `0.4.6`. With them every program that 0.4 names runs.
-  Bytes that
-  are no text cannot be sent or received yet. A C interface, the hardest thing here
+  Bytes that are no text cannot be sent or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
 - **Tools.** The replay of programs with v0.13's features remembers every state it tries: a

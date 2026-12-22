@@ -82,19 +82,12 @@ impl Subst {
         self.replace(terms);
     }
     /// Replaces the variables of the domain in these terms by their images. An image is not
-    /// looked into: the substitution is idempotent. Set values are ground and not looked into.
-    fn replace(&self, mut terms: Vec<&mut Term>) {
-        // A term without a variable of the domain stays as it is, shared with others or not.
-        terms.retain(|t| !t.all_vars(|x| !self.0.contains_key(x)));
-        while let Some(t) = terms.pop() {
-            if let Term::Var(x) = &*t {
-                if let Some(image) = self.0.get(x) {
-                    *t = image.clone();
-                }
-                continue;
-            }
-            if let Term::Ctor(_, args) | Term::Tup(args) = t {
-                terms.extend(args.make_mut());
+    /// looked into: the substitution is idempotent. A term without a variable of the domain
+    /// stays as it is.
+    fn replace(&self, terms: Vec<&mut Term>) {
+        for t in terms {
+            if !t.all_vars(|x| !self.0.contains_key(x)) {
+                *t = self.apply(t);
             }
         }
     }

@@ -49,6 +49,13 @@ corrects erratum E7; `0.4.1` changed only the documents.
   Taking the facts of one file out of 16,000 took 5.7 s and takes 0.03 s on the M4 Max with other
   work on it; again the factor is the result. The bulk engine was not concerned. Found with the
   analysis server. Test: `a_search_through_a_large_set_copies_none_of_it`.
+- **A task carries a large value at no cost** (`streamlog-core`, `term.rs`). In a program whose
+  channels have ends, the runtime looks after every step for the names that the task still
+  holds, and it walked through every value the task had, however large. The arguments of a term now
+  know whether a name or a variable occurs in them, and a value without one is passed by at
+  once. A task that carries a set of 10,000 numbers through 20,000 rounds took 1.4 s and takes
+  0.06 s, measured as above. The reference machine substitutes by the same knowledge. Test:
+  `a_large_value_costs_nothing_at_the_steps_that_only_carry_it`, for a list and for a set.
 
 ### Added (0.4.5)
 
@@ -74,7 +81,7 @@ corrects erratum E7; `0.4.1` changed only the documents.
   400 calls of `mapkit::put` on a map of 800 keys took 10.6 s and take 0.17 s, on the M4 Max with
   other work on it, so the factor and not the times is the result. Found with the key-value
   server. Tests: `a_walk_down_a_received_list_copies_no_rest_of_it`,
-  `copies_share_their_arguments_until_one_is_changed`.
+  `copies_share_their_arguments`.
 
   A term that holds the same part many times is now small in memory, and its size as a tree can
   be exponential in it: `node(t, t)` again and again. Whatever looks at all of a term (sending
@@ -135,7 +142,7 @@ corrects erratum E7; `0.4.1` changed only the documents.
 
 ### Verified (0.4.6)
 
-- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 441 tests; 367 conformance
+- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 442 tests; 367 conformance
   cases on the parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the
   model check of the wake protocol. No device or proof changed; CUDA was not run.
 

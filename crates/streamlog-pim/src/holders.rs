@@ -48,17 +48,14 @@ pub type Occ = (u32, Option<Pole>);
 
 /// The allocated names in a value, ends with their pole.
 pub fn names_in(t: &Term, out: &mut BTreeSet<Occ>) {
-    t.any_subterm(true, |u| {
-        match u {
-            Term::Name(Name::Alloc(_, _, id)) => {
-                out.insert((*id, None));
-            }
-            Term::End(Name::Alloc(_, _, id), p) => {
-                out.insert((*id, Some(*p)));
-            }
-            _ => {}
+    t.each_name(|u| match u {
+        Term::Name(Name::Alloc(_, _, id)) => {
+            out.insert((*id, None));
         }
-        false
+        Term::End(Name::Alloc(_, _, id), p) => {
+            out.insert((*id, Some(*p)));
+        }
+        _ => {}
     });
 }
 

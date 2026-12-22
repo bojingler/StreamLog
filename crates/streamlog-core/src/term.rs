@@ -300,13 +300,21 @@ pub enum Term {
 /// reference and copies no argument, however large they are. So taking a list apart, element by
 /// element, takes time in its length; with arguments of its own, every rest of the list was
 /// copied, and a walk down a list from a message or a built-in took the square (until 0.4.5).
-/// Whoever changes arguments in place gets a copy of their own first ([`Args::make_mut`]), so
-/// nobody can see the sharing.
+/// Arguments are never changed, so nobody can see the sharing, and they know from the start
+/// whether a variable or a name occurs in them: whoever looks for one passes by a value without
+/// any in one step.
 ///
 /// No arguments are no allocation: constants are made and copied everywhere, and one shared
 /// count for all of them would be written by every worker.
 #[derive(Clone, Default)]
-pub struct Args(Option<Arc<[Term]>>);
+pub struct Args {
+    terms: Option<Arc<[Term]>>,
+    /// A variable occurs in them.
+    vars: bool,
+    /// The name of a channel or a future, or an end, occurs in them. The elements of set values
+    /// do not count: they are name-free (§1.2).
+    names: bool,
+}
 
 impl Args {
     pub fn as_slice(&self) -> &[Term] {
@@ -315,24 +323,16 @@ impl Args {
 
     /// Moves the arguments to `into` if no other term shares them; otherwise only lets go.
     fn take_unshared(&mut self, into: &mut Vec<Term>) {
-        if let Some(mut args) = self.0.take()
+        if let Some(mut args) = self.terms.take()
             && let Some(args) = Arc::get_mut(&mut args)
         {
             into.extend(args.iter_mut().map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
         }
     }
 
-    /// The arguments to be changed: a copy of this one level if another term shares them.
-    pub fn make_mut(&mut self) -> &mut [Term] {
-        match &mut self.0 {
-            Some(args) => Arc::make_mut(args),
-            None => &mut [],
-        }
-    }
-
     /// Whether these are the same arguments in memory, and so equal.
     pub fn same(&self, other: &Args) -> bool {
-        match (&self.0, &other.0) {
+        match (&self.terms, &other.terms) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
@@ -343,13 +343,17 @@ impl Args {
 impl std::ops::Deref for Args {
     type Target = [Term];
     fn deref(&self) -> &[Term] {
-        self.0.as_deref().unwrap_or(&[])
+        self.terms.as_deref().unwrap_or(&[])
     }
 }
 
 impl From<Vec<Term>> for Args {
     fn from(args: Vec<Term>) -> Args {
-        Args((!args.is_empty()).then(|| Arc::from(args)))
+        if args.is_empty() {
+            return Args::default();
+        }
+        let (vars, names) = (args.iter().any(Term::has_vars), args.iter().any(Term::has_names));
+        Args { terms: Some(Arc::from(args)), vars, names }
     }
 }
 
@@ -420,18 +424,53 @@ impl Term {
         Term::Ctor(Ctor { name: Symbol::new(name), idx }, Args::default())
     }
 
+    /// Whether a variable occurs in the term; in a set value there is none.
+    fn has_vars(&self) -> bool {
+        match self {
+            Term::Var(_) => true,
+            Term::Ctor(_, args) | Term::Tup(args) => args.vars,
+            Term::Asc(b) => b.0.has_vars(),
+            _ => false,
+        }
+    }
+
+    /// Whether a name or an end occurs in the term, the elements of set values aside.
+    fn has_names(&self) -> bool {
+        match self {
+            Term::Name(_) | Term::End(..) => true,
+            Term::Ctor(_, args) | Term::Tup(args) => args.names,
+            Term::Asc(b) => b.0.has_names(),
+            _ => false,
+        }
+    }
+
     /// Ground: contains no variables (§1.3). Values are ground terms.
     pub fn is_ground(&self) -> bool {
-        !self.any_subterm(false, |t| matches!(t, Term::Var(_)))
+        !self.has_vars()
     }
 
     pub fn collect_vars(&self, out: &mut BTreeSet<Var>) {
-        self.any_subterm(false, |t| {
-            if let Term::Var(x) = t {
-                out.insert(x.clone());
-            }
-            false
+        self.all_vars(|x| {
+            out.insert(x.clone());
+            true
         });
+    }
+
+    /// Calls `f` on every name and every end in a value, from left to right. Set values are
+    /// name-free and passed by, as is everything else without a name in it.
+    pub fn each_name(&self, mut f: impl FnMut(&Term)) {
+        if !self.has_names() {
+            return;
+        }
+        // Only terms with a name in them come here, so no set value does.
+        let mut stack = vec![self];
+        while let Some(t) = stack.pop() {
+            match t {
+                Term::Name(_) | Term::End(..) => f(t),
+                Term::Asc(b) => stack.push(&b.0),
+                t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_names())),
+            }
+        }
     }
 
     pub fn vars(&self) -> BTreeSet<Var> {
@@ -455,7 +494,7 @@ impl Term {
     }
 
     pub fn occurs(&self, x: &Var) -> bool {
-        self.any_subterm(false, |t| matches!(t, Term::Var(y) if y == x))
+        !self.all_vars(|y| y != x)
     }
 
     /// Replaces variables by `f`, called on them from left to right. Set values contain no
@@ -463,6 +502,7 @@ impl Term {
     pub fn map_vars(&self, f: &mut dyn FnMut(&Var) -> Term) -> Term {
         self.rebuild(&mut |t| match t {
             Term::Var(x) => Some(f(x)),
+            t if !t.has_vars() => Some(t.clone()),
             Term::Ctor(..) | Term::Tup(_) => None,
             atom => Some(atom.clone_atom()),
         })
@@ -474,6 +514,7 @@ impl Term {
         self.rebuild(&mut |t| match t {
             Term::Name(n) => Some(Term::Name(f(n))),
             Term::End(n, p) => Some(Term::End(f(n), *p)),
+            t if !t.has_names() => Some(t.clone()),
             Term::Ctor(..) | Term::Tup(_) => None,
             atom => Some(atom.clone_atom()),
         })
@@ -493,7 +534,21 @@ impl Term {
     /// Whether `f` holds of every variable of the term; set values have none. Nothing is
     /// allocated for a term without a constructor application or a tuple in it.
     pub fn all_vars(&self, mut f: impl FnMut(&Var) -> bool) -> bool {
-        !self.any_subterm(false, |t| matches!(t, Term::Var(x) if !f(x)))
+        if let Term::Var(x) = self {
+            return f(x);
+        }
+        if !self.has_vars() {
+            return true;
+        }
+        let mut stack: Vec<&Term> = vec![self];
+        while let Some(t) = stack.pop() {
+            match t {
+                Term::Var(x) if !f(x) => return false,
+                Term::Var(_) => {}
+                t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_vars())),
+            }
+        }
+        true
     }
 
     /// Whether `f` holds of the term or of a subterm, visited in pre-order from left to right

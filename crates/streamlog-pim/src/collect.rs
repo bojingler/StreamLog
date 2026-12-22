@@ -70,11 +70,10 @@ impl Marks {
 
     /// The names in a term.
     pub fn term(&mut self, t: &Term) {
-        t.any_subterm(true, |u| {
+        t.each_name(|u| {
             if let Term::Name(Name::Alloc(_, _, id)) | Term::End(Name::Alloc(_, _, id), _) = u {
                 self.id(*id);
             }
-            false
         });
     }
 
