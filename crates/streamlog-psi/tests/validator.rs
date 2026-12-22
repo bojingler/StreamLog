@@ -53,7 +53,7 @@ fn a_stack_entry_that_occurs_in_no_configuration_of_the_traversal() {
     let mut bad = state.clone();
     let task = bad.tasks.values_mut().next().unwrap();
     let Status::Srch(stack, _) = &mut task.status else { panic!() };
-    *stack = vec![Branch { r: Term::Tup(vec![Term::int(2)]), goal: Goal::True }];
+    *stack = vec![Branch { r: Term::Tup(vec![Term::int(2)].into()), goal: Goal::True }];
     rejected(&machine, &bad, "traversal witness");
 }
 

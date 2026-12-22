@@ -340,12 +340,10 @@ fn x5_the_memory_limit_is_a_resource_stop() {
         assert_eq!(ran.status, 5, "{}", ran.stderr);
         assert!(ran.stderr.contains("resource stop") && ran.stderr.contains("64 MiB"), "{}", ran.stderr);
     }
-    // On the reference machine, substitution copies the argument, so the term doubles with
-    // every call.
-    let src = "data tree = leaf | node(tree, tree)
-proc grow : +tree
-grow(t) :- grow(node(t, t)) . 0
-main = spawn grow(leaf) . 0
+    // On the reference machine, a string that doubles with every call.
+    let src = "proc grow : +string
+grow(s) :- (exists t : string) once string::concat(s, s, t) . grow(t) . 0
+main = spawn grow(\"0123456789abcdef\") . 0
 ";
     let path = program("grow.sl", src);
     let ran = streamlog(&["ref", "run", &path, "--max-memory", "128"], "");

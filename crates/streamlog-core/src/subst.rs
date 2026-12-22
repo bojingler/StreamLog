@@ -84,6 +84,8 @@ impl Subst {
     /// Replaces the variables of the domain in these terms by their images. An image is not
     /// looked into: the substitution is idempotent. Set values are ground and not looked into.
     fn replace(&self, mut terms: Vec<&mut Term>) {
+        // A term without a variable of the domain stays as it is, shared with others or not.
+        terms.retain(|t| !t.all_vars(|x| !self.0.contains_key(x)));
         while let Some(t) = terms.pop() {
             if let Term::Var(x) = &*t {
                 if let Some(image) = self.0.get(x) {
@@ -92,7 +94,7 @@ impl Subst {
                 continue;
             }
             if let Term::Ctor(_, args) | Term::Tup(args) = t {
-                terms.extend(args.iter_mut());
+                terms.extend(args.make_mut());
             }
         }
     }
@@ -247,15 +249,13 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
                 if c.name != d.name || xs.len() != ys.len() {
                     return false;
                 }
-                let pairs = std::mem::take(xs).into_iter().zip(std::mem::take(ys));
-                stack.extend(pairs.rev());
+                stack.extend(xs.iter().cloned().zip(ys.iter().cloned()).rev());
             }
             (Term::Tup(xs), Term::Tup(ys)) => {
                 if xs.len() != ys.len() {
                     return false;
                 }
-                let pairs = std::mem::take(xs).into_iter().zip(std::mem::take(ys));
-                stack.extend(pairs.rev());
+                stack.extend(xs.iter().cloned().zip(ys.iter().cloned()).rev());
             }
             _ => return false,
         }
@@ -286,11 +286,11 @@ fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
             },
             Step::Ctor(c, n) => {
                 let args = built.split_off(built.len() - n);
-                built.push(Term::Ctor(c.clone(), args));
+                built.push(Term::Ctor(c.clone(), args.into()));
             }
             Step::Tup(n) => {
                 let args = built.split_off(built.len() - n);
-                built.push(Term::Tup(args));
+                built.push(Term::Tup(args.into()));
             }
         }
     }
@@ -384,17 +384,17 @@ mod tests {
     #[test]
     fn occurs_check_rejects_cyclic_terms() {
         let x = v("x", 0);
-        let sx = Term::Ctor(crate::term::Ctor { name: "s".into(), idx: 1 }, vec![x.clone()]);
+        let sx = Term::Ctor(crate::term::Ctor { name: "s".into(), idx: 1 }, vec![x.clone()].into());
         assert!(mgu(&x, &sx).is_none());
     }
 
     #[test]
     fn mgu_is_idempotent() {
         // tup(x, y) = tup(y, 1) binds both to 1
-        let a = Term::Tup(vec![v("x", 0), v("y", 1)]);
-        let b = Term::Tup(vec![v("y", 1), Term::int(1)]);
+        let a = Term::Tup(vec![v("x", 0), v("y", 1)].into());
+        let b = Term::Tup(vec![v("y", 1), Term::int(1)].into());
         let s = mgu(&a, &b).unwrap();
-        assert_eq!(s.apply(&a), Term::Tup(vec![Term::int(1), Term::int(1)]));
+        assert_eq!(s.apply(&a), Term::Tup(vec![Term::int(1), Term::int(1)].into()));
         for t in s.0.values() {
             assert!(t.is_ground());
         }

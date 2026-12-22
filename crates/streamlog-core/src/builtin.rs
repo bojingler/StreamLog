@@ -310,11 +310,11 @@ impl Builtin {
 /// The constant `nil` and the constructor `cons` of the prelude type `list` (§1.9), with
 /// their positions in its declaration.
 pub fn nil() -> Term {
-    Term::Ctor(Ctor { name: Symbol::new("nil"), idx: 0 }, Vec::new())
+    Term::Ctor(Ctor { name: Symbol::new("nil"), idx: 0 }, Vec::new().into())
 }
 
 pub fn cons(head: Term, tail: Term) -> Term {
-    Term::Ctor(Ctor { name: Symbol::new("cons"), idx: 1 }, vec![head, tail])
+    Term::Ctor(Ctor { name: Symbol::new("cons"), idx: 1 }, vec![head, tail].into())
 }
 
 /// The list of the elements in the order given: `cons(v₁, … cons(vₙ, nil) …)`, built from

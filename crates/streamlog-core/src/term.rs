@@ -282,7 +282,7 @@ pub enum Term {
     /// `Int`: one value, one term.
     Rat(Arc<Rational>),
     Str(Arc<str>),
-    Ctor(Ctor, Vec<Term>),
+    Ctor(Ctor, Args),
     Name(Name),
     /// An end `c⁺` or `c⁻` of the channel `c` (§1.3, v0.13): a name of its own, like `c`.
     End(Name, Pole),
@@ -290,10 +290,81 @@ pub enum Term {
     /// Construct with [`Term::set`].
     Set(Arc<[Term]>),
     /// The internal tuple constructor `tup` of §3.4. Never written in a program.
-    Tup(Vec<Term>),
+    Tup(Args),
     /// A type ascription `(t : τ)` (§1.3). It exists only in the annotated view of a program
     /// that the checker reads (`Program::annotated`); the program that runs has none.
     Asc(Box<(Term, Ty)>),
+}
+
+/// The arguments of a constructor application or a tuple, shared: a copy of a term counts one
+/// reference and copies no argument, however large they are. So taking a list apart, element by
+/// element, takes time in its length; with arguments of its own, every rest of the list was
+/// copied, and a walk down a list from a message or a built-in took the square (until 0.4.5).
+/// Whoever changes arguments in place gets a copy of their own first ([`Args::make_mut`]), so
+/// nobody can see the sharing.
+///
+/// No arguments are no allocation: constants are made and copied everywhere, and one shared
+/// count for all of them would be written by every worker.
+#[derive(Clone, Default)]
+pub struct Args(Option<Arc<[Term]>>);
+
+impl Args {
+    pub fn as_slice(&self) -> &[Term] {
+        self
+    }
+
+    /// Moves the arguments to `into` if no other term shares them; otherwise only lets go.
+    fn take_unshared(&mut self, into: &mut Vec<Term>) {
+        if let Some(mut args) = self.0.take()
+            && let Some(args) = Arc::get_mut(&mut args)
+        {
+            into.extend(args.iter_mut().map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+        }
+    }
+
+    /// The arguments to be changed: a copy of this one level if another term shares them.
+    pub fn make_mut(&mut self) -> &mut [Term] {
+        match &mut self.0 {
+            Some(args) => Arc::make_mut(args),
+            None => &mut [],
+        }
+    }
+
+    /// Whether these are the same arguments in memory, and so equal.
+    pub fn same(&self, other: &Args) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl std::ops::Deref for Args {
+    type Target = [Term];
+    fn deref(&self) -> &[Term] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+}
+
+impl From<Vec<Term>> for Args {
+    fn from(args: Vec<Term>) -> Args {
+        Args((!args.is_empty()).then(|| Arc::from(args)))
+    }
+}
+
+impl FromIterator<Term> for Args {
+    fn from_iter<I: IntoIterator<Item = Term>>(args: I) -> Args {
+        Args::from(args.into_iter().collect::<Vec<Term>>())
+    }
+}
+
+impl<'a> IntoIterator for &'a Args {
+    type Item = &'a Term;
+    type IntoIter = std::slice::Iter<'a, Term>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
 }
 
 impl Term {
@@ -346,7 +417,7 @@ impl Term {
     }
 
     pub fn constant(name: &str, idx: u32) -> Term {
-        Term::Ctor(Ctor { name: Symbol::new(name), idx }, Vec::new())
+        Term::Ctor(Ctor { name: Symbol::new(name), idx }, Args::default())
     }
 
     /// Ground: contains no variables (§1.3). Values are ground terms.
@@ -412,7 +483,7 @@ impl Term {
     /// and nothing for any other term.
     pub fn subterms(&self) -> &[Term] {
         match self {
-            Term::Ctor(_, args) | Term::Tup(args) => args.as_slice(),
+            Term::Ctor(_, args) | Term::Tup(args) => &args[..],
             Term::Set(elems) => &elems[..],
             Term::Asc(b) => std::slice::from_ref(&b.0),
             Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => &[],
@@ -511,11 +582,11 @@ impl Term {
                 }
                 Step::Ctor(c, n) => {
                     let args = built.split_off(built.len() - n);
-                    built.push(Term::Ctor(c.clone(), args));
+                    built.push(Term::Ctor(c.clone(), args.into()));
                 }
                 Step::Tup(n) => {
                     let args = built.split_off(built.len() - n);
-                    built.push(Term::Tup(args));
+                    built.push(Term::Tup(args.into()));
                 }
                 Step::Asc(ty) => {
                     let t = built.pop().expect("the ascribed term was built");
@@ -555,18 +626,14 @@ impl Term {
 }
 
 impl Clone for Term {
+    /// Copies nothing of what is below the term but reference counts (see [`Args`]).
     fn clone(&self) -> Term {
         match self {
-            Term::Ctor(c, args) if !args.iter().any(Term::is_compound) => {
-                Term::Ctor(c.clone(), args.iter().map(Term::clone_atom).collect())
-            }
-            Term::Tup(args) if !args.iter().any(Term::is_compound) => {
-                Term::Tup(args.iter().map(Term::clone_atom).collect())
-            }
-            Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => self.rebuild(&mut |t| match t {
-                Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => None,
-                atom => Some(atom.clone_atom()),
-            }),
+            Term::Ctor(c, args) => Term::Ctor(c.clone(), args.clone()),
+            Term::Tup(args) => Term::Tup(args.clone()),
+            // Ascriptions are in the checker's view of a program only, and nested as deep as
+            // somebody wrote them.
+            Term::Asc(b) => Term::Asc(b.clone()),
             atom => atom.clone_atom(),
         }
     }
@@ -578,8 +645,8 @@ impl Drop for Term {
     fn drop(&mut self) {
         fn take_subterms(t: &mut Term, into: &mut Vec<Term>) {
             match t {
-                Term::Ctor(_, args) | Term::Tup(args) => into.append(args),
-                // A set value shared with another term is not dropped here.
+                // Arguments and set values shared with another term are not dropped here.
+                Term::Ctor(_, args) | Term::Tup(args) => args.take_unshared(into),
                 Term::Set(elems) => {
                     if let Some(elems) = Arc::get_mut(elems) {
                         into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(Integer::ZERO))));
@@ -614,8 +681,18 @@ impl PartialEq for Term {
                 (Term::Name(x), Term::Name(y)) => x == y,
                 (Term::End(x, p), Term::End(y, q)) => x == y && p == q,
                 (Term::Asc(x), Term::Asc(y)) => x.1 == y.1,
-                (Term::Ctor(c, xs), Term::Ctor(d, ys)) => c == d && xs.len() == ys.len(),
-                (Term::Tup(xs), Term::Tup(ys)) => xs.len() == ys.len(),
+                (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
+                    if xs.same(ys) && c == d {
+                        continue;
+                    }
+                    c == d && xs.len() == ys.len()
+                }
+                (Term::Tup(xs), Term::Tup(ys)) => {
+                    if xs.same(ys) {
+                        continue;
+                    }
+                    xs.len() == ys.len()
+                }
                 (Term::Set(xs), Term::Set(ys)) => {
                     if Arc::ptr_eq(xs, ys) {
                         continue;

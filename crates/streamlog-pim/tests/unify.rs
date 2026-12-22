@@ -56,8 +56,9 @@ P₀ = (∃r:list(bit)) if down({n}, r) then out⟨r⟩ . 0 else out⟨nil⟩ . 
 "
     ));
     let cons = Ctor { name: Symbol::new("cons"), idx: 1 };
-    let list = (0..n)
-        .fold(Term::constant("nil", 0), |t, _| Term::Ctor(cons.clone(), vec![Term::constant("a", 0), t]));
+    let list = (0..n).fold(Term::constant("nil", 0), |t, _| {
+        Term::Ctor(cons.clone(), vec![Term::constant("a", 0), t].into())
+    });
     for workers in [1, 4] {
         assert_eq!(run(&code, workers), vec![list.clone()], "{workers} workers");
     }

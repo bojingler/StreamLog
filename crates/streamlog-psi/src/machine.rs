@@ -519,7 +519,7 @@ impl<'p> Machine<'p> {
         );
         Ok(rows
             .iter()
-            .filter_map(|row| mgu(&out, &Term::Tup(row.clone())).map(|eta| eta.apply(template)))
+            .filter_map(|row| mgu(&out, &Term::Tup(row.clone().into())).map(|eta| eta.apply(template)))
             .collect())
     }
 

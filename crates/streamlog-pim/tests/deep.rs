@@ -25,7 +25,7 @@ fn list(n: usize, last: &str) -> Term {
     let mut t = Term::constant("nil", 0);
     for i in 0..n {
         let bit = if i == 0 { last } else { "a" };
-        t = Term::Ctor(cons.clone(), vec![Term::constant(bit, if bit == "a" { 0 } else { 1 }), t]);
+        t = Term::Ctor(cons.clone(), vec![Term::constant(bit, if bit == "a" { 0 } else { 1 }), t].into());
     }
     t
 }
@@ -141,6 +141,47 @@ impl Environment for Inputs {
 
 /// The reference machine, with the validator after every transition, receives a deep value
 /// and sends it on.
+/// Walks a list from the environment, as a predicate and as a procedure.
+const WALK: &str = "
+    :- data bit = a | b.
+    :- ext inp : ch(list(bit)), out : ch(int).
+    :- pred length(+list(bit), +int, -int).
+    length([], N, N).
+    length([_ | T], N, M) :- length(T, N + 1, M).
+    :- proc walk(+list(bit), +int).
+    walk([], N) :- out ! N.
+    walk([_ | T], N) :- walk(T, N + 1).
+    main :- inp ? L, once length(L, 0, N), out ! N, walk(L, 0).
+";
+
+/// A walk down a list that came as a value (from the environment, a message, a future or a
+/// built-in) takes time in its length. Until 0.4.5 each step copied the rest of the list: 5
+/// billion elements for this one, minutes instead of a fraction of a second.
+#[test]
+fn a_walk_down_a_received_list_copies_no_rest_of_it() {
+    const N: usize = 100_000;
+    let mut prog = load_kl1(WALK).unwrap_or_else(|ds| panic!("{ds:?}"));
+    elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let code = streamlog_pim::load(&prog).unwrap();
+    let began = std::time::Instant::now();
+    assert_eq!(run_pim(&code, 2, vec![list(N, "b")]), vec![Term::int(N as i64), Term::int(N as i64)]);
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+}
+
+/// Copies of a term share what is below it, and changing one leaves the other as it was.
+#[test]
+fn copies_share_their_arguments_until_one_is_changed() {
+    let t = list(1000, "b");
+    let mut copy = t.clone();
+    let (Term::Ctor(_, xs), Term::Ctor(_, ys)) = (&t, &mut copy) else { panic!() };
+    assert!(xs.same(ys));
+    ys.make_mut()[0] = Term::int(7);
+    assert!(!xs.same(ys));
+    assert_ne!(t, copy);
+    assert_eq!(t, list(1000, "b"));
+    assert_eq!(length(&copy), 1000);
+}
+
 #[test]
 fn the_reference_machine_validates_a_run_with_a_deep_value() {
     let src = format!(

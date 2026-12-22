@@ -595,7 +595,7 @@ impl Program {
 
     /// Inserts the rows of a table as a set in canonical order.
     pub fn set_table_rows(&mut self, p: Symbol, mut rows: Vec<Vec<Term>>) {
-        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
         rows.dedup();
         self.tables.insert(p, rows);
     }

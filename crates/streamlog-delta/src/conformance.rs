@@ -319,7 +319,7 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
 
 /// The constant with this number; the canonical order is the order of the numbers.
 pub fn constant(i: usize) -> Term {
-    Term::Ctor(Ctor { name: Symbol::new(&format!("k{i}")), idx: i as u32 }, vec![])
+    Term::Ctor(Ctor { name: Symbol::new(&format!("k{i}")), idx: i as u32 }, vec![].into())
 }
 
 /// Random extensions: a few relations of one to four columns over a small domain.

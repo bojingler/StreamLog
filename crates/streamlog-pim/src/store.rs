@@ -380,7 +380,7 @@ impl Store {
                 },
                 Step::Build(c, n) => {
                     let args = built.split_off(built.len() - n);
-                    built.push(Term::Ctor(c.clone(), args));
+                    built.push(Term::Ctor(c.clone(), args.into()));
                 }
             }
         }

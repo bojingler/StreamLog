@@ -226,7 +226,7 @@ fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
         let relations = crate::relations::Relations::new(prog, computed.iter().copied());
         for p in &computed {
             let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
-            rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+            rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
             tables.insert((*p).clone(), rows);
         }
     }
@@ -555,7 +555,7 @@ pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, St
 
     let mut out = tables;
     let ascending = |rows: &mut Vec<Vec<Term>>| {
-        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
     };
     for (p, rows) in full {
         let mut rows: Vec<Vec<Term>> = rows.into_iter().collect();

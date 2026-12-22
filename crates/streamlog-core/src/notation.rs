@@ -109,7 +109,7 @@ impl Arith {
 
     /// The expression node `op(args)`, occurrence `id`.
     pub fn node(self, id: u32, args: Vec<Term>) -> Term {
-        Term::Ctor(Ctor { name: Symbol::new(self.symbol()), idx: id }, args)
+        Term::Ctor(Ctor { name: Symbol::new(self.symbol()), idx: id }, args.into())
     }
 }
 

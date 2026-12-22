@@ -11,7 +11,7 @@ use streamlog_delta::{Answer, Arg, Batcher, Delivery, Engine, Policy, Request, R
 use streamlog_harness::{Entry, SharedLog};
 
 fn k(i: u32) -> Term {
-    Term::Ctor(Ctor { name: Symbol::new(&format!("k{i}")), idx: i }, vec![])
+    Term::Ctor(Ctor { name: Symbol::new(&format!("k{i}")), idx: i }, vec![].into())
 }
 
 /// `edge` of the fixture of §5.1, with `a, b, c, d` as `k0 … k3`, and an empty relation.

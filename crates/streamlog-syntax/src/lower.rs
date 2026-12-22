@@ -288,7 +288,7 @@ impl Lower {
                                 format!("constructor `{name}` takes {} argument(s)", tys.len()),
                             ));
                         }
-                        Ok(Term::Ctor(ctor, Vec::new()))
+                        Ok(Term::Ctor(ctor, Vec::new().into()))
                     }
                     Some(g) => Err(Diag::at(*pos, format!("`{name}` is {}, not a term", g.describe()))),
                     None => Err(Diag::at(*pos, format!("unknown identifier `{name}`"))),
@@ -308,7 +308,7 @@ impl Lower {
                     ));
                 }
                 let args = args.iter().map(|a| self.term(a, ctx)).collect::<LResult<Vec<_>>>()?;
-                Ok(Term::Ctor(ctor, args))
+                Ok(Term::Ctor(ctor, args.into()))
             }
         }
     }
@@ -1221,13 +1221,14 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
             ));
         }
         STerm::Ident(name, pos) => match prog.ctor(&Symbol::new(name)) {
-            Some((_, ctor, [])) => Term::Ctor(ctor, Vec::new()),
+            Some((_, ctor, [])) => Term::Ctor(ctor, Vec::new().into()),
             _ => return Err(Diag::at(*pos, format!("`{name}` is not a constant of the program"))),
         },
         STerm::App(name, args, pos) => match prog.ctor(&Symbol::new(name)) {
-            Some((_, ctor, tys)) if tys.len() == args.len() => {
-                Term::Ctor(ctor, args.iter().map(|a| lower_value(prog, a)).collect::<Result<Vec<_>, _>>()?)
-            }
+            Some((_, ctor, tys)) if tys.len() == args.len() => Term::Ctor(
+                ctor,
+                args.iter().map(|a| lower_value(prog, a)).collect::<Result<Vec<_>, _>>()?.into(),
+            ),
             _ => {
                 return Err(Diag::at(*pos, format!("`{name}` is not a constructor of arity {}", args.len())));
             }

@@ -52,7 +52,7 @@ fn solve(goal: &Goal, env: Subst, interp: &Interp, out: &mut Vec<Subst>) -> Resu
         Goal::Call(q, rest) => {
             let args = Term::Tup(q.args.iter().map(|a| env.apply(a)).collect());
             for row in interp.get(&q.pred).into_iter().flatten() {
-                if let Some(eta) = mgu(&args, &Term::Tup(row.clone())) {
+                if let Some(eta) = mgu(&args, &Term::Tup(row.clone().into())) {
                     solve(rest, compose(&env, &eta), interp, out)?;
                 }
             }
@@ -98,7 +98,7 @@ fn consequences(prog: &Program, preds: &BTreeSet<Symbol>, interp: &Interp) -> Re
 
 fn sorted(rows: &BTreeSet<Vec<Term>>) -> Vec<Vec<Term>> {
     let mut v: Vec<Vec<Term>> = rows.iter().cloned().collect();
-    v.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone()), &Term::Tup(b.clone())));
+    v.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
     v
 }
 
@@ -249,7 +249,7 @@ fn solve_below(
         Goal::Call(q, rest) => {
             let args = Term::Tup(q.args.iter().map(|a| env.apply(a)).collect());
             for (row, _) in stages.get(&q.pred).into_iter().flatten().filter(|(_, k)| **k < below) {
-                if let Some(eta) = mgu(&args, &Term::Tup(row.clone())) {
+                if let Some(eta) = mgu(&args, &Term::Tup(row.clone().into())) {
                     solve_below(rest, compose(&env, &eta), stages, below, out)?;
                 }
             }
@@ -288,7 +288,7 @@ fn builtin_answers(q: &Query, env: &Subst) -> Result<Vec<Subst>, String> {
     }
     Ok(b.completions(&ins)?
         .into_iter()
-        .filter_map(|w| mgu(&Term::Tup(outs.clone()), &Term::Tup(w)))
+        .filter_map(|w| mgu(&Term::Tup(outs.clone().into()), &Term::Tup(w.into())))
         .collect())
 }
 
@@ -327,7 +327,7 @@ fn aggregated(
         answers.extend(builtin_answers(&a.atom, &inner)?.into_iter().map(|eta| (eta, None)));
     } else {
         for row in stages.get(&a.atom.pred).into_iter().flatten().map(|(row, _)| row) {
-            if let Some(eta) = mgu(&Term::Tup(args.clone()), &Term::Tup(row.clone())) {
+            if let Some(eta) = mgu(&Term::Tup(args.clone().into()), &Term::Tup(row.clone().into())) {
                 answers.push((eta, Some(row.clone())));
             }
         }
@@ -350,7 +350,7 @@ fn aggregated(
     let Some(value) = crate::search::aggregate(a.kind, a.tuple.first().map(|(_, t)| t), &tuples)? else {
         return Ok(None);
     };
-    members.sort_by(|x, y| canon_cmp(&Term::Tup(x.clone()), &Term::Tup(y.clone())));
+    members.sort_by(|x, y| canon_cmp(&Term::Tup(x.clone().into()), &Term::Tup(y.clone().into())));
     Ok(Some(Aggregated {
         kind: a.kind,
         tuple: a.tuple.iter().map(|(z, _)| z.clone()).collect(),
@@ -396,7 +396,7 @@ fn premises(goal: &Goal, env: &Subst, stages: &Stages, out: &mut Vec<Premise>) -
 /// premises all have a stage below `k`, and of its instances the one whose premises are
 /// least in `≺`, compared as a sequence. Such a step exists for every atom of the fixpoint.
 fn step(prog: &Program, stages: &Stages, q: &Symbol, row: &[Term], k: usize) -> Result<Step, String> {
-    let head_row = Term::Tup(row.to_vec());
+    let head_row = Term::Tup(row.to_vec().into());
     for (i, clause) in clauses_of(prog, q).iter().enumerate() {
         let head = Term::Tup(clause.params.iter().map(|y| Term::Var(y.clone())).collect());
         let Some(env) = mgu(&head, &head_row) else { continue };
@@ -414,7 +414,7 @@ fn step(prog: &Program, stages: &Stages, q: &Symbol, row: &[Term], k: usize) -> 
                     ps.iter()
                         .map(|p| match p {
                             Premise::Atom(_, args) | Premise::Test(_, args) | Premise::Absent(_, args) => {
-                                Term::Tup(args.clone())
+                                Term::Tup(args.clone().into())
                             }
                             Premise::Aggregate(found) => found.value.clone(),
                         })
@@ -782,7 +782,7 @@ impl Reading<'_> {
                         ));
                     }
                     for w in b.completions(&ins)? {
-                        if let Some(eta) = mgu(&Term::Tup(outs.clone()), &Term::Tup(w)) {
+                        if let Some(eta) = mgu(&Term::Tup(outs.clone().into()), &Term::Tup(w.into())) {
                             self.solve(rest, compose(&env, &eta), out)?;
                         }
                     }
@@ -793,7 +793,8 @@ impl Reading<'_> {
                         .map(|i| args[i].clone())
                         .collect();
                     for row in self.rows(&inst, false)? {
-                        if let Some(eta) = mgu(&Term::Tup(at.clone()), &Term::Tup(row.clone())) {
+                        if let Some(eta) = mgu(&Term::Tup(at.clone().into()), &Term::Tup(row.clone().into()))
+                        {
                             self.solve(rest, compose(&env, &eta), out)?;
                         }
                     }

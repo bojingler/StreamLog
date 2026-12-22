@@ -255,7 +255,7 @@ impl Query {
     }
     /// The internal tuple `tup(ū)` of the query's arguments (§3.4).
     pub fn tuple(&self) -> Term {
-        Term::Tup(self.args.clone())
+        Term::Tup(self.args.clone().into())
     }
 }
 

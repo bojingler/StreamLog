@@ -264,10 +264,10 @@ fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -
             | streamlog_core::Goal::Agg(_, rest) => at = rest,
             streamlog_core::Goal::Call(c, rest) => {
                 if streamlog_core::builtin(c.pred.as_str()).is_none() {
-                    let args = Term::Tup(c.args.clone());
+                    let args = Term::Tup(c.args.clone().into());
                     let matches = stages.get(&c.pred).map_or(0, |rows| {
                         rows.keys()
-                            .filter(|r| streamlog_core::mgu(&args, &Term::Tup((*r).clone())).is_some())
+                            .filter(|r| streamlog_core::mgu(&args, &Term::Tup((*r).clone().into())).is_some())
                             .count()
                     });
                     atoms.push((atom_text(printer, &c.pred, &c.args), c.pred.clone(), matches));
@@ -309,7 +309,7 @@ pub(crate) fn explained(
     let mut printer = Printer::new(Style::Unicode);
     printer.lists = true;
     let mut answers: Vec<&Vec<Term>> = stages.get(q).map(|s| s.keys().collect()).unwrap_or_default();
-    answers.sort_by(|a, b| canon_cmp(&Term::Tup((*a).clone()), &Term::Tup((*b).clone())));
+    answers.sort_by(|a, b| canon_cmp(&Term::Tup((*a).clone().into()), &Term::Tup((*b).clone().into())));
     if answers.is_empty() {
         return Ok(Explained::None(reasons(prog, &stages, q, &mut printer)));
     }

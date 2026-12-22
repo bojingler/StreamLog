@@ -332,7 +332,7 @@ P₀ = (∃w:list(bit)) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else 
     let expected = (0..LENGTH).fold(Term::constant("nil", 0), |t, _| {
         Term::Ctor(
             streamlog_core::Ctor { name: streamlog_core::Symbol::new("cons"), idx: 1 },
-            vec![Term::constant("b", 1), t],
+            vec![Term::constant("b", 1), t].into(),
         )
     });
     for delay in [400, 1_500, 4_000] {

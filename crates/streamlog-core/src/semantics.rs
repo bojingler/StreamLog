@@ -23,8 +23,9 @@ impl ErrorValue {
     /// `⌜e⌝`, the error as a value of the prelude type `std::error` (§1.9, v0.13): the
     /// alternatives of the declaration in their order, `std::fail` first.
     pub fn to_term(&self) -> Term {
-        let ctor =
-            |name: &str, idx: u32, args: Vec<Term>| Term::Ctor(Ctor { name: Symbol::new(name), idx }, args);
+        let ctor = |name: &str, idx: u32, args: Vec<Term>| {
+            Term::Ctor(Ctor { name: Symbol::new(name), idx }, args.into())
+        };
         match self {
             ErrorValue::Fail => ctor("std::fail", 0, Vec::new()),
             ErrorValue::Poisoned(e) => ctor("std::poisoned", 1, vec![e.to_term()]),
@@ -38,8 +39,10 @@ impl ErrorValue {
     /// `std::failed(⌜e⌝)` with the mark `e`.
     pub fn outcome(mark: Option<&ErrorValue>) -> Term {
         match mark {
-            None => Term::Ctor(Ctor { name: Symbol::new("std::done"), idx: 0 }, Vec::new()),
-            Some(e) => Term::Ctor(Ctor { name: Symbol::new("std::failed"), idx: 1 }, vec![e.to_term()]),
+            None => Term::Ctor(Ctor { name: Symbol::new("std::done"), idx: 0 }, Vec::new().into()),
+            Some(e) => {
+                Term::Ctor(Ctor { name: Symbol::new("std::failed"), idx: 1 }, vec![e.to_term()].into())
+            }
         }
     }
 }
