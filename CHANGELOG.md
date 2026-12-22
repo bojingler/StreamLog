@@ -12,75 +12,62 @@ Only the current release keeps its details here: its own section, and the entrie
 pushes since it under *Unreleased*. Everything before is compressed. At a release `0.x.0`,
 the entries of the pushes that led to it are compressed into its section, and the release
 before it shrinks to a summary with a link to the changelog at its tag. A release within a
-series, such as `0.4.7`, has a section of its own and leaves that of `0.4.0` as it is. Nothing
-is lost: every detail remains with its commit, in the commit message and in this file as it
-stood at that commit.
+series, such as `0.4.7`, has a section of its own and leaves the others of the series as they
+are. Nothing is lost: every detail remains with its commit, in the commit message and in this
+file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.9` (2026-12-22), the second push after the release `0.4.7`. It repairs a crash that
-the releases `0.3.0`, `0.4.0` and `0.4.7` have (*Fixed*, first item), and values that hold one part
-many times cost what they weigh. `0.4.8` changed only the documents.
+Nothing yet.
 
-### Fixed (0.4.9)
+## [0.4.10] - 2026-12-23
 
-- **A program with a predicate that takes a set of lists or trees runs** (`streamlog-check`,
-  `eligible.rs`). `run` and `ref run` ended with a stack overflow before the first step if any
-  predicate of the program had an input `+set(τ)` for a recursive type `τ`, such as
-  `+set(list(int))`, whether it was called or not; `check` accepted the program. Both machines ask
-  of every predicate whether it is a relation over flat rows (§3.6), and the question looked into
-  the type of the elements without end. The packages of `0.3.0`, `0.4.0` and `0.4.7` crash that way,
-  the one of `0.2.0` does not. Without this version, give such a predicate the elements as a list
-  (`set::to_list`). Test: `a_set_of_a_recursive_type_is_no_relation`.
-- **A value that holds one part many times costs what it weighs in memory**, not what it would
-  weigh written out (`streamlog-core`: `Parts`, `Pairs`; `streamlog-pim`: `store.rs`; term typing
-  in `streamlog-check`). `node(t, t)` made two hundred times over is a value of two hundred nodes.
-  A query that made one of some twenty-four levels ran out of 2 GiB, because its answer was
-  written out, and the comparison of two such values took twice the time for every level, with no
-  limit to end it. Walks over terms now go into a part once: comparing, hashing, unifying with its
-  occurs check, building the answer of a query, looking for names, substitution and typing on the
-  reference machine. They begin to keep books only after a thousand parts, so that short terms pay
-  nothing; ordinary programs took the same time before and after, on the M4 Max with other work on
-  it. Printing such a value still needs its whole text and ends at the memory limit, with status
-  5.
-- **Its tests** (`crates/streamlog-pim/tests/shared.rs`): 150 random terms against the same terms
-  written out, 60 random equations against an oracle of their own, thirteen programs on both
-  machines. Of ten faults injected into the walks, such as a pair remembered by one of its
-  terms or an open part taken for a ground one, every one is caught.
+A repair within 0.4. The language, the library, the command line and the formats are those of
+`0.4.7`, and every program for `0.4.7` runs unchanged.
 
-### Verified (0.4.9)
+Implements StreamLog Formal Specification v0.13.3. As of `0.4.10`: 448 tests; 367 conformance
+cases on the parallel runtime, 357 on the reference machine; the Lean build 158 jobs and 7,296
+constants (3,504 theorems), on the three standard axioms only.
 
-- On an Apple M4 Max (macOS): 447 tests; the 367 conformance cases on the parallel runtime and on
-  `cpu`, `metal` and `xpu`, 357 on the reference machine; the 24 loom programs.
+**If a predicate of a program takes a set of lists or of trees, take this version**: the releases
+`0.3.0`, `0.4.0` and `0.4.7` crash on such a program (*Fixed*, first item).
 
-### Verified (0.4.8)
+It brings together the pushes `0.4.8` and `0.4.9` of 2026-12-22, compressed below, and one test. In
+full they are in the commits and in the changelog of `0.4.9`, the last push before the release:
+[`c72830c`](https://github.com/bojingler/StreamLog/blob/c72830cdae2731aafbc6f686ec1915ea93e48fa5/CHANGELOG.md).
 
-- `0.4.7` (`7fb4d74`) on fresh clones, each with a target directory of its own, on
-  2026-12-22:
-  - on an Apple M3 Ultra (macOS), ended at 15:45: formatting, lints and the build; 442 tests;
-    the 367 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`,
-    `metal`, `opencl`, `ane` and `xpu`, 357 on the reference machine; `device check` on each
-    device (300 rounds, `xpu` 1,200); the generated programs on every device (18 tests); the
-    Lean build (158 jobs), the proof scan and the audit of all 7,296 constants, on the three
-    standard axioms only; the 24 loom programs;
-  - there too the heavy property runs (`STREAMLOG_PROPERTY_RUNS=2000`,
-    `STREAMLOG_PIM_REPEATS=50`): 442 passed, 0 failed;
-  - on Linux with an RTX 4090, ended at 22:17: 440 tests, the two of the Neural Engine being
-    for macOS alone; the same cases on the parallel runtime and on `cpu`, `rows`, `host`,
-    `cores`, `opencl`, `cuda` and `xpu`; the device checks (`xpu` 900 rounds), the generated
-    programs (16 tests) and loom;
-  - both clones unchanged afterwards.
+### Fixed
 
-  The browser page, built from the same commit on an Apple M4 Max, passed its self-test in
-  Chrome (7 cases). Continuous integration was green on all five checks: the tests on Linux,
-  macOS and Windows, loom and the Lean build. The GPUs under Windows were not run; `0.3.26` was
-  the last version verified there.
+- **A program with a predicate that takes a set of lists or trees runs** (`0.4.9`). `run` and
+  `ref run` ended with a stack overflow before the first step if any predicate of the program had an
+  input `+set(τ)` for a type `τ` that holds itself, such as `+set(list(int))`, called or not; `check`
+  accepted the program. The question whether a predicate is a relation over flat rows (§3.6) looked
+  into the type of the elements without end. With the versions concerned, give such a predicate the
+  elements as a list (`set::to_list`).
+- **A value that holds one part many times costs what it weighs in memory**, not what it would weigh
+  written out (`0.4.9`). `node(t, t)` made two hundred times over is a value of two hundred nodes.
+  Before, a query that made one of some twenty-four levels ran out of 2 GiB, and comparing two of them
+  took twice the time for every level, with no limit to end it. Printing such a value still needs its
+  whole text and ends at the memory limit, with status 5 (`docs/syntax.md`, *Memory*).
 
-### Changed (0.4.8)
+### Added
 
-- `0.4.7` is released on GitHub (tag `v0.4.7`) with its five packages and their checksums.
-- The page at <https://bojingler.github.io/StreamLog/> is that of `0.4.7`, with specification
-  v0.13.3 (README, *In the browser*).
+- **Tests that would have found both.** Programs over random data types that hold themselves and
+  each other, with sets, lists, options and pairs in them (`streamlog_gen::values_program`,
+  `crates/streamlog-pim/tests/values.rs`): both machines send the same values, and `tabled all` and
+  `@gpu all` give what `all` gives where the checker takes them. The generators before knew one
+  enumeration and flat rows. 3,000 programs agree; with the check of `0.4.7` the test overflows the
+  stack. And terms with shared parts against the same terms written out
+  (`crates/streamlog-pim/tests/shared.rs`, `0.4.9`); ten injected faults are caught.
+
+### Verified
+
+- `0.4.9` on fresh clones, on an Apple M3 Ultra (macOS) and on Linux with an RTX 4090: all tests, the
+  conformance cases and device checks on every device of either machine, `ane` and `cuda` included, and
+  loom; on the M3 Ultra also the Lean build with its audit and 2,000 random programs per property.
+  Continuous integration on Linux, macOS and Windows. The verification of this release itself is in its
+  release notes on GitHub. The GPUs under Windows were not run; `0.3.26` was the last version verified
+  there.
 
 ## [0.4.7] - 2026-12-22
 

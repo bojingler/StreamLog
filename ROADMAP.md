@@ -369,8 +369,8 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
-each push after it raises the last number until `0.5.0`. One of them, `0.4.7`, is a release too:
-0.4 with TCP. The specification has versions of
+each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
+with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
 its own and is at v0.13.3 (2026-12-22, v0.13 of 2026-12-17 with errata E5 to E7 corrected):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
@@ -503,7 +503,7 @@ What 0.3 leaves:
   that the checker's eligibility implies the eligibility of the clauses is a stated
   hypothesis, accepted by the owner for the time being.
 
-## 0.4 — Systems that stay up, released as `0.4.0` and `0.4.7`
+## 0.4 — Systems that stay up, released as `0.4.0`, `0.4.7` and `0.4.10`
 
 *Opened:* services, pipelines, workflows, simulations, the orchestration of tools and
 assistants.
@@ -528,7 +528,8 @@ pipeline, the workflow, the hub, the circuit, the authorization service, the age
 *Outlook*, the soak and the exposure service. The evaluation of the skills is in
 `docs/evaluations/0.4.md`. `0.4.7` (CHANGELOG) added TCP to the module `host` and the two programs
 that waited for it, a key-value server under a supervisor and a program analysis that serves an
-editor. With them every program that 0.4 names runs.
+editor. With them every program that 0.4 names runs. `0.4.10` repairs a crash of every program with
+a predicate that takes a set of lists or trees, and values that hold one part many times.
 
 What 0.4 leaves:
 
