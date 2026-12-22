@@ -11,215 +11,93 @@ the specification version it implements. The specification keeps its own change 
 Only the current release keeps its details here: its own section, and the entries of the
 pushes since it under *Unreleased*. Everything before is compressed. At a release `0.x.0`,
 the entries of the pushes that led to it are compressed into its section, and the release
-before it shrinks to a summary with a link to the changelog at its tag. Nothing is lost:
-every detail remains with its commit, in the commit message and in this file as it stood
-at that commit.
+before it shrinks to a summary with a link to the changelog at its tag. A release within a
+series, such as `0.4.7`, has a section of its own and leaves that of `0.4.0` as it is. Nothing
+is lost: every detail remains with its commit, in the commit message and in this file as it
+stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.6` (2026-12-22), the sixth after the release `0.4.0`. It brings a program analysis
-that serves an editor, the last of the programs that 0.4 names, and makes a search through a
-set take linear time. `0.4.5` brought a key-value server and made the walk down a received list
-take linear time. `0.4.4` brought TCP to the library
-module `host`; it failed two tests on Windows and came to `main` only with `0.4.5`, which repairs
-them. `0.4.3` repaired that module; `0.4.2` took specification v0.13.3, which
-corrects erratum E7; `0.4.1` changed only the documents.
+Nothing yet.
 
-### Added (0.4.6)
+## [0.4.7] - 2026-12-22
 
-- **A program analysis that serves an editor** (`examples/knowledge/analysis-server.kl1`), on
-  TCP. The editor says what a file defines, uses and imports whenever it has changed, and asks
-  for undefined names, unused definitions, the uses of a definition, or everything undefined in
-  the project. The facts are a set value that one task holds; each connection has a worker that
-  takes the set as it is and asks its bulk query of it, so an answer is about one state of the
-  project, and several editors are served at a time. The answers follow from nine small rules, two
-  of them with negation; nobody keeps an index.
-- **`examples/knowledge/tools/facts.py`** stands in for an editor: it reads the facts of StreamLog
-  programs in the KL1 syntax. Over the library and the examples, 1,730 uses at the time, the server
-  finds one undefined name, and rightly: the table that `rdfs-rules.kl1` leaves to its includer.
-- **Its test** plays an editor that changes six files at random, imports in circles included, and
-  compares every answer with a plain computation of its own: 150 changes on the runtime, 50 with
-  the device `cores`, 8 on the reference machine. It catches a missing rule for indirect imports and
-  facts that stay when a file changes; both were injected.
+A release within 0.4: programs that serve over TCP, a repair of the host's library, and a
+runtime that no longer slows down with the size of the values it carries. With the two servers
+below, every program that 0.4 names runs (ROADMAP).
 
-### Fixed (0.4.6)
+Implements StreamLog Formal Specification v0.13.3, which corrects erratum E7 in the wording of
+Lemma 11; no rule, verdict or trace differs from v0.13.2. A program for `0.4.0` that calls the
+procedures of the library needs no change. As of `0.4.7`: 442 tests; 367 conformance cases on
+the parallel runtime, 357 on the reference machine; the Lean build 158 jobs and 7,296 constants
+(3,504 theorems), on the three standard axioms only.
 
-- **A search through a set takes time in its size, not in its square** (`streamlog-pim`,
-  `engine.rs`). Every return to the choice point of `member` copied all elements of the set.
-  Taking the facts of one file out of 16,000 took 5.7 s and takes 0.03 s on the M4 Max with other
-  work on it; again the factor is the result. The bulk engine was not concerned. Found with the
-  analysis server. Test: `a_search_through_a_large_set_copies_none_of_it`.
-- **A task carries a large value at no cost** (`streamlog-core`, `term.rs`). In a program whose
-  channels have ends, the runtime looks after every step for the names that the task still
-  holds, and it walked through every value the task had, however large. The arguments of a term now
-  know whether a name or a variable occurs in them, and a value without one is passed by at
-  once. A task that carries a set of 10,000 numbers through 20,000 rounds took 1.4 s and takes
-  0.06 s, measured as above. The reference machine substitutes by the same knowledge. Test:
-  `a_large_value_costs_nothing_at_the_steps_that_only_carry_it`, for a list and for a set.
+**If a program uses the module `host` inside groups that can fail, take this version instead of
+`0.4.0`** (*Fixed*, first item).
 
-### Added (0.4.5)
+It brings together the pushes `0.4.1` to `0.4.6` of 2026-12-22, compressed below, each item with
+the version it came in. In full they are in the commits and in the changelog of `0.4.6`, the last
+push before the release:
+[`69d00d9`](https://github.com/bojingler/StreamLog/blob/69d00d973c3a5e62619c7417ba96dc37e650f28f/CHANGELOG.md).
 
-- **A key-value server under a supervisor** (`examples/kv-server.kl1`), one of the programs that
-  0.4 names (ROADMAP): `put`, `get`, `del` and `list`, a line each. Every connection has a worker
-  in a group of its own; the store is a task outside these groups; the supervisor numbers the
-  connections and says when one opens, closes or fails. `kill?n` on standard input makes a
-  worker fail.
-- **Its fault test** (`crates/streamlog/tests/servers.rs`): eight clients at work, each keeping
-  its own books, while 60 workers are killed at random moments, with four workers of the runtime
-  and with one. Every `put` and `del` that was answered is kept; only the clients of killed
-  workers see their connections end; no other worker fails. It catches a store that answers
-  outside a group, and one that loses a `put` it has answered: both were injected, and each was
-  caught in three runs of three. The server also runs on the reference machine, and a recorded
-  run with a kill replays.
+### Added
 
-### Fixed (0.4.5)
+- **TCP** (`0.4.4`; `docs/syntax.md`, *TCP*). The module `host` has `listen`, `connect`, `accept`,
+  `receive`, `receive_line`, `send`, `send_line` and `finish`. A listener or a connection closes by
+  itself when no task holds it any more, so a worker that ends, fails or is removed with its group
+  closes its connection. Every request that can wait has a time limit, after which the reply is
+  `host::late` and nothing is lost. Addresses are granted with `--allow-listen` and
+  `--allow-connect`; `--max-connections` (256) limits how many are open. A run that uses the
+  network can be recorded, and replays without one. Text in UTF-8 only, and no encryption.
+- **A key-value server under a supervisor** (`0.4.5`; `examples/kv-server.kl1`). Its test kills 60
+  workers at random moments while eight clients work: every `put` that was answered is kept, and
+  only the clients of killed workers notice.
+- **A program analysis that serves an editor** (`0.4.6`; `examples/knowledge/analysis-server.kl1`,
+  with `tools/facts.py` in the editor's place): undefined names, unused definitions and the uses of
+  a definition, from rules with negation over the facts as they are at that moment. Its test
+  changes a project at random and compares every answer with a computation of its own.
 
-- **A walk down a list that came as a value takes time in its length, not in its square**
-  (`streamlog-core`, `Term`). A list from a message, a future, the environment or a built-in such
-  as `set::to_list` was copied from each element on as a program took it apart. Terms now share
-  their arguments, and a copy of a term counts a reference. The library's maps walk such lists:
-  400 calls of `mapkit::put` on a map of 800 keys took 10.6 s and take 0.17 s, on the M4 Max with
-  other work on it, so the factor and not the times is the result. Found with the key-value
-  server. Tests: `a_walk_down_a_received_list_copies_no_rest_of_it`,
-  `copies_share_their_arguments`.
+### Changed
 
-  A term that holds the same part many times is now small in memory, and its size as a tree can
-  be exponential in it: `node(t, t)` again and again. Whatever looks at all of a term (sending
-  it, printing it, the validator of the reference machine) still takes the time of the tree,
-  where before a copy had met the memory limit.
-- **TCP on Windows** (`crates/streamlog/src/net.rs`, `streamlog-signal`). A connection that was
-  let go of kept its place, its socket and two threads for up to two minutes when the other
-  side neither read nor closed, since Windows does not end a read or write that is blocked when
-  the connection is shut down; now they are cancelled (`CancelIoEx`). And a long text was sent
-  in one write, which Windows takes whole although nobody reads, so that `host::send` was done
-  before its time limit; now it is written in pieces of 64 KiB. Found by CI; a test of its own
-  checks the first (`crates/streamlog-signal/tests/unblock.rs`).
+- **Specification v0.13.3** (`0.4.2`). The proofs have the new regression case R40 and the added
+  sentence of Lemma 11. All seven errata found so far are corrected.
+- Terms share their arguments (`0.4.5`). A term that holds the same part many times is small in
+  memory, while whatever looks at all of it still takes the time of the whole tree
+  (`docs/syntax.md`, *Memory*).
 
-### Added (0.4.4)
+### Fixed
 
-- **TCP** (`docs/syntax.md`, *TCP*; `lib/host.kl1`, `crates/streamlog/src/net.rs`). The module
-  `host` has `listen`, `connect`, `accept`, `receive`, `receive_line`, `send`, `send_line` and
-  `finish`, answered by `run` and `ref run`. A listener or a connection is a send end, and the
-  host closes it when no task holds it any more: a worker that ends, fails or is removed with
-  its group closes its connection, and there is no `close`. Every request that can wait has a
-  time limit, after which the reply is `host::late` and nothing is lost. Text only, in UTF-8.
-  No encryption. No dependency was added.
-- **`--allow-listen <address:port>`, `--allow-connect <host:port>`** grant addresses, each
-  repeatable, and **`--max-connections <n>`** (256) limits how many are open.
-- A run that uses the network can be recorded, and replays without one.
-- Tests with real sockets on the loopback interface (`crates/streamlog/tests/net.rs`): an echo
-  server whose workers fail while others go on, a recorded server and its replay, grants, 32 MiB
-  to a program that does not receive, places that are free again, time limits, and a signal. The
-  library's own test gives the host's replies as inputs (`lib/tests/tcp.kl1`). The programming
-  skill has a server as idiom 16.
+- **The host survives its clients** (`0.4.3`). When a group removed a task that was waiting for a
+  reply of the host, the module's server failed with it, and every other task lost the clock,
+  timers, files and the rest. This concerns `0.3.14` to `0.4.2`, the release `0.4.0` included.
+- **Time that grew with the square of the size, or with the length of the run.** No result was
+  wrong:
+  - a server slowed down with every connection it had served, in programs with channel ends or
+    groups (`0.4.4`);
+  - a walk down a list that came in a message or from a built-in copied the rest of the list at
+    every element (`0.4.5`);
+  - a search through a set with `member` copied the set at every element (`0.4.6`);
+  - a task that carried a large value paid for its size at every step, in programs with channel
+    ends (`0.4.6`).
 
-### Fixed (0.4.4)
+### Measured
 
-- **A server no longer slows down with every connection it has served** (`streamlog-pim`,
-  `Shared::resolve`). In a program with ends or groups, a future that a task had waited for
-  stayed on the list of resources that the runtime visits whenever a task lets go of a name,
-  until the next collection, up to 65,536 resources later. The cost of a round so grew with the
-  number of rounds before it. A resolved future leaves the list at once. No result was wrong.
-  Found with many short connections one after the other. Test:
-  `what_settling_visits_does_not_grow_with_the_run`.
+On an M4 Max with other work on it, so the factors are the result and not the times:
 
-### Fixed (0.4.3)
+| | before | after |
+| --- | --- | --- |
+| 400 calls of `mapkit::put` on a map of 800 keys | 10.6 s | 0.17 s |
+| the facts of one file out of 16,000 | 5.7 s | 0.03 s |
+| a set of 10,000 numbers carried through 20,000 rounds | 1.4 s | 0.06 s |
 
-- **The host survives its clients** (`lib/host.kl1`). A task that a group removed while it
-  waited for a reply of the host took the module's server with it: the server's reply went to
-  a channel nobody could receive from, that send failed, and the server failed with it. Every
-  other task then lost the clock, timers, files and the rest, with `closed` or
-  `poisoned(closed)`. The task that was to fetch the reply went with the client too, so one
-  reply was left unread. Now the server fetches the replies itself and hands each over in a
-  group of its own; a reply that finds nobody shows as `caught(closed)`. A timer whose task was
-  removed is cancelled, so that it does not keep the run going. This concerns `0.3.14`
-  to `0.4.2`, the release `0.4.0` included, and programs that use the host inside groups that
-  can fail. Found while designing TCP. Test:
-  `a_client_removed_while_it_waits_leaves_the_host_to_the_others`, on both machines, with
-  quiescent and eager inputs. The types of the messages between the module's tasks changed
-  (`host::put`, `host::entry`), and `host_out` can carry `host::hang_up(n)`; a program that calls
-  the module's procedures needs no change.
+A server that took 8,000 connections one after the other stayed at 46 MiB (`0.4.4`).
 
-### Verified (0.4.6)
+### Verified
 
-- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 442 tests; 367 conformance
-  cases on the parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the
-  model check of the wake protocol. No device or proof changed; CUDA was not run.
-
-### Verified (0.4.5)
-
-- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 439 tests; 367 conformance
-  cases on the parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the
-  model check of the wake protocol. `streamlog bench` before and after the change of the terms,
-  three times in turn: no difference beyond that between runs. Tests on Windows and Linux run in
-  CI. No proof changed; CUDA was not run.
-
-### Verified (0.4.4)
-
-- On the M4 Max, 2026-12-22: formatting and lints; 433 tests; 367 conformance cases on the
-  parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the model check of the
-  wake protocol. A server of the programming skill took 8,000 connections one after the other,
-  with quiescent and with eager inputs: its memory rose to 46 MiB and stayed there, and no
-  thread or socket was left. No device or proof changed; CUDA was not run.
-
-### Verified (0.4.3)
-
-- On the M4 Max, 2026-12-22: formatting and lints; 421 tests; 367 conformance cases on the
-  parallel runtime, 357 on the reference machine. No engine, device or proof changed.
-
-### Verified (0.4.2)
-
-- On the M4 Max, 2026-12-22: formatting and lints; 420 tests; 367 conformance cases on the
-  parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the Lean build, the
-  proof scan and the audit of the axioms.
-
-### Changed (0.4.2)
-
-- **Specification v0.13.3** (2026-12-22), which corrects erratum E7 (`spec/ERRATA.md`; register
-  C44). Lemma 11 says which names a step can make reachable. It forgot the channels of `Ext`
-  that the body of a procedure mentions and that no task held before; they are now its third
-  case, with the new regression case R40. The stability of closed and abandoned channels
-  follows as before. No rule, verdict or trace changes, so no machine does. All seven errata
-  found so far are corrected. `streamlog --version` names v0.13.3.
-- **Proofs**: the Lean statement of Lemma 11 had the third case from the start, and the
-  statement of the specification now agrees with it. New: R40 on the step with its settling
-  (`RegressionDyn13`, where the counterexample of E7 was), and the lemma's added sentence, that
-  a channel of `Ext` is neither closed nor abandoned (`ext_not_closed`, `ext_not_closed_wt`).
-  158 jobs, 7,296 constants, 3,504 theorems, on the three standard axioms only.
-- Test: R40 on the reference machine (`crates/streamlog-psi/tests/v013.rs`).
-
-### Fixed (0.4.2)
-
-- `conformance/README.md` still said that the machines do not run the programs of v0.13; they
-  do since `0.3.8` and `0.3.11`.
-
-### Verified (0.4.1)
-
-- `0.4.0` (`6397d5b`) on fresh clones, each with a target directory of its own, on
-  2026-12-22:
-  - on an Apple M3 Ultra (macOS), ended at 02:31: formatting, lints and the build; 419 tests;
-    the 367 conformance cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`,
-    `metal`, `opencl`, `ane` and `xpu`, 357 on the reference machine; `device check` on each
-    device (`xpu` 1,200 rounds); the generated programs on every device (18 tests); the Lean
-    build (158 jobs), the proof scan and the audit of all 7,291 constants, on the three
-    standard axioms only; the 24 loom programs;
-  - there too the heavy property runs (`STREAMLOG_PROPERTY_RUNS=2000`,
-    `STREAMLOG_PIM_REPEATS=50`): 419 passed, 0 failed;
-  - on Linux with an RTX 4090, ended at 02:18: 417 tests; the same cases on the parallel
-    runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`; the device
-    checks, the generated programs and loom;
-  - both clones unchanged afterwards.
-
-  Continuous integration was green on all five checks: the tests on Linux, macOS and
-  Windows, loom and the Lean build. The GPUs under Windows were not run; `0.3.26` was the
-  last version verified there.
-
-### Changed (0.4.1)
-
-- `0.4.0` is released on GitHub (tag `v0.4.0`) with its five packages and their checksums; the
-  README names the releases that have them.
-- The page at <https://bojingler.github.io/StreamLog/> is that of `0.4.0`, with specification
-  v0.13.2 (README, *In the browser*).
+- Each push on the M4 Max and by continuous integration on Linux, macOS and Windows; `0.4.4`
+  failed two tests on Windows and came to `main` only with `0.4.5`, which repairs them. The code of
+  the GPU devices has not changed since `0.4.0`. The verification of this release on fresh clones, GPUs
+  included, is in its release notes on GitHub and in the entry of the next push.
 
 ## [0.4.0] - 2026-12-22
 

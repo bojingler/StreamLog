@@ -369,7 +369,8 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
-each push after it raises the last number until `0.5.0`. The specification has versions of
+each push after it raises the last number until `0.5.0`. One of them, `0.4.7`, is a release too:
+0.4 with TCP. The specification has versions of
 its own and is at v0.13.3 (2026-12-22, v0.13 of 2026-12-17 with errata E5 to E7 corrected):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
@@ -502,7 +503,7 @@ What 0.3 leaves:
   that the checker's eligibility implies the eligibility of the clauses is a stated
   hypothesis, accepted by the owner for the time being.
 
-## 0.4 — Systems that stay up, released as `0.4.0`
+## 0.4 — Systems that stay up, released as `0.4.0` and `0.4.7`
 
 *Opened:* services, pipelines, workflows, simulations, the orchestration of tools and
 assistants.
@@ -525,7 +526,9 @@ rests on: a request whose answer is a future is never lost. It promises an owner
 answer, so a deadline still needs a timer. The programs of the release are in `examples/`: the
 pipeline, the workflow, the hub, the circuit, the authorization service, the agent of the
 *Outlook*, the soak and the exposure service. The evaluation of the skills is in
-`docs/evaluations/0.4.md`.
+`docs/evaluations/0.4.md`. `0.4.7` (CHANGELOG) added TCP to the module `host` and the two programs
+that waited for it, a key-value server under a supervisor and a program analysis that serves an
+editor. With them every program that 0.4 names runs.
 
 What 0.4 leaves:
 
@@ -533,10 +536,8 @@ What 0.4 leaves:
   steps observable; freedom from deadlock as a check one asks for (§6, item 1a), to be
   designed on the channels of v0.13 in a version of its own; and a deadline on a group, a
   question for v0.14: today a deadline is a timer of the host that races the work.
-- **The host.** TCP is there since `0.4.4` (*Decided*, item 41), and the two programs
-  that waited for it: the key-value server under a supervisor since `0.4.5`, and the program
-  analysis that serves an editor since `0.4.6`. With them every program that 0.4 names runs.
-  Bytes that are no text cannot be sent or received yet. A C interface, the hardest thing here
+- **The host.** TCP carries text (*Decided*, item 41): bytes that are no text cannot be sent
+  or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
 - **Tools.** The replay of programs with v0.13's features remembers every state it tries: a

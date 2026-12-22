@@ -88,11 +88,11 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.6`, six versions after the fourth alpha release `0.4.0`, implementing specification
-v0.13.3: its checker, the reference machine and the parallel runtime run all of it,
-`explain` and `@gpu all` cover the rules of v0.12 on every device, and the process layer is
-proved: Lemma 11 and Theorems 1 to 3 hold for v0.13 as for v0.12 (`streamlog --version`
-names the build). An alpha release `0.x.0`
+Version `0.4.7`, a release within the fourth alpha series `0.4`: `0.4.0` with TCP, two servers and
+a repaired host library. It implements specification v0.13.3: its checker, the reference
+machine and the parallel runtime run all of it, `explain` and `@gpu all` cover the rules of
+v0.12 on every device, and the process layer is proved: Lemma 11 and Theorems 1 to 3 hold for
+v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release
 promises that what the tools accept is sound as far as we know and that the build can be
 named; Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a
 program that is accepted keeps its meaning.
