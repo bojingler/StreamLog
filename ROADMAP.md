@@ -370,7 +370,7 @@ through the control room and the laboratory.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. The specification has versions of
-its own and is at v0.13.2 (2026-12-17, v0.13 of the same day with errata E5 and E6 corrected):
+its own and is at v0.13.3 (2026-12-22, v0.13 of 2026-12-17 with errata E5 to E7 corrected):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
@@ -529,11 +529,10 @@ pipeline, the workflow, the hub, the circuit, the authorization service, the age
 
 What 0.4 leaves:
 
-- **In the specification.** Erratum E7 (Lemma 11 does not name the channels of `Ext`), for its
-  author. A budget for groups, which counted in steps would make internal steps observable;
-  freedom from deadlock as a check one asks for (§6, item 1a), to be designed on the channels
-  of v0.13 in a version of its own; and a deadline on a group, a question for v0.14: today a
-  deadline is a timer of the host that races the work.
+- **In the specification.** A budget for groups, which counted in steps would make internal
+  steps observable; freedom from deadlock as a check one asks for (§6, item 1a), to be
+  designed on the channels of v0.13 in a version of its own; and a deadline on a group, a
+  question for v0.14: today a deadline is a timer of the host that races the work.
 - **The host.** TCP comes in 0.4.x, granted by `--allow-net`, for it brings connection
   lifetimes, partial reads and eager inputs all at once. With it come two programs that 0.4
   names: a key-value server under a supervisor, with workers killed by fault injection, and a

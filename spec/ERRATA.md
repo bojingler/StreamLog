@@ -172,4 +172,7 @@ empty queue of a closed one, hold as stated. The Lean statement (`lemma11`,
 corollaries are proved from it as the specification states them. A possible wording: "…
 is in `reach(S)`, is a name allocated by the step, or is a name of `Ext`."
 
-**Status.** To be reported to the author with W6 slice 4b (register C44).
+**Status.** Reported to the author on 2026-12-18 (register C44), and **corrected in v0.13.3**
+on 2026-12-22 (Appendix A, *Correction in v0.13.3*): the names of `Ext` are the third case of
+the statement, with the reason why they do not concern its consequences, and the example
+above is the regression case R40 (§4.5). No rule, verdict or trace changes.

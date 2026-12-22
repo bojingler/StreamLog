@@ -1,5 +1,5 @@
 /-
-StreamLog v0.13.2, §4.5: the regression cases R35 to R39 about the dynamics of v0.13, as
+StreamLog v0.13.3, §4.5: the regression cases R35 to R40 about the dynamics of v0.13, as
 tests of the definitions of `Dynamic13` before any proof about them. R36's typing half
 (the message as the owner of `φ!`) belongs to the configuration typing of v0.13 and comes
 with Theorem 1; its dynamic half is here.
@@ -14,6 +14,8 @@ with Theorem 1; its dynamic half is here.
   steps, and the group's future is resolved by the settling of the R-KILL step, not before.
 * R39: on a channel that is abandoned but not plainly abandoned both R-SEND and
   R-SEND-GONE apply; on a plainly abandoned one only R-SEND-GONE.
+* R40: R-PROC makes a channel of `Ext` reachable that no task held and that the step did not
+  allocate: the third case of Lemma 11 (erratum E7).
 -/
 import StreamLog.Dynamic13
 import StreamLog.Regression
@@ -480,12 +482,13 @@ example : ¬ ∃ ℓ Φ' M' t', LStep13 P13 S' (Others13 S' 0) ⟨Q₀, .run⟩ 
 
 end R39
 
-/-! ### E7: a procedure body brings a name of `Ext` (`spec/ERRATA.md`)
+/-! ### R40
 
-`emit(n) :- out⟨n⟩ . 0`: before R-PROC no task holds `out`, after it the task does. `out`
-is not allocated by the step: Lemma 11 needs `Ext` as a third case. -/
+`emit(n) :- out⟨n⟩ . 0`: before R-PROC no task holds `out`, after it the task does, although
+the step allocated nothing. Lemma 11 allows this as its third case. The lemma of v0.13.2 did
+not have it (erratum E7, `spec/ERRATA.md`), and it was false for this step. -/
 
-namespace E7
+namespace R40
 
 def P' : Program :=
   { P13 with procVariant := fun q ys B => q = .plain "emit" ∧ ys = [n₀] ∧ B = emitBody }
@@ -499,8 +502,11 @@ theorem step : Rule13 P' S .tau 0 S'' :=
   .local rfl (fun ⟨_, _, _, h, _⟩ => by cases h)
     (.proc ⟨rfl, rfl, rfl⟩ (by decide) (fun c hc => by simp [emitBody, Proc.bn] at hc))
 
+/-- The step of the machine: R-PROC, then settling. -/
+theorem tstep : TStep13 P' S .tau 0 (settle S'') := ⟨S'', step, rfl⟩
+
 /-- After the step the task holds `out` ... -/
-theorem reach_out : Reach S'' out := .proc (i := 0) rfl (by decide)
+theorem reach_out : Reach (settle S'') out := .proc (i := 0) rfl (by decide)
 
 /-- ... which no task held before, and which the step did not allocate. -/
 theorem no_reach (n : Name) : ¬ Reach S n := by
@@ -516,9 +522,15 @@ theorem no_reach (n : Name) : ¬ Reach S n := by
 example : ¬ (Reach S out ∨ Unalloc13 P' S out) := fun h =>
   h.elim (no_reach out) (fun hu => absurd hu.2.2.2 (by decide))
 
+/-- It is the third case of the lemma ... -/
 example : P'.D.ext out ≠ none := by decide
 
-end E7
+/-- ... and it does not concern what follows from it: `out` has no mailbox. -/
+example : ¬ Closed (settle S'') out ∧ ¬ Abandoned (settle S'') out := by
+  have hM : (settle S'').M out = none := rfl
+  exact ⟨fun ⟨_, h, _⟩ => (by rw [hM] at h; cases h), fun ⟨_, h, _⟩ => (by rw [hM] at h; cases h)⟩
+
+end R40
 
 end RD13
 

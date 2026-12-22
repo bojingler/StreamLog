@@ -17,8 +17,34 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.4.1` (2026-12-22), the first push after the release `0.4.0`. Only the documents
-change.
+Version `0.4.2` (2026-12-22), the second push after the release `0.4.0`; `0.4.1` came before
+and changed only the documents. `0.4.2` takes specification v0.13.3, which corrects erratum E7.
+
+### Verified (0.4.2)
+
+- On the M4 Max, 2026-12-22: formatting and lints; 420 tests; 367 conformance cases on the
+  parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the Lean build, the
+  proof scan and the audit of the axioms.
+
+### Changed (0.4.2)
+
+- **Specification v0.13.3** (2026-12-22), which corrects erratum E7 (`spec/ERRATA.md`; register
+  C44). Lemma 11 says which names a step can make reachable. It forgot the channels of `Ext`
+  that the body of a procedure mentions and that no task held before; they are now its third
+  case, with the new regression case R40. The stability of closed and abandoned channels
+  follows as before. No rule, verdict or trace changes, so no machine does. All seven errata
+  found so far are corrected. `streamlog --version` names v0.13.3.
+- **Proofs**: the Lean statement of Lemma 11 had the third case from the start, and the
+  statement of the specification now agrees with it. New: R40 on the step with its settling
+  (`RegressionDyn13`, where the counterexample of E7 was), and the lemma's added sentence, that
+  a channel of `Ext` is neither closed nor abandoned (`ext_not_closed`, `ext_not_closed_wt`).
+  158 jobs, 7,296 constants, 3,504 theorems, on the three standard axioms only.
+- Test: R40 on the reference machine (`crates/streamlog-psi/tests/v013.rs`).
+
+### Fixed (0.4.2)
+
+- `conformance/README.md` still said that the machines do not run the programs of v0.13; they
+  do since `0.3.8` and `0.3.11`.
 
 ### Verified (0.4.1)
 

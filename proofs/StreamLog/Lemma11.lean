@@ -1,20 +1,19 @@
 /-
-StreamLog v0.13.2, §4.2: **Lemma 11 (Reachable names only shrink)**.
+StreamLog v0.13.3, §4.2: **Lemma 11 (Reachable names only shrink)**.
 
 If `S —ℓ→ S'` is a step (a rule followed by settling), every name of `reach(S')` is in
 `reach(S)`, or was not allocated in `S` (the step allocated it: the `c` of R-NEWC with its
-two ends, or the `φ` of R-NEWF), or is a name of `Ext` (`lemma11`). Hence a channel that is
+two ends, or the `φ` of R-NEWF), or is a name of `Ext` (`lemma11`). A channel of `Ext` has no
+mailbox and is neither closed nor abandoned (`ext_not_closed`). Hence a channel that is
 closed in `S` is closed in `S'` (`lemma11_closed`), one that is abandoned stays abandoned
 (`lemma11_abandoned`), and a closed channel with an empty queue keeps an empty queue
 (`lemma11_closed_empty`).
 
 ## Readings and hypotheses
 
-* **`Ext` names.** The specification says "in `reach(S)` or allocated by the step". A
-  procedure body may name a channel of `Ext` that no task held before R-PROC (`emit(n) :-
-  out⟨n⟩ . 0`), so the mechanized statement admits the names of `Ext` as a third case. It
-  changes none of the consequences: a channel of `Ext` has no mailbox and is never closed
-  or abandoned.
+* **`Ext` names.** A procedure body may name a channel of `Ext` that no task held before
+  R-PROC (`emit(n) :- out⟨n⟩ . 0`; §4.5, R40). This proof found that the statement of v0.13.2
+  forgot them (erratum E7); since v0.13.3 they are its third case, as here.
 * **`State13.NamesOk`**, the parts of `Δ ⊢ S` (§4.1) that the proof uses, to be derived from
   the configuration typing of v0.13 (W6 slice 4c): the names of `Ext` are neither futures
   nor channels nor ends (`dom M ∩ Ext = ∅`; `Ext` holds channels), and the names of a
@@ -620,6 +619,13 @@ theorem lemma11_abandoned (hP : P.NamesOk) (hS : S.NamesOk P) (h : TStep13 P S �
   intro cp cm he' hr
   rw [he] at he'
   exact hncm cp cm he' (reach_back hP hS h hM (Or.inr ⟨cp, cm, he', Or.inr rfl⟩) hr)
+
+/-- A channel of `Ext` has no mailbox, so it is neither closed nor abandoned: the third case
+of Lemma 11 does not concern its consequences. -/
+theorem ext_not_closed (hS : S.NamesOk P) {c : Name} (hc : P.D.ext c ≠ none) :
+    ¬ Closed S c ∧ ¬ Abandoned S c := by
+  have hM := (hS.ext c hc).2.1
+  exact ⟨fun ⟨_, h, _⟩ => (by rw [hM] at h; cases h), fun ⟨_, h, _⟩ => (by rw [hM] at h; cases h)⟩
 
 open Classical in
 /-- A closed channel with an empty queue keeps an empty queue: a message enters a queue only

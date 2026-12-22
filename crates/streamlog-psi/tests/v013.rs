@@ -1,4 +1,4 @@
-//! Specification v0.13 on the reference machine: the regression cases R35–R38 of §4.5, and
+//! Specification v0.13 on the reference machine: the regression cases R35–R40 of §4.5, and
 //! mutations of the validator for the owners that v0.13 adds (the messages in the queues
 //! and the groups, §4.1).
 
@@ -251,6 +251,26 @@ fn r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach() {
     // B46: without the bind, `c` is plainly abandoned from the start; only R-SEND-GONE.
     let b46 = "Ext: out : ch(int)\nmain = (νc:int, 1) c⁺⟨1⟩ . out⟨0⟩ . 0";
     assert_eq!(every_trace(b46), (vec!["err(closed) ✓".to_string()], false));
+}
+
+#[test]
+fn r40_a_procedure_body_brings_a_channel_of_ext_that_no_task_held() {
+    // §4.5, R40 (v0.13.3, erratum E7): the third case of Lemma 11. `out` is reachable after
+    // R-PROC, although it was not before and the step allocated nothing.
+    let prog = load("Ext: out : ch(int)\nproc emit : +int\nemit(n) :- out⟨n⟩ . 0\nmain = emit(1) . 0");
+    let machine = Machine::new(&prog).unwrap();
+    let mut state = machine.initial();
+    let id = state.tasks.keys().next().unwrap().clone();
+    assert_eq!(machine.enabled(&state, &id), Enabled::Step(Rule::Proc));
+    assert!(reach(&state).is_empty(), "no process mentions out");
+    machine.step(&mut state, &id, None).unwrap();
+    validate(&machine, &state).unwrap();
+    let out = Name::Ext(streamlog_core::Symbol::new("out"));
+    assert_eq!(reach(&state).into_iter().collect::<Vec<_>>(), [(out, None)], "the body mentions it");
+    assert!(
+        state.mailboxes.is_empty() && state.futures.is_empty(),
+        "nothing was allocated, and out has no mailbox"
+    );
 }
 
 #[test]

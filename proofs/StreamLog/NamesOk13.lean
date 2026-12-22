@@ -1,5 +1,5 @@
 /-
-StreamLog v0.13.2: the hypotheses of Lemma 11 derived from the configuration typing.
+StreamLog v0.13.3: the hypotheses of Lemma 11 derived from the configuration typing.
 
 `State13.NamesOk` holds in every well-typed state of v0.13 (`WTW13U.namesOk`): the names of
 `Ext` are channels, so no future, channel or end of the state has one; and the names of a
@@ -858,6 +858,11 @@ theorem lemma11_closed_wt (hP : P.Ok) (hB : P.BulkNames) (h : WT13 P Δ S)
 theorem lemma11_abandoned_wt (hP : P.Ok) (hB : P.BulkNames) (h : WT13 P Δ S)
     (hs : TStep13 P S ℓ i S') {c : Name} (hc : Abandoned S c) : Abandoned S' c :=
   lemma11_abandoned (Program.namesOk hP hB) (h.namesOk hP) hs hc
+
+/-- A channel of `Ext` is neither closed nor abandoned in any well-typed state. -/
+theorem ext_not_closed_wt (hP : P.Ok) (h : WT13 P Δ S) {c : Name} (hc : P.D.ext c ≠ none) :
+    ¬ Closed S c ∧ ¬ Abandoned S c :=
+  ext_not_closed (h.namesOk hP) hc
 
 end Lemma11WT
 
