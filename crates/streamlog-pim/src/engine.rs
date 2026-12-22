@@ -163,6 +163,32 @@ fn outputs(b: &Builtin, args: &[TermId]) -> Vec<TermId> {
     b.params.iter().zip(args).filter(|((m, _), _)| *m == Mode::Out).map(|(_, a)| *a).collect()
 }
 
+/// The completions of a built-in at a choice point.
+enum Completions {
+    /// Those of `member`: the elements of its set, which every return to the choice point looks
+    /// at where they are. (Until 0.4.6 each return copied all of them, and a search through a
+    /// set took the square of its size.)
+    Elements(Arc<[Term]>),
+    Rows(Vec<Vec<Term>>),
+}
+
+impl Completions {
+    fn len(&self) -> usize {
+        match self {
+            Completions::Elements(elems) => elems.len(),
+            Completions::Rows(rows) => rows.len(),
+        }
+    }
+
+    /// The values of the outputs in the completion `i`.
+    fn get(&self, i: usize) -> &[Term] {
+        match self {
+            Completions::Elements(elems) => std::slice::from_ref(&elems[i]),
+            Completions::Rows(rows) => &rows[i],
+        }
+    }
+}
+
 /// The elements of the set value that the term denotes, if it denotes one.
 fn elements(code: &Code, store: &Store, set: TermId, base: u32) -> Option<Arc<[Term]>> {
     let of = |t: &Term| match t {
@@ -307,14 +333,14 @@ impl Search {
                     // S-BUILTIN for a built-in with several completions: one branch per
                     // completion, in ascending canonical order. For `member` the
                     // completions are the elements of the set, read where they are.
-                    let completions: Arc<[Vec<Term>]> = match (b.name, args.as_slice()) {
+                    let completions = match (b.name, args.as_slice()) {
                         (MEMBER, [_, set]) => elements(code, store, *set, top.base)
-                            .map(|elems| elems.iter().map(|v| vec![v.clone()]).collect())
-                            .unwrap_or_else(|| Arc::from(Vec::new())),
-                        _ => inputs(code, store, b, args, top.base)
-                            .and_then(|vs| b.completions(&vs).ok())
-                            .map(Arc::from)
-                            .unwrap_or_else(|| Arc::from(Vec::new())),
+                            .map_or(Completions::Rows(Vec::new()), Completions::Elements),
+                        _ => Completions::Rows(
+                            inputs(code, store, b, args, top.base)
+                                .and_then(|vs| b.completions(&vs).ok())
+                                .unwrap_or_default(),
+                        ),
                     };
                     let outs: Vec<TermId> = outputs(b, args);
                     let mark = store.trail.len();
@@ -322,7 +348,7 @@ impl Search {
                     while i < completions.len() {
                         if outs
                             .iter()
-                            .zip(&completions[i])
+                            .zip(completions.get(i))
                             .all(|(o, v)| store.unify_value(code, *o, top.base, v))
                         {
                             break;

@@ -1,0 +1,231 @@
+% A program analysis that serves an editor, on TCP.
+%
+% The editor tells the server what each file of a project defines, uses and imports, again
+% whenever a file has changed, and asks what follows from that for the project: names that are
+% defined nowhere, definitions that nobody uses, the places where a definition is used. A change
+% in one file changes the answers for others; the rules say how, and nobody keeps an index.
+%
+% The facts of a file, a line each (a line number of the file comes first, and the name of a file
+% last, since it may have spaces):
+%
+%   begin <file>
+%   define <line> <name>
+%   use <line> <name>
+%   import <file>
+%   end                       ok: these are the facts of the file now, in place of those before
+%   forget <file>             ok: the file is gone
+%
+% The questions, whose answers are `found <n>` and then n lines, in order:
+%
+%   undefined <file>          <line> <name>          used in the file, and visible from it nowhere
+%   unused <file>             <line> <name>          defined in the file, and used nowhere
+%   uses <name> <file>        <line> <file>          where that definition in that file is used
+%   problems                  <line> <name> <file>   what is undefined in the whole project
+%
+% From a file its own definitions are visible and those of the files that it imports, directly
+% or through others.
+%
+% What the server knows is a set value that one task holds. A worker takes the set as it is at
+% that moment and asks its bulk query of it, on the runtime's device (`--device`), at the same
+% time as the workers of other editors; a change that comes meanwhile makes another set, so an
+% answer is about one state of the project. Between `begin` and `end` the worker collects the
+% facts, so nobody sees half a file. A worker that fails closes its connection and harms nobody
+% (specification v0.13; the server's shape is that of kv-server.kl1).
+%
+%   streamlog run examples/knowledge/analysis-server.kl1 --allow-listen 127.0.0.1:7001 --inputs eager
+%   python3 examples/knowledge/tools/facts.py lib/*.kl1 examples/*.kl1 | nc 127.0.0.1 7001
+%
+% `tools/facts.py` stands in for the editor: it reads the facts from StreamLog programs. The test
+% suite plays an editor that changes a project at random and compares every answer with its own
+% (`crates/streamlog/tests/servers.rs`).
+
+:- include(host).
+
+% ---- What is known, and what follows ---------------------------------------------------------
+
+% A file defines or uses a name in a line, or imports another file.
+:- data fact = defines(string, string, int) | uses(string, string, int) | imports(string, string).
+
+:- pred reaches(+set(fact), -string, -string).
+reaches(W, F, G) :- member(imports(F, G), W).
+reaches(W, F, H) :- member(imports(F, G), W), reaches(W, G, H).
+
+% The definition of N in the file G is visible from the file F.
+:- pred visible(+set(fact), -string, -string, -string).
+visible(W, F, N, F) :- member(defines(F, N, _), W).
+visible(W, F, N, G) :- reaches(W, F, G), member(defines(G, N, _), W).
+
+:- pred seen(+set(fact), -string, -string).
+seen(W, F, N) :- visible(W, F, N, _).
+:- pred undefined(+set(fact), -string, -string, -int).
+undefined(W, F, N, L) :- member(uses(F, N, L), W), not seen(W, F, N).
+
+% The definition of N in the file G is used in the file F, in the line L.
+:- pred used(+set(fact), -string, -string, -string, -int).
+used(W, G, N, F, L) :- member(uses(F, N, L), W), visible(W, F, N, G).
+:- pred needed(+set(fact), -string, -string).
+needed(W, G, N) :- used(W, G, N, _, _).
+:- pred unused(+set(fact), -string, -string, -int).
+unused(W, G, N, L) :- member(defines(G, N, L), W), not needed(W, G, N).
+
+% The facts of other files than F.
+:- pred others(+set(fact), +string, -fact).
+others(W, F, defines(G, N, L)) :- member(defines(G, N, L), W), G \== F.
+others(W, F, uses(G, N, L)) :- member(uses(G, N, L), W), G \== F.
+others(W, F, imports(G, H)) :- member(imports(G, H), W), G \== F.
+
+% ---- The task that holds it ------------------------------------------------------------------
+
+:- data ask = replace(string, set(fact), snd(set(fact))) | now(snd(set(fact))).
+
+:- proc known(+rcv(ask), +set(fact)).
+known(In, W) :- on In ? A then serve(A, In, W) else true.
+:- proc serve(+ask, +rcv(ask), +set(fact)).
+serve(replace(F, New, R), In, W) :-
+    Rest = all(X : others(W, F, X)), once set::union(Rest, New, W1), answer(R, W1, In).
+serve(now(R), In, W) :- answer(R, W, In).
+% The worker that asked may be gone: the answer is given in a group of its own.
+:- proc answer(+snd(set(fact)), +set(fact), +rcv(ask)).
+answer(R, W, In) :- new G : fut(std::outcome), group G! give(R, W), wait(G, _), known(In, W).
+:- proc give(+snd(set(fact)), +set(fact)).
+give(R, W) :- R ! W.
+
+% ---- Requests from lines ---------------------------------------------------------------------
+
+:- data request =
+    begin(string) | fact_of(string, int, string) | import(string) | stop | forget(string)
+    | undefined_in(string) | unused_in(string) | uses_of(string, string) | problems | wrong(string).
+
+:- pred parsed(+string, -request).
+parsed("end", stop).
+parsed("problems", problems).
+parsed(T, Q) :- word(T, W, Rest), Rest \== "", asked(W, Rest, Q).
+parsed(T, wrong(T)).
+
+:- pred asked(+string, +string, -request).
+asked("begin", F, begin(F)).
+asked("define", T, fact_of("define", L, N)) :- word(T, D, N), N \== "", string::to_int(D, L).
+asked("use", T, fact_of("use", L, N)) :- word(T, D, N), N \== "", string::to_int(D, L).
+asked("import", F, import(F)).
+asked("forget", F, forget(F)).
+asked("undefined", F, undefined_in(F)).
+asked("unused", F, unused_in(F)).
+asked("uses", T, uses_of(N, F)) :- word(T, N, F), F \== "".
+
+% T up to its first space, and what follows it. No word is longer than 200 characters.
+:- pred word(+string, -string, -string).
+word(T, W, Rest) :- string::length(T, N), space(T, 0, N, I), string::slice(T, 0, I, W), after(T, I, N, Rest).
+:- pred after(+string, +int, +int, -string).
+after(_, N, N, "").
+after(T, I, N, Rest) :- I < N, string::slice(T, I + 1, N - I - 1, Rest).
+:- pred space(+string, +int, +int, -int).
+space(_, N, N, N).
+space(T, I, N, J) :- I < N, I =< 200, string::slice(T, I, 1, C), space_at(C, T, I, N, J).
+:- pred space_at(+string, +string, +int, +int, -int).
+space_at(" ", _, I, _, I).
+space_at(C, T, I, N, J) :- C \== " ", space(T, I + 1, N, J).
+
+:- pred fact(+string, +string, +int, +string, -fact).
+fact("define", F, L, N, defines(F, N, L)).
+fact("use", F, L, N, uses(F, N, L)).
+
+% ---- One connection --------------------------------------------------------------------------
+
+% A place in a file, and what is there: a name, a file, or both.
+:- data at = at(int, string).
+:- data place = place(string, int, string).
+
+:- proc worker(+snd(host::order), +snd(ask)).
+worker(C, S) :- host::receive_line(C, 0, Y), heard(Y, C, S).
+:- proc heard(+host::reply, +snd(host::order), +snd(ask)).
+heard(Y, C, S) :- if host::text(T) = Y then once parsed(T, Q), does(Q, C, S) else true.
+
+:- proc does(+request, +snd(host::order), +snd(ask)).
+does(begin(F), C, S) :- collect(F, {}, "", C, S).
+does(forget(F), C, S) :- put_facts(F, {}, S), say(C, "ok\n", S).
+does(undefined_in(F), C, S) :-
+    ask_now(S, W), X = @gpu all(at(L, N) : undefined(W, F, N, L)), found(X, C, S).
+does(unused_in(F), C, S) :-
+    ask_now(S, W), X = @gpu all(at(L, N) : unused(W, F, N, L)), found(X, C, S).
+does(uses_of(N, G), C, S) :-
+    ask_now(S, W), X = @gpu all(place(F, L, "") : used(W, G, N, F, L)), found_places(X, C, S).
+does(problems, C, S) :-
+    ask_now(S, W), X = @gpu all(place(F, L, N) : undefined(W, F, N, L)), found_places(X, C, S).
+does(fact_of(_, _, _), C, S) :- say(C, "error: a fact outside `begin` and `end`\n", S).
+does(import(_), C, S) :- say(C, "error: a fact outside `begin` and `end`\n", S).
+does(stop, C, S) :- say(C, "error: `end` without `begin`\n", S).
+does(wrong(T), C, S) :- once error(T, A), say(C, A, S).
+
+% The facts of the file F up to `end`; the first line that is none makes the whole file fail.
+:- proc collect(+string, +set(fact), +string, +snd(host::order), +snd(ask)).
+collect(F, X, Bad, C, S) :- host::receive_line(C, 0, Y), collected(Y, F, X, Bad, C, S).
+:- proc collected(+host::reply, +string, +set(fact), +string, +snd(host::order), +snd(ask)).
+collected(Y, F, X, Bad, C, S) :-
+    if host::text(T) = Y then once parsed(T, Q), take(Q, T, F, X, Bad, C, S) else true.
+:- proc take(+request, +string, +string, +set(fact), +string, +snd(host::order), +snd(ask)).
+take(Q, T, F, X, Bad, C, S) :-
+    if fact_of(K, L, N) = Q then once fact(K, F, L, N, A), once set::insert(A, X, X1),
+        collect(F, X1, Bad, C, S)
+    else if import(G) = Q then once set::insert(imports(F, G), X, X1), collect(F, X1, Bad, C, S)
+    else if Q \== stop then once first(Bad, T, Bad1), collect(F, X, Bad1, C, S)
+    else if Bad = "" then put_facts(F, X, S), say(C, "ok\n", S)
+    else once error(Bad, E), say(C, E, S).
+:- pred first(+string, +string, -string).
+first("", T, T).
+first(Bad, _, Bad) :- Bad \== "".
+:- pred error(+string, -string).
+error(T, A) :- string::concat("error: not understood: ", T, B), string::concat(B, "\n", A).
+
+:- proc put_facts(+string, +set(fact), +snd(ask)).
+put_facts(F, X, S) :- new R : ch(set(fact), 1), S ! replace(F, X, R⁺), R⁻ ? _.
+:- proc ask_now(+snd(ask), -set(fact)).
+ask_now(S, W) :- new R : ch(set(fact), 1), S ! now(R⁺), R⁻ ? W1, W = W1.
+
+:- proc say(+snd(host::order), +string, +snd(ask)).
+say(C, T, S) :- host::send(C, T, 60000, _), worker(C, S).
+
+:- proc found(+set(at), +snd(host::order), +snd(ask)).
+found(X, C, S) :- once set::to_list(X, L), once lines(L, T), once set::card(X, N), once headed(N, T, A), say(C, A, S).
+:- proc found_places(+set(place), +snd(host::order), +snd(ask)).
+found_places(X, C, S) :-
+    once set::to_list(X, L), once place_lines(L, T), once set::card(X, N), once headed(N, T, A), say(C, A, S).
+
+:- pred headed(+int, +string, -string).
+headed(N, T, A) :- string::of_int(N, D), joined(["found ", D, "\n", T], A).
+:- pred lines(+list(at), -string).
+lines([], "").
+lines([at(L, N) | R], T) :- string::of_int(L, D), lines(R, T1), joined([D, " ", N, "\n", T1], T).
+:- pred place_lines(+list(place), -string).
+place_lines([], "").
+place_lines([place(F, L, "") | R], T) :-
+    string::of_int(L, D), place_lines(R, T1), joined([D, " ", F, "\n", T1], T).
+place_lines([place(F, L, N) | R], T) :-
+    N \== "", string::of_int(L, D), place_lines(R, T1), joined([D, " ", N, " ", F, "\n", T1], T).
+:- pred joined(+list(string), -string).
+joined([], "").
+joined([X | R], T) :- joined(R, T1), string::concat(X, T1, T).
+
+% ---- Start -----------------------------------------------------------------------------------
+
+:- data note = listening(string) | failed(string, std::error) | stopped(host::reply).
+:- ext log : ch(note).
+
+:- proc accept(+snd(host::order), +snd(ask)).
+accept(L, S) :- host::accept(L, 0, X), arrived(X, L, S).
+:- proc arrived(+host::link, +snd(host::order), +snd(ask)).
+arrived(host::link(C, Peer), L, S) :-
+    new G : fut(std::outcome), group G! worker(C, S), spawn watch(G, Peer), accept(L, S).
+arrived(host::no_link(Y), _, _) :- log ! stopped(Y).
+:- proc watch(+fut(std::outcome), +string).
+watch(G, Peer) :- wait(G, O), if std::failed(Why) = O then log ! failed(Peer, Why) else true.
+
+:- pred address(+list(string), -string).
+address([], "127.0.0.1:7001").
+address([A | _], A).
+
+main :- host::start(K), host::args(K, As), once address(As, A), host::listen(K, A, X), start(X).
+:- proc start(+host::link).
+start(host::no_link(Y)) :- log ! stopped(Y).
+start(host::link(L, A)) :-
+    log ! listening(A),
+    new S : ch(ask, 16), new G : fut(std::outcome), group G! known(S⁻, {}), accept(L, S⁺).

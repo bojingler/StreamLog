@@ -4,7 +4,7 @@
 mod sockets;
 
 use sockets::{Client, Server, WAYS};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -18,11 +18,11 @@ fn example(file: &str) -> String {
     path.to_str().expect("a UTF-8 path").to_string()
 }
 
-/// The key-value server on a port of the system's choice, and its standard input.
-fn kv_server(way: &[&str], options: &[&str]) -> (Server, ChildStdin) {
+/// A server of `examples/` on a port of the system's choice, and its standard input.
+fn serve(file: &str, way: &[&str], options: &[&str]) -> (Server, ChildStdin) {
     let mut all = options.to_vec();
     all.extend(["--", "127.0.0.1:0"]);
-    let mut server = Server::start_with(way, &example("kv-server.kl1"), &all, Stdio::piped());
+    let mut server = Server::start_with(way, &example(file), &all, Stdio::piped());
     let kill = server.child.stdin.take().unwrap();
     (server, kill)
 }
@@ -32,7 +32,7 @@ fn kv_server(way: &[&str], options: &[&str]) -> (Server, ChildStdin) {
 #[test]
 fn the_key_value_server_answers_and_outlives_a_worker() {
     for way in WAYS {
-        let (mut server, mut kill) = kv_server(way, &[]);
+        let (mut server, mut kill) = serve("kv-server.kl1", way, &[]);
         let (mut a, mut b) = (server.client(), server.client());
         for (line, answer) in [
             ("put name Ada Lovelace", "ok"),
@@ -117,7 +117,7 @@ impl Drop for Stop<'_> {
 #[test]
 fn a_put_that_was_answered_outlives_the_workers_that_are_killed() {
     for options in [&["--workers", "4"][..], &["--workers", "1"]] {
-        let (mut server, mut kill) = kv_server(&["run", "--inputs", "eager"], options);
+        let (mut server, mut kill) = serve("kv-server.kl1", &["run", "--inputs", "eager"], options);
         let known = Arc::new(Mutex::new(Known::default()));
         let done = AtomicBool::new(false);
         let mut out = std::mem::replace(&mut server.out, sockets::nothing());
@@ -267,7 +267,7 @@ fn at_work(
 fn a_recorded_kill_replays() {
     let record = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("servers-kill.txt");
     let record = record.to_str().unwrap();
-    let (mut server, mut kill) = kv_server(&["run"], &["--record", record]);
+    let (mut server, mut kill) = serve("kv-server.kl1", &["run"], &["--record", record]);
     let (mut a, mut b) = (server.client(), server.client());
     assert_eq!((a.ask("put k 1\n"), b.ask("get k\n")), ("ok\n".into(), "value 1\n".into()));
     let numbers: HashMap<String, usize> = (0..2).map(|_| opened(&server.line()).unwrap()).collect();
@@ -281,4 +281,168 @@ fn a_recorded_kill_replays() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{said}{}", String::from_utf8_lossy(&out.stderr));
     assert!(said.starts_with("the run is an execution of the reference machine"), "{said}");
+}
+
+/// The facts of a file as the test's editor knows them, each with its line.
+#[derive(Clone, Default)]
+struct File {
+    defines: BTreeSet<(u64, String)>,
+    uses: BTreeSet<(u64, String)>,
+    imports: BTreeSet<String>,
+}
+
+impl File {
+    fn random(random: &mut Random) -> File {
+        let mut file = File::default();
+        for _ in 0..random.below(4) {
+            file.defines.insert((1 + random.below(50), format!("n{}", random.below(8))));
+        }
+        for _ in 0..random.below(6) {
+            file.uses.insert((1 + random.below(50), format!("n{}", random.below(8))));
+        }
+        for _ in 0..random.below(3) {
+            file.imports.insert(name(random.below(FILES)));
+        }
+        file
+    }
+
+    /// What the editor says of it.
+    fn told(&self, name: &str) -> String {
+        let mut text = format!("begin {name}\n");
+        text.extend(self.uses.iter().map(|(l, n)| format!("use {l} {n}\n")));
+        text.extend(self.imports.iter().map(|f| format!("import {f}\n")));
+        text.extend(self.defines.iter().map(|(l, n)| format!("define {l} {n}\n")));
+        text + "end\n"
+    }
+}
+
+const FILES: u64 = 6;
+
+/// The name of a file has a space in it.
+fn name(n: u64) -> String {
+    format!("part {n}.kl1")
+}
+
+/// The project as the editor has it, and what follows from it, computed without a rule.
+#[derive(Default)]
+struct Project(BTreeMap<String, File>);
+
+impl Project {
+    /// The files whose definitions are visible from a file: itself, and those it imports,
+    /// directly or through others.
+    fn sees(&self, from: &str) -> BTreeSet<String> {
+        let mut seen = BTreeSet::from([from.to_string()]);
+        let mut next = vec![from.to_string()];
+        while let Some(file) = next.pop() {
+            for import in self.0.get(&file).iter().flat_map(|f| &f.imports) {
+                if seen.insert(import.clone()) {
+                    next.push(import.clone());
+                }
+            }
+        }
+        seen
+    }
+
+    fn defines(&self, file: &str, name: &str) -> bool {
+        self.0.get(file).is_some_and(|f| f.defines.iter().any(|(_, n)| n == name))
+    }
+
+    fn undefined(&self, file: &str) -> Vec<(u64, String)> {
+        let sees = self.sees(file);
+        let uses = self.0.get(file).map(|f| f.uses.clone()).unwrap_or_default();
+        uses.into_iter().filter(|(_, n)| !sees.iter().any(|g| self.defines(g, n))).collect()
+    }
+
+    /// Where the definition of a name in a file is used.
+    fn uses(&self, name: &str, file: &str) -> Vec<(String, u64)> {
+        if !self.defines(file, name) {
+            return Vec::new();
+        }
+        let from = self.0.iter().filter(|(f, _)| self.sees(f).contains(file));
+        from.flat_map(|(f, facts)| facts.uses.iter().map(move |u| (f, u)))
+            .filter(|(_, (_, n))| n == name)
+            .map(|(f, (l, _))| (f.clone(), *l))
+            .collect()
+    }
+
+    /// A question at random, and its answer.
+    fn question(&self, random: &mut Random) -> (String, Vec<String>) {
+        let (file, n) = (name(random.below(FILES)), format!("n{}", random.below(8)));
+        match random.below(4) {
+            0 => {
+                let found = self.undefined(&file).iter().map(|(l, n)| format!("{l} {n}")).collect();
+                (format!("undefined {file}"), found)
+            }
+            1 => {
+                let defined = self.0.get(&file).map(|f| f.defines.clone()).unwrap_or_default();
+                let unused = defined.iter().filter(|(_, n)| self.uses(n, &file).is_empty());
+                (format!("unused {file}"), unused.map(|(l, n)| format!("{l} {n}")).collect())
+            }
+            2 => {
+                let found = self.uses(&n, &file).iter().map(|(f, l)| format!("{l} {f}")).collect();
+                (format!("uses {n} {file}"), found)
+            }
+            _ => {
+                let found = |f: &String| {
+                    let undefined = self.undefined(f).into_iter();
+                    undefined.map(|(l, n)| format!("{l} {n} {f}")).collect::<Vec<_>>()
+                };
+                ("problems".to_string(), self.0.keys().flat_map(found).collect())
+            }
+        }
+    }
+}
+
+/// The lines of an answer `found <n>`.
+fn found(client: &mut Client, question: &str) -> Vec<String> {
+    let first = client.ask(&format!("{question}\n"));
+    let n = first.trim_end().strip_prefix("found ").and_then(|n| n.parse().ok());
+    let n: usize = n.unwrap_or_else(|| panic!("{question}: {first:?}"));
+    (0..n).map(|_| client.hear().trim_end().to_string()).collect()
+}
+
+/// An editor changes a project at random, six files that import one another, also in a circle, and
+/// asks: every answer is the one that the test finds without rules, on the runtime with the bulk
+/// queries on two of its devices and on the reference machine. Two connections take turns.
+#[test]
+fn the_analysis_server_answers_as_an_editor_expects() {
+    let runs: [(&[&str], &[&str], u64); 3] = [
+        (&["run", "--inputs", "eager"], &[], 150),
+        (&["run"], &["--device", "cores"], 50),
+        (&["ref", "run"], &[], 8),
+    ];
+    for (way, options, steps) in runs {
+        let (server, _input) = serve("knowledge/analysis-server.kl1", way, options);
+        let mut editors = [server.client(), server.client()];
+        let mut random = Random(0xed17 + steps);
+        let mut project = Project::default();
+        let mut answers = 0;
+        for step in 0..steps {
+            let editor = &mut editors[(step % 2) as usize];
+            let file = name(random.below(FILES));
+            if random.below(8) == 0 {
+                project.0.remove(&file);
+                assert_eq!(editor.ask(&format!("forget {file}\n")), "ok\n", "{way:?}");
+            } else {
+                let facts = File::random(&mut random);
+                assert_eq!(editor.ask(&facts.told(&file)), "ok\n", "{way:?}");
+                project.0.insert(file, facts);
+            }
+            for _ in 0..3 {
+                let (question, expected) = project.question(&mut random);
+                answers += usize::from(!expected.is_empty());
+                let editor = &mut editors[random.below(2) as usize];
+                assert_eq!(found(editor, &question), expected, "{way:?}, step {step}: {question}");
+            }
+        }
+        assert!(2 * answers as u64 > steps, "{way:?}: only {answers} answers had something in them");
+        // Half a file is nobody's business yet, and a file with a line that is none changes nothing.
+        let [mut a, mut b] = editors;
+        let before = found(&mut b, "problems");
+        a.say("begin part 0.kl1\nuse 1 nowhere\n");
+        assert_eq!(found(&mut b, "problems"), before, "{way:?}");
+        assert_eq!(a.ask("use one nowhere\nend\n"), "error: not understood: use one nowhere\n", "{way:?}");
+        assert_eq!(found(&mut b, "problems"), before, "{way:?}");
+        assert_eq!(a.ask("end\n"), "error: `end` without `begin`\n", "{way:?}");
+    }
 }

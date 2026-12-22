@@ -168,6 +168,30 @@ fn a_walk_down_a_received_list_copies_no_rest_of_it() {
     assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
 }
 
+/// `member` looks at the elements of its set where they are. Until 0.4.6 every return to its
+/// choice point copied them all: 2.5 billion copies for this set, a minute instead of some
+/// hundredths of a second.
+#[test]
+fn a_search_through_a_large_set_copies_none_of_it() {
+    const N: i64 = 50_000;
+    let src = format!(
+        ":- ext out : ch(int).
+:- pred upto(+int, -int).
+upto(N, N).
+upto(N, M) :- N > 1, upto(N - 1, M).
+:- pred odd(+set(int), -int).
+odd(S, N) :- member(N, S), N mod 2 = 1.
+main :- S = all(N : upto({N}, N)), T = all(N : odd(S, N)), once set::card(T, C), out ! C.
+"
+    );
+    let mut prog = load_kl1(&src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
+    let code = streamlog_pim::load(&prog).unwrap();
+    let began = std::time::Instant::now();
+    assert_eq!(run_pim(&code, 2, vec![]), vec![Term::int(N / 2)]);
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+}
+
 /// Copies of a term share what is below it, and changing one leaves the other as it was.
 #[test]
 fn copies_share_their_arguments_until_one_is_changed() {

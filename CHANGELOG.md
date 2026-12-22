@@ -17,11 +17,38 @@ at that commit.
 
 ## [Unreleased]
 
-Version `0.4.5` (2026-12-22), the fifth after the release `0.4.0`. It brings a key-value server
-and makes the walk down a received list take linear time. `0.4.4` brought TCP to the library
+Version `0.4.6` (2026-12-22), the sixth after the release `0.4.0`. It brings a program analysis
+that serves an editor, the last of the programs that 0.4 names, and makes a search through a
+set take linear time. `0.4.5` brought a key-value server and made the walk down a received list
+take linear time. `0.4.4` brought TCP to the library
 module `host`; it failed two tests on Windows and came to `main` only with `0.4.5`, which repairs
 them. `0.4.3` repaired that module; `0.4.2` took specification v0.13.3, which
 corrects erratum E7; `0.4.1` changed only the documents.
+
+### Added (0.4.6)
+
+- **A program analysis that serves an editor** (`examples/knowledge/analysis-server.kl1`), on
+  TCP. The editor says what a file defines, uses and imports whenever it has changed, and asks
+  for undefined names, unused definitions, the uses of a definition, or everything undefined in
+  the project. The facts are a set value that one task holds; each connection has a worker that
+  takes the set as it is and asks its bulk query of it, so an answer is about one state of the
+  project, and several editors are served at a time. The answers follow from nine small rules, two
+  of them with negation; nobody keeps an index.
+- **`examples/knowledge/tools/facts.py`** stands in for an editor: it reads the facts of StreamLog
+  programs in the KL1 syntax. Over the library and the examples, 1,730 uses at the time, the server
+  finds one undefined name, and rightly: the table that `rdfs-rules.kl1` leaves to its includer.
+- **Its test** plays an editor that changes six files at random, imports in circles included, and
+  compares every answer with a plain computation of its own: 150 changes on the runtime, 50 with
+  the device `cores`, 8 on the reference machine. It catches a missing rule for indirect imports and
+  facts that stay when a file changes; both were injected.
+
+### Fixed (0.4.6)
+
+- **A search through a set takes time in its size, not in its square** (`streamlog-pim`,
+  `engine.rs`). Every return to the choice point of `member` copied all elements of the set.
+  Taking the facts of one file out of 16,000 took 5.7 s and takes 0.03 s on the M4 Max with other
+  work on it; again the factor is the result. The bulk engine was not concerned. Found with the
+  analysis server. Test: `a_search_through_a_large_set_copies_none_of_it`.
 
 ### Added (0.4.5)
 
@@ -105,6 +132,12 @@ corrects erratum E7; `0.4.1` changed only the documents.
   quiescent and eager inputs. The types of the messages between the module's tasks changed
   (`host::put`, `host::entry`), and `host_out` can carry `host::hang_up(n)`; a program that calls
   the module's procedures needs no change.
+
+### Verified (0.4.6)
+
+- On the M4 Max, 2026-12-22: formatting and lints, for Windows too; 441 tests; 367 conformance
+  cases on the parallel runtime, on `metal` and on `xpu`, 357 on the reference machine; the
+  model check of the wake protocol. No device or proof changed; CUDA was not run.
 
 ### Verified (0.4.5)
 

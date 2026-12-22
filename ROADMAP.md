@@ -533,9 +533,10 @@ What 0.4 leaves:
   steps observable; freedom from deadlock as a check one asks for (§6, item 1a), to be
   designed on the channels of v0.13 in a version of its own; and a deadline on a group, a
   question for v0.14: today a deadline is a timer of the host that races the work.
-- **The host.** TCP is there since `0.4.4` (*Decided*, item 41), and the key-value server
-  under a supervisor since `0.4.5`. One program that 0.4 names is left: a program analysis
-  that serves an editor over a socket. Bytes that
+- **The host.** TCP is there since `0.4.4` (*Decided*, item 41), and the two programs
+  that waited for it: the key-value server under a supervisor since `0.4.5`, and the program
+  analysis that serves an editor since `0.4.6`. With them every program that 0.4 names runs.
+  Bytes that
   are no text cannot be sent or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
