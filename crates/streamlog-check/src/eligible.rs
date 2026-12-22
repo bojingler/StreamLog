@@ -84,18 +84,26 @@ enum Row {
 
 /// The kind of a row type, or `None` if the type is not one.
 fn row(prog: &Program, ty: &Ty) -> Option<Row> {
+    if let Some(column) = column(prog, ty) {
+        return Some(column);
+    }
+    let ctors = constructors(prog, ty)?;
+    ctors.iter().flatten().all(|t| column(prog, t).is_some()).then_some(Row::Record)
+}
+
+/// The kind of a type whose values fill one column, a base type or an enumeration. It looks at
+/// the constructors of the type and never into their arguments: a recursive type, such as
+/// `list(int)`, has no end of those (until 0.4.9 the search for one overflowed the stack).
+fn column(prog: &Program, ty: &Ty) -> Option<Row> {
     match ty {
         Ty::Int | Ty::Rat | Ty::Str => Some(Row::Base),
-        Ty::Data(..) if ty.is_closed() => {
-            let ctors = prog.ctor_arg_types(ty)?;
-            if ctors.iter().all(Vec::is_empty) {
-                return Some(Row::Enumeration);
-            }
-            let flat = |t: &Ty| matches!(row(prog, t), Some(Row::Base | Row::Enumeration));
-            ctors.iter().all(|args| args.iter().all(flat)).then_some(Row::Record)
-        }
-        _ => None,
+        ty => constructors(prog, ty)?.iter().all(Vec::is_empty).then_some(Row::Enumeration),
     }
+}
+
+/// The argument types of the constructors of a closed instance of a data type.
+fn constructors(prog: &Program, ty: &Ty) -> Option<Vec<Vec<Ty>>> {
+    if matches!(ty, Ty::Data(..)) && ty.is_closed() { prog.ctor_arg_types(ty) } else { None }
 }
 
 /// The row type of a relation position: `+set(ρ)` for a row type `ρ`.

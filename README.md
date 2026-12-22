@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.8`, one push after `0.4.7`, a release within the fourth alpha series `0.4`: `0.4.0`
+Version `0.4.9`, two pushes after `0.4.7`, a release within the fourth alpha series `0.4`: `0.4.0`
 with TCP, two servers and a repaired host library. It implements specification v0.13.3: its
 checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
 cover the rules of v0.12 on every device, and the process layer is proved: Lemma 11 and Theorems

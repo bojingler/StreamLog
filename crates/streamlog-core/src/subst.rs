@@ -5,8 +5,8 @@ use crate::Integer;
 use crate::ids::{Name, Supply, Var};
 use crate::proc::{Cap, Goal, Mapper, Proc, Query};
 use crate::program::{ProcClause, PureClause};
-use crate::term::Term;
-use std::collections::BTreeMap;
+use crate::term::{Parts, Term};
+use std::collections::{BTreeMap, HashMap};
 
 /// An idempotent substitution on value variables.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -152,9 +152,12 @@ fn walk<'a>(t: &'a Term, bindings: &'a BTreeMap<Var, Term>) -> &'a Term {
 }
 
 // None of the three functions below recurses: a term may be deeper than the thread's
-// stack (see `Term`).
+// stack (see `Term`). And none goes twice into a part that occurs again, once it has gone
+// into many: with `x ↦ node(y, y)`, `y ↦ node(z, z)` and so on, a few bindings are a term that
+// nobody can write out (see `Parts`).
 
 fn occurs(x: &Var, t: &Term, bindings: &BTreeMap<Var, Term>) -> bool {
+    let mut parts: Parts = Parts::default();
     let mut stack = vec![t];
     while let Some(t) = stack.pop() {
         match walk(t, bindings) {
@@ -163,6 +166,7 @@ fn occurs(x: &Var, t: &Term, bindings: &BTreeMap<Var, Term>) -> bool {
                     return true;
                 }
             }
+            t if t.is_ground() || !parts.enter_bound(t, || ()) => {}
             Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
             Term::Asc(b) => stack.push(&b.0),
             Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) | Term::Set(_) => {}
@@ -179,6 +183,9 @@ fn walked(t: Term, bindings: &BTreeMap<Var, Term>) -> Term {
 /// Unifies the pairs of terms from left to right, depth first, binding a variable to the
 /// other term as soon as it meets one.
 fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
+    // The terms that `pairs` knows by their place in memory stay there: they are parts of `a`
+    // and `b` or of a binding, and no binding is taken back.
+    let mut pairs: Parts<usize> = Parts::default();
     let mut stack = vec![(a.clone(), b.clone())];
     while let Some((a, b)) = stack.pop() {
         let mut a = walked(a, bindings);
@@ -203,6 +210,15 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
             }
             bindings.insert(y, a);
             continue;
+        }
+        if !a.subterms().is_empty() {
+            let below = b.subterms().as_ptr() as usize;
+            if below == a.subterms().as_ptr() as usize && a.subterms().len() == b.subterms().len() {
+                continue;
+            }
+            if !pairs.enter_bound(&a, || below) {
+                continue;
+            }
         }
         match (&mut a, &mut b) {
             (Term::Int(x), Term::Int(y)) => {
@@ -259,31 +275,37 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
 fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
     enum Step<'a> {
         Visit(&'a Term),
-        Ctor(&'a crate::term::Ctor, usize),
-        Tup(usize),
+        Build(&'a Term),
     }
+    let mut parts: Parts = Parts::default();
+    let mut known: HashMap<usize, Term> = HashMap::new();
     let mut steps = vec![Step::Visit(t)];
     let mut built: Vec<Term> = Vec::new();
     while let Some(step) = steps.pop() {
         match step {
             Step::Visit(t) => match walk(t, bindings) {
-                Term::Ctor(c, args) => {
-                    steps.push(Step::Ctor(c, args.len()));
-                    steps.extend(args.iter().rev().map(Step::Visit));
-                }
-                Term::Tup(args) => {
-                    steps.push(Step::Tup(args.len()));
+                t @ (Term::Ctor(_, args) | Term::Tup(args)) if !t.is_ground() => {
+                    if !parts.enter_bound(t, || ())
+                        && let Some(v) = known.get(&(args.as_ptr() as usize))
+                    {
+                        built.push(v.clone());
+                        continue;
+                    }
+                    steps.push(Step::Build(t));
                     steps.extend(args.iter().rev().map(Step::Visit));
                 }
                 other => built.push(other.clone()),
             },
-            Step::Ctor(c, n) => {
-                let args = built.split_off(built.len() - n);
-                built.push(Term::Ctor(c.clone(), args.into()));
-            }
-            Step::Tup(n) => {
-                let args = built.split_off(built.len() - n);
-                built.push(Term::Tup(args.into()));
+            Step::Build(t) => {
+                let args = built.split_off(built.len() - t.subterms().len());
+                let v = match t {
+                    Term::Ctor(c, _) => Term::Ctor(c.clone(), args.into()),
+                    _ => Term::Tup(args.into()),
+                };
+                if parts.is_long() {
+                    known.insert(t.subterms().as_ptr() as usize, v.clone());
+                }
+                built.push(v);
             }
         }
     }

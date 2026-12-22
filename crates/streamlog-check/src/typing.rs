@@ -25,8 +25,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
-    Action, Actual, AllKind, Cap, Clash, DataDecl, Ends, Goal, Infer, Mode, Name, ParamTy, Proc, Program,
-    Query, Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, AllKind, Cap, Clash, DataDecl, Ends, Goal, Infer, Mode, Name, ParamTy, Parts, Proc,
+    Program, Query, Symbol, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 /// `Γ`: value variables with their type and groundness mode (`true` is `ᵍ`).
@@ -282,10 +282,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn note(&self, what: String, ty: Ty, term: bool) {
+    /// `what` is written out only if the unit records: a value of a run can be long.
+    fn note(&self, what: impl FnOnce() -> String, ty: Ty, term: bool) {
         self.with(|u| {
             if u.record {
-                u.occurrences.push(Occurrence { what, ty, term });
+                u.occurrences.push(Occurrence { what: what(), ty, term });
             }
         });
     }
@@ -309,12 +310,17 @@ impl<'a> Checker<'a> {
     /// `Γ;Δ ⊢ t : τ` inside the current unit. The validator of the reference machine types
     /// the values of a run, which may be deeper than the thread's stack: term typing keeps
     /// its obligations on a stack in the heap, in the order a recursive reading of §2.2
-    /// meets them.
+    /// meets them. Such a value may also hold one part many times: at one type, a part is
+    /// typed once (`Parts`).
     fn term(&self, g: &Gamma, d: &Delta, t: &Term, ty: &Ty) -> TResult<()> {
         let empty = Gamma::new();
+        let mut parts: Parts<(Ty, bool)> = Parts::default();
         let mut stack: Vec<(&Term, Ty, bool)> = vec![(t, ty.clone(), false)];
         while let Some((t, ty, in_set)) = stack.pop() {
             let g = if in_set { &empty } else { g };
+            if !t.subterms().is_empty() && !parts.enter_with(t, || (ty.clone(), in_set)) {
+                continue;
+            }
             match t {
                 Term::Var(x) => match g.get(x) {
                     Some((xt, _)) => self.expect(xt, &ty, t)?,
@@ -389,7 +395,7 @@ impl<'a> Checker<'a> {
                             show(t)
                         ));
                     }
-                    self.note(show(t), Ty::set(elem.clone()), true);
+                    self.note(|| show(t), Ty::set(elem.clone()), true);
                     stack.extend(elems.iter().rev().map(|e| (e, elem.clone(), true)));
                 }
                 Term::Asc(b) => {
@@ -485,7 +491,7 @@ impl<'a> Checker<'a> {
                 Term::Ctor(c, args) if !args.is_empty() => format!("{}(…)", c.name),
                 _ => show(t),
             };
-            self.note(what, own, true);
+            self.note(|| what, own, true);
         }
         Ok(sigma)
     }
@@ -544,7 +550,7 @@ impl<'a> Checker<'a> {
             }
             let alpha = self.fresh(true, false);
             if b.is_generic() {
-                self.note(format!("{}(…)", b.name), alpha.clone(), false);
+                self.note(|| format!("{}(…)", b.name), alpha.clone(), false);
             }
             return Ok((b.instance(&alpha), b.is_generic()));
         }
@@ -637,7 +643,7 @@ impl<'a> Checker<'a> {
             return Err(format!("`{}` is not a built-in (query)", c.builtin().0));
         };
         let alpha = self.fresh(true, false);
-        self.note(text.clone(), alpha.clone(), false);
+        self.note(|| text.clone(), alpha.clone(), false);
         for (x, (_, ty)) in [a, b].into_iter().zip(test.instance(&alpha)) {
             self.term(g, d, x, &ty).map_err(|why| format!("in the comparison `{text}`: {why}"))?;
         }

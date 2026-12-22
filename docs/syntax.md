@@ -1785,9 +1785,11 @@ exits with status 5 at once, without a report. What is counted is what the progr
 for; the system allocator keeps some memory of its own, so the size of the process seen
 by the system is somewhat larger. With `--max-memory none`, running out of memory ends the
 process with an abort: a Rust program cannot report a failed allocation. A term that holds
-the same part many times counts that part once, so a small term can be very large as a tree
-(`node(t, t)` made again and again): whatever looks at all of it, such as sending or printing
-it, takes the time of the tree, and no limit on memory ends that.
+the same part many times counts that part once, and whatever a run does with it (making,
+sending, comparing, unifying, collecting it in a set) goes into that part once: `node(t, t)`
+made two hundred times over is a value of two hundred nodes. Written out it has more leaves
+than anyone can read, so printing it, or sending it on a channel of `Ext`, needs the memory of
+the whole text and ends at the limit.
 
 A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
 A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
@@ -2027,7 +2029,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.8 (alpha), commit 7fb4d74, specification v0.13.3
+streamlog 0.4.9 (alpha), commit b367b7d, specification v0.13.3
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

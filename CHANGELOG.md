@@ -18,8 +18,40 @@ stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.8` (2026-12-22), the first push after the release `0.4.7`. Only the documents
-change.
+Version `0.4.9` (2026-12-22), the second push after the release `0.4.7`. It repairs a crash that
+the releases `0.3.0`, `0.4.0` and `0.4.7` have (*Fixed*, first item), and values that hold one part
+many times cost what they weigh. `0.4.8` changed only the documents.
+
+### Fixed (0.4.9)
+
+- **A program with a predicate that takes a set of lists or trees runs** (`streamlog-check`,
+  `eligible.rs`). `run` and `ref run` ended with a stack overflow before the first step if any
+  predicate of the program had an input `+set(τ)` for a recursive type `τ`, such as
+  `+set(list(int))`, whether it was called or not; `check` accepted the program. Both machines ask
+  of every predicate whether it is a relation over flat rows (§3.6), and the question looked into
+  the type of the elements without end. The packages of `0.3.0`, `0.4.0` and `0.4.7` crash that way,
+  the one of `0.2.0` does not. Without this version, give such a predicate the elements as a list
+  (`set::to_list`). Test: `a_set_of_a_recursive_type_is_no_relation`.
+- **A value that holds one part many times costs what it weighs in memory**, not what it would
+  weigh written out (`streamlog-core`: `Parts`, `Pairs`; `streamlog-pim`: `store.rs`; term typing
+  in `streamlog-check`). `node(t, t)` made two hundred times over is a value of two hundred nodes.
+  A query that made one of some twenty-four levels ran out of 2 GiB, because its answer was
+  written out, and the comparison of two such values took twice the time for every level, with no
+  limit to end it. Walks over terms now go into a part once: comparing, hashing, unifying with its
+  occurs check, building the answer of a query, looking for names, substitution and typing on the
+  reference machine. They begin to keep books only after a thousand parts, so that short terms pay
+  nothing; ordinary programs took the same time before and after, on the M4 Max with other work on
+  it. Printing such a value still needs its whole text and ends at the memory limit, with status
+  5.
+- **Its tests** (`crates/streamlog-pim/tests/shared.rs`): 150 random terms against the same terms
+  written out, 60 random equations against an oracle of their own, thirteen programs on both
+  machines. Of ten faults injected into the walks, such as a pair remembered by one of its
+  terms or an open part taken for a ground one, every one is caught.
+
+### Verified (0.4.9)
+
+- On an Apple M4 Max (macOS): 447 tests; the 367 conformance cases on the parallel runtime and on
+  `cpu`, `metal` and `xpu`, 357 on the reference machine; the 24 loom programs.
 
 ### Verified (0.4.8)
 

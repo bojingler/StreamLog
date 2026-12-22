@@ -4,7 +4,7 @@ use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
 use crate::rat::{Number, Rational};
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -330,6 +330,11 @@ impl Args {
         }
     }
 
+    /// Whether another term shares them.
+    fn has_other_owners(&self) -> bool {
+        self.terms.as_ref().is_some_and(|terms| Arc::strong_count(terms) > 1)
+    }
+
     /// Whether these are the same arguments in memory, and so equal.
     pub fn same(&self, other: &Args) -> bool {
         match (&self.terms, &other.terms) {
@@ -457,17 +462,20 @@ impl Term {
     }
 
     /// Calls `f` on every name and every end in a value, from left to right. Set values are
-    /// name-free and passed by, as is everything else without a name in it.
+    /// name-free and passed by, as is everything else without a name in it. In a long value,
+    /// names in a part that occurs again may be given once only (see [`Parts`]).
     pub fn each_name(&self, mut f: impl FnMut(&Term)) {
         if !self.has_names() {
             return;
         }
         // Only terms with a name in them come here, so no set value does.
+        let mut parts = Parts::default();
         let mut stack = vec![self];
         while let Some(t) = stack.pop() {
             match t {
                 Term::Name(_) | Term::End(..) => f(t),
                 Term::Asc(b) => stack.push(&b.0),
+                t if !parts.enter(t) => {}
                 t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_names())),
             }
         }
@@ -531,7 +539,8 @@ impl Term {
         }
     }
 
-    /// Whether `f` holds of every variable of the term; set values have none. Nothing is
+    /// Whether `f` holds of every variable of the term; set values have none. In a long term, the
+    /// variables of a part that occurs again may be asked about once only ([`Parts`]). Nothing is
     /// allocated for a term without a constructor application or a tuple in it.
     pub fn all_vars(&self, mut f: impl FnMut(&Var) -> bool) -> bool {
         if let Term::Var(x) = self {
@@ -540,11 +549,13 @@ impl Term {
         if !self.has_vars() {
             return true;
         }
+        let mut parts = Parts::default();
         let mut stack: Vec<&Term> = vec![self];
         while let Some(t) = stack.pop() {
             match t {
                 Term::Var(x) if !f(x) => return false,
                 Term::Var(_) => {}
+                t if !parts.enter(t) => {}
                 t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_vars())),
             }
         }
@@ -552,7 +563,9 @@ impl Term {
     }
 
     /// Whether `f` holds of the term or of a subterm, visited in pre-order from left to right
-    /// until `f` holds. The elements of set values are visited only if `into_sets`. A term
+    /// until `f` holds. The elements of set values are visited only if `into_sets`. In a long
+    /// term, the subterms of a part that occurs again may be visited once only (see
+    /// [`Parts`]): `f` said no to all of them, and would say it again. A term
     /// without subterms is looked at without allocating: most are variables, names and
     /// constants, and the checker and the validator look at every term of a process.
     pub fn any_subterm(&self, into_sets: bool, mut f: impl FnMut(&Term) -> bool) -> bool {
@@ -565,12 +578,14 @@ impl Term {
             Term::Asc(b) => std::slice::from_ref(&b.0),
             _ => return false,
         };
+        let mut parts = Parts::default();
         let mut stack: Vec<&Term> = below.iter().rev().collect();
         while let Some(t) = stack.pop() {
             if f(t) {
                 return true;
             }
             match t {
+                t if !parts.enter(t) => {}
                 Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
                 Term::Set(elems) if into_sets => stack.extend(elems.iter().rev()),
                 Term::Asc(b) => stack.push(&b.0),
@@ -597,14 +612,19 @@ impl Term {
 
     /// Rebuilds the term bottom-up. `leaf` is called on the term and its subterms in pre-order
     /// from left to right and gives the replacement of a subterm, or `None` for a
-    /// constructor application or a tuple, which is rebuilt from its rebuilt arguments.
+    /// constructor application or a tuple, which is rebuilt from its rebuilt arguments. `leaf`
+    /// gives the same replacement for the same subterm: in a long term, a part that occurs
+    /// again is rebuilt once and shared again, or a term of a few shared parts would come back
+    /// written out ([`Parts`]).
     fn rebuild(&self, leaf: &mut dyn FnMut(&Term) -> Option<Term>) -> Term {
         enum Step<'a> {
             Visit(&'a Term),
-            Ctor(&'a Ctor, usize),
-            Tup(usize),
+            Ctor(&'a Ctor, &'a Args),
+            Tup(&'a Args),
             Asc(&'a Ty),
         }
+        let mut entered = 0;
+        let mut rebuilt: HashMap<usize, Args> = HashMap::new();
         let mut steps = vec![Step::Visit(self)];
         let mut built: Vec<Term> = Vec::new();
         while let Some(step) = steps.pop() {
@@ -614,13 +634,22 @@ impl Term {
                         built.push(r);
                         continue;
                     }
+                    let known = |args: &Args| rebuilt.get(&(args.as_ptr() as usize)).cloned();
                     let args = match t {
                         Term::Ctor(c, args) => {
-                            steps.push(Step::Ctor(c, args.len()));
+                            if let Some(args) = known(args) {
+                                built.push(Term::Ctor(c.clone(), args));
+                                continue;
+                            }
+                            steps.push(Step::Ctor(c, args));
                             args
                         }
                         Term::Tup(args) => {
-                            steps.push(Step::Tup(args.len()));
+                            if let Some(args) = known(args) {
+                                built.push(Term::Tup(args));
+                                continue;
+                            }
+                            steps.push(Step::Tup(args));
                             args
                         }
                         Term::Asc(b) => {
@@ -633,15 +662,18 @@ impl Term {
                             continue;
                         }
                     };
+                    entered += 1;
                     steps.extend(args.iter().rev().map(Step::Visit));
                 }
-                Step::Ctor(c, n) => {
-                    let args = built.split_off(built.len() - n);
-                    built.push(Term::Ctor(c.clone(), args.into()));
-                }
-                Step::Tup(n) => {
-                    let args = built.split_off(built.len() - n);
-                    built.push(Term::Tup(args.into()));
+                Step::Ctor(_, args) | Step::Tup(args) => {
+                    let new = Args::from(built.split_off(built.len() - args.len()));
+                    if entered > SHARING_AFTER && args.has_other_owners() {
+                        rebuilt.insert(args.as_ptr() as usize, new.clone());
+                    }
+                    built.push(match step {
+                        Step::Ctor(c, _) => Term::Ctor(c.clone(), new),
+                        _ => Term::Tup(new),
+                    });
                 }
                 Step::Asc(ty) => {
                     let t = built.pop().expect("the ascribed term was built");
@@ -650,6 +682,15 @@ impl Term {
             }
         }
         built.pop().unwrap_or(Term::Int(Integer::ZERO))
+    }
+
+    /// Whether something else holds the arguments or elements of this term as well.
+    fn has_other_owners(&self) -> bool {
+        match self {
+            Term::Ctor(_, args) | Term::Tup(args) => args.has_other_owners(),
+            Term::Set(elems) => Arc::strong_count(elems) > 1,
+            _ => false,
+        }
     }
 
     fn is_compound(&self) -> bool {
@@ -726,6 +767,7 @@ impl Drop for Term {
 
 impl PartialEq for Term {
     fn eq(&self, other: &Term) -> bool {
+        let mut pairs = Pairs::default();
         let mut stack = vec![(self, other)];
         while let Some((a, b)) = stack.pop() {
             let same = match (a, b) {
@@ -736,36 +778,112 @@ impl PartialEq for Term {
                 (Term::Name(x), Term::Name(y)) => x == y,
                 (Term::End(x, p), Term::End(y, q)) => x == y && p == q,
                 (Term::Asc(x), Term::Asc(y)) => x.1 == y.1,
-                (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
-                    if xs.same(ys) && c == d {
-                        continue;
-                    }
-                    c == d && xs.len() == ys.len()
-                }
-                (Term::Tup(xs), Term::Tup(ys)) => {
-                    if xs.same(ys) {
-                        continue;
-                    }
-                    xs.len() == ys.len()
-                }
-                (Term::Set(xs), Term::Set(ys)) => {
-                    if Arc::ptr_eq(xs, ys) {
-                        continue;
-                    }
-                    xs.len() == ys.len()
-                }
+                (Term::Ctor(c, xs), Term::Ctor(d, ys)) => c == d && xs.len() == ys.len(),
+                (Term::Tup(xs), Term::Tup(ys)) => xs.len() == ys.len(),
+                (Term::Set(xs), Term::Set(ys)) => xs.len() == ys.len(),
                 _ => false,
             };
             if !same {
                 return false;
             }
-            stack.extend(a.subterms().iter().zip(b.subterms()));
+            if !a.subterms().is_empty() && pairs.enter(a, b) {
+                stack.extend(a.subterms().iter().zip(b.subterms()));
+            }
         }
         true
     }
 }
 
 impl Eq for Term {}
+
+/// The pairs of terms that a comparison has gone into, so that it goes into none twice.
+///
+/// A term may hold one part many times and so be small in memory and beyond all measure as a
+/// tree: `node(t, t)` made thirty times over has a billion leaves and thirty nodes. Two such
+/// terms, made apart, share nothing with each other, and a comparison that forgot where it had
+/// been would take the time of the tree. A pair met again needs no second look: the first one
+/// either found the parts equal or has ended the comparison, and it is not still going on, since
+/// no term is a part of itself.
+///
+/// Only a part with more than one owner can be met again, except below one that is, and nothing
+/// is kept before the comparison has gone into [`SHARING_AFTER`] pairs. So the comparisons
+/// that a run makes by the million, of numbers, rows and short terms, pay for a counter.
+#[derive(Default)]
+struct Pairs {
+    entered: usize,
+    seen: Option<HashSet<(usize, usize)>>,
+}
+
+/// The parts of a term that a walk has gone into, so that it goes into none twice: [`Pairs`]
+/// for one term. `K` is what the walk asks about a part besides the part itself, such as the
+/// type it must have. The terms must stay as they are while the walk lasts. A part is known by
+/// where its arguments are in memory, which is enough: arguments are made for one term and
+/// shared by its copies only, so `f(t)` and `g(t)` never have the same.
+pub struct Parts<K = ()> {
+    entered: usize,
+    seen: Option<HashSet<(usize, K)>>,
+}
+
+impl<K> Default for Parts<K> {
+    fn default() -> Parts<K> {
+        Parts { entered: 0, seen: None }
+    }
+}
+
+impl<K: Hash + Eq> Parts<K> {
+    /// Whether to look below `t` with this question: not if the walk is long and has done so.
+    pub fn enter_with(&mut self, t: &Term, question: impl FnOnce() -> K) -> bool {
+        self.entered += 1;
+        if self.entered <= SHARING_AFTER || !t.has_other_owners() {
+            return true;
+        }
+        self.seen.get_or_insert_default().insert((t.subterms().as_ptr() as usize, question()))
+    }
+}
+
+impl<K> Parts<K> {
+    /// Whether the walk has gone into so many parts that it remembers them.
+    pub(crate) fn is_long(&self) -> bool {
+        self.entered > SHARING_AFTER
+    }
+}
+
+impl Parts {
+    /// Whether to look below `t`.
+    fn enter(&mut self, t: &Term) -> bool {
+        self.enter_with(t, || ())
+    }
+}
+
+impl<K: Hash + Eq> Parts<K> {
+    /// [`Parts::enter_with`] for a walk that also follows the bindings of variables: it comes
+    /// back to the term of a variable that occurs twice, although nothing else owns that term.
+    pub(crate) fn enter_bound(&mut self, t: &Term, question: impl FnOnce() -> K) -> bool {
+        self.entered += 1;
+        self.entered <= SHARING_AFTER
+            || self.seen.get_or_insert_default().insert((t.subterms().as_ptr() as usize, question()))
+    }
+}
+
+/// How many parts a walk over a term goes into before it begins to remember those it may meet
+/// again.
+const SHARING_AFTER: usize = 1024;
+
+impl Pairs {
+    /// Whether the parts below `a` and `b` are to be compared: not if they are the same in
+    /// memory, nor if they have been compared before.
+    fn enter(&mut self, a: &Term, b: &Term) -> bool {
+        let (xs, ys) = (a.subterms(), b.subterms());
+        if xs.len() == ys.len() && std::ptr::eq(xs.as_ptr(), ys.as_ptr()) {
+            return false;
+        }
+        self.entered += 1;
+        if self.entered <= SHARING_AFTER || !(a.has_other_owners() || b.has_other_owners()) {
+            return true;
+        }
+        self.seen.get_or_insert_default().insert((xs.as_ptr() as usize, ys.as_ptr() as usize))
+    }
+}
 
 /// How [`compare`] goes on after looking at two terms.
 enum Step<'a> {
@@ -781,10 +899,13 @@ enum Step<'a> {
 /// The sequences being compared are kept in `top`, and the ones it interrupted on a stack
 /// that allocates only when a subterm of a subterm is reached: most comparisons (numbers,
 /// constants, rows of them) never allocate. Building the dictionary of a bulk query and
-/// checking the order of its result compare millions of times.
+/// checking the order of its result compare millions of times. Parts that both terms share, and
+/// pairs of parts met before, are passed by ([`Pairs`]).
 fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> Step<'a>) -> Ordering {
+    let mut pairs = Pairs::default();
     let mut top = match look(a, b) {
         Step::Decided(order) => return order,
+        Step::Sequences(..) if !pairs.enter(a, b) => return Ordering::Equal,
         Step::Sequences(xs, ys) => (xs, ys, 0),
     };
     let mut stack: Vec<(&[Term], &[Term], usize)> = Vec::new();
@@ -808,6 +929,7 @@ fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> St
             Step::Decided(other) => return other,
             // Two equal constants: nothing below them to compare.
             Step::Sequences([], []) => {}
+            Step::Sequences(..) if !pairs.enter(&xs[i], &ys[i]) => {}
             Step::Sequences(us, vs) => stack.push(std::mem::replace(&mut top, (us, vs, 0))),
         }
     }
@@ -843,10 +965,21 @@ impl PartialOrd for Term {
     }
 }
 
+/// How many subterms the hash of a term looks at.
+const HASHED: usize = 1 << 20;
+
 impl Hash for Term {
+    /// Looks at the first [`HASHED`] subterms in pre-order: a term with shared parts may have
+    /// more of them than anyone can visit (see [`Pairs`]). Equal terms begin alike, whatever
+    /// they share, so they have equal hashes.
     fn hash<H: Hasher>(&self, state: &mut H) {
         let mut stack = vec![self];
+        let mut left = HASHED;
         while let Some(t) = stack.pop() {
+            if left == 0 {
+                return;
+            }
+            left -= 1;
             state.write_u8(t.variant());
             match t {
                 Term::Var(x) => x.hash(state),

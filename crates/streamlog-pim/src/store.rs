@@ -19,6 +19,8 @@
 //! relies on (see `scan_cell`).
 
 use crate::code::{CTerm, Code, TermId};
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::sync::Arc;
 use streamlog_core::Term;
 
@@ -80,6 +82,36 @@ pub struct Store {
     /// freeing them at every call took about 40 % of a worker's time under glibc.
     pairs: Vec<(Tm, Tm)>,
     steps: Vec<ScanStep>,
+}
+
+/// What a walk has gone into, so that it goes into nothing twice.
+///
+/// Cells share: `node(X, X)` with `X` bound to `node(Y, Y)`, and so on, is a term of a few
+/// cells and, written out, of more nodes than anyone can visit. A walk that forgot where it had
+/// been would take the time of the tree (and `resolve`, until 0.4.9, its memory too).
+///
+/// Without sharing a walk meets each term of each frame at most once, so it takes few steps for
+/// every cell of the store. Only a walk that takes more begins to remember; all others pay for
+/// a counter.
+struct Met<K> {
+    /// The steps left before it begins.
+    free: usize,
+    seen: Option<HashSet<K>>,
+}
+
+impl<K: Hash + Eq> Met<K> {
+    fn new(free: usize) -> Met<K> {
+        Met { free, seen: None }
+    }
+
+    /// Whether the walk has been here, as far as it remembers.
+    fn again(&mut self, key: impl FnOnce() -> K) -> bool {
+        if self.free > 0 {
+            self.free -= 1;
+            return false;
+        }
+        !self.seen.get_or_insert_default().insert(key())
+    }
 }
 
 /// A step of the occurs check (`Store::scan`).
@@ -164,6 +196,12 @@ impl Store {
         }
     }
 
+    /// The steps a walk over a term may take before it begins to remember where it has been
+    /// (see [`Met`]).
+    fn free_steps(&self) -> usize {
+        1024 + 8 * self.cells.len()
+    }
+
     // None of the walks over terms below recurses: a term may be deeper than the thread's
     // stack (a list of a million elements is a term a million deep), so each keeps its work
     // on a stack in the heap.
@@ -182,6 +220,10 @@ impl Store {
 
     fn scan_with(&mut self, code: &Code, var: u32, id: TermId, base: u32, steps: &mut Vec<ScanStep>) -> Scan {
         let mut open = 0;
+        // Terms below bound cells, and whether they were found ground, once the walk is long
+        // (see `Met`; here the answer is needed again).
+        let mut free = self.free_steps();
+        let mut found: Option<HashMap<(TermId, u32), bool>> = None;
         steps.push(ScanStep::Term(id, base));
         while let Some(step) = steps.pop() {
             let (id, base) = match step {
@@ -189,6 +231,9 @@ impl Store {
                 ScanStep::Close { cell, id, base, open: before } => {
                     if open == before {
                         self.mark(cell, id, base);
+                    }
+                    if free == 0 {
+                        found.get_or_insert_default().insert((id, base), open == before);
                     }
                     continue;
                 }
@@ -208,8 +253,16 @@ impl Store {
                             Cell::Ref(next) => cell = *next,
                             Cell::Ground(..) | Cell::Val(_) => break,
                             Cell::Code(id, base) => {
-                                steps.push(ScanStep::Close { cell, id: *id, base: *base, open });
-                                steps.push(ScanStep::Term(*id, *base));
+                                let (id, base) = (*id, *base);
+                                free = free.saturating_sub(1);
+                                match found.as_ref().and_then(|found| found.get(&(id, base))) {
+                                    Some(true) => self.mark(cell, id, base),
+                                    Some(false) => open += 1,
+                                    None => {
+                                        steps.push(ScanStep::Close { cell, id, base, open });
+                                        steps.push(ScanStep::Term(id, base));
+                                    }
+                                }
                                 break;
                             }
                         }
@@ -244,6 +297,7 @@ impl Store {
         // The stack holds parts of `v`, so it cannot be kept in the store; it allocates only
         // when a constructor is taken apart.
         let mut stack = Vec::new();
+        let mut met = Met::new(self.free_steps());
         let mut next = Some((id, base, v));
         while let Some((id, base, v)) = next.take().or_else(|| stack.pop()) {
             match code.term(id) {
@@ -264,6 +318,9 @@ impl Store {
                 },
                 CTerm::Ctor(c, args) | CTerm::Closed(c, args) => match v {
                     Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
+                        if met.again(|| (id, base, vs.as_ptr() as usize)) {
+                            continue;
+                        }
                         stack.extend(args.iter().zip(vs).rev().map(|(a, w)| (*a, base, w)));
                     }
                     _ => return false,
@@ -286,11 +343,12 @@ impl Store {
     }
 
     fn unify_with(&mut self, code: &Code, a: &Tm, b: &Tm, stack: &mut Vec<(Tm, Tm)>) -> bool {
-        if !self.unify_step(code, a, b, stack) {
+        let mut met = Met::new(self.free_steps());
+        if !self.unify_step(code, a, b, stack, &mut met) {
             return false;
         }
         while let Some((a, b)) = stack.pop() {
-            if !self.unify_step(code, &a, &b, stack) {
+            if !self.unify_step(code, &a, &b, stack, &mut met) {
                 return false;
             }
         }
@@ -298,8 +356,16 @@ impl Store {
     }
 
     /// Unifies two terms as far as it can without their arguments, and pushes the pairs of
-    /// arguments still to be unified, the first on top.
-    fn unify_step(&mut self, code: &Code, a: &Tm, b: &Tm, stack: &mut Vec<(Tm, Tm)>) -> bool {
+    /// arguments still to be unified, the first on top. A pair met again adds nothing: its
+    /// arguments are unified already, or are on the stack, and what is bound stays bound.
+    fn unify_step(
+        &mut self,
+        code: &Code,
+        a: &Tm,
+        b: &Tm,
+        stack: &mut Vec<(Tm, Tm)>,
+        met: &mut Met<(TermId, u32, TermId, u32)>,
+    ) -> bool {
         match (self.view(code, a), self.view(code, b)) {
             (View::Var(x), View::Var(y)) => {
                 // The younger variable points to the older one, so that discarding the
@@ -345,6 +411,9 @@ impl Store {
                     if c != d || xs.len() != ys.len() {
                         return false;
                     }
+                    if met.again(|| (i1, b1, i2, b2)) {
+                        return true;
+                    }
                     stack.extend(xs.iter().zip(ys).rev().map(|(x, y)| (Tm::Code(*x, b1), Tm::Code(*y, b2))));
                     true
                 }
@@ -356,12 +425,17 @@ impl Store {
         }
     }
 
-    /// The term as a ground value, or `None` if a variable in it is unbound.
+    /// The term as a ground value, or `None` if a variable in it is unbound. Parts that the
+    /// cells share are shared in the value.
     pub fn resolve(&self, code: &Code, t: &Tm) -> Option<Term> {
         enum Step<'a> {
             Visit(Tm),
-            Build(&'a streamlog_core::Ctor, usize),
+            Build(&'a streamlog_core::Ctor, usize, (TermId, u32)),
         }
+        // The values built of terms of the code, once the walk is long (see `Met`; here the
+        // value is needed again).
+        let mut free = self.free_steps();
+        let mut known: Option<HashMap<(TermId, u32), Term>> = None;
         let mut steps = vec![Step::Visit(t.clone())];
         let mut built: Vec<Term> = Vec::new();
         while let Some(step) = steps.pop() {
@@ -372,15 +446,24 @@ impl Store {
                     View::Code(id, base) => match code.term(id) {
                         CTerm::Ground(t) => built.push(t.clone()),
                         CTerm::Ctor(c, args) | CTerm::Closed(c, args) => {
-                            steps.push(Step::Build(c, args.len()));
+                            free = free.saturating_sub(1);
+                            if let Some(v) = known.as_ref().and_then(|known| known.get(&(id, base))) {
+                                built.push(v.clone());
+                                continue;
+                            }
+                            steps.push(Step::Build(c, args.len(), (id, base)));
                             steps.extend(args.iter().rev().map(|a| Step::Visit(Tm::Code(*a, base))));
                         }
                         CTerm::Slot(_) => return None,
                     },
                 },
-                Step::Build(c, n) => {
+                Step::Build(c, n, key) => {
                     let args = built.split_off(built.len() - n);
-                    built.push(Term::Ctor(c.clone(), args.into()));
+                    let v = Term::Ctor(c.clone(), args.into());
+                    if free == 0 {
+                        known.get_or_insert_default().insert(key, v.clone());
+                    }
+                    built.push(v);
                 }
             }
         }
@@ -390,6 +473,7 @@ impl Store {
     /// The unbound variables of the term, in the order of their first occurrence.
     pub fn variables(&self, code: &Code, t: &Tm, out: &mut Vec<u32>) {
         let mut stack = vec![t.clone()];
+        let mut met = Met::new(self.free_steps());
         while let Some(t) = stack.pop() {
             match self.view(code, &t) {
                 View::Var(cell) => {
@@ -399,7 +483,9 @@ impl Store {
                 }
                 View::Val(_) | View::Cap(_) => {}
                 View::Code(id, base) => {
-                    if let CTerm::Ctor(_, args) = code.term(id) {
+                    if let CTerm::Ctor(_, args) = code.term(id)
+                        && !met.again(|| (id, base))
+                    {
                         stack.extend(args.iter().rev().map(|a| Tm::Code(*a, base)));
                     }
                 }
