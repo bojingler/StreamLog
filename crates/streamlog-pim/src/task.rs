@@ -70,6 +70,10 @@ pub struct Task {
     /// if any.
     pub record: Option<orpar::Owned>,
     pub status: Status,
+    /// A send or a receive has woken this task, chosen from the queue of a channel, and it has not
+    /// tried its own step again yet. If it is removed before it does, the wake goes to the next in
+    /// the queue ([`pass_on`]).
+    pub chosen: bool,
     /// The value of the R-IN step that ended the parking.
     pub input: Option<Term>,
     /// The answer to the request of the `@gpu all` query at the head. It has no effect
@@ -135,6 +139,7 @@ impl Task {
             answers: Vec::new(),
             record: None,
             status: Status::Run,
+            chosen: false,
             input: None,
             delivered: None,
             committed: 0,
@@ -496,8 +501,37 @@ impl Task {
 fn wake_one(queue: &mut VecDeque<Box<Task>>, rt: &Shared) -> Option<Box<Task>> {
     let mut task = queue.pop_front()?;
     task.status = Status::Run;
+    task.chosen = true;
     rt.woken(1);
     Some(task)
+}
+
+/// One message or one free slot wakes one task, and that task then takes its step or finds that
+/// another was faster. A doomed one is removed instead (R-KILL), and what it was woken for is still
+/// there: R-WAKE stays enabled for the next in the queue (§3.3), which would sleep for ever if the
+/// wake went with the task that was removed (F4). Called with no lock held.
+fn pass_on(task: &Task, rt: &Shared) {
+    if !task.chosen {
+        return;
+    }
+    let (chan, sends) = match rt.code.node(task.node) {
+        CProc::Send(chan, ..) => (*chan, true),
+        CProc::Recv(chan, ..) | CProc::On { chan, .. } => (*chan, false),
+        _ => return,
+    };
+    let Some(Name::Alloc(_, _, id)) = task.name_at(&rt.code, chan) else { return };
+    let Some(chan) = rt.channel(id) else { return };
+    let woken = {
+        let mut inner = lock(&chan.inner);
+        match sends {
+            true if inner.queue.len() < chan.capacity => wake_one(&mut inner.senders, rt),
+            false if !inner.queue.is_empty() => wake_one(&mut inner.receivers, rt),
+            _ => None,
+        }
+    };
+    if let Some(woken) = woken {
+        rt.dispatch(woken);
+    }
 }
 
 /// R-ERROR: the label `err(e)`, the removal of the task, and the poisoning of every future
@@ -552,6 +586,7 @@ fn kill(task: Box<Task>, rt: &Shared) -> Ran {
         drop(lock(&group.inner));
         above = group.parent.clone();
     }
+    pass_on(&task, rt);
     unbook(&task, rt, Some(&ErrorValue::Aborted), None);
     for f in &task.owned {
         rt.resolve(*f, FutState::Err(ErrorValue::Aborted));
@@ -787,6 +822,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
+                        task.chosen = false;
                         // A message or a blocked sender may come (`Shared::note_busy`).
                         rt.note_busy(id);
                         // R-SEND-GONE (v0.13): a send on a send end of a channel that no task can
@@ -881,6 +917,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *k);
                         let mut inner = lock(&chan.inner);
+                        task.chosen = false;
                         let popped = inner.queue.pop_front();
                         if popped.is_some() && rt.config.recording {
                             inner.log.push((task.path.clone(), false));
@@ -1173,6 +1210,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         };
                         let end = task.end_at(code, *chan_t);
                         let mut inner = lock(&chan.inner);
+                        task.chosen = false;
                         let popped = inner.queue.pop_front();
                         if popped.is_some() && rt.config.recording {
                             inner.log.push((task.path.clone(), false));

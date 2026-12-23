@@ -514,8 +514,14 @@ impl Shared {
     }
 
     /// R-IN: the input `c?v`. The value goes to the task that has been parked longest at a
-    /// receive on `c`; with no such task the input is refused and nothing changes.
-    pub fn offer(&self, channel: &Symbol, value: &Term) -> Result<(), String> {
+    /// receive on `c`; `false`, and nothing changes, if there is none. An input that cannot be one
+    /// is refused.
+    ///
+    /// No rule but R-WAKE and R-KILL applies to a doomed task (§3.3), so one that still stands here
+    /// takes no input: it is sent on to its removal, and the next one is looked at. Its group is
+    /// locked over the check and the step, as for every step with an effect outside the task
+    /// (`crate::groups`), and a group is locked before a resource.
+    pub fn offer(&self, channel: &Symbol, value: &Term) -> Result<bool, String> {
         let Some(&ix) = self.code.ext_index.get(channel) else {
             return Err(format!("`{channel}` is not an environment channel"));
         };
@@ -523,17 +529,32 @@ impl Shared {
         if !self.code.has_type(value, ty) {
             return Err(format!("`{value}` is not a value of the payload type of `{channel}`"));
         }
-        let mut ext = lock(&self.ext[ix as usize]);
-        let Some(mut task) = ext.parked.pop_front() else {
-            return Err(format!("no task is receiving on `{channel}`"));
-        };
-        task.status = Status::Run;
-        task.input = Some(value.clone());
-        self.unparked();
-        self.emit(&task.path, Label::In(channel.clone(), value.clone()));
-        drop(ext);
-        self.dispatch(task);
-        Ok(())
+        loop {
+            let (id, group) = match lock(&self.ext[ix as usize]).parked.front() {
+                Some(task) => (task.id, task.group.clone()),
+                None => return Ok(false),
+            };
+            let group = group.as_deref().map(|g| lock(&g.inner));
+            let mut ext = lock(&self.ext[ix as usize]);
+            // Another input may have taken the task between the two locks.
+            if ext.parked.front().is_none_or(|task| task.id != id) {
+                continue;
+            }
+            let mut task = ext.parked.pop_front().expect("the queue has a front");
+            task.status = Status::Run;
+            self.unparked();
+            let taken = group.as_ref().is_none_or(|g| g.mark.is_none());
+            if taken {
+                task.input = Some(value.clone());
+                self.emit(&task.path, Label::In(channel.clone(), value.clone()));
+            }
+            drop(ext);
+            drop(group);
+            self.dispatch(task);
+            if taken {
+                return Ok(true);
+            }
+        }
     }
 
     /// `inspect(φ)`: the store entry of a prefix future.

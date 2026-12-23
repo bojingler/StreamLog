@@ -106,3 +106,28 @@ P₀ = (νγ:int) (νφ:std::outcome) group φ! nest(γ) . wait φ(o) . outo⟨o
         );
     }
 }
+
+/// A receive wakes one blocked sender. If that one is removed with its group before it runs, the
+/// next must be woken (`crate::model` has the same for every interleaving of two workers). Up to
+/// 0.4.15 about one run in a hundred of this program ended in `δ`, with a blocked sender beside an
+/// empty mailbox.
+#[test]
+fn a_removed_member_takes_no_wake_with_it() {
+    let code = load(
+        "proc feed : +snd(int)\n\
+         feed(o) :- o⟨1⟩ . 0\n\
+         proc crew : +snd(int)\n\
+         crew(o) :- spawn feed(o) . (1 = 2) . 0\n\
+         proc drain : +rcv(int)\n\
+         drain(i) :- on i(x) then drain(i) . 0 else 0\n\
+         main = (νc:int, 1) spawn feed(c⁺) . (νw:std::outcome) group w! crew(c⁺) .\n\
+                spawn feed(c⁺) . spawn feed(c⁺) . spawn drain(c⁻) . 0\n",
+    );
+    for run in 0..2_000 {
+        let labels = completed(&code, [8, 4, 2][run % 3], [256, 1][run % 2]);
+        assert!(
+            labels == ["caught(fail)"] || labels == ["caught(fail)", "err(poisoned(aborted))"],
+            "{labels:?}"
+        );
+    }
+}

@@ -449,6 +449,11 @@ impl Lines<'_> {
         }
     }
 
+    /// An input of [`Self::ready_input`] that no task took: the next one again.
+    pub fn not_taken(&mut self, channel: Symbol, value: Term) {
+        self.pending.push_front((channel, value));
+    }
+
     /// `--inputs eager`: a reply of the host that is ready, or the oldest input read so far,
     /// if a task receives on its channel; it does not wait. Inputs keep their order: a later
     /// one waits behind it.
@@ -774,9 +779,14 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 }
             } else if env.is_eager() {
                 while let Some((c, v)) = env.ready_input(&machine.receiving()) {
-                    match machine.offer(&c, &v) {
-                        Ok(()) if trace => out.event(&Label::In(c, v)),
-                        Ok(()) => {}
+                    match machine.offer_if_receiving(&c, &v) {
+                        Ok(true) if trace => out.event(&Label::In(c, v)),
+                        Ok(true) => {}
+                        // The task that stood there has been removed with its group since.
+                        Ok(false) => {
+                            env.not_taken(c, v);
+                            break;
+                        }
                         Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
                     }
                 }

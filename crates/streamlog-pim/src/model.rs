@@ -60,6 +60,23 @@ fn explore_within(
     input: Option<(&str, i64)>,
     expected: &'static str,
 ) -> [usize; 4] {
+    explore_with(src, quantum, budget, collect, workers, preemptions, input, false, expected)
+}
+
+/// As [`explore_within`]; with `eager` there is one input, and the host offers it as soon as it sees
+/// the failure of a member of a group, and again when the run is quiescent if no task took it.
+#[allow(clippy::too_many_arguments)]
+fn explore_with(
+    src: &str,
+    quantum: u32,
+    budget: Option<u64>,
+    collect: Option<usize>,
+    workers: u64,
+    preemptions: usize,
+    input: Option<(&str, i64)>,
+    eager: bool,
+    expected: &'static str,
+) -> [usize; 4] {
     let mut prog = load_formal(src).unwrap_or_else(|ds| panic!("{ds:?}"));
     elaborate(&mut prog).unwrap_or_else(|es| panic!("{es:?}"));
     let code = crate::load(&prog).expect("the program compiles");
@@ -107,13 +124,23 @@ fn explore_within(
 
         // The host: it takes every event, and answers quiescence with the input.
         let mut seen: Vec<String> = Vec::new();
+        let mut taken = false;
         loop {
             match rt.wait_event() {
-                Event::Label(label) => seen.push(label.to_string()),
+                Event::Label(label) => {
+                    seen.push(label.to_string());
+                    if eager && matches!(label, Label::Caught(_)) && !taken {
+                        let (c, v) = input.as_ref().expect("an input");
+                        taken = rt.offer(c, v).expect("the input is one of the program");
+                    }
+                }
+                // A report that the input has overtaken.
+                Event::Quiescent if eager && taken => {}
                 Event::Quiescent => {
                     seen.push("quiescent".into());
                     let (c, v) = input.as_ref().expect("the program waits for an input");
-                    rt.offer(c, v).expect("a task is receiving");
+                    taken = rt.offer(c, v).expect("the input is one of the program");
+                    assert!(taken, "a task is receiving");
                 }
                 Event::Halt(outcome) => {
                     seen.push(Label::Halt(outcome).to_string());
@@ -576,5 +603,82 @@ fn no_output_of_a_member_follows_the_failure_of_its_group() {
         256,
         None,
         "caught(fail) ✓ | out!1 caught(fail) ✓",
+    );
+}
+
+/// F4 with R-KILL: a receive frees a slot and wakes the first blocked sender, a member of a group
+/// that fails before that sender has run. The wake then goes to the second one, which is in no
+/// group. Without that, the run ends in `δ` with a free slot beside a blocked sender. Both senders
+/// can be blocked when the maker receives, and the group fails only after that receive (`γ`).
+#[test]
+fn a_wake_is_not_lost_with_a_sender_that_is_removed() {
+    explore_within(
+        "proc feed : +snd(int)\n\
+         feed(o) :- o⟨1⟩ . 0\n\
+         proc crew : +snd(int) × +fut(int)\n\
+         crew(o, g) :- spawn feed(o) . wait g(x) . (1 = 2) . 0\n\
+         proc tell : +snd(int) × prom(int)\n\
+         tell(o, u) :- (u := 1) . o⟨1⟩ . 0\n\
+         proc drain : +rcv(int)\n\
+         drain(i) :- on i(x) then drain(i) . 0 else 0\n\
+         main = (νc:int, 1) (νγ:int) (νδ:int) (νw:std::outcome) c⁺⟨0⟩ . group w! crew(c⁺, γ) .\n\
+                spawn tell(c⁺, δ!) . wait δ(y) . c⁻(x) . (γ! := x) . drain(c⁻) . 0\n",
+        256,
+        None,
+        None,
+        WORKERS,
+        2,
+        None,
+        "caught(fail) ✓ | caught(fail) err(poisoned(aborted)) ✓",
+    );
+}
+
+/// The same for a message: it wakes the first receiver, a member of a group that fails before that
+/// receiver has run, and the second one must get it. The maker holds a send end until the other
+/// receiver has answered, so the end of the stream wakes nobody.
+#[test]
+fn a_wake_is_not_lost_with_a_receiver_that_is_removed() {
+    explore_within(
+        "proc get : +rcv(int)\n\
+         get(i) :- i(x) . 0\n\
+         proc crew : +rcv(int) × +fut(int)\n\
+         crew(i, g) :- spawn get(i) . wait g(x) . (1 = 2) . 0\n\
+         proc answer : +rcv(int) × prom(int) × prom(int)\n\
+         answer(i, u, v) :- (v := 1) . i(x) . (u := x) . 0\n\
+         proc keep : +snd(int)\n\
+         keep(o) :- 0\n\
+         main = (νc:int, 1) (νγ:int) (νδ:int) (νφ:int) (νw:std::outcome) group w! crew(c⁻, γ) .\n\
+                spawn answer(c⁻, φ!, δ!) . wait δ(z) . c⁺⟨1⟩ . (γ! := 1) . c⁺⟨2⟩ .\n\
+                wait φ(y) . keep(c⁺) . 0\n",
+        256,
+        None,
+        None,
+        WORKERS,
+        2,
+        None,
+        "caught(fail) ✓ | caught(fail) err(closed) ✓",
+    );
+}
+
+/// No input goes to a doomed task (§3.3): the host offers one as soon as it sees `caught(fail)`,
+/// while the reader in the failed group may still stand at its receive, and the reader outside takes
+/// it.
+#[test]
+fn no_input_goes_to_a_task_that_is_removed() {
+    explore_with(
+        "Ext: inp : ch(int), out : ch(int)\n\
+         proc rd : +int\n\
+         rd(n) :- inp(x) . out⟨x⟩ . 0\n\
+         proc crew : +int\n\
+         crew(n) :- spawn rd(n) . (1 = 2) . 0\n\
+         main = (νw:std::outcome) group w! crew(1) . spawn rd(2) . 0\n",
+        256,
+        None,
+        None,
+        WORKERS,
+        3,
+        Some(("inp", 7)),
+        true,
+        "caught(fail) out!7 ✓ | caught(fail) quiescent out!7 ✓",
     );
 }

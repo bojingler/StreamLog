@@ -352,6 +352,16 @@ impl Machine {
     /// The input `c?v` (R-IN). Refused, with nothing changed, unless a task is at a
     /// receive on `c` and `v` is a value of the payload type.
     pub fn offer(&self, channel: &Symbol, value: &Term) -> Result<(), String> {
+        match self.rt.offer(channel, value)? {
+            true => Ok(()),
+            false => Err(format!("no task is receiving on `{channel}`")),
+        }
+    }
+
+    /// As [`Machine::offer`], for a host that offers inputs while the run goes on: `false`, and
+    /// nothing changes, if no task is at a receive on `c`. [`Machine::receiving`] may have named the
+    /// channel a moment before: a task that waits there is removed when its group fails.
+    pub fn offer_if_receiving(&self, channel: &Symbol, value: &Term) -> Result<bool, String> {
         self.rt.offer(channel, value)
     }
 
