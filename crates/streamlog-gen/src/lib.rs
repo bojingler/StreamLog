@@ -5,7 +5,12 @@
 //! of types, groundness and write capabilities as they go, so that every program they
 //! produce is well-typed by construction; a test that loads one and finds it rejected has
 //! found a fault in the generator or in the checker.
+//!
+//! [`sources`] finds the programs that the repository holds, and [`edits`] edits a program at
+//! random; what comes out may be refused.
 
+pub mod edits;
+pub mod sources;
 mod values;
 
 pub use values::values_program;
