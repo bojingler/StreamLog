@@ -1255,7 +1255,7 @@ pub fn lower_value(prog: &Program, t: &STerm) -> Result<Term, Diag> {
 }
 
 /// Why a name of the prelude cannot be declared (§1.1, §1.9).
-fn prelude_reserved(name: &str) -> String {
+pub(crate) fn prelude_reserved(name: &str) -> String {
     format!(
         "`{name}` is a name of the prelude and is reserved: `list`, `option` and `pair` are not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not declared as constants, constructors, predicates or procedures (§1.1, §1.9)"
     )

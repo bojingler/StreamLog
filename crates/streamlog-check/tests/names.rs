@@ -474,3 +474,24 @@ fn forms_that_were_read_by_accident_are_refused() {
         kl1(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     }
 }
+
+/// A constructor declared twice, with other arguments or in another type, is told of as such,
+/// whatever the clauses over it are. (Until 0.4.19 a clause set over the first of these ended
+/// the checker with a panic, and others were told of a type that cannot be inferred or of a value
+/// that no clause takes.)
+#[test]
+fn a_constructor_declared_twice_is_refused_before_its_clauses_are_judged() {
+    let says = "`p` is already declared as a constant or constructor";
+    for data in ["t = p(int) | p", "t = p | p(int)", "t = p(int) | q.\n:- data u = p | r"] {
+        for clauses in ["f(p) :- out ! 1.", "f(p(_)) :- out ! 1.", "f(p) :- out ! 1.\nf(_) :- out ! 2."] {
+            let src = format!(
+                ":- data {data}.\n:- ext out : ch(int).\n:- proc f(+t).\n{clauses}\nmain :- out ! 3.\n"
+            );
+            let why = kl1(&src).expect_err(&src);
+            assert!(why.contains(says), "{why}\n{src}");
+        }
+    }
+    let src = "data t = p(int) | p\nExt: out : ch(int)\nproc f : +t\nf(p) :- out⟨1⟩ . 0\nmain = f(p) . 0\n";
+    let why = formal(src).expect_err(src);
+    assert!(why.contains(says), "{why}");
+}

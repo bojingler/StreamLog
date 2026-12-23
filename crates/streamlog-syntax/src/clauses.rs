@@ -24,9 +24,10 @@ use crate::ast::*;
 use crate::coverage::{Pat, later, pat, show, useful};
 use crate::kl1::{Decls, Scope, close_binders, close_parts, core_ty, fill_tuples, is_variable};
 use crate::lexer::{Diag, Pos};
+use crate::lower::prelude_reserved;
 use crate::singletons::singletons;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use streamlog_core::{Ty, is_builtin_symbol};
+use streamlog_core::{PRELUDE_CTORS, Ty, is_builtin_symbol};
 
 type PResult<T> = Result<T, Diag>;
 
@@ -457,7 +458,31 @@ pub(crate) fn query_vars(context: &SProgram, cond: &SCond) -> Vec<String> {
     out
 }
 
+/// No constructor is declared twice. What follows looks a constructor up by its name, for the type
+/// of a pattern and for the others of its data type, before the lowering judges the declarations.
+fn constructors_differ(prog: &SProgram) -> PResult<()> {
+    let mut seen = BTreeSet::new();
+    for item in &prog.items {
+        let SItem::Data { alts, pos, .. } = item else { continue };
+        for (name, _) in alts {
+            if PRELUDE_CTORS.contains(&name.as_str()) {
+                return Err(Diag::at(*pos, prelude_reserved(name)));
+            }
+            if !seen.insert(name.as_str()) {
+                return Err(Diag::at(
+                    *pos,
+                    format!(
+                        "`{name}` is already declared as a constant or constructor; the symbol classes are pairwise disjoint (§1.1)"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn translate(prog: &mut SProgram, anon: &mut Vec<bool>) -> PResult<()> {
+    constructors_differ(prog)?;
     let env = Env::of(prog);
     prog.warnings = singletons(&prog.items, &|n| env.is_var(n));
     stand_together(&prog.items, &env)?;
