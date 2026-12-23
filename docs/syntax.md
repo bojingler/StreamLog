@@ -787,6 +787,7 @@ main :- (out ! 1 | out ! 2), out ! 3.
 - **A number directly followed by a letter or `_` is refused** (§1.1, since 0.4.15): `1then`, `2x`,
   `1e5`, `1_000`. It was read as two words, which would have closed the way for numerals with an
   exponent, a base, a unit or separated digits. Write a space between the two. `x1then` is a name.
+  The specification speaks of a letter; `_` is refused by this syntax, where a name can begin with it.
 - **The names of the prelude are reserved** (§1.1, §1.9): `list`, `option` and `pair` are
   not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not
   declared as constants, constructors, predicates or procedures. Data type names and type

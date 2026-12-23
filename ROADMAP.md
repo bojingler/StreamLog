@@ -917,8 +917,9 @@ user and, where it reached the language, by specification v0.11:
     *`std::error` and `std::outcome`* never get another case. *Names* (v0.13.5, §1.1): no later
     version reserves a word or takes an unqualified name; a later form begins where the text is
     no program today, and the names of the built-in types are reserved as names of data types
-    only. *Numbers* (v0.13.6, §1.1): `1.0` is refused, so that decimal literals can come later
-    (§6, item 14). *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
+    only. *Numbers* (v0.13.6 and v0.13.9, §1.1): `1.0` is refused, so that decimal literals can come
+    later (§6, item 14), and so is a number directly followed by a letter (`1e5`) or, by our syntax,
+    by `_` (`1_000`). *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
     includes and declares nothing in its namespace; a module promises the sequence of answers of each
     public predicate and that its search ends; a public name is never taken back; modules that hide
     their helpers by an export list can come after 1.0. *Published data types*: new cases only at the end of an
