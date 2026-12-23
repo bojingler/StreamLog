@@ -242,7 +242,7 @@ fn no_suffix(chars: &[char], i: usize, number: &str, pos: Pos) -> Result<(), Dia
     ))
 }
 
-/// A numeral has no leading zero, except `0` itself: `007` and `1/02` are no text of the language, so
+/// A numeral has no leading zero, except `0` itself (§1.2): `007` and `1/02` are no text of the language, so
 /// that `main = 00` is no second way to write the end of a process and a later version may give such
 /// digits a meaning. `shown` is the number without them.
 fn no_leading_zero(numerals: &[&str], shown: &dyn Fn() -> String, pos: Pos) -> Result<(), Diag> {

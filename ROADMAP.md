@@ -371,7 +371,7 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.10 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
+its own and is at v0.13.11 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
 version may take from a program, and one for library modules and their open types):
 channels that close, promises carried by messages, and groups of tasks that report one
@@ -919,7 +919,9 @@ user and, where it reached the language, by specification v0.11:
     no program today, and the names of the built-in types are reserved as names of data types
     only. *Numbers* (v0.13.6 and v0.13.9, §1.1): `1.0` is refused, so that decimal literals can come
     later (§6, item 14), and so is a number directly followed by a letter (`1e5`) or, by our syntax,
-    by `_` (`1_000`). *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
+    by `_` (`1_000`); a numeral has no leading zero, in a program and in an environment input
+    (v0.13.11, §1.2). *Forms read by accident* (0.4.17) are refused: `rows` with no row, `c((x))` as a
+    receive, a data type named like a type parameter, a JSON object with a member twice. *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
     includes and declares nothing in its namespace; a module promises the sequence of answers of each
     public predicate and that its search ends; a public name is never taken back; modules that hide
     their helpers by an export list can come after 1.0. *Published data types*: new cases only at the end of an

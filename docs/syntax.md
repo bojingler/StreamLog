@@ -789,7 +789,7 @@ main :- (out ! 1 | out ! 2), out ! 3.
   `1e5`, `1_000`. It was read as two words, which would have closed the way for numerals with an
   exponent, a base, a unit or separated digits. Write a space between the two. `x1then` is a name.
   The specification speaks of a letter; `_` is refused by this syntax, where a name can begin with it.
-- **A numeral has no leading zero**, except `0` itself (since 0.4.17): `00`, `007`, `01/2` and `1/02` are
+- **A numeral has no leading zero**, except `0` itself (§1.2, since 0.4.17): `00`, `007`, `01/2` and `1/02` are
   refused, in a program and in an input line. `-0` is `0`. The cells of a table file (*Formats*) and
   `string::to_int` read digits that others wrote, and take leading zeros.
 - **A data type has no name that begins with a small Greek letter** (since 0.4.17): where a type stands,
@@ -2549,7 +2549,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.16 (alpha), commit 349dc31, specification v0.13.10
+streamlog 0.4.17 (alpha), commit 20b7a99, specification v0.13.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

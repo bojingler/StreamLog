@@ -18,13 +18,14 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.17` implements specification SPEC-0417. It refuses, before Beta, the forms
+Version `0.4.17` (2026-12-23) implements specification v0.13.11. It refuses, before Beta, the forms
 that the parsers read by accident: a refusal can be lifted later, and what is accepted then stays.
 
 ### Changed (0.4.17)
 
-- **Specification v0.13.10**, by its author, says in §6 what the later check for deadlocks answers: "free of
-  deadlock" means that no run ends in `δ`, runs with failures included. No rule changes.
+- **Specification v0.13.11**, by its author: a numeral has no leading zero, except `0` itself, in a program and in
+  an environment input (§1.2; case N70). v0.13.10 says in §6 what the later check for deadlocks answers: "free
+  of deadlock" means that no run ends in `δ`, runs with failures included. No rule and no required trace changes.
 - **Refused now**, each with a message that says what to write:
   - a numeral with a leading zero, in a program and in an input line: `main = 00`, `007`, `01/2`. Table files and
     `string::to_int` still read them. `examples/sudoku.kl1` takes its rows as strings therefore;
@@ -41,7 +42,11 @@ that the parsers read by accident: a refusal can be lifted later, and what is ac
 
 ### Verified (0.4.17)
 
-- VERIFIED-0417
+- On an Apple M4 Max (macOS): 490 tests, 385 conformance cases on the parallel runtime, also with `metal` and
+  `xpu`, and 375 on the reference machine, N70 in four files included. The older replay and the new one gave
+  the same answers for 596 records of the conformance cases and the examples, whole and altered.
+- On an Apple M3 Ultra (macOS): 24,000 fuzz edits, 5,458 of them accepted and run, 87 without a conclusion, before
+  the files of N70 were added.
 
 Version `0.4.16` (2026-12-23) implements specification v0.13.9. It repairs a false deadlock in programs with
 groups, and the replay of long records takes far less time and memory.

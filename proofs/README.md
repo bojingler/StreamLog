@@ -1,6 +1,6 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.13.10). The
+Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.13.11). The
 development grew with the specification, and the header of a module names the version whose
 text its statements were checked against: the modules whose names contain `13`, and `Lemma11`, are
 the calculus of v0.13, with ends, groups and settling; the static layer (`Syntax`, `Typing` and
