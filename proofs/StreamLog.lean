@@ -75,3 +75,9 @@ import StreamLog.Preservation13
 import StreamLog.NamesOk13
 import StreamLog.Progress13
 import StreamLog.Theorem3v13
+import StreamLog.Equiv13
+import StreamLog.Twin13
+import StreamLog.Omega13
+import StreamLog.RegressionT4v13
+import StreamLog.Theorem4v13
+import StreamLog.Theorem4v13Inst
