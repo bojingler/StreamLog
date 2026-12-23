@@ -176,6 +176,9 @@ pub fn replay(
     let mut numbers: BTreeMap<Name, u32> = BTreeMap::new();
     let mut known: BTreeSet<Name> = s.mailboxes.keys().cloned().collect();
     let (mut steps, mut turn) = (0usize, 0usize);
+    // The size of the store at which it is collected next ([`crate::collect`]): whenever it has
+    // doubled, so that a step costs what the live state costs and not what the run ever made.
+    let mut room = 0usize;
     let expected = |r: &Record| -> String {
         let mut parts = Vec::new();
         if let Some((who, label)) = r.events.front() {
@@ -323,6 +326,15 @@ pub fn replay(
                     ));
                 }
             }
+        }
+        if store_size(&s) >= room {
+            // What the record still has under the number of a channel that goes stays there, and
+            // the run is refused for it at the end, as if the channel were still here.
+            for c in collect(&mut s) {
+                known.remove(&c);
+                numbers.remove(&c);
+            }
+            room = 2 * store_size(&s) + 64;
         }
         if validating {
             validate(&machine, &s)
