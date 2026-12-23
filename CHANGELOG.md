@@ -18,6 +18,20 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.18` implements specification v0.13.11.
+
+### Changed (0.4.18)
+
+- **`streamlog test` fails a file with an expectation that it would not read**: a misspelt line (`% event:`,
+  `% expect-eror:`) with the line that was meant, an empty one, one that is indented or stands after code, and
+  one in a file without an initial process, which was skipped. Such a file passed until now, whatever the
+  program did. A run that shows no event is expected with `% events: none`. No file of this repository
+  needed a change; a remark that looks like such a line (`% inputs: …`) is written without the colon.
+
+### Verified (0.4.18)
+
+- VERIFIED-0418
+
 Version `0.4.17` (2026-12-23) implements specification v0.13.11. It refuses, before Beta, the forms
 that the parsers read by accident: a refusal can be lifted later, and what is accepted then stays.
 

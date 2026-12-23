@@ -24,7 +24,7 @@ pub use ast::{SProgram, STerm};
 pub use files::{MODULES, PUBLIC, Public, QUERY_FILE, has_initial_process, module_source};
 pub use kl1::parse_kl1;
 pub use kl1_print::{expansion_to_kl1, program_to_kl1};
-pub use lexer::{Diag, Pos};
+pub use lexer::{Diag, Pos, comments};
 pub use lower::{lower, lower_value, lower_with_warnings};
 pub use parser::{MAX_NESTING, parse_formal, parse_term};
 

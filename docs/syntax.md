@@ -2521,14 +2521,19 @@ exploration is incomplete.
 
 **Tests.** `streamlog test <file or directory>…` holds program files to what is written in them,
 in comment lines: `% events: <trace>` is an allowed trace, the lines of `--trace` joined by
-spaces (several lines allow several traces); `% input: <line>` is a line of standard input, in
+spaces (several lines allow several traces, and `% events: none` one without an event, of a run
+that waits); `% input: <line>` is a line of standard input, in
 order; `% expect-error: <text>` says that the program must be rejected with a message containing
 the text; `% max-steps: <n>` is the step limit of its reference runs (default 100,000, or
 `--max-steps`); `% validate: off` turns off the check of configuration typing in its reference
 runs, as `--no-validate` does for every file (`on`, the default, leaves it to the command line).
-Such a line begins in the first column with `%`, one space, the word and the colon, exactly so;
-every other line that starts with `%` is a comment and nothing more, a misspelt word
-(`% event:`) included. The space around the text after the colon does not count. A trace is
+Such a line begins in the first column with `%`, one space, the word and the colon, exactly so.
+An expectation that would not be read fails the file, since a test that passes for want of it proves
+nothing (since 0.4.18): a word that is close to one of the five (`% event:`, `% expect-eror:`,
+`% Events:`, `% expect:`) or not written so (`%events:`, one with space before it, one after code), a line
+that says nothing (`% events:`), `% events:` beside `% expect-error:`, and either of them in a file without an
+initial process. The message names the line and what was meant. Every other line that starts
+with `%` is a comment. The space around the text after the colon does not count. A trace is
 compared as text, so its events stand as `--trace` prints them, with one space between two of
 them, and end with the outcome if the run has one. If there are several lines `% expect-error:`,
 each text is in some message, and the program is not run. A file with `% events:` runs on the
@@ -2536,7 +2541,7 @@ reference machine round-robin and with `--runs` random schedules (default 3), an
 parallel runtime `--runs` times each with one worker, four workers, four workers with a quantum
 of one, and the default; every run must end with a status from 0 to 4 and show one of the
 allowed traces. A file with none of these lines is only checked. A file without an initial
-process is a file to include and is skipped (`skip`), since the files that include it check it.
+process, and without an expectation, is a file to include and is skipped (`skip`), since the files that include it check it.
 A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` evaluates the
 batches of the parallel runs on a device, and `--no-validate` turns off the check of
 configuration typing in the reference runs, which takes most of their time on a long search. It

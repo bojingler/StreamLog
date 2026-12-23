@@ -482,6 +482,10 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
   send, a receive, a spawn) and one per step of a search; a clause set is a chain of `if`s,
   so each clause it tries costs a query. A ring of ten tasks passing a token a thousand
   times fits within the default.
+- `% events: none`: the run shows no event at all; it waits for an input.
+- A file fails if an expectation in it would not be read: a misspelt word (`% event:`; the message says
+  which was meant), an empty line, `% events:` that is indented or stands after code, or in a file without
+  `main`. A remark such as `% input: a number a line` is taken for one: write it without the colon.
 - A file without any of these lines is only type-checked.
 - A file without `main` is a file for others to include: `test` skips it (`skip …`) and
   checks it through the files that include it. So a test directory may hold shared

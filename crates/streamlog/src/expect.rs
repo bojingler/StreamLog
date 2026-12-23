@@ -3,7 +3,7 @@
 //! A program file states in comment lines what must happen to it:
 //!
 //! - `% events: out!1 out!2 ✓`: an allowed trace, the lines that `--trace` prints, joined by
-//!   spaces. Several such lines allow several traces.
+//!   spaces. Several such lines allow several traces. `% events: none`: a run that shows none.
 //! - `% input: inp?5`: a line of standard input, in order.
 //! - `% expect-error: <text>`: the program must be rejected, with a message that contains
 //!   the text.
@@ -16,6 +16,10 @@
 //! workers, four workers with turns of one transition, and the default). Every run must end
 //! with the status of a run (0 to 4) and show one of the allowed traces. A file with none
 //! of these lines is only checked.
+//!
+//! An expectation that is never read would be a test that passes for nothing, so a file fails
+//! if a line looks like one of these and is none, says nothing, or stands where it has no effect
+//! ([`unread`]).
 
 use crate::runs::{self, Captured, PimOptions, RunOptions};
 use crate::{EX_NOINPUT, EX_UNAVAILABLE};
@@ -102,6 +106,113 @@ fn directives(src: &str, key: &str) -> Vec<String> {
     src.lines().filter_map(|line| line.strip_prefix(&prefix).map(|rest| rest.trim().to_string())).collect()
 }
 
+/// The words of the lines that are read.
+const WORDS: [&str; 5] = ["events", "input", "expect-error", "max-steps", "validate"];
+
+/// How many letters are to be inserted, dropped, replaced or exchanged with their neighbour to
+/// make `b` of `a`.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows: Vec<Vec<usize>> = vec![(0..=b.len()).collect()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let mut least = (rows[i - 1][j] + 1)
+                .min(row[j - 1] + 1)
+                .min(rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+/// The word that a comment begins with before its first colon, if it is one of [`WORDS`] or close
+/// to one: with a letter in four wrong, in capitals, or its parts joined otherwise. `text` is what
+/// follows the `%`.
+fn meant(text: &str) -> Option<(&str, &'static str)> {
+    let written = text.trim_start_matches('%').split_once(':')?.0.trim();
+    // A word is short; what precedes the colon of a sentence is long, and need not be measured.
+    if written.is_empty() || written.len() > 24 {
+        return None;
+    }
+    let word = written.to_lowercase().replace(['_', ' '], "-");
+    // `% expect: 5` is no line of a test either. In the conformance suite it is another program's.
+    if ["expect", "expects", "expected"].contains(&word.as_str()) {
+        return Some((written, "events"));
+    }
+    let near = |w: &&str| distance(&word, w) <= w.len() / 4;
+    WORDS.into_iter().filter(near).min_by_key(|w| distance(&word, w)).map(|w| (written, w))
+}
+
+/// What is wrong with the lines of a file that state an expectation, each with its line: what looks
+/// like such a line and is not read, one that says nothing, and one without effect in this file.
+/// `runs` says whether the file has an initial process.
+fn unread(src: &str, runs: bool) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let conformance = !directives(src, "case").is_empty();
+    let mut first = [None; WORDS.len()];
+    for (i, line) in src.lines().enumerate() {
+        let Some(text) = line.trim_start().strip_prefix('%') else { continue };
+        let Some((written, word)) = meant(text) else { continue };
+        let Some(value) = line.strip_prefix(&format!("% {word}:")) else {
+            if written == word {
+                found.push((
+                    i + 1,
+                    format!("this line is not read: write `% {word}:` at its beginning, with one space"),
+                ));
+            } else if !(conformance && written == "expect") {
+                let meant = match written.to_lowercase().as_str() {
+                    "expect" | "expects" | "expected" => "`% events:` or `% expect-error:`".to_string(),
+                    _ => format!("`% {word}:`"),
+                };
+                found.push((
+                    i + 1,
+                    format!("`% {written}:` is no line of a test; did you mean {meant}? (a remark may say it without the colon)"),
+                ));
+            }
+            continue;
+        };
+        first[WORDS.iter().position(|w| *w == word).expect("one of them")].get_or_insert(i + 1);
+        if value.trim().is_empty() {
+            let hint = match word {
+                "events" => "; for a run that shows no event, write `% events: none`",
+                _ => "",
+            };
+            found.push((i + 1, format!("`% {word}:` says nothing{hint}")));
+        }
+    }
+    // An expectation after code on its line. A text that does not lex has no such comments.
+    for (line, text) in streamlog_syntax::comments(src).0 {
+        let own = src.lines().nth(line as usize - 1).is_some_and(|l| l.trim_start().starts_with('%'));
+        if let Some((written, _)) = meant(&text).filter(|(written, word)| !own && written == word) {
+            found.push((
+                line as usize,
+                format!("`% {written}:` is not read after other text: give it a line of its own"),
+            ));
+        }
+    }
+    let [events, _, error, ..] = first;
+    if let (Some(line), Some(_)) = (events, error) {
+        found.push((
+            line,
+            "a program that must be rejected (`% expect-error:`) does not run, so it has no `% events:`"
+                .into(),
+        ));
+    }
+    if let Some(line) = events.or(error).filter(|_| !runs) {
+        found.push((
+            line,
+            "the file has no initial process (`main`), so it is not tested, and this line is not read".into(),
+        ));
+    }
+    found.sort();
+    found
+}
+
 /// A program read, elaborated and checked, or the messages that reject it. Its include
 /// lines are relative to its file.
 fn checked(name: &str, src: &str, syntax: Syntax) -> Result<Program, Vec<String>> {
@@ -175,7 +286,13 @@ fn one(file: &Path, options: &Options) -> FileResult {
         }
         Ok(src) => {
             let syntax = Syntax::of_path(&name);
-            if has_initial_process(&src, syntax) {
+            let runs = has_initial_process(&src, syntax);
+            let unread = unread(&src, runs);
+            if !unread.is_empty() {
+                lines.push(format!("FAIL {name}: not everything it expects would be read"));
+                lines.extend(unread.iter().map(|(line, why)| format!("  {name}:{line}: {why}")));
+                Verdict::Failed
+            } else if runs {
                 judge(&name, &src, syntax, options, &mut lines)
             } else {
                 lines.push(format!("skip {name} (no initial process: a file to include)"));
@@ -227,7 +344,10 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             return Verdict::Failed;
         }
     };
-    let allowed = directives(src, "events");
+    // `none` is no event: it stands for the trace of a run that shows none, and waits.
+    let allowed: Vec<String> =
+        directives(src, "events").into_iter().map(|t| if t == "none" { String::new() } else { t }).collect();
+    let shown = |trace: &str| if trace.is_empty() { "none".to_string() } else { trace.to_string() };
     if allowed.is_empty() {
         report.push(format!("ok   {name} (checked; it has no % events:)"));
         return Verdict::Passed;
@@ -272,9 +392,9 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         // The first failing run of a file is shown in full; the others are counted.
         if bad == 1 {
             report.push(format!("FAIL {name}: {label} (status {status})"));
-            report.push(format!("  got:      {trace}"));
+            report.push(format!("  got:      {}", shown(&trace)));
             for a in &allowed {
-                report.push(format!("  allowed:  {a}"));
+                report.push(format!("  allowed:  {}", shown(a)));
             }
             for line in out.diagnostics.into_inner().lines().take(20) {
                 report.push(format!("  stderr:   {line}"));
