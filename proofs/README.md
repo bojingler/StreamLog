@@ -1,11 +1,12 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md`
-(v0.10.1, and so v0.11). v0.11 changes nothing that the development
-formalizes: names are natural numbers here, so a qualified name is a name like
-any other, and no typing rule, rule of §3 or statement of §4 changed
-(Appendix A of v0.11). The module headers keep naming v0.10.1, the text the
-statements were checked against.
+Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.13.8). The
+development grew with the specification, and the header of a module names the version whose
+text its statements were checked against: the modules whose names contain `13`, and `Lemma11`, are
+the calculus of v0.13, with ends, groups and settling; the static layer (`Syntax`, `Typing` and
+the lemmas on them) has the constructs of v0.13 in it; the others are the calculus up to
+v0.12, which programs without those constructs keep. Names are natural numbers here, so a
+qualified name (v0.11) is a name like any other.
 This file is the map from the specification to the development: where each
 fact, lemma and theorem of §4 lives, whether it is proved, and which
 hypotheses and readings the mechanization had to make explicit.

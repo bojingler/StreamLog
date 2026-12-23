@@ -61,8 +61,8 @@ proved for the calculus of v0.13.
 
 - **Proofs: Theorem 4 and Corollary 1.1 for the calculus of v0.13**, with ends, capabilities in messages,
   groups, and settling after every step. `@gpu all` and `@tabled all` have the same transitions in every state.
-  In a well-typed and settled state an `all` that ends is weakly bisimilar to both, and one that does not end
-  to a task that never answers. A call that returns has made its outputs values of their types, in every execution.
+  In a well-typed state an `all` that ends is weakly bisimilar to both, and one that does not end
+  to a task that never answers. Theorems 1 and 3 are proved for the well-typed states of v0.13.8. A call that returns has made its outputs values of their types, in every execution.
 - **Two errata, E8 and E9** ([`spec/ERRATA.md`](spec/ERRATA.md)), found by these proofs and corrected in
   v0.13.8: Theorem 4 needs a settled state, and a divergent `all` in a group does end when another member fails. No
   program and no machine was affected.
@@ -76,7 +76,7 @@ proved for the calculus of v0.13.
 
 - On an Apple M3 Ultra (macOS): 474 tests, 381 conformance cases on the parallel runtime and 371 on the
   reference machine, the model checker's 25 tests, and 24,000 fuzz edits, 5,355 of them accepted and run. The
-  proofs built from nothing: 7,802 constants, 3,752 of them theorems, and no axiom but the three of Lean's core.
+  proofs built from nothing: 7,826 constants, 3,766 of them theorems, and no axiom but the three of Lean's core.
 
 Version `0.4.14` (2026-12-23) implements specification v0.13.7. It repairs a leak of memory in processes
 that start and stop many runs.

@@ -193,10 +193,10 @@ R-TAB-FAIL, so every trace of it that is not empty begins with `err(fail)`. This
 `≈ₜᵣ` in (b), and, with a divergent predicate in place of `p`, `Tr(S_all) ⊆ Tr(S_tab)` in (c).
 
 **Consequence.** None for a program: the initial state is settled, and so is every state after a
-transition (§3.1), so no execution reaches such a state. Part (a) holds in every state. The Lean
-statements ask for a settled state (`theorem4_b_13`, `theorem4_c_13` in
-`proofs/StreamLog/Theorem4v13Inst.lean`), and the counterexample is checked
-(`unsettled_b`, `unsettled_c` in `Theorem4v13Witness.lean`).
+transition (§3.1), so no execution reaches such a state. Part (a) holds in every state. In Lean the
+condition is part of the well-typed state (`WTW13`, `State13.Settled` in
+`proofs/StreamLog/ConfigTyping13.lean`), and the counterexample is checked with every other
+hypothesis of the theorem (`r41_b`, `r41_c` in `Theorem4v13Witness.lean`).
 
 **Suggested correction.** "Assume one of them is well-typed **and settled**; then all three are"
 (they have the same free names, so they are settled together).
@@ -223,7 +223,7 @@ trace of `S_all` and of `S_Ω`.
 program. What (c) says apart from halting holds in every group and is proved there: `S_all ≈ S_Ω`,
 `Tr(S_all) = Tr(S_Ω) ⊆ Tr(S_tab)`, and that the task never reaches its continuation. The statements
 on halting are proved for a designated task in no group (`theorem4_c_13_halting`); the
-counterexample is `part_c_halts` in `Theorem4v13Witness.lean`.
+counterexample is `r42` in `Theorem4v13Witness.lean`.
 
 **Suggested correction.** The three statements on halting for a designated task with `grp(i) = ⊤`;
 for a member of a group: "the task never reaches its continuation, and ends only if a failure of
