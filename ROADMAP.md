@@ -371,9 +371,9 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.8 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
+its own and is at v0.13.9 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
-version may take from a program, and one for library modules):
+version may take from a program, and one for library modules and their open types):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,

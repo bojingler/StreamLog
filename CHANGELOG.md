@@ -18,7 +18,7 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.15` (2026-12-23) implements specification v0.13.8. The document of the concrete syntax is
+Version `0.4.15` (2026-12-23) implements specification v0.13.9. The document of the concrete syntax is
 complete, and what checking it against the implementation found is repaired. Theorem 4 and Corollary 1.1 are
 proved for the calculus of v0.13.
 
@@ -46,7 +46,12 @@ proved for the calculus of v0.13.
 
 ### Changed (0.4.15)
 
-- **Specification v0.13.8**, by its author. It corrects the two errata E8 and E9 (below): a well-typed state is a
+- **Specification v0.13.9**, by its author, says when a public type of a library module may get new cases: never
+  if it is closed; at its end, and keeping what the type can be used for, if it is open. The library has
+  kept to this since `0.4.13`.
+- **A number directly followed by a letter or `_` is refused**: `1then`, `2x`, `1e5`, `1_000` (§1.1; `_` is an
+  addition of the concrete syntax). `1then` was read as two words. No program in this repository was written so.
+- **Specification v0.13.8**, by its author, corrects the two errata E8 and E9 (below): a well-typed state is a
   settled one, so an abandoned channel has an empty queue (§4.1), and what Theorem 4(c) says about halting
   concerns a task in no group. No rule, no verdict and no required trace changes. The reference machine now
   checks the new condition after every transition, and the regression cases R41 and R42 are tests.
@@ -54,8 +59,7 @@ proved for the calculus of v0.13.
   the specification decides where both speak, and what Beta promises and what not. The lexical rules, both
   grammars, the values of the line protocol, JSON at the boundary, the exit statuses and the lines of
   `streamlog test` were checked against the implementation and completed, and the limits stand in one table.
-- A string literal may contain `\r`, `\0` and `\u{…}`, and a string cell of a tab-separated file `\#`. Every
-  program and every file accepted before is accepted and means the same.
+- A string literal may contain `\r`, `\0` and `\u{…}`, and a string cell of a tab-separated file `\#`.
 
 ### Added (0.4.15)
 

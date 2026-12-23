@@ -355,3 +355,58 @@ fn a_decimal_is_no_program() {
     let src = "% version 1.0\npred p : −string\np(x) :- x = \"1.0\" . 0\nmain = 0\n";
     formal(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
 }
+
+/// §1.1 (v0.13.9) keeps the place of a number with a suffix free: a number directly followed by a
+/// letter, or by `_`, is no program in either syntax. With a space it is what it was, and a name may
+/// have digits anywhere after its first character.
+#[test]
+fn a_number_with_a_suffix_is_no_program() {
+    let formal_with = |body: &str| format!("Ext: out : ch(int)\ntable t : −rat rows (1/2)\nmain = {body}\n");
+    for (body, says) in [
+        ("if 1 < 1then 0 else 0", "`1 then`"),
+        ("if 1 < 2 then 0else 0", "`0 else`"),
+        ("if t(1/2then) then 0 else 0", "`1/2 then`"),
+        ("out⟨2x⟩ . 0", "`2 x`"),
+        ("out⟨1e5⟩ . 0", "`1 e5`"),
+        ("out⟨-1e5⟩ . 0", "`1 e5`"),
+        ("out⟨0x1F⟩ . 0", "`0 x1F`"),
+        ("out⟨1_000⟩ . 0", "`1 _000`"),
+        ("out⟨2ν⟩ . 0", "`2 ν`"),
+        ("out⟨2π⟩ . 0", "`2 π`"),
+        ("out⟨7mod 2⟩ . 0", "`7 mod`"),
+    ] {
+        let src = formal_with(body);
+        let e = formal(&src).expect_err(&src);
+        assert!(e.contains(says) && e.contains("neither a number nor a name"), "{src}: {e}");
+    }
+    for body in [
+        "if 1 < 1 then 0 else 0",
+        "if 1 < 1\nthen 0\nelse 0",
+        "if (1) < (1)then (0)else 0",
+        "if t(1/2) then 0 else 0",
+        "out⟨7 mod 2⟩ . 0",
+        "(∃x1:int) x1 = 1 . if x1 < 1 then 0 else 0",
+        "(∃x1then:int) x1then = 1 . out⟨x1then⟩ . 0",
+        "0 % 1then",
+    ] {
+        let src = formal_with(body);
+        formal(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    }
+    for (body, ok) in [
+        ("if 1 < 1then true else true", false),
+        ("X = 1e5", false),
+        ("X = 7mod 2", false),
+        ("if 1 < 1 then true else true", true),
+        ("X = 7 mod 2", true),
+        ("X1 = 1, X1 = 1", true),
+    ] {
+        let src = format!(":- proc p(+int).\np(_) :- {body}.\nmain :- true.\n");
+        let got = kl1(&src);
+        assert_eq!(got.is_ok(), ok, "{src}: {got:?}");
+        if let Err(e) = got {
+            assert!(e.contains("neither a number nor a name"), "{src}: {e}");
+        }
+    }
+    let src = "pred p : −string\np(x) :- x = \"1e5\" . 0\nmain = 0\n";
+    formal(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+}

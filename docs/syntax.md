@@ -784,6 +784,9 @@ main :- (out ! 1 | out ! 2), out ! 3.
   `1.0`, `-1.0`, `3/4.0`. In the formal syntax `x = 1.0` was `x = 1 . 0` before, which would have
   closed the way for decimal literals (§6, item 14). Write `1 . 0`, `1 .0` or `1. 0` to end the process
   after a number. A name may end in a digit: `x1.0` is `x1 . 0`.
+- **A number directly followed by a letter or `_` is refused** (§1.1, since 0.4.15): `1then`, `2x`,
+  `1e5`, `1_000`. It was read as two words, which would have closed the way for numerals with an
+  exponent, a base, a unit or separated digits. Write a space between the two. `x1then` is a name.
 - **The names of the prelude are reserved** (§1.1, §1.9): `list`, `option` and `pair` are
   not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not
   declared as constants, constructors, predicates or procedures. Data type names and type
@@ -1442,7 +1445,8 @@ name-free (§1.2): no comparison, no set and no trace ever shows their order or 
 A public type with its constructors is **open** or **closed**, and `host::reply` is the one open type.
 A later version may add cases to an open type: at its end, with the cases before them unchanged, so
 that their order `≺`, the way they are written and what programs do with them stay, and only such that
-the type stays name-free and external if it is. So a clause set over an open type ends with a clause
+the type stays name-free and external if it is, as well as every other property on which the
+GPU-eligibility of a public predicate rests (§1.1, *Open and closed public types*). So a clause set over an open type ends with a clause
 that has a variable in its place, even if all of today's cases stand before it (O43, O43-closed). A
 predicate needs no such clause: a call that no clause matches fails, and `if` has its *else*. A closed
 type stays as it is. `host::link` is closed, since the reason in `host::no_link(why)` is a
@@ -2523,7 +2527,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.15 (alpha), commit f17f141, specification v0.13.8
+streamlog 0.4.15 (alpha), commit f17f141, specification v0.13.9
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

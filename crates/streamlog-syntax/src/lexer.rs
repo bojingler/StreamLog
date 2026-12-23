@@ -226,6 +226,22 @@ fn no_decimal(chars: &[char], i: usize, number: &str, pos: Pos) -> Result<(), Di
     ))
 }
 
+/// A number directly followed by a letter or `_` is no text of the language, so that a later
+/// numeral with an exponent, a base, a unit or separated digits changes no program (§1.1, since
+/// v0.13.9; `_`, which starts a name as a letter does, is ours). `i` is the place after the number.
+fn no_suffix(chars: &[char], i: usize, number: &str, pos: Pos) -> Result<(), Diag> {
+    if !chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+        return Ok(());
+    }
+    let word: String = chars[i..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect();
+    Err(Diag::at(
+        pos,
+        format!(
+            "`{number}{word}` is neither a number nor a name: put a space between the two, `{number} {word}` (§1.1)"
+        ),
+    ))
+}
+
 /// Splits source text into tokens. `%` starts a comment that runs to the end of the line.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     lex_file(src, 0)
@@ -345,10 +361,12 @@ fn lex_collecting(
                     ));
                 }
                 no_decimal(&chars, i, &format!("{s}/{ds}"), pos)?;
+                no_suffix(&chars, i, &format!("{s}/{ds}"), pos)?;
                 out.push(Token { tok: Tok::Rat(n, d), pos, end: Pos { line, col, file } });
                 continue;
             }
             no_decimal(&chars, i, &s, pos)?;
+            no_suffix(&chars, i, &s, pos)?;
             out.push(Token { tok: Tok::Int(n), pos, end: Pos { line, col, file } });
             continue;
         }
