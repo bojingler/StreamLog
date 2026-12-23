@@ -46,7 +46,8 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The re
 - Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free
   ones `⋄α` or `''a`. `α` and `⋄α` are different parameters: write the mark the same way
   at every occurrence. `''` is the ASCII spelling of `⋄` (`''α` is `⋄α`).
-- Strings: double quotes, on one line, escapes `\n \t \\ \"` and no others.
+- Strings: double quotes, on one line, escapes `\n \t \r \0 \\ \"` and `\u{…}` (one to six
+  hexadecimal digits), no others.
 - `%` starts a comment to the end of the line. White space has no meaning, but `p:-int` reads
   `:-`: write `p : -int`.
 
@@ -158,7 +159,7 @@ Notes:
     array per line).
   - Cells by column type. Tab-separated: `int` a numeral (`-7`, any size) or a whole
     decimal (`12.0`), `rat` a numeral, `n/d` or a decimal (`12.50`, `1.5e3`), `string`
-    the raw text with `\t`, `\n`, `\r`, `\\` escapes, a data type the name of a constant
+    the raw text with `\t`, `\n`, `\r`, `\\`, `\#` escapes, a data type the name of a constant
     (`red`, `geo::north`). JSON: `int` a number whose value is whole, `rat` a number or a
     string `"1/3"`, `string` a JSON string, a data type a JSON string naming a constant.
     Decimals are read exactly: `0.1` is 1/10, never a float; exponents within ±10000.

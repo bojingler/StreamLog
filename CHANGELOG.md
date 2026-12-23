@@ -18,6 +18,62 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.15` (2026-12-23) implements specification v0.13.7. The document of the concrete syntax is
+complete, and what checking it against the implementation found is repaired. Theorem 4 and Corollary 1.1 are
+proved for the calculus of v0.13.
+
+### Fixed (0.4.15)
+
+- **A reply of the host is never lost.** Strings were written with escapes that the reader refused: `\r`, `\0`
+  and `\u{…}`. A reply with such a string never reached the program, which waited for it for ever and without a
+  message: `host::read_file` of a text with CR LF line ends, `host::list_dir` of a name with a combining
+  accent, `host::receive` of `hello\r\n`. For the same reason `fmt` could print a program that `check`
+  refused, a value printed by one run was no input of the next, and the record of such a run could not be
+  replayed. Strings are now written in one fixed form (`docs/syntax.md`, *Lexical rules*), and all of it is
+  read.
+- **Long lists come in.** A list of more than about 10,000 elements was refused as nested too deeply, in an
+  input line of `--io json`, in `host::args` and in `host::list_dir`.
+- **KL1: a constructor may stand on the left** of an equation or a comparison between goals:
+  `cons(X, _) = [1, 2]`. It was read as a call.
+- **A row whose first cell starts with `#`** is written `\#…` in a tab-separated file; it read back as a
+  comment, and the row was gone. A row whose only cell is the empty string, which such a file cannot hold, ends the
+  command with status 73 instead of being lost.
+- **Input lines.** In `s "what?"` the value was split at its question mark. A line that was not UTF-8 ended the
+  input without a word; it is now reported and skipped. A byte order mark at the start of the input made its
+  first line invalid; it is ignored.
+- **The arguments after `--` are the program's**, `--help`, `-h` and `--max-memory` included; the tool took
+  those for itself.
+
+### Changed (0.4.15)
+
+- **`docs/syntax.md` is complete and becomes normative with Beta.** A new section says what it defines, that
+  the specification decides where both speak, and what Beta promises and what not. The lexical rules, both
+  grammars, the values of the line protocol, JSON at the boundary, the exit statuses and the lines of
+  `streamlog test` were checked against the implementation and completed, and the limits stand in one table.
+- A string literal may contain `\r`, `\0` and `\u{…}`, and a string cell of a tab-separated file `\#`. Every
+  program and every file accepted before is accepted and means the same.
+
+### Added (0.4.15)
+
+- **Proofs: Theorem 4 and Corollary 1.1 for the calculus of v0.13**, with ends, capabilities in messages,
+  groups, and settling after every step. `@gpu all` and `@tabled all` have the same transitions in every state.
+  In a well-typed and settled state an `all` that ends is weakly bisimilar to both, and one that does not end
+  to a task that never answers. A call that returns has made its outputs values of their types, in every execution.
+- **Two errata, E8 and E9** ([`spec/ERRATA.md`](spec/ERRATA.md)), found by these proofs and reported to the
+  author: Theorem 4 needs a settled state, and a divergent `all` in a group does end when another member fails. No
+  program and no machine is affected.
+- Programs in `docs/syntax.md` that use every form of both grammars. Tests run them, require a program for
+  every word and sign of a grammar, and compare the reserved words, the reserved namespaces and the limits with
+  the parsers.
+- Tests of the boundary (`crates/streamlog/tests/boundary.rs`): every string that is written is read back, as
+  text, as JSON, in a printed program, in a record and in a reply of the host.
+
+### Verified (0.4.15)
+
+- On an Apple M3 Ultra (macOS): 474 tests, 381 conformance cases on the parallel runtime and 371 on the
+  reference machine, the model checker's 25 tests, and 24,000 fuzz edits, 5,355 of them accepted and run. The
+  proofs built from nothing: 7,802 constants, 3,752 of them theorems, and no axiom but the three of Lean's core.
+
 Version `0.4.14` (2026-12-23) implements specification v0.13.7. It repairs a leak of memory in processes
 that start and stop many runs.
 

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use streamlog_core::quoted;
 
 /// How much of what a peer sends is read before the program asks for it.
 const READ_AHEAD: usize = 64 << 10;
@@ -385,10 +386,6 @@ pub struct Net {
 
 fn failed(why: &str) -> String {
     format!("host::failed({})", quoted(why))
-}
-
-fn quoted(s: &str) -> String {
-    streamlog_core::Term::Str(s.into()).to_string()
 }
 
 fn opened(address: SocketAddr) -> String {

@@ -289,10 +289,9 @@ impl Writing<'_> {
         let text = match text {
             Ok(t) => t,
             Err(why) => {
-                self.inner.diagnostic(&format!(
-                    "streamlog: internal error: the value on `{channel}` cannot be written: {why}\n"
-                ));
-                std::process::exit(i32::from(crate::EX_INTERNAL));
+                self.inner
+                    .diagnostic(&format!("streamlog: the value on `{channel}` cannot be written: {why}\n"));
+                std::process::exit(EX_CANTCREAT);
             }
         };
         let mut text = if self.crlf { text.replace('\n', "\r\n") } else { text };

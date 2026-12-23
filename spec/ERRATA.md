@@ -176,3 +176,53 @@ is in `reach(S)`, is a name allocated by the step, or is a name of `Ext`."
 on 2026-12-22 (Appendix A, *Correction in v0.13.3*): the names of `Ext` are the third case of
 the statement, with the reason why they do not concern its consequences, and the example
 above is the regression case R40 (§4.5). No rule, verdict or trace changes.
+
+## E8 (v0.13, §4.3): Theorem 4(b) and (c) need a settled state
+
+**Found by** the Lean proof of Theorem 4 for the calculus of v0.13 (2026-12-23).
+
+**Statement.** The theorem assumes that one of `S_all`, `S_tab`, `S_gpu` is well-typed. `Δ ⊢ S`
+(§4.1) does not ask that an abandoned channel has an empty queue; that is the second half of
+*settled* (§3.1), and since every step settles, the first step of a state that is not settled
+does more than its rule. Take `Φ(φ) = None`; a channel `c` that no task holds, with the message
+`⟨0 ; φ!⟩` in its queue; a task `⟨φ(z) . 0, waitf(φ)⟩`; and the designated task
+`({1} = all(x : p(x))) . 0` for a `p` without clauses. The state is well-typed: the message owns
+`φ!`. In `S_all`, R-QUERY is a `τ` step; settling then empties the queue and poisons `φ`, the
+waiting task fails, and `err(poisoned(dropped))` is a trace. The only step of `S_tab` is
+R-TAB-FAIL, so every trace of it that is not empty begins with `err(fail)`. This refutes `≈` and
+`≈ₜᵣ` in (b), and, with a divergent predicate in place of `p`, `Tr(S_all) ⊆ Tr(S_tab)` in (c).
+
+**Consequence.** None for a program: the initial state is settled, and so is every state after a
+transition (§3.1), so no execution reaches such a state. Part (a) holds in every state. The Lean
+statements ask for a settled state (`theorem4_b_13`, `theorem4_c_13` in
+`proofs/StreamLog/Theorem4v13Inst.lean`), and the counterexample is checked
+(`unsettled_b`, `unsettled_c` in `Theorem4v13Witness.lean`).
+
+**Suggested correction.** "Assume one of them is well-typed **and settled**; then all three are"
+(they have the same free names, so they are settled together).
+
+**Status.** Reported to the author on 2026-12-23.
+
+## E9 (v0.13, §4.3): a divergent `all` in a group does end when another member fails
+
+**Found by** the Lean proof of Theorem 4 for the calculus of v0.13 (2026-12-23), and confirmed by
+both machines.
+
+**Statement.** Part (c) says of the designated task that "the program never halts", that `Ω`
+"never terminates", that `Tr(S_Ω)` contains no outcome label, and that `S_all ≉ₜᵣ S_tab` holds as
+soon as `S_tab` can halt. Since v0.13 a task may be a member of a group, and R-KILL removes it when
+another member fails, as the note on Theorem 4 in §4 itself says of `Ω`. In a group with the two
+members `({} = all(x : loop(x))) . 0` and `(0 = 1) . 0`, and nothing else, `caught(fail) ✓` is a
+trace of `S_all` and of `S_Ω`.
+
+**Consequence.** None for the machines: `run` and `ref run` both give `caught(fail) ✓` for such a
+program. What (c) says apart from halting holds in every group and is proved there: `S_all ≈ S_Ω`,
+`Tr(S_all) = Tr(S_Ω) ⊆ Tr(S_tab)`, and that the task never reaches its continuation. The statements
+on halting are proved for a designated task in no group (`theorem4_c_13_halting`); the
+counterexample is `part_c_halts` in `Theorem4v13Witness.lean`.
+
+**Suggested correction.** The three statements on halting for a designated task with `grp(i) = ⊤`;
+for a member of a group: "the task never reaches its continuation, and ends only if a failure of
+another member removes it (R-KILL)".
+
+**Status.** Reported to the author on 2026-12-23.

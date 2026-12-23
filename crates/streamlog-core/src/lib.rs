@@ -29,7 +29,7 @@ pub use infer::{Clash, Infer, name_free_decls};
 pub use int::Integer;
 pub use print::{
     ANONYMOUS, Printer, Style, atoms_to_string, canonical_to_string, expansion_to_string, param_to_string,
-    program_to_string, value_to_string,
+    program_to_string, quoted, value_to_string,
 };
 pub use proc::{
     Action, Actual, AggKind, Aggregate, AllKind, Cap, Goal, Instantiate, Mapper, Part, Proc, Query, Strip,

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use streamlog_core::{Program, Symbol, Term};
+use streamlog_core::{Program, Symbol, Term, quoted};
 
 /// What the command line grants the host: the arguments after `--`, environment
 /// variables, the directories it may read and write, the addresses it may listen on and
@@ -67,6 +67,12 @@ fn absolute(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// The reply that carries a list of strings.
+fn strings(items: &[String]) -> String {
+    let items: Vec<String> = items.iter().map(|s| quoted(s)).collect();
+    format!("host::strings([{}])", items.join(", "))
 }
 
 /// Why an operation on a file failed, as the program sees it.
@@ -176,9 +182,15 @@ impl Host {
 
     /// A reply as a value of `host::answer`, read as a value of the program is.
     fn answer(prog: &Program, number: &str, reply: &str) -> Option<Term> {
-        streamlog_syntax::parse_written_value(prog, &format!("host::rep({number}, {reply})"))
-            .ok()
-            .map(|v| v.strip())
+        let read = |reply: &str| {
+            streamlog_syntax::parse_written_value(prog, &format!("host::rep({number}, {reply})"))
+        };
+        // A reply is never lost: the task that asked would wait for it for ever.
+        let failed = |why: String| read(&format!("host::failed({})", quoted(&why)));
+        let value =
+            read(reply).or_else(|d| failed(format!("the reply is no value of the program: {}", d.msg)));
+        debug_assert!(value.is_ok(), "{number}: {reply}");
+        value.ok().map(|v| v.strip())
     }
 
     fn draw(&mut self, bound: u64) -> u64 {
@@ -214,7 +226,7 @@ impl Host {
         }
         let number = args[0].to_string();
         let Term::Ctor(kind, fields) = &args[1] else { return None };
-        let quote = |s: &str| Term::Str(s.into()).to_string();
+        let quote = quoted;
         let mut told = None;
         let reply = match (kind.name.as_str(), fields.as_slice()) {
             ("host::time_now", []) => format!("host::time({})", now_ms()),
@@ -253,13 +265,7 @@ impl Host {
                 }
                 _ => format!("host::failed({})", quote("the bound of a random number is a positive integer")),
             },
-            ("host::arguments", []) => {
-                let mut list = String::from("nil");
-                for a in self.config.args.iter().rev() {
-                    list = format!("cons({}, {list})", quote(a));
-                }
-                format!("host::strings({list})")
-            }
+            ("host::arguments", []) => strings(&self.config.args),
             ("host::variable", [Term::Str(name)]) if !self.config.allow_env => {
                 let _ = name;
                 format!("host::failed({})", quote("not allowed"))
@@ -312,13 +318,7 @@ impl Host {
                     Ok(names)
                 });
                 match listed {
-                    Ok(names) => {
-                        let mut list = String::from("nil");
-                        for n in names.iter().rev() {
-                            list = format!("cons({}, {list})", quote(n));
-                        }
-                        format!("host::strings({list})")
-                    }
+                    Ok(names) => strings(&names),
                     Err(w) => format!("host::failed({})", quote(&w)),
                 }
             }

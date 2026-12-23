@@ -236,6 +236,16 @@ pub fn excerpt(src: &str, line: u32, col: u32) -> Option<String> {
     Some(format!("  {number} | {text}\n  {} | {lead}^", " ".repeat(number.len())))
 }
 
+/// The channel and the value of an input line `c?v` or `c v`: the name ends at the first `?` or
+/// white space, so that a `?` inside the value belongs to the value. `None` if the line has
+/// neither.
+pub fn split_input(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    let end = line.find(|c: char| c == '?' || c.is_whitespace())?;
+    let (channel, rest) = (&line[..end], line[end..].trim_start());
+    Some((channel, rest.strip_prefix('?').unwrap_or(rest).trim()))
+}
+
 /// Parses a name-free value of `prog`, such as `{b,c,d}`, `pair(42,done)` or `-1/2`.
 pub fn parse_value(prog: &Program, src: &str) -> Result<Term, Diag> {
     parse_written_value(prog, src).map(|v| v.strip())

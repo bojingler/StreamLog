@@ -3,7 +3,7 @@
 //! the standard streams; `streamlog test` gives it the `% input:` lines of a file and keeps
 //! what it writes.
 
-use crate::arrivals::{Arrivals, Next};
+use crate::arrivals::{Arrivals, Line, Next};
 use crate::host::{Host, HostConfig};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
@@ -18,7 +18,7 @@ use streamlog_pim::{Config, Event, Stop};
 use streamlog_psi::{
     End, Environment, Fired, Machine, Schedule, State, deadlock_report, interruption_report, run, validate,
 };
-use streamlog_syntax::parse_written_value;
+use streamlog_syntax::{parse_written_value, split_input};
 
 /// The lines of input a run reads, one input event each.
 pub type Input<'a> = Box<dyn Iterator<Item = String> + 'a>;
@@ -328,7 +328,7 @@ impl Lines<'_> {
     fn next_line(&mut self, limit: Option<std::time::Duration>) -> Next {
         match &self.queue {
             None => match self.lines.next() {
-                Some(line) => Next::Line(line),
+                Some(line) => Next::Line(Ok(line)),
                 None => Next::End,
             },
             Some(arrivals) => arrivals.next_line(limit.unwrap_or(LOOK).min(LOOK)),
@@ -347,7 +347,14 @@ impl Lines<'_> {
 
     /// A line as an input: `None` for a blank line or a comment, and for a line that is no
     /// input of the program, which is reported.
-    fn parse(&self, line: &str) -> Option<(Symbol, Term)> {
+    fn parse(&self, line: &Line) -> Option<(Symbol, Term)> {
+        let line = match line {
+            Ok(line) => line,
+            Err(why) => {
+                self.out.diagnostic(&format!("streamlog: input ignored: {why}\n"));
+                return None;
+            }
+        };
         let text = if self.json {
             if line.trim().is_empty() {
                 return None;
@@ -486,20 +493,19 @@ pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, 
     if line.is_empty() || line.starts_with('%') {
         return Ok(None);
     }
-    let Some((c, v)) = line.split_once('?').or_else(|| line.split_once(char::is_whitespace)) else {
+    let Some((c, v)) = split_input(line) else {
         return Err("expected `c?v` or `c v`".into());
     };
-    let c = Symbol::new(c.trim());
+    let c = Symbol::new(c);
     let Some(payload) = prog.ext_payload(&c) else {
         return Err(format!("`{c}` is not an environment channel"));
     };
     // R-IN: the environment may supply only values of the payload type (§3.2), read at that
     // type (§1.2): `4/2` is an input for a `rat` channel and not for an `int` one.
-    let value = parse_written_value(prog, v.trim()).map_err(|d| d.to_string())?;
+    let value = parse_written_value(prog, v).map_err(|d| d.to_string())?;
     if let Err(why) = Checker::new(prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
         return Err(format!(
-            "`{c}` carries {payload}, and `{}` is not a value of that type (§1.2, §3.2): {why}",
-            v.trim()
+            "`{c}` carries {payload}, and `{v}` is not a value of that type (§1.2, §3.2): {why}"
         ));
     }
     Ok(Some((c, value.strip())))

@@ -19,8 +19,9 @@
 //! in the order of the reference traversal. `--max-steps` bounds the steps of the engine for
 //! each query; a query that reaches it stops with status 5.
 
+use crate::arrivals::lines_of;
 use crate::{EX_REJECTED, load_source};
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use streamlog_core::{Printer, Style, Term};
@@ -133,14 +134,21 @@ fn once(path: &str, query: &str, options: &Options) -> ExitCode {
 /// `streamlog query <file>`: queries from standard input, the answers one at a time.
 fn prompt(path: &str, options: &Options) -> ExitCode {
     let terminal = std::io::stdin().is_terminal();
-    let mut lines = std::io::stdin().lock().lines().map_while(Result::ok);
+    let mut lines = lines_of(std::io::stdin().lock());
     let mut out = std::io::stdout();
     loop {
         if terminal {
             print!("?- ");
             let _ = out.flush();
         }
-        let Some(line) = lines.next() else { return ExitCode::SUCCESS };
+        let line = match lines.next() {
+            Some(Ok(line)) => line,
+            Some(Err(why)) => {
+                eprintln!("streamlog: query ignored: {why}");
+                continue;
+            }
+            None => return ExitCode::SUCCESS,
+        };
         if line.trim().is_empty() {
             continue;
         }
@@ -165,7 +173,7 @@ fn prompt(path: &str, options: &Options) -> ExitCode {
                         println!("{answer}");
                     }
                     match lines.next() {
-                        Some(reply) if reply.trim() == ";" => {}
+                        Some(Ok(reply)) if reply.trim() == ";" => {}
                         Some(_) => {
                             println!("yes");
                             break;

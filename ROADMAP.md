@@ -551,7 +551,8 @@ What 0.4 leaves:
   evaluation. Two questions about one relation value compute what they share twice. The CPU's
   evaluator of relation instances has no index, so without `--device` a closure over a few
   hundred constants takes minutes. Which device computes a dense round is a fixed order.
-- **Proofs.** Theorem 4 and Corollary 1.1 are proved for v0.12 and not for v0.13's calculus.
+- **The specification** has two open errata, E8 and E9: Theorem 4 needs a settled state, and its
+  statements on halting a task in no group.
 
 ## 0.5 — Closing the language
 
@@ -579,7 +580,9 @@ No new form. What cannot be changed after Beta is decided and written down.
   precedence, patterns and clause sets, type parameters, included files, the implicit
   variables of KL1 and their inferred types, the namespace of built-ins, the reserved
   words, to which none is added later; the line protocol, the exit statuses, the limits;
-  and the interface of the standard library.
+  and the interface of the standard library. The document is written and checked against the
+  implementation (*What is normative, and what is promised*); open are a few
+  forms that the parsers accept today and Beta should not promise.
 - **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
   three releases above, the programs of the skills, and a fixed sample of accepted fuzz
   edits, each with its verdict and its traces.

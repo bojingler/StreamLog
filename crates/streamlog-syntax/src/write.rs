@@ -246,7 +246,17 @@ pub fn rows_text(value: &Term, columns: &[Cell], format: Format, layout: Layout)
             for row in rows {
                 let line: Result<Vec<String>, String> =
                     row_cells(row)?.into_iter().map(|(k, c)| tsv_cell(c, k, layout)).collect();
-                out.push_str(&line?.join("\t"));
+                let line = line?.join("\t");
+                // A line that starts with `#` is read as a comment, and an empty one as no row.
+                if line.is_empty() {
+                    return Err("a row whose only cell is the empty string cannot be written \
+                                tab-separated; JSON and JSON Lines hold it"
+                        .into());
+                }
+                if line.starts_with('#') {
+                    out.push('\\');
+                }
+                out.push_str(&line);
                 out.push('\n');
             }
         }
@@ -420,11 +430,10 @@ pub fn json_value_text(prog: &Program, json: &crate::data::Json, ty: &Ty) -> Res
         }
         (Ty::Data(d, args), Json::Arr(items)) if d.as_str() == "list" => {
             let element = args.first().cloned().unwrap_or(Ty::Int);
-            let mut text = String::from("nil");
-            for (j, _) in items.iter().rev() {
-                text = format!("cons({}, {text})", json_value_text(prog, j, &element)?);
-            }
-            Ok(text)
+            // As a list, not as nested `cons`, whose depth the parser limits.
+            let items: Vec<String> =
+                items.iter().map(|(j, _)| json_value_text(prog, j, &element)).collect::<Result<_, _>>()?;
+            Ok(format!("[{}]", items.join(", ")))
         }
         (Ty::Data(..), Json::Str(s)) if is_name(s) => Ok(s.clone()),
         (Ty::Data(..), Json::Obj(members)) if members.len() == 1 => {

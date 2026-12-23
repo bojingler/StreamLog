@@ -300,7 +300,7 @@ impl Format {
 
 /// Reads the rows of a tab-separated text, each cell at the kind of its column, into the
 /// terms of the file with index `file`. An empty line, and a line starting with `#`, is no
-/// row; a line may end in `\r\n`.
+/// row (a first cell that starts with one is written `\#`); a line may end in `\r\n`.
 pub fn tsv_rows(text: &str, columns: &[Column], file: u32) -> Result<Vec<Vec<STerm>>, Diag> {
     let mut rows = Vec::new();
     for (k, raw) in text.split('\n').enumerate() {
@@ -951,8 +951,8 @@ pub(crate) fn is_name(s: &str) -> bool {
     }
 }
 
-/// The string a cell of a `string` column holds: its text, with `\t`, `\n`, `\r` and `\\`
-/// for a tab, a line break, a carriage return and a backslash. Any other backslash is an
+/// The string a cell of a `string` column holds: its text, with `\t`, `\n`, `\r`, `\\` and `\#`
+/// for a tab, a line break, a carriage return, a backslash and a number sign. Any other backslash is an
 /// error, at its index in scalar values.
 fn unescape(cell: &str) -> Result<String, (usize, String)> {
     let mut out = String::with_capacity(cell.len());
@@ -966,12 +966,12 @@ fn unescape(cell: &str) -> Result<String, (usize, String)> {
             Some((_, 't')) => out.push('\t'),
             Some((_, 'n')) => out.push('\n'),
             Some((_, 'r')) => out.push('\r'),
-            Some((_, '\\')) => out.push('\\'),
+            Some((_, c @ ('\\' | '#'))) => out.push(c),
             Some((_, other)) => {
                 return Err((
                     i,
                     format!(
-                        "`\\{other}` is no escape of a string cell; they are `\\t`, `\\n`, `\\r` and `\\\\`"
+                        "`\\{other}` is no escape of a string cell; they are `\\t`, `\\n`, `\\r`, `\\\\` and `\\#`"
                     ),
                 ));
             }

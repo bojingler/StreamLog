@@ -263,7 +263,7 @@ impl Printer {
                     continue;
                 }
                 Term::Str(s) => {
-                    let _ = write!(out, "{:?}", s.as_ref());
+                    quote_into(s, &mut out);
                     continue;
                 }
                 Term::Name(n) => {
@@ -505,6 +505,36 @@ impl Printer {
 
 /// The name of every anonymous variable `_` (docs/syntax.md, *The anonymous variable*).
 pub const ANONYMOUS: &str = "_";
+
+/// A string as it is written in a program and in a value, in both syntaxes: between double
+/// quotes, with `\\`, `\"`, `\n`, `\t` and `\r`, and with `\u{…}` for the other control characters,
+/// the separators U+2028 and U+2029 and the mark U+FEFF. Every other character stands for
+/// itself. The set is fixed (`docs/syntax.md`, *Lexical rules*), and the lexer reads all of it
+/// back. (Until 0.4.14 this was Rust's `{:?}`, whose set grows with Unicode and which the lexer
+/// did not read.)
+pub fn quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    quote_into(s, &mut out);
+    out
+}
+
+fn quote_into(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FEFF}') => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
 
 /// A type parameter as written: `α` and `⋄α` for a Greek name, `'a` and `''a` otherwise
 /// (docs/syntax.md).

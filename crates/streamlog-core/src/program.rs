@@ -255,9 +255,9 @@ impl TableFile {
     /// ` from "path"`, with ` encoding "…"` and ` format "…"` if the declaration names them:
     /// the same text in both syntaxes.
     pub fn source_text(&self) -> String {
-        let mut out = format!(" from {:?}", self.path);
+        let mut out = format!(" from {}", crate::quoted(&self.path));
         if let Some(e) = &self.encoding {
-            out.push_str(&format!(" encoding {e:?}"));
+            out.push_str(&format!(" encoding {}", crate::quoted(e)));
         }
         if let Some(f) = &self.format {
             out.push_str(&format!(" format {f:?}"));

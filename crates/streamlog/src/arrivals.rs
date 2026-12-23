@@ -13,7 +13,7 @@ const AHEAD: usize = 1024;
 
 #[derive(Default)]
 struct State {
-    lines: VecDeque<String>,
+    lines: VecDeque<Line>,
     /// Standard input has ended: no further line comes.
     ended: bool,
     news: VecDeque<News>,
@@ -29,9 +29,38 @@ pub struct Arrivals {
     room: Condvar,
 }
 
+/// A line of input, or why it is none.
+pub type Line = Result<String, String>;
+
+/// The lines of an input, without their ends (LF or CR LF). A line that is not UTF-8 is an error
+/// of its own, and the lines after it are read; a byte order mark at the start of the input is no
+/// part of its first line.
+pub fn lines_of(mut input: impl BufRead) -> impl Iterator<Item = Line> {
+    let mut first = true;
+    std::iter::from_fn(move || {
+        let mut bytes = Vec::new();
+        if input.read_until(b'\n', &mut bytes).ok()? == 0 {
+            return None;
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        }
+        if std::mem::take(&mut first) && bytes.starts_with("\u{FEFF}".as_bytes()) {
+            bytes.drain(..3);
+        }
+        Some(
+            String::from_utf8(bytes)
+                .map_err(|e| format!("`{}` is not UTF-8", String::from_utf8_lossy(e.as_bytes()).trim())),
+        )
+    })
+}
+
 /// The next line of input, if it came in time.
 pub enum Next {
-    Line(String),
+    Line(Line),
     /// None came in time, or the network brought something first.
     NotYet,
     End,
@@ -48,7 +77,7 @@ impl Arrivals {
         let arrivals = Arc::new(Arrivals::default());
         let to = arrivals.clone();
         std::thread::spawn(move || {
-            for line in io::stdin().lock().lines().map_while(Result::ok) {
+            for line in lines_of(io::stdin().lock()) {
                 let mut state = to.state();
                 while state.lines.len() >= AHEAD {
                     state = to.room.wait(state).unwrap_or_else(PoisonError::into_inner);

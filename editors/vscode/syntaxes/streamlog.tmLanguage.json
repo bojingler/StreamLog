@@ -45,7 +45,7 @@
       "patterns": [
         {
           "name": "constant.character.escape.streamlog",
-          "match": "\\\\[nt\\\\\\\"]"
+          "match": "\\\\(?:[ntr0\\\\\\\"]|u\\{[0-9A-Fa-f]{1,6}\\})"
         }
       ]
     },

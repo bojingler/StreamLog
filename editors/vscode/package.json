@@ -2,7 +2,7 @@
   "name": "streamlog",
   "displayName": "StreamLog",
   "description": "Syntax highlighting for StreamLog programs, in the formal syntax (.sl) and the KL1-flavoured syntax (.kl1).",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "publisher": "streamlog",
   "license": "MIT",
   "engines": {

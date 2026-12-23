@@ -118,7 +118,7 @@ impl Printer {
             Term::Int(n) => n.to_string(),
             Term::Rat(q) => q.to_string(),
             Term::Asc(b) => format!("({} : {})", self.term(&b.0), ty(&b.1)),
-            Term::Str(s) => format!("{:?}", s.as_ref()),
+            Term::Str(s) => streamlog_core::quoted(s),
             Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
             Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
             Term::Name(n) => self.name(n),

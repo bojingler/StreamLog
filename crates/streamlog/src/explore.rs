@@ -11,9 +11,10 @@
 //! if the exploration stopped at `--max-states` or filled the memory, after printing what
 //! it found.
 
+use crate::arrivals::lines_of;
 use crate::runs::input_line;
 use crate::{EX_INTERNAL, load_program};
-use std::io::{BufRead, IsTerminal};
+use std::io::IsTerminal;
 use std::process::ExitCode;
 use streamlog_core::{Label, Outcome};
 use streamlog_psi::{Exploration, Machine, Move, every_run};
@@ -70,7 +71,14 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
                 );
             }
         });
-        for line in stdin.lock().lines().map_while(Result::ok) {
+        for line in lines_of(stdin.lock()) {
+            let line = match line {
+                Ok(line) => line,
+                Err(why) => {
+                    eprintln!("streamlog: input ignored: {why}");
+                    continue;
+                }
+            };
             match input_line(&prog, &line) {
                 Ok(Some(input)) => inputs.push(input),
                 Ok(None) => {}

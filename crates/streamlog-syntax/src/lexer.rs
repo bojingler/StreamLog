@@ -384,6 +384,37 @@ fn lex_collecting(
                         match chars.get(j + 1) {
                             Some('n') => s.push('\n'),
                             Some('t') => s.push('\t'),
+                            Some('r') => s.push('\r'),
+                            Some('0') => s.push('\0'),
+                            Some('u') => {
+                                // `\u{…}`: one to six hexadecimal digits, a scalar value.
+                                let digits: String = chars
+                                    .iter()
+                                    .skip(j + 3)
+                                    .take_while(|c| c.is_ascii_hexdigit())
+                                    .take(7)
+                                    .collect();
+                                let end = j + 3 + digits.len();
+                                let value = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32);
+                                match value {
+                                    Some(c)
+                                        if digits.len() <= 6
+                                            && chars.get(j + 2) == Some(&'{')
+                                            && chars.get(end) == Some(&'}') =>
+                                    {
+                                        s.push(c);
+                                    }
+                                    _ => {
+                                        return Err(Diag::at(
+                                            pos,
+                                            "`\\u` in a string literal is `\\u{…}` with the number of a character in \
+                                             one to six hexadecimal digits",
+                                        ));
+                                    }
+                                }
+                                j = end + 1;
+                                continue;
+                            }
                             Some('\\') => s.push('\\'),
                             Some('"') => s.push('"'),
                             _ => return Err(Diag::at(pos, "unknown escape in string literal")),
@@ -512,6 +543,30 @@ mod tests {
         assert_eq!(toks[1], Tok::Slash);
         assert_eq!(toks[4], Tok::Slash);
         assert_eq!((&toks[6], &toks[7]), (&Tok::Int(Integer::from(3)), &Tok::Slash));
+    }
+
+    #[test]
+    fn every_string_is_read_as_it_is_written() {
+        let read = |src: &str| match lex(src) {
+            Ok(tokens) => match &tokens[0].tok {
+                Tok::Str(s) => Ok(s.to_string()),
+                other => panic!("{src}: {other:?}"),
+            },
+            Err(d) => Err(d.msg),
+        };
+        // Every character, alone: those written as an escape, and those that stand for themselves.
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let s = c.to_string();
+            let written = streamlog_core::quoted(&s);
+            assert!(!written.contains(['\n', '\r', '\u{2028}', '\u{2029}']), "{written:?}");
+            assert_eq!(read(&written).as_deref(), Ok(s.as_str()), "{written}");
+        }
+        assert_eq!(read("\"\\0\\u{41}\\u{1F600}\\u{00000a}\""), Ok("\0A\u{1F600}\n".to_string()));
+        for bad in ["\\u41", "\\u{}", "\\u{D800}", "\\u{110000}", "\\u{0000041}", "\\u{41", "\\u{4g}", "\\u"]
+        {
+            assert!(read(&format!("\"{bad}\"")).unwrap_err().contains("in a string literal is"), "{bad}");
+        }
+        assert!(read("\"\\x41\"").unwrap_err().contains("unknown escape"));
     }
 
     #[test]

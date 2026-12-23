@@ -122,9 +122,14 @@ version may take*).
   The name after the mark is an identifier without `'` in it. A data type whose name starts with
   such a letter could not be used, since its name in a type would be a parameter: choose
   another.
-- A **string** literal is enclosed in double quotes and stands on one line. The escapes `\n`,
-  `\t`, `\\` and `\"` are a line break, a tab, a backslash and a double quote; there are no
-  others. Every other character stands for itself, `%` included.
+- A **string** literal is enclosed in double quotes and stands on one line. Its escapes are
+  `\n` (a line break), `\t` (a tab), `\r` (a carriage return), `\0` (the character U+0000),
+  `\\`, `\"`, and `\u{…}` with one to six hexadecimal digits for the character of that number;
+  there are no others. Every other character stands for itself, `%` included. The tools write a
+  string, in programs and in values, with `\\`, `\"`, `\n`, `\t` and `\r`, with `\u{…}` in lower
+  case for every other control character (U+0000 to U+001F, U+007F to U+009F) and for U+2028,
+  U+2029 and U+FEFF, and with every other character as it is. (Before 0.4.15 the escapes `\r`,
+  `\0` and `\u{…}` were written and not read.)
 - `%` starts a comment that runs to the end of the line. Some comments speak to the tools:
   `% events:` and the others of `streamlog test` (*Tests*, below).
 - A **line** ends at LF, alone or after CR. A CR alone is white space and ends no line.
@@ -1308,12 +1313,12 @@ the type of its column:
 | --- | --- | --- |
 | `int` | a decimal numeral, with `-` in front if negative, of any size; or a decimal whose value is whole | `42`, `-7`, `123456789012345678901234567890`, `12.0`, `1e3` |
 | `rat` | a numeral, a rational literal `n/d` with `d` not zero (§1.2), or a decimal | `3`, `-7/2`, `12.50`, `-0.001`, `1.5e3` |
-| `string` | the text itself, with `\t`, `\n`, `\r` and `\\` for a tab, a line break, a carriage return and a backslash; any other backslash is an error | `tab\there` |
+| `string` | the text itself, with `\t`, `\n`, `\r`, `\\` and `\#` for a tab, a line break, a carriage return, a backslash and a number sign; any other backslash is an error | `tab\there` |
 | a data type | the name of one of its constants, qualified if it has a namespace | `red`, `geo::north` |
 
-Two rows cannot be written tab-separated: one whose first cell starts with `#` (it reads as
-a comment), and the empty string as the only cell of a row (it reads as an empty line).
-JSON Lines holds both.
+A first cell that starts with `#` is written `\#`, since the line would read as a comment. One
+row cannot be written tab-separated: the empty string as its only cell, which reads as an empty
+line. JSON and JSON Lines hold it.
 
 **Decimals are read exactly.** A decimal is written as a JSON number is, `-? digits
 (. digits)? ([eE] [+-]? digits)?`, in both formats (leading zeros allowed, as in a
@@ -1525,7 +1530,7 @@ built-in, which is the specification's matter.
 | `now(+K, −int)` | the time in milliseconds since 1970-01-01 00:00 UTC |
 | `after(+K, +int, prom(int))` | a timer: binds the promise, to the time it fired, at least the given milliseconds later; spawn it to race it against something else |
 | `random(+K, +int, −int)` | a random integer `x` with `0 ≤ x < n`, for `n > 0` |
-| `args(+K, −list(string))` | the arguments given after `--` on the command line |
+| `args(+K, −list(string))` | the arguments given after `--` on the command line; the tool reads none of them, `--help` and `--max-memory` included |
 | `env(+K, +string, −host::reply)` | the environment variable: `host::text(v)`, `host::unset`, or `host::failed("not allowed")` without `--allow-env` |
 | `alarm(+K, +int, +string, prom(host::reply))` | a timer with a name: binds the promise to `host::fired(t)` at least the given milliseconds later, or to `host::cancelled` as soon as it is cancelled (0.3.20) |
 | `cancel(+K, +string)` | cancels every timer of that name that has not fired; a name with none is no error |
@@ -1942,8 +1947,10 @@ program (`Ext`) to the standard streams by the same line protocol.
 
 - **Output.** Each output event `c!v` is written to standard output as one line, `c!v`.
 - **Input.** Each line of standard input is one input event, written `c?v` or `c v`, in UTF-8.
-  White space around `c` and `v` has no meaning, and a line may end in CR LF. Blank
-  lines and lines starting with `%` are skipped. A line is read only when the run is
+  The name ends at the first `?` or white space; a `?` after it belongs to the value. White space
+  around `c` and `v` has no meaning, and a line may end in CR LF. Blank
+  lines and lines starting with `%` are skipped, and a byte order mark (UTF-8) at the start of the
+  input is no part of its first line. A line that is not UTF-8 is reported and skipped. A line is read only when the run is
   waiting, that is, when the state is quiescent (§4.4): some task is receiving on an
   environment channel and nothing else can move. A line that is malformed, names a channel
   on which no task is receiving, or carries a value that is not of the channel's payload
@@ -2418,8 +2425,8 @@ carries `set(τ)` where a row `τ` is `int`, `rat`, `string`, a data type of con
 type with one constructor whose arguments are such types (`pair(node, node)`, `link(a, b)`): the
 cells of a row are the constructor's arguments. The rows are written in the canonical order `≺`,
 each cell as a table file reads it (*Tables read from files*), so a written file reads back as
-the same table, except for the two rows that a tab-separated file cannot hold (*Formats*): they
-are written, and read back as a comment and as an empty line. Write such a set as JSON Lines. A
+the same table. The one row that a tab-separated file cannot hold (*Formats*), the empty string as
+its only cell, ends the command with status 73; write such a set as JSON Lines. A
 JSON file holds a set of rows the same way, as an array of row arrays, and any other value as
 follows: an integer as a number, a rational as below, a string or a constant as a string, a set
 or a list as an array (a set in the order `≺`), and a constructor with arguments as an object
@@ -2516,7 +2523,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.14 (alpha), commit 91e04c1, specification v0.13.7
+streamlog 0.4.15 (alpha), commit f17f141, specification v0.13.7
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

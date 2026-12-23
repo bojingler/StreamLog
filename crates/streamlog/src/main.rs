@@ -792,8 +792,10 @@ fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
     } else {
         DEFAULT_MAX_MEMORY
     });
-    if let Some(at) = args.iter().position(|a| a == "--max-memory") {
-        let value = args.get(at + 1).ok_or("--max-memory needs a value")?.clone();
+    // What stands after `--` is for the program.
+    let own = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    if let Some(at) = args[..own].iter().position(|a| a == "--max-memory") {
+        let value = args[..own].get(at + 1).ok_or("--max-memory needs a value")?.clone();
         mib = match value.as_str() {
             "none" => None,
             _ => match value.parse::<usize>() {
@@ -853,7 +855,7 @@ fn command() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // `--help` or `-h` after a command (`streamlog run --help`) asks for the usage too; it
     // was taken for a file name (status 66) before 0.3.0.
-    if args.iter().any(|a| matches!(*a, "--help" | "-h")) {
+    if args.iter().take_while(|a| **a != "--").any(|a| matches!(*a, "--help" | "-h")) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }

@@ -213,11 +213,13 @@ fn action(p: &mut Parser) -> PResult<SAct> {
                 let save = p.save();
                 p.bump();
                 p.bump();
-                if let Ok(es) = p.actuals() {
+                if let Ok(es) = p.actuals()
+                    && p.eat(&Tok::RParen)
+                {
                     let operator = p.peek() == &Tok::Eq
                         || p.cmp_op().is_some()
                         || matches!(p.peek(), Tok::Plus | Tok::Minus | Tok::Times | Tok::Slash);
-                    if p.eat(&Tok::RParen) && !operator {
+                    if !operator {
                         return Ok(SAct::App(name, es, pos));
                     }
                 }

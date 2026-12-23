@@ -18,7 +18,7 @@ use streamlog_psi::{
     End, Environment, Exploration, Fired, Machine, Move, Schedule, State, deadlock_report, every_run,
     interruption_report, validate,
 };
-use streamlog_syntax::{Diag, Syntax, excerpt, load_in, parse_written_value};
+use streamlog_syntax::{Diag, Syntax, excerpt, load_in, parse_written_value, split_input};
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -121,18 +121,17 @@ fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, Stri
     if line.is_empty() || line.starts_with('%') {
         return Ok(None);
     }
-    let Some((c, v)) = line.split_once('?').or_else(|| line.split_once(char::is_whitespace)) else {
+    let Some((c, v)) = split_input(line) else {
         return Err("expected `c?v` or `c v`".into());
     };
-    let c = Symbol::new(c.trim());
+    let c = Symbol::new(c);
     let Some(payload) = prog.ext_payload(&c) else {
         return Err(format!("`{c}` is not an environment channel"));
     };
-    let value = parse_written_value(prog, v.trim()).map_err(|d| d.to_string())?;
+    let value = parse_written_value(prog, v).map_err(|d| d.to_string())?;
     if let Err(why) = Checker::new(prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
         return Err(format!(
-            "`{c}` carries {payload}, and `{}` is not a value of that type (§1.2, §3.2): {why}",
-            v.trim()
+            "`{c}` carries {payload}, and `{v}` is not a value of that type (§1.2, §3.2): {why}"
         ));
     }
     Ok(Some((c, value.strip())))
