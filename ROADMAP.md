@@ -371,7 +371,8 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.3 (2026-12-22, v0.13 of 2026-12-17 with errata E5 to E7 corrected):
+its own and is at v0.13.4 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected and
+depth-first search fixed as the meaning of the forms that search):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
@@ -534,9 +535,9 @@ a predicate that takes a set of lists or trees, and values that hold one part ma
 What 0.4 leaves:
 
 - **In the specification.** A budget for groups, which counted in steps would make internal
-  steps observable; freedom from deadlock as a check one asks for (§6, item 1a), to be
-  designed on the channels of v0.13 in a version of its own; and a deadline on a group, a
-  question for v0.14: today a deadline is a timer of the host that races the work.
+  steps observable; freedom from deadlock as a check one asks for (§6, item 1a); and a deadline
+  on a group. All three come after 1.0 (*Decided*, item 42). Today a deadline is a timer of the
+  host: a member of the group waits for it and fails.
 - **The host.** TCP carries text (*Decided*, item 41): bytes that are no text cannot be sent
   or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
@@ -564,8 +565,8 @@ No new form. What cannot be changed after Beta is decided and written down.
   | 2. Channel failure semantics | No, as v0.13 has it: only channels whose ends are handed out close | In v0.13, implemented in 0.4; links and monitors later, as an extension |
   | 7. Capability transfer over channels | No: new forms; with item 2, Theorem 3(c) keeps its strength | In v0.13, implemented in 0.4 |
   | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
-  | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Depth-first is fixed as the meaning of the three forms for good; a complete strategy comes after 1.0 as a new form |
-  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | A version after v0.13, as a check one asks for; a certified fragment after 1.0 |
+  | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Decided (*Decided*, item 42), in v0.13.4: depth-first is the meaning of `all`, `once`, `if`, negated calls and aggregates for good; a complete strategy comes after 1.0 as a new form |
+  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | Decided (item 42): after 1.0, as a check one asks for; the annotations it needs on the types of ends are designed before Beta |
   | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
   | 3. Richer modes | No, if the extension is conservative | After 1.0 |
   | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
@@ -617,7 +618,7 @@ the users of 1.0 build.
 | **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
 | **Engines that scale** | Bulk queries over public graphs of hundreds of millions of rows; every core of a large machine; the gigalips, measured | No change to the language. Moved here from 0.2 and 0.3 by the owner's decision at the 0.3.0 round. Merging the new rows into the sorted relation instead of sorting it again every round; relations beyond 2²⁶ rows, and the codes of millions of constants built faster at load; `xpu` with a cost model per member fitted at two sizes (today it times its members on one small batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine), and buffers shared without copies where CPU and GPU share memory; `cores` that is faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows; the hand-over of parts beyond 32 workers; a search that does not keep every frame until it ends; two GPUs on one closure; dense relations as bit matrices (0.4) beyond the largest matrix an engine takes, and their rounds placed by measured cost; a tune-in at startup (*Decided*, item 37) that sets the scheduler's basic routing parameters from what each machine has and measures. The tree of tasks of `examples/` is one of the benchmarks they are measured by, by the owner's decision of 2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for 3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Fair work stealing, moved here from 0.4 by the owner's decision of 2026-12-17, to be tried when it can be tested: only if a profile shows the shared run queue as a limit again, and only in a form that keeps the scheduler fair. Then the measurements: where a GPU pays, from timed runs on public graphs and fact sets published beside the numbers of the engines people know, and *the gigalips* (below). Every primitive still returns what `cpu` returns |
 | **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
-| **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), which makes Theorem 5(c) unconditional; richer modes with partial structures (§6, item 3) |
+| **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), under which every answer is reached after finitely many steps; richer modes with partial structures (§6, item 3) |
 | **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
 | **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
 | **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
@@ -901,6 +902,20 @@ user and, where it reached the language, by specification v0.11:
     data is text; bytes wait until a program needs them. The program that serves an editor
     speaks plain lines of its own: the Language Server Protocol would be a project of its
     own.
+
+42. **What Beta closes, the first part**, decided by the owner on 2026-12-23. After Beta the
+    language does not change, so whatever could not be added later without changing the
+    meaning of an accepted program is fixed before it. *Search*: `all`, `once`, `if`, negated
+    calls and aggregates mean the depth-first traversal of §3.4 for good (v0.13.4, §0); a
+    complete strategy can come only as a form of its own. *Groups*: the strict rule stays, no
+    member takes a step of its own after the first failure (§6, item 7(e)); a failure that a
+    group caught does not count for the exit status, and one in no group does (7(d)).
+    *Channels*: a channel used through one name never closes (2(d)); both receive forms raise
+    at the end of a stream whose sender failed, and a mark is never removed (2(b)).
+    *`std::error` and `std::outcome`* never get another case. After 1.0 come the check for
+    deadlocks, whose annotations are designed before Beta, a deadline as a way to stop a group
+    from outside with an outcome type of its own (7(c)), a receive form that hands over the
+    failure as a value, and the rest of §6.
 
 ## Standing work
 

@@ -2029,7 +2029,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.10 (alpha), commit c72830c, specification v0.13.3
+streamlog 0.4.11 (alpha), commit eac688d, specification v0.13.4
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

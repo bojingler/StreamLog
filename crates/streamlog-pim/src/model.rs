@@ -560,3 +560,21 @@ fn a_failure_in_a_group_shows_before_the_removals_it_causes() {
         "caught(fail) err(poisoned(aborted)) ✓",
     );
 }
+
+/// §5, *Groups*: an output of a member comes before the failure of its group or not at all. To
+/// check the mark and to take the effect are one step (the lock of the group is held over both):
+/// with the check alone, `caught(fail) out!1` is found here.
+#[test]
+fn no_output_of_a_member_follows_the_failure_of_its_group() {
+    explore(
+        "Ext: out : ch(int)\n\
+         proc says : +int\n\
+         says(x) :- out⟨x⟩ . 0\n\
+         proc crew : +int\n\
+         crew(x) :- spawn says(x) . (1 = 2) . 0\n\
+         main = (νw:std::outcome) group w! crew(1) . 0\n",
+        256,
+        None,
+        "caught(fail) ✓ | out!1 caught(fail) ✓",
+    );
+}

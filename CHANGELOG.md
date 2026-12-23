@@ -18,7 +18,42 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Nothing yet.
+Version `0.4.11` (2026-12-23) implements specification v0.13.4, which changes no rule. The
+language, the machines and the library are those of `0.4.10`.
+
+### Changed (0.4.11)
+
+- **Specification v0.13.4**, by its author: depth-first search is the meaning of `all`, `once`,
+  `if`, negated calls and aggregates for good (§0, item 1). A complete strategy can come only as a
+  form of its own, and §6 says what has to be settled for it. No rule, verdict or trace changes, so
+  no machine and no proof does.
+- ROADMAP: the first decisions on what Beta closes (*Decided*, item 42).
+- `0.4.10` is released on GitHub (tag `v0.4.10`) with its five packages and their checksums, and the
+  page at <https://bojingler.github.io/StreamLog/> is that of `0.4.10`. The notes of the releases
+  `0.3.0`, `0.4.0` and `0.4.7` now begin with a warning of the crash that `0.4.10` repairs.
+
+### Added (0.4.11)
+
+- A model-checked test of the strict rule for failed groups (§5, *Groups*): an output of a member
+  comes before the failure of its group or not at all. The runtime holds the lock of the group over
+  the check of the mark and the effect; with the lock given up in between, the test finds an output
+  after the failure.
+
+### Verified (0.4.11)
+
+- `0.4.10` (`eac688d`) on 2026-12-22 and 2026-12-23:
+  - on an Apple M3 Ultra (macOS): 448 tests; the conformance cases on the parallel runtime, the
+    reference machine and every device, `metal` and `ane` included; the Lean build (158 jobs, 7,296
+    constants) and the proof scan; the 24 loom programs; the heavy property runs, 448 passed;
+  - on Linux with an RTX 4090, on a fresh clone: 446 tests, the two of the Neural Engine being for
+    macOS alone; 367 cases on the parallel runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`,
+    `cuda` and `xpu`, 357 on the reference machine; the device checks and loom;
+  - 27,000 generated programs over random data types, on which both machines agree;
+  - the macOS package on the Apple M3 Ultra and the Linux package on the Linux machine. The packages
+    for Windows and for Linux on ARM had only the example and the check of contents that GitHub runs.
+
+  Continuous integration was green on all five checks. The GPUs under Windows were not run; `0.3.26`
+  was the last version verified there.
 
 ## [0.4.10] - 2026-12-23
 
