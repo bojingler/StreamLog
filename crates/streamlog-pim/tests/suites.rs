@@ -342,9 +342,9 @@ fn a_run_ended_from_outside_says_whether_it_was_waiting() {
     assert_eq!(next(&machine), Event::Quiescent);
     assert_eq!(machine.receiving().iter().map(ToString::to_string).collect::<Vec<_>>(), ["go"]);
     let report = machine.interrupt();
-    assert!(report.contains("the state was quiescent, with tasks receiving on go"), "{report}");
-    assert!(report.contains("no `err` label had been emitted"), "{report}");
-    assert!(report.contains("2 task(s) remained"), "{report}");
+    assert!(report.contains("waiting for input on go (the state was quiescent)"), "{report}");
+    assert!(report.contains("no error was shown (no `err` label)"), "{report}");
+    assert!(report.contains("2 tasks remained"), "{report}");
 }
 
 #[test]

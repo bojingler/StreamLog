@@ -84,7 +84,7 @@ fn a_running_program_that_is_told_to_end_still_reports() {
     assert_eq!(child.wait().unwrap().code(), Some(4), "{said}");
     assert_eq!(output, "out!1\nout!2\nout!3\n");
     assert!(
-        said.contains("streamlog: terminated by SIGTERM; the run was still running: the state was not quiescent; no `err` label had been emitted"),
+        said.contains("streamlog: terminated by SIGTERM; the run was still going on (the state was not quiescent); no error was shown (no `err` label)"),
         "{said}"
     );
     assert!(said.contains("streamlog: counters: ") && said.contains("calls: spin "), "{said}");
@@ -124,10 +124,7 @@ fn a_waiting_program_that_is_told_to_end_says_that_it_waited() {
         assert_eq!(child.wait().unwrap().code(), Some(4), "{name}: {said}");
         assert!(sent.elapsed() < Duration::from_secs(3), "{name}: {:?}", sent.elapsed());
         assert_eq!(rest(out), "", "{name}");
-        assert!(
-            said.contains("terminated by SIGTERM; the run was waiting: the state was quiescent"),
-            "{name}: {said}"
-        );
+        assert!(said.contains("terminated by SIGTERM; the run was waiting for input on "), "{name}: {said}");
         // Such a run has a state to replay to, so its record is not cut.
         assert!(!std::fs::read_to_string(&record).unwrap().contains("cut\n"), "{name}");
         let replayed = replay(&file, &record).unwrap();

@@ -86,6 +86,22 @@ pub enum Outcome {
     Deadlocked,
 }
 
+/// The diagnostic of a run that did not halt (§5, X4): whether its state was quiescent, that is,
+/// whether it was waiting for the environment, on which channels tasks were receiving then,
+/// whether an `err` label had been emitted, and how many tasks remained. One line.
+pub fn interruption(waiting_on: Option<&[String]>, errors: bool, tasks: usize) -> String {
+    let state = match waiting_on {
+        Some(channels) => {
+            format!("the run was waiting for input on {} (the state was quiescent)", channels.join(", "))
+        }
+        None => "the run was still going on (the state was not quiescent)".to_string(),
+    };
+    let errors =
+        if errors { "an error was shown (an `err` label)" } else { "no error was shown (no `err` label)" };
+    let tasks = if tasks == 1 { "1 task".to_string() } else { format!("{tasks} tasks") };
+    format!("{state}; {errors}; {tasks} remained\n")
+}
+
 /// Transition labels `ℓ` (§3.2).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Label {

@@ -362,7 +362,7 @@ main :- serve(1).
 $ printf 'ask?trip(alva,eday)\nask?trip(alva,fara)\n' | streamlog run routes.kl1
 best!route(185,cons(alva,cons(dunn,cons(cray,cons(eday,nil)))))
 best!no_route
-streamlog: terminated at the end of input; the run was waiting: the state was quiescent, with tasks receiving on ask; no `err` label had been emitted; 1 task(s) remained
+streamlog: terminated at the end of input; the run was waiting for input on ask (the state was quiescent); no error was shown (no `err` label); 1 task remained
 ```
 
 - The values of a `data` type may have parts. `route(185, [alva, dunn, cray, eday])` is one
@@ -387,7 +387,7 @@ waiting. A line that does not fit is reported and skipped:
 $ printf 'ask?trip(alva,glas)\nask?trip(eday,brim)\n' | streamlog run routes.kl1
 streamlog: input `ask?trip(alva,glas)` ignored: 1:15: `glas` is not a constant of the program
 best!route(160,cons(eday,cons(alva,cons(brim,nil))))
-streamlog: terminated at the end of input; the run was waiting: the state was quiescent, with tasks receiving on ask; no `err` label had been emitted; 1 task(s) remained
+streamlog: terminated at the end of input; the run was waiting for input on ask (the state was quiescent); no error was shown (no `err` label); 1 task remained
 ```
 
 ## Tests
@@ -431,7 +431,7 @@ none attacks another:
 $ printf 'size 6\nsize 8\n' | streamlog run examples/queens.kl1
 solutions!4
 solutions!92
-streamlog: terminated at the end of input; the run was waiting: the state was quiescent, with tasks receiving on size; no `err` label had been emitted; 1 task(s) remained
+streamlog: terminated at the end of input; the run was waiting for input on size (the state was quiescent); no error was shown (no `err` label); 1 task remained
 ```
 
 (In a clone of the repository, from its top directory; `size 8` is a shorter way to write

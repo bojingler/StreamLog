@@ -5,7 +5,7 @@
 use crate::rt::{Remaining, Resource, Shared, lock};
 use crate::task::Status;
 use std::fmt::Write;
-use streamlog_core::FutState;
+use streamlog_core::{FutState, interruption};
 
 /// How a channel or a future is called in a diagnostic: its written name and its number.
 fn name(rt: &Shared, id: u32) -> String {
@@ -114,17 +114,8 @@ pub fn interruption_report(rt: &Shared) -> String {
         .collect();
     receiving.sort();
     receiving.dedup();
-    let state = if census.active == 0 && census.parked > 0 {
-        format!(
-            "the run was waiting: the state was quiescent, with tasks receiving on {}",
-            receiving.join(", ")
-        )
-    } else {
-        "the run was still running: the state was not quiescent".to_string()
-    };
-    let errors =
-        if census.errors { "an `err` label had been emitted" } else { "no `err` label had been emitted" };
-    format!("{state}; {errors}; {} task(s) remained\n", census.live)
+    let quiescent = census.active == 0 && census.parked > 0;
+    interruption(quiescent.then_some(&receiving), census.errors, census.live)
 }
 
 /// Every task that exists and where it stands, for the diagnostic of a resource stop.

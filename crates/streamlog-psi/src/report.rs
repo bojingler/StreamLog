@@ -4,7 +4,7 @@
 
 use crate::machine::{Enabled, Machine, State, Status};
 use std::fmt::Write;
-use streamlog_core::{FutState, Name, TaskId};
+use streamlog_core::{FutState, Name, TaskId, interruption};
 
 fn shortened(text: String) -> String {
     const LIMIT: usize = 96;
@@ -106,14 +106,5 @@ pub fn interruption_report(machine: &Machine<'_>, s: &State, errors: bool) -> St
             _ => None,
         })
         .collect();
-    let state = if machine.is_quiescent(s) {
-        format!(
-            "the run was waiting: the state was quiescent, with tasks receiving on {}",
-            receiving.join(", ")
-        )
-    } else {
-        "the run was still running: the state was not quiescent".to_string()
-    };
-    let errors = if errors { "an `err` label had been emitted" } else { "no `err` label had been emitted" };
-    format!("{state}; {errors}; {} task(s) remained\n", s.tasks.len())
+    interruption(machine.is_quiescent(s).then_some(&receiving), errors, s.tasks.len())
 }

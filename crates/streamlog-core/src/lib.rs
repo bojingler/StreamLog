@@ -39,6 +39,6 @@ pub use program::{
     PureClause, Sources, Spot, TableFile, WrittenBody, WrittenClause, prelude,
 };
 pub use rat::{Number, Rational, gcd};
-pub use semantics::{ErrorValue, FutState, Label, Outcome};
+pub use semantics::{ErrorValue, FutState, Label, Outcome, interruption};
 pub use subst::{ParamSubst, Subst, freshen_proc, mgu, variant_proc_clause, variant_pure_clause};
 pub use term::{Ctor, Ends, Mode, Msg, ParamTy, Parts, Pole, Term, Ty, canon_cmp};
