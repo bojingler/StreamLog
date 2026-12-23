@@ -18,18 +18,20 @@ machines and holds it to its `% events:` line, which lists what every run shows.
 | `?- goal.` at the top level | `streamlog query file.kl1 'goal'`, or `once` and `all` in a program | Answers one at a time, `;` for the next, in the order of the search |
 | `findall/3`, `setof/3` | `S = all(X : goal)` | A **set**: no duplicates, in the canonical order, not the order of the search |
 | `bagof/3` with its duplicates | none | Collect pairs that keep the answers apart, or build a list by recursion |
+| `aggregate_all(count, …)`, a sum or a maximum over answers | `N = count{X \| p(X)}`, and `sum`, `min`, `max`, in a clause of a pure predicate | Over the set of answers: put into the braces what keeps two equal amounts apart |
 | `once/1` | `once goal` | The first answer of the depth-first search |
 | `(C -> T ; E)` | `if C then T else E`, in a procedure | A pure predicate has no `if`: its clauses are the alternatives |
-| `\+ G` | none in a pure predicate; `if G then … else …` in a procedure | Negation as failure is not sound without modes; negation is planned with 0.3 |
+| `\+ G` | `not p(X)` in a pure predicate; `if G then … else …` in a procedure | Negation as failure is sound where the call is ground, and the checker proves that it is |
 | `!` | none | Pure predicates enumerate every answer; procedures commit (`once`, `if`, clause sets) |
 | `X is N + 1`, `=:=`, `@<` | `X = N + 1`, `==`, `<` | Exact integers of any size and exact rationals; comparisons take ground operands in one order over all values |
-| `assert/1`, `retract/1` | none | Facts are tables, fixed when the program is loaded; state lives in arguments and messages |
+| `assert/1`, `retract/1` | none | Facts are tables, written in the program or read from files, and fixed when it is loaded; state lives in arguments and messages, and facts that change are a set that a task holds |
+| Tabling, `:- table p/2.` | `S = tabled all(X : p(a, X))` | The caller asks for it, and it is computed bottom-up; `:- table` declares facts here |
 | `write/1`, `read/1` | `out ! X`, `inp ? X` on environment channels | Effects belong to procedures, and every one is an event of the run |
 | `var/1`, `nonvar/1`, `copy_term/2` | none | Modes make groundness known before the run |
 | `call/N`, `maplist/3` | none | No higher-order predicates: one recursive predicate per traversal |
 | Partial lists, difference lists | none | Every output is ground at the end of its clause |
 | Unification without the occurs check | always with it | `X = f(X)` fails |
-| An exception | `err(fail)`: the task that failed is removed | A failure in a pure predicate is backtracking, as in Prolog |
+| An exception, `catch/3` | `err(fail)`: the task that failed is removed; a `group` contains the failure and reports it | A failure in a pure predicate is backtracking, as in Prolog |
 | `"abc"` as a list of codes | `"abc"`, a string, with `string::` built-ins | |
 | `:- op(…)` | none | The operators of the notation are fixed |
 | Modules | `:- include(listkit).`, names such as `listkit::append` | A namespace is part of the spelling and opens no scope |
@@ -96,10 +98,10 @@ clause and recurse below zero, as in Prolog. `div`, `mod` and `/` (on rationals)
 answer for a zero divisor: in a pure predicate that is a failure like any other, and in a
 procedure the task fails with `err(fail)`.
 
-## If-then-else, and what negation was for
+## If-then-else, and negation
 
 A procedure chooses with `if … then … else …`. The condition is a query, and its first
-answer decides; the else-branch is what `\+` would have tested for.
+answer decides.
 
 ```kl1
 % events: out!ann out!bob ✓
@@ -111,9 +113,31 @@ report(P) :- if likes(P, _) then out ! P else true.
 main :- report(ann), report(bob), report(cid).
 ```
 
-Inside a pure predicate there is no `if`. A test for difference is a comparison, `X \== Y`;
-a test that something has no answer has no form yet. Negation over tables, with its
-conditions of safety, is planned for release 0.3 (ROADMAP).
+Inside a pure predicate there is no `if`. There `not` asks whether a call has no answer, as
+`\+` does, and an aggregate counts the answers:
+
+```kl1
+% events: silent!{cid} liked!{pair(ann,0),pair(bob,1),pair(cid,1)} ✓
+:- data person = ann | bob | cid.
+:- ext silent : ch(set(person)), liked : ch(set(pair(person, int))).
+:- table person(-person) = {(ann), (bob), (cid)}.
+:- table likes(-person, -person) = {(ann, bob), (bob, cid)}.
+:- pred likes_someone(-person).
+likes_someone(P) :- likes(P, _).
+:- pred likes_nobody(-person).
+likes_nobody(P) :- person(P), not likes_someone(P).
+:- pred admirers(-person, -int).
+admirers(P, N) :- person(P), N = count{Q | likes(Q, P)}.
+main :- S = all(P : likes_nobody(P)), silent ! S,
+    T = all(pair(P, N) : admirers(P, N)), liked ! T.
+```
+
+Every argument of a negated call is ground before it, so `person(P)` comes first; Prolog
+would take the clause in the other order too and answer wrongly. For the same reason
+`not likes(P, _)` is refused, and "someone" is a predicate of its own. In
+`count{Q | likes(Q, P)}` the variable before the bar is counted, and `P` is not among them:
+the count is for the person that `P` is, and 0 for one whom nobody likes. A predicate may not depend on itself through `not` or an
+aggregate (stratification). A test for difference needs no negation: `X \== Y`.
 
 ## Where to go next
 
