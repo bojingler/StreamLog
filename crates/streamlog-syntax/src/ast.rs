@@ -2,7 +2,7 @@
 //! build this tree; `lower` turns it into the core language.
 
 use crate::lexer::{Diag, Pos};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::{AllKind, Ends, Integer, Pole};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -297,6 +297,10 @@ pub struct SProgram {
     /// as read (several items read from one declaration share it); empty once the items
     /// have been translated.
     pub extents: Vec<(Pos, Pos)>,
+    /// The data types that may get more cases later, for the text of this program: the open public
+    /// types of the library modules it includes (`crate::files::PUBLIC`). A clause set must have
+    /// a clause for the values it does not know yet.
+    pub open: BTreeSet<String>,
 }
 
 /// What an `include` line names (docs/syntax.md, *Included files*).

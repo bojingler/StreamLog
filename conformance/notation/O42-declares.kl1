@@ -1,0 +1,8 @@
+% case: O42-declares
+% Rejected (§1.1, L2): nothing can be declared in the namespace of a module that the program includes.
+% expect: reject
+% reason: `listkit::mine` is in the namespace of the module `listkit`, which this program includes
+:- include(listkit).
+:- pred listkit::mine(-int).
+listkit::mine(1).
+main :- once listkit::mine(_).

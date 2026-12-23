@@ -16,6 +16,9 @@ pub(crate) enum Pat {
     Ctor(String, Vec<Pat>),
     /// A literal: an integer, a rational, a string, or a set, by its value.
     Lit(Lit),
+    /// A case that the open data type of this name may get later. No program writes one: it stands in
+    /// the values that `useful` finds.
+    Later(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -76,6 +79,12 @@ fn siblings(c: &str, decls: &Decls) -> Vec<(String, usize)> {
     }
 }
 
+/// The data type of `c`, if it may get more cases later.
+fn open_type(c: &str, decls: &Decls) -> Option<String> {
+    let name = decls.datas[decls.ctors.get(c)?.0].name.to_string();
+    decls.open.contains(&name).then_some(name)
+}
+
 /// The rows whose first pattern matches every value the constructor `c` with `arity`
 /// arguments builds, with that pattern replaced by the patterns of the arguments.
 fn specialize(rows: &[Vec<Pat>], c: &str, arity: usize) -> Vec<Vec<Pat>> {
@@ -119,12 +128,13 @@ pub(crate) fn useful(rows: &[Vec<Pat>], q: &[Pat], decls: &Decls) -> Option<Vec<
             let rows = specialize_lit(rows, lit);
             useful(&rows, rest, decls).map(|w| std::iter::once(Pat::Lit(lit.clone())).chain(w).collect())
         }
-        Pat::Any => {
+        Pat::Any | Pat::Later(_) => {
             let heads: Vec<&Pat> = rows.iter().map(|r| &r[0]).filter(|p| **p != Pat::Any).collect();
             // A data type all of whose constructors stand in the column: try each.
             if let Some(Pat::Ctor(c, _)) = heads.first() {
                 let all = siblings(c, decls);
                 let complete = !all.is_empty()
+                    && open_type(c, decls).is_none()
                     && all.iter().all(|(a, _)| heads.iter().any(|h| matches!(h, Pat::Ctor(d, _) if d == a)));
                 if complete {
                     for (a, arity) in all {
@@ -150,9 +160,13 @@ fn rebuild(c: &str, arity: usize, mut w: Vec<Pat>) -> Vec<Pat> {
 }
 
 /// A value that none of the patterns `heads` (constructors or literals of one type) matches:
-/// a constructor they leave out, the least natural number they leave out, or `_`.
+/// a constructor they leave out, the least natural number they leave out, or `_`. For an open data
+/// type it is the case that may come later, since only a variable covers that one.
 fn missing(heads: &[&Pat], decls: &Decls) -> Pat {
     match heads.first() {
+        Some(Pat::Ctor(c, _)) if open_type(c, decls).is_some() => {
+            Pat::Later(open_type(c, decls).unwrap_or_default())
+        }
         Some(Pat::Ctor(c, _)) => siblings(c, decls)
             .into_iter()
             .find(|(a, _)| !heads.iter().any(|h| matches!(h, Pat::Ctor(d, _) if d == a)))
@@ -166,10 +180,19 @@ fn missing(heads: &[&Pat], decls: &Decls) -> Pat {
     }
 }
 
+/// The open data type whose later cases a value found by `useful` stands for, if there is one in it.
+pub(crate) fn later(p: &Pat) -> Option<&str> {
+    match p {
+        Pat::Later(ty) => Some(ty),
+        Pat::Ctor(_, args) => args.iter().find_map(later),
+        Pat::Any | Pat::Lit(_) => None,
+    }
+}
+
 /// A pattern as both syntaxes write it: lists in list notation, `_` for any value.
 pub(crate) fn show(p: &Pat) -> String {
     match p {
-        Pat::Any => "_".into(),
+        Pat::Any | Pat::Later(_) => "_".into(),
         Pat::Ctor(c, args) if c == "nil" && args.is_empty() => "[]".into(),
         Pat::Ctor(c, args) if c == "cons" && args.len() == 2 => {
             let mut elems = vec![show(&args[0])];

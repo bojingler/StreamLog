@@ -11,7 +11,7 @@ use crate::anon::is_anonymous;
 use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex_file};
 use crate::parser::{MAX_NESTING, Parser, finish, no_includes, starts_operand};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::{DataDecl, Infer, Pole, Symbol, Ty, builtin, prelude};
 
 type PResult<T> = Result<T, Diag>;
@@ -452,6 +452,8 @@ pub(crate) struct Decls {
     /// which is all the inference needs: the payload type of a bind.
     pub(crate) procs: BTreeMap<String, Vec<Ty>>,
     pub(crate) ext: BTreeMap<String, Ty>,
+    /// The data types that may get more cases later (`SProgram::open`).
+    pub(crate) open: BTreeSet<String>,
 }
 
 /// A surface type as a core type, without resolving names: a name that is not a base type
@@ -518,6 +520,7 @@ impl Decls {
             preds: BTreeMap::new(),
             procs: BTreeMap::new(),
             ext: BTreeMap::new(),
+            open: prog.open.clone(),
         };
         for item in &prog.items {
             match item {

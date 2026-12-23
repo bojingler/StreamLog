@@ -127,7 +127,9 @@ built into the binary: `listkit` for lists (`listkit::append`, `listkit::msort`,
 `mapkit` for finite maps as sets of pairs, `numkit` for numbers (`numkit::gcd`,
 `numkit::between`, …), and `host` for the clock, timers, random numbers, arguments,
 environment variables, files and TCP connections of a run (`host::now`, `host::listen`, …),
-which `run` and `ref run` answer (*Talking to other programs*).
+which `run` and `ref run` answer (*Talking to other programs*). A program uses the public names of
+a module and nothing else of it, and the module promises to keep them, the sequence of their
+answers, and that every search ends (`docs/syntax.md`, *The standard library*).
 
 ## Tables from files, results to files
 

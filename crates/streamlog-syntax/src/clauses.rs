@@ -21,7 +21,7 @@
 //! can each apply ([`crate::coverage`]).
 
 use crate::ast::*;
-use crate::coverage::{Pat, pat, show, useful};
+use crate::coverage::{Pat, later, pat, show, useful};
 use crate::kl1::{Decls, Scope, close_binders, close_parts, core_ty, fill_tuples, is_variable};
 use crate::lexer::{Diag, Pos};
 use crate::singletons::singletons;
@@ -858,6 +858,15 @@ impl Env {
             let mut call = vec!["_".to_string(); sig.len()];
             for (i, p) in inputs.iter().zip(&w) {
                 call[*i] = show(p);
+            }
+            if let Some(ty) = w.iter().find_map(later) {
+                return Err(Diag::at(
+                    set[0].pos,
+                    format!(
+                        "the clauses of `{head}` do not cover every value: `{ty}` is an open type, which may get more cases later, so a clause with a variable in its place must take what the others leave, as in `{head}({})` (docs/syntax.md, *Clause sets*)",
+                        call.join(", ")
+                    ),
+                ));
             }
             let note = if covers.iter().all(|c| *c) {
                 String::new()

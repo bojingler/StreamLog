@@ -142,6 +142,10 @@ shows it.
 | --- | --- | --- |
 | `a pattern has no operators: an expression would need calls, and a clause head has no place for them` | `p(x + 1) :- …`, `p([x + 1 \| t])` | write a variable in the head and compute the value in the body |
 | `` the clauses of `q` do not cover every value: no clause applies to `q(ping, _)` `` | a clause set without a clause for some value; a guarded clause, or one with a variable twice in its head, covers nothing in this check | add a clause for the value named, usually a last clause of variables |
+| `` …: `host::reply` is an open type, which may get more cases later `` | a clause set over `host::reply` that has clauses for some or all of its cases and none for the rest | end with a clause that has a variable there: `q(_) :- …` |
+| `` `listkit::merge` is not a public name of the module `listkit` `` | a helper of a library module, or a constructor that it keeps to itself | use the names listed in `syntax.md`, *The standard library*, or write the helper yourself |
+| `` `listkit::mine` is in the namespace of the module `listkit`, which this program includes `` | a declaration in the namespace of an included module | choose a namespace of your own |
+| `` `host_out` is a channel of the module `host`, and only the module uses it `` | a send or receive on the host's channels in a program | call the procedures of `host` |
 | `` clause 3 of `q` can never apply: clause 1 takes every value it matches `` | a clause after one that takes all its values, compared as values (`q(2/2)` after `q(1)`) | remove it, or move it before the clause that takes its values |
 | `` …; `png` in clause 1 is a variable, since no constant of that spelling is declared `` | (formal syntax) a misspelt constant in a head, which is a variable and matches everything | fix the spelling |
 | `` a pattern stands only at a `+` value parameter of a procedure: parameter 2 of `q` is a promise / an output `` | a pattern at a promise or `−` parameter of a `proc` | write a variable there and bind it in the body |

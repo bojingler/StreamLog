@@ -1,0 +1,6 @@
+% case: O42-channel
+% Rejected (§1.1, L2): a program asks the host through the procedures of the module, not on its channels.
+% expect: reject
+% reason: `host_in` is a channel of the module `host`
+:- include(host).
+main :- host_in ? _.

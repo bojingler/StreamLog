@@ -1,0 +1,9 @@
+% case: O43-closed
+% Rejected: `host::reply` is an open type, and these clauses have none for the cases that may come later.
+% expect: reject
+% reason: `host::reply` is an open type, which may get more cases later
+:- include(host).
+:- proc say(+host::reply).
+say(host::time(_)).
+say(host::fired(_)).
+main :- true.

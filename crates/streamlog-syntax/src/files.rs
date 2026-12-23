@@ -11,18 +11,20 @@
 //!
 //! Rules: every symbol and data type is declared once, in one file; the clauses of a
 //! predicate or procedure stand in the file that declares it, since their order is their
-//! meaning and the order of files has none; the initial process stands in the root file.
+//! meaning and the order of files has none; the initial process stands in the root file; and
+//! what holds between a program and the library modules it includes (§1.1, L1 to L4;
+//! [`PUBLIC`]).
 
 use crate::Syntax;
 use crate::ast::{SInclude, SItem, SParam, SProgram};
 use crate::data::{Column, Encoding, Format, decode};
 use crate::kl1::read_kl1;
-use crate::lexer::{Diag, Pos};
+use crate::lexer::{Diag, Pos, Tok, lex_file};
 use crate::parser::{finish, read_formal};
 use crate::query::ask;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use streamlog_core::Spot;
+use streamlog_core::{Spot, namespace};
 
 /// The modules of the standard library, written in StreamLog (`lib/` in the repository):
 /// their names, the namespace of everything they declare, and their sources.
@@ -31,6 +33,128 @@ pub const MODULES: &[(&str, &str)] = &[
     ("mapkit", include_str!("../../../lib/mapkit.kl1")),
     ("numkit", include_str!("../../../lib/numkit.kl1")),
     ("host", include_str!("../../../lib/host.kl1")),
+];
+
+/// What a module promises to the programs that include it (§1.1 of the specification, *Library
+/// modules*).
+pub struct Public {
+    pub module: &'static str,
+    /// The names a program may use, without the namespace: predicates, procedures, data types and
+    /// the constructors of those types that a program may build and take apart. A name can be added
+    /// later and never taken back.
+    pub names: &'static [&'static str],
+    /// The public types with public constructors that are open: the module may add cases at their end,
+    /// so a clause set over one ends with a clause for the cases it does not know. A type that is not
+    /// here is closed, and stays as it is. An open type can be closed later, never the reverse.
+    pub open: &'static [&'static str],
+    /// Its channels of `Ext`, which have no namespace: these, for good.
+    pub channels: &'static [&'static str],
+}
+
+/// The public names of the modules. `docs/syntax.md`, *The standard library*, says what they mean;
+/// a test compares the two.
+pub const PUBLIC: &[Public] = &[
+    Public {
+        module: "listkit",
+        names: &[
+            "length",
+            "append",
+            "reverse",
+            "nth",
+            "last",
+            "take",
+            "drop",
+            "elem",
+            "select",
+            "permutation",
+            "split",
+            "zip",
+            "concat",
+            "sum",
+            "rat_sum",
+            "msort",
+            "to_set",
+            "max",
+            "min",
+        ],
+        open: &[],
+        channels: &[],
+    },
+    Public {
+        module: "mapkit",
+        names: &["get", "has", "put", "del", "keys", "values", "of_list", "put_all"],
+        open: &[],
+        channels: &[],
+    },
+    Public {
+        module: "numkit",
+        names: &[
+            "between",
+            "numlist",
+            "abs",
+            "rat_abs",
+            "sign",
+            "rat_sign",
+            "min",
+            "max",
+            "gcd",
+            "lcm",
+            "pow",
+            "isqrt",
+            "divides",
+            "even",
+            "odd",
+            "rat_ceiling",
+        ],
+        open: &[],
+        channels: &[],
+    },
+    Public {
+        module: "host",
+        names: &[
+            // Procedures.
+            "start",
+            "now",
+            "after",
+            "random",
+            "args",
+            "env",
+            "alarm",
+            "cancel",
+            "read_file",
+            "write_file",
+            "append_file",
+            "list_dir",
+            "listen",
+            "connect",
+            "accept",
+            "receive",
+            "receive_line",
+            "send",
+            "send_line",
+            "finish",
+            // Types whose constructors are the module's own: what the ends that a program holds carry.
+            "message",
+            "order",
+            // Types with their constructors.
+            "link",
+            "no_link",
+            "reply",
+            "time",
+            "fired",
+            "number",
+            "strings",
+            "text",
+            "unset",
+            "done",
+            "failed",
+            "cancelled",
+            "late",
+            "ended",
+        ],
+        open: &["reply"],
+        channels: &["host_out", "host_in"],
+    },
 ];
 
 /// Whether the text has an initial process, as a program does; a file without one is a file
@@ -55,6 +179,9 @@ struct File {
     /// one, and for the library.
     dir: Option<PathBuf>,
     prog: SProgram,
+    /// The text, for the rules on the names of modules; none for a module, and none for a root
+    /// that includes nothing.
+    src: Option<String>,
 }
 
 /// The name under which diagnostics about a query stand (`streamlog query`).
@@ -78,7 +205,8 @@ pub(crate) fn assemble(
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
     let comments = place_comments(src, &root);
     let dir = path.map(|p| p.parent().map(Path::to_path_buf).unwrap_or_default());
-    let mut files = vec![File { name: String::new(), module: false, dir, prog: root }];
+    let text = (!root.includes.is_empty()).then(|| src.to_string());
+    let mut files = vec![File { name: String::new(), module: false, dir, prog: root, src: text }];
     let mut seen = BTreeMap::new();
     // An include line that leads back to the root reads nothing.
     if let Some(canonical) = path.and_then(|p| std::fs::canonicalize(p).ok()) {
@@ -101,7 +229,8 @@ pub(crate) fn assemble(
         files[0].prog.items.retain(|item| !matches!(item, SItem::Main { .. }));
         files[0].prog.items.push(asked.main);
         let prog = SProgram { items: asked.items, kl1: syntax == Syntax::Kl1, ..SProgram::default() };
-        files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog });
+        let src = Some(text.to_string());
+        files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog, src });
         vars = asked.vars;
     }
     let mut names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
@@ -136,7 +265,9 @@ pub(crate) fn assemble(
             .filter(|(j, _)| *j != i)
             .flat_map(|(_, g)| g.prog.items.iter().filter_map(declaration))
             .collect();
-        let mut prog = SProgram { items: f.prog.items.clone(), kl1: f.prog.kl1, ..SProgram::default() };
+        // A module knows all cases of its own types.
+        let open = if f.module { BTreeSet::new() } else { open_types(&files) };
+        let mut prog = SProgram { items: f.prog.items.clone(), kl1: f.prog.kl1, open, ..SProgram::default() };
         finish(&mut prog, &context).map_err(|d| vec![named(d, &names)])?;
         finished.push(prog);
     }
@@ -224,7 +355,8 @@ fn visit(
             d
         })?;
         seen.insert(key, index);
-        files.push(File { name, module, dir, prog });
+        let src = (!module).then_some(src);
+        files.push(File { name, module, dir, prog, src });
         visit(index, files, seen, read_file)?;
     }
     Ok(())
@@ -496,10 +628,230 @@ fn rules(files: &[File]) -> Vec<Diag> {
             }
         }
     }
+    diags.extend(module_rules(files, &home, &twice));
+    diags
+}
+
+/// The modules among the files, with what they promise.
+fn included(files: &[File]) -> Vec<&'static Public> {
+    PUBLIC.iter().filter(|p| files.iter().any(|f| f.module && f.name == format!("<{}>", p.module))).collect()
+}
+
+/// The open types of the modules among the files.
+fn open_types(files: &[File]) -> BTreeSet<String> {
+    included(files).iter().flat_map(|p| p.open.iter().map(|t| format!("{}::{t}", p.module))).collect()
+}
+
+/// L2 of §1.1: the program's own part, which is every file that is no module, declares no name in the
+/// namespace of a module it includes, mentions no name there that is not public, and does not use
+/// the module's channels. A program that does not include the module is free to do all of that.
+/// `home` is where each name is declared, and `twice` the names whose second declaration has been
+/// reported.
+fn module_rules(files: &[File], home: &BTreeMap<String, (usize, Pos)>, twice: &[String]) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    let included = included(files);
+    if included.is_empty() {
+        return diags;
+    }
+    let of = |name: &str| included.iter().find(|p| namespace(name) == Some(p.module)).copied();
+    for (i, f) in files.iter().enumerate().filter(|(_, f)| !f.module) {
+        let own: Vec<String> = declared(&f.prog.items)
+            .into_iter()
+            .filter_map(|(name, pos)| {
+                let shown = name.strip_prefix("constructor ").unwrap_or(&name).to_string();
+                let module = of(&shown)?.module;
+                if home.get(&name).is_some_and(|(j, _)| *j == i) && !twice.contains(&name) {
+                    diags.push(Diag::at(
+                        pos,
+                        format!(
+                            "`{shown}` is in the namespace of the module `{module}`, which this program includes: nothing can be declared there (§1.1, L2); a namespace of your own will do"
+                        ),
+                    ));
+                }
+                Some(shown)
+            })
+            .collect();
+        let Some(tokens) = f.src.as_deref().and_then(|src| lex_file(src, i as u32).ok()) else { continue };
+        let mut said: Vec<String> = own;
+        for t in tokens {
+            let Tok::Ident(name) = t.tok else { continue };
+            if said.contains(&name) || twice.contains(&name) {
+                continue;
+            }
+            let message = if let Some(p) = included.iter().find(|p| p.channels.contains(&name.as_str())) {
+                format!(
+                    "`{name}` is a channel of the module `{0}`, and only the module uses it (§1.1, L2): ask through the procedures of `{0}`",
+                    p.module
+                )
+            } else if let Some(p) = of(&name).filter(|p| {
+                // A name that the module does not have is reported as unknown, where it stands.
+                let short = &name[p.module.len() + 2..];
+                !p.names.contains(&short)
+                    && (home.contains_key(&name) || home.contains_key(&format!("constructor {name}")))
+            }) {
+                format!(
+                    "`{name}` is not a public name of the module `{}`: only the module itself uses it (§1.1, L2); the public names are in docs/syntax.md, *The standard library*",
+                    p.module
+                )
+            } else {
+                continue;
+            };
+            diags.push(Diag::at(t.pos, message));
+            said.push(name);
+        }
+    }
     diags
 }
 
 /// A file as a message names it.
 fn spelled(files: &[File], i: usize) -> String {
     if i == 0 { "the root file".to_string() } else { format!("`{}`", files[i].name) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOC: &str = include_str!("../../../docs/syntax.md");
+
+    /// The identifiers of a text, with whether `(` follows.
+    fn idents(text: &str) -> Vec<(String, bool)> {
+        let tokens = lex_file(text, 0).unwrap();
+        let next = tokens.iter().skip(1).map(|t| t.tok == Tok::LParen).chain([false]);
+        tokens
+            .iter()
+            .zip(next)
+            .filter_map(|(t, open)| if let Tok::Ident(n) = &t.tok { Some((n.clone(), open)) } else { None })
+            .collect()
+    }
+
+    /// L1 of §1.1: a module declares names in its own namespace only, no channel but those promised,
+    /// and includes no other module. What it promises is there.
+    #[test]
+    fn a_module_keeps_to_its_namespace() {
+        assert_eq!(MODULES.len(), PUBLIC.len());
+        for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
+            assert_eq!(*module, public.module);
+            let prog = read(src, Syntax::Kl1, 0).unwrap();
+            assert!(prog.includes.is_empty(), "{module} includes a module");
+            assert!(!prog.items.iter().any(|i| matches!(i, SItem::Main { .. })), "{module}");
+            let declared: Vec<String> = declared(&prog.items)
+                .into_iter()
+                .map(|(n, _)| n.strip_prefix("constructor ").unwrap_or(&n).to_string())
+                .collect();
+            let plain: Vec<&str> =
+                declared.iter().map(String::as_str).filter(|n| namespace(n) != Some(module)).collect();
+            assert_eq!(plain, public.channels, "{module}: names outside its namespace");
+            for name in public.names {
+                assert!(declared.contains(&format!("{module}::{name}")), "{module}::{name} is promised only");
+            }
+        }
+    }
+
+    /// What a program can take apart, as it was published: a case is never changed, removed or moved, and
+    /// only an open type gets more, at its end.
+    #[test]
+    fn published_types_keep_their_cases() {
+        let published = [
+            (
+                "host",
+                "reply",
+                "host::time(int) | host::fired(int) | host::number(int) | host::strings(list(string)) | host::text(string) | host::unset | host::done | host::failed(string) | host::cancelled | host::late | host::ended",
+            ),
+            ("host", "link", "host::link(snd(host::order), string) | host::no_link(host::reply)"),
+        ];
+        for (module, ty, cases) in published {
+            let src = module_source(module).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+            let start = format!(":- data {module}::{ty} = {cases}");
+            let rest = src.split(&start).nth(1).unwrap_or_else(|| panic!("`{ty}` no longer begins: {start}"));
+            let public = PUBLIC.iter().find(|p| p.module == module).unwrap();
+            let more = rest.starts_with(" | ") && public.open.contains(&ty);
+            assert!(rest.starts_with('.') || more, "`{ty}` is closed and has another case: {rest:.60}");
+        }
+        for p in PUBLIC {
+            assert!(p.open.iter().all(|t| published.iter().any(|(m, ty, _)| *m == p.module && ty == t)));
+        }
+    }
+
+    /// L3 of §1.1: the signature of a public predicate or procedure, and a public type with public
+    /// constructors, mention public types only.
+    #[test]
+    fn public_signatures_name_public_types() {
+        for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
+            let is_public =
+                |n: &str| namespace(n) != Some(module) || public.names.contains(&&n[module.len() + 2..]);
+            // A case that a public type keeps to the module is no public name.
+            let prog = read(src, Syntax::Kl1, 0).unwrap();
+            let kept = |n: &str| declared(&prog.items).iter().any(|(d, _)| *d == format!("constructor {n}"));
+            let mut checked = 0;
+            for item in src.split("\n:- ").skip(1) {
+                let item = item.split(".\n").next().unwrap();
+                let names = idents(item);
+                let public_item = match names[0].0.as_str() {
+                    "pred" | "proc" => is_public(&names[1].0),
+                    // A type is public with its constructors if one of them is.
+                    "data" => is_public(&names[1].0) && is_public(&names[2].0),
+                    _ => false,
+                };
+                if public_item {
+                    for (n, _) in &names[1..] {
+                        let case = names[0].0 == "data" && kept(n);
+                        assert!(is_public(n) || case, "{module}: `{n}` in a public declaration: {item}");
+                    }
+                    checked += 1;
+                }
+            }
+            assert!(checked >= 8, "{module}: only {checked} declarations read");
+        }
+    }
+
+    /// `docs/syntax.md` gives a measure that falls for every public predicate, since it promises that
+    /// each search ends.
+    #[test]
+    fn every_public_predicate_has_a_measure() {
+        let table = DOC.split("**Every search ends**").nth(1).unwrap().split("\n**").next().unwrap();
+        for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
+            for item in read(src, Syntax::Kl1, 0).unwrap().items {
+                let SItem::Pred { name, .. } = item else { continue };
+                let short = &name[module.len() + 2..];
+                if public.names.contains(&short) {
+                    assert!(table.contains(&format!("`{short}`")), "no measure for `{name}`");
+                }
+            }
+        }
+    }
+
+    /// The part of `docs/syntax.md` about a module lists its public predicates and procedures, and no
+    /// other name that the module declares.
+    #[test]
+    fn the_reference_lists_the_public_names() {
+        let library = DOC.split("\n## The standard library\n").nth(1).unwrap().split("\n## ").next().unwrap();
+        for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
+            let part = library.split(&format!("\n**{module}**")).nth(1).unwrap_or_else(|| panic!("{module}"));
+            let part = part.split("\n**").next().unwrap();
+            // The names in the first column of the table: each begins a piece of code there.
+            let mut listed: Vec<String> = Vec::new();
+            for row in part.lines().filter(|l| l.starts_with("| `")) {
+                let cell = row.split(" | ").next().unwrap();
+                for code in cell.split('`').skip(1).step_by(2) {
+                    listed.push(code.split('(').next().unwrap().to_string());
+                }
+            }
+            let prog = read(src, Syntax::Kl1, 0).unwrap();
+            let mut callable: Vec<String> = prog
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    SItem::Pred { name, .. } | SItem::Proc { name, .. } => {
+                        Some(name[module.len() + 2..].to_string())
+                    }
+                    _ => None,
+                })
+                .filter(|n| public.names.contains(&n.as_str()))
+                .collect();
+            listed.sort();
+            callable.sort();
+            assert_eq!(listed, callable, "{module}: the table of docs/syntax.md and `PUBLIC`");
+        }
+    }
 }

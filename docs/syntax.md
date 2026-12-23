@@ -765,7 +765,9 @@ main :- new Bank : ch(request, 2), spawn account(Bank, 50), new R : ch(reply, 1)
   naming a call that no clause applies to: `q(ping, _)` (O33). A clause with a guard, or
   with a variable twice in its head, covers nothing in this proof, since whether it applies
   depends on more than the form of the arguments; so the last clause has no guard, and a
-  clause set over numbers or strings ends with a clause that takes every value.
+  clause set over numbers or strings ends with a clause that takes every value. So does one
+  over an **open type** of a library module, `host::reply` (*The standard library*): the module
+  may add cases, and a program accepted today must not depend on having seen them all (O43).
 - **Every clause can apply.** A clause whose values the earlier clauses all take is refused
   (O34). The values are compared, not their spellings: at `rat`, `q(2/2)` after `q(1)` can
   never apply. In the formal syntax an identifier in a head is a variable unless a constant
@@ -1028,13 +1030,59 @@ with two pairs for one key: each has one answer per solution, in the order given
 `once` takes the first, `if` tries them in turn and `all` collects them. Every other
 predicate has at most one answer for given inputs, and fails where the table says.
 
+**What is promised** (§1.1 of the specification, *Library modules*; since 0.4.13). The tables
+below list the *public names*. A program that includes a module
+
+- uses only its public names: the predicates that a module has for itself are refused (O42-helper);
+- declares nothing in its namespace (O42-declares), while the namespace of a module that it does not
+  include is as free as any other (O42), so a new module takes no name from any program;
+- does not use the module's channels itself (O42-channel). They are `host_out` and `host_in`, no module
+  gets another one, and what passes on them is seen in the trace, in records and in tests.
+
+For given inputs a public predicate keeps the sequence of its answers, and its search ends (below);
+its clauses may change. No public predicate can be asked by `tabled all` today, since each has a type
+parameter or an input that is no relation (§3.6). A public name can be added later and is never taken
+back. No module includes another.
+
+A public type may keep its constructors to the module. `host::message` and `host::order` do: they are
+what the ends that a program holds carry, and a program writes `snd(host::message)` in its signatures
+and cannot build or take apart a message (O42-constructor). Both hold ends of channels, so they are not
+name-free (§1.2): no comparison, no set and no trace ever shows their order or how they are written.
+`host::link` and `host::reply` are public with their constructors.
+
+A public type with its constructors is **open** or **closed**, and `host::reply` is the one open type.
+A later version may add cases to an open type: at its end, with the cases before them unchanged, so
+that their order `≺`, the way they are written and what programs do with them stay, and only such that
+the type stays name-free and external if it is. So a clause set over an open type ends with a clause
+that has a variable in its place, even if all of today's cases stand before it (O43, O43-closed). A
+predicate needs no such clause: a call that no clause matches fails, and `if` has its *else*. A closed
+type stays as it is. `host::link` is closed, since the reason in `host::no_link(why)` is a
+`host::reply`. An open type may be closed later, and the clause for further cases then stays
+accepted; a closed one is never opened. `host::opened` is a case that the module keeps to itself: no
+program ever receives it. `std::error` and `std::outcome` are closed for good.
+
+**Every search ends**, for all inputs and whatever stands at the outputs, because a measure of the
+inputs falls at each recursive call and each clause body makes finitely many calls:
+
+| Measure | Predicates |
+| --- | --- |
+| the length of the list (of either, for two) | `length`, `append`, `reverse`, `nth`, `last`, `take`, `drop`, `elem`, `select`, `split`, `zip`, `concat`, `sum`, `rat_sum`, `to_set`, `max`, `min`; `of_list`, `put_all` |
+| the length of the list: `select` hands on one element less, after finitely many answers | `permutation` |
+| the length of the list: each half of two elements or more is shorter; then the sum of both lengths while they are merged | `msort` |
+| the number of pairs of the map, listed once in their order | `has`, `put`, `del`, `keys`, `values` |
+| `h − l`, while `l ≤ h` | `between`, `numlist` |
+| the second number, which is never negative: `x mod y < y` | `gcd`, and `lcm`, which asks it once |
+| the exponent: `e div 2 < e` for `e > 0` | `pow` |
+| the guess, a positive integer that falls until it is the root | `isqrt` |
+| none needed: no recursion | `get`, `abs`, `rat_abs`, `sign`, `rat_sign`, `min` and `max` of `numkit`, `divides`, `even`, `odd`, `rat_ceiling` |
+
 **listkit**: lists. Indices count from 0, as in `string::code`.
 
 | Predicate | Answer |
 | --- | --- |
 | `length(+list('a), −int)` | the number of elements |
 | `append(+list('a), +list('a), −list('a))` | the first list followed by the second |
-| `reverse(+list('a), −list('a))`, `reverse_onto(L, A, R)` | `L` reversed; `L` reversed followed by `A` |
+| `reverse(+list('a), −list('a))` | the list in reverse order |
 | `nth(+int, +list('a), −'a)` | the element at that index; fails past the end and for a negative index |
 | `last(+list('a), −'a)` | the last element; fails on `[]` |
 | `take(+int, +list('a), −list('a))` | the first `n` elements: all of them when `n` is at least the length, none when `n ≤ 0` |
@@ -1046,12 +1094,9 @@ predicate has at most one answer for given inputs, and fails where the table say
 | `zip(+list('a), +list('b), −list(pair('a, 'b)))` | the pairs of corresponding elements; **fails** when the lengths differ |
 | `concat(+list(list('a)), −list('a))` | the lists one after the other |
 | `sum(+list(int), −int)`, `rat_sum(+list(rat), −rat)` | the sum; `0` for `[]` |
-| `msort(+list(''a), −list(''a))` | sorted in the order `≺`, duplicates kept (merge sort); `deal` and `merge` are its halves |
-| `deal(+list('a), −list('a), −list('a))` | the elements at even indices, and those at odd ones |
-| `merge(+list(''a), +list(''a), −list(''a))` | two sorted lists merged into one |
+| `msort(+list(''a), −list(''a))` | sorted in the order `≺`, duplicates kept (merge sort) |
 | `to_set(+list(''a), −set(''a))` | the set of the elements |
 | `max(+list(''a), −''a)`, `min` | the greatest, least element in the order `≺`; fail on `[]` |
-| `max_from(L, M0, M)`, `min_from` | the greatest, least of `M0` and the elements of `L` |
 
 **mapkit**: finite maps. A map is a set of pairs, `set(pair(''k, ''v))`, with one pair per
 key; `{}` is the empty map, and every predicate that builds a map keeps one pair per key.
@@ -1068,7 +1113,6 @@ built-in, which is the specification's matter.
 | `values(+map, −list(''v))` | the values in the order `≺` of their keys; a value of two keys is there twice |
 | `of_list(+list(pair(''k, ''v)), −map)` | the map of the pairs; a **later** pair of a key replaces an earlier one |
 | `put_all(+list(pair(''k, ''v)), +map, −map)` | the map with each pair put in, from the first |
-| `with_key`, `firsts`, `seconds` | over a list of pairs: those of one key as a set, the set of first components, the list of second components |
 
 **numkit**: numbers.
 
@@ -1079,10 +1123,10 @@ built-in, which is the specification's matter.
 | `abs(+int, −int)`, `rat_abs(+rat, −rat)` | the absolute value |
 | `sign(+int, −int)`, `rat_sign(+rat, −int)` | `-1`, `0` or `1` |
 | `min(+''a, +''a, −''a)`, `max` | the lesser, greater of two values in the order `≺`, at any name-free type |
-| `gcd(+int, +int, −int)` | the greatest common divisor, never negative: `gcd(-12, 18)` is `6`, **`gcd(0, 0)` is `0`**; `gcd_nat` is Euclid's algorithm for arguments that are not negative |
+| `gcd(+int, +int, −int)` | the greatest common divisor, never negative: `gcd(-12, 18)` is `6`, **`gcd(0, 0)` is `0`** |
 | `lcm(+int, +int, −int)` | the least common multiple, never negative; `0` when an argument is `0` |
 | `pow(+int, +int, −int)` | `b` to the power `e` by repeated squaring; **`pow(0, 0)` is `1`**; **fails** for a negative exponent |
-| `isqrt(+int, −int)` | the greatest `r` with `r · r ≤ n` (Newton's method, `isqrt_from`); fails for a negative `n` |
+| `isqrt(+int, −int)` | the greatest `r` with `r · r ≤ n` (Newton's method); fails for a negative `n` |
 | `divides(+int, +int)` | **`divides(d, n)`**: `d` divides `n`, that is `n` is `d` times an integer; `divides(0, n)` holds only for `n = 0` |
 | `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
 | `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
@@ -1105,7 +1149,6 @@ built-in, which is the specification's matter.
 | `write_file(+K, +string, +string, −host::reply)` | replaces a file's text, creating the file: `host::done`, or `host::failed(why)` |
 | `append_file(+K, +string, +string, −host::reply)` | adds text at the end of a file, creating it: `host::done`, or `host::failed(why)` |
 | `list_dir(+K, +string, −host::reply)` | the names in a directory, sorted: `host::strings(names)`, or `host::failed(why)` |
-| `ask(+K, +host::request, −host::reply)` | any request, with its reply: what the others are built on |
 | `listen(+K, +string, −host::link)` | a listener on an address, `"127.0.0.1:7000"` (*TCP*, below; 0.4.4) |
 | `connect(+K, +string, +int, −host::link)` | a connection to an address, within so many milliseconds |
 | `accept(+L, +int, −host::link)` | the next connection that reaches a listener |
@@ -2039,7 +2082,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.12 (alpha), commit d8a555b, specification v0.13.6
+streamlog 0.4.13 (alpha), commit 8bfc7d3, specification v0.13.7
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

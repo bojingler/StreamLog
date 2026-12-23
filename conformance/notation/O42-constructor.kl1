@@ -1,0 +1,8 @@
+% case: O42-constructor
+% Rejected (§1.1, L3): `host::message` is a public type, and its constructors are not.
+% expect: reject
+% reason: `host::gone` is not a public name of the module `host`
+:- include(host).
+:- pred known(+host::message).
+known(host::gone(_)).
+main :- true.

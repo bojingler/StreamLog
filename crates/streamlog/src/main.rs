@@ -768,7 +768,7 @@ fn version() -> String {
         "release"
     };
     format!(
-        "streamlog {version} ({stage}), commit {}, specification v0.13.6\ndevices built in: {}",
+        "streamlog {version} ({stage}), commit {}, specification v0.13.7\ndevices built in: {}",
         env!("STREAMLOG_COMMIT"),
         streamlog_devices::built_in().join(", ")
     )

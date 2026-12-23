@@ -371,9 +371,9 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.6 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected,
-depth-first search fixed as the meaning of the forms that search, and a rule for what a later
-version may take from a program):
+its own and is at v0.13.7 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected,
+depth-first search fixed as the meaning of the forms that search, a rule for what a later
+version may take from a program, and one for library modules):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
@@ -917,7 +917,18 @@ user and, where it reached the language, by specification v0.11:
     version reserves a word or takes an unqualified name; a later form begins where the text is
     no program today, and the names of the built-in types are reserved as names of data types
     only. *Numbers* (v0.13.6, §1.1): `1.0` is refused, so that decimal literals can come later
-    (§6, item 14). After 1.0 come the check for
+    (§6, item 14). *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
+    includes and declares nothing in its namespace; a module promises the sequence of answers of each
+    public predicate and that its search ends; a public name is never taken back; modules that hide
+    their helpers by an export list can come after 1.0. *Published data types*: new cases only at the end of an
+    open one, such as `host::reply`, for which a clause set needs a last clause that takes every value;
+    `host::link`, `std::error` and `std::outcome` are closed. *What Beta promises*: both grammars of
+    `docs/syntax.md`, which becomes normative; what is accepted, and which traces a program may show; the
+    line protocol, JSON and TSV as written and read; the exit statuses; limits that only rise; the
+    published names and answers of the library. Not promised: the wording of messages, warnings and
+    reports; which of several admissible traces a run shows; speed, memory use and the device that computes
+    a query; the interface for hosts in Rust, which is frozen with 1.0.0; the helpers of the library. *The
+    specification*: Beta closes on the last version issued before it. After 1.0 come the check for
     deadlocks, whose annotations are designed before Beta, a deadline as a way to stop a group
     from outside with an outcome type of its own (7(c)), a receive form that hands over the
     failure as a value, and the rest of §6.

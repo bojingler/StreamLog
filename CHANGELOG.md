@@ -18,6 +18,42 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.13` (2026-12-23) implements specification v0.13.7. A program that includes a module of the
+standard library is held to the module's public names, and eleven helpers are no longer among them.
+
+### Changed (0.4.13)
+
+- **Specification v0.13.7**, by its author: what holds between a program and a library module that it
+  includes (§1.1, *Library modules*, L1 to L4). No rule of typing or of the machines, no verdict and no
+  required trace changes.
+- **A program uses only the public names of a module it includes**, those that `docs/syntax.md` lists. It
+  declares nothing in the module's namespace, and it does not use the channels `host_out` and `host_in`
+  itself. The constructors of `host::message` and `host::order` belong to the module. Each refusal says which
+  of these it is. A program that does not include the module is free to do all of that, as before.
+- **Off the public list**: `listkit::reverse_onto`, `deal`, `merge`, `max_from` and `min_from`;
+  `mapkit::with_key`, `firsts` and `seconds`; `numkit::gcd_nat` and `isqrt_from`; `host::ask`, and with it the
+  type `host::request`; the case `host::opened`, which no program ever received. The modules still use them.
+- **`host::reply` is an open type**: later versions may add cases at its end. A clause set over it ends with
+  a clause that has a variable in its place, and that clause is accepted after all of today's cases, where it
+  was refused before as one that can never apply. `host::link` is closed. The specification is to say what an
+  open type is in its next version.
+
+### Added (0.4.13)
+
+- What the library promises, in `docs/syntax.md`: for given inputs the sequence of the answers of a public
+  predicate and that its search ends, with the measure that falls at each recursive call, for every one of
+  them. This is an argument by hand, not a proof in Lean.
+- Tests that the modules keep to their namespaces and their stated channels and include no other module, that
+  public signatures name public types only, that published types keep their cases in their order, and that
+  the tables of `docs/syntax.md` list exactly the public predicates and procedures.
+- The notation cases O42 and O43 in seven files: 381 conformance cases on the parallel runtime, 371 on the
+  reference machine.
+
+### Verified (0.4.13)
+
+- On an Apple M3 Ultra (macOS) on 2026-12-23: 457 tests; the conformance cases on the parallel runtime, on
+  `cores`, `metal` and `xpu`, and on the reference machine. No machine and no proof changed.
+
 Version `0.4.12` (2026-12-23) implements specification v0.13.6. One text that was a program is
 refused now, `1.0` for `1 . 0`, and more names are free than before.
 

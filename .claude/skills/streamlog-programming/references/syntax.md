@@ -389,13 +389,23 @@ that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` pri
 
 | Module | Predicates |
 | --- | --- |
-| `listkit` | `length(+list(α), −int)`, `append(+, +, −)`, `reverse(+, −)`, `reverse_onto(+l, +acc, −r)`, `nth(+int, +list(α), −α)` (from 0; fails past the end), `last(+, −)` (fails on `[]`), `take(+int, +, −)`, `drop(+int, +, −)` (both total), `elem(−α, +list(α))`*, `select(−α, +list(α), −list(α))`*, `permutation(+, −)`*, `split(−prefix, −suffix, +list)`*, `zip(+list(α), +list(β), −list(pair(α, β)))` (fails on unequal lengths), `concat(+list(list(α)), −list(α))`, `sum(+list(int), −int)`, `rat_sum`, `msort(+list(''a), −list(''a))` (duplicates kept), `deal(+, −evens, −odds)`, `merge(+, +, −)`, `to_set(+list(''a), −set(''a))`, `max(+list(''a), −''a)`, `min` (fail on `[]`), `max_from(+l, +m0, −m)`, `min_from` |
-| `mapkit` | maps are `set(pair(''k, ''v))`, `{}` empty: `get(+k, +map, −v)` (fails when absent), `has(+k, +map)`, `put(+k, +v, +map, −map)` (replaces), `del(+k, +map, −map)`, `keys(+map, −set(k))`, `values(+map, −list(v))` (in key order), `of_list(+list(pair(k, v)), −map)` (a later pair wins), `put_all(+list(pair(k, v)), +map, −map)`, `with_key`, `firsts`, `seconds` |
-| `numkit` | `between(+lo, +hi, −int)`* (both ends included, ascending), `numlist(+lo, +hi, −list(int))` (both ends included; `[]` when `lo > hi`), `abs(+, −)`, `rat_abs`, `sign(+, −int)`, `rat_sign`, `min(+''a, +''a, −''a)`, `max`, `gcd(+, +, −)` (`gcd(0, 0)` is 0), `gcd_nat`, `lcm`, `pow(+base, +exp, −)` (`pow(0, 0)` is 1; fails for a negative exponent), `isqrt(+, −)`, `isqrt_from`, `divides(+d, +n)` (`d` divides `n`), `even(+)`, `odd(+)`, `rat_ceiling(+rat, −int)` |
+| `listkit` | `length(+list(α), −int)`, `append(+, +, −)`, `reverse(+, −)`, `nth(+int, +list(α), −α)` (from 0; fails past the end), `last(+, −)` (fails on `[]`), `take(+int, +, −)`, `drop(+int, +, −)` (both total), `elem(−α, +list(α))`*, `select(−α, +list(α), −list(α))`*, `permutation(+, −)`*, `split(−prefix, −suffix, +list)`*, `zip(+list(α), +list(β), −list(pair(α, β)))` (fails on unequal lengths), `concat(+list(list(α)), −list(α))`, `sum(+list(int), −int)`, `rat_sum`, `msort(+list(''a), −list(''a))` (duplicates kept), `to_set(+list(''a), −set(''a))`, `max(+list(''a), −''a)`, `min` (fail on `[]`) |
+| `mapkit` | maps are `set(pair(''k, ''v))`, `{}` empty: `get(+k, +map, −v)` (fails when absent), `has(+k, +map)`, `put(+k, +v, +map, −map)` (replaces), `del(+k, +map, −map)`, `keys(+map, −set(k))`, `values(+map, −list(v))` (in key order), `of_list(+list(pair(k, v)), −map)` (a later pair wins), `put_all(+list(pair(k, v)), +map, −map)` |
+| `numkit` | `between(+lo, +hi, −int)`* (both ends included, ascending), `numlist(+lo, +hi, −list(int))` (both ends included; `[]` when `lo > hi`), `abs(+, −)`, `rat_abs`, `sign(+, −int)`, `rat_sign`, `min(+''a, +''a, −''a)`, `max`, `gcd(+, +, −)` (`gcd(0, 0)` is 0), `lcm`, `pow(+base, +exp, −)` (`pow(0, 0)` is 1; fails for a negative exponent), `isqrt(+, −)`, `divides(+d, +n)` (`d` divides `n`), `even(+)`, `odd(+)`, `rat_ceiling(+rat, −int)` |
 | `host` | the clock, timers, random numbers, arguments, environment variables and files, as procedures: next section |
 
 `*` marks the predicates that **enumerate**: one answer per solution, in order, so `once`
-takes the first and `all` collects them. The others have at most one answer.
+takes the first and `all` collects them. The others have at most one answer, and every search ends.
+
+**These names are all a program may use of a module it includes** (since 0.4.13). The module's own
+helpers and the constructors of `host::message` and `host::order` are refused (`is not a public name of
+the module`), so are declarations in the module's namespace (`listkit::mine`), and `host_out ! …` or
+`host_in ? …` in the program: they appear in `% events:` and `% input:` lines only. Put helpers of your own
+in a namespace of your own.
+
+**`host::reply` is an open type**: later versions may add cases. End a clause set over it with a clause
+that has a variable there, even after all cases of today; the checker asks for it. `host::link` is closed:
+`host::link(E, address)` and `host::no_link(why)` are all there is.
 
 ### The module `host`
 

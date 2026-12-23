@@ -61,7 +61,7 @@
 % listens on, of a connection the other side's); or why there is none: host::failed(Why),
 % host::late, or host::ended.
 :- data host::link = host::link(snd(host::order), string) | host::no_link(host::reply).
-:- data host::order = host::order(host::demand, int, host::asker).
+:- data host::order = host::ordered(host::demand, int, host::asker).
 :- data host::entry = host::entry(int, host::asker).
 % A request comes with who waits for its reply, and with an end of the server's own channel,
 % on which the reply is handed to the server: the server holds none itself, or its channel
@@ -134,7 +134,7 @@ host::pass_on(In, J, K) :-
     else true.
 
 :- pred host::parts(+host::order, -host::demand, -int, -host::asker).
-host::parts(host::order(D, Ms, C), D, Ms, C).
+host::parts(host::ordered(D, Ms, C), D, Ms, C).
 
 % Watches a task that waits for request N, if it asked for it: its channel brings a word when
 % it has its reply, and ends without one when it was removed.
@@ -256,13 +256,13 @@ host::connect(K, Address, Ms, X) :-
 % The next connection that reaches listener L, within Ms milliseconds (0: no limit).
 :- proc host::accept(+snd(host::order), +int, -host::link).
 host::accept(L, Ms, X) :-
-    new C : ch(host::link, 1), L ! host::order(host::next_peer, Ms, host::linking(C⁺)),
+    new C : ch(host::link, 1), L ! host::ordered(host::next_peer, Ms, host::linking(C⁺)),
     C⁻ ? Z, host::held(L), X = Z.
 
 % What is asked of a connection, with its reply.
 :- proc host::ask_link(+snd(host::order), +host::demand, +int, -host::reply).
 host::ask_link(S, D, Ms, Y) :-
-    new C : ch(host::reply, 1), S ! host::order(D, Ms, host::plain(C⁺)),
+    new C : ch(host::reply, 1), S ! host::ordered(D, Ms, host::plain(C⁺)),
     C⁻ ? Z, host::held(S), Y = Z.
 
 % A task that waits for a reply holds the link until it has it, also when the request is the
