@@ -4,6 +4,7 @@
 //! reference evaluator of §5.1; it is built to be obviously right, not to be fast.
 
 pub mod canon;
+pub mod collect;
 pub mod controlled;
 pub mod explore;
 pub mod ext;
