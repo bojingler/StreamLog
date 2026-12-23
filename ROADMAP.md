@@ -369,8 +369,8 @@ through the control room and the laboratory.
   without an erratum and without a change of meaning.
 
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
-each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
-with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
+each push after it raises the last number until `0.5.0`. Three of them are releases too: `0.4.7`, 0.4
+with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. The specification has versions of
 its own and is at v0.13.11 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
 version may take from a program, and one for library modules and their open types):
@@ -505,7 +505,7 @@ What 0.3 leaves:
   that the checker's eligibility implies the eligibility of the clauses is a stated
   hypothesis, accepted by the owner for the time being.
 
-## 0.4 — Systems that stay up, released as `0.4.0`, `0.4.7` and `0.4.10`
+## 0.4 — Systems that stay up, released as `0.4.0`, `0.4.7`, `0.4.10` and `0.4.22`
 
 *Opened:* services, pipelines, workflows, simulations, the orchestration of tools and
 assistants.
@@ -531,7 +531,9 @@ pipeline, the workflow, the hub, the circuit, the authorization service, the age
 `docs/evaluations/0.4.md`. `0.4.7` (CHANGELOG) added TCP to the module `host` and the two programs
 that waited for it, a key-value server under a supervisor and a program analysis that serves an
 editor. With them every program that 0.4 names runs. `0.4.10` repairs a crash of every program with
-a predicate that takes a set of lists or trees, and values that hold one part many times.
+a predicate that takes a set of lists or trees, and values that hold one part many times. `0.4.22` repairs a false
+deadlock in programs with groups, refuses what a closed language should not have, and brings the guide for
+newcomers and the compatibility corpus (*Decided*, item 42).
 
 What 0.4 leaves:
 
