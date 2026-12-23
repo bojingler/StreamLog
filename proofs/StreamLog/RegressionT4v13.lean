@@ -180,10 +180,12 @@ theorem loop_diverges {Y : List Subst} : ¬ Trav Pt (.user (.plain "loop")) [.va
   cases h _ ht
 
 /-- `A_fix = {}`. -/
-theorem no_bulk {t : Term} {n : Sym} {ū : List Term} (v : Term) : ¬ BulkAns Pt t n ū v :=
-  fun ⟨_, _, h, _⟩ => h.elim
+theorem no_bulk {P : Program} (hP : ∀ p ā, ¬ P.bulkExt p ā) {t : Term} {n : Sym}
+    {ū : List Term} (v : Term) : ¬ BulkAns P t n ū v :=
+  fun ⟨_, _, h, _⟩ => hP _ _ h
 
-theorem setOf_empty {X : Term → Prop} (h : ∀ v, ¬ X v) {s : Term} (hs : SetOf Pt X s) :
+theorem setOf_empty {P : Program} {X : Term → Prop} (h : ∀ v, ¬ X v) {s : Term}
+    (hs : SetOf P X s) :
     s = .setv [] := by
   obtain ⟨ws, rfl, _, hw⟩ := hs
   cases ws with
@@ -213,7 +215,7 @@ def S₀ : State13 :=
 def S (kd : AllKind) (n : Sym) : State13 :=
   S₀.des 0 kd (.setv [lit 1]) (.var x) (.plain n) [.var x] .nil
 
-variable {kd : AllKind} {n : Sym}
+variable {kd : AllKind} {n : Sym} {P : Program}
 
 theorem T_some {i : Ident} {t : Task} (h : (S kd n).T i = some t) :
     (i = 0 ∧ t = ⟨.act (.all kd (.setv [lit 1]) (.var x) (.user (.plain n)) [.var x]) .nil, .run⟩) ∨
@@ -252,14 +254,14 @@ theorem not_doomed {S' : State13} (hG : S'.grp = fun _ => none) {i : Ident} : ¬
 
 /-- Every step of `S_tab` fails with `fail`: the waiting task has no step, and the bulk set
 `{}` does not unify with `{1}`. -/
-theorem tab_first {kd : AllKind} (hk : kd ≠ .dfs) {ℓ : Label13} {o : Option State13}
-    (h : Step13 Pt (S kd n) ℓ o) : ℓ = .err .fail := by
+theorem tab_first (hP : ∀ p ā, ¬ P.bulkExt p ā) {kd : AllKind} (hk : kd ≠ .dfs) {ℓ : Label13}
+    {o : Option State13} (h : Step13 P (S kd n) ℓ o) : ℓ = .err .fail := by
   cases h with
   | haltOk h => cases (put_T_same (S := S₀)).symm.trans (h 0)
   | haltDead _ hno =>
     refine absurd ⟨_, 0, _, _, Rule13.error (put_T_same (S := S₀)) (not_doomed rfl)
       (.bulkFail (s := .setv []) hk ⟨[], rfl, List.Pairwise.nil, fun v => ?_⟩ ?_) rfl, rfl⟩ hno
-    · exact ⟨fun h => absurd h List.not_mem_nil, fun h => absurd h (no_bulk v)⟩
+    · exact ⟨fun h => absurd h List.not_mem_nil, fun h => absurd h (no_bulk hP v)⟩
     · rintro ⟨σ, h⟩; exact not_unif (List.head_eq_of_cons_eq h)
   | task h =>
     obtain ⟨_, hr, _⟩ := h
@@ -269,7 +271,7 @@ theorem tab_first {kd : AllKind} (hk : kd ≠ .dfs) {ℓ : Label13} {o : Option 
       · cases hl with
         | query hq => cases hq; exact absurd rfl hk
         | bulkAll _ hs hθ =>
-          cases setOf_empty no_bulk hs
+          cases setOf_empty (no_bulk hP) hs
           exact absurd (List.head_eq_of_cons_eq hθ.unif) not_unif
         | send hv => cases hv
         | sendBlk hv => cases hv
@@ -296,18 +298,18 @@ theorem tab_first {kd : AllKind} (hk : kd ≠ .dfs) {ℓ : Label13} {o : Option 
     | kill _ _ hd => exact absurd hd (not_doomed rfl)
 
 /-- So `err(poisoned(dropped))` is no trace of `S_tab` ... -/
-theorem tab_no_trace {kd : AllKind} (hk : kd ≠ .dfs) :
-    ¬ Tr (CStep Pt) (some (S kd n)) [.err (.poisoned .dropped)] := by
+theorem tab_no_trace (hP : ∀ p ā, ¬ P.bulkExt p ā) {kd : AllKind} (hk : kd ≠ .dfs) :
+    ¬ Tr (CStep P) (some (S kd n)) [.err (.poisoned .dropped)] := by
   rintro ⟨_, h⟩
   cases h with
-  | tau hs _ => cases hs with | mk hs => cases tab_first hk hs
-  | vis hs _ _ => cases hs with | mk hs => cases tab_first hk hs
+  | tau hs _ => cases hs with | mk hs => cases tab_first hP hk hs
+  | vis hs _ _ => cases hs with | mk hs => cases tab_first hP hk hs
 
 /-- ... but it is one of `S_all`: R-QUERY settles the state. -/
-theorem all_trace : Tr (CStep Pt) (some (S .dfs n)) [.err (.poisoned .dropped)] := by
+theorem all_trace : Tr (CStep P) (some (S .dfs n)) [.err (.poisoned .dropped)] := by
   have hi : (S .dfs n).T 0 = some ⟨_, .run⟩ := put_T_same (S := S₀)
   -- R-QUERY: the message to `c` is dropped
-  have s₁ : TStep13 Pt (S .dfs n) .tau 0 (settle ((S .dfs n).put 0 ⟨_, .srch _ []⟩)) :=
+  have s₁ : TStep13 P (S .dfs n) .tau 0 (settle ((S .dfs n).put 0 ⟨_, .srch _ []⟩)) :=
     ⟨_, .local hi (not_doomed rfl) (.query .all), rfl⟩
   have hR := reach_put (t := ⟨_, .srch [rootBranch (.user (.plain n)) [.var x]] []⟩) hi rfl
   generalize hS₁ : (S .dfs n).put 0 ⟨_, .srch _ []⟩ = S₁ at s₁
@@ -324,7 +326,7 @@ theorem all_trace : Tr (CStep Pt) (some (S .dfs n)) [.err (.poisoned .dropped)] 
     rw [settle_G]
     split <;> rfl
   -- R-WAKE: `φ` is an error
-  have s₂ : TStep13 Pt (settle S₁) .tau 1 (settle ((settle S₁).put 1 ⟨waiter, .run⟩)) :=
+  have s₂ : TStep13 P (settle S₁) .tau 1 (settle ((settle S₁).put 1 ⟨waiter, .run⟩)) :=
     ⟨_, .local hT₁ (not_doomed hg₁) (.wakeF hΦ₁ (by simp)), rfl⟩
   have hΦ₂ : (settle ((settle S₁).put 1 ⟨waiter, .run⟩)).Φ φ = some (.err .dropped) := by
     have hE : ¬ Ends ((settle S₁).put 1 ⟨waiter, .run⟩) φ := fun ⟨g, _, h, _⟩ => by
@@ -337,8 +339,8 @@ theorem all_trace : Tr (CStep Pt) (some (S .dfs n)) [.err (.poisoned .dropped)] 
     show ((settle S₁).put 1 ⟨waiter, .run⟩).T 1 = _
     exact put_T_same
   have hg₂ : (settle ((settle S₁).put 1 ⟨waiter, .run⟩)).grp = fun _ => none := hg₁
-  have hr₃ := Rule13.error (P := Pt) hT₂ (not_doomed hg₂) (.waitErr hΦ₂) (congrFun hg₂ 1)
-  have s₃ : TStep13 Pt _ (.err (.poisoned .dropped)) 1 _ := ⟨_, hr₃, rfl⟩
+  have hr₃ := Rule13.error (P := P) hT₂ (not_doomed hg₂) (.waitErr hΦ₂) (congrFun hg₂ 1)
+  have s₃ : TStep13 P _ (.err (.poisoned .dropped)) 1 _ := ⟨_, hr₃, rfl⟩
   exact ⟨_, .tau (.mk (.task s₁)) (.tau (.mk (.task s₂)) (.vis (.mk (.task s₃)) (by simp) .refl))⟩
 
 /-- `c : ch(int ; prom(int))`, `φ : fut(int)`. -/
@@ -460,9 +462,9 @@ theorem wt (h : n = "nos" ∨ n = "loop") : WTW13 Pt Δ (S kd n) (fun _ => PCtx.
 
 /-- Theorem 4(b) fails in this state (`nos`, a finite search), and so does the inclusion of
 traces of Theorem 4(c) (`loop`, a divergent one). -/
-theorem not_traceEq {kd : AllKind} (hk : kd ≠ .dfs) :
-    ¬ TraceEq (CStep Pt) (CStep Pt) (some (S .dfs n)) (some (S kd n)) :=
-  fun h => tab_no_trace hk ((h _).1 all_trace)
+theorem not_traceEq (hP : ∀ p ā, ¬ P.bulkExt p ā) {kd : AllKind} (hk : kd ≠ .dfs) :
+    ¬ TraceEq (CStep P) (CStep P) (some (S .dfs n)) (some (S kd n)) :=
+  fun h => tab_no_trace hP hk ((h _).1 all_trace)
 
 end T1
 
@@ -582,17 +584,17 @@ theorem no_ab {g : GName} (h : HasMember S g) : g = 0 := by
   | up h₁ h₂ _ => rw [(G_some h₁).2] at h₂; cases h₂
 
 /-- The failing member marks the group, and only the searching task is left, doomed. -/
-theorem first : ∃ S₁, TStep13 Pt S (.caught .fail) 1 S₁ ∧ S₁.T 0 = some ⟨searching, .run⟩ ∧
+theorem first {P : Program} : ∃ S₁, TStep13 P S (.caught .fail) 1 S₁ ∧ S₁.T 0 = some ⟨searching, .run⟩ ∧
     (∀ i, i ≠ 0 → S₁.T i = none) ∧ Doomed S₁ 0 := by
   have hnd : ¬ Doomed S 1 := fun ⟨g, ge, e, _, hG, hm⟩ => by
     rw [(G_some hG).2] at hm; cases hm
   have hT₁ : S.T 1 = some ⟨failing, .run⟩ := rfl
-  have hr₁ := Rule13.caught (P := Pt) (g := 0) hT₁ hnd (.unifyFail (by
+  have hr₁ := Rule13.caught (P := P) (g := 0) hT₁ hnd (.unifyFail (by
     rintro ⟨σ, h⟩
     have h' := List.head_eq_of_cons_eq h
     simp [Term.subst, lit] at h')) rfl
   generalize hS₁ : ({ S with Φ := _, M := _, T := _, G := _ } : State13) = S₁ at hr₁
-  have s₁ : TStep13 Pt S (.caught .fail) 1 (settle S₁) := ⟨_, hr₁, rfl⟩
+  have s₁ : TStep13 P S (.caught .fail) 1 (settle S₁) := ⟨_, hr₁, rfl⟩
   have hT₀ : (settle S₁).T 0 = some ⟨searching, .run⟩ := by
     subst hS₁
     rfl
@@ -617,10 +619,10 @@ theorem first : ∃ S₁, TStep13 Pt S (.caught .fail) 1 S₁ ∧ S₁.T 0 = som
   exact ⟨_, s₁, hT₀, hTo, hd⟩
 
 /-- `S_all` halts: the divergent search is killed, the group ends, and nothing is left. -/
-theorem halts : Tr (CStep Pt) (some S) [.caught .fail, .ok] := by
+theorem halts {P : Program} : Tr (CStep P) (some S) [.caught .fail, .ok] := by
   obtain ⟨S₁, s₁, hT₀, hTo, hd⟩ := first
-  have hr₂ := Rule13.kill (P := Pt) hT₀ (Or.inl rfl) hd
-  have s₂ : TStep13 Pt S₁ .tau 0 _ := ⟨_, hr₂, rfl⟩
+  have hr₂ := Rule13.kill (P := P) hT₀ (Or.inl rfl) hd
+  have s₂ : TStep13 P S₁ .tau 0 _ := ⟨_, hr₂, rfl⟩
   refine ⟨none, .vis (.mk (.task s₁)) (by simp) (.tau (.mk (.task s₂)) (.vis (.mk (.haltOk ?_))
     (by simp) .refl))⟩
   intro i
@@ -630,7 +632,7 @@ theorem halts : Tr (CStep Pt) (some S) [.caught .fail, .ok] := by
   · rw [setAt_other _ _ hi]; exact hTo i hi
 
 /-- So does `S_Ω`: `Ω` is killed like the task it stands for. -/
-theorem omega_halts : Tr (OStep Pt 0) (.omega S) [.caught .fail, .ok] := by
+theorem omega_halts {P : Program} : Tr (OStep P 0) (.omega S) [.caught .fail, .ok] := by
   obtain ⟨S₁, s₁, hT₀, hTo, hd⟩ := first
   refine ⟨.halted, .vis (.other (by decide) s₁) (by simp) (.tau (.kill hT₀ hd)
     (.vis (.halt (.haltOk ?_)) (by simp) .refl))⟩

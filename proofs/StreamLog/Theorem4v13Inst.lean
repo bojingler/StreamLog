@@ -22,9 +22,14 @@ The hypotheses, `Bulk13 P cls ℓ q`:
 * `inputs`: the types at the `+` positions of `q` are name-free;
 * `ext`: the bulk engine's `ext(q)` is the perfect model of the empty world at `q`, on rows of
   the column types (the backend obligation of §3.6).
+
+`subSearch` is not an assumption about the world: the program `P.leveled ℓ`, whose outcomes
+are those of its own traversals, has it (`Bulk13.leveled`, by `Outcomes`). `Theorem4v13Witness`
+has a program with all hypotheses, and an instance of (b) and of (c).
 -/
 import StreamLog.Theorem4v13
 import StreamLog.Theorem4v12
+import StreamLog.Outcomes
 
 namespace StreamLog
 
@@ -69,6 +74,33 @@ structure Bulk13 (P : Program) (cls : Sym → List (List Var × Goal)) (ℓ : Sy
   ext : ∀ sig, HasPredSig P.D (.user q) sig → ∀ ā,
     TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd) →
       (P.bulkExt q.sym ā ↔ PerfectModel P cls NCtx.empty ℓ q ā)
+
+/-- The hypotheses without `subSearch`: the program whose outcomes of negated calls and
+aggregates are those of its traversals, level by level (§3.4), satisfies them all. -/
+theorem Bulk13.leveled {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat}
+    {q : Ref} (hP : P.OkC cls) (hvar : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
+    (hI : P.InterpGround) (hout : P.OutcomesTyped) (hS : P.AggSet) (hAV : P.AggValues)
+    (hs : Stratified cls ℓ) (hq : GpuEligible P.D (.user q))
+    (hin : ∀ sig, HasPredSig P.D (.user q) sig → ∀ e, e ∈ sig → e.1 = .inp → e.2.NameFree P.D)
+    (hext : ∀ sig, HasPredSig P.D (.user q) sig → ∀ ā,
+      TyL P.D NCtx.empty Ctx.empty ā (sig.map Prod.snd) →
+        (P.bulkExt q.sym ā ↔ PerfectModel P cls NCtx.empty ℓ q ā)) :
+    Bulk13 (P.leveled ℓ) cls ℓ q where
+  clauses := Program.leveled_okC hP hI hvar hAV hs
+  variants := hvar
+  ground := hI
+  outcomes := hout
+  aggSet := hS
+  aggValues := hAV
+  strat := hs
+  subSearch := Program.leveled_subSearchOk hP hI hvar hAV hs
+  eligible := hq
+  inputs := hin
+  ext := fun sig h ā ht => by
+    have e : PerfectModel (P.leveled ℓ) cls NCtx.empty ℓ = PerfectModel P cls NCtx.empty ℓ :=
+      PerfectModel.withOutcomes _ _ _
+    rw [e]
+    exact hext sig h ā ht
 
 section Inst
 

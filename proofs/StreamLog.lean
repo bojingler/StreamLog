@@ -81,6 +81,7 @@ import StreamLog.Omega13
 import StreamLog.RegressionT4v13
 import StreamLog.Theorem4v13
 import StreamLog.Theorem4v13Inst
+import StreamLog.Theorem4v13Witness
 import StreamLog.Track13
 import StreamLog.RegressionC11v13
 import StreamLog.Corollary11v13

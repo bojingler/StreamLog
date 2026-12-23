@@ -19,10 +19,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2026-12-23, after `0.4.13`): `lake build` succeeds (178 jobs)
+State of the build (2026-12-23, after `0.4.13`): `lake build` succeeds (180 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (7770 constants, among them 3728 theorems and 3023
+with `Lean.collectAxioms` (7802 constants, among them 3752 theorems and 3031
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -116,7 +116,8 @@ statement at present (see "Open").
 | `Omega13` | the auxiliary task `Ω` of Theorem 4(c) and the system of `S_Ω` (`OCfg`, `OStep`): the other tasks, R-Ω, and R-KILL of `Ω` when its group is marked; the three states of Theorem 4 (`State13.des`) |
 | `RegressionT4v13` | cases for Theorem 4 of v0.13 before its proof, over a program that satisfies the standing hypotheses (`pt_ok`, `pt_outcomes`): T4-1, in a well-typed state that is not settled `S_all` has a trace that `S_tab` lacks (`T1.wt`, `T1.not_traceEq`); T4-2, in a group whose other member fails a divergent `all` is killed and the program halts (`T2.wt`, `T2.settled`, `T2.halts`), and so does `S_Ω` (`T2.omega_halts`) |
 | `Theorem4v13` | Theorem 4 of v0.13 over `TreeOk` and `CollectsBulk`: the steps of the designated task (`Rule13.bulk_inv`, `Rule13.all_inv`); (a) `theorem4_a_13`; (b) `theorem4_b_13_forth`, `theorem4_b_13_back`, `theorem4_b_13_core` with the relation `AllBulk13`; (c) `theorem4_c_13_core` with `AllOmega`, `theorem4_c_13_traces_core`, `theorem4_c_13_no_continuation`, `theorem4_c_13_no_outcome`, `theorem4_c_13_strict`; "if one is well-typed, all three are" (`wt_des_iff`, `settled_des_iff`) |
-| `Theorem4v13Inst` | Theorem 4(b), (c) of v0.13 from the standing hypotheses (`Bulk13`) and the typing of one of the three states: `theorem4_b_13`, `theorem4_c_13`, `theorem4_c_13_halting`; the root of the tree is well-moded (`des_tree`), the search collects `A_fix` (`des_collects`, through `collectsBulk_v12`), a closed value of a name-free type is typed in the empty world (`HasTy.to_empty_world`) |
+| `Theorem4v13Inst` | Theorem 4(b), (c) of v0.13 from the standing hypotheses (`Bulk13`) and the typing of one of the three states: `theorem4_b_13`, `theorem4_c_13`, `theorem4_c_13_halting`; the root of the tree is well-moded (`des_tree`), the search collects `A_fix` (`des_collects`, through `collectsBulk_v12`), a closed value of a name-free type is typed in the empty world (`HasTy.to_empty_world`); `Bulk13.leveled`: with the outcomes of its own traversals a program has `Bulk13` without the hypothesis on the sub-searches |
+| `Theorem4v13Witness` | the hypotheses of Theorem 4(b), (c) of v0.13 hold together and are needed: a program with `Bulk13` for a finite and for a divergent predicate (`RT4.bulk`), an instance of each part (`RT4.Lone.part_b`, `RT4.part_c`), and T4-1 and T4-2 again with every other hypothesis of the theorem (`RT4.unsettled_b`, `RT4.unsettled_c`, `RT4.part_c_halts`) |
 | `Track13` | Corollary 1.1 of v0.13, the definitions: the steps of a body with the substitution they apply (`BStep13`) and their soundness (`bstep13_sound`), where a receive with capabilities applies its value part to the whole process and its capability part to the body only (`recvCont_thread`); steps of the calling task before settling (`OwnRule13`, with R-GROUP and the wake of a doomed task), tracked steps and execution prefixes (`OwnStep13`, `TExec13`); a doomed task does not return (`OwnStep13.doomed`) |
 | `RegressionC11v13` | cases for Corollary 1.1 of v0.13 before its proof: C11-1, a call that receives a message with a capability, uses it and returns (a full tracked execution with settling); C11-2, why the continuation must have no free promise variable; C11-3, a call in a marked group is killed; C11-4, a receive at the end of a stream fails, `on` returns with the tuple unchanged |
 | `Corollary11v13` | Corollary 1.1 of v0.13 for tracked executions (`corollary1_1_13`, conclusion `Returned13`): the invariant `CInv` of `Corollary11` for the new rules (`CInv.recvCaps`, `CInv.sendV`, `CInv.group`, `CInv.newce`), what the body owns the task owns (`CInv.owned_by_task`), entry and return as lemmas (`CInv.entry`, `CInv.returned`), the invariant along an execution (`TGood13`, `TGood13.other`, `TGood13.own`) |
@@ -538,7 +539,8 @@ poisons `φ`, the waiting task wakes and fails, so `err(poisoned(dropped))` is a
 `err(fail)`. This refutes `≈` and `≈ₜᵣ` in (b), for a `p` without clauses, and
 `Tr(S_all) ⊆ Tr(S_tab)` in (c), for `loop`. No execution reaches such a state, since every
 initial state and every state after a transition is settled (§3.1). With "well-typed and
-settled" the statements are proved. (a) needs neither.
+settled" the statements are proved. (a) needs neither. The counterexample satisfies every other
+hypothesis of the proved theorems (`unsettled_b`, `unsettled_c` in `Theorem4v13Witness`).
 
 **Finding 3 (Theorem 4(c), v0.13: halting in a group).** The text of (c) says "the program
 never halts", "`Ω` never terminates", "`Tr(S_Ω)` contains no outcome label", and that it is
@@ -548,7 +550,8 @@ before §4.1 says of `Ω`. Counterexample (T4-2): a group with the two members
 `({} = all(x : loop(x))) . 0` and `(0 = 1) . 0` and nothing else; `caught(fail) ✓` is a trace
 of `S_all` and of `S_Ω`. The equivalence `S_all ≈ S_Ω`, the equality and the inclusion of
 traces, and "the task never reaches its continuation" hold in every group; the statements on
-halting are proved for a designated task in no group (`grp i = ⊤`).
+halting are proved for a designated task in no group (`grp i = ⊤`). Here too the counterexample
+satisfies every hypothesis of `theorem4_c_13` (`part_c_halts`).
 
 **Remark 1 (§4 "Type parameters", Lemma 10(d), first sentence).** Theorem 1
 holds only for the variant at the instance at which the call is typed, and
