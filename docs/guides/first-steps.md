@@ -26,7 +26,7 @@ repository, which needs Rust 1.85 or later and nothing else:
 cargo install --path crates/streamlog
 ```
 
-`streamlog --version` says what you have; these pages show what version 0.4.19 prints, and
+`streamlog --version` says what you have; these pages show what version 0.4.21 prints, and
 earlier ones print some values otherwise. To look before you install anything, open the
 [page in the browser](https://bojingler.github.io/StreamLog/): it checks and runs the
 programs of parts 1 and 2 that stand in one file, but answers no `query`.

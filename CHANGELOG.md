@@ -18,7 +18,7 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.21` implements specification v0.13.11. It makes three things easier to read, and corrects the reader of the
+Version `0.4.21` (2026-12-23) implements specification v0.13.11. It makes three things easier to read, and corrects the reader of the
 conformance scripts.
 
 ### Changed (0.4.21)
@@ -40,6 +40,16 @@ conformance scripts.
 
 - `docs/syntax.md` names the one exception to what Beta promises: a program that the checker accepts and the specification
   refuses may be refused by a repair, and this file says so then.
+
+### Verified (0.4.21)
+
+- On an Apple M4 Max (macOS): 540 tests, 385 conformance cases on the parallel runtime, also with `metal` and `xpu`,
+  and 375 on the reference machine. Every deadlock found in 400 random programs with tasks can be told.
+- On an Apple M3 Ultra (macOS): 24,000 fuzz edits, 5,550 of them accepted and run, 77 without a conclusion; 3,000 random
+  programs that pass values in and out in every form.
+- Version 0.4.20 under Windows 11 with two NVIDIA GeForce RTX 5090, the first run on these cards since 0.3.26: the device checks
+  of `opencl`, `cuda`, `cuda:1` and `xpu`, 385 conformance cases on each, and the generated programs. The same with an RTX
+  4090 under Linux (Ubuntu 26.04), and 534 tests there.
 
 Version `0.4.20` (2026-12-23) implements specification v0.13.11. It brings the compatibility corpus, to which every version from
 Beta on is held, and repairs two faults that were found while it was made.
