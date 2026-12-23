@@ -12,13 +12,24 @@
 //!   `streamlog test`, which the skill streamlog-run-and-test teaches, checks both, so the
 //!   command is tested along with the programs.
 //! - Every skill has a `name` that is its directory's name and a `description`.
+//! - The guide for newcomers (`docs/guides/first-steps*.md`) is followed as its reader would:
+//!   a block whose mark names a file (`kl1 desk.kl1`, `text ports.tsv`) is saved under that
+//!   name, a program among them has to pass `streamlog test`, and in a block marked `console`
+//!   each line `$ …` is run and has to print the lines that follow it. A line `…` stands for
+//!   lines left out. Its server is called over TCP as the guide shows.
 //!
 //! The host program of the skill streamlog-embedding is built and linted with the
 //! workspace as the example `embedding` of this crate.
 
+mod sockets;
+
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use sockets::Server;
 
 const BIN: &str = env!("CARGO_BIN_EXE_streamlog");
 
@@ -142,6 +153,196 @@ fn every_program_in_the_guides_passes_the_checker_and_shows_its_events() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "streamlog test failed (status {:?}):\n{stdout}", out.status.code());
     assert!(stdout.contains(&format!("{programs} of {programs} files passed")), "{stdout}");
+}
+
+/// The parts of the guide for newcomers, in the order in which they are read: a later one uses
+/// the files of those before it.
+const FIRST_STEPS: [&str; 4] =
+    ["first-steps.md", "first-steps-tasks.md", "first-steps-knowledge.md", "first-steps-systems.md"];
+
+/// A fenced block of any kind: where it is, the words after its fence, and its lines.
+struct Fence {
+    origin: String,
+    mark: Vec<String>,
+    lines: Vec<String>,
+}
+
+/// Every fenced block of a guide, in order.
+fn fences(guide: &str) -> Vec<Fence> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/guides").join(guide);
+    let text = fs::read_to_string(path).unwrap();
+    let mut found = Vec::new();
+    let mut open: Option<Fence> = None;
+    for (index, line) in text.lines().enumerate() {
+        match (line.strip_prefix("```"), &mut open) {
+            (Some(mark), None) => {
+                let mark = mark.split_whitespace().map(str::to_string).collect();
+                open = Some(Fence { origin: format!("{guide}:{}", index + 1), mark, lines: Vec::new() });
+            }
+            (Some(_), Some(_)) => found.extend(open.take()),
+            (None, Some(fence)) => fence.lines.push(line.to_string()),
+            (None, None) => {}
+        }
+    }
+    assert!(open.is_none(), "{guide}: a fenced block is not closed");
+    found
+}
+
+/// Saves a block whose mark names a file, and returns the name.
+fn saved<'a>(fence: &'a Fence, dir: &Path) -> Option<&'a str> {
+    let [_, name] = fence.mark.as_slice() else { return None };
+    fs::write(dir.join(name), fence.lines.join("\n") + "\n").unwrap();
+    Some(name)
+}
+
+/// The words of a command line; single quotes keep spaces and signs together.
+fn words(line: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            ' ' if !quoted => found.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    assert!(!quoted, "a quote is not closed: {line}");
+    found.extend(word);
+    found
+}
+
+/// Runs a command line of the guide and returns the lines that it prints, on both outputs in
+/// the order in which they come. It is `streamlog …`, perhaps with `printf '…' |` or
+/// `echo '…' |` before it; no shell takes part, so that Windows runs it as well.
+fn typed(line: &str, dir: &Path) -> Vec<String> {
+    let mut words = words(line);
+    let mut input = String::new();
+    if let Some(pipe) = words.iter().position(|w| w == "|") {
+        let sender: Vec<String> = words.drain(..=pipe).collect();
+        input = match [sender[0].as_str(), sender[1].as_str()] {
+            ["printf", text] => text.replace("\\n", "\n"),
+            ["echo", text] => format!("{text}\n"),
+            _ => panic!("the test does not know this command: {line}"),
+        };
+    }
+    assert_eq!(words.remove(0), "streamlog", "the test does not know this command: {line}");
+    // The examples are run in a clone, from its top directory.
+    let in_clone = words.iter().any(|w| w.starts_with("examples/"));
+    let place =
+        if in_clone { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..") } else { dir.to_path_buf() };
+    let (given, printed) = (dir.join("given.txt"), dir.join("printed.txt"));
+    fs::write(&given, input).unwrap();
+    fs::write(&printed, "").unwrap();
+    let both = fs::OpenOptions::new().append(true).open(&printed).unwrap();
+    Command::new(BIN)
+        .args(&words)
+        .current_dir(place)
+        .stdin(fs::File::open(&given).unwrap())
+        .stdout(both.try_clone().unwrap())
+        .stderr(both)
+        .status()
+        .unwrap();
+    fs::read_to_string(&printed).unwrap().lines().map(str::to_string).collect()
+}
+
+/// Whether the lines printed are the lines shown, where a line `…` stands for any lines.
+fn shows(shown: &[String], printed: &[String]) -> bool {
+    match shown.split_first() {
+        None => printed.is_empty(),
+        Some((line, rest)) if line == "…" => (0..=printed.len()).any(|n| shows(rest, &printed[n..])),
+        Some((line, rest)) => {
+            // A path of the examples has the other separator on Windows.
+            let same = |a: &str, b: &str| a == b || cfg!(windows) && a == b.replace('\\', "/");
+            printed.first().is_some_and(|p| same(line, p)) && shows(rest, &printed[1..])
+        }
+    }
+}
+
+#[test]
+fn the_first_steps_print_what_the_guide_shows() {
+    let dir = scratch("first-steps");
+    let (mut programs, mut commands) = (0, 0);
+    for fence in FIRST_STEPS.iter().flat_map(|part| fences(part)) {
+        let origin = &fence.origin;
+        if let Some(name) = saved(&fence, &dir) {
+            if fence.mark[0] != "text" {
+                programs += 1;
+                let out =
+                    Command::new(BIN).args(["test", name, "--runs", "2"]).current_dir(&dir).output().unwrap();
+                assert!(out.status.success(), "{origin}:\n{}", String::from_utf8_lossy(&out.stdout));
+            }
+        } else if fence.mark == ["console"] {
+            let mut lines = fence.lines.as_slice();
+            while let Some((line, rest)) = lines.split_first() {
+                let command =
+                    line.strip_prefix("$ ").unwrap_or_else(|| panic!("{origin}: no command: {line}"));
+                let end = rest.iter().position(|l| l.starts_with("$ ")).unwrap_or(rest.len());
+                let printed = typed(command, &dir);
+                assert!(
+                    shows(&rest[..end], &printed),
+                    "{origin}: $ {command}\nthe guide shows:\n{}\nit prints:\n{}",
+                    rest[..end].join("\n"),
+                    printed.join("\n")
+                );
+                commands += 1;
+                lines = &rest[end..];
+            }
+        }
+    }
+    // The guide has more than these; fewer means that its blocks were not found.
+    assert!(programs >= 20 && commands >= 40, "only {programs} programs and {commands} commands");
+}
+
+#[test]
+fn the_harbour_of_the_first_steps_answers_its_callers() {
+    let dir = scratch("first-steps-harbour");
+    let mut log = Vec::new();
+    for fence in FIRST_STEPS.iter().flat_map(|part| fences(part)) {
+        if saved(&fence, &dir).is_none()
+            && fence.lines.first().is_some_and(|l| l.starts_with("log!listening"))
+        {
+            log = fence.lines;
+        }
+    }
+    // The system chooses the port: the one of the guide may be taken.
+    let harbour = dir.join("harbour.kl1");
+    let program = fs::read_to_string(&harbour).unwrap();
+    assert!(program.contains("\"127.0.0.1:7000\""));
+    fs::write(&harbour, program.replace("127.0.0.1:7000", "127.0.0.1:0")).unwrap();
+    let mut server =
+        Server::start_with(&["run", "--inputs", "eager"], harbour.to_str().unwrap(), &[], Stdio::piped());
+    let mut said = vec!["log!listening(\"127.0.0.1:7000\")".to_string()];
+
+    let everywhere = "alva brim cray dunn eday\n";
+    let mut first = server.client();
+    assert_eq!(first.ask("dunn\n"), everywhere);
+    let mut master = server.child.stdin.take().unwrap();
+    master.write_all(b"cancel?pair(\"dunn\",\"cray\")\n").unwrap();
+    // The line of the harbour master and the caller's come by different ways.
+    let start = Instant::now();
+    while first.ask("dunn\n") != "nowhere\n" {
+        assert!(start.elapsed() < Duration::from_secs(20), "the ferry is still not cancelled");
+    }
+    assert_eq!(first.ask("brim\n"), everywhere);
+    assert_eq!(first.try_ask("atlantis\n"), None);
+    // The harbour says that the first caller is gone, and serves the second.
+    said.extend((0..2).map(|_| server.line()));
+    let mut second = server.client();
+    assert_eq!(second.ask("fara\n"), everywhere);
+    drop(second);
+    said.extend((0..2).map(|_| server.line()));
+
+    // What was caught stands on standard error; a terminal shows both, as the guide does.
+    server.child.kill().unwrap();
+    let (_, rest, caught) = server.end();
+    assert_eq!(rest, "");
+    let (noted, logged): (Vec<String>, Vec<String>) = log.into_iter().partition(|l| l.starts_with("caught"));
+    assert_eq!(said, logged);
+    assert_eq!(caught.lines().collect::<Vec<_>>(), noted);
 }
 
 #[test]
