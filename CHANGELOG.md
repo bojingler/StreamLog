@@ -78,7 +78,7 @@ proved for the calculus of v0.13.
 
 ### Verified (0.4.15)
 
-- On an Apple M3 Ultra (macOS): 474 tests, 381 conformance cases on the parallel runtime and 371 on the
+- On an Apple M3 Ultra (macOS): 478 tests, 381 conformance cases on the parallel runtime and 371 on the
   reference machine, the model checker's 25 tests, and 24,000 fuzz edits, 5,355 of them accepted and run. The
   proofs built from nothing: 7,826 constants, 3,766 of them theorems, and no axiom but the three of Lean's core.
 
