@@ -527,7 +527,7 @@ for the corrected definition (`theorem1_closed`, with `WTC`) and for the
 definition without any closedness (`theorem1'`), and checks the
 counterexample as R30.
 
-**Finding 2 (Theorem 4(b) and (c), v0.13: the state must be settled).** §4.3 asks that one
+**Erratum E8 (finding 2; Theorem 4(b) and (c), v0.13: the state must be settled).** §4.3 asks that one
 of `S_all`, `S_tab`, `S_gpu` be well-typed. `Δ ⊢ S` (§4.1) does not ask that the queue of an
 abandoned channel is empty; that is the second half of *settled* (§3.1), and with settling in
 every step it matters. Counterexample (`RegressionT4v13`, T4-1): `Φ(φ) = None`; a channel `c`
@@ -542,7 +542,7 @@ initial state and every state after a transition is settled (§3.1). With "well-
 settled" the statements are proved. (a) needs neither. The counterexample satisfies every other
 hypothesis of the proved theorems (`unsettled_b`, `unsettled_c` in `Theorem4v13Witness`).
 
-**Finding 3 (Theorem 4(c), v0.13: halting in a group).** The text of (c) says "the program
+**Erratum E9 (finding 3; Theorem 4(c), v0.13: halting in a group).** The text of (c) says "the program
 never halts", "`Ω` never terminates", "`Tr(S_Ω)` contains no outcome label", and that it is
 sufficient for `S_all ≉ₜᵣ S_tab` that `S_tab` can halt. If the designated task is in a group
 in which another member fails, it is doomed and R-KILL removes it, as the paragraph of v0.13
