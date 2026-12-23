@@ -1,0 +1,27 @@
+% events: size!3 ends!{c} low!3 say!"small" ✓
+:- include(listkit).
+:- include("shapes.kl1").
+:- data node = a | b | c.
+:- data tree(α) = leaf | fork(tree(α), α, tree(α)).
+:- ext size : ch(int), ends : ch(set(node)).
+:- ext low : ch(int), say : ch(string).
+
+:- table edge(-node, -node) = {(a, b)} from "edges.tsv" format "tsv" encoding "utf-8".
+:- table cost(-node, -rat) = {(a, 1/2), (b, -3)}.
+
+:- pred nodes(+tree(α), -int).
+nodes(leaf, 0).
+nodes(fork(L, _, R), N) :- nodes(L, I), nodes(R, J), N = I + J + 1.
+
+:- pred leaves(+node).
+leaves(X) :- edge(X, _).
+:- pred sink(-node).
+sink(X) :- edge(_, X), not leaves(X), ¬leaves(X).
+:- pred measures(-int, -int, -rat, -rat).
+measures(N, S, L, H) :- N = count{X, Y | edge(X, Y)}, S = sum{A | listkit::elem(A, [1, 2, 1])},
+    L = min{Q, X | cost(X, Q)}, H = max{Q, X : node | cost(X, Q)}.
+
+main :- once nodes(fork(fork(leaf, 1, leaf), 2, fork(leaf, 3, leaf)), N), size ! N,
+    S = all(X : sink(X)), ends ! S,
+    once (measures(_, T, _, Q), Q * 2 == 1), low ! T,
+    if geo::area(geo::rect(2, 2), 4), N - 1 >= 2 then say ! "small" else true.

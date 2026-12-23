@@ -1,0 +1,11 @@
+% case: O20
+% The eligibility cliff: in `tabled all(Y : path(X, Y), Y > 3)` with `X` ground, `X` is
+% an output of the generated predicate, which is then all-output and eligible; the ground
+% `X` selects its rows.
+% expands-to: O20.core.sl
+% events: out!{5} ✓
+:- table edge(-int, -int) = {(1, 2), (1, 5), (2, 7), (5, 3)}.
+:- pred path(-int, -int).
+path(X, Y) :- edge(X, Y).
+:- ext out : ch(set(int)).
+main :- X = 1, S = tabled all(Y : path(X, Y), Y > 3), out ! S.

@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 1077
+program: syntax-10.kl1
+runs: every
+trace: out!cons(1,cons(2,cons(3,nil))) ✓

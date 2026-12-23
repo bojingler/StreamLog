@@ -1,0 +1,88 @@
+:- data box(''a) = empty | box(''a) | both(box(''a), box(''a)).
+:- data d0 = k0_0 | k0_1(box(option(int)), box(int)) | k0_2(option(string), d0) | k0_3(box(string), string).
+:- ext out : ch(int).
+:- ext one0 : ch(int).
+:- ext many0 : ch(set(int)).
+:- ext lists0 : ch(list(int)).
+:- pred in0(+set(int), -int).
+in0(S, X) :- member(X, S).
+size0(S, N) :- set::card(S, N).
+:- pred size0(+set(int), -int).
+:- pred order0(+int, +int, -int).
+order0(X, Y, 0) :- ord::lt(X, Y).
+order0(X, Y, 1) :- X = Y.
+order0(X, Y, 2) :- ord::lt(Y, X).
+:- pred common0(+set(int), +set(int), -int).
+common0(S, R, X) :- in0(S, X), in0(R, X).
+:- pred only0(+set(int), +set(int), -int).
+only0(S, R, X) :- in0(S, X), not in0(R, X).
+:- pred turned0(+list(int), +list(int), -list(int)).
+turned0([], A, A).
+turned0([X | L], A, R) :- turned0(L, [X | A], R).
+
+:- ext one1 : ch(d0).
+:- ext many1 : ch(set(d0)).
+:- ext lists1 : ch(list(d0)).
+:- pred in1(+set(d0), -d0).
+in1(S, X) :- member(X, S).
+:- pred size1(+set(d0), -int).
+size1(S, N) :- set::card(S, N).
+:- pred order1(+d0, +d0, -int).
+order1(X, Y, 0) :- ord::lt(X, Y).
+order1(X, Y, 1) :- X = Y.
+order1(X, Y, 2) :- ord::lt(Y, X).
+:- pred common1(+set(d0), +set(d0), -d0).
+common1(S, R, X) :- in1(S, X), in1(R, X).
+:- pred only1(+set(d0), +set(d0), -d0).
+only1(S, R, X) :- in1(S, X), not in1(R, X).
+:- pred turned1(+list(d0), +list(d0), -list(d0)).
+turned1([], A, A).
+turned1([X | L], A, R) :- turned1(L, [X | A], R).
+
+:- pred part1_1_0(+set(d0), -box(option(int))).
+part1_1_0(S, A0) :- member(X, S), X = k0_1(A0, A1).
+:- ext parts1_1_0 : ch(set(box(option(int)))).
+:- pred part1_1_1(+set(d0), -box(int)).
+part1_1_1(S, A1) :- member(X, S), X = k0_1(A0, A1).
+:- ext parts1_1_1 : ch(set(box(int))).
+:- pred part1_2_0(+set(d0), -option(string)).
+part1_2_0(S, A0) :- member(X, S), X = k0_2(A0, A1).
+:- ext parts1_2_0 : ch(set(option(string))).
+:- pred part1_2_1(+set(d0), -d0).
+part1_2_1(S, A1) :- member(X, S), X = k0_2(A0, A1).
+:- ext parts1_2_1 : ch(set(d0)).
+:- pred grown1_2(+d0, -d0).
+grown1_2(X, Y) :- Y = k0_2(some("a"), X).
+:- pred part1_3_0(+set(d0), -box(string)).
+part1_3_0(S, A0) :- member(X, S), X = k0_3(A0, A1).
+:- ext parts1_3_0 : ch(set(box(string))).
+:- pred part1_3_1(+set(d0), -string).
+part1_3_1(S, A1) :- member(X, S), X = k0_3(A0, A1).
+:- ext parts1_3_1 : ch(set(string)).
+main :- once size0({1, -2, 2}, N0), out ! N0,
+    I0 = all(XI0 : in0({1, -2, 2}, XI0)), many0 ! I0,
+    C0 = all(XC0 : common0({1, -2, 2}, {1, -1}, XC0)), many0 ! C0,
+    O0 = tabled all(XO0 : only0({1, -2, 2}, {1, -1}, XO0)), many0 ! O0,
+    once set::to_list(I0, L0), once turned0(L0, [], M0), once turned0(M0, [], B0), lists0 ! M0, lists0 ! B0,
+    once order0(2, -1, R0_0), out ! R0_0,
+    once order0(-2, -1, R0_1), out ! R0_1,
+    once order0(1, 2, R0_2), out ! R0_2,
+    new C0 : ch(int, 1), C0 ! -2, C0 ? Y0, one0 ! Y0,
+    once set::insert(1, I0, J0), once set::diff(J0, O0, K0), many0 ! K0,
+    once size1({k0_0}, N1), out ! N1,
+    I1 = all(XI1 : in1({k0_0}, XI1)), many1 ! I1,
+    C1 = all(XC1 : common1({k0_0}, {k0_0, k0_1(both(both(both(empty, empty), both(empty, empty)), box(some(0))), box(1)), k0_1(empty, both(empty, box(0))), k0_0}, XC1)), many1 ! C1,
+    O1 = all(XO1 : only1({k0_0}, {k0_0, k0_1(both(both(both(empty, empty), both(empty, empty)), box(some(0))), box(1)), k0_1(empty, both(empty, box(0))), k0_0}, XO1)), many1 ! O1,
+    once set::to_list(I1, L1), once turned1(L1, [], M1), once turned1(M1, [], B1), lists1 ! M1, lists1 ! B1,
+    P1_1_0 = all(X1_1_0 : part1_1_0({k0_0}, X1_1_0)), parts1_1_0 ! P1_1_0,
+    P1_1_1 = all(X1_1_1 : part1_1_1({k0_0}, X1_1_1)), parts1_1_1 ! P1_1_1,
+    P1_2_0 = all(X1_2_0 : part1_2_0({k0_0}, X1_2_0)), parts1_2_0 ! P1_2_0,
+    P1_2_1 = all(X1_2_1 : part1_2_1({k0_0}, X1_2_1)), parts1_2_1 ! P1_2_1,
+    once grown1_2(k0_1(empty, both(empty, box(0))), G1_2_1), once grown1_2(G1_2_1, G1_2_2), once grown1_2(G1_2_2, G1_2_3), one1 ! G1_2_3,
+    P1_3_0 = all(X1_3_0 : part1_3_0({k0_0}, X1_3_0)), parts1_3_0 ! P1_3_0,
+    P1_3_1 = all(X1_3_1 : part1_3_1({k0_0}, X1_3_1)), parts1_3_1 ! P1_3_1,
+    once order1(k0_1(both(both(both(empty, empty), both(empty, empty)), box(some(0))), box(1)), k0_1(both(both(both(empty, empty), both(empty, empty)), box(some(0))), box(1)), R1_0), out ! R1_0,
+    once order1(k0_1(both(both(both(empty, empty), both(empty, empty)), box(some(0))), box(1)), G1_2_1, R1_1), out ! R1_1,
+    once order1(k0_0, k0_1(empty, both(empty, box(0))), R1_2), out ! R1_2,
+    new C1 : ch(d0, 1), C1 ! k0_1(empty, both(empty, box(0))), C1 ? Y1, one1 ! Y1,
+    once set::insert(G1_2_1, I1, J1), once set::diff(J1, O1, K1), many1 ! K1.

@@ -1,0 +1,4 @@
+origin: lib/tests/builtins.kl1
+program: builtins/builtins.kl1
+runs: every
+trace: done!"built-ins" ✓

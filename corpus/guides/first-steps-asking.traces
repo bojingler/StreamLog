@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps.md, block at line 211
+program: first-steps-asking.kl1
+runs: every
+trace: first!210 times!{185,210} shortest!185 says!"to fara: no" ✓

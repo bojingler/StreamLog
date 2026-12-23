@@ -1,0 +1,23 @@
+origin: a generated program of tasks with ends and groups, seed 995828, action left out (seed 360)
+program: 054-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!1 out!3 out!2 out!0 out!3 outc!blue ✓
+trace: out!1 out!3 out!2 out!0 outc!blue out!3 ✓
+trace: out!1 out!3 out!2 outc!blue out!0 out!3 ✓
+trace: out!3 out!1 out!2 out!0 out!3 outc!blue ✓
+trace: out!3 out!1 out!2 out!0 outc!blue out!3 ✓
+trace: out!3 out!1 out!2 outc!blue out!0 out!3 ✓
+trace: out!3 out!2 out!0 out!1 out!3 outc!blue ✓
+trace: out!3 out!2 out!0 out!1 outc!blue out!3 ✓
+trace: out!3 out!2 out!0 out!3 out!1 outc!blue ✓
+trace: out!3 out!2 out!0 out!3 outc!blue out!1 ✓
+trace: out!3 out!2 out!0 outc!blue out!1 out!3 ✓
+trace: out!3 out!2 out!0 outc!blue out!3 out!1 ✓
+trace: out!3 out!2 out!1 out!0 out!3 outc!blue ✓
+trace: out!3 out!2 out!1 out!0 outc!blue out!3 ✓
+trace: out!3 out!2 out!1 outc!blue out!0 out!3 ✓
+trace: out!3 out!2 outc!blue out!0 out!1 out!3 ✓
+trace: out!3 out!2 outc!blue out!0 out!3 out!1 ✓
+trace: out!3 out!2 outc!blue out!1 out!0 out!3 ✓

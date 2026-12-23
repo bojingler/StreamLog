@@ -1,0 +1,4 @@
+origin: conformance/notation/O40.kl1
+program: O40.kl1
+runs: every
+trace: words!cons("a",cons("a",cons("b",cons("c",nil)))) numbers!cons(2,cons(3,cons(4,nil))) greatest!"c" ✓

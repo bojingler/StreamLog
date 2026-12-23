@@ -1,0 +1,4 @@
+origin: conformance/examples/ex1.kl1
+program: ex1-kl1.kl1
+runs: every
+trace: out!pair(42,done) ✓

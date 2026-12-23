@@ -1,0 +1,4 @@
+origin: conformance/static/N12-control.sl, integer changed (seed 380)
+program: 055-integer-changed.sl
+runs: every
+trace: err(fail) ✓

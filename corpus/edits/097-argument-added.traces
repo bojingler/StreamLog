@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G29 with all, argument added (seed 575)
+program: 097-argument-added.sl
+runs: every
+trace: reporti!{2} ✓

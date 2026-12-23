@@ -1,0 +1,7 @@
+origin: examples/queens.kl1
+program: queens.kl1
+input: size?4
+input: size?6
+runs: some
+because: one of its runs has more than 30000 steps
+trace: size?4 solutions!2 size?6 solutions!4

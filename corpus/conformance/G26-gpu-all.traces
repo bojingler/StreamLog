@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G26 with @gpu all
+program: G26-gpu-all.sl
+runs: every
+trace: reportn!{pair(a,6),pair(b,5),pair(c,0)} ✓

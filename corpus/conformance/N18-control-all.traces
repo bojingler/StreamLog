@@ -1,0 +1,4 @@
+origin: conformance/static/N18-control-all.sl
+program: N18-control-all.sl
+runs: every
+trace: ✓

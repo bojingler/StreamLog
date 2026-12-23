@@ -1,0 +1,4 @@
+origin: conformance/examples/ex2.kl1
+program: ex2-kl1.kl1
+runs: every
+trace: report!{b,c,d} ✓

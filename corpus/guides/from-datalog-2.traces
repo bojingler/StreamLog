@@ -1,0 +1,4 @@
+origin: docs/guides/from-datalog.md, block at line 53
+program: from-datalog-2.kl1
+runs: every
+trace: names!{ann,dot} count!3 ✓

@@ -1,0 +1,4 @@
+origin: conformance/static/N40-beside.sl
+program: N40-beside.sl
+runs: every
+trace: ✓

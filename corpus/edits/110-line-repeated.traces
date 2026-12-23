@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B12, line repeated (seed 632)
+program: 110-line-repeated.sl
+runs: every
+trace: out!-4 out!1 ✓

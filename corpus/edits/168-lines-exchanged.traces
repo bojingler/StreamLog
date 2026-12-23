@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G24 with @gpu all, lines exchanged (seed 1112)
+program: 168-lines-exchanged.sl
+runs: every
+trace: report!{c,d} ✓

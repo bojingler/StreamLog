@@ -1,0 +1,4 @@
+origin: conformance/notation/O31.sl
+program: O31.sl
+runs: every
+trace: out!12 out!-3 out!3 out!0 ✓

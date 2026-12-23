@@ -1,0 +1,10 @@
+% events: err(fail) err(poisoned(fail)) ✓
+
+:- include("network.kl1").
+:- ext best : ch(int).
+
+:- proc quickest(+port, +port, prom(int)).
+quickest(From, To, Found) :-
+    S = all(M : way(From, To, [From], M, _)), once set::min(S, Best), Found := Best.
+
+main :- new A : fut(int), spawn quickest(alva, fara, A!), wait(A, X), best ! X.

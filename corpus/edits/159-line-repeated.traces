@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 8592, line repeated (seed 1039)
+program: 159-line-repeated.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: outc!red out!1 outc!red outc!red out!0 inp?41 ✓

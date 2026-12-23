@@ -1,0 +1,22 @@
+% events: report!ok(4,25) caught(fail) report!failed(0) report!ok(5,20) ✓
+:- data result = ok(int, int) | failed(int).
+:- ext report : ch(result).
+
+:- pred divide(+int, +int, -int).
+divide(A, B, Q) :- B \== 0, Q = A div B.
+
+% `once` fails when the query has no answer, and the task with it.
+:- proc work(+int, prom(int)).
+work(N, F) :- once divide(100, N, Q), F := Q.
+
+:- proc each(+list(int)).
+each([]) :- true.
+each([N | Rest]) :-
+    new F : fut(int), new W : fut(std::outcome),
+    group W! work(N, F!), wait(W, O), tell(O, N, F), each(Rest).
+
+:- proc tell(+std::outcome, +int, +fut(int)).
+tell(std::done, N, F) :- wait(F, Q), report ! ok(N, Q).
+tell(std::failed(_), N, _) :- report ! failed(N).
+
+main :- each([4, 0, 5]).

@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G9 with @gpu all
+program: G9-gpu-all.sl
+runs: every
+trace: err(fail) ✓

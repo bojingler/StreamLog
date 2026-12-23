@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B24, action left out (seed 618)
+program: 105-action-left-out.sl
+runs: every
+trace: out!-4 out!-4 ✓

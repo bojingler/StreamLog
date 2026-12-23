@@ -1,0 +1,7 @@
+# phrase	first	second
+s	np	vp
+np	det	n
+vp	v	np
+np	np	pp
+vp	vp	pp
+pp	p	np

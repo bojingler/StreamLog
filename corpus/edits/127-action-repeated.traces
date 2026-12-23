@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v012.txt, case B34, action repeated (seed 722)
+program: 127-action-repeated.sl
+runs: every
+trace: outq!5/6 outq!0 ✓

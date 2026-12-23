@@ -1,0 +1,5 @@
+origin: conformance/contract/cases.txt, case C4, action left out (seed 759)
+program: 130-action-left-out.sl
+input: go?0
+runs: every
+trace: go?0 out!1 out!2 ✓

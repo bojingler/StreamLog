@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 38
+program: from-kl1-1.kl1
+runs: every
+trace: out!55 ✓

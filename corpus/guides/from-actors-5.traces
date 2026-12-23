@@ -1,0 +1,4 @@
+origin: docs/guides/from-actors.md, block at line 122
+program: from-actors-5.kl1
+runs: every
+trace: out!50 caught(fail) out!-1 out!20 ✓

@@ -1,0 +1,8 @@
+% events: out!{b,c} out!{b} ✓
+:- data node = a | b | c.
+:- ext out : ch(set(node)).
+:- pred path(+set(pair(node, node)), -node, -node).
+path(E, X, Y) :- member(pair(X, Y), E).
+path(E, X, Z) :- path(E, X, Y), member(pair(Y, Z), E).
+main :- Links = {pair(a, b), pair(b, c)}, S = tabled all(Y : path(Links, a, Y)), out ! S,
+    once set::diff(Links, {pair(b, c)}, Fewer), T = tabled all(Y : path(Fewer, a, Y)), out ! T.

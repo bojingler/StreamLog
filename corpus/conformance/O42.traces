@@ -1,0 +1,4 @@
+origin: conformance/notation/O42.kl1
+program: O42.kl1
+runs: every
+trace: out!3 out!7 out!9 ✓

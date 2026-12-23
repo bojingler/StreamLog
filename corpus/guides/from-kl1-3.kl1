@@ -1,0 +1,5 @@
+% events: out!49 ✓
+:- ext out : ch(int).
+:- proc square(+int, prom(int)).
+square(X, R) :- R := X * X.
+main :- new R : fut(int), spawn square(7, R!), wait(R, V), out ! V.

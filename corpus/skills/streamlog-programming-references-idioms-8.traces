@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 184
+program: streamlog-programming-references-idioms-8.kl1
+runs: every
+trace: all_out!{a,b,c} out!a ✓

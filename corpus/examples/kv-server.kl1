@@ -1,0 +1,179 @@
+% A key-value server on TCP, under a supervisor.
+%
+% One line for each request, one line for each answer:
+%
+%   put <key> <value>    ok
+%   get <key>            value <value>, or none
+%   del <key>            ok, or none
+%   list                 keys <key> <key> …
+%
+% A key has at most 200 characters and no space; a value is the rest of the line. The store is
+% in memory and ends with the server.
+%
+% Every connection has a worker in a group of its own (specification v0.13). When a group
+% fails, its tasks are removed, and with the last task that held the connection the host
+% closes it. The store is a task outside these groups: a `put` that was answered is there,
+% whatever becomes of the worker that asked for it. The supervisor gives each connection a
+% number and says in `log` when it opens, when it closes, and when its worker failed.
+%
+% `kill?3` on standard input makes worker 3 fail wherever it is: fault injection from outside,
+% which `crates/streamlog/tests/servers.rs` uses while several clients are at work.
+%
+%   streamlog run examples/kv-server.kl1 --allow-listen 127.0.0.1:7000 --inputs eager
+%   streamlog run examples/kv-server.kl1 --allow-listen '127.0.0.1:*' --inputs eager -- 127.0.0.1:8000
+%
+% and then `nc 127.0.0.1 7000`. Nothing is encrypted, and whoever connects may do everything:
+% keep it on the loopback interface.
+
+:- include(host).
+:- include(mapkit).
+
+:- data note =
+    listening(string) | open(int, string) | closed(int) | failed(int, std::error)
+    | stopped(host::reply).
+:- ext log : ch(note).
+:- ext kill : ch(int).
+
+% ---- The store ------------------------------------------------------------------------------
+
+:- data request = put(string, string) | get(string) | del(string) | list | wrong(string).
+:- data ask = ask(request, snd(string)).
+
+% It reads its stream to the end. A worker that failed has marked that stream, so the store runs
+% in a group of its own, and each answer is given in one too: the worker that asked may be gone.
+:- proc store(+rcv(ask), +set(pair(string, string))).
+store(In, M) :- on In ? A then serve(A, In, M) else true.
+:- proc serve(+ask, +rcv(ask), +set(pair(string, string))).
+serve(ask(Q, R), In, M) :-
+    once does(Q, M, M1, A), new W : fut(std::outcome), group W! give(R, A), wait(W, _), store(In, M1).
+:- proc give(+snd(string), +string).
+give(R, A) :- R ! A.
+
+% What a request does to the map, and its answer. The first answer of each search is the one.
+:- pred does(+request, +set(pair(string, string)), -set(pair(string, string)), -string).
+does(put(K, V), M, M1, A) :- mapkit::put(K, V, M, M1), A = "ok".
+does(get(K), M, M1, A) :- M1 = M, mapkit::get(K, M, V), string::concat("value ", V, A).
+does(get(_), M, M1, A) :- M1 = M, A = "none".
+does(del(K), M, M1, A) :- mapkit::has(K, M), mapkit::del(K, M, M1), A = "ok".
+does(del(_), M, M1, A) :- M1 = M, A = "none".
+does(list, M, M1, A) :- M1 = M, mapkit::keys(M, S), set::to_list(S, L), spaced(L, T), string::concat("keys", T, A).
+does(wrong(Why), M, M1, A) :- M1 = M, string::concat("error: ", Why, A).
+
+% The strings of a list, each with a space before it.
+:- pred spaced(+list(string), -string).
+spaced([], "").
+spaced([K | L], T) :- spaced(L, T1), string::concat(" ", K, K1), string::concat(K1, T1, T).
+
+% ---- Requests from lines --------------------------------------------------------------------
+
+:- pred parsed(+string, -request).
+parsed(T, Q) :- word(T, W, Rest), asked(W, Rest, Q).
+parsed(_, wrong("put <key> <value>, get <key>, del <key> or list")).
+
+:- pred asked(+string, +string, -request).
+asked("put", T, put(K, V)) :- word(T, K, V), K \== "".
+asked("get", K, get(K)) :- word(K, _, ""), K \== "".
+asked("del", K, del(K)) :- word(K, _, ""), K \== "".
+asked("list", "", list).
+
+% T up to its first space, and what follows that space. No word is longer than 200 characters.
+:- pred word(+string, -string, -string).
+word(T, W, Rest) :- string::length(T, N), space(T, 0, N, I), string::slice(T, 0, I, W), after(T, I, N, Rest).
+:- pred after(+string, +int, +int, -string).
+after(_, N, N, "").
+after(T, I, N, Rest) :- I < N, string::slice(T, I + 1, N - I - 1, Rest).
+% The first position from I on with a space, or the length.
+:- pred space(+string, +int, +int, -int).
+space(_, N, N, N).
+space(T, I, N, J) :- I < N, I =< 200, string::slice(T, I, 1, C), space_at(C, T, I, N, J).
+:- pred space_at(+string, +string, +int, +int, -int).
+space_at(" ", _, I, _, I).
+space_at(C, T, I, N, J) :- C \== " ", space(T, I + 1, N, J).
+
+% ---- One connection -------------------------------------------------------------------------
+
+% The members of a connection's group: the worker, and a fuse that the supervisor can blow. It
+% fails at any word but `rest`, which the worker says when its work is done.
+:- data word_to = die | rest.
+:- proc connection(+snd(host::order), +snd(ask), +snd(word_to), +rcv(word_to)).
+connection(C, S, F, G) :- spawn fuse(G), worker(C, S), F ! rest.
+:- proc fuse(+rcv(word_to)).
+fuse(G) :- G ? M, M = rest.
+
+% A line, its answer, and again, until the other side has finished, has said nothing for ten
+% minutes, or is gone.
+:- proc worker(+snd(host::order), +snd(ask)).
+worker(C, S) :- host::receive_line(C, 600000, Y), heard(Y, C, S).
+:- proc heard(+host::reply, +snd(host::order), +snd(ask)).
+heard(Y, C, S) :-
+    if host::text(T) = Y then
+        once parsed(T, Q), new R : ch(string, 1), S ! ask(Q, R⁺), R⁻ ? A,
+        host::send_line(C, A, 60000, _), worker(C, S)
+    else true.
+
+% ---- The supervisor -------------------------------------------------------------------------
+
+% What it hears of: connections, orders to kill, and groups that have ended.
+:- data event = arrived(host::link) | killed(int) | ended(int, std::outcome).
+:- data running = running(int, snd(word_to)).
+
+:- proc supervise(+rcv(event), +snd(event), +snd(ask), +int, +list(running)).
+supervise(In, E, S, N, L) :- In ? V, event(V, In, E, S, N, L).
+:- proc event(+event, +rcv(event), +snd(event), +snd(ask), +int, +list(running)).
+event(arrived(host::link(C, Peer)), In, E, S, N, L) :-
+    log ! open(N, Peer),
+    new F : ch(word_to, 2), new W : fut(std::outcome), group W! connection(C, S, F⁺, F⁻),
+    spawn watch(W, N, E), supervise(In, E, S, N + 1, [running(N, F⁺) | L]).
+event(arrived(host::no_link(Y)), In, _, _, _, L) :- log ! stopped(Y), finish(In, L).
+event(killed(N), In, E, S, M, L) :- blow(N, L), supervise(In, E, S, M, L).
+event(ended(N, O), In, E, S, M, L) :- report(O, N), once without(N, L, L1), supervise(In, E, S, M, L1).
+
+% No more connections can come: it stays until the last worker has ended.
+:- proc finish(+rcv(event), +list(running)).
+finish(In, L) :- if L = [] then true else In ? V, last(V, In, L).
+:- proc last(+event, +rcv(event), +list(running)).
+last(ended(N, O), In, L) :- report(O, N), once without(N, L, L1), finish(In, L1).
+last(killed(N), In, L) :- blow(N, L), finish(In, L).
+last(arrived(_), In, L) :- finish(In, L).
+
+:- proc report(+std::outcome, +int).
+report(std::done, N) :- log ! closed(N).
+report(std::failed(Why), N) :- log ! failed(N, Why).
+
+% The worker may have ended by itself just now, and then the word finds nobody: it is said in a
+% group of its own.
+:- proc blow(+int, +list(running)).
+blow(N, L) :- if fuse_of(N, L, F) then new W : fut(std::outcome), group W! say(F) else true.
+:- proc say(+snd(word_to)).
+say(F) :- F ! die.
+
+:- pred fuse_of(+int, +list(running), -snd(word_to)).
+fuse_of(N, [running(N, F) | _], F).
+fuse_of(N, [running(M, _) | L], F) :- M \== N, fuse_of(N, L, F).
+:- pred without(+int, +list(running), -list(running)).
+without(_, [], []).
+without(N, [running(N, _) | L], L).
+without(N, [running(M, F) | L], [running(M, F) | L1]) :- M \== N, without(N, L, L1).
+
+% The tasks that tell it.
+:- proc accept(+snd(host::order), +snd(event)).
+accept(L, E) :- host::accept(L, 0, X), E ! arrived(X), if host::link(_, _) = X then accept(L, E) else true.
+:- proc watch(+fut(std::outcome), +int, +snd(event)).
+watch(W, N, E) :- wait(W, O), E ! ended(N, O).
+:- proc killer(+snd(event)).
+killer(E) :- kill ? N, E ! killed(N), killer(E).
+
+% ---- Start ----------------------------------------------------------------------------------
+
+:- pred address(+list(string), -string).
+address([], "127.0.0.1:7000").
+address([A | _], A).
+
+main :- host::start(K), host::args(K, As), once address(As, A), host::listen(K, A, X), begin(X).
+:- proc begin(+host::link).
+begin(host::no_link(Y)) :- log ! stopped(Y).
+begin(host::link(L, A)) :-
+    log ! listening(A),
+    new S : ch(ask, 16), new WS : fut(std::outcome), group WS! store(S⁻, {}),
+    new E : ch(event, 16), spawn accept(L, E⁺), new WK : fut(std::outcome), group WK! killer(E⁺),
+    supervise(E⁻, E⁺, S⁺, 1, []).

@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 678
+program: syntax-6.kl1
+runs: every
+trace: report!{b,c,d} ✓

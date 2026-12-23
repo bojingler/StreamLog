@@ -1,0 +1,4 @@
+origin: examples/knowledge/chart.kl1
+program: chart/chart.kl1
+runs: every
+trace: sentence!{s} phrases!{pair(s,pair(0,5)),pair(s,pair(0,8)),pair(np,pair(0,2)),pair(np,pair(3,5)),pair(np,pair(3,8)),pair(np,pair(6,8)),pair(vp,pair(2,5)),pair(vp,pair(2,8)),pair(pp,pair(5,8))} ✓

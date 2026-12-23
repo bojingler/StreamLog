@@ -1,0 +1,4 @@
+origin: conformance/static/N17.sl
+program: N17.sl
+runs: every
+trace: ✓

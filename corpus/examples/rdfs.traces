@@ -1,0 +1,4 @@
+origin: examples/knowledge/rdfs.kl1
+program: rdfs/rdfs.kl1
+runs: every
+trace: rex!{"ex:Animal","ex:Dog","ex:Mammal","ex:Pet"} alice!{"ex:Person"} relations!{pair("ex:rex","ex:alice")} ✓

@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v013.txt, case B38, action repeated (seed 542)
+program: 087-action-repeated.sl
+runs: every
+trace: err(poisoned(dropped)) ✓

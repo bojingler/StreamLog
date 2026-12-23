@@ -1,0 +1,11 @@
+% events: says!booked(4) says!full(4) ✓
+% events: says!full(5) says!booked(5) ✓
+
+:- include("sales.kl1").
+
+main :-
+    new Desk : ch(request, 8), spawn desk(Desk, 10),
+    new A : fut(reply), new B : fut(reply),
+    spawn client(Desk, 6, A!), spawn client(Desk, 5, B!),
+    wait(A, X), wait(B, Y), Desk ! close,
+    says ! X, says ! Y.

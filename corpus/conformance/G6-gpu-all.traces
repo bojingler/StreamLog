@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G6 with @gpu all
+program: G6-gpu-all.sl
+runs: every
+trace: report!{} ✓

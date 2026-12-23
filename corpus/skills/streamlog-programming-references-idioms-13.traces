@@ -1,0 +1,5 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 343
+program: streamlog-programming-references-idioms-13.kl1
+runs: some
+because: it has more than 30000 states
+trace: out!2 out!3 out!5 out!7 out!11 out!13 out!17 out!19 out!23 out!29 ✓

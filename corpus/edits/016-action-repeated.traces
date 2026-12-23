@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 116, action repeated (seed 118)
+program: 016-action-repeated.kl1
+runs: every
+trace: out!neg out!zero out!zero out!pos ✓

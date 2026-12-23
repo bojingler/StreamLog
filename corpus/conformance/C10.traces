@@ -1,0 +1,5 @@
+origin: conformance/contract/cases.txt, case C10
+program: C10.sl
+runs: some
+because: its runs never end
+begins: out!1

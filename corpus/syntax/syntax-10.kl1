@@ -1,0 +1,5 @@
+:- ext out : ch(list(int)).
+:- pred app(+list(int), +list(int), -list(int)).
+app([], M, M).
+app([H | T], M, [H | U]) :- app(T, M, U).
+main :- once app([1, 2], [3], R), out ! R.

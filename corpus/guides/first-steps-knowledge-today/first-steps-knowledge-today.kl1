@@ -1,0 +1,26 @@
+% events: stranded!{"dunn"} onward!{pair("alva",5),pair("brim",5),pair("cray",5),pair("dunn",0),pair("eday",5),pair("fara",5)} ✓
+
+:- table port(-string) from "ports.tsv".
+:- table ferry(-string, -string, -int) from "ferries.tsv".
+:- table cancelled(-string, -string) from "cancelled.tsv".
+:- ext stranded : ch(set(string)), onward : ch(set(pair(string, int))).
+
+% The ferries that sail today.
+:- pred sails(-string, -string).
+sails(X, Y) :- ferry(X, Y, _), not cancelled(X, Y).
+
+:- pred reach(-string, -string).
+reach(X, Y) :- sails(X, Y).
+reach(X, Z) :- reach(X, Y), sails(Y, Z).
+
+% A port from which there is no way to alva.
+:- pred cut_off(-string).
+cut_off(X) :- port(X), X \== "alva", not reach(X, "alva").
+
+% How many ports one can get to from X.
+:- pred ports_from(-string, -int).
+ports_from(X, N) :- port(X), N = count{Y | reach(X, Y)}.
+
+main :-
+    S = tabled all(X : cut_off(X)), stranded ! S,
+    T = tabled all(pair(X, N) : ports_from(X, N)), onward ! T.

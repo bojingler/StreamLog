@@ -1,0 +1,4 @@
+origin: docs/guides/from-prolog.md, block at line 87, action repeated (seed 1030)
+program: 158-action-repeated.kl1
+runs: every
+trace: out!1 ✓

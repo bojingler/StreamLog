@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 399, argument added (seed 480)
+program: 075-argument-added.kl1
+runs: every
+trace: out!add(add(mul(add(x,x),x),mul(x,x)),num(2)) ✓

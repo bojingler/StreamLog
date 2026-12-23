@@ -1,0 +1,24 @@
+% events: says!minutes(185) caught(fail) says!no_answer(std::fail) says!minutes(170) ✓
+
+:- include("network.kl1").
+:- data question = trip(port, port).
+:- data word = minutes(int) | no_answer(std::error).
+:- ext says : ch(word).
+
+% Fails when there is no way: `once` must have an answer.
+:- proc answer(+port, +port).
+answer(From, To) :-
+    S = all(M : way(From, To, [From], M, _)), once set::min(S, Best), says ! minutes(Best).
+
+% Each question in a group of its own.
+:- proc each(+list(question)).
+each([]).
+each([trip(From, To) | Rest]) :-
+    new W : fut(std::outcome), group W! answer(From, To),
+    wait(W, O), report(O), each(Rest).
+
+:- proc report(+std::outcome).
+report(std::done).
+report(std::failed(Why)) :- says ! no_answer(Why).
+
+main :- each([trip(alva, eday), trip(alva, fara), trip(brim, eday)]).

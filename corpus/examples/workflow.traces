@@ -1,0 +1,9 @@
+origin: examples/workflow.kl1
+program: workflow.kl1
+runs: some
+because: it has more than 30000 states
+trace: host_out!host::req(0,host::named_timer(2000,"trip 1")) host_out!host::req(1,host::timer(20)) host_out!host::req(2,host::timer(40))
+trace: host_out!host::req(0,host::timer(20)) host_out!host::req(1,host::named_timer(2000,"trip 1")) host_out!host::req(2,host::timer(40))
+trace: host_out!host::req(0,host::timer(20)) host_out!host::req(1,host::timer(40)) host_out!host::req(2,host::named_timer(2000,"trip 1"))
+trace: host_out!host::req(0,host::timer(40)) host_out!host::req(1,host::named_timer(2000,"trip 1")) host_out!host::req(2,host::timer(20))
+trace: host_out!host::req(0,host::timer(40)) host_out!host::req(1,host::timer(20)) host_out!host::req(2,host::named_timer(2000,"trip 1"))

@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v013.txt, case B45
+program: B45.sl
+runs: every
+trace: caught(fail) outo!std::failed(std::fail) outo!std::done ✓

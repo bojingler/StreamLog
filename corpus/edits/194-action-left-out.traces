@@ -1,0 +1,11 @@
+origin: a generated program of tasks with notation, seed 340150, action left out (seed 1540)
+program: 194-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: outc!blue outq!9 out!0 outq!9/4 outl!cons(red,nil) outq!-2 ✓
+trace: outq!9 out!0 outc!blue outq!9/4 outl!cons(red,nil) outq!-2 ✓
+trace: outq!9 out!0 outq!9/4 outc!blue outl!cons(red,nil) outq!-2 ✓
+trace: outq!9 out!0 outq!9/4 outl!cons(red,nil) outc!blue outq!-2 ✓
+trace: outq!9 out!0 outq!9/4 outl!cons(red,nil) outq!-2 outc!blue ✓
+trace: outq!9 outc!blue out!0 outq!9/4 outl!cons(red,nil) outq!-2 ✓

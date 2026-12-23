@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G2 with @gpu all, line left out (seed 231)
+program: 032-line-left-out.sl
+runs: every
+trace: report!{a,b} ✓

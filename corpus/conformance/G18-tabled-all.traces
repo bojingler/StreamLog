@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G18 with tabled all
+program: G18-tabled-all.sl
+runs: every
+trace: report!{} ✓

@@ -1,0 +1,4 @@
+origin: docs/guides/from-prolog.md, block at line 87
+program: from-prolog-3.kl1
+runs: every
+trace: out!15511210043330985984000000 ✓

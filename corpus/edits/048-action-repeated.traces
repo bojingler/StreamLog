@@ -1,0 +1,4 @@
+origin: conformance/notation/O5.core.sl, action repeated (seed 323)
+program: 048-action-repeated.sl
+runs: every
+trace: outi!4 outq!5/2 outq!1/2 outi!3 ✓

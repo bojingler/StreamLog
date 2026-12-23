@@ -1,0 +1,4 @@
+origin: examples/knowledge/authorization.kl1
+program: authorization/authorization.kl1
+runs: every
+trace: may!{"docs","report.pdf"} may!{"docs","plan.txt","report.pdf","shared"} may!{"lobby.txt"} counts!{pair("ann",3),pair("bob",2),pair("cid",6),pair("eve",1)} ✓

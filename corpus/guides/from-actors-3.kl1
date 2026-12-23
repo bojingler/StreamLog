@@ -1,0 +1,7 @@
+% events: out!17 ✓
+:- ext out : ch(int).
+:- proc work(+int, prom(int)).
+work(X, R) :- R := X * X + 1.
+main :- new A : fut(int), new B : fut(int), new C : fut(int),
+    spawn work(1, A!), spawn work(2, B!), spawn work(3, C!),
+    wait(A, X), wait(B, Y), wait(C, Z), out ! X + Y + Z.

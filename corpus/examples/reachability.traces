@@ -1,0 +1,14 @@
+origin: examples/knowledge/reachability.kl1
+program: reachability.kl1
+input: req?add(a,b)
+input: req?add(b,c)
+input: req?ask(a)
+input: req?add(c,d)
+input: req?ask(b)
+input: req?drop(b,c)
+input: req?ask(a)
+input: req?add(d,a)
+input: req?ask(c)
+input: req?stop
+runs: every
+trace: req?add(a,b) req?add(b,c) req?ask(a) reach!{b,c} req?add(c,d) req?ask(b) reach!{c,d} req?drop(b,c) req?ask(a) reach!{b} req?add(d,a) req?ask(c) reach!{a,b,d} req?stop ✓

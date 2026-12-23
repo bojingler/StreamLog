@@ -1,0 +1,16 @@
+% events: out!4 out!20 ✓
+:- data msg = item(int) | stop.
+:- ext out : ch(int).
+:- proc double(+ch(msg), +ch(msg)).
+double(In, Out) :- In ? M, step(M, In, Out).
+:- proc step(+msg, +ch(msg), +ch(msg)).
+step(item(X), In, Out) :- Out ! item(2 * X), double(In, Out).
+step(stop, _, Out) :- Out ! stop.
+:- proc print(+ch(msg)).
+print(In) :- In ? M, show(M, In).
+:- proc show(+msg, +ch(msg)).
+show(item(X), In) :- out ! X, print(In).
+show(stop, _).
+main :- new A : ch(msg, 1), new B : ch(msg, 1), new C : ch(msg, 1),
+    spawn double(A, B), spawn double(B, C), spawn print(C),
+    A ! item(1), A ! item(5), A ! stop.

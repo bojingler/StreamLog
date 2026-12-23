@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 964482, action repeated (seed 337)
+program: 051-action-repeated.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: err(fail) ✓

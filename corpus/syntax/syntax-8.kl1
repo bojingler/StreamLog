@@ -1,0 +1,19 @@
+% events: out!7 log!"end" out!1 ✓
+% events: log!"end" out!7 out!1 ✓
+% events: log!"end" out!1 out!7 ✓
+:- data job = add(int, int) | stop.
+:- ext out : ch(int), log : ch(string).
+
+:- proc worker(+rcv(job ; prom(int))).
+worker(K) :- on K ? (J ; U) then serve(J, U, K) else log ! "end".
+
+:- proc serve(+job, prom(int), +rcv(job ; prom(int))).
+serve(add(X, Y), U, K) :- int::add(X, Y, Z), Z > 0 | U := Z, worker(K).
+serve(_, U, K) :- U := 0, worker(K).
+
+:- proc ask(+snd(job ; prom(int))).
+ask(K) :- new G : fut(int), G! := 3, wait(G, Y),
+    new F : fut(int), K ! (add(Y, 4) ; F!), wait(F, X), out ! X.
+
+main :- new C : ch(job ; prom(int), 2), new D : fut(std::outcome), new M : ch(int, 1),
+    group D! worker(C⁻), spawn ask(C⁺), wait(D, _), (M ! 1 | M ? X, out ! X).

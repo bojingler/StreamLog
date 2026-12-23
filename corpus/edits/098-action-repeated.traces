@@ -1,0 +1,6 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 167, action repeated (seed 590)
+program: 098-action-repeated.kl1
+input: inp?5
+input: inp 6
+runs: every
+trace: inp?5 out!5 out!5 inp?6 out!6 out!6

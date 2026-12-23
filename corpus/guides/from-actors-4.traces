@@ -1,0 +1,4 @@
+origin: docs/guides/from-actors.md, block at line 96
+program: from-actors-4.kl1
+runs: every
+trace: out!4 out!20 ✓

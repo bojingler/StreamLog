@@ -1,0 +1,4 @@
+origin: docs/guides/from-datalog.md, block at line 113
+program: from-datalog-4.kl1
+runs: every
+trace: out!{b,c} out!{b} ✓

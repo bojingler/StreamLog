@@ -1,0 +1,6 @@
+origin: conformance/bulk/G17.sl with tabled all
+program: G17-tabled-all.sl
+runs: every
+trace: err(fail) err(poisoned(fail)) report2!{d} ✓
+trace: err(fail) report2!{d} err(poisoned(fail)) ✓
+trace: report2!{d} err(fail) err(poisoned(fail)) ✓

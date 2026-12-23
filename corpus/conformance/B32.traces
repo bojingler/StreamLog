@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v012.txt, case B32
+program: B32.sl
+runs: every
+trace: out!1 err(fail) ✓

@@ -1,0 +1,36 @@
+% A ring of tasks: N tasks, each receiving on its own channel and sending on the next
+% one's, pass a token round M times; each pass adds one to it. Then `stop` goes round
+% once, and every task ends when it has passed it on.
+%
+%   printf 'size 10000\nrounds 100\n' | streamlog run examples/ring.kl1
+%
+% input: size?10
+% input: rounds?3
+% events: size?10 rounds?3 hops!30 ✓
+
+:- data token = tok(int) | stop.
+:- ext size : ch(int).
+:- ext rounds : ch(int).
+:- ext hops : ch(int).
+
+:- proc node(+ch(token), +ch(token)).
+node(In, Out) :- In ? T,
+    if T = tok(K) then Out ! tok(K + 1), node(In, Out)
+    else Out ! stop.
+
+% N tasks in a row from In; Last is the channel the last of them sends on.
+:- proc chain(+int, +ch(token), -ch(token)).
+chain(N, In, Last) :-
+    if N =< 0 then Last = In
+    else new C : ch(token, 1), spawn node(In, C), chain(N - 1, C, Last).
+
+% The token comes back on Last; it goes round M times in all.
+:- proc turns(+int, +ch(token), +ch(token)).
+turns(M, First, Last) :- Last ? T,
+    if M > 1, T = tok(K) then First ! tok(K), turns(M - 1, First, Last)
+    else if T = tok(K) then hops ! K, First ! stop, Last ? _S
+    else true.
+
+main :- size ? N, rounds ? M,
+    new First : ch(token, 1), chain(N, First, Last),
+    First ! tok(0), turns(M, First, Last).

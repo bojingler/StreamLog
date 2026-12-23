@@ -1,0 +1,11 @@
+origin: a generated program of tasks with ends and groups, seed 847253, word replaced (seed 1169)
+program: 176-word-replaced.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!1 outc!green out!2 inp?41 caught(fail) out!2 ✓
+trace: out!1 outc!green out!2 inp?41 out!2 caught(fail) ✓
+trace: outc!green out!1 out!2 inp?41 caught(fail) out!2 ✓
+trace: outc!green out!1 out!2 inp?41 out!2 caught(fail) ✓
+trace: outc!green out!2 out!1 inp?41 caught(fail) out!2 ✓
+trace: outc!green out!2 out!1 inp?41 out!2 caught(fail) ✓

@@ -1,0 +1,9 @@
+origin: a generated program of tasks with ends and groups, seed 276419, action left out (seed 1464)
+program: 190-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: caught(fail) outq!2 out!3 out!3 ✓
+trace: outq!2 caught(fail) out!3 out!3 ✓
+trace: outq!2 out!3 caught(fail) out!3 ✓
+trace: outq!2 out!3 out!3 caught(fail) ✓

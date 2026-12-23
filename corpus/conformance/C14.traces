@@ -1,0 +1,4 @@
+origin: conformance/contract/C14.sl
+program: C14.sl
+runs: every
+trace: out!256 ✓

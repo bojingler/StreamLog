@@ -1,0 +1,4 @@
+origin: conformance/examples/ex2.sl
+program: ex2-sl.sl
+runs: every
+trace: report!{b,c,d} ✓

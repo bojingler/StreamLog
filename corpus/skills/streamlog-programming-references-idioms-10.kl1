@@ -1,0 +1,16 @@
+% events: count!3 count!2 total!6 mean!2 half!1/2 ✓
+:- ext count : ch(int).
+:- ext total : ch(int).
+:- ext mean : ch(rat).
+:- ext half : ch(rat).
+:- pred len(+list('a), -int).
+len([], 0).
+len([_ | T], N) :- len(T, M), N = M + 1.
+:- pred sum(+list(int), -int).
+sum([], 0).
+sum([H | T], S) :- sum(T, U), S = H + U.
+main :- once set::to_list({3, 1, 2}, L), once len(L, N), count ! N,
+        once len(["a", "b"], M), count ! M,
+        once sum(L, S), total ! S,
+        once rat::make(S, N, Q), mean ! Q,
+        H = 1 / 2, half ! H.

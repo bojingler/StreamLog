@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 298782, integer changed (seed 607)
+program: 103-integer-changed.kl1
+runs: every
+trace: out!1 many0!{k1_0} many0!{k1_0} many0!{} lists0!cons(k1_0,nil) lists0!cons(k1_0,nil) out!1 out!1 out!1 one0!k1_0 many0!{k1_0} out!1 many1!{k0_0} many1!{} many1!{k0_0} lists1!cons(k0_0,nil) lists1!cons(k0_0,nil) parts1_1_0!{} parts1_2_0!{} parts1_2_1!{} out!1 out!0 out!1 one1!k0_0 many1!{} out!1 many2!{k1_0} many2!{k1_0} many2!{} lists2!cons(k1_0,nil) lists2!cons(k1_0,nil) out!1 out!1 out!1 one2!k1_0 many2!{k1_0} ✓

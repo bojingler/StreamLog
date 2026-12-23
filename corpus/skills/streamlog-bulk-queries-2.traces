@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-bulk-queries/SKILL.md, block at line 299
+program: streamlog-bulk-queries-2.kl1
+runs: every
+trace: out!{bob,cy,dee} links!{link(ann,bob),link(ann,cy),link(ann,dee),link(bob,cy),link(bob,dee),link(cy,dee)} ✓

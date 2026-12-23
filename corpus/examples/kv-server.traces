@@ -1,0 +1,4 @@
+origin: examples/kv-server.kl1
+program: kv-server.kl1
+runs: every
+trace: host_out!host::req(0,host::arguments)

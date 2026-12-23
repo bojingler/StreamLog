@@ -1,0 +1,6 @@
+origin: a generated program of tasks with notation, seed 312511, line left out (seed 417)
+program: 063-line-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!3 out!0 out!1 out!1 out!0 outc!blue inp?41 ✓

@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 475
+program: streamlog-programming-references-idioms-17.kl1
+runs: every
+trace: stuck!{dot,eve} degree!{pair(ann,2),pair(bob,1),pair(cid,1),pair(dot,0),pair(eve,0)} total!{11} out!11 ✓

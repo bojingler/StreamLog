@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G31 with all
+program: G31-all.sl
+runs: every
+trace: report!{b,c} ✓

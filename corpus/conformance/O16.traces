@@ -1,0 +1,4 @@
+origin: conformance/notation/O16.sl
+program: O16.sl
+runs: every
+trace: out!5 out!-3 ✓

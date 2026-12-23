@@ -1,0 +1,4 @@
+origin: conformance/static/N06.sl
+program: N06.sl
+runs: every
+trace: ✓

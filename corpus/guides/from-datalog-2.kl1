@@ -1,0 +1,11 @@
+% events: names!{ann,dot} count!3 ✓
+:- data person = ann | bob | cid | dot.
+:- data dept = lab | shop.
+:- ext names : ch(set(person)).
+:- ext count : ch(int).
+:- table works(-person, -dept) = {(ann, lab), (bob, lab), (cid, shop), (dot, lab)}.
+:- table age(-person, -int) = {(ann, 41), (bob, 29), (cid, 35), (dot, 52)}.
+:- pred colleague_older(-person, -person).
+colleague_older(X, Y) :- works(X, D), works(Y, D), age(X, A), age(Y, B), A > B.
+main :- S = tabled all(X : colleague_older(X, bob)), names ! S,
+    P = tabled all(pair(X, Y) : colleague_older(X, Y)), once set::card(P, N), count ! N.

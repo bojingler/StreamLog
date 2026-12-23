@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 523
+program: streamlog-programming-references-idioms-18.kl1
+runs: every
+trace: out!4 out!10 out!18 total!32 ✓

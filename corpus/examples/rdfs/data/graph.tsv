@@ -1,0 +1,8 @@
+# subject	predicate	object
+ex:Dog	rdfs:subClassOf	ex:Mammal
+ex:Mammal	rdfs:subClassOf	ex:Animal
+ex:hasOwner	rdfs:domain	ex:Pet
+ex:hasOwner	rdfs:range	ex:Person
+ex:hasOwner	rdfs:subPropertyOf	ex:relatedTo
+ex:rex	rdf:type	ex:Dog
+ex:rex	ex:hasOwner	ex:alice

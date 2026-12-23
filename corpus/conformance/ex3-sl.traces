@@ -1,0 +1,4 @@
+origin: conformance/examples/ex3.sl
+program: ex3-sl.sl
+runs: every
+trace: out!7 out!7 δ

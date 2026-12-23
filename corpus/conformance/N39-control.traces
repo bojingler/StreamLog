@@ -1,0 +1,4 @@
+origin: conformance/static/N39-control.sl
+program: N39-control.sl
+runs: every
+trace: ✓

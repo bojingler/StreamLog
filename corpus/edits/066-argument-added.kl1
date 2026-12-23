@@ -1,0 +1,15 @@
+:- data port = alva | brim | cray | dunn | eday | fara.
+:- ext first : ch(int), times : ch(set(int)), shortest : ch(int), says : ch(string).
+
+:- table ferry(-port, -port, -int) = {
+    (alva, brim, 40), (alva, dunn, 90), (brim, cray, 110), (dunn, cray, 35), (cray, eday, 60)}.
+
+:- pred trip(+option(list(rat)), +port, -port, -int).
+trip(_, From, To, M) :- ferry(From, To, M).
+trip(_, From, To, M) :- ferry(From, Via, M1), trip(some([1/2, 1/2]), Via, To, M2), M = M1 + M2.
+
+main :-
+    once trip(some([1/2, 1/2]), alva, eday, M), first ! M,
+    S = all(N : trip(some([1/2, 1/2]), alva, eday, N)), times ! S,
+    once set::min(S, Best), shortest ! Best,
+    if trip(some([1/2, 1/2]), alva, fara, _) then says ! "to fara: yes" else says ! "to fara: no".

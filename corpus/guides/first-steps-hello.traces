@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps.md, block at line 43
+program: first-steps-hello.kl1
+runs: every
+trace: out!"hello" ✓

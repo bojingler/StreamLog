@@ -1,0 +1,65 @@
+% Hamming's problem: the numbers 2^i 3^j 5^k in increasing order, from three streams.
+%
+% Three tasks multiply the sequence by 2, 3 and 5. Each keeps the numbers of the
+% sequence it has not used yet in a queue, and answers a request `next(C)` with the next
+% multiple on the reply channel `C`. The task in the middle holds the head of each of the
+% three streams, reports the least, hands it to the three multipliers, and asks for the
+% next element of every stream whose head it was: a number in two streams (6 = 2 * 3 =
+% 3 * 2) is reported once. Every number that a multiplier needs has been reported
+% before it is asked for, so a queue is never empty when it is asked.
+%
+%   echo "count 1000" | streamlog run examples/hamming.kl1
+%
+% input: count?20
+% events: count?20 hamming!1 hamming!2 hamming!3 hamming!4 hamming!5 hamming!6 hamming!8 hamming!9 hamming!10 hamming!12 hamming!15 hamming!16 hamming!18 hamming!20 hamming!24 hamming!25 hamming!27 hamming!30 hamming!32 hamming!36 ✓
+
+:- data req = value(int) | next(ch(int)) | stop.
+:- ext count : ch(int).
+:- ext hamming : ch(int).
+
+:- pred value_of(+req, -int).
+value_of(R, V) :- R = value(V).
+
+:- pred asker_of(+req, -ch(int)).
+asker_of(R, C) :- R = next(C).
+
+% A queue as a list: R is L with X at the end.
+:- pred push(+list(int), +int, -list(int)).
+push(L, X, R) :- L = [], R = [X].
+push(L, X, R) :- L = [H | T], push(T, X, U), R = [H | U].
+
+% The stream K * h for the numbers h of the sequence, on request.
+:- proc times(+int, +ch(req), +list(int)).
+times(K, In, Q) :- In ? R,
+    if value_of(R, V) then once push(Q, V, Q1), times(K, In, Q1)
+    else if asker_of(R, C), Q = [H | T] then C ! K * H, times(K, In, T)
+    else true.
+
+% The next element of the stream of a multiplier.
+:- proc ask(+ch(req), -int).
+ask(M, X) :- new C : ch(int, 1), M ! next(C), C ? Y, X = Y.
+
+:- pred least(+int, +int, +int, -int).
+least(A, B, C, M) :- A =< B, A =< C, M = A.
+least(A, B, C, M) :- B < A, B =< C, M = B.
+least(A, B, C, M) :- C < A, C < B, M = C.
+
+% The head A of a stream after H was reported: the next element if A was H.
+:- proc advance(+int, +int, +ch(req), -int).
+advance(H, A, M, A1) :- if A == H then ask(M, A1) else A1 = A.
+
+% N more numbers, from streams whose heads are A, B and C.
+:- proc merge(+int, +int, +int, +int, +ch(req), +ch(req), +ch(req)).
+merge(N, A, B, C, M2, M3, M5) :-
+    if N =< 0 then M2 ! stop, M3 ! stop, M5 ! stop
+    else once least(A, B, C, H), hamming ! H,
+        M2 ! value(H), M3 ! value(H), M5 ! value(H),
+        advance(H, A, M2, A1), advance(H, B, M3, B1), advance(H, C, M5, C1),
+        merge(N - 1, A1, B1, C1, M2, M3, M5).
+
+main :- count ? N,
+    new M2 : ch(req, 4), new M3 : ch(req, 4), new M5 : ch(req, 4),
+    spawn times(2, M2, []), spawn times(3, M3, []), spawn times(5, M5, []),
+    hamming ! 1, M2 ! value(1), M3 ! value(1), M5 ! value(1),
+    ask(M2, A), ask(M3, B), ask(M5, C),
+    merge(N - 1, A, B, C, M2, M3, M5).

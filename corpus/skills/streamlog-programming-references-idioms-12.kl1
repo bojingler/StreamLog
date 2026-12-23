@@ -1,0 +1,22 @@
+% events: sorted!cons("a",cons("a",cons("b",nil))) counts!cons(2,cons(1,nil)) total!3 first!"b" range!{2,3,4} ✓
+:- include(listkit).
+:- include(mapkit).
+:- include(numkit).
+:- ext sorted : ch(list(string)).
+:- ext counts : ch(list(int)).
+:- ext total : ch(int).
+:- ext first : ch(string).
+:- ext range : ch(set(int)).
+
+% The counts M0 with the count of each word of the list raised by one.
+:- pred tally(+list(string), +set(pair(string, int)), -set(pair(string, int))).
+tally([], M, M).
+tally([W | Ws], M0, M) :- mapkit::get(W, M0, N), mapkit::put(W, N + 1, M0, M1), tally(Ws, M1, M).
+
+main :- Words = ["b", "a", "a"],
+    once listkit::msort(Words, S), sorted ! S,
+    once listkit::zip(S, [0, 0, 0], Z), once mapkit::of_list(Z, Zero),
+    once tally(S, Zero, M), once mapkit::values(M, V), counts ! V,
+    once listkit::sum(V, T), total ! T,
+    once listkit::elem(F, Words), first ! F,
+    R = all(X : numkit::between(2, 4, X)), range ! R.

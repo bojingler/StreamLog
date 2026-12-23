@@ -1,0 +1,4 @@
+origin: conformance/notation/O24-action.core.sl
+program: O24-action.core.sl
+runs: every
+trace: ✓

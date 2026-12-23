@@ -1,0 +1,13 @@
+origin: lib/tests/host.kl1
+program: host.kl1
+input: host_in?host::rep(1, host::number(3))
+input: host_in?host::rep(0, host::number(5))
+input: host_in?host::rep(2, host::time(1000))
+input: host_in?host::rep(3, host::fired(1050))
+input: host_in?host::rep(4, host::strings(["x"]))
+input: host_in?host::rep(5, host::unset)
+input: host_in?host::rep(6, host::text("x"))
+input: host_in?host::rep(7, host::done)
+runs: every
+trace: host_out!host::req(0,host::draw(10)) host_out!host::req(1,host::draw(6)) host_in?host::rep(1,host::number(3)) out!3 host_in?host::rep(0,host::number(5)) out!5 host_out!host::req(2,host::time_now) host_in?host::rep(2,host::time(1000)) out!1000 host_out!host::req(3,host::timer(50)) host_in?host::rep(3,host::fired(1050)) out!1050 host_out!host::req(4,host::arguments) host_in?host::rep(4,host::strings(cons("x",nil))) words!cons("x",nil) host_out!host::req(5,host::variable("HOME")) host_in?host::rep(5,host::unset) var!host::unset host_out!host::req(6,host::read("a.txt")) host_in?host::rep(6,host::text("x")) var!host::text("x") host_out!host::req(7,host::write("b.txt","y")) host_in?host::rep(7,host::done) var!host::done ✓
+trace: host_out!host::req(0,host::draw(6)) host_out!host::req(1,host::draw(10)) host_in?host::rep(1,host::number(3)) host_in?host::rep(0,host::number(5)) out!5 out!3 host_out!host::req(2,host::time_now) host_in?host::rep(2,host::time(1000)) out!1000 host_out!host::req(3,host::timer(50)) host_in?host::rep(3,host::fired(1050)) out!1050 host_out!host::req(4,host::arguments) host_in?host::rep(4,host::strings(cons("x",nil))) words!cons("x",nil) host_out!host::req(5,host::variable("HOME")) host_in?host::rep(5,host::unset) var!host::unset host_out!host::req(6,host::read("a.txt")) host_in?host::rep(6,host::text("x")) var!host::text("x") host_out!host::req(7,host::write("b.txt","y")) host_in?host::rep(7,host::done) var!host::done ✓

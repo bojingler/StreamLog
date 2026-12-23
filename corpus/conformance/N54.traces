@@ -1,0 +1,4 @@
+origin: conformance/static/N54.sl
+program: N54.sl
+runs: every
+trace: ✓

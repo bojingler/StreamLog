@@ -1,0 +1,13 @@
+% events: silent!{cid} liked!{pair(ann,0),pair(bob,1),pair(cid,1)} ✓
+:- data person = ann | bob | cid.
+:- ext silent : ch(set(person)), liked : ch(set(pair(person, int))).
+:- table person(-person) = {(ann), (bob), (cid)}.
+:- table likes(-person, -person) = {(ann, bob), (bob, cid)}.
+:- pred likes_someone(-person).
+likes_someone(P) :- likes(P, _).
+:- pred likes_nobody(-person).
+likes_nobody(P) :- person(P), not likes_someone(P).
+:- pred admirers(-person, -int).
+admirers(P, N) :- person(P), N = count{Q | likes(Q, P)}.
+main :- S = all(P : likes_nobody(P)), silent ! S,
+    T = all(pair(P, N) : admirers(P, N)), liked ! T.

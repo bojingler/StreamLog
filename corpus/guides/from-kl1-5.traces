@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 116
+program: from-kl1-5.kl1
+runs: every
+trace: out!neg out!zero out!pos ✓

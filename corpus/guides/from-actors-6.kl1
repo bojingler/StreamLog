@@ -1,0 +1,5 @@
+% events: out!1 δ
+:- ext out : ch(int).
+:- proc echo(+ch(int)).
+echo(In) :- In ? X, out ! X, echo(In).
+main :- new In : ch(int, 1), spawn echo(In), In ! 1.

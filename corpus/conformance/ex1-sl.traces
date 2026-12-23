@@ -1,0 +1,4 @@
+origin: conformance/examples/ex1.sl
+program: ex1-sl.sl
+runs: every
+trace: out!pair(42,done) ✓

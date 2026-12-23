@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 779353, argument added (seed 438)
+program: 069-argument-added.kl1
+runs: every
+trace: out!3 many0!{nil,cons(box("b"),nil),cons(box("b"),cons(both(empty,both(empty,box("b"))),nil))} many0!{} many0!{nil,cons(box("b"),nil),cons(box("b"),cons(both(empty,both(empty,box("b"))),nil))} lists0!cons(cons(box("b"),cons(both(empty,both(empty,box("b"))),nil)),cons(cons(box("b"),nil),cons(nil,nil))) lists0!cons(nil,cons(cons(box("b"),nil),cons(cons(box("b"),cons(both(empty,both(empty,box("b"))),nil)),nil))) parts0_1_0!{box("b")} parts0_1_1!{nil,cons(both(empty,both(empty,box("b"))),nil)} one0!cons(both(empty,empty),cons(both(empty,empty),cons(both(empty,empty),nil))) out!1 out!2 out!0 one0!cons(box("b"),cons(both(empty,both(empty,box("b"))),nil)) many0!{} out!1 many1!{k0_0} many1!{k0_0} many1!{} lists1!cons(k0_0,nil) lists1!cons(k0_0,nil) out!1 out!1 out!1 one1!k0_0 many1!{k0_0} ✓

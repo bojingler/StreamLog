@@ -1,0 +1,5 @@
+origin: examples/circuit.kl1
+program: circuit.kl1
+runs: some
+because: it has more than 30000 states
+trace: trace!at(3,s,1) trace!at(4,cout,1) trace!at(6,s,0) trace!at(6,s,1) ✓

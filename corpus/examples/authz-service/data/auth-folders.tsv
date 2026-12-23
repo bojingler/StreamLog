@@ -1,0 +1,6 @@
+# resource	folder
+docs	shared
+hr	shared
+report.pdf	docs
+plan.txt	docs
+salaries.xls	hr

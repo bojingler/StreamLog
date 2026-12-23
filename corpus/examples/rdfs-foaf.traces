@@ -1,0 +1,4 @@
+origin: examples/knowledge/rdfs-foaf.kl1
+program: rdfs-foaf/rdfs-foaf.kl1
+runs: every
+trace: alice!{"foaf:Agent","foaf:Person","geo:SpatialThing","owl:Thing"} bob!{"foaf:Agent","foaf:Person","geo:SpatialThing"} club!{"foaf:Agent","foaf:Group"} pages!{pair("foaf:homepage","<https://example.org/alice>"),pair("foaf:isPrimaryTopicOf","<https://example.org/alice>"),pair("foaf:page","<https://example.org/alice>")} homepage!{"foaf:Document"} ✓

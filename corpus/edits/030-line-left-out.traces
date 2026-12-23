@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G26 with tabled all, line left out (seed 222)
+program: 030-line-left-out.sl
+runs: every
+trace: reportn!{pair(a,6),pair(b,5),pair(c,0)} ✓

@@ -1,0 +1,27 @@
+% The other side of TCP through the module host (`tcp.kl1` has the listener), with the host's
+% replies given as inputs, so that the test needs no network: a connection, a request, the word
+% that nothing more will be sent, the answer in two parts, and the end of the other side. The
+% link has the number of the request that opened it, 0.
+%
+% input: host_in?host::rep(0, host::opened("10.0.0.9:7000"))
+% input: host_in?host::rep(1, host::done)
+% input: host_in?host::rep(2, host::done)
+% input: host_in?host::rep(3, host::text("he"))
+% input: host_in?host::rep(4, host::text("llo"))
+% input: host_in?host::rep(5, host::ended)
+% events: host_out!host::req(0,host::open_connection("example.org:7000",500)) host_in?host::rep(0,host::opened("10.0.0.9:7000")) out!"10.0.0.9:7000" host_out!host::req(1,host::of_link(0,host::put_text("hi"),0)) host_in?host::rep(1,host::done) host_out!host::req(2,host::of_link(0,host::end_output,0)) host_in?host::rep(2,host::done) host_out!host::req(3,host::of_link(0,host::some_text,1000)) host_in?host::rep(3,host::text("he")) out!"he" host_out!host::req(4,host::of_link(0,host::some_text,1000)) host_in?host::rep(4,host::text("llo")) out!"llo" host_out!host::req(5,host::of_link(0,host::some_text,1000)) host_in?host::rep(5,host::ended) out!"end" host_out!host::hang_up(0) ✓
+
+:- include(host).
+:- ext out : ch(string).
+
+:- proc ask(+host::link).
+ask(host::no_link(_)) :- out ! "no connection".
+ask(host::link(C, Peer)) :- out ! Peer, host::send(C, "hi", 0, _), host::finish(C, _), rest(C).
+
+:- proc rest(+snd(host::order)).
+rest(C) :- host::receive(C, 1000, Y), part(Y, C).
+
+:- proc part(+host::reply, +snd(host::order)).
+part(Y, C) :- if host::text(T) = Y then out ! T, rest(C) else out ! "end".
+
+main :- host::start(K), host::connect(K, "example.org:7000", 500, X), ask(X).

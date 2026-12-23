@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G24 with all
+program: G24-all.sl
+runs: none
+because: no run shows anything or ends within 5000 steps

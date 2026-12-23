@@ -1,0 +1,13 @@
+origin: examples/knowledge/authz-service.kl1
+program: authz-service/authz-service.kl1
+input: req?check("eve","read")
+input: req?join("eve","staff")
+input: req?check("eve","read")
+input: req?leave("eve","guests")
+input: req?check("eve","read")
+input: req?check("bob","read")
+input: req?leave("bob","staff")
+input: req?check("bob","read")
+input: req?stop
+runs: every
+trace: req?check("eve","read") may!{"lobby.txt"} req?join("eve","staff") req?check("eve","read") may!{"docs","lobby.txt","plan.txt","report.pdf"} req?leave("eve","guests") req?check("eve","read") may!{"docs","plan.txt","report.pdf"} req?check("bob","read") may!{"docs","report.pdf"} req?leave("bob","staff") req?check("bob","read") may!{} req?stop ✓

@@ -1,0 +1,4 @@
+origin: conformance/notation/O32.kl1, lines exchanged (seed 469)
+program: 072-lines-exchanged.kl1
+runs: every
+trace: out!paid(30) out!refused(30) out!paid(0) ✓

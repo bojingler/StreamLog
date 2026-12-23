@@ -1,0 +1,4 @@
+origin: conformance/notation/O30.sl
+program: O30.sl
+runs: every
+trace: out!{b,c} ✓

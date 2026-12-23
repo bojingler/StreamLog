@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps.md, block at line 148
+program: first-steps-trips.kl1
+runs: every
+trace: ✓

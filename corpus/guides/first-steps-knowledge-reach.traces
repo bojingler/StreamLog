@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-knowledge.md, block at line 37
+program: first-steps-knowledge-reach/first-steps-knowledge-reach.kl1
+runs: every
+trace: from_alva!{"alva","brim","cray","dunn","eday"} ✓

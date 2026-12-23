@@ -1,0 +1,5 @@
+origin: examples/hub.kl1
+program: hub.kl1
+runs: some
+because: it has more than 30000 states
+trace: caught(closed) out!cons("a",cons("c",nil)) out!cons("a",cons("b",cons("c",nil))) ✓

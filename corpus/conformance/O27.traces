@@ -1,0 +1,4 @@
+origin: conformance/notation/O27.sl
+program: O27.sl
+runs: every
+trace: out!1 out!0 out!20 out!-1 out!1 out!-2 ✓

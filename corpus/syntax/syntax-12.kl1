@@ -1,0 +1,4 @@
+:- include(host).
+:- ext out : ch(int).
+
+main :- host::start(K), host::random(K, 6, X), out ! X.

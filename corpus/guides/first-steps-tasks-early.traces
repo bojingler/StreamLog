@@ -1,0 +1,6 @@
+origin: docs/guides/first-steps-tasks.md, block at line 165
+program: first-steps-tasks-early/first-steps-tasks-early.kl1
+runs: every
+trace: says!booked(4) says!full(4) ✓
+trace: says!full(5) says!booked(5) ✓
+trace: δ

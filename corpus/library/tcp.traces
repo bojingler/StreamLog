@@ -1,0 +1,10 @@
+origin: lib/tests/tcp.kl1
+program: tcp.kl1
+input: host_in?host::rep(0, host::opened("127.0.0.1:7000"))
+input: host_in?host::rep(1, host::opened("10.0.0.9:51000"))
+input: host_in?host::rep(2, host::text("hello"))
+input: host_in?host::rep(3, host::done)
+input: host_in?host::rep(4, host::ended)
+runs: every
+trace: host_out!host::req(0,host::open_listener("127.0.0.1:7000")) host_in?host::rep(0,host::opened("127.0.0.1:7000")) host_out!host::req(1,host::of_link(0,host::next_peer,0)) host_in?host::rep(1,host::opened("10.0.0.9:51000")) out!"10.0.0.9:51000" host_out!host::req(2,host::of_link(1,host::one_line,1000)) host_in?host::rep(2,host::text("hello")) host_out!host::req(3,host::of_link(1,host::put_text("hello\n"),0)) host_in?host::rep(3,host::done) host_out!host::req(4,host::of_link(1,host::one_line,1000)) host_in?host::rep(4,host::ended) host_out!host::hang_up(0) host_out!host::hang_up(1) ✓
+trace: host_out!host::req(0,host::open_listener("127.0.0.1:7000")) host_in?host::rep(0,host::opened("127.0.0.1:7000")) host_out!host::req(1,host::of_link(0,host::next_peer,0)) host_in?host::rep(1,host::opened("10.0.0.9:51000")) out!"10.0.0.9:51000" host_out!host::req(2,host::of_link(1,host::one_line,1000)) host_in?host::rep(2,host::text("hello")) host_out!host::req(3,host::of_link(1,host::put_text("hello\n"),0)) host_in?host::rep(3,host::done) host_out!host::req(4,host::of_link(1,host::one_line,1000)) host_in?host::rep(4,host::ended) host_out!host::hang_up(1) host_out!host::hang_up(0) ✓

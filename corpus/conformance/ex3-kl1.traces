@@ -1,0 +1,4 @@
+origin: conformance/examples/ex3.kl1
+program: ex3-kl1.kl1
+runs: every
+trace: out!7 out!7 δ

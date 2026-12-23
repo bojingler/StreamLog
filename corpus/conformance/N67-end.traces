@@ -1,0 +1,4 @@
+origin: conformance/static/N67-end.sl
+program: N67-end.sl
+runs: every
+trace: ✓

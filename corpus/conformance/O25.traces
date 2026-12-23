@@ -1,0 +1,4 @@
+origin: conformance/notation/O25.sl
+program: O25.sl
+runs: every
+trace: out!3 lists!cons(1,cons(2,cons(3,nil))) out!7 ✓

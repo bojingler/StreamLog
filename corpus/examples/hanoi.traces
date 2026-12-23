@@ -1,0 +1,5 @@
+origin: examples/hanoi.kl1
+program: hanoi.kl1
+input: disks?3
+runs: every
+trace: disks?3 step!mv(a,c) step!mv(a,b) step!mv(c,b) step!mv(a,c) step!mv(b,a) step!mv(b,c) step!mv(a,c) moves!7

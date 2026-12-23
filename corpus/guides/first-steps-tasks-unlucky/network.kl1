@@ -1,0 +1,18 @@
+:- data port = alva | brim | cray | dunn | eday | fara.
+
+:- table ferry(-port, -port, -int) = {
+    (alva, brim, 40), (alva, dunn, 90), (brim, cray, 110), (dunn, cray, 35), (cray, eday, 60),
+    (eday, alva, 120)}.
+
+% The port P is not in the list.
+:- pred absent(+port, +list(port)).
+absent(_, []).
+absent(P, [Q | Rest]) :- P \== Q, absent(P, Rest).
+
+% The ways from a port to another that call at no port twice: the minutes, and the ports in
+% their order. Seen holds the ports called at so far.
+:- pred way(+port, +port, +list(port), -int, -list(port)).
+way(To, To, _, 0, [To]).
+way(From, To, Seen, M, [From | Rest]) :-
+    From \== To, ferry(From, Via, M1), absent(Via, Seen),
+    way(Via, To, [Via | Seen], M2, Rest), M = M1 + M2.

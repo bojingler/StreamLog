@@ -1,0 +1,7 @@
+origin: lib/tests/files.kl1
+program: files.kl1
+input: host_in?host::rep(0, host::done)
+input: host_in?host::rep(1, host::strings(["a.txt", "log.txt"]))
+input: host_in?host::rep(2, host::failed("not allowed"))
+runs: every
+trace: host_out!host::req(0,host::append("log.txt","x\n")) host_in?host::rep(0,host::done) var!host::done host_out!host::req(1,host::list("here")) host_in?host::rep(1,host::strings(cons("a.txt",cons("log.txt",nil)))) var!host::strings(cons("a.txt",cons("log.txt",nil))) host_out!host::req(2,host::list("there")) host_in?host::rep(2,host::failed("not allowed")) var!host::failed("not allowed") ✓

@@ -1,0 +1,4 @@
+origin: conformance/static/N27.sl
+program: N27.sl
+runs: every
+trace: ✓

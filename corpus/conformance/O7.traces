@@ -1,0 +1,4 @@
+origin: conformance/notation/O7.sl
+program: O7.sl
+runs: every
+trace: out!-4 out!14 out!-6 out!-6 out!20 ✓

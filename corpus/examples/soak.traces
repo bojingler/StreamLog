@@ -1,0 +1,6 @@
+origin: examples/soak.kl1
+program: soak.kl1
+input: rounds?3
+runs: some
+because: it has more than 30000 states
+trace: rounds?3 caught(closed) caught(closed) caught(closed) total!15 ✓

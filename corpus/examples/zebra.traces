@@ -1,0 +1,5 @@
+origin: examples/zebra.kl1
+program: zebra.kl1
+runs: some
+because: one of its runs has more than 30000 steps
+trace: answer!{pair(norwegian,japanese)} ✓

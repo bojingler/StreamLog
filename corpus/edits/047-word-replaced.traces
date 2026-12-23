@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 150, word replaced (seed 320)
+program: 047-word-replaced.sl
+runs: every
+trace: out!{b} ✓

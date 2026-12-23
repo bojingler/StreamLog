@@ -1,0 +1,4 @@
+origin: conformance/notation/O14.core.sl
+program: O14.core.sl
+runs: every
+trace: out!5 ✓

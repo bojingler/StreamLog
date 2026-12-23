@@ -1,0 +1,16 @@
+:- data reply = booked(int) | full(int).
+:- data request = book(int, ch(reply)) | close.
+:- ext says : ch(reply).
+
+% The desk: it owns the number of free seats.
+:- proc desk(+ch(request), +int).
+desk(In, Free) :- In ? R, serve(R, In, Free).
+
+:- proc serve(+request, +ch(request), +int).
+serve(book(N, Back), In, Free) :- N =< Free | Back ! booked(Free - N), desk(In, Free - N).
+serve(book(_, Back), In, Free) :- Back ! full(Free), desk(In, Free).
+serve(close, _, _).
+
+% A client: one booking. It keeps its promise with what the desk says.
+:- proc client(+ch(request), +int, prom(reply)).
+client(Desk, N, Said) :- new Back : ch(reply, 1), Desk ! book(N, Back), Back ? R, Said := R.

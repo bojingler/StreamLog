@@ -1,0 +1,23 @@
+:- include(host).
+:- ext log : ch(string).
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
+
+:- proc begin(+host::link).
+begin(host::link(L, Address)) :- log ! Address, serve(L).
+begin(host::no_link(_)) :- log ! "cannot listen".
+
+:- proc serve(+snd(host::order)).
+serve(L) :- host::accept(L, 0, X), take(X, L).
+
+% A worker for each connection, in a group of its own.
+:- proc take(+host::link, +snd(host::order)).
+take(host::link(C, _), L) :- new W : fut(std::outcome), group W! worker(C), serve(L).
+take(host::no_link(_), L) :- serve(L).
+
+:- proc worker(+snd(host::order)).
+worker(C) :- host::receive_line(C, 60000, Y), answer(Y, C).
+
+:- proc answer(+host::reply, +snd(host::order)).
+answer(Y, C) :-
+    if host::text(T) = Y then host::send_line(C, T, 60000, _), worker(C) else true.

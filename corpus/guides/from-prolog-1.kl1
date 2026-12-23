@@ -1,0 +1,8 @@
+% events: out!{bob,cid,dot,eve} ✓
+:- data person = ann | bob | cid | dot | eve.
+:- ext out : ch(set(person)).
+:- table parent(-person, -person) = {(ann, bob), (ann, cid), (bob, dot), (dot, eve)}.
+:- pred ancestor(+person, -person).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Z) :- parent(X, Y), ancestor(Y, Z).
+main :- S = all(D : ancestor(ann, D)), out ! S.

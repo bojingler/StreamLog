@@ -1,0 +1,4 @@
+origin: conformance/notation/O11.core.sl, integer changed (seed 404)
+program: 059-integer-changed.sl
+runs: every
+trace: out!{5} out!{5} ✓

@@ -1,0 +1,6 @@
+origin: examples/tree.kl1
+program: tree.kl1
+input: leaves?100
+runs: some
+because: it has more than 30000 states
+trace: leaves?100 total!5050 ✓

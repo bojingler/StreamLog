@@ -1,0 +1,15 @@
+% events: out!paid(20) out!refused(20) out!paid(0) ✓
+:- data reply = paid(int) | refused(int).
+:- data request = deposit(int) | withdraw(int, ch(reply)) | close.
+:- ext out : ch(reply).
+:- proc account(+ch(request), +int).
+account(In, B) :- In ? R, serve(R, In, B).
+:- proc serve(+request, +ch(request), +int).
+serve(deposit(N), In, B) :- account(In, B + N).
+serve(withdraw(N, C), In, B) :- N =< B | C ! paid(B - N), account(In, B - N).
+serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+serve(close, _, _).
+main :- new Bank : ch(request, 4), spawn account(Bank, 50), new R : ch(reply, 1),
+    Bank ! withdraw(30, R), R ? A, out ! A,
+    Bank ! withdraw(30, R), R ? B, out ! B,
+    Bank ! deposit(10), Bank ! withdraw(30, R), R ? C, out ! C, Bank ! close.

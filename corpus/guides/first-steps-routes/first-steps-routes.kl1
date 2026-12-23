@@ -1,0 +1,19 @@
+% input: ask?trip(alva,eday)
+% input: ask?trip(alva,fara)
+% events: ask?trip(alva,eday) best!route(185,cons(alva,cons(dunn,cons(cray,cons(eday,nil))))) ask?trip(alva,fara) best!no_route
+
+:- include("network.kl1").
+:- data question = trip(port, port).
+:- data answer = route(int, list(port)) | no_route.
+:- ext ask : ch(question), best : ch(answer).
+
+% N counts the questions.
+:- proc serve(+int).
+serve(N) :- ask ? Q, reply(Q), serve(N + 1).
+
+:- proc reply(+question).
+reply(trip(From, To)) :-
+    S = all(route(M, Ports) : way(From, To, [From], M, Ports)),
+    if set::min(S, Best) then best ! Best else best ! no_route.
+
+main :- serve(1).

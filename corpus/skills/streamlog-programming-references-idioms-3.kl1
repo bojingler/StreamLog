@@ -1,0 +1,21 @@
+% events: out!7 out!7 ✓
+:- data req = get(ch(int)) | quit.
+:- ext out : ch(int).
+
+:- proc handle(+ch(int), +int).
+handle(R, N) :- R ! N.
+
+:- proc server(+ch(req), +int).
+server(Inbox, N) :- Inbox ? M, serve(M, Inbox, N).
+
+:- proc serve(+req, +ch(req), +int).
+serve(get(R), Inbox, N) :- spawn handle(R, N), server(Inbox, N).
+serve(quit, _, _).
+
+:- proc client(+ch(req), prom(int)).
+client(Inbox, Done) :- new Reply : ch(int, 1), Inbox ! get(Reply), Reply ? V, out ! V, Done := V.
+
+main :- new Inbox : ch(req, 4), spawn server(Inbox, 7),
+        new D1 : fut(int), new D2 : fut(int),
+        spawn client(Inbox, D1!), spawn client(Inbox, D2!),
+        wait(D1, _), wait(D2, _), Inbox ! quit.

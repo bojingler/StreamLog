@@ -1,0 +1,12 @@
+% events: range!{1,2,3,4,5} evens!{2,4} large!yes ✓
+:- data answer = yes | no.
+:- ext range : ch(set(int)).
+:- ext evens : ch(set(int)).
+:- ext large : ch(answer).
+:- pred between(+option(list(rat)), +int, +int, -int).
+between(_, L, H, L) :- L =< H.
+between(_, L, H, X) :- L < H, between(some([1/2, 1/2]), L + 1, H, X).
+main :- S = all(X : between(some([1/2, 1/2]), 1, 5, X)), range ! S,
+        E = all(Y : between(some([1/2, 1/2]), 1, 5, Y), Y mod 2 == 0), evens ! E,
+        once set::card(S, N),
+        if N * N > 10 then large ! yes else large ! no.

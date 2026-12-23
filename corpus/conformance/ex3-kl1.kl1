@@ -1,0 +1,16 @@
+% Example 3 (specification §3.10) in the KL1-flavoured syntax: a server that spawns a
+% handler per request.
+% events: out!7 out!7 δ
+:- data req = get(ch(int)).
+:- ext out : ch(int).
+
+:- proc handle(+req, +int).
+handle(M, N) :- M = get(R), R ! N.
+
+:- proc server(+ch(req), +int).
+server(Inbox, N) :- Inbox ? M, spawn handle(M, N), server(Inbox, N).
+
+:- proc client(+ch(req)).
+client(Inbox) :- new Reply : ch(int, 1), Inbox ! get(Reply), Reply ? V, out ! V.
+
+main :- new Inbox : ch(req, 4), spawn server(Inbox, 7), spawn client(Inbox), spawn client(Inbox).

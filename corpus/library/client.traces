@@ -1,0 +1,11 @@
+origin: lib/tests/client.kl1
+program: client.kl1
+input: host_in?host::rep(0, host::opened("10.0.0.9:7000"))
+input: host_in?host::rep(1, host::done)
+input: host_in?host::rep(2, host::done)
+input: host_in?host::rep(3, host::text("he"))
+input: host_in?host::rep(4, host::text("llo"))
+input: host_in?host::rep(5, host::ended)
+runs: some
+because: it has more than 30000 states
+trace: host_out!host::req(0,host::open_connection("example.org:7000",500)) host_in?host::rep(0,host::opened("10.0.0.9:7000")) out!"10.0.0.9:7000" host_out!host::req(1,host::of_link(0,host::put_text("hi"),0)) host_in?host::rep(1,host::done) host_out!host::req(2,host::of_link(0,host::end_output,0)) host_in?host::rep(2,host::done) host_out!host::req(3,host::of_link(0,host::some_text,1000)) host_in?host::rep(3,host::text("he")) out!"he" host_out!host::req(4,host::of_link(0,host::some_text,1000)) host_in?host::rep(4,host::text("llo")) out!"llo" host_out!host::req(5,host::of_link(0,host::some_text,1000)) host_in?host::rep(5,host::ended) out!"end" host_out!host::hang_up(0) ✓

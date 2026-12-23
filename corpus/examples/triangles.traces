@@ -1,0 +1,4 @@
+origin: examples/knowledge/triangles.kl1
+program: triangles/triangles.kl1
+runs: every
+trace: found!{3} corners!{pair("ann",1),pair("bob",2),pair("cid",3),pair("dan",2),pair("eve",1),pair("fay",0)} ✓

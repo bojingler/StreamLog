@@ -1,0 +1,4 @@
+origin: examples/hull.kl1
+program: hull.kl1
+runs: every
+trace: hull!{pt(0,0),pt(0,4),pt(4,0),pt(4,4),pt(9/2,2)} ✓

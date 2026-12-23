@@ -1,0 +1,5 @@
+origin: conformance/contract/cases.txt, case C1
+program: C1.sl
+input: go?5
+runs: every
+trace: go?5 out!5 out!5 out!5 ✓

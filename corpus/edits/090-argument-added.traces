@@ -1,0 +1,5 @@
+origin: examples/nrev.kl1, argument added (seed 555)
+program: 090-argument-added.kl1
+input: size?8
+runs: every
+trace: size?8 reversed!cons(8,cons(7,cons(6,cons(5,cons(4,cons(3,cons(2,cons(1,nil))))))))

@@ -1,0 +1,5 @@
+origin: conformance/contract/cases.txt, case C2
+program: C2.sl
+input: go?5
+runs: every
+trace: go?5 err(fail) err(poisoned(fail)) err(poisoned(fail)) ✓

@@ -1,0 +1,4 @@
+origin: conformance/notation/O40-own.sl
+program: O40-own.sl
+runs: every
+trace: out!cons(3,cons(1,cons(2,nil))) out!cons(1,cons(2,cons(3,nil))) ✓

@@ -1,0 +1,13 @@
+% events: out!{2,3} out!{2,3} out!{1} say!"b" ✓
+:- ext out : ch(set(int)), say : ch(string).
+:- table edge(-int, -int) = {(1, 2), (2, 3), (3, 1)}.
+:- pred path(-int, -int).
+path(X, Y) :- edge(X, Y).
+path(X, Y) :- edge(X, Z), path(Z, Y).
+:- pred small(-int).
+small(X) :- edge(X, _), X =< 2, X ≤ 2, X < 3, 2 > X, 3 >= X, 3 ≥ X, X == 1, X \== 0, X ≠ 5.
+
+main :- S = tabled all(Y : path(1, Y), Y mod 4 > 1), out ! S,
+    T = @gpu all(Y : path(1, Y), Y > 1), out ! T,
+    U = all(Y : small(Y)), out ! U, exists B : rat, B = -1 / 2,
+    if ({} : set(int)) = {1}, 7 div 2 == 3 then say ! "a" else say ! "b".

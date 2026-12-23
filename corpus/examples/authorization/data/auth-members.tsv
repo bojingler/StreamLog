@@ -1,0 +1,6 @@
+# member	group
+ann	staff
+bob	staff
+cid	admins
+admins	staff
+eve	guests

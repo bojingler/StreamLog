@@ -1,0 +1,4 @@
+origin: conformance/examples/ex2.sl, line left out (seed 144)
+program: 019-line-left-out.sl
+runs: every
+trace: report!{} ✓

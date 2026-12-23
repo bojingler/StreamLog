@@ -1,0 +1,5 @@
+origin: docs/guides/from-kl1.md, block at line 62
+program: from-kl1-2.kl1
+runs: some
+because: it has more than 30000 states
+trace: out!39 ✓

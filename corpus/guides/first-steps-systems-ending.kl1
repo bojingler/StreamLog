@@ -1,0 +1,23 @@
+% events: says!booked(4) says!full(4) ✓
+% events: says!full(4) says!booked(4) ✓
+% events: says!booked(5) says!full(5) ✓
+% events: says!full(5) says!booked(5) ✓
+
+:- data reply = booked(int) | full(int).
+:- data request = book(int, snd(reply)).
+:- ext says : ch(reply).
+
+% The desk takes requests until nobody can send one any more.
+:- proc desk(+rcv(request), +int).
+desk(In, Free) :- on In ? R then serve(R, In, Free) else true.
+
+:- proc serve(+request, +rcv(request), +int).
+serve(book(N, Back), In, Free) :- N =< Free | Back ! booked(Free - N), desk(In, Free - N).
+serve(book(_, Back), In, Free) :- Back ! full(Free), desk(In, Free).
+
+:- proc client(+snd(request), +int).
+client(Desk, N) :- new Back : ch(reply, 1), Desk ! book(N, Back⁺), Back⁻ ? R, says ! R.
+
+main :-
+    new Desk : ch(request, 8), spawn desk(Desk⁻, 10),
+    spawn client(Desk⁺, 6), spawn client(Desk⁺, 5).

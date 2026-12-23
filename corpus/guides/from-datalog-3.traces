@@ -1,0 +1,4 @@
+origin: docs/guides/from-datalog.md, block at line 73
+program: from-datalog-3.kl1
+runs: every
+trace: alone!{cid} heads!{pair(lab,3),pair(shop,1)} costs!{pair(lab,120),pair(shop,35)} ✓

@@ -1,0 +1,6 @@
+% events: all_out!{a,b,c} out!a ✓
+:- data d = a | b | c.
+:- ext out : ch(d).
+:- ext all_out : ch(set(d)).
+:- table t(-d) = {(c), (a), (b)}.
+main :- S = all(X : t(X)), all_out ! S, once member(Y, S), out ! Y.

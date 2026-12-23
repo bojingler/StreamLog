@@ -1,0 +1,13 @@
+% events: out!{bob,cy,dee} links!{link(ann,bob),link(ann,cy),link(ann,dee),link(bob,cy),link(bob,dee),link(cy,dee)} ✓
+:- data person = ann | bob | cy | dee.
+:- data link = link(person, person).
+:- ext out : ch(set(person)).
+:- ext links : ch(set(link)).
+
+:- table parent(-person, -person) = {(ann, bob), (bob, cy), (cy, dee)}.
+:- pred ancestor(-person, -person).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Y) :- parent(X, Z), ancestor(Z, Y).
+
+main :- S = @gpu all(Y : ancestor(ann, Y)), out ! S,
+        L = tabled all(link(X, Y2) : ancestor(X, Y2)), links ! L.

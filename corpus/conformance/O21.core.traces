@@ -1,0 +1,4 @@
+origin: conformance/notation/O21.core.sl
+program: O21.core.sl
+runs: every
+trace: out!2 out!2 out!8 outb!f(-3) outb!f(-3) out!-5 outl!cons(1,cons(-2,nil)) outs!{-1,2} out!-1 out!-1 ✓

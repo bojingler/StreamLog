@@ -1,0 +1,4 @@
+origin: conformance/notation/O43.kl1, argument added (seed 156)
+program: 020-argument-added.kl1
+runs: every
+trace: out!"other" out!"none" ✓

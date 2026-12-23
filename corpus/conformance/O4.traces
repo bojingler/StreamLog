@@ -1,0 +1,4 @@
+origin: conformance/notation/O4.sl
+program: O4.sl
+runs: every
+trace: which!2 err(fail) ✓

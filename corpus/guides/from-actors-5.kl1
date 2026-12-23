@@ -1,0 +1,13 @@
+% events: out!50 caught(fail) out!-1 out!20 ✓
+:- ext out : ch(int).
+:- proc work(+int, prom(int)).
+work(N, R) :- R := 100 div N.
+:- proc supervise(+list(int)).
+supervise([]).
+supervise([N | Rest]) :-
+    new R : fut(int), new W : fut(std::outcome), group W! work(N, R!),
+    wait(W, O), settle(O, R), supervise(Rest).
+:- proc settle(+std::outcome, +fut(int)).
+settle(std::done, R) :- wait(R, V), out ! V.
+settle(std::failed(_), _) :- out ! -1.
+main :- supervise([2, 0, 5]).

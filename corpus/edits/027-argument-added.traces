@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 86002, argument added (seed 195)
+program: 027-argument-added.kl1
+runs: every
+trace: out!2 many0!{none,some(pair(1,0))} many0!{some(pair(1,0))} many0!{none} lists0!cons(some(pair(1,0)),cons(none,nil)) lists0!cons(none,cons(some(pair(1,0)),nil)) parts0_1_0!{pair(1,0)} out!1 out!1 out!2 one0!none many0!{some(pair(1,0))} out!2 many1!{k0_0,k0_2(some({}),1)} many1!{k0_0,k0_2(some({}),1)} many1!{} lists1!cons(k0_2(some({}),1),cons(k0_0,nil)) lists1!cons(k0_0,cons(k0_2(some({}),1),nil)) parts1_1_0!{} parts1_2_0!{some({})} parts1_2_1!{1} parts1_3_0!{} parts1_3_1!{} out!0 out!2 out!1 one1!k0_2(some({}),1) many1!{k0_0,k0_2(some({}),1),k0_3(pair(cons("b",cons("ab",cons("",nil))),k0_3(pair(nil,k0_0),1/2)),2/3)} ✓

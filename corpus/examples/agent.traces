@@ -1,0 +1,12 @@
+origin: examples/knowledge/agent.kl1
+program: agent.kl1
+input: propose?ask(call("alice",upgrade,"web"))
+input: propose?ask(call("bob",upgrade,"web"))
+input: propose?ask(call("alice",upgrade,"db"))
+input: propose?ask(call("alice",upgrade,"cache"))
+input: propose?ask(call("carol",rotate,"cache"))
+input: propose?ask(call("alice",grant("carol"),"cache"))
+input: propose?ask(call("carol",rotate,"cache"))
+input: propose?stop
+runs: every
+trace: propose?ask(call("alice",upgrade,"web")) report!refused(call("alice",upgrade,"web"),{"not an owner"}) propose?ask(call("bob",upgrade,"web")) report!done(call("bob",upgrade,"web")) propose?ask(call("alice",upgrade,"db")) report!refused(call("alice",upgrade,"db"),{"a frozen system depends on it"}) propose?ask(call("alice",upgrade,"cache")) caught(fail) report!rolled_back(call("alice",upgrade,"cache")) propose?ask(call("carol",rotate,"cache")) report!refused(call("carol",rotate,"cache"),{"not an owner"}) propose?ask(call("alice",grant("carol"),"cache")) report!done(call("alice",grant("carol"),"cache")) propose?ask(call("carol",rotate,"cache")) report!done(call("carol",rotate,"cache")) propose?stop ✓

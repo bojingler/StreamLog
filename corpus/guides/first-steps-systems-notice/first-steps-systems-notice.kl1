@@ -1,0 +1,12 @@
+% input: host_in?host::rep(0,host::text("No ferries on Sunday.\n"))
+% events: host_out!host::req(0,host::read("notice.txt")) host_in?host::rep(0,host::text("No ferries on Sunday.\n")) says!"No ferries on Sunday.\n" ✓
+
+:- include(host).
+:- ext says : ch(string), sorry : ch(string).
+
+:- proc show(+host::reply).
+show(host::text(T)) :- says ! T.
+show(host::failed(Why)) :- sorry ! Why.
+show(_) :- sorry ! "no answer that a file gives".
+
+main :- host::start(K), host::read_file(K, "notice.txt", Y), show(Y).

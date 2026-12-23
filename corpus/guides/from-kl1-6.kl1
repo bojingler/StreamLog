@@ -1,0 +1,3 @@
+% events: out!1 δ
+:- ext out : ch(int).
+main :- new C : ch(int, 1), out ! 1, C ? X, out ! X.

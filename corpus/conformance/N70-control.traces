@@ -1,0 +1,4 @@
+origin: conformance/static/N70-control.sl
+program: N70-control.sl
+runs: every
+trace: out!7 out!0 out!0 ✓

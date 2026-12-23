@@ -1,0 +1,6 @@
+origin: examples/hamming.kl1
+program: hamming.kl1
+input: count?20
+runs: some
+because: it has more than 30000 states
+trace: count?20 hamming!1 hamming!2 hamming!3 hamming!4 hamming!5 hamming!6 hamming!8 hamming!9 hamming!10 hamming!12 hamming!15 hamming!16 hamming!18 hamming!20 hamming!24 hamming!25 hamming!27 hamming!30 hamming!32 hamming!36 ✓

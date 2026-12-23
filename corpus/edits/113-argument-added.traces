@@ -1,0 +1,4 @@
+origin: conformance/notation/O14.core.sl, argument added (seed 651)
+program: 113-argument-added.sl
+runs: every
+trace: out!5 ✓

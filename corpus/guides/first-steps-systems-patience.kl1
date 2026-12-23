@@ -1,0 +1,13 @@
+:- include(host).
+:- data word = confirmed | too_late.
+:- ext says : ch(word).
+
+% Says a word after some milliseconds.
+:- proc after(+snd(host::message), +int, +word, +snd(word)).
+after(K, Ms, Word, C) :- new T : fut(int), host::after(K, Ms, T!), wait(T, _), C ! Word.
+
+main :-
+    host::start(K), new C : ch(word, 2),
+    spawn after(K, 1000, confirmed, C⁺),     % the harbour, which is slow
+    spawn after(K, 100, too_late, C⁺),       % our patience
+    C⁻ ? First, says ! First, C⁻ ? _.

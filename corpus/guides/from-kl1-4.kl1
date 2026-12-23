@@ -1,0 +1,10 @@
+% events: out!50 caught(fail) out!-1 ✓
+:- ext out : ch(int).
+:- proc share(+int, +int).
+share(X, N) :- out ! X div N.
+:- proc guarded(+int, +int).
+guarded(X, N) :- new W : fut(std::outcome), group W! share(X, N), wait(W, O), report(O).
+:- proc report(+std::outcome).
+report(std::done).
+report(std::failed(_)) :- out ! -1.
+main :- guarded(100, 2), guarded(100, 0).

@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 625494, lines exchanged (seed 701)
+program: 122-lines-exchanged.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: outs!{blue} outs!{blue} out!0 ✓

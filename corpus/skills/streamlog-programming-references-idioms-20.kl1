@@ -1,0 +1,42 @@
+% input: answer?"yes"
+% input: host_in?host::rep(0,host::cancelled)
+% input: host_in?host::rep(1,host::done)
+% input: host_in?host::rep(2,host::fired(1000))
+% events: ask!"Lunch?" host_out!host::req(0,host::named_timer(5000,"answer")) answer?"yes" host_out!host::req(1,host::stop_timer("answer")) host_in?host::rep(0,host::cancelled) host_in?host::rep(1,host::done) log!said("yes") ask!"Dinner?" host_out!host::req(2,host::named_timer(300,"answer")) host_in?host::rep(2,host::fired(1000)) caught(fail) log!silent ✓
+:- include(host).
+:- data note = answered(string) | late | off.
+:- data result = said(string) | silent.
+:- ext ask : ch(string), answer : ch(string), log : ch(result).
+
+% The work: here a person who may answer or not.
+:- proc listen(+snd(note)).
+listen(C) :- answer ? A, C ! answered(A).
+
+% The deadline: `late` when the alarm fires, `off` when it was cancelled.
+:- proc deadline(+snd(host::message), +int, +snd(note)).
+deadline(K, Ms, C) :- new F : fut(host::reply), host::alarm(K, Ms, "answer", F!), wait(F, Y), tell(Y, C).
+
+:- proc tell(+host::reply, +snd(note)).
+tell(host::fired(_), C) :- C ! late.
+tell(_, C) :- C ! off.
+
+% Runs in a group: gives the answer if it comes in time, and fails if it does not.
+:- proc question(+snd(host::message), +string, +int, prom(string)).
+question(K, Q, Ms, R) :-
+    ask ! Q, new C : ch(note, 2),
+    spawn listen(C⁺), spawn deadline(K, Ms, C⁺), C⁻ ? N, first(N, C⁻, K, R).
+
+:- proc first(+note, +rcv(note), +snd(host::message), prom(string)).
+first(answered(A), C, K, R) :- host::cancel(K, "answer"), C ? _, R := A.
+first(_, _, _, R) :- 1 = 2, R := "".        % too late: fail, and `listen` is removed
+
+:- proc round(+snd(host::message), +string, +int).
+round(K, Q, Ms) :-
+    new R : fut(string), new W : fut(std::outcome),
+    group W! question(K, Q, Ms, R!), wait(W, O), report(O, R).
+
+:- proc report(+std::outcome, +fut(string)).
+report(std::done, R) :- wait(R, A), log ! said(A).
+report(std::failed(_), _) :- log ! silent.
+
+main :- host::start(K), round(K, "Lunch?", 5000), round(K, "Dinner?", 300).

@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 201
+program: streamlog-programming-references-idioms-9.kl1
+runs: every
+trace: range!{1,2,3,4,5} evens!{2,4} large!yes ✓

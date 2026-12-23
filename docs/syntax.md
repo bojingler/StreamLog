@@ -2529,6 +2529,12 @@ input, and standard input is not read (both since 0.3.41).
   interleavings. Its exploration is incomplete; breadth first, it meets the rounds
   themselves early, and a run that never ends among them is found.
 
+- **More traces than are printed.** The list says so (`(the first 100)`). A run that can show an
+  event any number of times before it ends has traces without end, and then the list says it
+  whatever `--traces` is. (Before 0.4.20 a few of them were printed as if they were all.) The
+  deadlocks, the runs that never end and the exit status are about every run, not only about those
+  whose traces are printed.
+
 Options: `--max-states <n>`, `--traces <n>`, the most traces printed (default 100), and
 `--no-validate`. Status: 0 if every run ends with `✓` or waits at the end of the input,
 without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
@@ -2569,7 +2575,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.19 (alpha), commit 1ff75e6, specification v0.13.11
+streamlog 0.4.20 (alpha), commit 5a3751d, specification v0.13.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

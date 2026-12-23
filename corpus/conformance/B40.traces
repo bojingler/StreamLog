@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v013.txt, case B40
+program: B40.sl
+runs: every
+trace: δ

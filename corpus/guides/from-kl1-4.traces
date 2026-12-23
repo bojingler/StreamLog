@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 97
+program: from-kl1-4.kl1
+runs: every
+trace: out!50 caught(fail) out!-1 ✓

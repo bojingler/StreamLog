@@ -1,0 +1,4 @@
+origin: conformance/contract/cases.txt, case C3
+program: C3.sl
+runs: every
+trace: out!1 out!2 out!3 ✓

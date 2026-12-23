@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 33
+program: streamlog-programming-references-idioms-1.sl
+runs: every
+trace: out!green ✓

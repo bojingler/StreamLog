@@ -1,0 +1,6 @@
+origin: a generated program of tasks with notation, seed 698572, action left out (seed 619)
+program: 106-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: err(fail) ✓

@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-knowledge.md, block at line 140
+program: first-steps-knowledge-today/first-steps-knowledge-today.kl1
+runs: every
+trace: stranded!{"dunn"} onward!{pair("alva",5),pair("brim",5),pair("cray",5),pair("dunn",0),pair("eday",5),pair("fara",5)} ✓

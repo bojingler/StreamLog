@@ -1,0 +1,4 @@
+origin: conformance/notation/O5.sl
+program: O5.sl
+runs: every
+trace: outi!4 outq!5/2 outq!1/2 outi!3 ✓

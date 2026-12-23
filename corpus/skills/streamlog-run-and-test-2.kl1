@@ -1,0 +1,10 @@
+% events: out!1 out!2 out!3 ✓
+:- data msg = item(int) | stop.
+:- ext out : ch(int).
+:- pred item_of(+msg, -int).
+item_of(M, N) :- M = item(N).
+:- proc producer(+ch(msg)).
+producer(C) :- C ! item(1), C ! item(2), C ! item(3), C ! stop.
+:- proc consumer(+ch(msg)).
+consumer(C) :- C ? M, if item_of(M, N) then out ! N, consumer(C) else true.
+main :- new C : ch(msg, 2), spawn producer(C), consumer(C).

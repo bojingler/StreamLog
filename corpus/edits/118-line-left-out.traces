@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G13 with all, line left out (seed 677)
+program: 118-line-left-out.sl
+runs: every
+trace: reportb!{} ✓

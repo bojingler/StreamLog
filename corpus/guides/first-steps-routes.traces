@@ -1,0 +1,6 @@
+origin: docs/guides/first-steps.md, block at line 339
+program: first-steps-routes/first-steps-routes.kl1
+input: ask?trip(alva,eday)
+input: ask?trip(alva,fara)
+runs: every
+trace: ask?trip(alva,eday) best!route(185,cons(alva,cons(dunn,cons(cray,cons(eday,nil))))) ask?trip(alva,fara) best!no_route

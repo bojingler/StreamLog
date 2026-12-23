@@ -1,0 +1,4 @@
+origin: conformance/contract/cases.txt, case C13
+program: C13.sl
+runs: every
+trace: err(closed) ✓

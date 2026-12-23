@@ -1,0 +1,4 @@
+origin: conformance/notation/O18.sl
+program: O18.sl
+runs: every
+trace: out!3 out!1 out!2 out!5 ✓

@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B18, lines exchanged (seed 405)
+program: 060-lines-exchanged.sl
+runs: every
+trace: out!6 ✓

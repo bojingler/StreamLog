@@ -1,0 +1,37 @@
+:- include(host).
+:- ext log : ch(string).
+:- data ask = next(snd(int)).
+
+% The state: outside the workers' groups, and read to its end in a group of its own, since a
+% worker that fails marks this stream.
+:- proc counter(+rcv(ask), +int).
+counter(In, N) :- on In ? M then reply(M, In, N) else true.
+:- proc reply(+ask, +rcv(ask), +int).
+reply(next(R), In, N) :- new W : fut(std::outcome), group W! give(R, N), wait(W, _), counter(In, N + 1).
+:- proc give(+snd(int), +int).
+give(R, N) :- R ! N.
+
+:- proc serve(+snd(host::order), +snd(ask)).
+serve(L, S) :- host::accept(L, 0, X), take(X, L, S).
+:- proc take(+host::link, +snd(host::order), +snd(ask)).
+take(host::link(C, _), L, S) :- new W : fut(std::outcome), group W! worker(C, S), serve(L, S).
+take(host::no_link(_), L, S) :- serve(L, S).
+
+% One connection: a line, its answer, and again. It ends when the other side has finished, is
+% silent for a minute, or is gone.
+:- proc worker(+snd(host::order), +snd(ask)).
+worker(C, S) :- host::receive_line(C, 60000, Y), heard(Y, C, S).
+:- proc heard(+host::reply, +snd(host::order), +snd(ask)).
+heard(Y, C, S) :- if host::text(T) = Y then number(T, C, S) else true.
+:- proc number(+string, +snd(host::order), +snd(ask)).
+number(T, C, S) :-
+    new R : ch(int, 1), S ! next(R⁺), R⁻ ? N, once line(N, T, A),
+    host::send_line(C, A, 60000, _), worker(C, S).
+:- pred line(+int, +string, -string).
+line(N, T, A) :- string::of_int(N, D), string::concat(D, " ", P), string::concat(P, T, A).
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
+:- proc begin(+host::link).
+begin(host::no_link(_)) :- log ! "cannot listen".
+begin(host::link(L, A)) :-
+    log ! A, new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).

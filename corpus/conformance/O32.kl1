@@ -1,0 +1,20 @@
+% case: O32
+% A clause set over the messages of a server. A condition binds a channel out of a message
+% (`withdraw(N, C)`), a guard compares, and a guard calls a declared predicate.
+% events: out!paid(30) out!refused(30) out!paid(0) ✓
+:- data reply = paid(int) | refused(int).
+:- data request = deposit(int) | withdraw(int, ch(reply)) | close.
+:- ext out : ch(reply).
+:- pred covers(+int, +int).
+covers(B, N) :- N =< B.
+:- proc account(+ch(request), +int).
+account(In, B) :- In ? R, serve(R, In, B).
+:- proc serve(+request, +ch(request), +int).
+serve(deposit(N), In, B) :- account(In, B + N).
+serve(withdraw(N, C), In, B) :- covers(B, N) | C ! paid(B - N), account(In, B - N).
+serve(withdraw(_, C), In, B) :- C ! refused(B), account(In, B).
+serve(close, _, _).
+main :- new Bank : ch(request, 4), spawn account(Bank, 0), new R : ch(reply, 1),
+    Bank ! deposit(60), Bank ! withdraw(30, R), R ? A, out ! A,
+    Bank ! withdraw(40, R), R ? B, out ! B,
+    Bank ! withdraw(30, R), R ? C, out ! C, Bank ! close.

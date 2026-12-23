@@ -1,0 +1,8 @@
+% events: out!32 ✓
+:- ext out : ch(int).
+:- proc tree(+int, prom(int)).
+tree(0, Sum) :- Sum := 1.
+tree(D, Sum) :- new L : fut(int), new R : fut(int),
+    spawn tree(D - 1, L!), spawn tree(D - 1, R!),
+    wait(L, A), wait(R, B), Sum := A + B.
+main :- new F : fut(int), spawn tree(5, F!), wait(F, S), out ! S.

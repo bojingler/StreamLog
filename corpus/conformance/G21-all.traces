@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G21 with all
+program: G21-all.sl
+runs: every
+trace: reports!{"B","Z"} ✓

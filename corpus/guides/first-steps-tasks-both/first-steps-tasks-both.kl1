@@ -1,0 +1,15 @@
+% events: best!route(185,cons(alva,cons(dunn,cons(cray,cons(eday,nil))))) best!route(160,cons(eday,cons(alva,cons(brim,nil)))) ✓
+
+:- include("network.kl1").
+:- data answer = route(int, list(port)) | no_route.
+:- ext best : ch(answer).
+
+:- proc quickest(+port, +port, prom(answer)).
+quickest(From, To, Found) :-
+    S = all(route(M, Ports) : way(From, To, [From], M, Ports)),
+    if set::min(S, Best) then Found := Best else Found := no_route.
+
+main :-
+    new A : fut(answer), new B : fut(answer),
+    spawn quickest(alva, eday, A!), spawn quickest(eday, brim, B!),
+    wait(A, X), best ! X, wait(B, Y), best ! Y.

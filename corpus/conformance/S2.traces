@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S2
+program: S2.sl
+input: go?7
+runs: every
+trace: err(fail) err(poisoned(fail)) go?7 out!7 ✓

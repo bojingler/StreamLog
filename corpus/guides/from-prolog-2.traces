@@ -1,0 +1,4 @@
+origin: docs/guides/from-prolog.md, block at line 64
+program: from-prolog-2.kl1
+runs: every
+trace: out!cons(1,cons(2,cons(3,nil))) ways!{halves(nil,cons(1,cons(2,nil))),halves(cons(1,nil),cons(2,nil)),halves(cons(1,cons(2,nil)),nil)} ✓

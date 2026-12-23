@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-systems.md, block at line 218
+program: first-steps-systems-harbour/first-steps-systems-harbour.kl1
+runs: every
+trace: host_out!host::req(0,host::open_listener("127.0.0.1:7000"))

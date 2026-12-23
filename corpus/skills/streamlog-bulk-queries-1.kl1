@@ -1,0 +1,26 @@
+% input: req?add(a,b)
+% input: req?add(b,c)
+% input: req?ask(a)
+% input: req?drop(a,b)
+% input: req?ask(a)
+% input: req?stop
+% events: req?add(a,b) req?add(b,c) req?ask(a) reach!{b,c} req?drop(a,b) req?ask(a) reach!{} req?stop ✓
+:- data node = a | b | c.
+:- data request = add(node, node) | drop(node, node) | ask(node) | stop.
+:- ext req : ch(request).
+:- ext reach : ch(set(node)).
+
+:- pred link(+set(pair(node, node)), -node, -node).
+link(E, X, Y) :- member(pair(X, Y), E).
+link(E, X, Y) :- member(pair(X, Z), E), link(E, Z, Y).
+
+:- proc service(+set(pair(node, node))).
+service(E) :- req ? R, serve(R, E).
+
+:- proc serve(+request, +set(pair(node, node))).
+serve(add(X, Y), E) :- once set::insert(pair(X, Y), E, F), service(F).
+serve(drop(X, Y), E) :- once set::insert(pair(X, Y), {}, D), once set::diff(E, D, F), service(F).
+serve(ask(X), E) :- S = @gpu all(Y : link(E, X, Y)), reach ! S, service(E).
+serve(stop, _).
+
+main :- service({}).

@@ -1,0 +1,4 @@
+origin: conformance/bulk/G10.sl with all
+program: G10-all.sl
+runs: every
+trace: err(fail) err(poisoned(fail)) ✓

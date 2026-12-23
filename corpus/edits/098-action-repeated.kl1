@@ -1,0 +1,8 @@
+% input: inp?5
+% input: inp 6
+% events: inp?5 out!5 inp?6 out!6
+:- ext inp : ch(int).
+:- ext out : ch(int).
+:- proc loop(+int).
+loop(N) :- inp ? X, out ! X, out ! X, loop(N).
+main :- loop(0).

@@ -1,0 +1,5 @@
+origin: conformance/bulk/G32.sl with all
+program: G32-all.sl
+runs: some
+because: one of its runs has more than 30000 steps
+begins: report!{b,c}

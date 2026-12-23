@@ -1,0 +1,4 @@
+origin: examples/knowledge/points-to.kl1
+program: points-to/points-to.kl1
+runs: every
+trace: points!{pair("a","o1"),pair("b","o2"),pair("c","o1"),pair("d","o2"),pair("e","o3"),pair("x","o2")} x!{"o2"} ✓

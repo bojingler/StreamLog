@@ -1,0 +1,8 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 604
+program: streamlog-programming-references-idioms-20.kl1
+input: answer?"yes"
+input: host_in?host::rep(0,host::cancelled)
+input: host_in?host::rep(1,host::done)
+input: host_in?host::rep(2,host::fired(1000))
+runs: every
+trace: ask!"Lunch?" host_out!host::req(0,host::named_timer(5000,"answer")) answer?"yes" host_out!host::req(1,host::stop_timer("answer")) host_in?host::rep(0,host::cancelled) host_in?host::rep(1,host::done) log!said("yes") ask!"Dinner?" host_out!host::req(2,host::named_timer(300,"answer")) host_in?host::rep(2,host::fired(1000)) caught(fail) log!silent ✓

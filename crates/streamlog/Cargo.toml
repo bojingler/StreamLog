@@ -29,3 +29,7 @@ streamlog-psi.workspace = true
 streamlog-pim.workspace = true
 streamlog-delta.workspace = true
 streamlog-devices.workspace = true
+
+[dev-dependencies]
+# The edits of the compatibility corpus (tests/corpus).
+streamlog-gen.workspace = true

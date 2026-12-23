@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 443, action repeated (seed 512)
+program: 084-action-repeated.sl
+runs: every
+trace: stuck!{dot,eve} out!2 out!2 out!11 out!6 ✓

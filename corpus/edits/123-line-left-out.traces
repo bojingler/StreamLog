@@ -1,0 +1,4 @@
+origin: conformance/notation/O32.kl1, line left out (seed 702)
+program: 123-line-left-out.kl1
+runs: every
+trace: out!paid(30) out!paid(0) ✓

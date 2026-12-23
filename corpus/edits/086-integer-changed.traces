@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 129567, integer changed (seed 526)
+program: 086-integer-changed.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!2 out!2 out!2 out!0 outc!red out!0 outc!green ✓

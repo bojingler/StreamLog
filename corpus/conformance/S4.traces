@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S4
+program: S4.sl
+input: go?7
+runs: every
+trace: go?7 out!7 ✓

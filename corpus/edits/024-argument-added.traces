@@ -1,0 +1,7 @@
+origin: a generated program of tasks with notation, seed 540094, argument added (seed 172)
+program: 024-argument-added.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!0 out!2 inp?41 out!1 out!0 ✓
+trace: out!2 out!0 inp?41 out!1 out!0 ✓

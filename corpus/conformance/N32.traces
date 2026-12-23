@@ -1,0 +1,4 @@
+origin: conformance/static/N32.sl
+program: N32.sl
+runs: every
+trace: ✓

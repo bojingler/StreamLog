@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 972069, line left out (seed 1115)
+program: 169-line-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!0 out!0 out!3 out!0 out!3 out!0 ✓

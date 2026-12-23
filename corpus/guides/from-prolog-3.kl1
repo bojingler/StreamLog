@@ -1,0 +1,6 @@
+% events: out!15511210043330985984000000 ✓
+:- ext out : ch(int).
+:- pred fact(+int, -int).
+fact(0, 1).
+fact(N, F) :- N > 0, fact(N - 1, G), F = N * G.
+main :- once fact(25, F), out ! F.

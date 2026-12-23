@@ -1,0 +1,4 @@
+origin: conformance/static/N25.sl
+program: N25.sl
+runs: every
+trace: ✓

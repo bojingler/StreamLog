@@ -1,0 +1,12 @@
+% case: O42
+% Accepted (§1.1, L2): a program that includes `listkit` uses its public names, and may declare names in
+% the namespace of a module that it does not include, and in one of a module that may come later.
+% events: out!3 out!7 out!9 ✓
+:- include(listkit).
+:- ext out : ch(int).
+:- pred mapkit::get(-int).
+mapkit::get(7).
+:- pred graphkit::first(-int).
+graphkit::first(9).
+main :- once listkit::length([1, 2, 3], N), out ! N, once mapkit::get(X), out ! X,
+    once graphkit::first(Y), out ! Y.

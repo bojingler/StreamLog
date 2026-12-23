@@ -1,0 +1,28 @@
+% The Towers of Hanoi: the moves that bring N disks from peg a to peg c, one disk at a
+% time and never a larger disk on a smaller one. The procedure reports each move as it
+% makes it; a pure predicate counts them by the same recursion, 2^N - 1.
+%
+%   echo "disks 10" | streamlog run examples/hanoi.kl1
+%
+% input: disks?3
+% events: disks?3 step!mv(a,c) step!mv(a,b) step!mv(c,b) step!mv(a,c) step!mv(b,a) step!mv(b,c) step!mv(a,c) moves!7
+
+:- data peg = a | b | c.
+:- data move = mv(peg, peg).
+:- ext disks : ch(int).
+:- ext step : ch(move).
+:- ext moves : ch(int).
+
+:- proc hanoi(+int, +peg, +peg, +peg).
+hanoi(N, From, To, Via) :-
+    if N > 0 then hanoi(N - 1, From, Via, To), step ! mv(From, To), hanoi(N - 1, Via, To, From)
+    else true.
+
+:- pred count(+int, -int).
+count(N, M) :- N == 0, M = 0.
+count(N, M) :- N > 0, count(N - 1, K), M = 2 * K + 1.
+
+:- proc serve(+int).
+serve(Z) :- disks ? N, hanoi(N, a, c, b), once count(N, M), moves ! M, serve(Z).
+
+main :- serve(0).

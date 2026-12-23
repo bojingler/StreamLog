@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 184427, line left out (seed 655)
+program: 115-line-left-out.kl1
+runs: every
+trace: out!3 many0!{"a","b","é"} many0!{"a","b","é"} many0!{} lists0!cons("é",cons("b",cons("a",nil))) lists0!cons("a",cons("b",cons("é",nil))) out!1 out!0 out!1 one0!"b" many0!{"a","b","é"} out!3 many1!{some({""}),some({"","a"}),some({"","ab"})} many1!{some({""}),some({"","a"})} many1!{some({"","ab"})} lists1!cons(some({"","ab"}),cons(some({"","a"}),cons(some({""}),nil))) lists1!cons(some({""}),cons(some({"","a"}),cons(some({"","ab"}),nil))) parts1_1_0!{{""},{"","a"},{"","ab"}} out!2 out!1 one1!some({""}) many1!{none,some({""}),some({"","a"})} ✓

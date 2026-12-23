@@ -1,0 +1,7 @@
+origin: a generated program of tasks with ends and groups, seed 197021, argument added (seed 230)
+program: 031-argument-added.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!1 outq!1 out!0 out!2 err(fail) out!0 ✓
+trace: out!1 outq!1 out!0 out!2 out!0 err(fail) ✓

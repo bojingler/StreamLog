@@ -1,0 +1,25 @@
+origin: a generated program of tasks with ends and groups, seed 558077, lines exchanged (seed 976)
+program: 150-lines-exchanged.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: caught(closed) caught(fail) err(fail) outo!std::failed(std::fail) err(closed) ✓
+trace: caught(closed) caught(fail) outo!std::failed(std::fail) err(closed) err(fail) ✓
+trace: caught(closed) caught(fail) outo!std::failed(std::fail) err(fail) err(closed) ✓
+trace: caught(closed) err(fail) caught(fail) outo!std::failed(std::fail) err(closed) ✓
+trace: caught(fail) caught(closed) err(fail) outo!std::failed(std::fail) err(closed) ✓
+trace: caught(fail) caught(closed) outo!std::failed(std::fail) err(closed) err(fail) ✓
+trace: caught(fail) caught(closed) outo!std::failed(std::fail) err(fail) err(closed) ✓
+trace: caught(fail) err(fail) caught(closed) outo!std::failed(std::fail) err(closed) ✓
+trace: caught(fail) err(fail) outo!std::failed(std::fail) caught(closed) err(closed) ✓
+trace: caught(fail) err(fail) outo!std::failed(std::fail) err(closed) caught(closed) ✓
+trace: caught(fail) outo!std::failed(std::fail) caught(closed) err(closed) err(fail) ✓
+trace: caught(fail) outo!std::failed(std::fail) caught(closed) err(fail) err(closed) ✓
+trace: caught(fail) outo!std::failed(std::fail) err(closed) caught(closed) err(fail) ✓
+trace: caught(fail) outo!std::failed(std::fail) err(closed) err(fail) caught(closed) ✓
+trace: caught(fail) outo!std::failed(std::fail) err(fail) caught(closed) err(closed) ✓
+trace: caught(fail) outo!std::failed(std::fail) err(fail) err(closed) caught(closed) ✓
+trace: err(fail) caught(closed) caught(fail) outo!std::failed(std::fail) err(closed) ✓
+trace: err(fail) caught(fail) caught(closed) outo!std::failed(std::fail) err(closed) ✓
+trace: err(fail) caught(fail) outo!std::failed(std::fail) caught(closed) err(closed) ✓
+trace: err(fail) caught(fail) outo!std::failed(std::fail) err(closed) caught(closed) ✓

@@ -1,0 +1,4 @@
+% Part of case O38, included by O38.sl twice. It includes O38-area.sl, which includes this
+% file again.
+:- include("O38-area.sl").
+:- data shape = square(int) | rect(int, int).

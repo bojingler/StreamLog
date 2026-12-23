@@ -1,0 +1,25 @@
+% events: alone!{cid} heads!{pair(lab,3),pair(shop,1)} costs!{pair(lab,120),pair(shop,35)} ✓
+:- data person = ann | bob | cid | dot.
+:- data dept = lab | shop.
+:- ext alone : ch(set(person)).
+:- ext heads : ch(set(pair(dept, int))).
+:- ext costs : ch(set(pair(dept, int))).
+:- table dept(-dept) = {(lab), (shop)}.
+:- table works(-person, -dept) = {(ann, lab), (bob, lab), (cid, shop), (dot, lab)}.
+:- table pay(-person, -int) = {(ann, 40), (bob, 40), (cid, 35), (dot, 40)}.
+
+:- pred colleague(-person).
+colleague(X) :- works(X, D), works(Y, D), X \== Y.
+:- pred works_alone(-person).
+works_alone(X) :- works(X, _), not colleague(X).
+
+:- pred head_count(-dept, -int).
+head_count(D, N) :- dept(D), N = count{X | works(X, D)}.
+:- pred earns(-dept, -person, -int).
+earns(D, X, P) :- works(X, D), pay(X, P).
+:- pred cost(-dept, -int).
+cost(D, S) :- dept(D), S = sum{P, X | earns(D, X, P)}.
+
+main :- A = tabled all(X : works_alone(X)), alone ! A,
+    H = tabled all(pair(D, N) : head_count(D, N)), heads ! H,
+    C = @gpu all(pair(D, S) : cost(D, S)), costs ! C.

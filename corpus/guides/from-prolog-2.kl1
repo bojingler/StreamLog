@@ -1,0 +1,10 @@
+% events: out!cons(1,cons(2,cons(3,nil))) ways!{halves(nil,cons(1,cons(2,nil))),halves(cons(1,nil),cons(2,nil)),halves(cons(1,cons(2,nil)),nil)} ✓
+:- include(listkit).
+:- data halves = halves(list(int), list(int)).
+:- ext out : ch(list(int)).
+:- ext ways : ch(set(halves)).
+:- pred app(+list(int), +list(int), -list(int)).
+app([], M, M).
+app([H | T], M, [H | U]) :- app(T, M, U).
+main :- once app([1, 2], [3], L), out ! L,
+    S = all(halves(X, Y) : listkit::split(X, Y, [1, 2])), ways ! S.

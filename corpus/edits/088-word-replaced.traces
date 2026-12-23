@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G6 with tabled all, word replaced (seed 548)
+program: 088-word-replaced.sl
+runs: every
+trace: report!{} ✓

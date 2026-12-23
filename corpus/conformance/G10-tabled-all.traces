@@ -1,0 +1,4 @@
+origin: conformance/bulk/G10.sl with tabled all
+program: G10-tabled-all.sl
+runs: every
+trace: err(fail) err(poisoned(fail)) ✓

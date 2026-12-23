@@ -89,7 +89,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.19`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
+Version `0.4.20`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
 TCP, two servers and a repaired host library, which `0.4.7` brought, and without a crash that `0.3.0`,
 `0.4.0` and `0.4.7` have (CHANGELOG). It implements specification v0.13.11: its
 checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
@@ -573,6 +573,7 @@ the same commit as what they describe.
 | `crates/streamlog` | The command line |
 | `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
+| `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every later version is held; a trial recording until Beta; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |

@@ -1,0 +1,20 @@
+% events: says!booked(4) says!full(4) says!booked(0) δ
+
+:- data reply = booked(int) | full(int).
+:- data request = book(int, ch(reply)).
+:- ext says : ch(reply).
+
+% The desk: it owns the number of free seats.
+:- proc desk(+ch(request), +int).
+desk(In, Free) :- In ? R, serve(R, In, Free).
+
+:- proc serve(+request, +ch(request), +int).
+serve(book(N, Back), In, Free) :- N =< Free | Back ! booked(Free - N), desk(In, Free - N).
+serve(book(_, Back), In, Free) :- Back ! full(Free), desk(In, Free).
+
+main :-
+    new Desk : ch(request, 8), spawn desk(Desk, 10),
+    new Back : ch(reply, 1),
+    Desk ! book(6, Back), Back ? A, says ! A,
+    Desk ! book(5, Back), Back ? B, says ! B,
+    Desk ! book(4, Back), Back ? C, says ! C.

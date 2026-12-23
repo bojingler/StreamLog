@@ -1,0 +1,4 @@
+origin: conformance/static/N52-all.sl
+program: N52-all.sl
+runs: none
+because: no run shows anything or ends within 5000 steps

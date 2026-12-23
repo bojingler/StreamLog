@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 554
+program: streamlog-programming-references-idioms-19.kl1
+runs: every
+trace: report!ok(4,25) caught(fail) report!failed(0) report!ok(5,20) ✓

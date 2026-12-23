@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 705
+program: syntax-7/syntax-7.kl1
+runs: every
+trace: size!3 ends!{c} low!3 say!"small" ✓

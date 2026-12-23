@@ -1,0 +1,4 @@
+origin: examples/knowledge/vulnerable.kl1
+program: vulnerable/vulnerable.kl1
+runs: every
+trace: report!{pair("CLI","ADV-1"),pair("CLI","ADV-2"),pair("Nightly","ADV-2"),pair("Web Shop","ADV-1")} ✓

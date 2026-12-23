@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S4, action left out (seed 1054)
+program: 160-action-left-out.sl
+input: go?7
+runs: every
+trace: go?7 out!7 ✓

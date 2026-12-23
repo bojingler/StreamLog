@@ -1,0 +1,8 @@
+origin: a generated program of tasks with ends and groups, seed 451082, integer changed (seed 493)
+program: 080-integer-changed.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: caught(fail) err(fail) outo!std::failed(std::fail) ✓
+trace: caught(fail) outo!std::failed(std::fail) err(fail) ✓
+trace: err(fail) caught(fail) outo!std::failed(std::fail) ✓

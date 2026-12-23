@@ -1,0 +1,5 @@
+origin: conformance/contract/C7.sl
+program: C7.sl
+input: go?4
+runs: every
+trace: err(fail) go?4 out!4 ✓

@@ -1,0 +1,7 @@
+origin: examples/ring.kl1
+program: ring.kl1
+input: size?10
+input: rounds?3
+runs: some
+because: it has more than 30000 states
+trace: size?10 rounds?3 hops!30 ✓

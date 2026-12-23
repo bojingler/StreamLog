@@ -1,0 +1,6 @@
+origin: examples/pipeline.kl1
+program: pipeline.kl1
+input: size?300
+runs: some
+because: one of its runs has more than 30000 steps
+trace: size?300 squares!9045050 digits!5612 ✓

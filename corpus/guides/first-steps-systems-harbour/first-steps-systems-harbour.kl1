@@ -1,0 +1,57 @@
+:- include(host).
+:- include("sailing.kl1").
+:- data note = listening(string) | open(int) | closed(int, std::outcome) | cannot(host::reply).
+:- ext log : ch(note), cancel : ch(pair(string, string)).
+
+% ---- What is cancelled: one task holds the set and gives it to whoever asks. ----
+:- data word = cancelled(pair(string, string)) | which(snd(set(pair(string, string)))).
+
+:- proc board(+rcv(word), +set(pair(string, string))).
+board(In, Off) :- In ? W, heard(W, In, Off).
+
+:- proc heard(+word, +rcv(word), +set(pair(string, string))).
+heard(cancelled(Ferry), In, Off) :- once set::insert(Ferry, Off, New), board(In, New).
+heard(which(Back), In, Off) :- Back ! Off, board(In, Off).
+
+% The harbour master, on standard input.
+:- proc master(+snd(word)).
+master(Board) :- cancel ? Ferry, Board ! cancelled(Ferry), master(Board).
+
+% ---- One caller: a line with a port, a line with the ports one can get to. ----
+:- proc caller(+snd(host::order), +snd(word)).
+caller(Line, Board) :- host::receive_line(Line, 60000, Y), answer(Y, Line, Board).
+
+:- proc answer(+host::reply, +snd(host::order), +snd(word)).
+answer(host::text(X), Line, Board) :-
+    once port(X), new Back : ch(set(pair(string, string)), 1), Board ! which(Back⁺), Back⁻ ? Off,
+    S = @gpu all(Y : reach(Off, X, Y)), once set::to_list(S, L), once joined(L, T),
+    host::send_line(Line, T, 60000, _), caller(Line, Board).
+answer(_, _, _).
+
+:- pred joined(+list(string), -string).
+joined([], "nowhere").
+joined([X], X).
+joined([X, Y | Rest], T) :-
+    joined([Y | Rest], T1), string::concat(X, " ", X1), string::concat(X1, T1, T).
+
+% ---- The door: every caller in a group of its own. ----
+:- proc door(+snd(host::order), +snd(word), +int).
+door(Listener, Board, N) :- host::accept(Listener, 0, X), enter(X, Listener, Board, N).
+
+:- proc enter(+host::link, +snd(host::order), +snd(word), +int).
+enter(host::link(Line, _), Listener, Board, N) :-
+    log ! open(N), new W : fut(std::outcome), group W! caller(Line, Board),
+    spawn watch(W, N), door(Listener, Board, N + 1).
+enter(host::no_link(Why), _, _, _) :- log ! cannot(Why).
+
+:- proc watch(+fut(std::outcome), +int).
+watch(W, N) :- wait(W, O), log ! closed(N, O).
+
+% ---- Start. ----
+:- proc begin(+host::link).
+begin(host::no_link(Why)) :- log ! cannot(Why).
+begin(host::link(Listener, Address)) :-
+    log ! listening(Address), new Board : ch(word, 16),
+    spawn board(Board⁻, {}), spawn master(Board⁺), door(Listener, Board⁺, 1).
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).

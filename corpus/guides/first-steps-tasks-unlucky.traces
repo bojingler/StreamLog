@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-tasks.md, block at line 253
+program: first-steps-tasks-unlucky/first-steps-tasks-unlucky.kl1
+runs: every
+trace: err(fail) err(poisoned(fail)) ✓

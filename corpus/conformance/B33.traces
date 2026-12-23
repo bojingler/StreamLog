@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v012.txt, case B33
+program: B33.sl
+runs: every
+trace: out!6 out!3 ✓

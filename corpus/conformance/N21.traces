@@ -1,0 +1,4 @@
+origin: conformance/static/N21.sl
+program: N21.sl
+runs: every
+trace: ✓

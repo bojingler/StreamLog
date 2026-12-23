@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-systems.md, block at line 78
+program: first-steps-systems-guarded/first-steps-systems-guarded.kl1
+runs: every
+trace: says!minutes(185) caught(fail) says!no_answer(std::fail) says!minutes(170) ✓

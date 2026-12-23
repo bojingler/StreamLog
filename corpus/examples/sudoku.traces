@@ -1,0 +1,14 @@
+origin: examples/sudoku.kl1
+program: sudoku.kl1
+input: given "530678912"
+input: given "672195348"
+input: given "190342567"
+input: given "859761423"
+input: given "426053791"
+input: given "713924856"
+input: given "961530284"
+input: given "287419635"
+input: given "345286170"
+runs: some
+because: one of its runs has more than 30000 steps
+trace: given?"530678912" given?"672195348" given?"190342567" given?"859761423" given?"426053791" given?"713924856" given?"961530284" given?"287419635" given?"345286170" line!534678912 line!672195348 line!198342567 line!859761423 line!426853791 line!713924856 line!961537284 line!287419635 line!345286179 ✓

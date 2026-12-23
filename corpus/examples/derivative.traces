@@ -1,0 +1,4 @@
+origin: examples/derivative.kl1
+program: derivative.kl1
+runs: every
+trace: derivative!add(mul(num(3),pow(x,2)),num(2)) derivative!mul(num(2),x) ✓

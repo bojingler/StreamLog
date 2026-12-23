@@ -1,0 +1,18 @@
+% events: out!2 out!3 out!5 out!7 out!11 out!13 out!17 out!19 out!23 out!29 ✓
+:- data msg = num(int) | stop.
+:- ext out : ch(int).
+:- proc gen(+int, +int, +ch(msg)).
+gen(N, Max, C) :- N < Max | C ! num(N), gen(N + 1, Max, C).
+gen(_, _, C) :- C ! stop.
+:- proc filter(+int, +ch(msg), +ch(msg)).
+filter(P, In, Out) :- In ? M, filt(M, P, In, Out).
+:- proc filt(+msg, +int, +ch(msg), +ch(msg)).
+filt(num(N), P, In, Out) :- N mod P == 0 | filter(P, In, Out).
+filt(num(N), P, In, Out) :- Out ! num(N), filter(P, In, Out).
+filt(stop, _, _, Out) :- Out ! stop.
+:- proc sift(+ch(msg)).
+sift(In) :- In ? M, sift1(M, In).
+:- proc sift1(+msg, +ch(msg)).
+sift1(num(P), In) :- out ! P, new Out : ch(msg, 4), spawn filter(P, In, Out), sift(Out).
+sift1(stop, _).
+main :- new C : ch(msg, 4), spawn gen(2, 30, C), sift(C).

@@ -1,0 +1,4 @@
+origin: conformance/spawn/S7.sl with all
+program: S7-all.sl
+runs: every
+trace: err(fail) err(poisoned(fail)) ✓

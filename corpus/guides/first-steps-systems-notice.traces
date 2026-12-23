@@ -1,0 +1,5 @@
+origin: docs/guides/first-steps-systems.md, block at line 133
+program: first-steps-systems-notice/first-steps-systems-notice.kl1
+input: host_in?host::rep(0,host::text("No ferries on Sunday.\n"))
+runs: every
+trace: host_out!host::req(0,host::read("notice.txt")) host_in?host::rep(0,host::text("No ferries on Sunday.\n")) says!"No ferries on Sunday.\n" ✓

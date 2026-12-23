@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G9 with all
+program: G9-all.sl
+runs: every
+trace: err(fail) ✓

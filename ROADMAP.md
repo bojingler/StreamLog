@@ -581,9 +581,10 @@ No new form. What cannot be changed after Beta is decided and written down.
   and the interface of the standard library. The document is written and checked against the
   implementation (*What is normative, and what is promised*); the forms that the parsers read by
   accident are refused since 0.4.17.
-- **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
-  three releases above, the programs of the skills, and a fixed sample of accepted fuzz
-  edits, each with its verdict and its traces.
+- **A compatibility corpus**: the conformance suite, the programs of the three releases above,
+  those of the skills and the guides, and a fixed sample of accepted fuzz edits, each with its
+  verdict and its traces. The recorder, the test and a trial recording are there since 0.4.20
+  (`corpus/README.md`). At Beta it is recorded once more, after the specification is closed.
 - **A guide** that leads from the first program to the programs of each release. It is
   written: `docs/guides/first-steps.md`, in four parts, and the test suite runs its programs
   and commands (0.4.19).
@@ -602,7 +603,8 @@ Beta is declared when all of this holds:
    and the machines implement those rules stays a matter of tests: the conformance suite,
    validation after every transition, runs compared with the reference machine, fuzzing.
 4. **Meaning kept, by test.** Every later version must accept each program of the corpus
-   and run it only to traces that its record admits. With it, a written policy: after Beta
+   and run it only to traces that its record admits (`cargo test -p streamlog --test corpus`);
+   programs may be added to the corpus, and none is taken away. With it, a written policy: after Beta
    only conservative extensions; a fix that refuses a program accepted before is made only
    for soundness, and is announced as such.
 5. **Platforms.** macOS on Apple silicon, Linux and Windows verified. Each GPU device is

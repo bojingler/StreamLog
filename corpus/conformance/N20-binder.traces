@@ -1,0 +1,4 @@
+origin: conformance/static/N20-binder.sl
+program: N20-binder.sl
+runs: every
+trace: ✓

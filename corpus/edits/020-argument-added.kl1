@@ -1,0 +1,27 @@
+% case: O43
+% Accepted: `host::reply` is an open type, so the clauses end with one for the cases that may come later, and
+% that clause is not refused as one that can never apply where all of today's cases stand before it.
+% `host::link` is closed: its two cases are all there will be. A predicate needs no such clause, since a call
+% that no clause matches fails.
+% events: out!"other" out!"none" ✓
+:- include(host).
+:- ext out : ch(string).
+:- proc say(+host::reply).
+say(host::time(_)) :- out ! "time".
+say(host::fired(_)) :- out ! "fired".
+say(host::number(_)) :- out ! "number".
+say(host::strings(_)) :- out ! "strings".
+say(host::text(_)) :- out ! "text".
+say(host::unset) :- out ! "unset".
+say(host::done) :- out ! "done".
+say(host::failed(_)) :- out ! "failed".
+say(host::cancelled) :- out ! "cancelled".
+say(host::late) :- out ! "late".
+say(host::ended) :- out ! "other".
+say(_) :- out ! "later".
+:- proc open(+host::link).
+open(host::link(_, _)) :- out ! "open".
+open(host::no_link(_)) :- out ! "none".
+:- pred when(+set(pair(int, list(int))), +host::reply, -int).
+when(_, host::time(T), T).
+main :- say(host::ended), open(host::no_link(host::late)), if when({pair(1, [1])}, host::late, _) then true else true.

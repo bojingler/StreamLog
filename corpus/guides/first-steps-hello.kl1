@@ -1,0 +1,3 @@
+% One message to the outside.
+:- ext out : ch(string).
+main :- out ! "hello".

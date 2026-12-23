@@ -1,0 +1,5 @@
+origin: examples/knowledge/exposure.kl1
+program: exposure.kl1
+input: net?run(5, 3, 8, 5, 1)
+runs: every
+trace: net?run(5,3,8,5,1) beat!seen(1,9,15) beat!seen(2,9,6) beat!seen(3,6,9) beat!seen(4,6,9) beat!seen(5,15,12) done!5 ✓

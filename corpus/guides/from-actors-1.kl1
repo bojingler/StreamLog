@@ -1,0 +1,13 @@
+% events: out!8 ✓
+:- data req = add(int) | get(ch(int)) | stop.
+:- ext out : ch(int).
+:- proc counter(+ch(req), +int).
+counter(In, N) :- In ? R, serve(R, In, N).
+:- proc serve(+req, +ch(req), +int).
+serve(add(K), In, N) :- counter(In, N + K).
+serve(get(Back), In, N) :- Back ! N, counter(In, N).
+serve(stop, _, _).
+main :- new In : ch(req, 4), spawn counter(In, 0),
+    In ! add(5), In ! add(3),
+    new Back : ch(int, 1), In ! get(Back), Back ? V, out ! V,
+    In ! stop.

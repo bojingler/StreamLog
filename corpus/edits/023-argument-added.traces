@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G3 with @gpu all, argument added (seed 171)
+program: 023-argument-added.sl
+runs: every
+trace: report!{} ✓

@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 157, line left out (seed 1117)
+program: 171-line-left-out.kl1
+runs: every
+trace: err(fail) ✓

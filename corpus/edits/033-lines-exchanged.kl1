@@ -1,0 +1,9 @@
+% events: out!{a,b,c,d} out!{a,b,c,d} ✓
+:- data node = a | b | c | d.
+:- ext out : ch(set(node)).
+:- pred path(-node, -node).
+:- table edge(-node, -node) = {(a, b), (b, c), (c, a), (c, d)}.
+path(X, Y) :- edge(X, Y).
+path(X, Y) :- path(X, Z), edge(Z, Y).
+main :- S = tabled all(Y : path(b, Y)), out ! S,
+    T = @gpu all(Y : path(a, Y)), out ! T.

@@ -1,0 +1,10 @@
+:- table port(-string) from "ports.tsv".
+:- table ferry(-string, -string, -int) from "ferries.tsv".
+
+% The ferries that sail when those in Off are cancelled.
+:- pred sails(+set(pair(string, string)), -string, -string).
+sails(Off, X, Y) :- ferry(X, Y, _), not member(pair(X, Y), Off).
+
+:- pred reach(+set(pair(string, string)), -string, -string).
+reach(Off, X, Y) :- sails(Off, X, Y).
+reach(Off, X, Z) :- reach(Off, X, Y), sails(Off, Y, Z).

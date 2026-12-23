@@ -1,0 +1,103 @@
+% The agent of the ROADMAP's *Outlook*: a model proposes, facts and rules decide, tasks
+% act, knowledge changes, and the run replays.
+%
+% The model is a stand-in: its proposals come as input lines on `propose`, each the call of
+% a tool: who asks, what, on which system. Nothing is done because the model said so. Every
+% proposal is a bulk query over the facts and the rules, against the memberships the agent
+% holds at that moment: the set of its reasons to refuse. A refusal names them, so that the
+% model can propose something else; `streamlog explain agent.kl1 'affected("db", "billing")'`
+% shows why a change of the database reaches billing.
+% An allowed call runs as a group of its own (specification v0.13): if the tool fails, the
+% group's outcome says so, and the agent rolls the change back instead of reporting it
+% done. The failure stays in the group, and the promise of the outcome cannot be lost
+% (Theorem 3). What a tool did comes back as knowledge: whoever is granted access to a
+% system joins its team, and the next proposals are decided on that.
+%
+% alice may not upgrade the web front end, whose team is not hers; bob may. alice may not
+% upgrade the database while billing, which depends on it, is frozen. Her upgrade of the
+% cache fails in the tool and is rolled back. carol may not rotate the cache's key until
+% alice grants her access; then she may.
+%
+%   streamlog run examples/knowledge/agent.kl1 --record run.rec <<< 'propose?stop'
+%   streamlog replay examples/knowledge/agent.kl1 run.rec
+%
+% input: propose?ask(call("alice",upgrade,"web"))
+% input: propose?ask(call("bob",upgrade,"web"))
+% input: propose?ask(call("alice",upgrade,"db"))
+% input: propose?ask(call("alice",upgrade,"cache"))
+% input: propose?ask(call("carol",rotate,"cache"))
+% input: propose?ask(call("alice",grant("carol"),"cache"))
+% input: propose?ask(call("carol",rotate,"cache"))
+% input: propose?stop
+% events: propose?ask(call("alice",upgrade,"web")) report!refused(call("alice",upgrade,"web"),{"not an owner"}) propose?ask(call("bob",upgrade,"web")) report!done(call("bob",upgrade,"web")) propose?ask(call("alice",upgrade,"db")) report!refused(call("alice",upgrade,"db"),{"a frozen system depends on it"}) propose?ask(call("alice",upgrade,"cache")) caught(fail) report!rolled_back(call("alice",upgrade,"cache")) propose?ask(call("carol",rotate,"cache")) report!refused(call("carol",rotate,"cache"),{"not an owner"}) propose?ask(call("alice",grant("carol"),"cache")) report!done(call("alice",grant("carol"),"cache")) propose?ask(call("carol",rotate,"cache")) report!done(call("carol",rotate,"cache")) propose?stop ✓
+
+% The systems: who owns them, what depends on what, what is frozen, and where the tool's
+% upgrade fails (the fault injected into the stand-in tool).
+:- table owns(-string, -string) = {("web", "web-team"), ("db", "ops"), ("billing", "ops"), ("cache", "ops")}.
+:- table depends(-string, -string) = {("web", "db"), ("web", "cache"), ("billing", "db")}.
+:- table frozen(-string) = {("billing")}.
+:- table breaks(-string) = {("cache")}.
+% Who works here, and who is in which team at the start; afterwards the agent holds the
+% memberships.
+:- table person(-string) = {("alice"), ("bob"), ("carol")}.
+:- table team(-string, -string) = {("alice", "ops"), ("bob", "web-team")}.
+
+:- data op = upgrade | rotate | grant(string).
+:- data call = call(string, op, string).
+:- data proposal = ask(call) | stop.
+:- data verdict = done(call) | refused(call, set(string)) | rolled_back(call).
+:- ext propose : ch(proposal).
+:- ext report : ch(verdict).
+
+% What a change of a system reaches: every system that depends on it, at any depth.
+:- pred affected(-string, -string).
+affected(S, T) :- depends(T, S).
+affected(S, T) :- depends(U, S), affected(U, T).
+
+% Who may change a system: a member of the team that owns it, under the memberships M.
+:- pred owner(+set(pair(string, string)), -string, -string).
+owner(M, P, S) :- owns(S, T), member(pair(P, T), M).
+
+% The reasons to refuse a change of S asked by P. A bulk query takes only relations as
+% inputs (§3.6), so the person and the system come from the facts, and the query picks
+% the pair it asks about.
+:- pred refusal(+set(pair(string, string)), -string, -string, -string).
+refusal(M, P, S, "not an owner") :- person(P), owns(S, _), not owner(M, P, S).
+refusal(_, P, S, "frozen") :- person(P), frozen(S).
+refusal(_, P, S, "a frozen system depends on it") :- person(P), affected(S, T), frozen(T).
+
+:- pred no_reason(+set(string)).
+no_reason(S) :- set::card(S, 0).
+
+:- proc agent(+set(pair(string, string))).
+agent(M) :- propose ? X, handle(X, M).
+
+:- proc handle(+proposal, +set(pair(string, string))).
+handle(stop, _).
+handle(ask(call(P, Op, S)), M) :-
+    Rs = @gpu all(R : refusal(M, P, S, R)), decide(Rs, call(P, Op, S), M).
+
+:- proc decide(+set(string), +call, +set(pair(string, string))).
+decide(Rs, C, M) :- if no_reason(Rs) then act(C, M) else report ! refused(C, Rs), agent(M).
+
+% An allowed call runs as a group of its own; its outcome decides what is reported.
+:- proc act(+call, +set(pair(string, string))).
+act(C, M) :- new W : fut(std::outcome), group W! tool(C), wait(W, O), after(O, C, M).
+
+% The stand-in tool: an upgrade fails where `breaks` says so.
+:- proc tool(+call).
+tool(call(_, upgrade, S)) :- if breaks(S) then 1 = 2 else true.
+tool(call(_, rotate, _)) :- true.
+tool(call(_, grant(_), _)) :- true.
+
+:- proc after(+std::outcome, +call, +set(pair(string, string))).
+after(std::done, C, M) :- report ! done(C), learn(C, M).
+after(std::failed(_), C, M) :- report ! rolled_back(C), agent(M).
+
+% What the tool did becomes knowledge: whoever was granted access joins the system's team.
+:- proc learn(+call, +set(pair(string, string))).
+learn(call(_, grant(Q), S), M) :- once owns(S, T), once set::insert(pair(Q, T), M, N), agent(N).
+learn(call(_, upgrade, _), M) :- agent(M).
+learn(call(_, rotate, _), M) :- agent(M).
+
+main :- M = all(pair(P, T) : team(P, T)), agent(M).

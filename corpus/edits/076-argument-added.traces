@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 191856, argument added (seed 483)
+program: 076-argument-added.kl1
+runs: every
+trace: out!2 many0!{k1_1({{},{k0_0}}),k1_1({{k0_0}})} many0!{k1_1({{},{k0_0}}),k1_1({{k0_0}})} many0!{} lists0!cons(k1_1({{k0_0}}),cons(k1_1({{},{k0_0}}),nil)) lists0!cons(k1_1({{},{k0_0}}),cons(k1_1({{k0_0}}),nil)) parts0_1_0!{{{},{k0_0}},{{k0_0}}} out!1 out!0 out!1 one0!k1_1({{},{k0_0}}) many0!{k1_1({{},{k0_0}}),k1_1({{k0_0}})} out!2 many1!{cons("a",cons("é",nil)),cons("b",nil)} many1!{cons("b",nil)} many1!{cons("a",cons("é",nil))} lists1!cons(cons("b",nil),cons(cons("a",cons("é",nil)),nil)) lists1!cons(cons("a",cons("é",nil)),cons(cons("b",nil),nil)) parts1_1_0!{"a","b"} parts1_1_1!{nil,cons("é",nil)} one1!cons("ab",cons("ab",cons("ab",cons("b",nil)))) out!1 out!2 out!2 one1!cons("",cons("b",cons("ab",nil))) many1!{cons("ab",cons("b",nil)),cons("b",nil)} ✓

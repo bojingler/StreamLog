@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G21 with @gpu all
+program: G21-gpu-all.sl
+runs: every
+trace: reports!{"B","Z"} ✓

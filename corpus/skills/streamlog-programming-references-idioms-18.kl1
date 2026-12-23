@@ -1,0 +1,17 @@
+% events: out!4 out!10 out!18 total!32 ✓
+:- ext out : ch(int).
+:- ext total : ch(int).
+
+% Hands on the numbers from N to 3; after the last one no task holds the send end.
+:- proc source(+int, +snd(int)).
+source(N, Next) :- if N =< 3 then Next ! N, source(N + 1, Next) else true.
+
+% A stage: it reads one channel and writes another, and ends when its input has ended.
+:- proc stage(+rcv(int), +snd(int)).
+stage(In, Next) :- on In ? N then Next ! N * (N + 3), stage(In, Next) else true.
+
+:- proc sum(+rcv(int), +int).
+sum(In, Acc) :- on In ? N then out ! N, sum(In, Acc + N) else total ! Acc.
+
+main :- new A : ch(int, 2), new B : ch(int, 2),
+    spawn source(1, A⁺), spawn stage(A⁻, B⁺), sum(B⁻, 0).

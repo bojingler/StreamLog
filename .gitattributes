@@ -1,3 +1,7 @@
 # A POSIX shell does not accept CR LF line ends: scripts keep LF in every checkout,
 # also where Git turns line ends into CR LF (core.autocrlf on Windows).
 *.sh text eol=lf
+
+# The compatibility corpus stays byte for byte as it was recorded, in every checkout: its
+# index holds a checksum of each file (corpus/README.md).
+corpus/** -text

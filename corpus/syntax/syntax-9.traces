@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 757
+program: syntax-9.kl1
+runs: every
+trace: out!{2,3} out!{2,3} out!{1} say!"b" ✓

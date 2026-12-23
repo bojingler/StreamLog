@@ -1,0 +1,4 @@
+origin: conformance/notation/O38.sl
+program: O38/O38.sl
+runs: every
+trace: out!9 out!6 ✓

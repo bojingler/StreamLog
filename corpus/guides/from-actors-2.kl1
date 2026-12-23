@@ -1,0 +1,12 @@
+% events: out!8 ✓
+:- data req = add(int) | get.
+:- ext out : ch(int).
+:- proc counter(+rcv(req ; prom(int)), +int).
+counter(In, N) :- on In ? (R ; Answer) then serve(R, Answer, In, N) else true.
+:- proc serve(+req, prom(int), +rcv(req ; prom(int)), +int).
+serve(add(K), Answer, In, N) :- Answer := N + K, counter(In, N + K).
+serve(get, Answer, In, N) :- Answer := N, counter(In, N).
+:- proc user(+snd(req ; prom(int))).
+user(S) :- new A : fut(int), S ! (add(5) ; A!), new B : fut(int), S ! (add(3) ; B!),
+    new C : fut(int), S ! (get ; C!), wait(C, V), out ! V.
+main :- new In : ch(req ; prom(int), 4), spawn counter(In⁻, 0), user(In⁺).

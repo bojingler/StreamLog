@@ -1,0 +1,31 @@
+% Built-ins of the language (specification §1.8) that no other program here calls by name,
+% held to the table: with an answer, and with none where they are partial. A failed check is
+% sent on `bad`.
+%
+% events: done!"built-ins" ✓
+
+:- include("check.kl1").
+
+main :-
+    A1 = all(r(Q) : rat::of_int(-3, Q)),
+    A2 = all(i(N) : string::code("aé", 1, N)),
+    A3 = all(i(N) : string::code("aé", 2, N)),
+    A4 = all(i(N) : string::code("aé", -1, N)),
+    A5 = all(str(S) : string::of_code(233, S)),
+    A6 = all(str(S) : string::of_code(-1, S)),
+    A7 = all(str(S) : string::of_code(55296, S)),
+    A8 = all(s(U) : set::inter({1, 2, 3}, {2, 3, 4}, U)),
+    A9 = all(s(U) : set::inter({1}, {2}, U)),
+    A10 = all(r(Q) : rat::sub(1/2, 2/3, Q)),
+    report("built-ins", [
+        answers("rat::of_int", A1, {r(-3)}),
+        answers("string::code", A2, {i(233)}),
+        answers("string::code after the end", A3, {}),
+        answers("string::code before the start", A4, {}),
+        answers("string::of_code", A5, {str("é")}),
+        answers("string::of_code of a negative number", A6, {}),
+        answers("string::of_code of a surrogate", A7, {}),
+        answers("set::inter", A8, {s({2, 3})}),
+        answers("set::inter of sets with nothing in common", A9, {s({})}),
+        answers("rat::sub", A10, {r(-1/6)})
+    ]).

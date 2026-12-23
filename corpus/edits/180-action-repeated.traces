@@ -1,0 +1,6 @@
+origin: a generated program of tasks with notation, seed 706570, action repeated (seed 1206)
+program: 180-action-repeated.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!24 outq!-3 out!1 out!2 outl!cons(green,cons(red,cons(green,nil))) outl!cons(green,cons(red,cons(green,nil))) outc!red out!0 out!3 ✓

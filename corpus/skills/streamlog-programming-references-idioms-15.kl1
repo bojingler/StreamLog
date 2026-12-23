@@ -1,0 +1,27 @@
+% events: out!add(add(mul(add(x,x),x),mul(x,x)),num(2)) ✓
+:- data expr = x | num(int) | add(expr, expr) | mul(expr, expr).
+:- ext out : ch(expr).
+:- pred d(+expr, -expr).
+d(x, num(1)).
+d(num(_), num(0)).
+d(add(A, B), add(DA, DB)) :- d(A, DA), d(B, DB).
+d(mul(A, B), add(mul(DA, B), mul(A, DB))) :- d(A, DA), d(B, DB).
+:- pred simp(+expr, -expr).
+simp(x, x).
+simp(num(N), num(N)).
+simp(add(A, B), E) :- simp(A, SA), simp(B, SB), mk_add(SA, SB, E).
+simp(mul(A, B), E) :- simp(A, SA), simp(B, SB), mk_mul(SA, SB, E).
+:- pred mk_add(+expr, +expr, -expr).
+mk_add(num(A), num(B), num(C)) :- C = A + B.
+mk_add(num(0), E, E).
+mk_add(E, num(0), E).
+mk_add(A, B, add(A, B)).
+:- pred mk_mul(+expr, +expr, -expr).
+mk_mul(num(A), num(B), num(C)) :- C = A * B.
+mk_mul(num(0), _, num(0)).
+mk_mul(_, num(0), num(0)).
+mk_mul(num(1), E, E).
+mk_mul(E, num(1), E).
+mk_mul(A, B, mul(A, B)).
+main :- E = add(add(mul(mul(x, x), x), mul(num(2), x)), num(7)),
+    once d(E, D), once simp(D, S), out ! S.

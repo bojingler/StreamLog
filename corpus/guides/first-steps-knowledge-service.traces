@@ -1,0 +1,10 @@
+origin: docs/guides/first-steps-knowledge.md, block at line 233
+program: first-steps-knowledge-service/first-steps-knowledge-service.kl1
+input: ask?ports("dunn")
+input: ask?cancel("dunn","cray")
+input: ask?ports("dunn")
+input: ask?restore("dunn","cray")
+input: ask?ports("dunn")
+input: ask?stop
+runs: every
+trace: ask?ports("dunn") reached!{"alva","brim","cray","dunn","eday"} ask?cancel("dunn","cray") ask?ports("dunn") reached!{} ask?restore("dunn","cray") ask?ports("dunn") reached!{"alva","brim","cray","dunn","eday"} ask?stop ✓

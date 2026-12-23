@@ -1,0 +1,7 @@
+origin: a generated program of tasks with ends and groups, seed 623492, lines exchanged (seed 1987)
+program: 198-lines-exchanged.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: err(closed) err(fail) ✓
+trace: err(fail) err(closed) ✓

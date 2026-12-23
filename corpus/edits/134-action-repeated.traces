@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v013.txt, case B45, action repeated (seed 782)
+program: 134-action-repeated.sl
+runs: every
+trace: caught(fail) outo!std::failed(std::fail) outo!std::failed(std::fail) outo!std::done ✓

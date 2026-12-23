@@ -18,6 +18,39 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.20` (2026-12-23) implements specification v0.13.11. It brings the compatibility corpus, to which every version from
+Beta on is held, and repairs two faults that were found while it was made.
+
+### Added (0.4.20)
+
+- **A compatibility corpus** (`corpus/`): 582 accepted programs with the traces they may show, from the conformance suite,
+  the examples, the library's tests, the skills, the guides, `docs/syntax.md`, and a sample of 200 accepted edits. A test
+  holds the checker, both machines and `streamlog run --trace` to it, and one command records it anew. This is a trial
+  recording; the one that counts is made at Beta. `corpus/README.md` says what it can and cannot find.
+- **The library's tests** also cover `rat::of_int`, `rat::sub`, `string::code`, `string::of_code`, `set::inter`,
+  `mapkit::put_all`, and of the module `host` `append_file`, `list_dir`, `connect`, `receive` and `finish`: no program used
+  these names before.
+
+### Fixed (0.4.20)
+
+- **`streamlog ref explore` could leave traces out and still say that every run was explored**, in a program that can come
+  back to a state it was in. If a run could show an event any number of times before it ended, a few of its traces were
+  listed as if they were all; now it says that there are more than those shown. In other programs with such a cycle a
+  trace could be missing. The deadlocks it lists, and "deadlocks: none", were right: they come from the states and not from
+  the traces. Its exit status counts an `err` in a trace that is not printed now, too.
+- **The checker crashed on a constructor declared twice with different arguments** (`data t = p(int) | p`) if a set of
+  clauses was over it, and for one declared in two types it could complain about the clauses. The declaration is refused
+  now, as it was elsewhere.
+
+### Verified (0.4.20)
+
+- On an Apple M4 Max (macOS): 536 tests, 385 conformance cases on the parallel runtime, also with `metal` and `xpu`,
+  and 375 on the reference machine. The corpus test takes about 10 s in a debug build; recording twice gives the same
+  bytes. Eleven kinds of faults were put into the corpus, the checker, the machines and the library, and each was caught.
+- The traces of an exploration agree with those of all paths on 2,000 random graphs.
+- On an Apple M3 Ultra (macOS): 24,000 fuzz edits, 5,488 of them accepted and run, 90 without a conclusion; 3,000 random
+  programs that pass values in and out in every form.
+
 Version `0.4.19` (2026-12-23) implements specification v0.13.11. It brings the guide for newcomers, and makes clearer what they
 stumbled over first.
 

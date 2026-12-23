@@ -1,0 +1,8 @@
+% events: out!55 ✓
+:- ext out : ch(int).
+:- proc gen(+int, +int, +snd(int)).
+gen(I, N, C) :- I =< N | C ! I, gen(I + 1, N, C).
+gen(_, _, _).
+:- proc sum(+rcv(int), +int).
+sum(C, S) :- on C ? X then sum(C, S + X) else out ! S.
+main :- new C : ch(int, 2), (gen(1, 10, C⁺) | sum(C⁻, 0)).

@@ -1,0 +1,5 @@
+origin: conformance/contract/cases.txt, case C9
+program: C9.sl
+input: go?3
+runs: every
+trace: err(fail) go?3 out!3 ✓

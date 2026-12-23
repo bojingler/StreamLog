@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B15
+program: B15.sl
+runs: every
+trace: out!2 ✓

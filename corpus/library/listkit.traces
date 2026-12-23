@@ -1,0 +1,4 @@
+origin: lib/tests/listkit.kl1
+program: listkit/listkit.kl1
+runs: every
+trace: done!"listkit" ✓

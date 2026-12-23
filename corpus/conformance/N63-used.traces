@@ -1,0 +1,4 @@
+origin: conformance/static/N63-used.sl
+program: N63-used.sl
+runs: every
+trace: δ

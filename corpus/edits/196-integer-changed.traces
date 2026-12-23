@@ -1,0 +1,7 @@
+origin: a generated program of tasks, seed 472581, integer changed (seed 1753)
+program: 196-integer-changed.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: err(fail) out!0 ✓
+trace: out!0 err(fail) ✓

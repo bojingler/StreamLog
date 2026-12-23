@@ -1,0 +1,4 @@
+origin: conformance/static/N12-control.sl
+program: N12-control.sl
+runs: every
+trace: ✓

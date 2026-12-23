@@ -1,0 +1,21 @@
+% A tree of tasks that sums its leaves: the sum of 1, ..., N, by a task for every range
+% of numbers that spawns two tasks for the halves of its range and adds what their
+% futures bring. N leaves take 2N - 1 tasks: 500,000 leaves make a tree of a million.
+%
+%   echo "leaves 500000" | streamlog run examples/tree.kl1
+%
+% input: leaves?100
+% events: leaves?100 total!5050 ✓
+
+:- ext leaves : ch(int).
+:- ext total : ch(int).
+
+:- proc sum(+int, +int, prom(int)).
+sum(Lo, Hi, U) :-
+    if Lo > Hi then U := 0
+    else if Lo == Hi then U := Lo
+    else new L : fut(int), new R : fut(int),
+        spawn sum(Lo, (Lo + Hi) div 2, L!), spawn sum((Lo + Hi) div 2 + 1, Hi, R!),
+        wait(L, A), wait(R, B), U := A + B.
+
+main :- leaves ? N, new F : fut(int), spawn sum(1, N, F!), wait(F, S), total ! S.

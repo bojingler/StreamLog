@@ -1,0 +1,4 @@
+origin: conformance/static/N09.sl
+program: N09.sl
+runs: every
+trace: out!7 ✓

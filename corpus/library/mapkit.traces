@@ -1,0 +1,4 @@
+origin: lib/tests/mapkit.sl
+program: mapkit/mapkit.sl
+runs: every
+trace: done!"mapkit" ✓

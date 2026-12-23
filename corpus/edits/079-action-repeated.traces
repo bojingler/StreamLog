@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B2, action repeated (seed 487)
+program: 079-action-repeated.sl
+runs: every
+trace: out!1 ✓

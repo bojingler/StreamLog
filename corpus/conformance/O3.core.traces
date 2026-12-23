@@ -1,0 +1,4 @@
+origin: conformance/notation/O3.core.sl
+program: O3.core.sl
+runs: every
+trace: out!5 out!6 ✓

@@ -1,0 +1,4 @@
+origin: conformance/notation/O43.kl1
+program: O43.kl1
+runs: every
+trace: out!"other" out!"none" ✓

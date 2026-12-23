@@ -1,0 +1,9 @@
+origin: a generated program of tasks with ends and groups, seed 163580, action repeated (seed 461)
+program: 071-action-repeated.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!3 caught(fail) out!1 out!1 err(fail) ✓
+trace: out!3 out!1 caught(fail) out!1 err(fail) ✓
+trace: out!3 out!1 out!1 caught(fail) err(fail) ✓
+trace: out!3 out!1 out!1 err(fail) caught(fail) ✓

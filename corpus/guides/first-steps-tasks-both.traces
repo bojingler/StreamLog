@@ -1,0 +1,5 @@
+origin: docs/guides/first-steps-tasks.md, block at line 18
+program: first-steps-tasks-both/first-steps-tasks-both.kl1
+runs: some
+because: it has more than 30000 states
+trace: best!route(185,cons(alva,cons(dunn,cons(cray,cons(eday,nil))))) best!route(160,cons(eday,cons(alva,cons(brim,nil)))) ✓

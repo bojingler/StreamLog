@@ -1,0 +1,6 @@
+origin: docs/guides/first-steps-systems.md, block at line 185
+program: first-steps-systems-patience.kl1
+runs: some
+because: it has more than 30000 states
+trace: host_out!host::req(0,host::timer(100)) host_out!host::req(1,host::timer(1000))
+trace: host_out!host::req(0,host::timer(1000)) host_out!host::req(1,host::timer(100))

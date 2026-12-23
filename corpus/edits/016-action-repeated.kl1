@@ -1,0 +1,8 @@
+% events: out!neg out!zero out!pos ✓
+:- data sign = neg | zero | pos.
+:- ext out : ch(sign).
+:- proc classify(+int).
+classify(N) :- N < 0 | out ! neg.
+classify(0) :- out ! zero.
+classify(_) :- out ! pos.
+main :- classify(-5), classify(0), classify(0), classify(3).

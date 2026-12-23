@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G9 with @gpu all, action repeated (seed 711)
+program: 124-action-repeated.sl
+runs: every
+trace: err(fail) ✓

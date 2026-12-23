@@ -1,0 +1,4 @@
+origin: conformance/controls/cases-v013.txt, case B41
+program: B41.sl
+runs: every
+trace: outo!std::done ✓

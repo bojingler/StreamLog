@@ -1,0 +1,5 @@
+origin: examples/quicksort.kl1
+program: quicksort.kl1
+runs: some
+because: it has more than 30000 states
+trace: sorted!cons(1,cons(1,cons(2,cons(3,cons(3,cons(4,cons(5,cons(5,cons(5,cons(6,cons(9,nil))))))))))) agree!yes ✓

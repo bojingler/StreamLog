@@ -1,0 +1,6 @@
+origin: examples/sieve.kl1
+program: sieve.kl1
+input: limit?30
+runs: some
+because: it has more than 30000 states
+trace: limit?30 primes!2 primes!3 primes!5 primes!7 primes!11 primes!13 primes!17 primes!19 primes!23 primes!29 ✓

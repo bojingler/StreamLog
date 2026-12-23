@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G30 with all
+program: G30-all.sl
+runs: every
+trace: reportn!{pair(a,6),pair(b,10)} ✓

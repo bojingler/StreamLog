@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S6b
+program: S6b.sl
+runs: some
+because: its runs never end
+begins: out!1

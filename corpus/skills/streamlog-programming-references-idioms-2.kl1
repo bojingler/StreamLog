@@ -1,0 +1,15 @@
+% events: out!1 out!2 out!3 ✓
+:- data msg = item(int) | stop.
+:- ext out : ch(int).
+
+:- proc producer(+ch(msg)).
+producer(C) :- C ! item(1), C ! item(2), C ! item(3), C ! stop.
+
+:- proc consumer(+ch(msg)).
+consumer(C) :- C ? M, take(M, C).
+
+:- proc take(+msg, +ch(msg)).
+take(item(N), C) :- out ! N, consumer(C).
+take(stop, _).
+
+main :- new C : ch(msg, 2), spawn producer(C), consumer(C).

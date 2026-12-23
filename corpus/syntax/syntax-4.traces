@@ -1,0 +1,6 @@
+origin: docs/syntax.md, block at line 481
+program: syntax-4.sl
+runs: every
+trace: log!"end" out!1 out!7 ✓
+trace: log!"end" out!7 out!1 ✓
+trace: out!7 log!"end" out!1 ✓

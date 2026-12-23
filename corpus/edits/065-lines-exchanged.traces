@@ -1,0 +1,17 @@
+origin: a generated program of tasks with ends and groups, seed 565106, lines exchanged (seed 422)
+program: 065-lines-exchanged.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: inp?41 out!41 caught(fail) err(fail) out!1 outo!std::failed(std::fail) ✓
+trace: inp?41 out!41 caught(fail) err(fail) outo!std::failed(std::fail) out!1 ✓
+trace: inp?41 out!41 caught(fail) out!1 err(fail) outo!std::failed(std::fail) ✓
+trace: inp?41 out!41 caught(fail) out!1 outo!std::failed(std::fail) err(fail) ✓
+trace: inp?41 out!41 caught(fail) outo!std::failed(std::fail) err(fail) out!1 ✓
+trace: inp?41 out!41 caught(fail) outo!std::failed(std::fail) out!1 err(fail) ✓
+trace: inp?41 out!41 err(fail) caught(fail) out!1 outo!std::failed(std::fail) ✓
+trace: inp?41 out!41 err(fail) caught(fail) outo!std::failed(std::fail) out!1 ✓
+trace: inp?41 out!41 err(fail) out!1 caught(fail) outo!std::failed(std::fail) ✓
+trace: inp?41 out!41 out!1 caught(fail) err(fail) outo!std::failed(std::fail) ✓
+trace: inp?41 out!41 out!1 caught(fail) outo!std::failed(std::fail) err(fail) ✓
+trace: inp?41 out!41 out!1 err(fail) caught(fail) outo!std::failed(std::fail) ✓

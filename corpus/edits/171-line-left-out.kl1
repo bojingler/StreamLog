@@ -1,0 +1,5 @@
+% events: out!7 out!8 ✓
+:- include(numkit).
+:- ext out : ch(int).
+:- pred digit(-int).
+main :- once (digit(X), digit(Y), X + Y == 15, X * Y == 56), out ! X, out ! Y.

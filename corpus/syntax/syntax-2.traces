@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 406
+program: syntax-2.sl
+runs: every
+trace: size!3 ends!{c} names!cons("x",nil) ✓

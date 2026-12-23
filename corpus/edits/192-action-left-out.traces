@@ -1,0 +1,17 @@
+origin: a generated program of tasks with notation, seed 942991, action left out (seed 1519)
+program: 192-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!0 out!3 outl!nil err(fail) ✓
+trace: out!0 outl!nil err(fail) out!3 ✓
+trace: out!0 outl!nil out!3 err(fail) ✓
+trace: out!3 out!0 outl!nil err(fail) ✓
+trace: out!3 outl!nil err(fail) out!0 ✓
+trace: out!3 outl!nil out!0 err(fail) ✓
+trace: outl!nil err(fail) out!0 out!3 ✓
+trace: outl!nil err(fail) out!3 out!0 ✓
+trace: outl!nil out!0 err(fail) out!3 ✓
+trace: outl!nil out!0 out!3 err(fail) ✓
+trace: outl!nil out!3 err(fail) out!0 ✓
+trace: outl!nil out!3 out!0 err(fail) ✓

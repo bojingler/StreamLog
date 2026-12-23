@@ -1,0 +1,23 @@
+% events: stuck!{dot,eve} degree!{pair(ann,2),pair(bob,1),pair(cid,1),pair(dot,0),pair(eve,0)} total!{11} out!11 ✓
+:- data node = ann | bob | cid | dot | eve.
+:- ext stuck : ch(set(node)).
+:- ext degree : ch(set(pair(node, int))).
+:- ext total : ch(set(int)).
+:- ext out : ch(int).
+
+:- table edge(-node, -node) = {(ann, bob), (ann, cid), (bob, cid), (cid, dot)}.
+:- table cost(-node, -int) = {(ann, 3), (bob, 1), (cid, 3), (dot, 2), (eve, 2)}.
+
+:- pred moves(-node).
+moves(X) :- edge(X, _).
+:- pred still(-node).
+still(X) :- cost(X, _), not moves(X).
+:- pred deg(-node, -int).
+deg(X, N) :- cost(X, _), N = count{Y | edge(X, Y)}.
+:- pred spend(-int).
+spend(S) :- S = sum{W, X | cost(X, W)}.
+
+main :- A = @gpu all(X : still(X)), stuck ! A,
+        D = @gpu all(pair(X, N) : deg(X, N)), degree ! D,
+        T = @gpu all(S : spend(S)), total ! T,
+        once member(S, T), out ! S.

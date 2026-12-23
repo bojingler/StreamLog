@@ -1,0 +1,5 @@
+origin: conformance/bulk/G12.sl with tabled all
+program: G12-tabled-all.sl
+runs: every
+trace: report!{b,c,d} report2!{d} ✓
+trace: report2!{d} report!{b,c,d} ✓

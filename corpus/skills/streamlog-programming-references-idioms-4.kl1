@@ -1,0 +1,11 @@
+% events: first!bern out!{bern,basel,geneva} ✓
+:- data city = zurich | bern | basel | geneva.
+:- ext first : ch(city).
+:- ext out : ch(set(city)).
+
+:- table road(-city, -city) = {(zurich, bern), (bern, geneva), (zurich, basel)}.
+:- pred reach(-city, -city).
+reach(X, Y) :- road(X, Y).
+reach(X, Y) :- road(X, Z), reach(Z, Y).
+
+main :- once reach(zurich, C), first ! C, S = all(Y : reach(zurich, Y)), out ! S.

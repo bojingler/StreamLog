@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G27 with @gpu all, action repeated (seed 279)
+program: 040-action-repeated.sl
+runs: every
+trace: reportp!{pair(b,c),pair(c,d)} ✓

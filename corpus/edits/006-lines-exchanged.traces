@@ -1,0 +1,4 @@
+origin: a generated program over random data types, seed 299114, lines exchanged (seed 36)
+program: 006-lines-exchanged.kl1
+runs: every
+trace: out!3 many0!{-2,1,2} many0!{1} many0!{-2,2} lists0!cons(2,cons(1,cons(-2,nil))) lists0!cons(-2,cons(1,cons(2,nil))) out!2 out!0 out!0 one0!-2 many0!{1} out!1 many1!{k0_0} many1!{k0_0} many1!{} lists1!cons(k0_0,nil) lists1!cons(k0_0,nil) parts1_1_0!{} parts1_1_1!{} parts1_2_0!{} parts1_2_1!{} one1!k0_2(some("a"),k0_2(some("a"),k0_2(some("a"),k0_1(empty,both(empty,box(0)))))) parts1_3_0!{} parts1_3_1!{} out!1 out!0 out!0 one1!k0_1(empty,both(empty,box(0))) many1!{k0_0,k0_2(some("a"),k0_1(empty,both(empty,box(0))))} ✓

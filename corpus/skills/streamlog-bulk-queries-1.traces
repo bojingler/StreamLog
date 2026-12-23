@@ -1,0 +1,10 @@
+origin: .claude/skills/streamlog-bulk-queries/SKILL.md, block at line 157
+program: streamlog-bulk-queries-1.kl1
+input: req?add(a,b)
+input: req?add(b,c)
+input: req?ask(a)
+input: req?drop(a,b)
+input: req?ask(a)
+input: req?stop
+runs: every
+trace: req?add(a,b) req?add(b,c) req?ask(a) reach!{b,c} req?drop(a,b) req?ask(a) reach!{} req?stop ✓

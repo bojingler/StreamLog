@@ -1,0 +1,5 @@
+origin: conformance/notation/O15.sl, integer changed (seed 1170)
+program: 177-integer-changed.sl
+input: inl?cons(1,cons(2,cons(3,nil)))
+runs: every
+trace: inl?cons(1,cons(2,cons(3,nil))) outl!cons(7,cons(9,cons(1,cons(2,cons(3,nil))))) out!3 out!0 ✓

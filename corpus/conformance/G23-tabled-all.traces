@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G23 with tabled all
+program: G23-tabled-all.sl
+runs: every
+trace: reportp!{pair(b,b),pair(c,b),pair(c,c)} ✓

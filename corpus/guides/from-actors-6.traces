@@ -1,0 +1,4 @@
+origin: docs/guides/from-actors.md, block at line 144
+program: from-actors-6.kl1
+runs: every
+trace: out!1 δ

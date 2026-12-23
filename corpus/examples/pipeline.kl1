@@ -1,0 +1,50 @@
+% A pipeline whose slow consumer holds its producer back.
+%
+% Three stages joined by channels that hold two messages each: a producer of the numbers
+% 1 to N, a stage that squares them, and a consumer that does more work per number than
+% the others: it adds up the digits of each square, one division at a time. When a
+% mailbox is full, the stage before it waits at its send until the next stage takes a
+% message, so the producer goes at the speed of the consumer and no mailbox ever holds
+% more than two messages, however large N is. At the end the consumer reports the sum of
+% the squares and the sum of their digits.
+%
+%   echo "size 100000" | streamlog run examples/pipeline.kl1 --counters
+%
+% The counters show the waits: "turns that ended waiting: … in a wait queue".
+%
+% input: size?300
+% events: size?300 squares!9045050 digits!5612 ✓
+
+:- data item = num(int) | done.
+:- ext size : ch(int).
+:- ext squares : ch(int).
+:- ext digits : ch(int).
+
+% The numbers I to N, then done.
+:- proc produce(+int, +int, +ch(item)).
+produce(I, N, Out) :- if I > N then Out ! done else Out ! num(I), produce(I + 1, N, Out).
+
+% Each number squared.
+:- proc square(+ch(item), +ch(item)).
+square(In, Out) :- In ? X, square_item(X, In, Out).
+
+:- proc square_item(+item, +ch(item), +ch(item)).
+square_item(num(V), In, Out) :- Out ! num(V * V), square(In, Out).
+square_item(done, _, Out) :- Out ! done.
+
+% The sum of the decimal digits of N (N >= 0).
+:- pred digitsum(+int, -int).
+digitsum(N, S) :- N < 10, S = N.
+digitsum(N, S) :- N >= 10, digitsum(N div 10, T), S = T + N mod 10.
+
+% The slow stage: the running sums of the squares and of their digits.
+:- proc consume(+ch(item), +int, +int).
+consume(In, Sum, Digits) :- In ? X, consume_item(X, In, Sum, Digits).
+
+:- proc consume_item(+item, +ch(item), +int, +int).
+consume_item(num(V), In, Sum, Digits) :- once digitsum(V, D), consume(In, Sum + V, Digits + D).
+consume_item(done, _, Sum, Digits) :- squares ! Sum, digits ! Digits.
+
+main :- size ? N,
+    new A : ch(item, 2), new B : ch(item, 2),
+    spawn produce(1, N, A), spawn square(A, B), consume(B, 0, 0).

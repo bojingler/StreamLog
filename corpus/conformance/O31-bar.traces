@@ -1,0 +1,4 @@
+origin: conformance/notation/O31-bar.sl
+program: O31-bar.sl
+runs: every
+trace: out!1 out!3 out!5 ✓

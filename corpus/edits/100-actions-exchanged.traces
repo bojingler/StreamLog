@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S2, actions exchanged (seed 600)
+program: 100-actions-exchanged.sl
+input: go?7
+runs: every
+trace: err(fail) go?7 out!7 ✓

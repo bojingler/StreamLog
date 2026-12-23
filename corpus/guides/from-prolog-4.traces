@@ -1,0 +1,4 @@
+origin: docs/guides/from-prolog.md, block at line 106
+program: from-prolog-4.kl1
+runs: every
+trace: out!ann out!bob ✓

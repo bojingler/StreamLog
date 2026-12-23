@@ -1,0 +1,77 @@
+:- data box(''a) = empty | box(''a) | both(box(''a), box(''a)).
+:- data d0 = k0_0.
+:- data d1 = k1_0 | k1_1(set(set(d0))).
+:- ext out : ch(int).
+:- ext one0 : ch(d1).
+:- ext many0 : ch(set(d1)).
+:- ext lists0 : ch(list(d1)).
+:- pred in0(+set(d1), -d1).
+in0(S, X) :- member(X, S).
+:- pred size0(+set(d1), -int).
+size0(S, N) :- set::card(S, N).
+:- pred order0(+d1, +d1, -int).
+order0(X, Y, 0) :- ord::lt(X, Y).
+order0(X, Y, 1) :- X = Y.
+order0(X, Y, 2) :- ord::lt(Y, X).
+:- pred common0(+set(d1), +set(d1), -d1).
+common0(S, R, X) :- in0(S, X), in0(R, X).
+:- pred only0(+set(d1), +set(d1), -d1).
+only0(S, R, X) :- in0(S, X), not in0(R, X).
+:- pred turned0(+list(d1), +list(d1), -list(d1)).
+turned0([], A, A).
+turned0([X | L], A, R) :- turned0(L, [X | A], R).
+
+:- pred part0_1_0(+set(d1), -set(set(d0))).
+part0_1_0(S, A0) :- member(X, S), X = k1_1(A0).
+:- ext parts0_1_0 : ch(set(set(set(d0)))).
+:- ext one1 : ch(list(string)).
+:- ext many1 : ch(set(list(string))).
+:- ext lists1 : ch(list(list(string))).
+:- pred in1(+set(list(string)), -list(string)).
+in1(S, X) :- member(X, S).
+:- pred size1(+set(list(string)), -int).
+size1(S, N) :- set::card(S, N).
+:- pred order1(+list(set(int)), +list(string), +list(string), -int).
+order1(_, X, Y, 0) :- ord::lt(X, Y).
+order1(_, X, Y, 1) :- X = Y.
+order1(_, X, Y, 2) :- ord::lt(Y, X).
+:- pred common1(+set(list(string)), +set(list(string)), -list(string)).
+common1(S, R, X) :- in1(S, X), in1(R, X).
+:- pred only1(+set(list(string)), +set(list(string)), -list(string)).
+only1(S, R, X) :- in1(S, X), not in1(R, X).
+:- pred turned1(+list(list(string)), +list(list(string)), -list(list(string))).
+turned1([], A, A).
+turned1([X | L], A, R) :- turned1(L, [X | A], R).
+
+:- pred part1_1_0(+set(list(string)), -string).
+part1_1_0(S, A0) :- member(X, S), X = cons(A0, A1).
+:- ext parts1_1_0 : ch(set(string)).
+:- pred part1_1_1(+set(list(string)), -list(string)).
+part1_1_1(S, A1) :- member(X, S), X = cons(A0, A1).
+:- ext parts1_1_1 : ch(set(list(string))).
+:- pred grown1_1(+list(string), -list(string)).
+grown1_1(X, Y) :- Y = cons("ab", X).
+main :- once size0({k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, N0), out ! N0,
+    I0 = all(XI0 : in0({k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, XI0)), many0 ! I0,
+    C0 = all(XC0 : common0({k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, {k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0}, {k0_0, k0_0, k0_0}, {k0_0, k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, XC0)), many0 ! C0,
+    O0 = all(XO0 : only0({k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, {k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0}, {k0_0, k0_0, k0_0}, {k0_0, k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, XO0)), many0 ! O0,
+    once set::to_list(I0, L0), once turned0(L0, [], M0), once turned0(M0, [], B0), lists0 ! M0, lists0 ! B0,
+    P0_1_0 = all(X0_1_0 : part0_1_0({k1_1({{}, {k0_0, k0_0, k0_0}, {}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{}, {k0_0, k0_0, k0_0}})}, X0_1_0)), parts0_1_0 ! P0_1_0,
+    once order0(k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{k0_0}, {k0_0, k0_0, k0_0}, {k0_0, k0_0, k0_0}}), R0_0), out ! R0_0,
+    once order0(k1_1({{}, {k0_0, k0_0, k0_0}}), k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), R0_1), out ! R0_1,
+    once order0(k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), k1_1({{k0_0}, {k0_0, k0_0, k0_0}, {k0_0, k0_0, k0_0}}), R0_2), out ! R0_2,
+    new C0 : ch(d1, 1), C0 ! k1_1({{}, {k0_0, k0_0, k0_0}}), C0 ? Y0, one0 ! Y0,
+    once set::insert(k1_1({{k0_0, k0_0, k0_0}, {k0_0, k0_0}}), I0, J0), once set::diff(J0, O0, K0), many0 ! K0,
+    once size1({["b"], ["a", "é"]}, N1), out ! N1,
+    I1 = all(XI1 : in1({["b"], ["a", "é"]}, XI1)), many1 ! I1,
+    C1 = all(XC1 : common1({["b"], ["a", "é"]}, {["", "b", "ab"], ["b"]}, XC1)), many1 ! C1,
+    O1 = all(XO1 : only1({["b"], ["a", "é"]}, {["", "b", "ab"], ["b"]}, XO1)), many1 ! O1,
+    once set::to_list(I1, L1), once turned1(L1, [], M1), once turned1(M1, [], B1), lists1 ! M1, lists1 ! B1,
+    P1_1_0 = all(X1_1_0 : part1_1_0({["b"], ["a", "é"]}, X1_1_0)), parts1_1_0 ! P1_1_0,
+    P1_1_1 = all(X1_1_1 : part1_1_1({["b"], ["a", "é"]}, X1_1_1)), parts1_1_1 ! P1_1_1,
+    once grown1_1(["b"], G1_1_1), once grown1_1(G1_1_1, G1_1_2), once grown1_1(G1_1_2, G1_1_3), one1 ! G1_1_3,
+    once order1([{1}, {}, {1}], G1_1_1, G1_1_1, R1_0), out ! R1_0,
+    once order1([{1}, {}, {1}], ["b"], ["", "b", "ab"], R1_1), out ! R1_1,
+    once order1([{1}, {}, {1}], ["a", "é"], ["", "b", "ab"], R1_2), out ! R1_2,
+    new C1 : ch(list(string), 1), C1 ! ["", "b", "ab"], C1 ? Y1, one1 ! Y1,
+    once set::insert(G1_1_1, I1, J1), once set::diff(J1, O1, K1), many1 ! K1.

@@ -1,0 +1,4 @@
+origin: docs/guides/from-actors.md, block at line 37
+program: from-actors-1.kl1
+runs: every
+trace: out!8 ✓

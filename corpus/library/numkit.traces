@@ -1,0 +1,4 @@
+origin: lib/tests/numkit.kl1
+program: numkit/numkit.kl1
+runs: every
+trace: done!"numkit" ✓

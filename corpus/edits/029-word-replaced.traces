@@ -1,0 +1,5 @@
+origin: conformance/spawn/cases.txt, case S1, word replaced (seed 208)
+program: 029-word-replaced.sl
+input: go?7
+runs: every
+trace: go?7 out!7 ✓

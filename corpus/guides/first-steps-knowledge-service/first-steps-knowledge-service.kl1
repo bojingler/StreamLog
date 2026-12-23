@@ -1,0 +1,24 @@
+% input: ask?ports("dunn")
+% input: ask?cancel("dunn","cray")
+% input: ask?ports("dunn")
+% input: ask?restore("dunn","cray")
+% input: ask?ports("dunn")
+% input: ask?stop
+% events: ask?ports("dunn") reached!{"alva","brim","cray","dunn","eday"} ask?cancel("dunn","cray") ask?ports("dunn") reached!{} ask?restore("dunn","cray") ask?ports("dunn") reached!{"alva","brim","cray","dunn","eday"} ask?stop ✓
+
+:- include("sailing.kl1").
+:- data request = cancel(string, string) | restore(string, string) | ports(string) | stop.
+:- ext ask : ch(request), reached : ch(set(string)).
+
+% Off holds the cancelled ferries.
+:- proc service(+set(pair(string, string))).
+service(Off) :- ask ? R, serve(R, Off).
+
+:- proc serve(+request, +set(pair(string, string))).
+serve(cancel(X, Y), Off) :- once set::insert(pair(X, Y), Off, New), service(New).
+serve(restore(X, Y), Off) :-
+    once set::insert(pair(X, Y), {}, One), once set::diff(Off, One, New), service(New).
+serve(ports(X), Off) :- S = tabled all(Y : reach(Off, X, Y)), reached ! S, service(Off).
+serve(stop, _).
+
+main :- service({}).

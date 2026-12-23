@@ -1,0 +1,17 @@
+origin: a generated program of tasks with ends and groups, seed 520121, action left out (seed 997)
+program: 154-action-left-out.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: err(fail) err(fail) out!1 out!3 ✓
+trace: err(fail) err(fail) out!3 out!1 ✓
+trace: err(fail) out!1 err(fail) out!3 ✓
+trace: err(fail) out!1 out!3 err(fail) ✓
+trace: err(fail) out!3 err(fail) out!1 ✓
+trace: err(fail) out!3 out!1 err(fail) ✓
+trace: out!1 err(fail) err(fail) out!3 ✓
+trace: out!1 err(fail) out!3 err(fail) ✓
+trace: out!1 out!3 err(fail) err(fail) ✓
+trace: out!3 err(fail) err(fail) out!1 ✓
+trace: out!3 err(fail) out!1 err(fail) ✓
+trace: out!3 out!1 err(fail) err(fail) ✓

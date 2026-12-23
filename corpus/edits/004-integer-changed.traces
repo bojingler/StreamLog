@@ -1,0 +1,4 @@
+origin: docs/guides/from-kl1.md, block at line 97, integer changed (seed 14)
+program: 004-integer-changed.kl1
+runs: every
+trace: out!50 caught(fail) out!-9223372036854775807 ✓

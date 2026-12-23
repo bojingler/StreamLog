@@ -1,0 +1,5 @@
+origin: conformance/notation/O15.sl
+program: O15.sl
+input: inl?cons(1,cons(2,cons(3,nil)))
+runs: every
+trace: inl?cons(1,cons(2,cons(3,nil))) outl!cons(0,cons(9,cons(1,cons(2,cons(3,nil))))) out!3 out!0 ✓

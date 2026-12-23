@@ -1,0 +1,7 @@
+origin: docs/guides/first-steps-systems.md, block at line 19
+program: first-steps-systems-ending.kl1
+runs: every
+trace: says!booked(4) says!full(4) ✓
+trace: says!booked(5) says!full(5) ✓
+trace: says!full(4) says!booked(4) ✓
+trace: says!full(5) says!booked(5) ✓

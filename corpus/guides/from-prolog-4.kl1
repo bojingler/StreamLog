@@ -1,0 +1,7 @@
+% events: out!ann out!bob ✓
+:- data person = ann | bob | cid.
+:- ext out : ch(person).
+:- table likes(-person, -person) = {(ann, bob), (bob, cid)}.
+:- proc report(+person).
+report(P) :- if likes(P, _) then out ! P else true.
+main :- report(ann), report(bob), report(cid).

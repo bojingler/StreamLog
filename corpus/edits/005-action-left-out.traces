@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G27 with @gpu all, action left out (seed 32)
+program: 005-action-left-out.sl
+runs: every
+trace: reportp!{pair(b,c),pair(c,d)} ✓

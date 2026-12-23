@@ -1,0 +1,6 @@
+origin: a generated program of tasks with ends and groups, seed 403349, action repeated (seed 986)
+program: 152-action-repeated.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!1 ✓

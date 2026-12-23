@@ -1,0 +1,11 @@
+% events: from_alva!{"alva","brim","cray","dunn","eday"} ✓
+
+:- table ferry(-string, -string, -int) from "ferries.tsv".
+:- ext from_alva : ch(set(string)).
+
+% There is a way from X to Y: one ferry, or a way to some port and a ferry from there.
+:- pred reach(-string, -string).
+reach(X, Y) :- ferry(X, Y, _).
+reach(X, Z) :- reach(X, Y), ferry(Y, Z, _).
+
+main :- S = tabled all(Y : reach("alva", Y)), from_alva ! S.

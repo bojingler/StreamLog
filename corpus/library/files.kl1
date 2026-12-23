@@ -1,0 +1,16 @@
+% The files of the module host, with the host's replies given as inputs, so that the test
+% touches no file: text added at the end of one, the names in a directory, and a directory that
+% the run may not read.
+%
+% input: host_in?host::rep(0, host::done)
+% input: host_in?host::rep(1, host::strings(["a.txt", "log.txt"]))
+% input: host_in?host::rep(2, host::failed("not allowed"))
+% events: host_out!host::req(0,host::append("log.txt","x\n")) host_in?host::rep(0,host::done) var!host::done host_out!host::req(1,host::list("here")) host_in?host::rep(1,host::strings(cons("a.txt",cons("log.txt",nil)))) var!host::strings(cons("a.txt",cons("log.txt",nil))) host_out!host::req(2,host::list("there")) host_in?host::rep(2,host::failed("not allowed")) var!host::failed("not allowed") ✓
+
+:- include(host).
+:- ext var : ch(host::reply).
+
+main :- host::start(K),
+    host::append_file(K, "log.txt", "x\n", A), var ! A,
+    host::list_dir(K, "here", L), var ! L,
+    host::list_dir(K, "there", N), var ! N.

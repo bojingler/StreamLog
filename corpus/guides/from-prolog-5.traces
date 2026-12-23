@@ -1,0 +1,4 @@
+origin: docs/guides/from-prolog.md, block at line 119
+program: from-prolog-5.kl1
+runs: every
+trace: silent!{cid} liked!{pair(ann,0),pair(bob,1),pair(cid,1)} ✓

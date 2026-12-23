@@ -1,0 +1,5 @@
+origin: examples/money.kl1
+program: money.kl1
+runs: some
+because: one of its runs has more than 30000 steps
+trace: send!9567 more!1085 money!10652 solutions!1 ✓

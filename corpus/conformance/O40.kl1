@@ -1,0 +1,13 @@
+% case: O40
+% The standard library, read from the binary: `listkit` and `mapkit`. The words are sorted,
+% numbered, and put into a map, where the later number of a word replaces the earlier one.
+% events: words!cons("a",cons("a",cons("b",cons("c",nil)))) numbers!cons(2,cons(3,cons(4,nil))) greatest!"c" ✓
+:- include(listkit).
+:- include(mapkit).
+:- ext words : ch(list(string)).
+:- ext numbers : ch(list(int)).
+:- ext greatest : ch(string).
+main :- once listkit::msort(["c", "a", "b", "a"], S), words ! S,
+    once listkit::zip(S, [1, 2, 3, 4], Z), once mapkit::of_list(Z, M),
+    once mapkit::values(M, V), numbers ! V,
+    once listkit::max(S, X), greatest ! X.

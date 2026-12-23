@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G4 with all
+program: G4-all.sl
+runs: every
+trace: report!{a,b,c} ✓

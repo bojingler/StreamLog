@@ -1,0 +1,4 @@
+origin: conformance/controls/cases.txt, case B20, action repeated (seed 61)
+program: 010-action-repeated.sl
+runs: every
+trace: out!2 out!1 ✓

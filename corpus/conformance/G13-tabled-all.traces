@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G13 with tabled all
+program: G13-tabled-all.sl
+runs: every
+trace: reportb!{box(a),box(b),box(c)} ✓

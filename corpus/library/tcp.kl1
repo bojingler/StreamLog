@@ -1,0 +1,31 @@
+% TCP through the module host, with the host's replies given as inputs, so that the test
+% needs no network: a listener, one connection, a line and its echo, and the end of the other
+% side. A link has the number of the request that opened it, 0 and 1 here. The program ends
+% holding both; the host is told of each that nobody holds it any more, in either order.
+%
+% input: host_in?host::rep(0, host::opened("127.0.0.1:7000"))
+% input: host_in?host::rep(1, host::opened("10.0.0.9:51000"))
+% input: host_in?host::rep(2, host::text("hello"))
+% input: host_in?host::rep(3, host::done)
+% input: host_in?host::rep(4, host::ended)
+% events: host_out!host::req(0,host::open_listener("127.0.0.1:7000")) host_in?host::rep(0,host::opened("127.0.0.1:7000")) host_out!host::req(1,host::of_link(0,host::next_peer,0)) host_in?host::rep(1,host::opened("10.0.0.9:51000")) out!"10.0.0.9:51000" host_out!host::req(2,host::of_link(1,host::one_line,1000)) host_in?host::rep(2,host::text("hello")) host_out!host::req(3,host::of_link(1,host::put_text("hello\n"),0)) host_in?host::rep(3,host::done) host_out!host::req(4,host::of_link(1,host::one_line,1000)) host_in?host::rep(4,host::ended) host_out!host::hang_up(0) host_out!host::hang_up(1) ✓
+% events: host_out!host::req(0,host::open_listener("127.0.0.1:7000")) host_in?host::rep(0,host::opened("127.0.0.1:7000")) host_out!host::req(1,host::of_link(0,host::next_peer,0)) host_in?host::rep(1,host::opened("10.0.0.9:51000")) out!"10.0.0.9:51000" host_out!host::req(2,host::of_link(1,host::one_line,1000)) host_in?host::rep(2,host::text("hello")) host_out!host::req(3,host::of_link(1,host::put_text("hello\n"),0)) host_in?host::rep(3,host::done) host_out!host::req(4,host::of_link(1,host::one_line,1000)) host_in?host::rep(4,host::ended) host_out!host::hang_up(1) host_out!host::hang_up(0) ✓
+
+:- include(host).
+:- ext out : ch(string).
+
+:- proc begin(+host::link).
+begin(host::no_link(_)) :- out ! "no listener".
+begin(host::link(L, _)) :- host::accept(L, 0, X), take(X, L).
+
+:- proc take(+host::link, +snd(host::order)).
+take(host::no_link(_), _) :- out ! "nobody".
+take(host::link(C, Peer), L) :- out ! Peer, talk(C, L).
+
+:- proc talk(+snd(host::order), +snd(host::order)).
+talk(C, L) :- host::receive_line(C, 1000, Y), answer(Y, C, L).
+
+:- proc answer(+host::reply, +snd(host::order), +snd(host::order)).
+answer(Y, C, L) :- if host::text(T) = Y then host::send_line(C, T, 0, _), talk(C, L) else true.
+
+main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).

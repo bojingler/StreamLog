@@ -1,0 +1,13 @@
+origin: a generated program of tasks with ends and groups, seed 501539, argument added (seed 498)
+program: 083-argument-added.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!2 inp?41 err(fail) out!1 out!1 out!2 ✓
+trace: out!2 inp?41 err(fail) out!1 out!2 out!1 ✓
+trace: out!2 inp?41 out!1 err(fail) out!1 out!2 ✓
+trace: out!2 inp?41 out!1 err(fail) out!2 out!1 ✓
+trace: out!2 inp?41 out!1 out!1 err(fail) out!2 ✓
+trace: out!2 inp?41 out!1 out!1 out!2 err(fail) ✓
+trace: out!2 inp?41 out!1 out!2 err(fail) out!1 ✓
+trace: out!2 inp?41 out!1 out!2 out!1 err(fail) ✓

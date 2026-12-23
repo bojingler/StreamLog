@@ -1,0 +1,4 @@
+origin: conformance/notation/O26.kl1
+program: O26.kl1
+runs: every
+trace: out!0 out!1 ✓

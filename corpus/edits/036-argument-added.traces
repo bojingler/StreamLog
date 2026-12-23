@@ -1,0 +1,4 @@
+origin: conformance/bulk/G10.sl with tabled all, argument added (seed 237)
+program: 036-argument-added.sl
+runs: every
+trace: err(fail) err(poisoned(fail)) ✓

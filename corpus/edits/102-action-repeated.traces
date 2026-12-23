@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G33 with tabled all, action repeated (seed 604)
+program: 102-action-repeated.sl
+runs: every
+trace: report!{b,d} ✓

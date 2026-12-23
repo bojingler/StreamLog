@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 235
+program: streamlog-programming-references-idioms-10.kl1
+runs: every
+trace: count!3 count!2 total!6 mean!2 half!1/2 ✓

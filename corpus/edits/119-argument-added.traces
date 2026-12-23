@@ -1,0 +1,6 @@
+origin: a generated program of tasks, seed 904401, argument added (seed 685)
+program: 119-argument-added.sl
+input: inp?41
+input: inp?42
+runs: every
+trace: out!0 out!0 out!1 outc!blue ✓

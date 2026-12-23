@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G15 with tabled all, argument added (seed 654)
+program: 114-argument-added.sl
+runs: every
+trace: report!{} ✓

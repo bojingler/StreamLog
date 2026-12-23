@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases-v012.txt, case G24 with @gpu all
+program: G24-gpu-all.sl
+runs: every
+trace: report!{c,d} ✓

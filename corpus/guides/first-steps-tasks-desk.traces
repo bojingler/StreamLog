@@ -1,0 +1,4 @@
+origin: docs/guides/first-steps-tasks.md, block at line 85
+program: first-steps-tasks-desk.kl1
+runs: every
+trace: says!booked(4) says!full(4) says!booked(0) δ

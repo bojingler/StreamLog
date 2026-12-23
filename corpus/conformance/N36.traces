@@ -1,0 +1,4 @@
+origin: conformance/static/N36.sl
+program: N36.sl
+runs: every
+trace: δ

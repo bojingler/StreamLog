@@ -1,0 +1,4 @@
+origin: conformance/bulk/cases.txt, case G13 with tabled all, line left out (seed 96)
+program: 013-line-left-out.sl
+runs: every
+trace: reportb!{box(a),box(b),box(c)} ✓

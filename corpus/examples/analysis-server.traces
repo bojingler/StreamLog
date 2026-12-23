@@ -1,0 +1,4 @@
+origin: examples/knowledge/analysis-server.kl1
+program: analysis-server.kl1
+runs: every
+trace: host_out!host::req(0,host::arguments)

@@ -1,0 +1,4 @@
+origin: conformance/contract/cases.txt, case C13, integer changed (seed 330)
+program: 049-integer-changed.sl
+runs: every
+trace: err(closed) ✓
