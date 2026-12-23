@@ -566,7 +566,7 @@ No new form. What cannot be changed after Beta is decided and written down.
   | 7. Capability transfer over channels | No: new forms; with item 2, Theorem 3(c) keeps its strength | In v0.13, implemented in 0.4 |
   | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
   | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Decided (*Decided*, item 42), in v0.13.4: depth-first is the meaning of `all`, `once`, `if`, negated calls and aggregates for good; a complete strategy comes after 1.0 as a new form |
-  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | Decided (item 42): after 1.0, as a check one asks for; the annotations it needs on the types of ends are designed before Beta |
+  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | Decided (item 42): after 1.0, as a check one asks for; designed before Beta, and nothing in the syntax has to be fixed for it |
   | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
   | 3. Richer modes | No, if the extension is conservative | After 1.0 |
   | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
@@ -931,8 +931,11 @@ user and, where it reached the language, by specification v0.11:
     reports; which of several admissible traces a run shows; speed, memory use and the device that computes
     a query; the interface for hosts in Rust, which is frozen with 1.0.0; the helpers of the library. *The
     specification*: Beta closes on the last version issued before it. After 1.0 come the check for
-    deadlocks, whose annotations are designed before Beta, a deadline as a way to stop a group
-    from outside with an outcome type of its own (7(c)), a receive form that hands over the
+    deadlocks (it answers "free of deadlock" or "unknown" with a reason; it covers futures, channels used
+    through their ends, groups and the channels of `Ext`, also when tasks fail, and answers "unknown" for a
+    channel used through its one name; it infers what it needs, and an annotation on a signature is a
+    promise that it checks; it trusts the module `host` and says so in its answer), a deadline as a way to
+    stop a group from outside with an outcome type of its own (7(c)), a receive form that hands over the
     failure as a value, and the rest of §6.
 
 ## Standing work
