@@ -1,9 +1,9 @@
-//! Specification v0.13 on the reference machine: the regression cases R35–R40 of §4.5, and
+//! Specification v0.13 on the reference machine: the regression cases R35–R42 of §4.5, and
 //! mutations of the validator for the owners that v0.13 adds (the messages in the queues
 //! and the groups, §4.1).
 
 use streamlog_check::elaborate;
-use streamlog_core::{ErrorValue, FutState, Label, Name, Proc, Program};
+use streamlog_core::{Action, ErrorValue, FutState, Label, Name, Proc, Program};
 use streamlog_psi::machine::{abandoned, closed, doomed, reach};
 use streamlog_psi::{Enabled, Machine, Rule, State, Status, validate};
 use streamlog_syntax::load_formal;
@@ -271,6 +271,94 @@ fn r40_a_procedure_body_brings_a_channel_of_ext_that_no_task_held() {
         state.mailboxes.is_empty() && state.futures.is_empty(),
         "nothing was allocated, and out has no mailbox"
     );
+}
+
+/// The traces of every run from a state of `prog`, whatever the state is.
+fn traces_from(prog: &Program, state: State) -> Vec<String> {
+    let machine = Machine::new(prog).unwrap();
+    let exploration = streamlog_psi::Exploration { validating: false, ..Default::default() };
+    let runs = streamlog_psi::every_run(&machine, state, &[], &exploration).unwrap();
+    assert!(runs.incomplete.is_none(), "{runs:?}");
+    runs.traces.iter().map(|t| streamlog_psi::show_trace(t)).collect()
+}
+
+#[test]
+fn r41_a_well_typed_state_is_settled() {
+    // §4.5, R41 (v0.13.8, erratum E8): an abandoned channel holds `⟨0 ; φ!⟩`, a task waits for φ,
+    // and the designated task has not started its query. A receiver brings the message into the
+    // queue; without it the channel is abandoned.
+    let state_of = |all: &str| {
+        let prog = load(&format!(
+            "pred p : −int\n\
+             main = (νc:int ; prom(int), 1) (νφ:int) c⟨0 ; φ!⟩ .\n\
+             \x20 (c(y ; u) . (u := y) . 0 | (wait φ(z) . 0 | (∃x:int) ({{1}} = {all}(x : p(x))) . 0))"
+        ));
+        let machine = Machine::new(&prog).unwrap();
+        let mut state = machine.initial();
+        // Every step but those of the receiver and of the query; the waiter suspends.
+        while let Some(id) = state.tasks.iter().find_map(|(id, t)| {
+            let last = matches!(t.proc, Proc::Act(Action::Recv(..) | Action::All(..), _));
+            (!last && matches!(machine.enabled(&state, id), Enabled::Step(_))).then(|| id.clone())
+        }) {
+            machine.step(&mut state, &id, None).unwrap();
+            validate(&machine, &state).unwrap();
+        }
+        assert_eq!(state.tasks.len(), 3);
+        assert!(state.tasks.values().any(|t| matches!(t.status, Status::WaitF(_))));
+        state.tasks.retain(|_, t| !matches!(t.proc, Proc::Act(Action::Recv(..), _)));
+        let c = the_channel(&state);
+        assert!(abandoned(&reach(&state), &c) && state.mailboxes[&c].queue.len() == 1);
+        (prog, state)
+    };
+    let (prog, all) = state_of("all");
+    let machine = Machine::new(&prog).unwrap();
+    let why = validate(&machine, &all).unwrap_err();
+    assert!(why.contains("is abandoned") && why.contains("not settled"), "{why}");
+    // It is the only condition the state misses: settled, it is well-typed.
+    let mut settled = all.clone();
+    Machine::settle(&mut settled);
+    validate(&machine, &settled).unwrap();
+    // Why it is a condition: the first step of the search settles the state, and the waiter may
+    // fail before the search ends. `tabled all` fails in the step that settles, so Theorem 4(b)
+    // does not hold for this state although the search is finite …
+    let first = |prog: &Program, state: State, label: &str| {
+        traces_from(prog, state).iter().any(|t| t.starts_with(label))
+    };
+    let (tabled_prog, tabled) = state_of("tabled all");
+    assert!(first(&prog, all, "err(poisoned(dropped))"));
+    assert!(!first(&tabled_prog, tabled.clone(), "err(poisoned(dropped))"));
+    // … and it holds for the settled one.
+    let mut settled_tabled = tabled;
+    Machine::settle(&mut settled_tabled);
+    let sorted = |mut traces: Vec<String>| {
+        traces.sort();
+        traces
+    };
+    let both = sorted(traces_from(&prog, settled));
+    assert_eq!(both, sorted(traces_from(&tabled_prog, settled_tabled)));
+    assert_eq!(both, ["err(fail) err(poisoned(dropped)) ✓", "err(poisoned(dropped)) err(fail) ✓"]);
+}
+
+#[test]
+fn r42_a_divergent_search_ends_with_its_group() {
+    // §4.5, R42 (v0.13.8, erratum E9): a group with two members, one searching for ever and one
+    // that fails. The failure is caught, R-KILL removes the other, and the program halts.
+    let program = |all: &str| {
+        format!(
+            "pred loop : −int\nloop(x) :- loop(x) . 0\n\
+             proc search : +int\nsearch(n) :- (∃x:int) ({{}} = {all}(x : loop(x))) . 0\n\
+             proc two : +int\ntwo(n) :- spawn search(n) . (0 = n) . 0\n\
+             main = (νφ:std::outcome) group φ! two(1) . 0"
+        )
+    };
+    assert_eq!(every_trace(&program("all")).0, ["caught(fail) ✓"]);
+    // `tabled all` ends, and the program halts with the same trace: that it can halt does not
+    // tell the two apart in a group.
+    assert_eq!(every_trace(&program("tabled all")).0, ["caught(fail) ✓"]);
+    // In no group the search goes on for ever, and no run is complete.
+    let (traces, endless) =
+        every_trace("pred loop : −int\nloop(x) :- loop(x) . 0\nmain = (∃x:int) ({} = all(x : loop(x))) . 0");
+    assert!(traces.is_empty() && endless, "{traces:?}");
 }
 
 #[test]

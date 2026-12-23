@@ -371,7 +371,7 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.7 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected,
+its own and is at v0.13.8 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
 version may take from a program, and one for library modules):
 channels that close, promises carried by messages, and groups of tasks that report one
@@ -551,8 +551,6 @@ What 0.4 leaves:
   evaluation. Two questions about one relation value compute what they share twice. The CPU's
   evaluator of relation instances has no index, so without `--device` a closure over a few
   hundred constants takes minutes. Which device computes a dense round is a fixed order.
-- **The specification** has two open errata, E8 and E9: Theorem 4 needs a settled state, and its
-  statements on halting a task in no group.
 
 ## 0.5 — Closing the language
 

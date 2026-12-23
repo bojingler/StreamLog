@@ -208,6 +208,20 @@ pub fn validate(machine: &Machine<'_>, s: &State) -> Result<(), String> {
         }
     }
 
+    // Every abandoned channel has an empty queue (v0.13.8, erratum E8). With `Δ ⊢ 𝔾`, which
+    // leaves no group without a member, this says that a well-typed state is settled (§3.1).
+    if s.mailboxes.values().any(|m| !m.queue.is_empty()) {
+        let reach = crate::machine::reach(s);
+        for (c, m) in &s.mailboxes {
+            if !m.queue.is_empty() && crate::machine::abandoned(&reach, c) {
+                return Err(format!(
+                    "the channel `{c}` is abandoned and {} message(s) are in its queue: the state is not settled (§3.1, §4.1)",
+                    m.queue.len()
+                ));
+            }
+        }
+    }
+
     // Δ ⊢ 𝔾: parents reach ⊤, every group has a member task or lies above one that has,
     // each group's future is a fut(std::outcome), every task's group exists, and every group
     // below a marked group is marked.

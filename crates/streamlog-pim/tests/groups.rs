@@ -62,6 +62,30 @@ P₀ = (νφ:std::outcome) group φ! twin(0) . wait φ(o) . outo⟨o⟩ . 0",
 }
 
 #[test]
+fn a_member_that_searches_for_ever_is_removed_after_a_failure() {
+    // §4.5, R42 (v0.13.8): "an implementation that cannot remove a member from a divergent search
+    // never ends the group". The second predicate has two clauses, so that several workers share
+    // its search; the queries are those of Theorem 4(c).
+    for clauses in ["loop(x) :- loop(x) . 0", "loop(x) :- loop(x) . 0\nloop(x) :- loop(x) . (x = 1) . 0"] {
+        for query in ["(∃x:int) ({} = all(x : loop(x))) . 0", "(∃x:int) once loop(x) . 0"] {
+            let code = load(&format!(
+                "pred loop : −int\n{clauses}\n\
+                 proc search : +int\nsearch(n) :- {query}\n\
+                 proc two : +int\ntwo(n) :- spawn search(n) . (0 = n) . 0\n\
+                 P₀ = (νφ:std::outcome) group φ! two(1) . 0"
+            ));
+            for (workers, quantum) in [(1, 256), (1, 1), (4, 1), (16, 7)] {
+                assert_eq!(
+                    completed(&code, workers, quantum),
+                    ["caught(fail)"],
+                    "{query}, {workers} workers, quantum {quantum}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_group_below_a_failed_group_reports_aborted() {
     // The outer group fails while the inner one has a member that waits for ever; the inner
     // group is marked `aborted`, its member removed, and both report.

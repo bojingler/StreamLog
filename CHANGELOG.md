@@ -18,7 +18,7 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.15` (2026-12-23) implements specification v0.13.7. The document of the concrete syntax is
+Version `0.4.15` (2026-12-23) implements specification v0.13.8. The document of the concrete syntax is
 complete, and what checking it against the implementation found is repaired. Theorem 4 and Corollary 1.1 are
 proved for the calculus of v0.13.
 
@@ -46,6 +46,10 @@ proved for the calculus of v0.13.
 
 ### Changed (0.4.15)
 
+- **Specification v0.13.8**, by its author. It corrects the two errata E8 and E9 (below): a well-typed state is a
+  settled one, so an abandoned channel has an empty queue (§4.1), and what Theorem 4(c) says about halting
+  concerns a task in no group. No rule, no verdict and no required trace changes. The reference machine now
+  checks the new condition after every transition, and the regression cases R41 and R42 are tests.
 - **`docs/syntax.md` is complete and becomes normative with Beta.** A new section says what it defines, that
   the specification decides where both speak, and what Beta promises and what not. The lexical rules, both
   grammars, the values of the line protocol, JSON at the boundary, the exit statuses and the lines of
@@ -59,9 +63,9 @@ proved for the calculus of v0.13.
   groups, and settling after every step. `@gpu all` and `@tabled all` have the same transitions in every state.
   In a well-typed and settled state an `all` that ends is weakly bisimilar to both, and one that does not end
   to a task that never answers. A call that returns has made its outputs values of their types, in every execution.
-- **Two errata, E8 and E9** ([`spec/ERRATA.md`](spec/ERRATA.md)), found by these proofs and reported to the
-  author: Theorem 4 needs a settled state, and a divergent `all` in a group does end when another member fails. No
-  program and no machine is affected.
+- **Two errata, E8 and E9** ([`spec/ERRATA.md`](spec/ERRATA.md)), found by these proofs and corrected in
+  v0.13.8: Theorem 4 needs a settled state, and a divergent `all` in a group does end when another member fails. No
+  program and no machine was affected.
 - Programs in `docs/syntax.md` that use every form of both grammars. Tests run them, require a program for
   every word and sign of a grammar, and compare the reserved words, the reserved namespaces and the limits with
   the parsers.

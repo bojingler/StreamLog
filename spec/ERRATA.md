@@ -201,7 +201,11 @@ statements ask for a settled state (`theorem4_b_13`, `theorem4_c_13` in
 **Suggested correction.** "Assume one of them is well-typed **and settled**; then all three are"
 (they have the same free names, so they are settled together).
 
-**Status.** Reported to the author on 2026-12-23.
+**Status.** Reported to the author on 2026-12-23, and **corrected in v0.13.8** the same day
+(Appendix A, *Corrections in v0.13.8*), in a better place than suggested: the condition is part of
+`Δ ⊢ S` (§4.1), beside the one that no group is without members, so a well-typed state is settled
+and Theorems 1, 3 and 4 speak of such states. The example is the regression case R41 (§4.5). The
+reference machine checks the condition after every transition.
 
 ## E9 (v0.13, §4.3): a divergent `all` in a group does end when another member fails
 
@@ -225,4 +229,7 @@ counterexample is `part_c_halts` in `Theorem4v13Witness.lean`.
 for a member of a group: "the task never reaches its continuation, and ends only if a failure of
 another member removes it (R-KILL)".
 
-**Status.** Reported to the author on 2026-12-23.
+**Status.** Reported to the author on 2026-12-23, and **corrected in v0.13.8** the same day
+(Appendix A, *Corrections in v0.13.8*): the statements on halting are made for a designated task in
+no group, and what holds for a member of a group is said beside them. The example is the regression
+case R42 (§4.5).
