@@ -2352,7 +2352,9 @@ standard error (*Plans*).
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where
   it stands, the mailbox it waits on and the owner of the future it waits for (as in the
   reports, *Task names*), and the run goes on. Holding the run changes no step it takes;
-  it only costs the time of the pause. The workspace server's tool `inspect` gives the
+  it only costs the time of the pause. While every task waits for an input the run stands
+  still, so its tasks are listed once per wait, after `<ms>` milliseconds of it (since 0.4.19;
+  before, nothing was listed then). The workspace server's tool `inspect` gives the
   same list for a live run between calls.
 
 ```text
@@ -2567,7 +2569,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.18 (alpha), commit 44044a5, specification v0.13.11
+streamlog 0.4.19 (alpha), commit 1ff75e6, specification v0.13.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

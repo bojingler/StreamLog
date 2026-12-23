@@ -45,6 +45,7 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `in the aggregate …: the input argument y of ord::lt is not known to be ground (query)` | a tuple variable at an input position: nothing enumerates its values | aggregate over a predicate or table that produces them |
 | `the tuple variable w of … is not bound by the atom (p-agg)` | a tuple variable that does not occur in the atom | drop it, or put it where the atom gives it a value |
 | `` `sum` adds numbers `` / `` `min` selects by the canonical order `` | `sum` at a type other than `int` or `rat`; `min` or `max` at an unrestricted parameter | sum numbers only; mark the parameter `⋄α` for `min` and `max` |
+| `the argument _ of the negated call ¬likes(x, _) is not known to be ground … define a predicate without this parameter and negate that` | `_` asks for a value, and a negated call finds none | `likes_someone(x) :- likes(x, _)`, then `not likes_someone(x)` |
 | `p uses itself negatively, in a negated call or as the atom of an aggregate: the program is not stratified (§1.6)` | recursion through `¬` or through an aggregate | split the relation: compute what the negation or aggregate asks about in a predicate that does not depend on the clause |
 | `a negated call or an aggregate is a goal of a pure clause, not an atom of a condition` | `¬` or an aggregate after `if`, `once` or in an all form | give the question a predicate of its own and query that |
 

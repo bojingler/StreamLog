@@ -128,7 +128,7 @@ fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, Stri
     let Some(payload) = prog.ext_payload(&c) else {
         return Err(format!("`{c}` is not an environment channel"));
     };
-    let value = parse_written_value(prog, v).map_err(|d| d.to_string())?;
+    let value = parse_written_value(prog, v).map_err(|d| d.within(line, v).to_string())?;
     if let Err(why) = Checker::new(prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
         return Err(format!(
             "`{c}` carries {payload}, and `{v}` is not a value of that type (§1.2, §3.2): {why}"

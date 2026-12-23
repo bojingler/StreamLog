@@ -362,7 +362,7 @@ When a program does something that you do not understand, these help, besides `r
 | --- | --- |
 | `streamlog run … --trace` | inputs, outputs and failures in their order |
 | `streamlog run … --counters` | at the end, how often each procedure was called, the messages of each channel, and how often tasks waited |
-| `streamlog run … --inspect 1000` | every second while something is being computed, each task, where it stands and what it waits for |
+| `streamlog run … --inspect 1000` | every second, each task, where it stands and what it waits for; once if the whole program waits for an input |
 | `streamlog run … --record run.rec` | nothing, but writes down what happened; `streamlog replay harbour.kl1 run.rec` goes through the same run again on the reference machine, without a network, and checks every step |
 
 ## Read on: the systems of 0.4

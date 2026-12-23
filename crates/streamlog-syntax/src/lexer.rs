@@ -159,6 +159,16 @@ pub struct Diag {
 }
 
 impl Diag {
+    /// The same about `part`, which is a slice of the one line `line`, with its position in
+    /// that line.
+    pub fn within(mut self, line: &str, part: &str) -> Diag {
+        let start = (part.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+        if let (Some(pos), Some(before)) = (&mut self.pos, line.get(..start)) {
+            pos.col += before.chars().count() as u32;
+        }
+        self
+    }
+
     pub fn at(pos: Pos, msg: impl Into<String>) -> Diag {
         Diag { pos: Some(pos), msg: msg.into(), file: None }
     }

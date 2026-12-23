@@ -157,7 +157,7 @@ fn disjoint_union(mut a: Caps, b: Caps, what: &str) -> TResult<Caps> {
     for (cap, ty) in b {
         if a.insert(cap.clone(), ty).is_some() {
             return Err(format!(
-                "the write capability `{}` is used more than once {what}; `Π` is linear and has no contraction (§2.1)",
+                "the write capability `{}` is used more than once {what}: a promise is kept exactly once (`Π` is linear and has no contraction, §2.1)",
                 cap_name(&cap)
             ));
         }
@@ -765,9 +765,15 @@ impl<'a> Checker<'a> {
                 let text = streamlog_core::Printer::new(streamlog_core::Style::Unicode).not(q);
                 self.query(g, d, q).map_err(|why| format!("in the negated call `{text}`: {why}"))?;
                 if let Some(u) = q.args.iter().find(|u| !ground(g, u)) {
+                    let shown = show(u);
+                    // "No fact with any value there" is what `_` is meant to say.
+                    let help = if shown == streamlog_core::ANONYMOUS {
+                        "; to say that there is no answer for any value, define a predicate without this parameter and negate that"
+                    } else {
+                        ""
+                    };
                     return Err(format!(
-                        "the argument `{}` of the negated call `{text}` is not known to be ground: a negated call binds nothing and asks a closed question, so every argument is bound before it (p-not)",
-                        show(u)
+                        "the argument `{shown}` of the negated call `{text}` is not known to be ground: a negated call binds nothing and asks a closed question, so every argument is bound before it (p-not){help}"
                     ));
                 }
                 self.goal(o, g, d, rest)

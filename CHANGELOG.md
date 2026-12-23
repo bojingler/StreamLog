@@ -18,6 +18,32 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.19` (2026-12-23) implements specification v0.13.11. It brings the guide for newcomers, and makes clearer what they
+stumbled over first.
+
+### Added (0.4.19)
+
+- **First steps, a guide for newcomers** (`docs/guides/first-steps.md` and three further parts), for programmers who
+  know no logic programming: from a first line to a server on TCP, with programs that grow from page to page, and at the
+  end of each part how the programs of `examples/` for 0.2, 0.3 and 0.4 are built. The test suite saves its programs,
+  runs its commands, compares what they print, and calls its server over TCP.
+
+### Fixed (0.4.19)
+
+- **The guides for people who know Prolog, KL1, Datalog or actors** said that negation, aggregates, facts from files,
+  closing channels, groups, supervision and timers were missing or planned. They show them now, each with a program that
+  the tests run.
+- **`streamlog run --inspect <ms>` was silent while every task waited for an input**, which is when one wants to know what
+  a run waits for. It lists the tasks then too, once per wait, also with `--inputs eager`.
+- **Messages.** A refused input is shown at its place in the line and not in the value (`1:3` for `i?x`). `proc p()` is told
+  that a parameter is missing; a promise kept twice, that it is kept exactly once; `not p(X, _)`, how to ask for "no answer
+  for any value"; a `.kl1` file without an initial process, how one is written there.
+
+### Verified (0.4.19)
+
+- On an Apple M4 Max (macOS): 502 tests, 385 conformance cases on the parallel runtime, also with `metal` and `xpu`,
+  and 375 on the reference machine.
+
 Version `0.4.18` (2026-12-23) implements specification v0.13.11. A test file whose expectation would not be
 read fails, input values have no limit on their nesting, and the promise of Beta is stated in two sentences.
 

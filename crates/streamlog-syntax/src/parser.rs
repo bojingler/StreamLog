@@ -310,6 +310,11 @@ impl Parser {
             self.expect(&Tok::RParen)?;
             return Ok(SParam::Prom(t));
         }
+        if self.peek_at(0) == &Tok::RParen {
+            return Err(self.error(
+                "expected a mode `+` or `-` (or `prom(τ)` for a procedure): a predicate or procedure has at least one parameter",
+            ));
+        }
         Err(self.error("expected a mode `+` or `-` (or `prom(τ)` for a procedure)"))
     }
 

@@ -584,7 +584,9 @@ No new form. What cannot be changed after Beta is decided and written down.
 - **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
   three releases above, the programs of the skills, and a fixed sample of accepted fuzz
   edits, each with its verdict and its traces.
-- **A guide** that leads from the first program to the programs of each release.
+- **A guide** that leads from the first program to the programs of each release. It is
+  written: `docs/guides/first-steps.md`, in four parts, and the test suite runs its programs
+  and commands (0.4.19).
 
 ## Beta 1.0.0-beta.1
 

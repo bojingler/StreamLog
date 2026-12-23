@@ -1596,6 +1596,85 @@ P₀ = count(5000000) . 0
     assert_eq!(ran.status, 64, "{}", ran.stderr);
 }
 
+/// A run in which every task waits for an input has no safe point to be held at: its tasks are
+/// listed all the same, once per wait, with and without eager inputs.
+#[test]
+fn inspect_lists_the_tasks_of_a_run_that_waits() {
+    let file = program(
+        "inspect-waiting.kl1",
+        ":- ext i : ch(int), o : ch(int).
+:- proc echo(+int).
+echo(N) :- i ? X, o ! X + N, echo(N + 1).
+main :- echo(0).
+",
+    );
+    for options in [&["--inspect", "20"][..], &["--inspect", "20", "--inputs", "eager"]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .arg("run")
+            .arg(&file)
+            .args(options)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut notes = std::io::BufRead::lines(std::io::BufReader::new(child.stderr.take().unwrap()));
+        // Each report is awaited before the next input is sent, so no time is measured.
+        for n in 0..3 {
+            let told = notes.next().unwrap().unwrap();
+            assert!(told.starts_with("streamlog: inspect after ") && told.ends_with(": 1 task(s)"), "{told}");
+            let task = notes.next().unwrap().unwrap();
+            assert_eq!(
+                task, "  task 0: receiving on the environment channel `i`, at a receive in `echo`",
+                "{options:?}"
+            );
+            writeln!(input, "i?{n}").unwrap();
+        }
+        drop(input);
+        assert_eq!(child.wait().unwrap().code(), Some(4), "{options:?}");
+    }
+}
+
+/// The messages that a newcomer meets first say what to do.
+#[test]
+fn the_first_mistakes_are_explained() {
+    for (name, text, said) in [
+        (
+            "no-parameter.kl1",
+            ":- proc p().\nmain :- true.\n",
+            "a predicate or procedure has at least one parameter",
+        ),
+        (
+            "kept-twice.kl1",
+            ":- proc p(prom(int)).\np(F) :- F := 1, F := 2.\nmain :- new A : fut(int), spawn p(A!), wait(A, _).\n",
+            "a promise is kept exactly once",
+        ),
+        (
+            "not-any.kl1",
+            ":- table r(-int, -int) = {(1, 2)}.\n:- pred q(-int).\nq(X) :- X = 1, not r(X, _).\nmain :- true.\n",
+            "define a predicate without this parameter and negate that",
+        ),
+        ("no-main.kl1", ":- pred q(-int).\nq(1).\n", "in a `.kl1` file `main :- …`"),
+    ] {
+        let file = program(name, text);
+        let out = Command::new(env!("CARGO_BIN_EXE_streamlog")).args(["check", &file]).output().unwrap();
+        assert_eq!(out.status.code(), Some(65), "{name}");
+        let told = String::from_utf8_lossy(&out.stderr);
+        assert!(told.contains(said), "{name}: {told}");
+    }
+}
+
+/// The position in a message about an input is one in the line, not in the value.
+#[test]
+fn a_refused_input_is_shown_at_its_place_in_the_line() {
+    let file = program("place.kl1", ":- ext i : ch(int), o : ch(int).\nmain :- i ? X, o ! X.\n");
+    let ran = run(&["run"], &file, &[], "i?x\n  i ?  pair(1,y)\ni 3\n");
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "o!3\n"), "{}", ran.stderr);
+    assert!(ran.stderr.contains("`i?x` ignored: 1:3: `x`"), "{}", ran.stderr);
+    assert!(ran.stderr.contains("`i ?  pair(1,y)` ignored: 1:13: `y`"), "{}", ran.stderr);
+}
+
 /// `run --batches` (C28, 0.3.17): at the end, a line per batch of `@gpu all` requests, with
 /// its device, its requests by predicate and why it was formed. Which requests share a
 /// batch depends on timing; that every request is in exactly one batch does not.

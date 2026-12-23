@@ -26,7 +26,7 @@ repository, which needs Rust 1.85 or later and nothing else:
 cargo install --path crates/streamlog
 ```
 
-`streamlog --version` says what you have; these pages show what version 0.4.18 prints, and
+`streamlog --version` says what you have; these pages show what version 0.4.19 prints, and
 earlier ones print some values otherwise. To look before you install anything, open the
 [page in the browser](https://bojingler.github.io/StreamLog/): it checks and runs the
 programs of parts 1 and 2 that stand in one file, but answers no `query`.
@@ -385,7 +385,7 @@ waiting. A line that does not fit is reported and skipped:
 
 ```console
 $ printf 'ask?trip(alva,glas)\nask?trip(eday,brim)\n' | streamlog run routes.kl1
-streamlog: input `ask?trip(alva,glas)` ignored: 1:11: `glas` is not a constant of the program
+streamlog: input `ask?trip(alva,glas)` ignored: 1:15: `glas` is not a constant of the program
 best!route(160,cons(eday,cons(alva,cons(brim,nil))))
 streamlog: terminated at the end of input; the run was waiting: the state was quiescent, with tasks receiving on ask; no `err` label had been emitted; 1 task(s) remained
 ```

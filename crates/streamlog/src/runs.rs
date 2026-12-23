@@ -409,7 +409,18 @@ impl Lines<'_> {
     /// reported and skipped; so is, at once, one for a channel on which no task ever receives,
     /// which would hold up the others for good.
     pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        self.next_input_while(receiving, &mut || {})
+    }
+
+    /// [`Self::next_input`], which calls `waiting` again and again while it waits, at least
+    /// every [`LOOK`] if standard input has a thread of its own.
+    pub fn next_input_while(
+        &mut self,
+        receiving: &[Symbol],
+        waiting: &mut dyn FnMut(),
+    ) -> Option<(Symbol, Term)> {
         loop {
+            waiting();
             // The run is to end: it takes no further input.
             if streamlog_signal::asked().is_some() {
                 return None;
@@ -484,6 +495,15 @@ impl Lines<'_> {
     }
 }
 
+/// A report of `--inspect`: when, how many tasks there are, and the list of them.
+fn inspection(started: std::time::Instant, list: &str) -> String {
+    format!(
+        "streamlog: inspect after {} ms: {} task(s)\n{list}",
+        started.elapsed().as_millis(),
+        list.lines().filter(|l| l.trim_start().starts_with("task ")).count()
+    )
+}
+
 /// Whether the parallel runtime is quiescent now: no task can move, some task waits for an
 /// input, and the run has neither halted nor been stopped. It stays so until an input is
 /// offered, and every label it has shown is among its events by then.
@@ -507,7 +527,7 @@ pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, 
     };
     // R-IN: the environment may supply only values of the payload type (§3.2), read at that
     // type (§1.2): `4/2` is an input for a `rat` channel and not for an `int` one.
-    let value = parse_written_value(prog, v).map_err(|d| d.to_string())?;
+    let value = parse_written_value(prog, v).map_err(|d| d.within(line, v).to_string())?;
     if let Err(why) = Checker::new(prog).check(&Gamma::new(), &Delta::new(), &value, payload) {
         return Err(format!(
             "`{c}` carries {payload}, and `{v}` is not a value of that type (§1.2, §3.2): {why}"
@@ -779,6 +799,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 }
             } else if env.is_eager() {
                 while let Some((c, v)) = env.ready_input(&machine.receiving()) {
+                    next_look = next_look.or(every.map(|d| std::time::Instant::now() + d));
                     match machine.offer_if_receiving(&c, &v) {
                         Ok(true) if trace => out.event(&Label::In(c, v)),
                         Ok(true) => {}
@@ -793,7 +814,17 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 // A line may come at any time: wait briefly, then look again.
                 match machine.next_event(Duration::from_millis(2)) {
                     Some(event) => event,
-                    None => continue,
+                    None => {
+                        // `--inspect`: no safe point comes while every task waits. The run
+                        // stands still until this loop offers it an input.
+                        if next_look.is_some_and(|at| std::time::Instant::now() >= at)
+                            && still_quiescent(&machine.census())
+                        {
+                            next_look = None;
+                            out.diagnostic(&inspection(started, &machine.task_list()));
+                        }
+                        continue;
+                    }
                 }
             } else if let Some(at) = next_look.filter(|_| !holding) {
                 // `--inspect`: wait for the next event until the next look, then hold the run.
@@ -835,23 +866,36 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 // until a line came or a timer fired.
                 Event::Quiescent if !still_quiescent(&machine.census()) || machine.unread() > 0 => {}
                 // Quiescent: only the environment can move the program on.
-                Event::Quiescent => match env.next_input(&machine.receiving()) {
-                    Some((c, v)) => match machine.offer(&c, &v) {
-                        Ok(()) if trace => out.event(&Label::In(c, v)),
-                        Ok(()) => {}
-                        Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
-                    },
-                    // No input because the run is to end: to the top.
-                    None if streamlog_signal::asked().is_some() => {}
-                    // End of input: the environment has gone, and the run is ended from outside.
-                    None => {
-                        out.diagnostic(&format!(
-                            "streamlog: terminated at the end of input; {}",
-                            machine.interrupt()
-                        ));
-                        return TERMINATED;
+                Event::Quiescent => {
+                    let input = env.next_input_while(&machine.receiving(), &mut || {
+                        // `--inspect`: a run that waits for an input stands still, so its tasks
+                        // are told once, when it has waited until the next look.
+                        if next_look.is_some_and(|at| std::time::Instant::now() >= at) {
+                            next_look = None;
+                            out.diagnostic(&inspection(started, &machine.task_list()));
+                        }
+                    });
+                    match input {
+                        Some((c, v)) => {
+                            next_look = next_look.or(every.map(|d| std::time::Instant::now() + d));
+                            match machine.offer(&c, &v) {
+                                Ok(()) if trace => out.event(&Label::In(c, v)),
+                                Ok(()) => {}
+                                Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+                            }
+                        }
+                        // No input because the run is to end: to the top.
+                        None if streamlog_signal::asked().is_some() => {}
+                        // End of input: the environment has gone, and the run is ended from outside.
+                        None => {
+                            out.diagnostic(&format!(
+                                "streamlog: terminated at the end of input; {}",
+                                machine.interrupt()
+                            ));
+                            return TERMINATED;
+                        }
                     }
-                },
+                }
                 Event::Halt(outcome) => {
                     let errors = machine.census().errors;
                     if trace {
@@ -881,11 +925,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 Event::Paused if holding => {
                     holding = false;
                     let list = machine.task_list();
-                    out.diagnostic(&format!(
-                        "streamlog: inspect after {} ms: {} task(s)\n{list}",
-                        started.elapsed().as_millis(),
-                        list.lines().filter(|l| l.trim_start().starts_with("task ")).count()
-                    ));
+                    out.diagnostic(&inspection(started, &list));
                     machine.resume(0);
                     next_look = every.map(|d| std::time::Instant::now() + d);
                 }

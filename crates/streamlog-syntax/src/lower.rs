@@ -1118,7 +1118,8 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
         }
     }
     if mains == 0 {
-        diags.push(Diag::new("the program has no initial process (`main = …`)"));
+        diags
+            .push(Diag::new("the program has no initial process (`main = …`, in a `.kl1` file `main :- …`)"));
     }
     // The clauses as written, for the printers. Their errors are those of the clauses that
     // run, reported above.

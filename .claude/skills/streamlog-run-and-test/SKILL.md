@@ -41,7 +41,8 @@ relation arguments where their instances were computed (on the device, by the de
 or on the CPU). Use it to find the procedure that does the work or the channel that
 carries the traffic; `run --batches`
 lists the batches of `@gpu all` requests (streamlog-bulk-queries). `run --inspect <ms>`
-lists every task and what it waits for, every `<ms>` milliseconds while the run goes on:
+lists every task and what it waits for, every `<ms>` milliseconds while the run goes on, and
+once while the whole run waits for an input:
 use it on a run that seems stuck or slow, to see where its tasks stand.
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
