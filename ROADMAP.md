@@ -543,8 +543,9 @@ What 0.4 leaves:
   or received yet. A C interface, the hardest thing here
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
-- **Tools.** The replay of programs with v0.13's features remembers every state it tries: a
-  record of some 30,000 entries passes 8 GiB. `explain` cannot take a relation as a literal,
+- **Tools.** The replay copies and validates the whole state at every step, so it is slow for
+  programs with many live tasks; for programs without v0.13's features its time still grows with
+  the square of the record. `explain` cannot take a relation as a literal,
   so what an agent decided on a set it held cannot be explained from the command line.
 - **Engines**, all after 1.0 by the owner's decision (*Engines that scale*). A GPU device
   launches one kernel at a time and waits for it, so a larger GPU hardly shortens a large

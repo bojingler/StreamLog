@@ -2538,7 +2538,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.15 (alpha), commit f17f141, specification v0.13.9
+streamlog 0.4.16 (alpha), commit 349dc31, specification v0.13.9
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 
@@ -2591,6 +2591,7 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `next_event(timeout)` | The same, or nothing if no event came within the timeout |
 | `receiving()` | The environment channels on which a task is receiving |
 | `offer(c, v)` | The input `c?v`. Refused, with nothing changed, unless a task is receiving on `c` and `v` is a value of its payload type |
+| `offer_if_receiving(c, v)` | The same for a host that offers inputs while the run goes on (since 0.4.16): `Ok(false)`, with nothing changed, if no task is receiving on `c` at that moment, although `receiving()` may have named it just before |
 | `inspect(φ)` | The store entry of a future bound by the `ν` prefix of the initial process |
 | `deadlock_report()` | The deadlock diagnostic, after the outcome `δ` |
 | `interrupt()` | Ends the run from outside and says whether it was waiting |

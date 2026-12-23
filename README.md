@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.15`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
+Version `0.4.16`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
 TCP, two servers and a repaired host library, which `0.4.7` brought, and without a crash that `0.3.0`,
 `0.4.0` and `0.4.7` have (CHANGELOG). It implements specification v0.13.9: its
 checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`

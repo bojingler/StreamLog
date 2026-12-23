@@ -18,6 +18,40 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.16` (2026-12-23) implements specification v0.13.9. It repairs a false deadlock in programs with
+groups, and the replay of long records takes far less time and memory.
+
+### Fixed (0.4.16)
+
+- **A run no longer ends in a deadlock that the program does not have.** Several senders wait at a full mailbox,
+  or several receivers at an empty one; one of them is woken, and its group fails before it runs. It was
+  removed, and the wake-up with it: the next in the queue slept for ever, and the run ended with status 2 or 3
+  although a message or a free slot was there. Every version with groups has this fault, the releases `0.4.0`,
+  `0.4.7` and `0.4.10` among them. It needs a group that fails while one of its members waits together with a
+  task outside; a test program made for it failed about once in a hundred runs. The removed task now passes the
+  wake-up on.
+- **`--inputs eager`: no input goes to a task that is being removed.** Such a task could still take an input in
+  the moment after the failure of its group, and another task that waited for the same input never got it.
+
+### Changed (0.4.16)
+
+- **The replay of programs with ends, groups or capabilities in messages** takes time in proportion to the
+  record, and holds about a hundred states instead of every one it tried: 20,000 entries of
+  `examples/soak.kl1` in 4 s and 18 MiB instead of two minutes and 3.7 GiB, a million entries of a service in
+  43 s and 110 MiB (one run each on a shared Apple M3 Ultra, not a timed run). Between its steps it drops the
+  channels and futures that nothing can reach any more. Verdicts and messages are unchanged.
+- **`Machine::offer_if_receiving`**, for a host in Rust that offers inputs while the run goes on: it tells whether
+  a task took the input.
+
+### Verified (0.4.16)
+
+- On an Apple M4 Max (macOS): 489 tests, 381 conformance cases on the parallel runtime, also with `metal` and
+  `xpu`, and 371 on the reference machine. The program that showed the false deadlock in 25 of 3,000 runs
+  (on an Apple M3 Ultra) showed it in none of 30,000.
+- On an Apple M3 Ultra (macOS): the model checker's 28 tests, each new one seen to fail without its part of the
+  repair, and 24,000 fuzz edits, 5,420 of them accepted and run, 83 without a conclusion. The new replay and the
+  old one were compared on 1,379,800 records of generated programs, whole, cut and altered: no difference.
+
 Version `0.4.15` (2026-12-23) implements specification v0.13.9. The document of the concrete syntax is
 complete, and what checking it against the implementation found is repaired. Theorem 4 and Corollary 1.1 are
 proved for the calculus of v0.13.

@@ -74,6 +74,9 @@ Other calls on `Machine`:
   is receiving on the channel and the value has its payload type. Build values with
   `streamlog_syntax::parse_value(&prog, "pair(42,done)")` and channel names with
   `Symbol::new("inp")`.
+- `offer_if_receiving(&channel, &value) -> Result<bool, String>`: for a host that offers while the
+  run goes on. `Ok(false)` means that no task took it and the input is still yours: a task that
+  `receiving()` has just named may have been removed with its group since.
 - `receiving()`: the environment channels a task is receiving on (stable while quiescent).
 - `inspect(&φ)`: the state of a future bound by the `ν` prefix of the initial process
   (`FutState::None`, `Some(v)` or `Err(e)`).
