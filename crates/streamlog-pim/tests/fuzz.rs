@@ -1,5 +1,6 @@
-//! Random edits of the conformance programs, and of the programs in the skills for
-//! application developers: a fuzz test of the front ends, the checker and
+//! Random edits of the conformance programs, of the programs in the skills for
+//! application developers, and of programs over random data types
+//! (`streamlog_gen::values_program`): a fuzz test of the front ends, the checker and
 //! both machines, without dependencies.
 //!
 //! An edited program must be refused with a diagnostic or accepted; it must never crash a
@@ -9,8 +10,9 @@
 //! no task reaches a state without a rule, and the run must be an execution of the model
 //! (the per-run criterion of `differential.rs`, decided by the reference machine).
 //!
-//! The number of edited programs is 4 × `STREAMLOG_PROPERTY_RUNS` (default 150). A test
-//! below checks that the programs edited are accepted as they are written.
+//! The number of edited programs is 4 × `STREAMLOG_PROPERTY_RUNS` (default 150), from the seed
+//! `STREAMLOG_PROPERTY_FIRST` (default 0) on. A test below checks that the programs edited are
+//! accepted as they are written.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -34,6 +36,9 @@ fn limit_memory() {
     streamlog_memory::set_limit(Some(16 << 30));
     streamlog_memory::set_soft_limit(1 << 30);
 }
+
+/// One test at a time: the memory in use is that of the whole process.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn edits() -> u64 {
     4 * std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|s| s.parse().ok()).unwrap_or(150)
@@ -201,6 +206,29 @@ fn programs() -> Vec<(String, String)> {
     out
 }
 
+/// A program over random data types. One of its queries is in one of the bulk forms, where the
+/// checker takes the predicate for a relation (§3.6).
+fn over_random_types(seed: u64) -> (String, String) {
+    let text = streamlog_gen::values_program(&mut streamlog_gen::Rng::new(seed));
+    let chosen = seed as usize % text.matches("{all}").count().max(1);
+    let form = OPS[seed as usize / 7 % OPS.len()];
+    let mut out = String::new();
+    for (n, piece) in text.split("{all}").enumerate() {
+        if n > 0 {
+            out.push_str(if n == chosen + 1 { form } else { "all" });
+        }
+        out.push_str(piece);
+    }
+    if !accepted(&out, Syntax::of_path("x.kl1")) {
+        out = text.replace("{all}", "all");
+    }
+    (format!("the program over random types {seed}.kl1"), out)
+}
+
+fn accepted(src: &str, syntax: Syntax) -> bool {
+    streamlog_syntax::load(src, syntax).is_ok_and(|mut prog| elaborate(&mut prog).is_ok())
+}
+
 /// The tokens of a source text, roughly: words, and single other characters. Comments are
 /// left out, since an edit there changes nothing.
 fn tokens(src: &str) -> Vec<(usize, usize)> {
@@ -283,6 +311,59 @@ fn separators(src: &str, sep: &str) -> Vec<usize> {
     src.match_indices(sep).map(|(i, _)| i).collect()
 }
 
+/// The types of the input that [`with_argument`] adds, each with a value. All of them hold a
+/// type that holds itself: no program of the suites had such an input until 0.4.9, and the
+/// question whether its predicate is a relation (§3.6) did not end.
+const ADDED: [(&str, &str); 6] = [
+    ("set(list(int))", "{[1, 2], []}"),
+    ("set(list(string))", "{[\"a\"], [\"a\", \"b\"]}"),
+    ("set(option(list(int)))", "{some([1]), none}"),
+    ("set(pair(int, list(int)))", "{pair(1, [1])}"),
+    ("list(set(int))", "[{1}, {}, {1}]"),
+    ("option(list(rat))", "some([1/2, 1/2])"),
+];
+
+/// A program in which one predicate has a further input, the first: at its declaration, in its
+/// clauses, which ignore it, and in its calls. `None` if the program declares no predicate.
+fn with_argument(src: &str, rng: &mut Rng) -> Option<String> {
+    let toks = tokens(src);
+    let word = |k: usize| toks.get(k).map_or("", |&(a, b)| &src[a..b]);
+    // The declarations `pred p : …`, and in KL1 `:- pred p(…)`: the word, and the token after
+    // which the type goes.
+    let declared: Vec<(usize, usize)> = (0..toks.len())
+        .filter(|&k| word(k) == "pred")
+        .filter_map(|k| match word(k + 2) {
+            "(" if k > 0 && word(k - 1) == "-" => Some((k + 1, k + 2)),
+            ":" if word(k + 3) != ":" => Some((k + 1, k + 2)),
+            _ => None,
+        })
+        .collect();
+    if declared.is_empty() {
+        return None;
+    }
+    let (name, after) = declared[rng.below(declared.len())];
+    let (ty, value) = ADDED[rng.below(ADDED.len())];
+    let kl1 = word(after) == "(";
+    let mut out = String::new();
+    let mut from = 0;
+    for k in 0..toks.len() {
+        let added = if k == after {
+            if kl1 { format!("+{ty}, ") } else { format!(" +{ty} ×") }
+        } else if k > 0 && k != name + 1 && word(k) == "(" && word(k - 1) == word(name) {
+            let line = src[..toks[k - 1].0].rsplit('\n').next().unwrap_or("");
+            let head = line.trim().is_empty() && (k < 2 || !matches!(word(k - 2), "," | "(" | "|"));
+            if head { "_, ".into() } else { format!("{value}, ") }
+        } else {
+            continue;
+        };
+        out.push_str(&src[from..toks[k].1]);
+        out.push_str(&added);
+        from = toks[k].1;
+    }
+    out.push_str(&src[from..]);
+    Some(out)
+}
+
 /// One random edit of a program, and what kind of edit it was. Token edits test the front
 /// ends; edits of whole actions, clauses and literals keep many programs well typed, so
 /// that the machines run them.
@@ -313,7 +394,7 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
         ))
     };
     let sep = if src.contains(" . ") { " . " } else { ", " };
-    match rng.below(24) {
+    match rng.below(27) {
         // An action of a sequence repeated, left out, or exchanged with the next one.
         0..=2 => match piece(rng, sep) {
             Some((from, to, _)) => {
@@ -400,6 +481,11 @@ fn edit(src: &str, rng: &mut Rng) -> (String, &'static str) {
         20 | 21 => {
             (format!("{} {} {}", &src[..a], INSERTS[rng.below(INSERTS.len())], &src[a..]), "token inserted")
         }
+        // A predicate with one input more.
+        22..=24 => match with_argument(src, rng) {
+            Some(text) => (text, "argument added"),
+            None => (src.to_string(), "none"),
+        },
         // Bytes that make no token.
         _ => {
             (replace(a, b, ["\u{0}", "\u{fffd}", "⟦", "`", "\\", "#", "€", "\u{301}"][rng.below(8)]), "bytes")
@@ -474,33 +560,53 @@ fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
 
 #[test]
 fn edited_programs_are_refused_or_keep_the_promises_of_section_4() {
+    let _alone = ALONE.lock().unwrap();
     limit_memory();
     let programs = programs();
     let (mut refused, mut accepted, mut conclusive, mut open) = (0, 0, 0, 0);
     let mut kinds: std::collections::BTreeMap<&str, (usize, usize)> = std::collections::BTreeMap::new();
     let mut failures = Vec::new();
-    for seed in 0..edits() {
+    let first = std::env::var("STREAMLOG_PROPERTY_FIRST").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let traced = std::env::var_os("STREAMLOG_FUZZ_TRACE").is_some();
+    for seed in first..first + edits() {
         let mut rng = Rng::new(seed);
-        let (name, text) = &programs[rng.below(programs.len())];
+        // Every fourth program is one over random data types.
+        let made = (rng.below(4) == 0).then(|| over_random_types(rng.next() % 1_000_000));
+        let (name, text) = made.as_ref().unwrap_or_else(|| &programs[rng.below(programs.len())]);
         let (mut src, mut kind) = edit(text, &mut rng);
         if rng.below(4) == 0 {
             (src, kind) = edit(&src, &mut rng);
         }
         let syntax = if name.contains(".kl1") { Syntax::of_path("x.kl1") } else { Syntax::of_path("x.sl") };
         let what = format!("seed {seed}, an edit of {name}");
-        if std::env::var_os("STREAMLOG_FUZZ_TRACE").is_some() {
+        if traced {
             eprintln!("{what} ({kind})");
         }
+        let before = streamlog_memory::in_use();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let mut prog = match streamlog_syntax::load(&src, syntax) {
                 Ok(prog) => prog,
-                Err(_) => return Ok(None),
+                Err(why) => {
+                    if traced {
+                        eprintln!("  refused: {why:?}");
+                    }
+                    return Ok(None);
+                }
             };
-            if elaborate(&mut prog).is_err() {
+            if let Err(why) = elaborate(&mut prog) {
+                if traced {
+                    eprintln!("  refused: {}", why[0]);
+                }
                 return Ok(None);
             }
             run_accepted(&prog, seed).map(Some)
         }));
+        // Both machines are gone, and what they held with them. (The first runs fill what the
+        // process keeps for good, and the count is off by some 60 kB.)
+        let kept = streamlog_memory::in_use().saturating_sub(before) >> 20;
+        if kept > 4 {
+            failures.push(format!("{what}: {kept} MiB are still in use after its run\n{src}"));
+        }
         match outcome {
             Err(_) => failures.push(format!("{what}: a panic (above)\n{src}")),
             Ok(Err(why)) => failures.push(format!("{what}: {why}\n{src}")),
@@ -535,21 +641,25 @@ fn edited_programs_are_refused_or_keep_the_promises_of_section_4() {
 /// rejection (`% expect: reject`, `% expect-error:`) is accepted as it is.
 #[test]
 fn the_programs_edited_are_assembled_as_the_suites_assemble_them() {
+    let _alone = ALONE.lock().unwrap();
     let programs = programs();
     let marked = |src: &str| src.contains("% expect: reject") || src.contains("% expect-error:");
     let meant = programs.iter().filter(|(_, src)| !marked(src)).count();
-    let accepted = programs
+    let taken = programs
         .iter()
         .filter(|(name, src)| {
             let syntax =
                 if name.contains(".kl1") { Syntax::of_path("x.kl1") } else { Syntax::of_path("x.sl") };
-            !marked(src)
-                && streamlog_syntax::load(src, syntax).is_ok_and(|mut prog| elaborate(&mut prog).is_ok())
+            !marked(src) && accepted(src, syntax)
         })
         .count();
     println!(
-        "{accepted} of the {meant} programs not marked as rejections, of {}, accepted as written",
+        "{taken} of the {meant} programs not marked as rejections, of {}, accepted as written",
         programs.len()
     );
-    assert_eq!(accepted, meant, "every program not marked as a rejection is accepted as written");
+    assert_eq!(taken, meant, "every program not marked as a rejection is accepted as written");
+    for seed in 0..50 {
+        let (name, src) = over_random_types(seed);
+        assert!(accepted(&src, Syntax::of_path("x.kl1")), "{name} is refused\n{src}");
+    }
 }

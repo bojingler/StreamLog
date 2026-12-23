@@ -12,7 +12,7 @@ use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, Term
 use crate::engine::{Found, Search};
 use crate::groups::{self, Group};
 use crate::holders::{Occ, names_in};
-use crate::orpar::{self, Kind, Record};
+use crate::orpar::{self, Kind};
 use crate::rt::{Message, Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
 use std::collections::{BTreeSet, HashSet, VecDeque};
@@ -68,7 +68,7 @@ pub struct Task {
     pub answers: Vec<Term>,
     /// The parts of the search of `all`, `once` or `if` that workers took over (`orpar`),
     /// if any.
-    pub record: Option<Arc<Record>>,
+    pub record: Option<orpar::Owned>,
     pub status: Status,
     /// The value of the R-IN step that ended the parking.
     pub input: Option<Term>,
@@ -257,7 +257,7 @@ impl Task {
         // The task's own part is exhausted, and workers still search parts of the tree that
         // it handed over.
         if self.search.is_none()
-            && let Some(record) = self.record.clone()
+            && let Some(record) = self.record.as_deref().cloned()
         {
             let decided = orpar::decide(rt, &record, budget, &mut self.store);
             if decided.is_some() {
@@ -279,9 +279,7 @@ impl Task {
                 if let Some(search) = self.search.take() {
                     search.commit(code, &mut self.store);
                 }
-                if let Some(record) = self.record.take() {
-                    orpar::close(&record);
-                }
+                self.record = None; // which closes it
                 Some(Ok(true))
             }
             // With parts out, the next move decides from them.
@@ -1313,7 +1311,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     // The task's own part is exhausted, and workers still search parts of
                     // the tree that it handed over (or-parallel `all`, `orpar`).
                     AllKind::Dfs if task.search.is_none() && task.record.is_some() => {
-                        let record = task.record.clone().expect("a record");
+                        let record = task.record.as_deref().cloned().expect("a record");
                         match orpar::finish(rt, &record, budget) {
                             None => continue,
                             Some(Err(why)) => return fault(task, rt, &why),

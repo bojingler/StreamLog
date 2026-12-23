@@ -248,6 +248,67 @@ fn the_words_of_later_forms_are_names_like_any_other() {
     }
 }
 
+/// Two programs with `§` after types, wherever a type can stand: in signatures, in a message
+/// type, a type argument, a declaration, before and after the capacity of a channel, at a local
+/// name and in an ascription.
+const TYPED: &str = "data req = get(snd(int)§) | stop
+Ext: out : ch(int)§
+pred keep : +snd(int)§ × −snd(int)
+keep(x, y) :- (y = x) . 0
+proc relay : +rcv(int)§ × +snd(int)§
+relay(i, o) :- on i(x) then o⟨x⟩ . relay(i, o) . 0 else 0
+proc old : +ch(int)§
+old(c) :- 0
+proc ans : +rcv(int ; prom(int)§)§ × prom(int)§ × +fut(int)§
+ans(i, u, f) :- (u := 1) . on i(x ; w) then (w := x) . 0 else 0
+proc many : +list(snd(int)§)§
+many(l) :- 0
+main = (νc:int§, 1) (νd:int, 1§) (νs:int ; prom(int)§, 1) (νf:int§) (νg:int) (∃y:snd(int)§)
+     (y = (d⁺ : snd(int)§)) . spawn relay(c⁻, d⁺) . spawn ans(s⁻, f!, g) . (g! := 0) . c⁺⟨5⟩ . d⁻(z) . out⟨z⟩ . 0
+";
+const TYPED_KL1: &str = ":- data req = get(snd(int)§) | stop.
+:- ext out : ch(int)§.
+:- pred keep(+snd(int)§, -snd(int)).
+keep(X, Y) :- Y = X.
+:- proc relay(+rcv(int)§, +snd(int)§).
+relay(I, O) :- on I ? X then O ! X, relay(I, O) else true.
+:- proc old(+ch(int)§).
+old(_).
+:- proc ans(+rcv(int ; prom(int)§)§, prom(int)§, +fut(int)§).
+ans(I, U, F) :- U := 1, on I ? (X ; W) then W := X else true.
+:- proc many(+list(snd(int)§)§).
+many(_).
+main :- new C : ch(int§, 1), new D : ch(int, 1)§, new S : ch(int ; prom(int)§, 1), new F : fut(int)§, new G : fut(int),
+     exists Y : snd(int)§, Y = (D⁺ : snd(int)§), spawn relay(C⁻, D⁺), spawn ans(S⁻, F!, G), G! := 0, C⁺ ! 5, D⁻ ? Z, out ! Z.
+";
+
+/// §1.1 and §6, item 1a: a mark that begins with `@` after a type is no program today, so the
+/// annotations of a later check for deadlocks can stand there, whatever they look like.
+#[test]
+fn the_place_after_a_type_is_free_for_annotations() {
+    const MARKS: [&str; 12] =
+        ["@2", " @2", "@ 2", "@-1", "@1/2", "@reply", "@Level", "@'a", "@(1, 2)", "@{1}", "@\"x\"", "@gpu"];
+    let judge = |src: &str, in_kl1: bool| if in_kl1 { kl1(src) } else { formal(src) };
+    for (text, in_kl1) in [(TYPED, false), (TYPED_KL1, true)] {
+        let plain = text.replace('§', "");
+        judge(&plain, in_kl1).unwrap_or_else(|e| panic!("{e}\n{plain}"));
+        let places = text.matches('§').count();
+        assert_eq!(places, 18);
+        for mark in MARKS {
+            for at in 0..places {
+                let mut pieces = text.split('§');
+                let mut src = pieces.next().unwrap().to_string();
+                for (n, piece) in pieces.enumerate() {
+                    src.push_str(if n == at { mark } else { "" });
+                    src.push_str(piece);
+                }
+                let verdict = judge(&src, in_kl1);
+                assert!(verdict.is_err(), "this is a program, so no annotation can stand there:\n{src}");
+            }
+        }
+    }
+}
+
 /// §1.1 keeps the place of a decimal numeral free (§6, item 14): a number, a full stop and a digit without a
 /// space are no program in either syntax. With a space, after a name or after a parenthesis the
 /// full stop is what it was.

@@ -18,6 +18,37 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.14` (2026-12-23) implements specification v0.13.7. It repairs a leak of memory in processes
+that start and stop many runs.
+
+### Fixed (0.4.14)
+
+- **A run that is stopped from outside gives all its memory back.** If a search that several workers shared
+  (`all`, `once` or `if`) was under way when the run was stopped, its record and the part of the search kept
+  with it could hold each other for as long as the process lived: 60 endless searches with `all`, each
+  stopped after some ten milliseconds, left 256 MB. It concerns processes that run many programs, `streamlog
+  mcp` and hosts in Rust, and every version so far. A run that goes on, or ends by itself, always
+  gave the memory back, and `streamlog run` ends with its process.
+
+### Added (0.4.14)
+
+- The fuzz test edits programs over random data types too, for every fourth edit, and has one more kind of
+  edit: a predicate gets a further input of a type that holds itself, such as `+set(list(int))`, at its
+  declaration, in its clauses and in its calls. With the crash that `0.4.10` repairs put back, either
+  addition alone finds it within 57 edits; the test before passed all 600. After every edit it now
+  checks that both machines have given their memory back. That is how the leak above was found.
+- A test that a run stopped anywhere gives its memory back (`crates/streamlog-pim/tests/stopped.rs`), and one
+  that no text with a mark such as `@2` after a type is a program, in either syntax. A later check for
+  deadlocks may want to write its annotations there (§6, item 1a).
+
+### Verified (0.4.14)
+
+- On an Apple M3 Ultra (macOS): 459 tests, 381 conformance cases on the parallel runtime and 371 on the
+  reference machine, the model checker's 25 tests, and 24,000 fuzz edits, 5,355 of them accepted and run.
+- `0.4.13` on Linux with an RTX 4090, on a fresh clone: 455 tests, the two of the Neural Engine being for
+  macOS alone; 381 conformance cases on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`; the device
+  checks and the generated programs for every device.
+
 Version `0.4.13` (2026-12-23) implements specification v0.13.7. A program that includes a module of the
 standard library is held to the module's public names, and eleven helpers are no longer among them.
 

@@ -88,7 +88,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.13`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
+Version `0.4.14`. The last release is `0.4.10`, within the fourth alpha series `0.4`: `0.4.0` with
 TCP, two servers and a repaired host library, which `0.4.7` brought, and without a crash that `0.3.0`,
 `0.4.0` and `0.4.7` have (CHANGELOG). It implements specification v0.13.7: its
 checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
@@ -348,10 +348,10 @@ length; `STREAMLOG_PIM_REPEATS` sets the number of random configurations per wor
 (default 4). `STREAMLOG_DEVICE_RUNS` sets the number of generated programs per device
 (default 40).
 
-`cargo test -p streamlog-pim --test fuzz` edits the conformance programs at random, four
-edits per property run (600 by default): each edit must be refused with a diagnostic or
-accepted, and an accepted one runs on both machines. `--test deep` builds, sends and prints terms of a million levels, and
-runs programs as deep as the parsers allow.
+`cargo test -p streamlog-pim --test fuzz` edits the conformance programs and generated programs
+over random data types, four edits per property run (600 by default): each edit must be refused
+with a diagnostic or accepted, and an accepted one runs on both machines. `--test deep` builds,
+sends and prints terms of a million levels, and runs programs as deep as the parsers allow.
 
 The device tests run on every device the machine has and name the ones it has not. On
 Apple silicon a missing Metal device is a failure, not a skip, except on GitHub's runners,

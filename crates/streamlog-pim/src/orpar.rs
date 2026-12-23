@@ -103,6 +103,35 @@ impl std::fmt::Debug for Record {
     }
 }
 
+/// The record as the task that owns it holds it. The record holds jobs (`mine`, `Answered`) and
+/// each job holds its record, so somebody has to break that circle: when the task lets go of
+/// its record, for whatever reason, the record is closed. (Until 0.4.13 a run that was stopped
+/// while its owner had a job kept that job, with its store and its answers, for as long as the
+/// process lived.)
+#[derive(Default, Debug)]
+pub struct Owned(Arc<Record>);
+
+impl std::ops::Deref for Owned {
+    type Target = Arc<Record>;
+    fn deref(&self) -> &Arc<Record> {
+        &self.0
+    }
+}
+
+/// A task is copied only where it splits in two (R-PAR), between its queries, when it has no
+/// record. A copy of the record would close the search of the original when it is dropped.
+impl Clone for Owned {
+    fn clone(&self) -> Owned {
+        unreachable!("a task that searches is not copied")
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        close(&self.0);
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// `all`: the answers of the jobs that are exhausted.
@@ -240,14 +269,14 @@ pub fn offer_parts(
     rt: &Shared,
     search: &mut Search,
     store: &Store,
-    record: &mut Option<Arc<Record>>,
+    record: &mut Option<Owned>,
     kind: Kind,
     base: u32,
 ) {
     while rt.wants_work() {
         let cells = search.cells();
         let Some(part) = search.split(store) else { return };
-        let record = record.get_or_insert_with(Arc::default).clone();
+        let record = Arc::clone(record.get_or_insert_with(Owned::default));
         let job = {
             let mut state = lock(&record.state);
             state.cells = cells;
@@ -459,8 +488,8 @@ pub fn abandon(record: &Record, why: &str) {
     }
 }
 
-/// `once` or `if` is decided: every job ends at its next turn, and the answers held and the
-/// owner's job are released.
+/// The query is over for its jobs: every one ends at its next turn, and the answers held and the
+/// owner's job are released. Also when the owner lets go of the record ([`Owned`]).
 pub fn close(record: &Record) {
     let (order, mine) = {
         let mut state = lock(&record.state);
