@@ -406,9 +406,19 @@ core program as the formal version above, up to the spelling of variables.
 
 - **Reserved words.** These cannot be declared or bound: `member`, `tup`, `all`, `tabled`,
   `once`, `if`, `then`, `else`, `wait`, `spawn`, `new`, `exists`, `data`, `ext`, `Ext`, `pred`,
-  `table`, `proc`, `rows`, `row`, `main`, `int`, `rat`, `string`, `ch`, `snd`, `rcv`, `fut`,
-  `set`, `prom` (`snd` and `rcv` since 0.3.7, the end types of v0.13; `on` and `group` are
-  not reserved).
+  `table`, `proc`, `rows`, `row`, `main` and `include` (`on` and `group` are not reserved).
+- **The names of the built-in types are reserved as names of data types** (§1.1): `int`,
+  `rat`, `string`, `set`, `ch`, `snd`, `rcv`, `fut` and `prom`. Everything else may have them
+  since 0.4.12: a predicate, a procedure, a constant, a variable or a channel may be called
+  `set` or `fut`, for a type stands only where no other name can.
+- **No later version reserves another word** (§1.1, *What a later version may take*). A later
+  form begins where the text is no program today, for example with a word before a name where a
+  goal or an action begins, or before `all`. It cannot begin with a word and `(`, which is a
+  call. Later built-ins and types get qualified names in the reserved namespaces.
+- **A number directly followed by a full stop and a digit is refused** (§1.1, since 0.4.12):
+  `1.0`, `-1.0`, `3/4.0`. In the formal syntax `x = 1.0` was `x = 1 . 0` before, which would have
+  closed the way for decimal literals (§6, item 14). Write `1 . 0`, `1 .0` or `1. 0` to end the process
+  after a number. A name may end in a digit: `x1.0` is `x1 . 0`.
 - **The names of the prelude are reserved** (§1.1, §1.9): `list`, `option` and `pair` are
   not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not
   declared as constants, constructors, predicates or procedures. Data type names and type
@@ -2029,7 +2039,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.11 (alpha), commit eac688d, specification v0.13.4
+streamlog 0.4.12 (alpha), commit d8a555b, specification v0.13.6
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

@@ -204,6 +204,28 @@ pub(crate) fn is_ident_continue(c: char) -> bool {
     (c.is_alphanumeric() && c != 'ν') || c == '_' || c == '\''
 }
 
+/// A number, a full stop and a digit without a space is no text of the language: `1.0` would be `1`
+/// and then the end of the process, and a decimal literal could never come after that (§1.1, *What a
+/// later version may take*; §6, item 14). `i` is the place after the number. A name that ends in a
+/// digit is not a number: `x1.0` stays `x1 . 0`.
+fn no_decimal(chars: &[char], i: usize, number: &str, pos: Pos) -> Result<(), Diag> {
+    if chars.get(i) != Some(&'.') || !chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+        return Ok(());
+    }
+    let digits: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+    let end = if digits == "0" {
+        format!("; to end the process after `{number}`, write `{number} . 0`")
+    } else {
+        String::new()
+    };
+    Err(Diag::at(
+        pos,
+        format!(
+            "`{number}.{digits}` is not a number here: a rational is written as a fraction, such as `3/2`{end}"
+        ),
+    ))
+}
+
 /// Splits source text into tokens. `%` starts a comment that runs to the end of the line.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     lex_file(src, 0)
@@ -322,9 +344,11 @@ fn lex_collecting(
                         ),
                     ));
                 }
+                no_decimal(&chars, i, &format!("{s}/{ds}"), pos)?;
                 out.push(Token { tok: Tok::Rat(n, d), pos, end: Pos { line, col, file } });
                 continue;
             }
+            no_decimal(&chars, i, &s, pos)?;
             out.push(Token { tok: Tok::Int(n), pos, end: Pos { line, col, file } });
             continue;
         }

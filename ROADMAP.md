@@ -371,8 +371,9 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.4 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected and
-depth-first search fixed as the meaning of the forms that search):
+its own and is at v0.13.6 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E7 corrected,
+depth-first search fixed as the meaning of the forms that search, and a rule for what a later
+version may take from a program):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
@@ -570,14 +571,14 @@ No new form. What cannot be changed after Beta is decided and written down.
   | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
   | 3. Richer modes | No, if the extension is conservative | After 1.0 |
   | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
-  | 9. Names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, with their words reserved in 0.5 |
+  | 9. Names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, in places where no program can be today; no word is reserved for them (*Decided*, item 42) |
   | 10. Cost model, GPU unification for constructed terms, distribution | Not questions of the meaning of a program | After 1.0 |
 
 - **The concrete syntax and the host contract frozen.** The specification has no concrete
   syntax, so `docs/syntax.md` becomes normative: both grammars, the operators and their
   precedence, patterns and clause sets, type parameters, included files, the implicit
   variables of KL1 and their inferred types, the namespace of built-ins, the reserved
-  words, those of later forms included; the line protocol, the exit statuses, the limits;
+  words, to which none is added later; the line protocol, the exit statuses, the limits;
   and the interface of the standard library.
 - **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
   three releases above, the programs of the skills, and a fixed sample of accepted fuzz
@@ -908,11 +909,15 @@ user and, where it reached the language, by specification v0.11:
     meaning of an accepted program is fixed before it. *Search*: `all`, `once`, `if`, negated
     calls and aggregates mean the depth-first traversal of §3.4 for good (v0.13.4, §0); a
     complete strategy can come only as a form of its own. *Groups*: the strict rule stays, no
-    member takes a step of its own after the first failure (§6, item 7(e)); a failure that a
+    member takes a step of its own after the first failure (v0.13.5, §5 and §6, item 7); a failure that a
     group caught does not count for the exit status, and one in no group does (7(d)).
     *Channels*: a channel used through one name never closes (2(d)); both receive forms raise
     at the end of a stream whose sender failed, and a mark is never removed (2(b)).
-    *`std::error` and `std::outcome`* never get another case. After 1.0 come the check for
+    *`std::error` and `std::outcome`* never get another case. *Names* (v0.13.5, §1.1): no later
+    version reserves a word or takes an unqualified name; a later form begins where the text is
+    no program today, and the names of the built-in types are reserved as names of data types
+    only. *Numbers* (v0.13.6, §1.1): `1.0` is refused, so that decimal literals can come later
+    (§6, item 14). After 1.0 come the check for
     deadlocks, whose annotations are designed before Beta, a deadline as a way to stop a group
     from outside with an outcome type of its own (7(c)), a receive form that hands over the
     failure as a value, and the rest of §6.

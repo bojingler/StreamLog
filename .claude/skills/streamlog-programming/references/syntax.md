@@ -37,7 +37,8 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
   sign, and before a numeral it is part of the literal, even with a space: `- 5` is `-5`.
 - Rationals: `n/d` as one token, no spaces, `d` not zero: `1/2`, `-7/2`, `4/2` (which is
   the integer `2`, of type `rat`). `1/0` is rejected where it is written. Any other `/`
-  is a division: `3 / 4`, `x/2`.
+  is a division: `3 / 4`, `x/2`. Decimals are no literals: write `3/2`, not `1.5`. In the
+  formal syntax write `1 . 0`, with a space, to end the process after a number (`1.0` is refused).
 - Operators: `+ - * /`, `div`, `mod` (not reserved: only operators between two operands),
   comparisons `< =< > >= == \==` and `≤ ≥ ≠`, and `[ ]` for lists.
 - Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free
@@ -554,7 +555,10 @@ before.
 ## Restrictions
 
 - Reserved words: `member tup all tabled once if then else wait spawn new exists data ext
-  Ext pred table proc rows row main int rat string ch snd rcv fut set prom`.
+  Ext pred table proc rows row main include`. No later version adds one.
+- The names of the built-in types, `int rat string set ch snd rcv fut prom`, are not data
+  types you declare. As names of predicates, procedures, constants, variables and channels
+  they are free (since 0.4.12).
 - Prelude names: `list option pair std::error std::outcome` are not data types you
   declare, and `nil cons none some pair` and the `std::` constructors are not constants,
   constructors, predicates or procedures you declare.

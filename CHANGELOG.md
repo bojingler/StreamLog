@@ -18,6 +18,33 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.12` (2026-12-23) implements specification v0.13.6. One text that was a program is
+refused now, `1.0` for `1 . 0`, and more names are free than before.
+
+### Changed (0.4.12)
+
+- **Specification v0.13.5**, by its author: what a later version may take from a program, which is
+  nothing that is a program (§1.1); the names of all built-in types reserved as names of data types
+  (N68, N69); the strict rule for the members of a failed group fixed for good (§5, §6). No rule of
+  typing or of the machines and no trace changes. **v0.13.6** keeps the place of a decimal numeral
+  free (§1.1), as the third entry here describes.
+- **`int`, `rat`, `string`, `set`, `ch`, `snd`, `rcv`, `fut` and `prom` are free names** for
+  predicates, procedures, constants, variables and channels, in both syntaxes. Only a data type
+  cannot have them. The tools refused them everywhere, which the specification never asked for.
+- **`1.0` is refused in the formal syntax**: a number, a full stop and a digit without a space, also
+  after a sign and in `3/4.0`. It was `1 . 0`, a number and the end of the process, and with that
+  reading decimal literals could never have come (§6, item 14). The message says what to write. No
+  program of the repository had it. The KL1-flavoured syntax refused it already.
+
+### Added (0.4.12)
+
+- Tests of the names a program can give and of the places it leaves free: the names of the types in
+  nine roles in both syntaxes, printed and read back; ten words that later forms might begin with in
+  the places where a goal, an action or a declaration begins and after `=`, 640 programs that must
+  all be refused, with controls; and decimals (`crates/streamlog-check/tests/names.rs`).
+- The cases N68 and N69 of §2.6, in seven files: 374 conformance cases on the parallel runtime, 364
+  on the reference machine.
+
 Version `0.4.11` (2026-12-23) implements specification v0.13.4, which changes no rule. The
 language, the machines and the library are those of `0.4.10`.
 

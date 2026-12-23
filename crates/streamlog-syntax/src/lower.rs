@@ -49,9 +49,13 @@ const FIRST: &str = "compute the value first and use a variable";
 /// keywords of the concrete syntax.
 const RESERVED: &[&str] = &[
     "member", "tup", "all", "tabled", "once", "if", "then", "else", "wait", "spawn", "new", "exists", "data",
-    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "int", "rat", "string", "ch", "snd", "rcv",
-    "fut", "set", "prom", "include",
+    "ext", "Ext", "pred", "table", "proc", "rows", "row", "main", "include",
 ];
+
+/// The names of the built-in types that the prelude does not declare: reserved as names of data
+/// types and free as every other name (§1.1; §2.6, N68 and N69). Those of the prelude are
+/// `PRELUDE_TYPES`.
+const TYPE_NAMES: &[&str] = &["int", "rat", "string", "set", "ch", "snd", "rcv", "fut", "prom"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Global {
@@ -901,6 +905,13 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                 diags.push(Diag::at(*pos, prelude_reserved(name)));
             } else if in_reserved_namespace(name) {
                 diags.push(Diag::at(*pos, format!("data type `{name}` {}", in_reserved(name))));
+            } else if TYPE_NAMES.contains(&name.as_str()) {
+                diags.push(Diag::at(
+                    *pos,
+                    format!(
+                        "`{name}` is a built-in type, and its name is reserved: a data type cannot have it (§1.1)"
+                    ),
+                ));
             } else if RESERVED.contains(&name.as_str()) || is_builtin_symbol(name) {
                 diags.push(Diag::at(*pos, format!("data type `{name}` is reserved (§1.1)")));
             } else if lo.data_arity.contains_key(name) {
