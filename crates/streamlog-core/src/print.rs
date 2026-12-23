@@ -23,9 +23,12 @@ pub enum Style {
 pub struct Printer {
     pub style: Style,
     seen: BTreeMap<Symbol, Vec<u32>>,
-    /// Whether lists are printed in list notation, `[a, b | t]`, as in a program. Values in
-    /// labels and traces keep the form `cons(a, …)` (docs/syntax.md).
+    /// Whether lists are printed in list notation, `[a, b | t]`, as in a program. A value that
+    /// is shown, in a trace or anywhere else, has the form `cons(a,…)` (§1.2).
     pub lists: bool,
+    /// Whether the anonymous variable prints as `_` where lists are not in list notation: for
+    /// the atoms of a query shown beside values.
+    pub anonymous: bool,
     /// The conditions written with notation in the program being printed
     /// ([`Program::conds`]).
     pub conds: Vec<Goal>,
@@ -37,7 +40,14 @@ pub struct Printer {
 
 impl Printer {
     pub fn new(style: Style) -> Printer {
-        Printer { style, seen: BTreeMap::new(), lists: false, conds: Vec::new(), canonical: false }
+        Printer {
+            style,
+            seen: BTreeMap::new(),
+            lists: false,
+            anonymous: false,
+            conds: Vec::new(),
+            canonical: false,
+        }
     }
 
     /// A printer for the clauses of a program: the program's conditions, and lists in list
@@ -65,7 +75,7 @@ impl Printer {
         // name of its own, so that the binder and the occurrences can be told apart.
         let anonymous;
         let base = if base.as_str() == ANONYMOUS {
-            if self.lists {
+            if self.lists || self.anonymous {
                 return ANONYMOUS.to_string();
             }
             anonymous = Symbol::new(&format!("_{id}"));

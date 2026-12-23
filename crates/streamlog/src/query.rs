@@ -59,7 +59,7 @@ fn ask(path: &str, query: &str) -> Result<Asked, ExitCode> {
 
 /// An answer as a line: the values of the variables in their written form (§1.2), a list as its
 /// constructor term, as a run writes it, or `yes` if the query has no variables.
-fn shown(vars: &[String], values: &[Term]) -> String {
+pub(crate) fn shown(vars: &[String], values: &[Term]) -> String {
     if vars.is_empty() {
         return "yes".into();
     }

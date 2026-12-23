@@ -1,4 +1,4 @@
-origin: docs/guides/first-steps-tasks.md, block at line 208
+origin: docs/guides/first-steps-tasks.md, block at line 228
 program: first-steps-tasks-seats/first-steps-tasks-seats.kl1
 runs: every
 trace: says!booked(4) says!full(4) ✓

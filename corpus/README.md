@@ -4,9 +4,9 @@ A recorded set of accepted programs, each with the traces it may show. Every lat
 accept each of them and run it only to traces that its record admits. This is the promise of
 [`docs/syntax.md`](../docs/syntax.md) (*What is normative, and what is promised*), held by a test.
 
-**State: a trial recording.** The recording that counts is made at Beta, when the specification is
-closed. Until then the corpus shows that the recorder and the test work, and it may be recorded anew
-whenever the language changes on purpose.
+**State: recorded for specification v0.13.12** (version 0.4.23, 2026-12-24), on which the language is to
+close. This is the recording that counts once Beta is declared, unless the language or a recorded program
+changes on purpose before that; then it is recorded anew.
 
 ```sh
 cargo test -p streamlog --test corpus                                    # hold this version to it

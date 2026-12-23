@@ -188,7 +188,6 @@ pub fn report(
     device: &str,
 ) -> String {
     let mut printer = Printer::new(Style::Unicode);
-    printer.lists = true;
     let mut out = String::new();
     let spot = |place: &str| {
         prog.sources

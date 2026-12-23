@@ -369,6 +369,59 @@ fn queries_explanations_and_runs_of_negated_calls_and_aggregates() {
     }
 }
 
+/// `whole` has a value of every sort in a list; `bare` is over tables, whose rows may hold the
+/// empty list and no other.
+const VALUES: &str = "data node = a | b
+data item = item(rat, string, set(list(int)))
+Ext: out : ch(list(item)), empty : ch(list(int))
+table t : −node × −list(int) rows (a,nil)
+pred bare : −node × −list(int)
+bare(x, l) :- t(x, l) . 0
+pred whole : −list(item)
+whole(l) :- l = [item(1/2, \"p, q\", {[2, 1], []}), item(3, \"\", {})] . 0
+P₀ = (∃l:list(item)) once whole(l) . out⟨l⟩ . (∃e:list(int)) once t(a, e) . empty⟨e⟩ . 0
+";
+
+/// §1.2 of the specification (v0.13.12): a value of a data type is written as its constructor
+/// term, lists included, in traces and wherever else a value is shown.
+#[test]
+fn a_value_is_written_the_same_wherever_it_is_shown() {
+    let root = workspace("values", &[("values.sl", VALUES)]);
+    let cli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .current_dir(&root)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let whole = "cons(item(1/2,\"p, q\",{nil,cons(2,cons(1,nil))}),cons(item(3,\"\",{}),nil))";
+    let trace = format!("out!{whole}\nempty!nil\n✓\n");
+    assert_eq!(cli(&["run", "values.sl", "--trace"]), trace);
+    assert_eq!(cli(&["ref", "run", "values.sl", "--trace"]), trace);
+    assert_eq!(cli(&["query", "values.sl", "whole(l)"]), format!("l = {whole}\n"));
+    assert_eq!(
+        cli(&["explain", "values.sl", "bare(x, l)"]),
+        "x = a, l = nil\nbare(a, nil)   clause 1 of bare, values.sl:6\n└─ t(a, nil)   table t, values.sl:4\n"
+    );
+    assert!(cli(&["explain", "values.sl", "bare(x, l)", "--json"]).contains(r#""l": "nil""#));
+    let plan = cli(&["plan", "values.sl", "bare(x, nil)"]);
+    assert!(plan.contains("select column 2 = nil") && !plan.contains('['), "{plan}");
+
+    let mut s = Server::start(&root, &[]);
+    let (data, text) = s.call("query", r#"{"program":"values.sl","query":"whole(l)"}"#);
+    assert_eq!(text.lines().next(), Some(format!("l = {whole}").as_str()), "{text}");
+    let Some(Json::Arr(answers)) = data.get("answers") else { panic!("{}", data.to_line()) };
+    assert_eq!(str_of(answers[0].get("l").unwrap(), "value"), whole);
+    let (_, text) = s.call("explain", r#"{"program":"values.sl","query":"bare(x, l)"}"#);
+    assert!(text.starts_with("x = a, l = nil\nbare(a, nil) "), "{text}");
+    // An atom of the query that has no row is shown with its anonymous variables.
+    let (_, text) = s.call("explain", r#"{"program":"values.sl","query":"bare(b, _)"}"#);
+    assert_eq!(text, "no\nbare(b, _) matches no row of bare");
+}
+
 #[test]
 fn an_open_query_keeps_the_program_it_was_asked_of() {
     let root = workspace("snapshot", &[("family.kl1", FAMILY)]);

@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 386, action repeated (seed 881)
+origin: docs/syntax.md, block at line 388, action repeated (seed 881)
 program: 141-action-repeated.sl
 runs: every
 trace: report!{b,c,d} ✓

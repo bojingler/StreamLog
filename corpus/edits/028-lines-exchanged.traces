@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 509, lines exchanged (seed 203)
+origin: docs/syntax.md, block at line 511, lines exchanged (seed 203)
 program: 028-lines-exchanged.sl
 runs: every
 trace: out!{2,3} out!{1} out!{2,3} say!"b" ✓

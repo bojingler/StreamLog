@@ -371,9 +371,10 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Three of them are releases too: `0.4.7`, 0.4
 with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. The specification has versions of
-its own and is at v0.13.11 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
+its own and is at v0.13.12 (2026-12-24, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
-version may take from a program, and one for library modules and their open types):
+version may take from a program, one for library modules and their open types, and one written
+form for every value):
 channels that close, promises carried by messages, and groups of tasks that report one
 outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
 three errata corrected) brought negated calls and aggregates in pure clauses,
@@ -585,8 +586,9 @@ No new form. What cannot be changed after Beta is decided and written down.
   accident are refused since 0.4.17.
 - **A compatibility corpus**: the conformance suite, the programs of the three releases above,
   those of the skills and the guides, and a fixed sample of accepted fuzz edits, each with its
-  verdict and its traces. The recorder, the test and a trial recording are there since 0.4.20
-  (`corpus/README.md`). At Beta it is recorded once more, after the specification is closed.
+  verdict and its traces. The recorder and the test are there since 0.4.20 (`corpus/README.md`), and the
+  recording for specification v0.13.12 since 0.4.23. It counts from Beta on, and is made anew only if
+  the language or a recorded program changes on purpose before.
 - **A guide** that leads from the first program to the programs of each release. It is
   written: `docs/guides/first-steps.md`, in four parts, and the test suite runs its programs
   and commands (0.4.19).
@@ -926,7 +928,8 @@ user and, where it reached the language, by specification v0.11:
     only. *Numbers* (v0.13.6 and v0.13.9, §1.1): `1.0` is refused, so that decimal literals can come
     later (§6, item 14), and so is a number directly followed by a letter (`1e5`) or, by our syntax,
     by `_` (`1_000`); a numeral has no leading zero, in a program and in an environment input
-    (v0.13.11, §1.2). *Forms read by accident* (0.4.17) are refused: `rows` with no row, `c((x))` as a
+    (v0.13.11, §1.2). *Values* have one written form, in traces and wherever else one is shown: a value of
+    a data type is its constructor term, lists included, `cons(1,cons(2,nil))` (v0.13.12, §1.2). *Forms read by accident* (0.4.17) are refused: `rows` with no row, `c((x))` as a
     receive, a data type named like a type parameter, a JSON object with a member twice. *The library* (v0.13.7, §1.1): a program uses only the public names of a module it
     includes and declares nothing in its namespace; a module promises the sequence of answers of each
     public predicate and that its search ends; a public name is never taken back; modules that hide

@@ -229,8 +229,8 @@ pub(crate) fn query_predicate(prog: &Program) -> Option<Symbol> {
         .map(|(s, _)| s.clone())
 }
 
-/// One answer explained: the values of the query's variables as written, and the
-/// derivations of the query's atoms.
+/// One answer explained: the values of the query's variables in their written form (§1.2), and
+/// the derivations of the query's atoms.
 pub(crate) struct Answer {
     pub values: Vec<(String, String)>,
     roots: Vec<Node>,
@@ -307,7 +307,7 @@ pub(crate) fn explained(
         Staged::Stopped => return Ok(Explained::Stopped),
     };
     let mut printer = Printer::new(Style::Unicode);
-    printer.lists = true;
+    printer.anonymous = true;
     let mut answers: Vec<&Vec<Term>> = stages.get(q).map(|s| s.keys().collect()).unwrap_or_default();
     answers.sort_by(|a, b| canon_cmp(&Term::Tup((*a).clone().into()), &Term::Tup((*b).clone().into())));
     if answers.is_empty() {

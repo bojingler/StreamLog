@@ -18,7 +18,28 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Nothing yet.
+Version `0.4.23` (2026-12-24) implements specification v0.13.12, which fixes the written form of a value of a data type:
+its constructor term, lists included, in traces and wherever else a value is shown (§1.2). No program and no trace
+changes; three commands still showed lists in another form.
+
+### Changed (0.4.23)
+
+- **`explain`, `plan` and the workspace server write a list as a run does**, `cons(1,cons(2,nil))` and `nil`, and not
+  `[1, 2]` and `[]`, as `query` has done since `0.4.18`. In the data of the workspace server's `query`, the `value` of a variable is
+  this form, and the member `canonical`, which held it beside the list notation, is gone. A list may still be written
+  `[1, 2]` in a program, in a query and in an input line, and `fmt` prints programs with it. JSON output has arrays, as before.
+- **The compatibility corpus is recorded for v0.13.12**, on which the language is to close: the same 582 programs with
+  the same 772 traces as in `0.4.20`.
+
+### Verified (0.4.23)
+
+- On an Apple M4 Max (macOS): 542 tests, 385 conformance cases on the parallel runtime, also with `metal`, `opencl`, `ane` and
+  `xpu`, 375 on the reference machine, and the device checks. A new test compares one value in the trace, `query`,
+  `explain`, `plan` and the workspace server.
+- `0.4.22` is released on GitHub (tag `v0.4.22`) with its five packages and their checksums, and the page at
+  <https://bojingler.github.io/StreamLog/> is that of `0.4.22`. The packages ran the conformance suite on an Apple M3 Ultra, on
+  Linux with an RTX 4090 and, for the first time, on Windows 11 with two RTX 5090; the one for Linux on ARM ran an example
+  on GitHub's machine only. The notes of `0.4.0`, `0.4.7` and `0.4.10` now warn of the false deadlock that `0.4.22` repairs.
 
 ## [0.4.22] - 2026-12-23
 

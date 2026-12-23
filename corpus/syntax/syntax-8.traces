@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 735
+origin: docs/syntax.md, block at line 737
 program: syntax-8.kl1
 runs: every
 trace: log!"end" out!1 out!7 ✓

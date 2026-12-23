@@ -714,30 +714,14 @@ fn change(ws: &mut Workspace, a: &Args, defining: bool) -> Result<Reply, String>
     })
 }
 
-/// An answer with its lists in list notation, and as canonical values.
+/// An answer as `streamlog query` prints it, and as data: each value in its written form (§1.2).
 fn answer(vars: &[String], values: &[Term]) -> (String, Json) {
-    if vars.is_empty() {
-        return ("yes".into(), Json::obj([]));
-    }
-    let mut printer = Printer::new(Style::Unicode);
-    printer.lists = true;
-    let shown: Vec<String> =
-        vars.iter().zip(values).map(|(x, v)| format!("{x} = {}", printer.term(v))).collect();
-    let data = Json::Obj(
-        vars.iter()
-            .zip(values)
-            .map(|(x, v)| {
-                (
-                    x.clone(),
-                    Json::obj([
-                        ("value", Json::str(printer.term(v))),
-                        ("canonical", Json::str(v.to_string())),
-                    ]),
-                )
-            })
-            .collect(),
-    );
-    (shown.join(", "), data)
+    let data = vars
+        .iter()
+        .zip(values)
+        .map(|(x, v)| (x.clone(), Json::obj([("value", Json::str(v.to_string()))])))
+        .collect();
+    (crate::query::shown(vars, values), Json::Obj(data))
 }
 
 /// Searches for up to `want` more answers, within `budget` steps and `seconds`.

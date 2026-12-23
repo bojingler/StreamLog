@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 509, actions exchanged (seed 699)
+origin: docs/syntax.md, block at line 511, actions exchanged (seed 699)
 program: 121-actions-exchanged.sl
 runs: every
 trace: out!{2,3} out!{2,3} out!{1} say!"b" ✓

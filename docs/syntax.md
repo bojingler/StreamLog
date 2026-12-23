@@ -1045,8 +1045,8 @@ The prelude type `list(α)` (§1.9) has a notation of its own, which needs no ty
 `|` inside brackets is unambiguous; outside them it is still parallel composition. An
 element may be an expression, `[x + 1 | t]`, whose calls go where those of any argument go.
 `([] : list(int))` determines an instance, as `(nil : list(int))` does. Input lines may use
-the notation (`inl?[1,2,3]`); outputs and traces keep the constructor form,
-`outl!cons(1,cons(2,cons(3,nil)))`.
+the notation (`inl?[1,2,3]`); a value that is shown has the constructor form everywhere
+(§1.2; *Values*), `outl!cons(1,cons(2,cons(3,nil)))`.
 
 ### Printing
 
@@ -1681,7 +1681,8 @@ variables. Its atoms must be of GPU-eligible predicates and tests, whose meaning
 `ext(p)`; any other query is refused with the reason, status 64 (top-down predicates are
 explored with `streamlog ref explore` and the workspace server's stepping instead). Each
 answer is explained in the canonical order `≺` of its values, under a line with the values
-(`Y = c`), separated by a blank line; `--answers <n>` explains the first `n`. A query
+(`Y = c`), separated by a blank line, and shows every value in its written form (§1.2; *Values*; since
+0.4.23 the empty list too, as `nil`); `--answers <n>` explains the first `n`. A query
 without an answer prints `no`, status 1, and says why on standard error, in one line: an
 atom of the query that matches no row (`streamlog: edge(d, d) matches no row of edge`),
 or else that each atom matches rows on its own, with how many, and no values satisfy them
@@ -1857,9 +1858,10 @@ searching for a prefix, which can hang (R19).
 
 The tools that change nothing carry the annotation `readOnlyHint`; `define` and `remove`
 carry `destructiveHint`. Every result is given as text, much as the command line would
-print it, and as structured data. Values in answers are written as the program writes them
-(`X = [1, 2]`, with the canonical value beside); events keep the canonical form of `--trace`
-(`out!cons(1,cons(2,nil))`), so that they compare with `% events:` lines.
+print it, and as structured data. A value has its written form (§1.2; *Values*) in answers
+(`X = cons(1,cons(2,nil))`, in the data `{"X": {"value": "cons(1,cons(2,nil))"}}`) as in events
+(`out!cons(1,cons(2,nil))`), which so compare with `% events:` lines. Before 0.4.23 answers had lists in
+list notation, with the written form beside it in the data as `canonical`.
 
 ### Writing definitions
 
@@ -1955,6 +1957,13 @@ integer or rational literal (`4/2` is `2`), at `int` an integer literal only, so
 an input for an `int` channel. A list may be written in list notation, `[1,2,3]`; output
 writes it with its constructors, `cons(1,cons(2,cons(3,nil)))`. Values that cross the
 environment boundary contain no channels or futures (§3.2).
+
+This *written form* is the only one (§1.2, specification v0.13.12): traces, reports, the answers of
+`query` and `explain`, the plans of `plan` and the workspace server show a value in it (the account of a
+deadlock may cut a long one short). List notation is
+notation of programs, so `streamlog fmt` prints it, and so does a message that quotes a condition of the
+program. JSON and tab-separated files are encodings of values with rules of their own (*JSON at the
+boundary*, *Sets written to files*).
 
 ```
 value ::= integer | rational | string
@@ -2583,7 +2592,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.22 (alpha), commit 52dedc1, specification v0.13.11
+streamlog 0.4.23 (alpha), commit 0c2d1fb, specification v0.13.12
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

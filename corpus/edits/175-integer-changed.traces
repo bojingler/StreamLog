@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 1077, integer changed (seed 1164)
+origin: docs/syntax.md, block at line 1079, integer changed (seed 1164)
 program: 175-integer-changed.kl1
 runs: every
 trace: out!cons(1,cons(3,cons(3,nil))) ✓

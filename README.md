@@ -9,7 +9,7 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.13.11). That document is normative. Everything else in
+(StreamLog Formal Specification v0.13.12). That document is normative. Everything else in
 this repository implements it, tests it, or proves things about it. What v0.12 added
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
 run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
@@ -89,9 +89,9 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.22`, a correction release within the fourth alpha series `0.4`: without the false deadlock that
-`0.4.0`, `0.4.7` and `0.4.10` can report, with the forms refused that a closed language should not have,
-and with a guide for newcomers (CHANGELOG). It implements specification v0.13.11: its
+Version `0.4.23`. The last release is `0.4.22`, a correction release within the fourth alpha series `0.4`:
+without the false deadlock that `0.4.0`, `0.4.7` and `0.4.10` can report, with the forms refused that a
+closed language should not have, and with a guide for newcomers (CHANGELOG). It implements specification v0.13.12: its
 checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
 cover the rules of v0.12 on every device, and the process layer is proved: Lemma 11, Theorems
 1 to 4 and Corollary 1.1 hold for v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release
@@ -104,7 +104,7 @@ accepted keeps its meaning.
 | Front ends: the formal and the KL1-flavoured syntax, operator and list notation, patterns and clause sets, included files, the standard library | work; each syntax prints the other and reads back |
 | Checker: types, modes, linearity, determined instances, GPU eligibility | works; N1–N70 of §2.6 and the notation cases O1–O43 pass, with negated calls, aggregates, stratification and the flat fragment of v0.12, and the channel ends, capabilities in messages, `on` and groups of v0.13 |
 | **PSI**, the reference machine: the rules of §3 executed literally | works; every normative case passes, those of v0.12 (B28–B34, G22–G33) and of v0.13 (B35–B46, under every interleaving: channels that close, failure marks, promises in messages, groups and `caught(e)`, and both steps of a send on a channel abandoned but not plainly so, R39) included, with the typing of the state checked after every transition |
-| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.13.11: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B46 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls, aggregates, channel ends, promises in messages and groups among them, is an execution of the reference machine, and the wake protocol is model-checked. Futures and channels that nothing reaches any more are reclaimed at safe points, so a run that makes them for ever stays in bounded memory; over 72 hours and 473 million rounds of the soak its memory rose from 47 to 68 MiB in the first three hours and stayed flat in the 69 after |
+| **PIM**, the parallel runtime, with or-parallel `all`, `once` and `if` | works for v0.13.12: it runs the negated calls and aggregates of v0.12, `tabled all` over the predicates that only v0.12 makes eligible, and `@gpu all` over all of them. It runs all of v0.13: channel ends that close and are abandoned, capabilities in messages, `on`, groups (B35–B46 pass). Every normative case of v0.12.1 passes on 1 to 16 workers, those of v0.12 included (B28–B34, G22–G33); every run of the generated programs, with negated calls, aggregates, channel ends, promises in messages and groups among them, is an execution of the reference machine, and the wake protocol is model-checked. Futures and channels that nothing reaches any more are reclaimed at safe points, so a run that makes them for ever stays in bounded memory; over 72 hours and 473 million rounds of the soak its memory rose from 47 to 68 MiB in the first three hours and stayed flat in the 69 after |
 | **Delta**, the bulk engine, and its devices | works for v0.11, and evaluates the negated calls of v0.12 as anti-joins of its primitives, and its aggregates and integer built-ins with the primitives `reduce` and `arith` over columns that hold numbers; the predicates that make rationals, strings or sets are computed on the CPU at load and read as tables; the instance of a predicate with relation arguments is computed when a request first names it, on the device the run names (`--device`, since `0.3.37`; its closure by the dense plan where it fits) or else on the CPU, and kept with a dictionary of its own; `cpu`, `cores`, `metal`, `opencl`, `cuda` (one device per NVIDIA GPU) and `xpu` are conforming on real hardware: an Apple M4 Max, an RTX 4090 under Linux, two RTX 5090 under Windows. A recursion over a dense binary relation runs its rounds as products of bit matrices, on the Apple Neural Engine too (`ane`, through Core ML) |
 | Command line, queries, the workspace server `streamlog mcp`, the page in the browser | work; since 0.4 with JSON at the boundary, eager inputs, the library module `host` (the clock, cancellable timers, random numbers, arguments, environment variables, files and, since `0.4.4`, TCP, each granted on the command line), counters, the view of the batches, record and replay (of every program, those that use the host included, and of a run that was stopped), runs that SIGTERM or Ctrl-C stops and that still report, and an inspector in the workspace server |
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
@@ -572,7 +572,7 @@ the same commit as what they describe.
 | `crates/streamlog` | The command line |
 | `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
-| `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every later version is held; a trial recording until Beta; see its README |
+| `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every later version is held; recorded for specification v0.13.12; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
