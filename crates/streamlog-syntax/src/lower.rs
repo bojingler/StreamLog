@@ -7,7 +7,7 @@ use crate::anon::{ANON, is_anonymous};
 use crate::ast::*;
 use crate::lexer::{Diag, Pos};
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::notation::{self, Arith, Cmp};
 use streamlog_core::{
     Action, Actual, AggKind, Aggregate, Cap, DataDecl, Ends, Goal, Include, Mode, Msg, Name, Number,
@@ -948,7 +948,9 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
         }
     }
     // Signatures.
+    let mut undeclared: BTreeSet<&str> = BTreeSet::new();
     for item in &sp.items {
+        let told = diags.len();
         match item {
             SItem::Ext { name, ty, pos } => attempt!((|| -> LResult<()> {
                 let payload = match lo.ty(ty)? {
@@ -1008,6 +1010,9 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                 Ok(())
             })()),
             _ => {}
+        }
+        if let (SItem::Pred { name, .. } | SItem::Proc { name, .. }, true) = (item, diags.len() > told) {
+            undeclared.insert(name);
         }
     }
     // Table rows: constants only (§1.6).
@@ -1097,6 +1102,10 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     let mut mains = 0;
     for item in &sp.items {
         match item {
+            // The clauses of a declaration that was refused: the error is told already.
+            SItem::Clause { head, .. }
+                if undeclared.contains(head.as_str())
+                    && !matches!(lo.globals.get(head), Some(Global::Pred | Global::Proc)) => {}
             SItem::Clause { head, params, body, pos, .. } => attempt!(lo.clause(head, params, body, *pos)),
             SItem::Main { body, pos } => {
                 mains += 1;

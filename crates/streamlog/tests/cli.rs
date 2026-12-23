@@ -292,7 +292,7 @@ fn inputs_are_read_at_quiescence_and_x4_reports_the_end_of_input() {
         let ran = run(machine, &path, &["--trace"], "");
         assert_eq!((ran.status, ran.stdout.as_str()), (4, ""), "{machine:?}: {}", ran.stderr);
         assert!(
-            ran.stderr.contains("the state was quiescent") && ran.stderr.contains("receiving on go"),
+            ran.stderr.contains("waiting for input on go (the state was quiescent)"),
             "{machine:?}: {}",
             ran.stderr
         );
@@ -1686,6 +1686,21 @@ fn the_first_mistakes_are_explained() {
         let told = String::from_utf8_lossy(&out.stderr);
         assert!(told.contains(said), "{name}: {told}");
     }
+}
+
+/// A declaration that is refused because its name is taken is told once, and not again at each
+/// of its clauses. A clause without any declaration is still an error.
+#[test]
+fn the_clauses_of_a_refused_declaration_bring_no_error_of_their_own() {
+    let taken = program(
+        "taken.kl1",
+        ":- data t = route | other.\n:- pred route(-int).\nroute(1).\nroute(2).\nnone(1).\nmain :- true.\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_streamlog")).args(["check", &taken]).output().unwrap();
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(65), "{told}");
+    assert_eq!(told.matches("`route`").count(), 1, "{told}");
+    assert!(told.contains("clause for `none`, which is not declared"), "{told}");
 }
 
 /// The position in a message about an input is one in the line, not in the value.
