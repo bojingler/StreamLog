@@ -1,14 +1,13 @@
 /-
-StreamLog v0.13.2, §4.3 and §3.7: Theorem 3 (single assignment and no orphaned promises)
+StreamLog v0.13.8, §4.3 and §3.7: Theorem 3 (single assignment and no orphaned promises)
 for the states of v0.13.
 
 (a) A task whose head is a bind `φ! := t` owns `φ!`, and `Φ(φ) = None` (`theorem3_a_13`);
 no owner of any kind holds a resolved future (`theorem3_no_second_bind_13`).
 (b) Each `φ` with `Φ(φ) = None` has exactly one owner holding `φ!`: a task, a message in
 the queue of a channel that is not abandoned, or a group that has a member
-(`theorem3_b_13`). That queued messages are never in an abandoned channel holds after
-every step, because settling empties those queues and changes no reachable name
-(`State13.Settled`, `settle_settled`).
+(`theorem3_b_13`). That the queue is not one of an abandoned channel, and that the group has a
+member, are the two conditions that make a well-typed state settled (§4.1, `WTW13.toSettled`).
 (c) In a fair maximal execution, a task occurrence that stays in `waitf(φ)` sees `φ`
 unresolved, with exactly one owner, at every later point (`theorem3_c_13`). Fairness has
 the three clauses of §3.7; the proof uses clause (ii) and that resolution is stable.
@@ -21,85 +20,6 @@ import StreamLog.Progress13
 import StreamLog.Theorem3c
 
 namespace StreamLog
-
-/-! ### Settled states -/
-
-/-- No abandoned channel has a message in its queue: the state after every step. -/
-def State13.Settled (S : State13) : Prop :=
-  ∀ c mb, S.M c = some mb → Abandoned S c → mb.q = []
-
-section Settled
-
-variable {P : Program} {Δ : NCtx} {S : State13} {Pis : Ident → PCtx}
-
-/-- Settling keeps every reachable name, when the futures it resolves were unbound. -/
-theorem reach_settle (hE : ∀ φ, Ends S φ → S.Φ φ = some .unbound)
-    (hD : ∀ φ, Drops S φ → S.Φ φ = some .unbound) : ∀ {n : Name}, Reach S n → Reach (settle S) n := by
-  intro n h
-  induction h with
-  | proc hT hn => exact .proc hT hn
-  | @fut φ v n _ hΦ hn ih =>
-    have hkeep : (settle S).Φ φ = some (.val v) := by
-      by_cases he : Ends S φ
-      · rw [hE φ he] at hΦ; cases hΦ
-      by_cases hd : Drops S φ
-      · rw [hD φ hd] at hΦ; cases hΦ
-      rw [settle_Φ_keep he hd]; exact hΦ
-    exact .fut ih hkeep hn
-  | @msgC c mb m n hr hM hm hn ih =>
-    obtain ⟨mb', h', _, _, hq⟩ := settle_M_of hM
-    rcases hq with ⟨hq, _⟩ | ⟨_, hab⟩
-    · exact .msgC ih h' (hq ▸ hm) hn
-    · obtain ⟨_, _, hnr, _⟩ := hab
-      exact absurd hr hnr
-  | @msgM c cp cm mb m n hr hM he hm hn ih =>
-    obtain ⟨mb', h', he', _, hq⟩ := settle_M_of hM
-    rcases hq with ⟨hq, _⟩ | ⟨_, hab⟩
-    · exact .msgM ih h' (he'.trans he) (hq ▸ hm) hn
-    · obtain ⟨mb₀, hM₀, _, hncm⟩ := hab
-      rw [hM] at hM₀; cases hM₀
-      exact absurd hr (hncm cp cm he)
-
-/-- The state after settling is settled. -/
-theorem settle_settled (hE : ∀ φ, Ends S φ → S.Φ φ = some .unbound)
-    (hD : ∀ φ, Drops S φ → S.Φ φ = some .unbound) : (settle S).Settled := by
-  intro c mb' h hab
-  obtain ⟨mb, hM, he, _, hq⟩ := settle_M_some h
-  rcases hq with ⟨_, hna⟩ | ⟨hq, _⟩
-  · exfalso
-    apply hna
-    obtain ⟨mb'', h'', hnr, hncm⟩ := hab
-    rw [h] at h''; cases h''
-    exact ⟨mb, hM, fun hr => hnr (reach_settle hE hD hr),
-      fun cp cm he₀ hr => hncm cp cm (he.trans he₀) (reach_settle hE hD hr)⟩
-  · exact hq
-
-theorem WTW13U.settle_settled (h : WTW13U P Δ S Pis) : (settle S).Settled :=
-  _root_.StreamLog.settle_settled
-    (fun φ ⟨g, ge, hG, hc, _⟩ => h.grpOwn φ ⟨g, ge, hG, hc⟩)
-    (fun φ ⟨c, mb, m, hc, _, hm, hφ⟩ => h.msgOwn φ ⟨c, mb, m, hc, hm, hφ⟩)
-
-/-- After a step from a well-typed state, the state is settled. -/
-theorem tstep13_settled (hP : P.Ok) (h : WTW13U P Δ S Pis) {ℓ : Label13} {i : Ident}
-    {S' : State13} (hs : TStep13 P S ℓ i S') : S'.Settled := by
-  obtain ⟨S'', hr, rfl⟩ := hs
-  obtain ⟨_, _, _, h'⟩ := rule13_preserves hP h hr
-  exact h'.settle_settled
-
-/-- Well-typed and settled in every state reachable from a well-typed, settled state. -/
-theorem wt13_reach (hP : P.Ok) (hout : P.OutcomesTyped) {S₀ : State13} (h0 : WT13 P Δ S₀)
-    (hs0 : S₀.Settled) {S : State13}
-    (hst : Star (fun A B => ∃ ℓ i, TStep13 P A ℓ i B) S₀ S) :
-    ∃ Δ', WT13 P Δ' S ∧ S.Settled := by
-  induction hst with
-  | refl => exact ⟨Δ, h0, hs0⟩
-  | tail _ hst ih =>
-    obtain ⟨Δ₁, ⟨Pis₁, h₁⟩, _⟩ := ih
-    obtain ⟨ℓ, i, hst'⟩ := hst
-    obtain ⟨Δ₂, _, h₂⟩ := theorem1_13 hP hout h₁ hst'
-    exact ⟨Δ₂, h₂, tstep13_settled hP h₁.toWTW13U hst'⟩
-
-end Settled
 
 /-! ### Theorem 3(a)(b) -/
 
@@ -142,10 +62,10 @@ def OneOwner13 (S : State13) (Pis : Ident → PCtx) (φ : Name) : Prop :=
       (∀ g' ge', S.G g' = some ge' → ge'.cap = φ → g' = g) ∧
       (∀ i, Pis i (.fut φ) = none) ∧ ¬ MsgOwns S φ)
 
-/-- **Theorem 3(b), v0.13.** In a well-typed settled state, each `φ` with `Φ(φ) = None` has
+/-- **Theorem 3(b), v0.13.** In a well-typed state, each `φ` with `Φ(φ) = None` has
 exactly one owner holding `φ!`: a task, a message in the queue of a channel that is not
 abandoned, or a group that has a member. -/
-theorem theorem3_b_13 (h : WTW13 P Δ S Pis) (hset : S.Settled) {φ : Name}
+theorem theorem3_b_13 (h : WTW13 P Δ S Pis) {φ : Name}
     (hφ : S.Φ φ = some .unbound) : OneOwner13 S Pis φ := by
   have hnt : ∀ i, MsgOwns S φ ∨ GrpOwns S φ → Pis i (.fut φ) = none := by
     intro i ho
@@ -168,7 +88,7 @@ theorem theorem3_b_13 (h : WTW13 P Δ S Pis) (hset : S.Settled) {φ : Name}
       fun c' mb' k' m' h₁ h₂ h₃ => h.mm c' c mb' mb k' k m' m φ h₁ h₂ h₃ hc hk hφm,
       fun i => hnt i (Or.inl ⟨c, mb, m, hc, hm', hφm⟩),
       h.mg φ ⟨c, mb, m, hc, hm', hφm⟩⟩)
-    rw [hset c mb hc hab] at hm'
+    rw [h.drained c mb hc hab] at hm'
     cases hm'
   · obtain ⟨g, ge, hG, hcap⟩ := hg
     refine Or.inr (Or.inr ⟨g, ge, hG, hcap, h.grpMember g ge hG,
@@ -176,23 +96,23 @@ theorem theorem3_b_13 (h : WTW13 P Δ S Pis) (hset : S.Settled) {φ : Name}
       fun i => hnt i (Or.inr ⟨g, ge, hG, hcap⟩),
       fun hm => h.mg φ hm ⟨g, ge, hG, hcap⟩⟩)
 
-/-- Theorem 3(a) in every state reachable from a well-typed, settled state. -/
+/-- Theorem 3(a) in every state reachable from a well-typed state. -/
 theorem theorem3_a_13_reach (hP : P.Ok) (hout : P.OutcomesTyped) {S₀ : State13}
-    (h0 : WT13 P Δ S₀) (hs0 : S₀.Settled)
+    (h0 : WT13 P Δ S₀)
     (hst : Star (fun A B => ∃ ℓ i, TStep13 P A ℓ i B) S₀ S) {i : Ident} {w : Cap} {t : Term}
     {Q : Proc} {s : Status} (hi : S.T i = some ⟨.act (.bind w t) Q, s⟩) :
     ∃ φ, w = .fut φ ∧ S.Φ φ = some .unbound := by
-  obtain ⟨Δ', ⟨Pis', h'⟩, _⟩ := wt13_reach hP hout h0 hs0 hst
+  obtain ⟨Δ', _, Pis', h'⟩ := theorem1_13_star hP hout h0 hst
   obtain ⟨φ, _, e, _, hφ⟩ := theorem3_a_13 h'.toWTW13U hi
   exact ⟨φ, e, hφ⟩
 
-/-- Theorem 3(b) in every state reachable from a well-typed, settled state. -/
+/-- Theorem 3(b) in every state reachable from a well-typed state. -/
 theorem theorem3_b_13_reach (hP : P.Ok) (hout : P.OutcomesTyped) {S₀ : State13}
-    (h0 : WT13 P Δ S₀) (hs0 : S₀.Settled)
+    (h0 : WT13 P Δ S₀)
     (hst : Star (fun A B => ∃ ℓ i, TStep13 P A ℓ i B) S₀ S) {φ : Name}
     (hφ : S.Φ φ = some .unbound) : ∃ Δ' Pis', WTW13 P Δ' S Pis' ∧ OneOwner13 S Pis' φ := by
-  obtain ⟨Δ', ⟨Pis', h'⟩, hset⟩ := wt13_reach hP hout h0 hs0 hst
-  exact ⟨Δ', Pis', h', theorem3_b_13 h' hset hφ⟩
+  obtain ⟨Δ', _, Pis', h'⟩ := theorem1_13_star hP hout h0 hst
+  exact ⟨Δ', Pis', h', theorem3_b_13 h' hφ⟩
 
 end AB
 
@@ -359,41 +279,39 @@ theorem wake_enabled13 {i : Ident} {Q : Proc} {φ : Name} {f : FutVal}
   · exact ⟨_, _, Rule13.wakeDoomed hi (Or.inl ⟨φ, rfl⟩) hd, rfl⟩
   · exact ⟨_, _, Rule13.local hi hd (LStep13.wakeF hφ hf), rfl⟩
 
-/-- Every state of an execution from a well-typed, settled state is well-typed and settled
-(Theorem 1). -/
-theorem AExec13.wt (hP : P.Ok) (hout : P.OutcomesTyped) (E : AExec13 P) (h0 : WT13 P Δ (E.S 0))
-    (hs0 : (E.S 0).Settled) :
-    ∀ n, E.InRange n → ∃ Δ', WT13 P Δ' (E.S n) ∧ (E.S n).Settled := by
+/-- Every state of an execution from a well-typed state is well-typed (Theorem 1). -/
+theorem AExec13.wt (hP : P.Ok) (hout : P.OutcomesTyped) (E : AExec13 P) (h0 : WT13 P Δ (E.S 0)) :
+    ∀ n, E.InRange n → ∃ Δ', WT13 P Δ' (E.S n) := by
   intro n
   induction n with
-  | zero => exact fun _ => ⟨Δ, h0, hs0⟩
+  | zero => exact fun _ => ⟨Δ, h0⟩
   | succ n ih =>
     intro hr
-    obtain ⟨Δ₁, ⟨Pis₁, h₁⟩, _⟩ := ih (fun m hm => Nat.le_of_succ_le (hr m hm))
+    obtain ⟨Δ₁, Pis₁, h₁⟩ := ih (fun m hm => Nat.le_of_succ_le (hr m hm))
     have hs := E.step n (fun m hm => hr m hm)
     obtain ⟨Δ₂, _, h₂⟩ := theorem1_13 hP hout h₁ hs
-    exact ⟨Δ₂, h₂, tstep13_settled hP h₁.toWTW13U hs⟩
+    exact ⟨Δ₂, h₂⟩
 
 end Stable
 
 /-! ### Theorem 3(c) -/
 
-/-- **Theorem 3(c), v0.13.** In a fair maximal execution from a well-typed, settled state,
+/-- **Theorem 3(c), v0.13.** In a fair maximal execution from a well-typed state,
 if the task `i` is in status `waitf(φ)` in every state from `k` on, then in every such
 state `φ` is unresolved and has exactly one owner: a task, a message in the queue of a
 channel that is not abandoned, or a group that has a member. -/
 theorem theorem3_c_13 {P : Program} (hP : P.Ok) (hout : P.OutcomesTyped) (E : AExec13 P)
-    {Δ : NCtx} (h0 : WT13 P Δ (E.S 0)) (hs0 : (E.S 0).Settled) (hmax : E.Maximal)
+    {Δ : NCtx} (h0 : WT13 P Δ (E.S 0)) (hmax : E.Maximal)
     (hfair : E.Fair) {i : Ident} {k : Nat} {φ : Name}
     (hstay : ∀ n, k ≤ n → E.InRange n → ∃ Q, (E.S n).T i = some ⟨Q, .waitf φ⟩) :
     ∀ n, k ≤ n → E.InRange n → (E.S n).Φ φ = some .unbound ∧
       ∃ Δ' Pis, WTW13 P Δ' (E.S n) Pis ∧ OneOwner13 (E.S n) Pis φ := by
-  have hwt := AExec13.wt hP hout E h0 hs0
+  have hwt := AExec13.wt hP hout E h0
   -- in every state from `k` on, `φ` is allocated: the waiter's head is `wait φ(x)`
   have halloc : ∀ n, k ≤ n → E.InRange n → ∃ f, (E.S n).Φ φ = some f := by
     intro n hkn hn
     obtain ⟨Q, hQ⟩ := hstay n hkn hn
-    obtain ⟨Δ', ⟨Pis, hw⟩, _⟩ := hwt n hn
+    obtain ⟨Δ', Pis, hw⟩ := hwt n hn
     obtain ⟨⟨Γ, hU, hty⟩, hcoh, _⟩ := hw.tasks i _ hQ
     obtain ⟨x, Q', rfl⟩ := hcoh
     have hty' : Typed P.D VSet.empty Γ Δ' (Pis i) (.act (.wait (.name φ) x) Q') := hty
@@ -411,7 +329,7 @@ theorem theorem3_c_13 {P : Program} (hP : P.Ok) (hout : P.OutcomesTyped) (E : AE
     | succ d ih =>
       intro hr
       have hr' : E.InRange (n + d) := fun m hm => Nat.le_of_succ_le (hr m hm)
-      obtain ⟨Δ', ⟨Pis, hw⟩, _⟩ := hwt _ hr'
+      obtain ⟨Δ', Pis, hw⟩ := hwt _ hr'
       exact tstep13_store_stable hP hw.toWTW13U (E.step (n + d) (fun m hm => hr m hm))
         (ih hr') hne
   intro n hkn hn
@@ -448,8 +366,8 @@ theorem theorem3_c_13 {P : Program} (hP : P.Ok) (hout : P.OutcomesTyped) (E : AE
       obtain ⟨c, v, hcv⟩ := hmax L hlen _ _ _ hs
       cases hcv
   refine ⟨hunb, ?_⟩
-  obtain ⟨Δ', ⟨Pis, hw⟩, hset⟩ := hwt n hn
-  exact ⟨Δ', Pis, hw, theorem3_b_13 hw hset hunb⟩
+  obtain ⟨Δ', Pis, hw⟩ := hwt n hn
+  exact ⟨Δ', Pis, hw, theorem3_b_13 hw hunb⟩
 
 end StreamLog
 

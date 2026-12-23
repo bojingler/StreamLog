@@ -1,5 +1,5 @@
 /-
-StreamLog v0.13.2, §4.1: configuration typing of the states of v0.13.
+StreamLog v0.13.8, §4.1: configuration typing of the states of v0.13.
 
 `Δ ⊢ S` of v0.13 (`WTW13`), with the promise contexts `Πᵢ` of the tasks made explicit:
 
@@ -11,12 +11,17 @@ StreamLog v0.13.2, §4.1: configuration typing of the states of v0.13.
 * `Δ ⊢ 𝔾`: following parents from a group reaches `⊤`; every group has a member; its
   capability has the type `prom(std::outcome)`; the group of a task is a group or `⊤`;
   every group below a marked group is marked;
+* every abandoned channel has an empty queue (since v0.13.8, erratum E8). With "every group has
+  a member" this says that the state is *settled* (§3.1, `State13.Settled`);
 * every task is typed (`TaskTyped13`: its process under an all-`ᵘ` context, status coherence
   with the receive and send forms of v0.13, the search invariant of v0.12);
 * **the ownership invariant with three kinds of owner**: every unbound future has exactly
   one owner, a task (`Πᵢ` at its payload type), a message in a queue (one of its
   capabilities), or a group (its capability); and every owned capability is an unbound
   future.
+
+`WTW13U` is all of it but the two conditions of a settled state: it holds of the state that a
+rule gives before settling.
 
 Closedness of types (E1, `WTC`) is not part of `WTW13`; it follows as for v0.12 (`Closed`).
 -/
@@ -68,8 +73,9 @@ def MsgOwns (S : State13) (φ : Name) : Prop :=
 def GrpOwns (S : State13) (φ : Name) : Prop :=
   ∃ h ge, S.G h = some ge ∧ ge.cap = φ
 
-/-- `Δ ⊢ S` of v0.13 with the promise contexts `Πᵢ` explicit, except that a group may be
-without members: the state a rule gives, before settling. -/
+/-- `Δ ⊢ S` with the promise contexts `Πᵢ` explicit, except that the state need not be settled:
+a group may be without members, and an abandoned channel may have messages. This is the state
+that a rule gives, before settling. -/
 structure WTW13U (P : Program) (Δ : NCtx) (S : State13) (Pis : Ident → PCtx) : Prop where
   finΦ : ∃ l : List Name, ∀ n, S.Φ n ≠ none → n ∈ l
   finM : ∃ l : List Name, ∀ n, S.M n ≠ none → n ∈ l
@@ -111,13 +117,24 @@ structure WTW13U (P : Program) (Δ : NCtx) (S : State13) (Pis : Ident → PCtx) 
     c₁ = c₂ ∧ k₁ = k₂
   gg : ∀ h₁ h₂ ge₁ ge₂, S.G h₁ = some ge₁ → S.G h₂ = some ge₂ → ge₁.cap = ge₂.cap → h₁ = h₂
 
-/-- `Δ ⊢ S` of v0.13 with the promise contexts `Πᵢ` of the tasks made explicit. -/
-structure WTW13 (P : Program) (Δ : NCtx) (S : State13) (Pis : Ident → PCtx) : Prop
-    extends WTW13U P Δ S Pis where
+/-- `S` is **settled** (§3.1): no group is without members, and every abandoned channel has an
+empty queue. -/
+structure State13.Settled (S : State13) : Prop where
   /-- every group has a member task -/
   grpMember : ∀ h ge, S.G h = some ge → HasMember S h
+  /-- every abandoned channel has an empty queue -/
+  drained : ∀ c mb, S.M c = some mb → Abandoned S c → mb.q = []
 
-/-- `Δ ⊢ S` of v0.13. -/
+/-- `Δ ⊢ S` of v0.13.8 with the promise contexts `Πᵢ` of the tasks made explicit. *A
+well-typed state is settled* (`toSettled`). -/
+structure WTW13 (P : Program) (Δ : NCtx) (S : State13) (Pis : Ident → PCtx) : Prop
+    extends WTW13U P Δ S Pis, State13.Settled S
+
+/-- `Δ ⊢ S` of v0.13.8. -/
 def WT13 (P : Program) (Δ : NCtx) (S : State13) : Prop := ∃ Pis : Ident → PCtx, WTW13 P Δ S Pis
+
+/-- A well-typed state is settled. -/
+theorem WT13.settled {P : Program} {Δ : NCtx} {S : State13} (h : WT13 P Δ S) : S.Settled :=
+  h.elim fun _ hw => hw.toSettled
 
 end StreamLog

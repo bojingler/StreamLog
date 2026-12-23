@@ -22,10 +22,10 @@ and abandoned, the same groups have members, and settling does the same.
   query, or was killed by R-KILL, so it never reaches its continuation. If the designated task
   is in no group (`grp i = ⊤`), no state reached halts and no trace has an outcome label
   (`theorem4_c_13_no_outcome`), and a halting `S_tab` is not trace equivalent
-  (`theorem4_c_13_strict`). In a group these three statements are false (regression case T4-2).
+  (`theorem4_c_13_strict`). In a group these three statements are false (R42).
 
-The state must be well-typed and *settled* (§3.1), as every state of an execution is: in a
-state that is only well-typed (b) and the inclusion of (c) are false (regression case T4-1).
+For (b) and (c) the state is well-typed, so it is *settled* (§3.1, §4.1), as every state of an
+execution is. Where an abandoned channel has a message both are false (R41); (a) needs neither.
 What the search and the bulk set have to do with each other enters as in the older calculi:
 `TreeOk` (the program and the root of the tree) and `CollectsBulk` (Theorem 5 and the reading
 of `ext`), both statements about the program and the query, not about states.
@@ -391,7 +391,7 @@ theorem SearchMove.tstep {S : State13} {i : Ident} {st st' : Status} (hG : Good1
 variable (P d t q ū Q) in
 /-- `𝓡 ∪ Id` of the sketch: the designated task is at `all`, before its query or at a search
 configuration reached from the root, on the left, and at the bulk form `k` on the right;
-everything else is equal. The state is well-typed and settled. -/
+everything else is equal. The state is well-typed, so settled. -/
 inductive AllBulk13 (i : Ident) (k : AllKind) : Option State13 → Option State13 → Prop where
   | same (o : Option State13) : AllBulk13 i k o o
   | des {S : State13} {st : Status} : Good13 P S → S.T i = some ⟨⟪.dfs⟫, st⟩ →
@@ -819,19 +819,22 @@ theorem theorem4_c_13_no_continuation {cls : Sym → List (List Var × Goal)} {�
     · exact absurd hτ hne
 
 /-- **Theorem 4(c), no outcome label, outside a group.** If the search diverges and the
-designated task is in no group (`grp i = ⊤`), no execution from `S_all` halts and no trace of
-`S_all` has an outcome label. In a group this is false (T4-2). -/
+designated task is in no group (`grp i = ⊤`), it is never removed: after every execution from
+`S_all` it is still at its query. So no execution halts and no trace of `S_all` has an outcome
+label. In a group this is false (R42). -/
 theorem theorem4_c_13_no_outcome {cls : Sym → List (List Var × Goal)} {Δ : NCtx}
     {τs : List Ty} (hP : P.Ok) (hout : P.OutcomesTyped)
     (h : TreeOk P cls Δ ū τs (rootBranch (.user q) ū))
     (hinf : ¬ FiniteAt P (rootBranch (.user q) ū) []) (S : State13) (i : Ident)
     (hG : Good13 P (S.des i .dfs d t q ū Q)) (hg : S.grp i = none) {w : List Label13}
     {o : Option State13} (hx : Run (CStep P) (some (S.des i .dfs d t q ū Q)) w o) :
-    (∃ S₁, o = some S₁ ∧ ∀ ℓ, ¬ Step13 P S₁ ℓ none) ∧ .ok ∉ w ∧ .dead ∉ w := by
+    (∃ S₁, o = some S₁ ∧ (∃ st, S₁.T i = some ⟨⟪.dfs⟫, st⟩ ∧ DesSt P d t q ū Q st) ∧
+        ∀ ℓ, ¬ Step13 P S₁ ℓ none) ∧ .ok ∉ w ∧ .dead ∉ w := by
   suffices H : ∀ {X : Option State13} {w : List Label13} {o : Option State13},
       Run (CStep P) X w o → ∀ {S₀ : State13} {st : Status}, X = some S₀ → Good13 P S₀ →
       S₀.T i = some ⟨⟪.dfs⟫, st⟩ → DesSt P d t q ū Q st → S₀.grp i = none →
-      (∃ S₁, o = some S₁ ∧ ∀ ℓ, ¬ Step13 P S₁ ℓ none) ∧ .ok ∉ w ∧ .dead ∉ w from
+      (∃ S₁, o = some S₁ ∧ (∃ st, S₁.T i = some ⟨⟪.dfs⟫, st⟩ ∧ DesSt P d t q ū Q st) ∧
+        ∀ ℓ, ¬ Step13 P S₁ ℓ none) ∧ .ok ∉ w ∧ .dead ∉ w from
     H hx rfl hG put_T_same (Or.inl rfl) hg
   have halt : ∀ {S₀ : State13} {st : Status}, S₀.T i = some ⟨⟪.dfs⟫, st⟩ →
       DesSt P d t q ū Q st → ∀ ℓ, ¬ Step13 P S₀ ℓ none := by
@@ -868,7 +871,7 @@ theorem theorem4_c_13_no_outcome {cls : Sym → List (List Var × Goal)} {Δ : N
   induction hx with
   | refl =>
     intro S₀ st e _ hi hst _
-    exact ⟨⟨S₀, e, halt hi hst⟩, List.not_mem_nil, List.not_mem_nil⟩
+    exact ⟨⟨S₀, e, ⟨st, hi, hst⟩, halt hi hst⟩, List.not_mem_nil, List.not_mem_nil⟩
   | tau hs _ ih =>
     intro S₀ st e hG₀ hi hst hg₀
     subst e
@@ -900,7 +903,8 @@ theorem theorem4_c_13_strict {cls : Sym → List (List Var × Goal)} {Δ : NCtx}
 /-! ### The typing of the three states -/
 
 /-- "Assume one of them is well-typed; then all three are, under the same `Δ`": (all) and
-(gpu) have the same premises for a GPU-eligible predicate. -/
+(gpu) have the same premises for a GPU-eligible predicate, and the three designated tasks have
+the same free names, so the same channels are abandoned in all three. -/
 theorem wt_des_iff {Δ : NCtx} (hq : GpuEligible P.D (.user q)) (S : State13) (i : Ident)
     (k₁ k₂ : AllKind) (h : WT13 P Δ (S.des i k₁ d t q ū Q)) : WT13 P Δ (S.des i k₂ d t q ū Q) := by
   obtain ⟨Pis, hw⟩ := h
@@ -913,22 +917,9 @@ theorem wt_des_iff {Δ : NCtx} (hq : GpuEligible P.D (.user q)) (S : State13) (i
   have hU' := hw.toWTW13U.upd_task hi (some ⟨⟪k₂⟫, .run⟩)
     (fun t' e => by cases e; exact TaskTyped13.run' ⟨Γ, hU, hty'⟩) (fun e => by cases e)
   have hU'' : WTW13U P Δ ((S.des i k₁ d t q ū Q).put i ⟨⟪k₂⟫, .run⟩) Pis := hU'
-  have hm : ∀ h' ge, ((S.des i k₁ d t q ū Q).put i ⟨⟪k₂⟫, .run⟩).G h' = some ge →
-      HasMember ((S.des i k₁ d t q ū Q).put i ⟨⟪k₂⟫, .run⟩) h' := by
-    intro h' ge hg
-    rw [hasMember_put hi]
-    exact hw.grpMember h' ge hg
-  have := WTW13.mk hU'' hm
+  have := WTW13.mk hU'' (settled_put hi rfl hw.toSettled)
   simp only [State13.des, put_put] at this
   exact ⟨Pis, this⟩
-
-/-- If one of the three states is settled, all are. -/
-theorem settled_des_iff (S : State13) (i : Ident) (k₁ k₂ : AllKind)
-    (h : (S.des i k₁ d t q ū Q).Settled) : (S.des i k₂ d t q ū Q).Settled := by
-  have hi : (S.des i k₁ d t q ū Q).T i = some ⟨⟪k₁⟫, .run⟩ := put_T_same
-  have h' := settled_put (t := ⟨⟪k₂⟫, .run⟩) hi rfl h
-  simp only [State13.des, put_put] at h'
-  exact h'
 
 end BC
 

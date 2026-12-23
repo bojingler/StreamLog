@@ -1,5 +1,5 @@
 /-
-StreamLog v0.13.2, §4.5: the typing half of R36, before Theorem 1 of v0.13.
+StreamLog v0.13.8, §4.5: the typing half of R36, before Theorem 1 of v0.13.
 
 The state of B38 after the client's send: `Φ(φ) = None`, no task holds `φ!`, the message
 `⟨7 ; φ!⟩` is in the queue of `c`, and the server holds `c⁻`. It is well-typed, with the
@@ -162,6 +162,10 @@ theorem r36_wt : WTW13 P13 Δ₁ S (fun _ => PCtx.empty) where
       | succ k => cases hk₂
     rw [e₁, e₂]
   gg := fun _ _ _ _ h => by cases h
+  drained := fun c' mb' h ⟨mb'', h'', _, hcm⟩ => by
+    obtain ⟨rfl, rfl⟩ := M_some h
+    obtain ⟨_, rfl⟩ := M_some h''
+    exact absurd (.proc (i := 0) rfl (by decide)) (hcm cp cm rfl)
 
 /-- With tasks as the only owners the equation fails: `φ` is unbound and no task holds
 `φ!`, whatever the promise contexts of the tasks, as long as they are typed with the

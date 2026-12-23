@@ -14,9 +14,8 @@ free names and the binders of `t₀`:
   results differ in the task `i` only, which neither step touches (`TStep13.transport`).
 
 A state is *settled* (§3.1) when no group is without members and no abandoned channel holds a
-message. `Good13 P S` says that `S` is well-typed and settled; every state of an execution from
-an initial state is. Settling is the identity there (`Good13.settle_eq`), and a step keeps it
-(`Good13.step`).
+message; since v0.13.8 that is part of `Δ ⊢ S`. `Good13 P S` says that `S` is well-typed in some
+world. Settling is the identity there (`Good13.settle_eq`), and a step keeps it (`Good13.step`).
 -/
 import StreamLog.Equiv13
 import StreamLog.Theorem3v13
@@ -369,21 +368,18 @@ section Good
 
 variable {P : Program}
 
-/-- `S` is well-typed (§4.1) and settled (§3.1): no group is without members (part of
-`Δ ⊢ S`) and no abandoned channel holds a message. Every state that an execution from a
-well-typed settled state reaches is (`Good13.step`). -/
-def Good13 (P : Program) (S : State13) : Prop := (∃ Δ, WT13 P Δ S) ∧ S.Settled
+/-- `S` is well-typed (§4.1) in some world, so it is settled. -/
+def Good13 (P : Program) (S : State13) : Prop := ∃ Δ, WT13 P Δ S
 
 open Classical in
 /-- Settling is the identity on a settled state. -/
-theorem settle_eq_self {S : State13} (hG : ∀ g ge, S.G g = some ge → HasMember S g)
-    (hs : S.Settled) : settle S = S := by
+theorem settle_eq_self {S : State13} (hs : S.Settled) : settle S = S := by
   have hΦ : (settle S).Φ = S.Φ := by
     funext φ
     refine settle_Φ_keep ?_ ?_
-    · rintro ⟨g, ge, h₁, _, h₃⟩; exact h₃ (hG g ge h₁)
+    · rintro ⟨g, ge, h₁, _, h₃⟩; exact h₃ (hs.grpMember g ge h₁)
     · rintro ⟨c, mb, m, hc, ha, hm, _⟩
-      rw [hs c mb hc ha] at hm
+      rw [hs.drained c mb hc ha] at hm
       exact absurd hm List.not_mem_nil
   have hM : (settle S).M = S.M := by
     funext c
@@ -394,7 +390,7 @@ theorem settle_eq_self {S : State13} (hG : ∀ g ge, S.G g = some ge → HasMemb
       show some (if Abandoned S c then { mb with q := [] } else mb) = some mb
       split
       · rename_i ha
-        have hq := hs c mb hc ha
+        have hq := hs.drained c mb hc ha
         obtain ⟨q, κ, mk, ends⟩ := mb
         cases (show q = [] from hq)
         rfl
@@ -407,27 +403,26 @@ theorem settle_eq_self {S : State13} (hG : ∀ g ge, S.G g = some ge → HasMemb
     · rename_i hm
       cases hg : S.G g with
       | none => rfl
-      | some ge => exact absurd (hG g ge hg) hm
+      | some ge => exact absurd (hs.grpMember g ge hg) hm
   show (⟨(settle S).Φ, (settle S).M, S.T, (settle S).G, S.grp⟩ : State13) = S
   rw [hΦ, hM, hG']
 
-theorem Good13.settle_eq {S : State13} (h : Good13 P S) : settle S = S := by
-  obtain ⟨⟨_, _, hw⟩, hs⟩ := h
-  exact settle_eq_self hw.grpMember hs
+theorem Good13.settle_eq {S : State13} (h : Good13 P S) : settle S = S :=
+  h.elim fun _ hw => settle_eq_self hw.settled
 
-/-- A step keeps a state well-typed and settled (Theorem 1, and settling ends the step). -/
+/-- A step keeps a state well-typed (Theorem 1). -/
 theorem Good13.step (hP : P.Ok) (hout : P.OutcomesTyped) {S S' : State13} (h : Good13 P S)
     {ℓ : Label13} {a : Ident} (hs : TStep13 P S ℓ a S') : Good13 P S' := by
-  obtain ⟨⟨_, _, hw⟩, _⟩ := h
+  obtain ⟨_, _, hw⟩ := h
   obtain ⟨Δ', _, h'⟩ := theorem1_13 hP hout hw hs
-  exact ⟨⟨Δ', h'⟩, tstep13_settled hP hw.toWTW13U hs⟩
+  exact ⟨Δ', h'⟩
 
-/-- A change of the status alone keeps a state settled. -/
+/-- Two tasks with the same free names: if one state is settled, so is the other. -/
 theorem settled_put {S : State13} {i : Ident} {t t₀ : Task} (hi : S.T i = some t₀)
     (hfn : t.proc.fn = t₀.proc.fn) (h : S.Settled) : (S.put i t).Settled := by
-  intro c mb hc ha
-  rw [abandoned_put hi hfn] at ha
-  exact h c mb hc ha
+  refine ⟨fun g ge hg => ?_, fun c mb hc ha => ?_⟩
+  · rw [hasMember_put hi]; exact h.grpMember g ge hg
+  · rw [abandoned_put hi hfn] at ha; exact h.drained c mb hc ha
 
 end Good
 

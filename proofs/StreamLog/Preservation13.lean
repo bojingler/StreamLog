@@ -1,10 +1,10 @@
 /-
-StreamLog v0.13.2, §4.3: Theorem 1 (subject reduction) for the states of v0.13.
+StreamLog v0.13.8, §4.3: Theorem 1 (subject reduction) for the states of v0.13.
 
 If `Δ ⊢ S` and `S —ℓ→ S'`, then `Δ' ⊢ S'` for some `Δ' ⊇ Δ`. A step is a rule of §3.3
-followed by settling (`TStep13`); the rule gives a state that is well typed but for the
-members of its groups (`theorem1_13_rule`, `WTW13U`), and settling restores them
-(`settle_wt`). The rule cases use the effect lemmas of `Pres13Aux` and, for the residual
+followed by settling (`TStep13`); the rule gives a state that is well-typed but need not be
+settled (`rule13_preserves`, `WTW13U`), and settling makes it well-typed (`settle_wt`). The
+initial state is well-typed (`initial_wt_13`). The rule cases use the effect lemmas of `Pres13Aux` and, for the residual
 process, the typing steps of v0.12 (`PresAux`) and two new ones: the receive of a message
 with capabilities (`typed_recv_step`) and the inversion of the send and receive forms.
 
@@ -646,14 +646,21 @@ theorem rule13_preserves (hP : P.Ok) (h : WTW13U P Δ S Pis) {ℓ : Label13} {i 
       (G' := S.G) (fun _ => rfl) (fun _ => rfl)
       (fun h₀ g₀ ge ge' ha hg hm hh => h.grpMarked h₀ g₀ ge ge' (Anc.congr' ha rfl) hg hm hh)⟩
 
+/-- A step ends in a well-typed state, so in a settled one, also when the state before it was
+not settled. -/
+theorem tstep13_wt (hP : P.Ok) (hout : P.OutcomesTyped) (h : WTW13U P Δ S Pis)
+    {ℓ : Label13} {i : Ident} {S' : State13} (hs : TStep13 P S ℓ i S') :
+    ∃ Δ', Δ.Le Δ' ∧ WT13 P Δ' S' := by
+  obtain ⟨S'', hr, rfl⟩ := hs
+  obtain ⟨Δ', Pis', hle, h'⟩ := rule13_preserves hP h hr
+  exact ⟨Δ', hle, Pis', settle_wt hout h'⟩
+
 /-- **Theorem 1 (subject reduction), v0.13.** If `Δ ⊢ S` and `S —ℓ→ S'` (a rule followed
 by settling), then `Δ' ⊢ S'` for some `Δ' ⊇ Δ`. Under `P.Ok` and `P.OutcomesTyped`. -/
 theorem theorem1_13 (hP : P.Ok) (hout : P.OutcomesTyped) (h : WTW13 P Δ S Pis)
     {ℓ : Label13} {i : Ident} {S' : State13} (hs : TStep13 P S ℓ i S') :
-    ∃ Δ', Δ.Le Δ' ∧ WT13 P Δ' S' := by
-  obtain ⟨S'', hr, rfl⟩ := hs
-  obtain ⟨Δ', Pis', hle, h'⟩ := rule13_preserves hP h.toWTW13U hr
-  exact ⟨Δ', hle, Pis', settle_wt hout h'⟩
+    ∃ Δ', Δ.Le Δ' ∧ WT13 P Δ' S' :=
+  tstep13_wt hP hout h.toWTW13U hs
 
 /-- Theorem 1 along a sequence of steps. -/
 theorem theorem1_13_star (hP : P.Ok) (hout : P.OutcomesTyped) {S : State13}
@@ -668,5 +675,71 @@ theorem theorem1_13_star (hP : P.Ok) (hout : P.OutcomesTyped) {S : State13}
     exact ⟨Δ₂, fun n σ hn => hle₂ n σ (hle₁ n σ hn), h₂⟩
 
 end Rules
+
+/-! ### The initial state -/
+
+/-- `⟨∅, ∅, {⟨P₀, run⟩}⟩`: the main process as the only task, in no group. -/
+def State13.initial (P₀ : Proc) (i₀ : Ident) : State13 :=
+  ⟨fun _ => none, fun _ => none, setAt (fun _ => none) i₀ (some ⟨P₀, .run⟩), fun _ => none,
+    fun _ => none⟩
+
+/-- `Δ₀ ⊢ ⟨∅, ∅, {⟨P₀, run⟩}⟩` for a well-typed main process, with `Π = ∅` (§4.1): the initial
+state is well-typed, so it is settled. -/
+theorem initial_wt_13 {P : Program} {P₀ : Proc}
+    (hmain : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (i₀ : Ident) :
+    WT13 P P.D.ext (State13.initial P₀ i₀) := by
+  have hT : ∀ {i t}, (State13.initial P₀ i₀).T i = some t → i = i₀ ∧ t = ⟨P₀, .run⟩ := by
+    intro i t h
+    have h' : setAt (fun _ => (none : Option Task)) i₀ (some ⟨P₀, .run⟩) i = some t := h
+    by_cases e : i = i₀
+    · subst e; rw [setAt_same] at h'; exact ⟨rfl, (Option.some.inj h').symm⟩
+    · rw [setAt_other _ _ e] at h'; cases h'
+  refine ⟨fun _ => PCtx.empty, ?_⟩
+  exact
+    { finΦ := ⟨[], fun _ h => absurd rfl h⟩
+      finM := ⟨[], fun _ h => absurd rfl h⟩
+      finT := ⟨[i₀], fun i h => by
+        cases hi : (State13.initial P₀ i₀).T i with
+        | none => exact absurd hi h
+        | some t => rw [(hT hi).1]; exact List.mem_singleton_self _⟩
+      finG := ⟨[], fun _ h => absurd rfl h⟩
+      dom := fun n => ⟨fun h => Or.inr (Or.inr (Or.inr h)), by
+        rintro (h | h | ⟨_, _, h, _⟩ | h)
+        · exact absurd rfl h
+        · exact absurd rfl h
+        · cases h
+        · exact h⟩
+      disj := fun _ h => absurd rfl h
+      agree := fun _ _ h => h
+      store := fun _ _ h => by cases h
+      mbox := fun _ _ h => by cases h
+      grpTop := fun _ _ h => by cases h
+      grpCap := fun _ _ h => by cases h
+      grpOfTask := fun _ _ _ _ h => by cases h
+      grpMarked := fun _ _ _ _ _ h => by cases h
+      tasks := fun i t h => by
+        obtain ⟨_, rfl⟩ := hT h
+        exact ⟨⟨Ctx.empty, (fun _ _ _ h => by cases h), hmain⟩, trivial, (fun _ _ e => by cases e)⟩
+      empty := fun _ _ _ => rfl
+      pvar := fun _ _ => rfl
+      taskOwn := fun _ _ _ h => by cases h
+      msgOwn := fun _ ⟨_, _, _, h, _⟩ => by cases h
+      grpOwn := fun _ ⟨_, _, h, _⟩ => by cases h
+      owned := fun _ h => by cases h
+      tt := fun _ _ _ _ h => absurd rfl h
+      tm := fun _ _ h => absurd rfl h
+      tg := fun _ _ h => absurd rfl h
+      mg := fun _ ⟨_, _, _, h, _⟩ => by cases h
+      mm := fun _ _ _ _ _ _ _ _ _ h => by cases h
+      gg := fun _ _ _ _ h => by cases h
+      grpMember := fun _ _ h => by cases h
+      drained := fun _ _ h => by cases h }
+
+/-- Every state that an execution of a well-typed program reaches is well-typed, so settled. -/
+theorem initial_reach_wt_13 {P : Program} (hP : P.Ok) (hout : P.OutcomesTyped) {P₀ : Proc}
+    (hmain : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (i₀ : Ident) {S : State13}
+    (hs : Star (fun A B => ∃ ℓ i, TStep13 P A ℓ i B) (State13.initial P₀ i₀) S) :
+    ∃ Δ', P.D.ext.Le Δ' ∧ WT13 P Δ' S :=
+  theorem1_13_star hP hout (initial_wt_13 hmain i₀) hs
 
 end StreamLog

@@ -16,7 +16,7 @@ Theorem 1 of v0.13). The new cases:
 * settling: the world, the promise contexts and the tasks stay (`settle_wt`).
 
 Hypotheses: those of Theorem 1 of v0.13, `P.Ok` and `P.OutcomesTyped`, and the entry
-configuration of the corollary. The entry state need not be settled.
+configuration of the corollary. The entry state is well-typed (§4.1).
 -/
 import StreamLog.RegressionC11v13
 import StreamLog.Preservation13

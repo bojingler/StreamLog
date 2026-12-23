@@ -1,17 +1,17 @@
 /-
-StreamLog v0.13, §4.3: the hypotheses of Theorem 4(b) and (c) hold together, and they are
-needed.
+StreamLog v0.13.8, §4.3: the hypotheses of Theorem 4(b) and (c) hold together; R41 and R42 with
+all of them.
 
 The program `Pw` is that of `RegressionT4v13`, with exactly the variants of §1.7 and with the
 outcomes of its own traversals. It satisfies `Bulk13` for `nos` (no clause, a finite search)
 and for `loop` (`loop(x) :- loop(x) . 0`, a divergent one).
 
-* `Lone.part_b` and `part_c` are instances of the two parts, each in a well-typed and settled
-  state.
-* `part_c_halts`: in the group of T4-2 the program halts although the search diverges, and
-  every hypothesis of Theorem 4(c) holds.
-* `unsettled_b`, `unsettled_c`: in the state of T4-1 every hypothesis holds except that the
-  state is settled, and `Tr(S_all) = Tr(S_tab)`, respectively `Tr(S_all) ⊆ Tr(S_tab)`, fails.
+* `Lone.part_b` and `part_c` are instances of the two parts, each in a well-typed state.
+* `r41_b`, `r41_c`: the state of R41 is not well-typed, because an abandoned channel has a
+  message. Every other condition of `Δ ⊢ S` and every other hypothesis of Theorem 4 holds, and
+  `Tr(S_all) = Tr(S_tab)`, respectively `Tr(S_all) ⊆ Tr(S_tab)`, fails.
+* `r42`: in the group of R42 the program halts although the search diverges, with every
+  hypothesis of Theorem 4(c).
 -/
 import StreamLog.Theorem4v13Inst
 import StreamLog.RegressionT4v13
@@ -230,7 +230,7 @@ theorem wt {kd : AllKind} : WTW13 Pw NCtx.empty (S kd) (fun _ => PCtx.empty) whe
   grpMarked := fun _ _ _ _ _ h => by cases h
   tasks := fun i t ht => by
     obtain ⟨rfl, rfl⟩ := T_some ht
-    refine ⟨⟨T1.Γ, T1.Γ_allU, T1.desig_typed (Or.inl rfl) (fun v hv => ?_) (fun _ => rfl)⟩,
+    refine ⟨⟨R41.Γ, R41.Γ_allU, R41.desig_typed (Or.inl rfl) (fun v hv => ?_) (fun _ => rfl)⟩,
       trivial, (fun _ _ e => by cases e)⟩
     cases List.mem_singleton.mp hv
     exact .const .int
@@ -246,24 +246,23 @@ theorem wt {kd : AllKind} : WTW13 Pw NCtx.empty (S kd) (fun _ => PCtx.empty) whe
   mg := fun _ ⟨_, _, _, h, _⟩ => by cases h
   mm := fun _ _ _ _ _ _ _ _ _ h => by cases h
   gg := fun _ _ _ _ h => by cases h
-
-theorem settled {kd : AllKind} : (S kd).Settled := fun _ _ h => by cases h
+  drained := fun _ _ h => by cases h
 
 /-- Theorem 4(b) applies: the three states of `nos` are weakly bisimilar. -/
 theorem part_b {k : AllKind} (hk : k ≠ .dfs) :
     WBisimilar (CStep Pw) (CStep Pw) (some (S .dfs)) (some (S k)) :=
-  (theorem4_b_13 (k₀ := .dfs) (bulk (Or.inl rfl)) hk ⟨_, wt⟩ settled pw_nos_finite).1
+  (theorem4_b_13 (k₀ := .dfs) (bulk (Or.inl rfl)) hk ⟨_, wt⟩ pw_nos_finite).1
 
 end Lone
 
-/-! ### Part (c): the state of T4-2 -/
+/-! ### Part (c): the state of R42 -/
 
-/-- A state without a running search that is well-typed for `Pt` is so for `Pw`, which has the
-same declarations. -/
-theorem _root_.StreamLog.WTW13.pw {Δ : NCtx} {S : State13} {Pis : Ident → PCtx}
-    (h : WTW13 Pt Δ S Pis)
+/-- The typing of a state without a running search for `Pt` is one for `Pw`, which has the same
+declarations. -/
+theorem _root_.StreamLog.WTW13U.pw {Δ : NCtx} {S : State13} {Pis : Ident → PCtx}
+    (h : WTW13U Pt Δ S Pis)
     (hs : ∀ {i : Ident} {t : Task}, S.T i = some t → ∀ Ξ A, t.st ≠ .srch Ξ A) :
-    WTW13 Pw Δ S Pis where
+    WTW13U Pw Δ S Pis where
   finΦ := h.finΦ
   finM := h.finM
   finT := h.finT
@@ -274,7 +273,6 @@ theorem _root_.StreamLog.WTW13.pw {Δ : NCtx} {S : State13} {Pis : Ident → PCt
   store := h.store
   mbox := h.mbox
   grpTop := h.grpTop
-  grpMember := h.grpMember
   grpCap := h.grpCap
   grpOfTask := h.grpOfTask
   grpMarked := h.grpMarked
@@ -293,45 +291,57 @@ theorem _root_.StreamLog.WTW13.pw {Δ : NCtx} {S : State13} {Pis : Ident → PCt
   mm := h.mm
   gg := h.gg
 
-theorem t1_run {kd : AllKind} {n : Sym} {i : Ident} {t : Task} (ht : (T1.S kd n).T i = some t) :
-    ∀ Ξ A, t.st ≠ .srch Ξ A := by
-  intro _ _ e
-  rcases T1.T_some ht with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases e
+theorem r42_wt : WTW13 Pw R42.Δ R42.S (fun _ => PCtx.empty) :=
+  have hr : ∀ {i : Ident} {t : Task}, R42.S.T i = some t → ∀ Ξ A, t.st ≠ .srch Ξ A := by
+    intro _ _ ht _ _ e
+    rcases R42.T_some ht with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases e
+  ⟨R42.wt.toWTW13U.pw hr, R42.wt.toSettled⟩
 
-/-- Theorem 4(c) applies to the group of T4-2: `S_all ≈ S_Ω`. -/
-theorem part_c : WBisimilar (CStep Pw) (OStep Pw 0) (some T2.S) (.omega T2.S) :=
-  (theorem4_c_13 (k₀ := .dfs) (bulk (Or.inr rfl)) (Δ := T2.Δ)
-    ⟨_, T2.wt.pw fun ht _ _ e => by rcases T2.T_some ht with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases e⟩
-    T2.settled loop_infinite).1
+/-- Theorem 4(c) applies to the group of R42: `S_all ≈ S_Ω`. -/
+theorem part_c : WBisimilar (CStep Pw) (OStep Pw 0) (some R42.S) (.omega R42.S) :=
+  (theorem4_c_13 (k₀ := .dfs) (bulk (Or.inr rfl)) (Δ := R42.Δ) ⟨_, r42_wt⟩ loop_infinite).1
 
-/-- "The program never halts" is false there, with every hypothesis of Theorem 4(c). -/
-theorem part_c_halts : Tr (CStep Pw) (some T2.S) [.caught .fail, .ok] ∧
-    Tr (OStep Pw 0) (.omega T2.S) [.caught .fail, .ok] :=
-  ⟨T2.halts, (part_c.traceEq _).1 T2.halts⟩
+/-- **R42** with every hypothesis of Theorem 4(c): the program satisfies `Bulk13`, the state is
+well-typed, the search diverges, and `caught(fail) ✓` is a trace of `S_all` and of `S_Ω`. -/
+theorem r42 : Bulk13 Pw clsT lev (.plain "loop") ∧ WT13 Pw R42.Δ R42.S ∧
+    ¬ FiniteAt Pw (rootBranch (.user (.plain "loop")) [.var x]) [] ∧
+    Tr (CStep Pw) (some R42.S) [.caught .fail, .ok] ∧
+    Tr (OStep Pw 0) (.omega R42.S) [.caught .fail, .ok] :=
+  ⟨bulk (Or.inr rfl), ⟨_, r42_wt⟩, loop_infinite, R42.halts, R42.omega_halts⟩
 
-/-! ### Settled is needed -/
+/-! ### R41: the condition on abandoned channels is needed -/
 
 theorem no_ext (p : Sym) (ā : List Term) : ¬ Pw.bulkExt p ā := fun h => h.elim
 
-/-- T4-1 with every hypothesis of Theorem 4(b) except that the state is settled: the program
-satisfies `Bulk13`, the state is well-typed, the search is finite, and `S_all` and `S_tab`
-(or `S_gpu`) have different traces. -/
-theorem unsettled_b {k : AllKind} (hk : k ≠ .dfs) :
-    Bulk13 Pw clsT lev (.plain "nos") ∧ WT13 Pw T1.Δ (T1.S .dfs "nos") ∧
-      FiniteAt Pw (rootBranch (.user (.plain "nos")) [.var x]) [] ∧
-      ¬ TraceEq (CStep Pw) (CStep Pw) (some (T1.S .dfs "nos")) (some (T1.S k "nos")) :=
-  ⟨bulk (Or.inl rfl), ⟨_, (T1.wt (Or.inl rfl)).pw t1_run⟩, pw_nos_finite,
-    T1.not_traceEq no_ext hk⟩
+theorem r41_wtU {kd : AllKind} {n : Sym} (h : n = "nos" ∨ n = "loop") :
+    WTW13U Pw R41.Δ (R41.S kd n) (fun _ => PCtx.empty) :=
+  (R41.wtU h).pw fun ht _ _ e => by
+    rcases R41.T_some ht with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases e
 
-/-- The same for Theorem 4(c), with `loop`: `Tr(S_all) = Tr(S_Ω) ⊆ Tr(S_tab)` would give
-`Tr(S_all) ⊆ Tr(S_tab)`, which fails. -/
-theorem unsettled_c {k : AllKind} (hk : k ≠ .dfs) :
-    Bulk13 Pw clsT lev (.plain "loop") ∧ WT13 Pw T1.Δ (T1.S .dfs "loop") ∧
+/-- **R41** for Theorem 4(b). The state is not well-typed. Every other condition of `Δ ⊢ S` and
+every other hypothesis holds: the program satisfies `Bulk13` and the search is finite. `S_all`
+and `S_tab` (or `S_gpu`) have different traces. -/
+theorem r41_b {k : AllKind} (hk : k ≠ .dfs) :
+    (∀ Δ, ¬ WT13 Pw Δ (R41.S .dfs "nos")) ∧
+      WTW13U Pw R41.Δ (R41.S .dfs "nos") (fun _ => PCtx.empty) ∧
+      (∀ g ge, (R41.S .dfs "nos").G g = some ge → HasMember (R41.S .dfs "nos") g) ∧
+      Bulk13 Pw clsT lev (.plain "nos") ∧
+      FiniteAt Pw (rootBranch (.user (.plain "nos")) [.var x]) [] ∧
+      ¬ TraceEq (CStep Pw) (CStep Pw) (some (R41.S .dfs "nos")) (some (R41.S k "nos")) :=
+  ⟨R41.not_wt, r41_wtU (Or.inl rfl), R41.members, bulk (Or.inl rfl), pw_nos_finite,
+    R41.not_traceEq no_ext hk⟩
+
+/-- **R41** for Theorem 4(c), with the divergent `loop`: `Tr(S_all) ⊆ Tr(S_tab)` fails. -/
+theorem r41_c {k : AllKind} (hk : k ≠ .dfs) :
+    (∀ Δ, ¬ WT13 Pw Δ (R41.S .dfs "loop")) ∧
+      WTW13U Pw R41.Δ (R41.S .dfs "loop") (fun _ => PCtx.empty) ∧
+      (∀ g ge, (R41.S .dfs "loop").G g = some ge → HasMember (R41.S .dfs "loop") g) ∧
+      Bulk13 Pw clsT lev (.plain "loop") ∧
       ¬ FiniteAt Pw (rootBranch (.user (.plain "loop")) [.var x]) [] ∧
-      ∃ w, Tr (CStep Pw) (some (T1.S .dfs "loop")) w ∧
-        ¬ Tr (CStep Pw) (some (T1.S k "loop")) w :=
-  ⟨bulk (Or.inr rfl), ⟨_, (T1.wt (Or.inr rfl)).pw t1_run⟩, loop_infinite,
-    _, T1.all_trace, T1.tab_no_trace no_ext hk⟩
+      ¬ ∀ w, Tr (CStep Pw) (some (R41.S .dfs "loop")) w →
+        Tr (CStep Pw) (some (R41.S k "loop")) w :=
+  ⟨R41.not_wt, r41_wtU (Or.inr rfl), R41.members, bulk (Or.inr rfl), loop_infinite,
+    R41.not_included no_ext hk⟩
 
 end RT4
 

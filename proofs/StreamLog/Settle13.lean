@@ -1,11 +1,13 @@
 /-
-StreamLog v0.13.2, §4.2, Theorem 1: settling keeps the state well-typed (`settle_wt`).
+StreamLog v0.13.8, §4.2, Theorem 1: settling makes the state well-typed (`settle_wt`).
 
 A rule may leave a group without members, and a channel abandoned with a full queue; the
-state it gives satisfies `WTW13U`, all of `Δ ⊢ S` but that every group has a member.
+state it gives satisfies `WTW13U`, all of `Δ ⊢ S` but that the state is settled.
 Settling removes the groups without members and resolves their capabilities, and empties
 the abandoned queues and poisons their capabilities: both sides of the ownership equation
-lose the same entries (§4, *Theorem 1*), and every remaining group has a member.
+lose the same entries (§4, *Theorem 1*). The state after it is settled (`settle_settled`),
+because settling changes neither the reachable names (`reach_settle`) nor the members of a
+group (§3.1).
 
 Hypothesis (P\*): `Program.OutcomesTyped`, the values `std::done` and `std::failed(⌜e⌝)` have
 the type `std::outcome` (the prelude of §1.9 is declared).
@@ -203,7 +205,54 @@ theorem WTW13U.msg_unique (h : WTW13U P Δ S Pis) {c₁ c₂ : Name} {mb₁ mb�
   obtain ⟨k₂, hk₂⟩ := mem_getElem? hm₂
   exact (h.mm c₁ c₂ mb₁ mb₂ k₁ k₂ m₁ m₂ φ h₁ hk₁ hφ₁ h₂ hk₂ hφ₂).1
 
-/-- **Settling keeps the state well-typed**, and it makes every group have a member. -/
+/-- Settling keeps every reachable name, when the futures it resolves were unbound. -/
+theorem reach_settle (hE : ∀ φ, Ends S φ → S.Φ φ = some .unbound)
+    (hD : ∀ φ, Drops S φ → S.Φ φ = some .unbound) : ∀ {n : Name}, Reach S n → Reach (settle S) n := by
+  intro n h
+  induction h with
+  | proc hT hn => exact .proc hT hn
+  | @fut φ v n _ hΦ hn ih =>
+    have hkeep : (settle S).Φ φ = some (.val v) := by
+      by_cases he : Ends S φ
+      · rw [hE φ he] at hΦ; cases hΦ
+      by_cases hd : Drops S φ
+      · rw [hD φ hd] at hΦ; cases hΦ
+      rw [settle_Φ_keep he hd]; exact hΦ
+    exact .fut ih hkeep hn
+  | @msgC c mb m n hr hM hm hn ih =>
+    obtain ⟨mb', h', _, _, hq⟩ := settle_M_of hM
+    rcases hq with ⟨hq, _⟩ | ⟨_, hab⟩
+    · exact .msgC ih h' (hq ▸ hm) hn
+    · obtain ⟨_, _, hnr, _⟩ := hab
+      exact absurd hr hnr
+  | @msgM c cp cm mb m n hr hM he hm hn ih =>
+    obtain ⟨mb', h', he', _, hq⟩ := settle_M_of hM
+    rcases hq with ⟨hq, _⟩ | ⟨_, hab⟩
+    · exact .msgM ih h' (he'.trans he) (hq ▸ hm) hn
+    · obtain ⟨mb₀, hM₀, _, hncm⟩ := hab
+      rw [hM] at hM₀; cases hM₀
+      exact absurd hr (hncm cp cm he)
+
+/-- The state after settling is settled: settling once is enough (§3.1). -/
+theorem settle_settled (hE : ∀ φ, Ends S φ → S.Φ φ = some .unbound)
+    (hD : ∀ φ, Drops S φ → S.Φ φ = some .unbound) : (settle S).Settled := by
+  refine ⟨fun g ge hG => hasMember_settle (settle_G_some.mp hG).2, fun c mb' h hab => ?_⟩
+  obtain ⟨mb, hM, he, _, hq⟩ := settle_M_some h
+  rcases hq with ⟨_, hna⟩ | ⟨hq, _⟩
+  · exfalso
+    apply hna
+    obtain ⟨mb'', h'', hnr, hncm⟩ := hab
+    rw [h] at h''; cases h''
+    exact ⟨mb, hM, fun hr => hnr (reach_settle hE hD hr),
+      fun cp cm he₀ hr => hncm cp cm (he.trans he₀) (reach_settle hE hD hr)⟩
+  · exact hq
+
+theorem WTW13U.settle_settled (h : WTW13U P Δ S Pis) : (settle S).Settled :=
+  _root_.StreamLog.settle_settled
+    (fun φ ⟨g, ge, hG, hc, _⟩ => h.grpOwn φ ⟨g, ge, hG, hc⟩)
+    (fun φ ⟨c, mb, m, hc, _, hm, hφ⟩ => h.msgOwn φ ⟨c, mb, m, hc, hm, hφ⟩)
+
+/-- **Settling makes the state well-typed**: it keeps `WTW13U`, and the result is settled. -/
 theorem settle_wt (hout : P.OutcomesTyped) (h : WTW13U P Δ S Pis) :
     WTW13 P Δ (settle S) Pis := by
   -- the owned futures that settling resolves are exactly the capabilities of the groups
@@ -257,7 +306,7 @@ theorem settle_wt (hout : P.OutcomesTyped) (h : WTW13U P Δ S Pis) :
       agree := h.agree, store := ?_, mbox := ?_, grpTop := ?_, grpCap := ?_,
       grpOfTask := ?_, grpMarked := ?_, tasks := ?_, empty := h.empty, pvar := h.pvar,
       taskOwn := ?_, msgOwn := ?_, grpOwn := ?_, owned := ?_, tt := h.tt, tm := ?_, tg := ?_,
-      mg := ?_, mm := ?_, gg := ?_, grpMember := ?_ }
+      mg := ?_, mm := ?_, gg := ?_, toSettled := h.settle_settled }
   · obtain ⟨l, hl⟩ := h.finΦ
     exact ⟨l, fun n hn => hl n ((hΦdom n).mp hn)⟩
   · obtain ⟨l, hl⟩ := h.finM
@@ -361,8 +410,6 @@ theorem settle_wt (hout : P.OutcomesTyped) (h : WTW13U P Δ S Pis) :
     · rw [e₁] at hk₁; cases hk₁
   · intro g₁ g₂ ge₁ ge₂ h₁ h₂ e
     exact h.gg g₁ g₂ ge₁ ge₂ (settle_G_some.mp h₁).1 (settle_G_some.mp h₂).1 e
-  · intro g ge hG
-    exact hasMember_settle (settle_G_some.mp hG).2
 
 end SettleWT
 
