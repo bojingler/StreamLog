@@ -55,6 +55,22 @@ fn a_cycle_in_which_an_enabled_task_never_acts_is_no_run() {
     assert!(runs.endless.is_none(), "{:?}", runs.endless);
     assert_eq!(runs.traces, BTreeSet::from([halted(Outcome::Completed)]));
     assert!(runs.deadlocks.is_empty());
+    assert!(!runs.more);
+}
+
+/// The same with a player that tells of the ball: every fair run ends, after any number of
+/// messages, so no list of the traces is complete. (Before 0.4.20 the list looked complete.)
+#[test]
+fn a_run_that_can_show_an_event_any_number_of_times_has_more_traces_than_are_kept() {
+    let src = format!(
+        ":- ext out : ch(int). {}",
+        STOPPED_PING_PONG.replacen("then Out ! ball, ping", "then out ! 1, Out ! ball, ping", 1)
+    );
+    let runs = kl1(&src);
+    assert!(runs.incomplete.is_none() && runs.endless.is_none(), "{runs:?}");
+    assert!(runs.more && runs.traces.len() > 10, "{:?}", runs.traces);
+    let told = |t: &Vec<Label>| t.iter().filter(|l| matches!(l, Label::Out(..))).count();
+    assert!((1..5).all(|n| runs.traces.iter().any(|t| told(t) == n)), "{:?}", runs.traces);
 }
 
 const SPIN: &str = "
@@ -66,6 +82,7 @@ const SPIN: &str = "
 fn a_task_that_spins_is_a_fair_run_that_never_ends() {
     let runs = kl1(&format!("{SPIN} main :- spin(0)."));
     assert!(runs.endless.is_some() && runs.traces.is_empty() && runs.incomplete.is_none(), "{runs:?}");
+    assert!(!runs.more);
     // Two identical tasks: the two moves reach the same state up to renaming, and stay two
     // edges, so the cycle reported has both acting.
     let runs = kl1(&format!("{SPIN} main :- spin(0) | spin(0)."));

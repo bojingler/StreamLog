@@ -68,18 +68,10 @@ fn facts(nodes: &Facts, u: usize) -> &[TaskFacts] {
     nodes[u].as_deref().unwrap_or(&[])
 }
 
-/// The strongly connected components of the subgraph on `within`, each with at least one
-/// edge inside it (Tarjan's algorithm, without recursion).
-pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
-    let nodes: Vec<usize> = within.iter().copied().collect();
-    let index_of = |u: usize| nodes.binary_search(&u).ok();
-    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    for e in edges.iter().filter(|e| !e.unnoticed) {
-        if let (Some(a), Some(b)) = (index_of(e.from), index_of(e.to)) {
-            out_edges[a].push(b);
-        }
-    }
-    let n = nodes.len();
+/// The strongly connected components of a graph, given by the successors of each node: each
+/// component in ascending order, and after all those it leads to (Tarjan's algorithm).
+pub fn strong_components(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let n = successors.len();
     let (mut index, mut low) = (vec![usize::MAX; n], vec![0; n]);
     let mut on_stack = vec![false; n];
     let mut stack = Vec::new();
@@ -96,7 +88,7 @@ pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usiz
         stack.push(root);
         on_stack[root] = true;
         while let Some(&mut (v, ref mut i)) = work.last_mut() {
-            if let Some(&w) = out_edges[v].get(*i) {
+            if let Some(&w) = successors[v].get(*i) {
                 *i += 1;
                 if index[w] == usize::MAX {
                     index[w] = next;
@@ -115,18 +107,37 @@ pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usiz
                 low[parent] = low[parent].min(low[v]);
             }
             if low[v] == index[v] {
-                let mut comp = BTreeSet::new();
+                let mut comp = Vec::new();
                 while let Some(w) = stack.pop() {
                     on_stack[w] = false;
-                    comp.insert(nodes[w]);
+                    comp.push(w);
                     if w == v {
                         break;
                     }
                 }
+                comp.sort_unstable();
                 found.push(comp);
             }
         }
     }
+    found
+}
+
+/// The strongly connected components of the subgraph on `within`, each with at least one
+/// edge inside it (Tarjan's algorithm, without recursion).
+pub fn components(edges: &[Edge], within: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
+    let nodes: Vec<usize> = within.iter().copied().collect();
+    let index_of = |u: usize| nodes.binary_search(&u).ok();
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for e in edges.iter().filter(|e| !e.unnoticed) {
+        if let (Some(a), Some(b)) = (index_of(e.from), index_of(e.to)) {
+            out_edges[a].push(b);
+        }
+    }
+    let mut found: Vec<BTreeSet<usize>> = strong_components(&out_edges)
+        .into_iter()
+        .map(|c| c.into_iter().map(|v| nodes[v]).collect())
+        .collect();
     found.retain(|comp| edges.iter().any(|e| !e.unnoticed && comp.contains(&e.from) && comp.contains(&e.to)));
     found
 }

@@ -8,6 +8,7 @@
 use crate::canon::{Canonical, canonical};
 use crate::fair::{Edge, TaskFacts, cycle_through, fair_component};
 use crate::machine::{Enabled, Machine, Rule, State, Status};
+use crate::traces::{Shown, traces};
 use crate::validate::validate;
 use std::collections::{BTreeSet, HashSet};
 use streamlog_core::{FutState, Label, Name, Outcome, Symbol, TaskId, Term};
@@ -311,8 +312,12 @@ pub struct Runs {
     /// The visible traces of the runs that end, each with its last label `✓` or `δ` if the
     /// run halts; at most the number asked for.
     pub traces: BTreeSet<Vec<Label>>,
-    /// True if there are more traces than those kept.
+    /// True if there are more traces than those kept. That is so whatever number was asked for if a
+    /// run can show an event again and again and still end. Otherwise `traces` holds them all,
+    /// unless the exploration is `incomplete`.
     pub more: bool,
+    /// True if some run shows an `err`, whether its trace is among those kept or not.
+    pub errors: bool,
     /// For each trace that ends in `δ`, a shortest schedule that produces it.
     pub deadlocks: Vec<(Vec<Label>, Vec<Move>)>,
     /// A fair run that never ends, if there is one. Its trace is not among `traces`.
@@ -590,54 +595,27 @@ pub fn every_run_with(
             Some(Endless { into: schedule(entry), cycle: cycle.iter().map(|&e| moves[e].clone()).collect() });
     }
 
-    // The traces from each node to the end of its runs, depth first, children before their
-    // parents; an edge back to a node still open closes a cycle, which has no trace.
-    let mut suffixes: Vec<Option<BTreeSet<Vec<Label>>>> = vec![None; nodes.len()];
-    let mut open = vec![false; nodes.len()];
-    let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
-    open[0] = true;
-    while let Some(&(at, edge)) = stack.last() {
-        if let Some(&e) = nodes[at].edges.get(edge) {
-            if let Some(top) = stack.last_mut() {
-                top.1 += 1;
-            }
-            let target = graph[e].to;
-            if !open[target] && suffixes[target].is_none() {
-                open[target] = true;
-                stack.push((target, 0));
-            }
-            continue;
-        }
-        stack.pop();
-        open[at] = false;
-        let mut set = BTreeSet::new();
-        match nodes[at].end {
-            Some(RunEnd::Halted(outcome)) => {
-                set.insert(vec![Label::Halt(outcome)]);
-            }
-            Some(RunEnd::Waiting) => {
-                set.insert(Vec::new());
-            }
-            None => {}
-        }
-        for &e in &nodes[at].edges {
-            let Some(after) = &suffixes[graph[e].to] else { continue };
-            for suffix in after {
-                if set.len() >= options.keep {
-                    runs.more = true;
-                    break;
-                }
-                let mut trace = Vec::with_capacity(suffix.len() + 1);
-                match &moves[e] {
-                    Move::Step { label, .. } if label.is_visible() => trace.push(label.clone()),
-                    _ => {}
-                }
-                trace.extend(suffix.iter().cloned());
-                set.insert(trace);
-            }
-        }
-        suffixes[at] = Some(set);
-    }
-    runs.traces = suffixes[0].take().unwrap_or_default();
+    let ends: Vec<Option<Vec<Label>>> = nodes
+        .iter()
+        .map(|n| {
+            n.end.as_ref().map(|end| match end {
+                RunEnd::Halted(outcome) => vec![Label::Halt(*outcome)],
+                RunEnd::Waiting => Vec::new(),
+            })
+        })
+        .collect();
+    let steps: Vec<Shown<'_>> = graph
+        .iter()
+        .zip(&moves)
+        .map(|(e, step)| {
+            let label = match step {
+                Move::Step { label, .. } if label.is_visible() => Some(label),
+                _ => None,
+            };
+            Shown { from: e.from, to: e.to, label }
+        })
+        .collect();
+    runs.errors = moves.iter().any(|m| matches!(m, Move::Step { label: Label::Err(_), .. }));
+    (runs.traces, runs.more) = traces(&ends, &steps, options.keep);
     Ok(runs)
 }

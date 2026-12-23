@@ -324,9 +324,6 @@ pub fn explore(src: &str, syntax: Syntax, input: &str, max_states: usize) -> Rep
     for trace in &runs.traces {
         text.push_str(&format!("  {}\n", show(trace)));
     }
-    let failing = runs.traces.iter().any(|trace| {
-        trace.iter().any(|label| matches!(label, Label::Err(_) | Label::Halt(Outcome::Deadlocked)))
-    });
     if runs.deadlocks.is_empty() {
         text.push_str("deadlocks: none\n");
     } else {
@@ -351,7 +348,7 @@ pub fn explore(src: &str, syntax: Syntax, input: &str, max_states: usize) -> Rep
     }
     let status = if runs.incomplete.is_some() {
         5
-    } else if failing || !runs.deadlocks.is_empty() || runs.endless.is_some() {
+    } else if runs.errors || !runs.deadlocks.is_empty() || runs.endless.is_some() {
         1
     } else {
         0

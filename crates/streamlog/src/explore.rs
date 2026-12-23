@@ -16,7 +16,7 @@ use crate::runs::input_line;
 use crate::{EX_INTERNAL, load_program};
 use std::io::IsTerminal;
 use std::process::ExitCode;
-use streamlog_core::{Label, Outcome};
+use streamlog_core::Label;
 use streamlog_psi::{Exploration, Machine, Move, every_run};
 
 /// How long `ref explore` reads its inputs before it says that it does.
@@ -120,9 +120,6 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
     for trace in &runs.traces {
         println!("  {}", show(trace));
     }
-    let failing = runs.traces.iter().any(|trace| {
-        trace.iter().any(|label| matches!(label, Label::Err(_) | Label::Halt(Outcome::Deadlocked)))
-    });
     if runs.deadlocks.is_empty() {
         println!("deadlocks: none");
     } else {
@@ -147,5 +144,5 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
         eprintln!("streamlog: resource stop: the exploration is incomplete (--max-states)");
         return ExitCode::from(5);
     }
-    ExitCode::from(if failing || !runs.deadlocks.is_empty() || runs.endless.is_some() { 1 } else { 0 })
+    ExitCode::from(if runs.errors || !runs.deadlocks.is_empty() || runs.endless.is_some() { 1 } else { 0 })
 }

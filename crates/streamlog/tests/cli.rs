@@ -1636,6 +1636,29 @@ main :- echo(0).
     }
 }
 
+/// The exit status of an exploration is about every run, not only about those whose traces are
+/// kept: of two clients one makes the server fail, and one trace is kept.
+#[test]
+fn an_error_in_a_trace_that_is_not_printed_counts() {
+    for bad in [1, 2] {
+        let file = program(
+            &format!("unprinted-{bad}.kl1"),
+            &format!(
+                ":- ext out : ch(int).
+:- proc serve(+int).
+serve(X) :- if X = {bad} then once 1 = 2 else out ! X.
+main :- new C : ch(int, 2), spawn send(C, 1), spawn send(C, 2), C ? X, serve(X), C ? _.
+:- proc send(+ch(int), +int).
+send(C, X) :- C ! X.
+"
+            ),
+        );
+        let ran = streamlog(&["ref", "explore", &file, "--traces", "1"], "");
+        assert!(ran.stdout.contains("(the first 1)"), "{}{}", ran.stdout, ran.stderr);
+        assert_eq!(ran.status, 1, "{}{}", ran.stdout, ran.stderr);
+    }
+}
+
 /// The messages that a newcomer meets first say what to do.
 #[test]
 fn the_first_mistakes_are_explained() {

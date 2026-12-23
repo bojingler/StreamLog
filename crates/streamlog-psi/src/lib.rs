@@ -15,6 +15,7 @@ pub mod replay;
 pub mod report;
 pub mod run;
 pub mod search;
+pub mod traces;
 pub mod uncontrolled;
 pub mod validate;
 
