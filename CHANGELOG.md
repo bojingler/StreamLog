@@ -18,7 +18,8 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `0.4.18` implements specification v0.13.11.
+Version `0.4.18` (2026-12-23) implements specification v0.13.11. A test file whose expectation would not be
+read fails, input values have no limit on their nesting, and the promise of Beta is stated in two sentences.
 
 ### Changed (0.4.18)
 
@@ -28,9 +29,24 @@ Version `0.4.18` implements specification v0.13.11.
   program did. A run that shows no event is expected with `% events: none`. No file of this repository
   needed a change; a remark that looks like such a line (`% inputs: …`) is written without the colon.
 
+- **An input value may nest as deep as memory allows.** A list is written as its constructor term,
+  `cons(1,cons(2,nil))`, and stays so; one of more than 10,000 elements could be written and not read back: the
+  input line was skipped with a message. Values are read in a loop now, on both machines, in test scripts and by
+  hosts in Rust, whatever data type they are of. If the memory limit is reached, the run ends with status 5. `[1,2]` is
+  read as before.
+
+- **`streamlog query` shows values in their written form** (§1.2): `X = cons(1,cons(2,nil))`, as a run writes it
+  on a channel, and no longer `X = [1, 2]`. `explain` and `plan` keep the list notation.
+- **What Beta promises** is said in two sentences in `docs/syntax.md`: what is covered, one way of running a
+  program included, and what is not, such as the other options and the output of `explain` and `plan`.
+
 ### Verified (0.4.18)
 
-- VERIFIED-0418
+- On an Apple M4 Max (macOS): 497 tests, 385 conformance cases on the parallel runtime, also with `metal`, and
+  375 on the reference machine. The new reader of values agrees with the old one on 200,000 random texts, and reads
+  a list and a tree of a million levels.
+- On an Apple M3 Ultra (macOS): 18,000 fuzz edits, 4,155 of them accepted and run, 56 without a conclusion; 3,000 random
+  programs that pass values in and out in every form.
 
 Version `0.4.17` (2026-12-23) implements specification v0.13.11. It refuses, before Beta, the forms
 that the parsers read by accident: a refusal can be lifted later, and what is accepted then stays.

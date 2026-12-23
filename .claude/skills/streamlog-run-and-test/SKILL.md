@@ -192,9 +192,9 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 | 73 | a file of `--write` could not be written (no such directory, no permission, disk full) |
 | 141 | the reader of standard output closed it early (`streamlog run p.sl \| head -1`): the command ended quietly, as after a broken pipe |
 
-A program, or an input line, that nests more than 10,000 levels (a list of 10,000
-elements written out as `cons(…)`, say) is rejected with status 65 and a message saying so;
-terms that a run builds have no such bound, except memory. Every command takes
+A program that nests more than 10,000 levels (a list of 10,000 elements written out as `cons(…)`,
+say; `[1,2,…]` is one level) is rejected with status 65 and a message saying so; terms that a run
+builds and the values of input lines have no such bound, except memory. Every command takes
 `--max-memory <MiB>` (default 8192, or `none`): a run that uses too much stops with status
 5 and says so. For programs you do not trust, set it, and `--max-tasks`, to what you can
 spare.
@@ -217,8 +217,8 @@ Y = bob
 Y = cid
 Y = dot
 $ streamlog query family.kl1 'listkit::split(X, Y, [1, 2])' --answers 2
-X = [], Y = [1, 2]
-X = [1], Y = [2]
+X = nil, Y = cons(1,cons(2,nil))
+X = cons(1,nil), Y = cons(2,nil)
 $ streamlog query family.kl1 'ancestor(cid, _)'
 no
 ```
@@ -464,7 +464,7 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 - `% events:` is one allowed trace: the lines of `--trace`, joined by single spaces. Give
   several `% events:` lines if the program may legitimately produce several traces. The
   lines may stand anywhere in the file. Values are written as `--trace` prints them: a
-  list is `cons(1,cons(2,nil))`, not `[1, 2]` as `streamlog query` shows it. Rather than
+  list is `cons(1,cons(2,nil))`, not `[1, 2]`. Rather than
   typing a long term, take the line from a run, `streamlog run f.kl1 --trace | tr '\n' '
   '`, and read it before you paste it: a test that only repeats what the program printed
   proves nothing.

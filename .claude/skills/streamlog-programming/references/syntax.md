@@ -398,7 +398,7 @@ The library with its modes (`α` any type, `''a` a name-free one, compared in th
 `≺`; the StreamLog repository's `docs/syntax.md`, *The standard library*, has every edge case). Every name carries its
 module's namespace, `listkit::append`. To see what a predicate answers, ask it in a file
 that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` prints
-`L = [1, 2, 3]`.
+`L = cons(1,cons(2,cons(3,nil)))`.
 
 | Module | Predicates |
 | --- | --- |

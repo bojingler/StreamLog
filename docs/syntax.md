@@ -46,18 +46,32 @@ spelling reserves besides those of §1.1 (*Restrictions of the concrete syntax*)
 notation (§6, item 15). Where both speak of the same thing, the specification decides. A sign
 such as §1.6 refers to a section of the specification.
 
-**What Beta promises**, for every version after it:
+**What Beta promises.** Two sentences say it, for every version after Beta:
+
+1. *Promised* are which programs are accepted and what they mean, the written form of values (§1.2),
+   the traces, the exit status with the diagnostic that §5 requires with it, and one way of running a program
+   that shows all of these: `streamlog run <file>`, with its inputs on standard input, its outputs on standard
+   output, and `--trace` for the whole trace.
+2. *Not promised* are the other options of the commands, the layout of what `query` prints (the values in it
+   have the written form), all that `explain` and `plan` print, the protocol of the workspace
+   server `streamlog mcp`, and the test equipment, that is `streamlog conform` and the harness of §5.1.
+
+What is in neither sentence nor in the table is not promised. A format in the table is promised, and the
+option that asks for it is not. `explain` and `plan` show how an answer is
+computed, which §4.3 leaves free. What a program exchanges with the module `host` is promised, as the types and
+answers of every module of the library are. The parts of the first sentence, and what else is promised:
 
 | Promised | Defined in |
 | --- | --- |
 | both grammars | [Lexical rules](#lexical-rules-both-syntaxes), [Formal syntax](#formal-syntax), [KL1-flavoured syntax](#kl1-flavoured-syntax), [Restrictions](#restrictions-of-the-concrete-syntax), [Operators and lists](#operators-and-lists), [Patterns and clause sets](#patterns-and-clause-sets), [Included files](#included-files), [Tables read from files](#tables-read-from-files) |
 | what is accepted, and which traces a program may show | the specification (§1 to §3), for a program as this document reads it |
 | the line protocol, JSON and TSV as written and read | [Host interface](#host-interface-of-streamlog-run-and-streamlog-ref-run) and [Values](#values); [JSON at the boundary](#json-at-the-boundary); [Formats](#formats) and [Encodings](#encodings) of table files; [Sets written to files](#sets-written-to-files) |
-| the exit statuses | [Exit statuses](#exit-statuses) |
+| the exit statuses, and that a deadlock and a waiting run are reported as §5 requires | [Exit statuses](#exit-statuses) |
+| the command `streamlog run <file>` with `--trace` | [Host interface](#host-interface-of-streamlog-run-and-streamlog-ref-run) |
 | limits only ever rise (10,000 levels of nesting, for example) | [Limits](#limits) |
 | the published names and answers of the library | [The standard library](#the-standard-library) |
 
-**Not promised**:
+**Not promised** either:
 
 - the wording of messages and warnings;
 - which of several admissible traces a run shows;
@@ -819,11 +833,10 @@ main :- (out ! 1 | out ! 2), out ! 3.
 - **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type inside
   a type, each action of a sequence, each binder, each branch of an `if` and each parallel
   component opens one level, and so does each implicit variable of a KL1 clause. A deeper
-  program is refused with a diagnostic (status 65). Input values on the line protocol are read
-  by the same parser and have the same bound. List notation and a set value open one level
-  however many elements they have, and `cons(1, cons(2, …))` one for each. Terms built at run
-  time, and values a host offers through the embedding API, have none: they are as deep as
-  memory allows.
+  program is refused with a diagnostic (status 65). List notation and a set value open one level
+  however many elements they have, and `cons(1, cons(2, …))` one for each. Values have no such bound:
+  those built at run time, those a host offers through the embedding API, and since 0.4.18 those of an
+  input line are as deep as memory allows, so a list of any length that a run has written can be read.
 
 ### Limits
 
@@ -833,7 +846,7 @@ own: they end where the memory does (`--max-memory`).
 
 | What | Limit | Beyond it |
 | --- | --- | --- |
-| levels of nesting in a program, a query, and a value on the line protocol (*Nesting*, above) | 10,000 | the program is refused (status 65); an input line is reported and skipped |
+| levels of nesting in a program and a query (*Nesting*, above) | 10,000 | the program is refused (status 65) |
 | capacity of a channel | 1 to 4,294,967,295 | the program is refused |
 | levels of nesting in JSON, in a table file and in an input line of `--io json`: each array and each object is one, so a constructor with arguments is two, and an input line is one itself | 1,000 | the file is refused; an input line is reported and skipped |
 | exponent of a decimal in a table file and in JSON | −10,000 to 10,000 | the same |
@@ -1573,9 +1586,9 @@ Y = bob
 Y = cid
 Y = dot
 $ streamlog query family.kl1 'listkit::split(X, Y, [1, 2])'
-X = [], Y = [1, 2]
-X = [1], Y = [2]
-X = [1, 2], Y = []
+X = nil, Y = cons(1,cons(2,nil))
+X = cons(1,nil), Y = cons(2,nil)
+X = cons(1,cons(2,nil)), Y = nil
 $ streamlog query family.kl1 'ancestor(cid, _)'
 no
 ```
@@ -1609,9 +1622,9 @@ shows. A predicate of a library module that the program does not include is refu
 the include line that would bring it in. Messages about the query stand under the file name
 `<query>`.
 
-**Answers.** Each answer is a line, `X = [1, 2], Y = []`: the values of the variables in
-the order in which they first occur, written as a program writes them, lists in list
-notation. A query without variables answers `yes`. When there is no answer at all, `no`.
+**Answers.** Each answer is a line, `X = cons(1,nil), Y = nil`: the values of the variables in
+the order in which they first occur, in their written form (§1.2; *Values*), as a run writes them on a
+channel (since 0.4.18; lists stood in list notation before). A query without variables answers `yes`. When there is no answer at all, `no`.
 The answers come from the pure engine of the parallel runtime, one at a time as they are
 found, in the order of the reference traversal (§3.4, Lemma 6) and as often as the
 traversal yields them; the tests hold the engine to the reference machine on this. A search
@@ -1639,7 +1652,7 @@ Y = bob ;
 Y = cid
 yes
 ?- listkit::append([1], [2], X).
-X = [1, 2]
+X = cons(1,cons(2,nil))
 yes
 ?- ancestor(cid, X).
 no
@@ -1841,8 +1854,8 @@ search invariant of a searching task against the traversal witness it carries, n
 searching for a prefix, which can hang (R19).
 
 The tools that change nothing carry the annotation `readOnlyHint`; `define` and `remove`
-carry `destructiveHint`. Every result is given as text, the lines the command line would
-print, and as structured data. Values in answers are written as the program writes them
+carry `destructiveHint`. Every result is given as text, much as the command line would
+print it, and as structured data. Values in answers are written as the program writes them
 (`X = [1, 2]`, with the canonical value beside); events keep the canonical form of `--trace`
 (`out!cons(1,cons(2,nil))`), so that they compare with `% events:` lines.
 
@@ -2554,7 +2567,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.17 (alpha), commit 20b7a99, specification v0.13.11
+streamlog 0.4.18 (alpha), commit 44044a5, specification v0.13.11
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

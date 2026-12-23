@@ -1092,6 +1092,22 @@ fn a_number_outside_32_bits_sends_the_extensions_to_the_cpu() {
 /// Values are written as `--write` writes JSON, a rational that is no decimal tagged
 /// `{"rat": "n/d"}`; an input is read at its channel's payload type, and a line that is no
 /// such input is reported and skipped.
+/// The one written form of a list is its constructor term, which nests as deep as the list is long;
+/// what a run writes is an input for the next.
+#[test]
+fn a_long_list_that_was_written_is_read_back_on_both_machines() {
+    let file =
+        program("echo-list.kl1", ":- ext l : ch(list(int)), o : ch(list(int)).\nmain :- l ? L, o ! L.\n");
+    let n = 30_000;
+    let list = format!("{}nil{}", "cons(1,".repeat(n), ")".repeat(n));
+    for machine in MACHINES {
+        let options: &[&str] = if machine == ["run"].as_slice() { &[] } else { &["--no-validate"] };
+        let ran = run(machine, &file, options, &format!("l?{list}\n"));
+        assert_eq!(ran.status, 0, "{machine:?}: {}", ran.stderr.chars().take(300).collect::<String>());
+        assert!(ran.stdout == format!("o!{list}\n"), "{machine:?}: another list");
+    }
+}
+
 #[test]
 fn events_and_inputs_cross_the_boundary_as_json_on_both_machines() {
     let file = program(

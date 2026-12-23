@@ -124,9 +124,8 @@ Things to know:
 - Inputs can be offered only while a task is receiving. To queue inputs ahead, keep them
   in the host and offer the next one at each `Quiescent`.
 - A value you `offer` may be as deep as memory allows (a list of a million elements is
-  fine), and so may the values a run sends back: nothing walks them recursively. Over the
-  line protocol, an input value nests at most 10,000 levels, because it goes through the
-  parser.
+  fine), and so may the values a run sends back: nothing walks them recursively. The same holds
+  for a value read from text (`parse_value`, an input line), as `cons(1,cons(2,nil))` or as `[1,2]`.
 - A run has no memory limit unless the host installs one: put
   `#[global_allocator] static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;`
   in the host and call `streamlog_memory::set_limit(Some(bytes))`. A run then stops with

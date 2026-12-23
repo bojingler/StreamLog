@@ -5,8 +5,8 @@
 //! streamlog query <file> [--max-steps <n>]
 //! ```
 //!
-//! With a query, every answer is printed on a line of its own as it is found, `X = [1, 2],
-//! Y = []`, or `yes` for a query without variables; if there is none, `no`. `--answers`
+//! With a query, every answer is printed on a line of its own as it is found,
+//! `X = cons(1,nil), Y = nil`, or `yes` for a query without variables; if there is none, `no`. `--answers`
 //! stops after that many. The status is 0 if there was an answer and 1 if there was none.
 //!
 //! Without one, the queries are read from standard input, one per line, after the prompt
@@ -57,14 +57,13 @@ fn ask(path: &str, query: &str) -> Result<Asked, ExitCode> {
     Ok(Asked { answers, vars })
 }
 
-/// An answer as a line: the values of the variables as a program writes them, lists in
-/// list notation, or `yes` if the query has no variables.
+/// An answer as a line: the values of the variables in their written form (§1.2), a list as its
+/// constructor term, as a run writes it, or `yes` if the query has no variables.
 fn shown(vars: &[String], values: &[Term]) -> String {
     if vars.is_empty() {
         return "yes".into();
     }
     let mut printer = Printer::new(Style::Unicode);
-    printer.lists = true;
     let parts: Vec<String> =
         vars.iter().zip(values).map(|(x, v)| format!("{x} = {}", printer.term(v))).collect();
     parts.join(", ")

@@ -579,8 +579,8 @@ No new form. What cannot be changed after Beta is decided and written down.
   variables of KL1 and their inferred types, the namespace of built-ins, the reserved
   words, to which none is added later; the line protocol, the exit statuses, the limits;
   and the interface of the standard library. The document is written and checked against the
-  implementation (*What is normative, and what is promised*); open are a few
-  forms that the parsers accept today and Beta should not promise.
+  implementation (*What is normative, and what is promised*); the forms that the parsers read by
+  accident are refused since 0.4.17.
 - **A compatibility corpus**, recorded at Beta: the conformance suite, the programs of the
   three releases above, the programs of the skills, and a fixed sample of accepted fuzz
   edits, each with its verdict and its traces.
@@ -930,7 +930,9 @@ user and, where it reached the language, by specification v0.11:
     `docs/syntax.md`, which becomes normative; what is accepted, and which traces a program may show; the
     line protocol, JSON and TSV as written and read; the exit statuses; limits that only rise; the
     published names and answers of the library. Not promised: the wording of messages, warnings and
-    reports; which of several admissible traces a run shows; speed, memory use and the device that computes
+    reports; the options of the commands other than `run <file>` with `--trace`, the layout of `query`, all that
+    `explain` and `plan` print, the workspace server's protocol and the test equipment of §5.1; which of
+    several admissible traces a run shows; speed, memory use and the device that computes
     a query; the interface for hosts in Rust, which is frozen with 1.0.0; the helpers of the library. *The
     specification*: Beta closes on the last version issued before it. After 1.0 come the check for
     deadlocks (it answers "free of deadlock" or "unknown" with a reason; it covers futures, channels used

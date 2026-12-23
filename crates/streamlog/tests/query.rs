@@ -61,7 +61,10 @@ fn the_answers_of_a_query_are_printed_one_per_line() {
     );
     let (status, out, _) = query(&[p, "listkit::split(X, Y, [1, 2])."], None);
     assert_eq!(status, Some(0));
-    assert_eq!(out, "X = [], Y = [1, 2]\nX = [1], Y = [2]\nX = [1, 2], Y = []\n");
+    assert_eq!(
+        out,
+        "X = nil, Y = cons(1,cons(2,nil))\nX = cons(1,nil), Y = cons(2,nil)\nX = cons(1,cons(2,nil)), Y = nil\n"
+    );
     // At most as many answers as asked for: the rest of the search is not done.
     assert_eq!(
         query(&[p, "ancestor(X, Y)", "--answers", "2"], None).1,
@@ -151,7 +154,7 @@ fn at_the_prompt_a_semicolon_asks_for_the_next_answer() {
     let input = "ancestor(ann, Y)\n;\n\nlistkit::append([1], [2], X)\nancestor(cid, X)\nancestor(X,\nancestor(bob, Y)\n;\n;\n";
     let (status, out, err) = query(&[p], Some(input));
     assert_eq!(status, Some(0), "{err}");
-    assert_eq!(out, "Y = bob\nY = cid\nyes\nX = [1, 2]\nyes\nno\nY = cid\nY = dot\nno\n");
+    assert_eq!(out, "Y = bob\nY = cid\nyes\nX = cons(1,cons(2,nil))\nyes\nno\nY = cid\nY = dot\nno\n");
     assert!(err.starts_with("<query>:1:"), "{err}");
     // `--answers` goes with a query on the command line.
     assert!(query(&[p, "--answers", "1"], None).2.contains("--answers goes with a query"));

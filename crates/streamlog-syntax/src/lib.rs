@@ -18,6 +18,7 @@ mod lower;
 mod parser;
 mod query;
 mod singletons;
+mod value;
 pub mod write;
 
 pub use ast::{SProgram, STerm};
@@ -253,9 +254,10 @@ pub fn parse_value(prog: &Program, src: &str) -> Result<Term, Diag> {
 
 /// Parses a value as written, for reading it at a type (§1.2): a rational literal whose value
 /// is an integer, such as `4/2`, comes back ascribed `rat`, so that a check at `int` refuses
-/// it. Strip the result ([`Term::strip`]) before it runs.
+/// it. Strip the result ([`Term::strip`]) before it runs. A value may nest as deep as memory allows,
+/// so whatever a run writes can be read, a list of any length as `cons(…)` included.
 pub fn parse_written_value(prog: &Program, src: &str) -> Result<Term, Diag> {
-    streamlog_core::deep(|| lower_value(prog, &parse_term(src)?))
+    streamlog_core::deep(|| value::read_value(prog, src))
 }
 
 #[cfg(test)]

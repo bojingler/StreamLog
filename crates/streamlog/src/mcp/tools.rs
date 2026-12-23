@@ -713,7 +713,7 @@ fn change(ws: &mut Workspace, a: &Args, defining: bool) -> Result<Reply, String>
     })
 }
 
-/// An answer as `streamlog query` prints it, and as canonical values.
+/// An answer with its lists in list notation, and as canonical values.
 fn answer(vars: &[String], values: &[Term]) -> (String, Json) {
     if vars.is_empty() {
         return ("yes".into(), Json::obj([]));
