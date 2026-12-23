@@ -4,7 +4,8 @@ The specification defines the abstract syntax of StreamLog (§1) and leaves two 
 how a program is written in a file, and how the environment channels of a program are
 connected to the outside. This document settles both for this implementation. It adds
 nothing to the language: every construct below stands for a construct of §1, and the
-specification remains the authority on what it means.
+specification remains the authority on what it means. From Beta on this document is
+normative (*What is normative, and what is promised*, below).
 
 There are two concrete syntaxes. Both are read into the same core program, and all
 checking is done on the core.
@@ -21,8 +22,60 @@ expands into calls of the built-ins (*Operators and lists* below); `fmt` keeps i
 include modules of a standard library (*Included files*, *The standard library*). `streamlog
 query` asks a program pure queries and prints their answers (*Queries*).
 
+## What is normative, and what is promised
+
+**What this document defines.**
+
+- The two concrete syntaxes: the characters and tokens of a program file, the two grammars,
+  the notation for operators, lists, patterns and clause sets with its translation into the
+  language of the specification, and how a program is put together from several files, table
+  files and modules of the library.
+- The library: its public names and what each one answers.
+- The host interface of `streamlog run` and `streamlog ref run`: the line protocol, JSON at
+  the boundary, the services of the module `host`, the files that `--write` writes, and the
+  exit statuses.
+
+**Normative from Beta on.** Until Beta (the version says `alpha`) this document describes the
+implementation, and both may change. From Beta on it is normative: where the implementation
+does something else than this document says, the implementation is wrong and is repaired.
+
+**This document and the specification.** The specification decides which programs are
+well-formed and well-typed, what they mean, and which traces a run may show. It leaves to
+this document how a program is written: the spelling of every form, the words that this
+spelling reserves besides those of §1.1 (*Restrictions of the concrete syntax*), and the
+notation (§6, item 15). Where both speak of the same thing, the specification decides. A sign
+such as §1.6 refers to a section of the specification.
+
+**What Beta promises**, for every version after it:
+
+| Promised | Defined in |
+| --- | --- |
+| both grammars | [Lexical rules](#lexical-rules-both-syntaxes), [Formal syntax](#formal-syntax), [KL1-flavoured syntax](#kl1-flavoured-syntax), [Restrictions](#restrictions-of-the-concrete-syntax), [Operators and lists](#operators-and-lists), [Patterns and clause sets](#patterns-and-clause-sets), [Included files](#included-files), [Tables read from files](#tables-read-from-files) |
+| what is accepted, and which traces a program may show | the specification (§1 to §3), for a program as this document reads it |
+| the line protocol, JSON and TSV as written and read | [Host interface](#host-interface-of-streamlog-run-and-streamlog-ref-run) and [Values](#values); [JSON at the boundary](#json-at-the-boundary); [Formats](#formats) and [Encodings](#encodings) of table files; [Sets written to files](#sets-written-to-files) |
+| the exit statuses | [Exit statuses](#exit-statuses) |
+| limits only ever rise (10,000 levels of nesting, for example) | [Limits](#limits) |
+| the published names and answers of the library | [The standard library](#the-standard-library) |
+
+**Not promised**:
+
+- the wording of messages and warnings;
+- which of several admissible traces a run shows;
+- speed, memory use, and the device that computes a query;
+- the text of reports on standard error;
+- the interface for hosts in Rust ([Embedding](#embedding)), which is frozen with 1.0.0;
+- the helpers of the library: a name of a module that [The standard library](#the-standard-library)
+  does not list.
+
+So a program that is accepted at Beta is accepted by every later version and may show the
+same traces. That a program is refused is not promised: a later version may give a meaning to
+a text that is no program today, in the places that §1.1 keeps free for it (*What a later
+version may take*).
+
 ## Lexical rules (both syntaxes)
 
+- The **name of a file** says its syntax: a name that ends in `.kl1` is read in the
+  KL1-flavoured syntax, every other name in the formal one.
 - A **source file** is UTF-8, unless it starts with a byte order mark: `EF BB BF` (UTF-8),
   `FF FE` (UTF-16LE), `FE FF` (UTF-16BE), `FF FE 00 00` (UTF-32LE) or `00 00 FE FF`
   (UTF-32BE), and is then read in that encoding, so a file an editor saved in UTF-16 reads
@@ -31,8 +84,12 @@ query` asks a program pure queries and prints their answers (*Queries*).
   line, column and byte (status 66 for the file the command is given, 65 for a file it
   includes); nothing is replaced. What the tools print is UTF-8.
 - An **identifier** starts with a letter or `_` and continues with letters, digits, `_` and `'`.
-  Letters are Unicode letters, so `φ`, `ψ` and `r'` are identifiers. The letter `ν` is the
-  binder keyword and is never part of an identifier, so `(νc:int, 1)` reads as written.
+  Letters are the characters with the Unicode property *Alphabetic*, and digits after the first
+  character all those of the categories *Nd*, *Nl* and *No*, so `φ`, `ψ`, `r'`, `P₀` and `x²`
+  are identifiers. The letter `ν` is the binder keyword and is never part of an identifier, so
+  `(νc:int, 1)` reads as written. Two identifiers are the same if they have the same characters:
+  nothing is normalized, and a combining mark is no letter, so `é` is one character in a name
+  and never `e` with an accent after it.
 - A **qualified name** `ns::name` is two identifiers joined by `::`, without spaces, and is
   one token; `a::b::c` is refused. The built-ins have qualified names in the **reserved
   namespaces** `int`, `rat`, `string`, `ord`, `set`, `list`, `option`, `pair`, `ch`, `fut`,
@@ -43,8 +100,8 @@ query` asks a program pure queries and prints their answers (*Queries*).
   `pred lists::len : +list(α) × −int`. The namespace is part of the spelling and nothing
   more: it opens no scope, and `lists::len` and `len` are two predicates. Variables, type
   parameters, channel names (those of `Ext` included) and future names are never qualified.
-- An **integer** literal is a sequence of digits. Where a term may begin, a sign `-` before
-  it is part of the literal, even with a space: `-3` and `- 3` are the same literal
+- An **integer** literal is a sequence of the digits `0` to `9`. Where a term may begin, a sign
+  `-` before it is part of the literal, even with a space: `-3` and `- 3` are the same literal
   (*Operators and lists*). Integers have no size limit (§1.2): `18446744073709551616` is a
   literal like any other, and `007` is `7`.
 - A **rational** literal `n/d` is one token: digits, a slash and digits that are not zero,
@@ -54,15 +111,26 @@ query` asks a program pure queries and prints their answers (*Queries*).
   rationals: `3 / 4`, `x/2`.
 - **Operators**: `+ - * /`, the comparisons `< =< > >= == \==` with the Unicode spellings
   `≤ ≥ ≠`, and `[ ]` for lists. `div` and `mod` are operators only between two operands and
-  are not reserved.
-- A **type parameter** is written `α`, `β`, … (an identifier that starts with a lower-case
-  Greek letter, in a type) or `'a`, and a **name-free** one `⋄α` or `''a` (§1.9). The mark
-  is part of the spelling: `α` and `⋄α` are different parameters, as are `'a` and `''a`.
-  `'` and `''` are the ASCII spellings of no mark and of `⋄`: `'α` is `α`, `''α` is `⋄α`,
-  and `⋄a` is `''a`. The name after the mark is an identifier like any other.
-- A **string** literal is enclosed in double quotes, with the escapes `\n`, `\t`, `\\` and `\"`.
-- `%` starts a comment that runs to the end of the line.
-- White space, including line breaks, separates tokens and has no other meaning.
+  are not reserved. There are no other spellings: `<=`, `!=` and `\=` are refused.
+- **The longest token is read** where several could begin: `x=<2` is `x =< 2`, and `p:-int` is
+  `p :- int`, so a mode `-` after a colon needs a space, `pred p : -int`, or the sign `−`.
+  `@gpu` is one token.
+- A **type parameter** is written `α`, `β`, … (an identifier that starts with one of the letters
+  `α` to `ω`, in a type) or `'a`, and a **name-free** one `⋄α` or `''a` (§1.9). The mark is part
+  of the spelling: `α` and `⋄α` are different parameters, as are `'a` and `''a`. `'` and `''`
+  are the ASCII spellings of no mark and of `⋄`: `'α` is `α`, `''α` is `⋄α`, and `⋄a` is `''a`.
+  The name after the mark is an identifier without `'` in it. A data type whose name starts with
+  such a letter could not be used, since its name in a type would be a parameter: choose
+  another.
+- A **string** literal is enclosed in double quotes and stands on one line. The escapes `\n`,
+  `\t`, `\\` and `\"` are a line break, a tab, a backslash and a double quote; there are no
+  others. Every other character stands for itself, `%` included.
+- `%` starts a comment that runs to the end of the line. Some comments speak to the tools:
+  `% events:` and the others of `streamlog test` (*Tests*, below).
+- A **line** ends at LF, alone or after CR. A CR alone is white space and ends no line.
+- White space, including line breaks, separates tokens and has no other meaning. It is
+  every character with the Unicode property *White_Space*. A byte order mark that is not at
+  the very beginning of the file is no white space, and is refused.
 
 Every non-ASCII symbol has an ASCII spelling:
 
@@ -72,23 +140,34 @@ Every non-ASCII symbol has an ASCII spelling:
 | `∃` | `exists` | | `×` | `*` |
 | `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
 | `⋄α` | `''α` | | `≤ ≥ ≠` | `=< >= \==` |
+| `⁺ ⁻` (ends) | `^+ ^-` | | `¬` | `not` before a name and `(` |
+
+Except for `¬` and `P₀`, the two spellings are the same token, in both syntaxes: `−3` is the
+literal `-3`, `a × b` is `a * b`, and `out⟨1>` is a send. In the other direction, `⟨` and `⟩`
+are never comparisons.
 
 ## Formal syntax
 
+In the grammars, a word or sign between `'` and `'` stands for itself, `[ x ]` is an optional
+part, `x*` any number of them, `|` separates alternatives, and what follows after a wide space
+is a remark. `ident`, `integer`, `rational` and `string` are the tokens above.
+
 ```
-program ::= item*
+program ::= item*                                            one of them the initial process
 
 item    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
-          | 'ext' name ':' type (',' name ':' type)*
-          | 'Ext' ':' name ':' type (',' name ':' type)*
+          | 'ext' ident ':' type (',' ident ':' type)*
+          | 'Ext' ':' ident ':' type (',' ident ':' type)*
           | 'pred'  name ':' sig
-          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ]
+          | 'table' name ':' sig [ ('rows' | 'row') row (',' row)* ] [ source ]
           | 'proc'  name ':' sig
           | name '(' pattern (',' pattern)* ')' ':-' [ guard '|' ] proc   clause
           | ('main' | 'P₀' | 'P0') '=' proc                    initial process
           | 'include' string                                   a file (*Included files*)
-          | 'include' name                                     a module of the library
+          | 'include' ident                                    a module of the library
 
+name    ::= ident | qname                                    what a program declares and calls
+qname   ::= ident '::' ident                                  one token (*Lexical rules*)
 alt     ::= name [ '(' type (',' type)* ')' ]
 sig     ::= param ('×' param)*
 param   ::= '+' type | '−' type | 'prom' '(' type ')'
@@ -97,10 +176,12 @@ type    ::= 'int' | 'rat' | 'string' | tparam
           | ('ch' | 'snd' | 'rcv') '(' msg ')'                 a channel, its send end, its receive end
           | 'fut' '(' type ')' | 'set' '(' type ')'
 msg     ::= type [ ';' 'prom' '(' type ')' (',' 'prom' '(' type ')')* ]   a message type (v0.13)
-tparam  ::= greek | '⋄' greek | ''' ident | ''' ''' ident      α, ⋄α, 'a, ''a
-row     ::= '(' term (',' term)* ')'
+tparam  ::= α | ⋄α | 'a | ''a                                 one token (*Lexical rules*)
+row     ::= '(' cell (',' cell)* ')'
+cell    ::= integer | rational | string | name | '(' cell ')'   a literal, or a constant
+source  ::= 'from' string ( 'format' string | 'encoding' string )*   (*Tables read from files*)
 pattern ::= a term without operators                          (*Patterns and clause sets*)
-guard   ::= ( '(' '∃' ident ':' type ')' )* cond              in a procedure's clauses only
+guard   ::= ( '(' '∃' ident ':' type ')' )* cond              in the clauses of a procedure only
 
 proc    ::= seq [ '|' proc ]
 seq     ::= '0'
@@ -112,6 +193,7 @@ seq     ::= '0'
           | '(' '∃' ident ':' type ')' seq
           | '(' proc ')'
           | action '.' seq
+capacity ::= integer                                         1 to 4,294,967,295
 
 chan    ::= ident [ '⁺' | '⁻' ]                                 a channel, or one of its ends (v0.13)
 action  ::= chan '⟨' term [ ';' cap (',' cap)* ] '⟩'           send, with capabilities (v0.13)
@@ -122,8 +204,9 @@ action  ::= chan '⟨' term [ ';' cap (',' cap)* ] '⟩'           send, with ca
           | 'spawn' name '(' actual (',' actual)* ')'
           | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group (v0.13)
           | 'once' atom | 'once' '(' cond ')'
-          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | '¬' query | 'not' call                             a negated call, in a pure clause
 equation ::= term '=' term
+          | term cmp term                                      a comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
           | term '=' agg '{' [ tvar (',' tvar)* ] '|' query '}'  an aggregate, in a pure clause
           | ident '!' ':=' term | ident ':=' term              bind
@@ -135,12 +218,12 @@ cap     ::= ident '!' | ident                                 a capability: φ! 
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
 atom    ::= query | term cmp term | term '=' term
 cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
-query   ::= (name | qname) '(' term (',' term)* ')'
-qname   ::= ident '::' ident                                  a built-in
+query   ::= call | '(' query ')'
+call    ::= name '(' term (',' term)* ')'                     of a predicate, a table or a built-in
 term    ::= term ('+' | '-') product | product
 product ::= product ('*' | '/' | 'div' | 'mod') unary | unary
 unary   ::= '-' unary | primary
-primary ::= ident | integer | rational | string | name '(' term (',' term)* ')'
+primary ::= name | integer | rational | string | name '(' term (',' term)* ')'
           | ident ('⁺' | '⁻')                                  an end of a channel (v0.13)
           | '{' [ term (',' term)* ] '}'                       a set value
           | '[' [ term (',' term)* [ '|' term ] ] ']'          a list
@@ -156,6 +239,22 @@ Notes.
   spelling is declared, and otherwise a variable of the clause, so a misspelt constant is a
   variable that matches everything (*Patterns and clause sets*). Binding a spelling again shadows the outer binder, which is α-renaming (§2.1);
   when a program is printed, the inner binder appears with a numeric suffix (`x_1`).
+- **Names.** `name` in a declaration, a call or a term may be qualified; variables, channels
+  and futures (`ident`) never are. `ident` in the grammar is any word that is not reserved
+  (*Restrictions of the concrete syntax*).
+- **A parenthesis where an action begins** opens an equation, a comparison, a bind or a
+  process as a whole, up to its closing parenthesis. An equation whose left side starts with a
+  parenthesis is therefore written in parentheses itself: `((x + 1) * 2 = y) . …`, not
+  `(x + 1) * 2 = y . …`. After `once` a parenthesis likewise opens the condition:
+  `once ((x + 1) * 2 == y)`. After `if`, `=` and in the arguments of a call nothing of the
+  kind is needed. No other action stands in parentheses: `(out⟨1⟩) . 0` is refused.
+- **`0` ends a sequence**, except before `=`, a comparison, `+`, `-`, `*` and `/`, where it is the
+  number: `0 = x . 0`. An action that begins with `0 div` or `0 mod` is written in
+  parentheses, `(0 div 2 = x)`, and so is one that begins with a variable called `on` or
+  `group` before `div` or `mod`.
+- **`if` and `on` end the sequence they are in.** `P | Q` binds weaker than both:
+  `if c then P else Q | R` is `(if c then P else Q) | R`, and a branch that is a parallel
+  composition is written in parentheses.
 - **`f(e, …)` as an action** is a receive `c(x)` if `f` is a channel (a bound name, a variable
   or an environment channel), a procedure call if `f` is declared by `proc`, and a pure call
   in the body of a pure clause.
@@ -165,36 +264,37 @@ Notes.
 - **Pure clause bodies** are written like processes and may contain only `∃`, equations
   between terms, comparisons, pure calls, negated calls and aggregates, ending in `0`.
 - **Negated calls and aggregates** (specification v0.12, §1.4). `¬item(x)`, in ASCII
-  `not item(x)`, succeeds when the call has no answer; every argument must be ground before
-  it, and it binds nothing. `(n = count{y:node | move(x, y)})` binds `n` to the number of
-  answers of the atom for the values of its other variables (the *group*, here `x`), which
-  must be ground before it; `sum`, `min` and `max` take the first tuple variable's values,
-  and `count{| item(1)}`, with no tuple variable, gives `1` or `0`. The tuple variables are
-  bound in the atom only, each with its type, and stand at its output positions. A clause
-  must not use a predicate of its own recursive group in either (stratification, §1.6).
-  Neither stands in a process or in a condition: give the question a predicate of its own.
-  `not`, `count`, `sum`, `min` and `max` are not reserved: `not` is the negation only where
-  a goal begins and a name and `(` follow it, and the four words are aggregates only right
-  after `t =` and before `{`. The checker accepts and rejects them as the specification says
-  (0.2.23), the reference machine runs them (`streamlog ref run`, 0.2.24), and so does the
-  parallel runtime (`streamlog run`, `streamlog query`, the embedding API; 0.2.25): a
-  negated call or an aggregate whose search never ends leaves its task searching. A
-  `tabled all` over a predicate that only v0.12 makes eligible runs on both machines (the
-  parallel runtime since 0.2.26: it computes `ext(p)(V̄)` when the query first asks, at the
-  values of the relation positions, and keeps it while some task holds those sets: since
-  0.2.39 it is released once none does). An `@gpu all` over one
-  runs on both machines (the parallel runtime since 0.2.28 for negated calls, which the
-  bulk engine evaluates as anti-joins on every device; since 0.2.29 for aggregates and
-  computed values, which the devices compute themselves since 0.2.36 when they are counts,
-  least and greatest values, sums of integers and the five integer built-ins `int::add`,
-  `int::sub`, `int::mul`, `int::div`, `int::mod`, while the CPU computes the predicates
-  that make other values (rationals, strings, sets) at load and the bulk engine reads them
-  as tables; and since 0.2.32 for relation positions: the CPU computes an instance when a
-  batch first names it, and the bulk engine reads it as a table of its own,
-  `docs/device-abi.md`, *Instances*). `streamlog explain` shows the derivations
-  of their answers (0.2.27, *Explanations*); `streamlog plan` shows a negated call as an
-  anti-join, an aggregate as a reduction, a built-in as a computation, and a predicate
-  computed on the CPU as a table.
+  `not item(x)`, succeeds when the call has no answer; every argument must be ground before it,
+  and it binds nothing. `(n = count{y:node | move(x, y)})` binds `n` to the number of answers of
+  the atom for the values of its other variables (the *group*, here `x`), which must be ground
+  before it; `sum`, `min` and `max` take the first tuple variable's values, and
+  `count{| item(1)}`, with no tuple variable, gives `1` or `0`. The tuple variables are bound in
+  the atom only, each with its type, and stand at its output positions. Answers are counted as a
+  set: two that are alike in every tuple variable are one (§3.4). A position whose value does
+  not matter is given a tuple variable, `min{q:rat, x:node | cost(x, q)}`; `_` there would
+  belong to the group. A clause must not use a predicate of its own recursive group in either
+  (stratification, §1.6). Neither stands in a process or in a condition: give the question a
+  predicate of its own. `not`, `count`, `sum`, `min` and `max` are not reserved: `not` is the
+  negation only where a goal begins and a name and `(` follow it (`not (item(x))` would be a
+  call of `not`), and the four words are aggregates only right after `t =` and before `{`. The
+  checker accepts and rejects them as the specification says (0.2.23), the reference machine
+  runs them (`streamlog ref run`, 0.2.24), and so does the parallel runtime (`streamlog run`,
+  `streamlog query`, the embedding API; 0.2.25): a negated call or an aggregate whose search
+  never ends leaves its task searching. A `tabled all` over a predicate that only v0.12 makes
+  eligible runs on both machines (the parallel runtime since 0.2.26: it computes `ext(p)(V̄)`
+  when the query first asks, at the values of the relation positions, and keeps it while some
+  task holds those sets: since 0.2.39 it is released once none does). An `@gpu all` over one
+  runs on both machines (the parallel runtime since 0.2.28 for negated calls, which the bulk
+  engine evaluates as anti-joins on every device; since 0.2.29 for aggregates and computed
+  values, which the devices compute themselves since 0.2.36 when they are counts, least and
+  greatest values, sums of integers and the five integer built-ins `int::add`, `int::sub`,
+  `int::mul`, `int::div`, `int::mod`, while the CPU computes the predicates that make other
+  values (rationals, strings, sets) at load and the bulk engine reads them as tables; and since
+  0.2.32 for relation positions: the CPU computes an instance when a batch first names it, and
+  the bulk engine reads it as a table of its own, `docs/device-abi.md`, *Instances*).
+  `streamlog explain` shows the derivations of their answers (0.2.27, *Explanations*);
+  `streamlog plan` shows a negated call as an anti-join, an aggregate as a reduction, a built-in
+  as a computation, and a predicate computed on the CPU as a table.
 - **Ends, capabilities in messages, `on` and groups** (specification v0.13, §1.2–§1.5). A
   channel bound by `(νc:μ, κ)` has a send end `c⁺` and a receive end `c⁻`, in ASCII `c^+`
   and `c^-`, of the types `snd(μ)` and `rcv(μ)`; `c` itself has the type `ch(μ)` and
@@ -225,9 +325,12 @@ Notes.
   program of v0.12 keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
-- **Tables.** The rows follow the signature; a table without `rows` is empty. Rows are a set:
+- **Tables.** The rows follow the signature; a table without `rows` is empty. A cell is a
+  literal, with its sign, or a constant (`nil` and `none` included): no variable, and no
+  constructor with arguments, list or set. Rows are a set:
   their order in the file has no meaning (§1.6). A table may also read rows from a file,
-  `from "edges.tsv"` after its rows (*Tables read from files*).
+  `from "edges.tsv"` after its rows (*Tables read from files*); `format` and `encoding` may
+  follow in either order, each once.
 - **`∃` and `ν` binders** are always parenthesized, as in the specification, and scope over
   the rest of the sequence.
 - **Built-ins** are called like declared pure predicates, inside a clause body or as the
@@ -260,7 +363,7 @@ Notes.
 
 Example 2 of the specification, as it appears there:
 
-```
+```sl
 data node = a | b | c | d
 Ext: report : ch(set(node))
 
@@ -272,12 +375,161 @@ path(x, y) :- (∃z:node) edge(x, z) . path(z, y) . 0
 P₀ = (∃s:set(node)) (∃y:node) (s = @gpu all(y : path(a, y))) . report⟨s⟩ . 0
 ```
 
+### The forms of the formal syntax in programs
+
+Every form of the grammar occurs in one of these programs. The line `% events:` says what a
+run shows (*Tests*); the tests of StreamLog run all of them, and hold this document and the
+implementation together.
+
+Data types, tables, pure clauses, a negated call, a list with a rest:
+
+```sl
+% events: size!3 ends!{c} names!cons("x",nil) ✓
+data node = a | b | c
+data tree(α) = leaf | fork(tree(α), α, tree(α))
+ext size : ch(int), ends : ch(set(node))
+Ext: names : ch(list(string))
+
+table edge : −node × −node  rows (a, b), (b, c)
+table cost : −node × −rat  row (a, 1/2), (b, -3)
+
+pred nodes : +tree(α) × −int
+nodes(leaf, 0) :- 0
+nodes(fork(l, _, r), n) :- (∃i:int) (∃j:int) nodes(l, i) . nodes(r, j) . n = i + j + 1 . 0
+
+pred leaves : +node
+leaves(x) :- edge(x, _) . 0
+
+pred sink : −node
+sink(x) :- edge(_, x) . ¬leaves(x) . 0
+
+main = (∃n:int) (∃s:set(node)) (∃y:node)
+    once nodes(fork(fork(leaf, 1, leaf), 2, fork(leaf, 3, leaf)), n) . size⟨n⟩ .
+    s = all(y : sink(y)) . ends⟨s⟩ .
+    names⟨["x" | []]⟩ . 0
+```
+
+Included files, a table read from a file, aggregates, and conditions of several atoms. The
+file `shapes.sl`:
+
+```sl shapes.sl
+data geo::shape = geo::dot | geo::rect(int, int)
+pred geo::area : +geo::shape × −int
+geo::area(geo::dot, 0) :- 0
+geo::area(geo::rect(w, h), n) :- n = w * h . 0
+```
+
+The file `edges.tsv`, with a tab between the cells:
+
+```text edges.tsv
+a	b
+b	c
+```
+
+The program:
+
+```sl
+% events: out!4 out!2 out!-3 out!5 ✓
+include listkit
+include "shapes.sl"
+data node = a | b | c
+Ext: out : ch(int)
+
+table edge : −node × −node  rows (c, a)  from "edges.tsv" format "tsv" encoding "utf-8"
+table num : −int  rows (1), (5), (-3)
+
+pred outdegree : +node × −int
+outdegree(x, n) :- (n = count{y:node | edge(x, y)}) . 0
+pred lowest : −int
+lowest(n) :- n = min{x:int | num(x)} . 0
+pred highest : −int
+highest(n) :- n = max{x:int | num(x)} . 0
+pred total : −int
+total(n) :- n = sum{x:int | num(x)} . 0
+pred isolated : +node
+isolated(x) :- not edge(x, b) . not edge(x, c) . 0
+
+P₀ = (∃n:int) (∃l:int) (∃h:int) (∃m:int) (∃t:int)
+    once geo::area(geo::rect(2, 2), n) . out⟨n⟩ .
+    once (isolated(c) . outdegree(c, m) . listkit::length([a, b], l)) . out⟨l⟩ .
+    once lowest(t) . out⟨t⟩ . once highest(h) . out⟨h⟩ . 0
+```
+
+Channels and their ends, futures, promises in messages, a clause set with a guard, `on` and
+groups. Three orders of the events are possible:
+
+```sl
+% events: out!7 log!"end" out!1 ✓
+% events: log!"end" out!7 out!1 ✓
+% events: log!"end" out!1 out!7 ✓
+data job = add(int, int) | stop
+Ext: out : ch(int), log : ch(string)
+
+proc worker : +rcv(job ; prom(int))
+worker(k) :- on k(j ; u) then serve(j, u, k) . 0 else log⟨"end"⟩ . 0
+
+proc serve : +job × prom(int) × +rcv(job ; prom(int))
+serve(add(x, y), u, k) :- (∃z:int) int::add(x, y, z) . z > 0 | u := z . worker(k) . 0
+serve(_, u, k) :- u := 0 . worker(k) . 0
+
+proc ask : +snd(job ; prom(int))
+ask(k) :- (νg:int) g! := 3 . wait g(y) .
+    (νf:int) k⟨add(y, 4) ; f!⟩ . show(f) . 0
+
+proc show : +fut(int)
+show(f) :- wait f(x) . out⟨x⟩ . 0
+
+P0 = (νc:job ; prom(int), 2) (νd:std::outcome) (νm:int, 1)
+    group d! worker(c⁻) . spawn ask(c⁺) .
+    wait d(_) . (m⟨1⟩ . 0 | m(x) . out⟨x⟩ . 0)
+```
+
+The three all forms, the comparisons and the operators:
+
+```sl
+% events: out!{2,3} out!{2,3} out!{1} say!"b" ✓
+Ext: out : ch(set(int)), say : ch(string)
+table edge : −int × −int  rows (1, 2), (2, 3), (3, 1)
+pred path : −int × −int
+path(x, y) :- edge(x, y) . 0
+path(x, y) :- (∃z:int) edge(x, z) . path(z, y) . 0
+pred small : −int
+small(x) :- (∃y:int) edge(x, y) . x =< 2 . x ≤ 2 . x < 3 . 2 > x . 3 >= x . 3 ≥ x . x == 1 . x \== 0 . x ≠ 5 . 0
+
+main = (∃s:set(int)) (∃t:set(int)) (∃u:set(int)) (∃y:int)
+    (s = tabled all(y : path(1, y) . y mod 4 > 1)) . out⟨s⟩ .
+    (t = @gpu all(y : path(1, y) . y > 1)) . out⟨t⟩ .
+    (u = all(y : small(y))) . out⟨u⟩ .
+    if ({} : set(int)) = {1} . 7 div 2 == 3 then say⟨"a"⟩ . 0
+    else ((-1 / 2 : rat) = -1/2) . say⟨"b"⟩ . 0
+```
+
+Three texts that are refused: a decimal, an action in parentheses, and a chain of comparisons.
+
+```sl
+% expect-error: is not a number here
+Ext: out : ch(rat)
+main = out⟨1.5⟩ . 0
+```
+
+```sl
+% expect-error: expected `.`
+Ext: out : ch(int)
+main = (out⟨1⟩) . 0
+```
+
+```sl
+% expect-error: chain
+main = if 1 < 2 < 3 then 0 else 0
+```
+
 ## KL1-flavoured syntax
 
 Variables start with an upper-case letter or `_`. Every other identifier is a symbol: a data
-type, constructor, predicate, procedure or environment channel. Names of channels and
-futures are bound like variables and are capitalised too. Declarations are directives, goals
-are separated by commas, and every item ends with a full stop.
+type, constructor, predicate, procedure or environment channel. (Upper-case are the characters
+with the Unicode property *Uppercase*; a letter of a script without case begins a symbol.) Names
+of channels and futures are bound like variables and are capitalised too. Declarations are
+directives, goals are separated by commas, and every item ends with a full stop.
 
 ```
 program ::= item*
@@ -286,12 +538,12 @@ item    ::= ':-' decl '.'
           | name '(' pattern (',' pattern)* ')' [ ':-' [ guard '|' ] body ] '.'   clause
           | 'main' ':-' body '.'                               initial process
           | ':-' 'include' '(' string ')' '.'                  a file (*Included files*)
-          | ':-' 'include' '(' name ')' '.'                    a module of the library
+          | ':-' 'include' '(' ident ')' '.'                   a module of the library
 
 decl    ::= 'data' name [ '(' tparam (',' tparam)* ')' ] '=' alt ('|' alt)*
-          | 'ext' name ':' type (',' name ':' type)*
+          | 'ext' ident ':' type (',' ident ':' type)*
           | 'pred'  name '(' param (',' param)* ')'
-          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ]
+          | 'table' name '(' param (',' param)* ')' [ '=' '{' [ row (',' row)* ] '}' ] [ source ]
           | 'proc'  name '(' param (',' param)* ')'
 
 body    ::= seq [ '|' body ]
@@ -316,17 +568,33 @@ goal    ::= chan '!' term                                      send
           | term '=' term
           | term cmp term                                      a comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
-          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | '¬' query | 'not' call                             a negated call, in a pure clause
           | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
+Var     ::= an ident that starts with an upper-case letter or '_'
 ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
-chan    ::= Var [ '⁺' | '⁻' ]                                  a channel, or one of its ends (v0.13)
+chan    ::= Var [ '⁺' | '⁻' ] | ident                          a channel, or one of its ends (v0.13);
+                                                               a channel of 'ext'
 recv    ::= Var | '(' Var ';' Var (',' Var)* ')'             with the capabilities of the message
 cond    ::= atom (',' atom)*
-guard   ::= cond                                               in a procedure's clauses only
+guard   ::= cond                                               in the clauses of a procedure only
 ```
 
-`alt`, `param`, `type`, `msg`, `cap`, `row`, `actual`, `atom`, `cmp`, `query`, `term` and
-`pattern` are as in the formal syntax, with `-` for the output mode.
+`name`, `tparam`, `alt`, `param`, `type`, `msg`, `capacity`, `cap`, `row`, `source`, `actual`,
+`atom`, `cmp`, `query`, `call`, `agg`, `term` and `pattern` are as in the formal syntax, with
+`-` for the output mode and with `Var` for every name that stands for a variable, a channel
+bound by `new`, or a future.
+
+- **`true`** is the empty sequence. Nothing follows it in its sequence, so it is the last goal.
+  It is not reserved: a constant may be called `true`, `true = X` is an equation, and a
+  predicate or procedure of that name is called after `once` or `spawn`.
+- **Parentheses.** `( … )` where a goal begins is a body, and ends the sequence it is in, unless
+  it begins the left side of an equation or a comparison: `(X + 1) * 2 = Y, …`. An equation
+  is not written in parentheses of its own when a goal follows it. After `once` a parenthesis
+  opens the condition: `once ((X + 1) * 2 == Y)`.
+- **`0`** has no meaning of its own here, and `on`, `group`, `not` and the words of the aggregates
+  are recognized as in the formal syntax.
+- **A clause without a body** has no `:-`: `edge(a, b).` The initial process always has one:
+  `main :- true.`
 
 ### Desugaring
 
@@ -387,7 +655,7 @@ To bind a variable somewhere other than at the front of the clause, write `exist
 
 Example 2 again:
 
-```
+```kl1
 :- data node = a | b | c | d.
 :- ext report : ch(set(node)).
 
@@ -402,11 +670,103 @@ main :- S = @gpu all(Y : path(a, Y)), report ! S.
 Here `Z` in the second clause and `S`, `Y` in `main` are implicit; the program is the same
 core program as the formal version above, up to the spelling of variables.
 
+### The forms of the KL1-flavoured syntax in programs
+
+The same for this syntax. The first program reads `edges.tsv` as above and includes the file
+`shapes.kl1`:
+
+```kl1 shapes.kl1
+:- data geo::shape = geo::dot | geo::rect(int, int).
+:- pred geo::area(+geo::shape, -int).
+geo::area(geo::dot, 0).
+geo::area(geo::rect(W, H), N) :- N = W * H.
+```
+
+```kl1
+% events: size!3 ends!{c} low!3 say!"small" ✓
+:- include(listkit).
+:- include("shapes.kl1").
+:- data node = a | b | c.
+:- data tree(α) = leaf | fork(tree(α), α, tree(α)).
+:- ext size : ch(int), ends : ch(set(node)).
+:- ext low : ch(int), say : ch(string).
+
+:- table edge(-node, -node) = {(a, b)} from "edges.tsv" format "tsv" encoding "utf-8".
+:- table cost(-node, -rat) = {(a, 1/2), (b, -3)}.
+
+:- pred nodes(+tree(α), -int).
+nodes(leaf, 0).
+nodes(fork(L, _, R), N) :- nodes(L, I), nodes(R, J), N = I + J + 1.
+
+:- pred leaves(+node).
+leaves(X) :- edge(X, _).
+:- pred sink(-node).
+sink(X) :- edge(_, X), not leaves(X), ¬leaves(X).
+:- pred measures(-int, -int, -rat, -rat).
+measures(N, S, L, H) :- N = count{X, Y | edge(X, Y)}, S = sum{A | listkit::elem(A, [1, 2, 1])},
+    L = min{Q, X | cost(X, Q)}, H = max{Q, X : node | cost(X, Q)}.
+
+main :- once nodes(fork(fork(leaf, 1, leaf), 2, fork(leaf, 3, leaf)), N), size ! N,
+    S = all(X : sink(X)), ends ! S,
+    once (measures(_, T, _, Q), Q * 2 == 1), low ! T,
+    if geo::area(geo::rect(2, 2), 4), N - 1 >= 2 then say ! "small" else true.
+```
+
+```kl1
+% events: out!7 log!"end" out!1 ✓
+% events: log!"end" out!7 out!1 ✓
+% events: log!"end" out!1 out!7 ✓
+:- data job = add(int, int) | stop.
+:- ext out : ch(int), log : ch(string).
+
+:- proc worker(+rcv(job ; prom(int))).
+worker(K) :- on K ? (J ; U) then serve(J, U, K) else log ! "end".
+
+:- proc serve(+job, prom(int), +rcv(job ; prom(int))).
+serve(add(X, Y), U, K) :- int::add(X, Y, Z), Z > 0 | U := Z, worker(K).
+serve(_, U, K) :- U := 0, worker(K).
+
+:- proc ask(+snd(job ; prom(int))).
+ask(K) :- new G : fut(int), G! := 3, wait(G, Y),
+    new F : fut(int), K ! (add(Y, 4) ; F!), wait(F, X), out ! X.
+
+main :- new C : ch(job ; prom(int), 2), new D : fut(std::outcome), new M : ch(int, 1),
+    group D! worker(C⁻), spawn ask(C⁺), wait(D, _), (M ! 1 | M ? X, out ! X).
+```
+
+```kl1
+% events: out!{2,3} out!{2,3} out!{1} say!"b" ✓
+:- ext out : ch(set(int)), say : ch(string).
+:- table edge(-int, -int) = {(1, 2), (2, 3), (3, 1)}.
+:- pred path(-int, -int).
+path(X, Y) :- edge(X, Y).
+path(X, Y) :- edge(X, Z), path(Z, Y).
+:- pred small(-int).
+small(X) :- edge(X, _), X =< 2, X ≤ 2, X < 3, 2 > X, 3 >= X, 3 ≥ X, X == 1, X \== 0, X ≠ 5.
+
+main :- S = tabled all(Y : path(1, Y), Y mod 4 > 1), out ! S,
+    T = @gpu all(Y : path(1, Y), Y > 1), out ! T,
+    U = all(Y : small(Y)), out ! U, exists B : rat, B = -1 / 2,
+    if ({} : set(int)) = {1}, 7 div 2 == 3 then say ! "a" else say ! "b".
+```
+
+Refused, since nothing can follow `( … | … )`:
+
+```kl1
+% expect-error: nothing can follow a parenthesized body
+:- ext out : ch(int).
+main :- (out ! 1 | out ! 2), out ! 3.
+```
+
 ## Restrictions of the concrete syntax
 
 - **Reserved words.** These cannot be declared or bound: `member`, `tup`, `all`, `tabled`,
   `once`, `if`, `then`, `else`, `wait`, `spawn`, `new`, `exists`, `data`, `ext`, `Ext`, `pred`,
-  `table`, `proc`, `rows`, `row`, `main` and `include` (`on` and `group` are not reserved).
+  `table`, `proc`, `rows`, `row`, `main` and `include`. The specification reserves eight of them
+  (§1.1: `member`, `tup`, `all`, `tabled`, `once`, `if`, `wait`, `spawn`), this concrete syntax
+  the others. Every other word that has a meaning somewhere is recognized by its position and
+  may be declared and bound: `on`, `group`, `not`, `count`, `sum`, `min`, `max`, `div`, `mod`,
+  `from`, `format`, `encoding`, `true`, and `P0` and `P₀` where no `=` follows.
 - **The names of the built-in types are reserved as names of data types** (§1.1): `int`,
   `rat`, `string`, `set`, `ch`, `snd`, `rcv`, `fut` and `prom`. Everything else may have them
   since 0.4.12: a predicate, a procedure, a constant, a variable or a channel may be called
@@ -438,13 +798,33 @@ core program as the formal version above, up to the spelling of variables.
   a term, because sets are never unified element by element. Build such a set with `all`
   or with the set built-ins (`set::insert(x, {}, s)`).
 - **Exactly one initial process.**
-- **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type
-  inside a type, each action of a sequence, each binder, each branch of an `if` and each
-  parallel component opens one level, and so does each implicit variable of a KL1 clause.
-  A deeper program is refused with a diagnostic (status 65). Input values on the line
-  protocol are read by the same parser and have the same bound. Terms built at run time,
-  and values a host offers through the embedding API, have none: they are as deep as
+- **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type inside
+  a type, each action of a sequence, each binder, each branch of an `if` and each parallel
+  component opens one level, and so does each implicit variable of a KL1 clause. A deeper
+  program is refused with a diagnostic (status 65). Input values on the line protocol are read
+  by the same parser and have the same bound. List notation and a set value open one level
+  however many elements they have, and `cons(1, cons(2, …))` one for each. Terms built at run
+  time, and values a host offers through the embedding API, have none: they are as deep as
   memory allows.
+
+### Limits
+
+These are the limits of the tool. A later version may raise one and never lowers it. Integers,
+strings, lists, sets, and the number of declarations, rows and parameters have no limit of their
+own: they end where the memory does (`--max-memory`).
+
+| What | Limit | Beyond it |
+| --- | --- | --- |
+| levels of nesting in a program, a query, and a value on the line protocol (*Nesting*, above) | 10,000 | the program is refused (status 65); an input line is reported and skipped |
+| capacity of a channel | 1 to 4,294,967,295 | the program is refused |
+| levels of nesting in JSON, in a table file and in an input line of `--io json`: each array and each object is one, so a constructor with arguments is two, and an input line is one itself | 1,000 | the file is refused; an input line is reported and skipped |
+| exponent of a decimal in a table file and in JSON | −10,000 to 10,000 | the same |
+| places of `--decimals` | 0 to 1,000 | wrong usage (status 64) |
+| characters of a line that `host::receive_line` takes | 65,536 | the reply `host::failed("line too long")` |
+| levels of nesting of a task, or of the goal of its search, in `ref run` | 50,000 | resource stop (status 5) |
+| tasks that exist at one time in `run`, unless `--max-tasks` says another number | 1,000,000 | resource stop |
+| open TCP connections, unless `--max-connections` says another number | 256 | *TCP*, below |
+| memory, unless `--max-memory` says another number | 8,192 MiB | resource stop |
 
 ## Built-ins
 
@@ -916,6 +1296,10 @@ The file's extension decides the format; `format "…"` in the declaration overr
 | `.json` | `"json"` | one JSON array of rows, each row an array of cells: `[["a", "b"], ["b", "c"]]` |
 | `.jsonl`, `.ndjson` | `"jsonl"` | JSON Lines: one row per line, an array of cells: `["a", "b"]` |
 
+The names are read in any case (`.TSV`), and `format` takes each extension without its full
+stop, so `"tab"` is `"tsv"` and `"ndjson"` is `"jsonl"`. A file with another extension needs
+`format`.
+
 **Tab-separated.** A line ends at LF or CR LF. An empty line, and a line that starts with
 `#`, is no row. Every row has as many cells as the table has columns. A cell is read at
 the type of its column:
@@ -968,7 +1352,7 @@ The file is decoded first, and its cells are read from the text:
 | none of these | the declaration's `encoding "…"`, else UTF-8 |
 
 The byte order mark is not part of the text. The names an `encoding` may give are
-`utf-8`, `utf-16le`, `utf-16be`, `utf-32le` and `utf-32be`, in any case; there are no
+`utf-8` (also `utf8`), `utf-16le`, `utf-16be`, `utf-32le` and `utf-32be`, in any case; there are no
 others. A byte order mark that contradicts the declared encoding is an error. The
 encoding is never guessed from the content: a UTF-16 file without a mark and without a
 declaration is read as UTF-8, and its zero bytes become characters of its cells (and, in
@@ -1179,7 +1563,8 @@ no
 **What a query is.** A query is a condition, as after `once`: atoms (calls of predicates,
 tables and built-ins, comparisons and equations) separated by `,` in the KL1-flavoured
 syntax and by `.` in the formal one, in the syntax of the program's root file, with operator
-and list notation. A full stop may end it in the KL1-flavoured syntax. Its variables are
+and list notation. A full stop may end it in the KL1-flavoured syntax; in the formal one
+nothing does. It has no binder, negated call or aggregate. Its variables are
 found as those of a clause head are: in the KL1-flavoured syntax every capitalised
 identifier, in the formal syntax every identifier that names nothing declared; each `_` is a
 variable of its own that no answer shows. Their types are inferred as those of implicit
@@ -1536,6 +1921,19 @@ an input for an `int` channel. A list may be written in list notation, `[1,2,3]`
 writes it with its constructors, `cons(1,cons(2,cons(3,nil)))`. Values that cross the
 environment boundary contain no channels or futures (§3.2).
 
+```
+value ::= integer | rational | string
+        | name [ '(' value (',' value)* ')' ]                  a constant, or a constructor
+        | '{' [ value (',' value)* ] '}'                       a set
+        | '[' [ value (',' value)* [ '|' value ] ] ']'         a list
+        | '(' value ')'
+```
+
+The tokens are those of a program (*Lexical rules*), with white space between them and a
+comment after them as there. A value has no operators, no ascription and no variables: `1 + 1`,
+`(1 : int)` and `x` are refused, and `x` is a constant only if the program declares it. A string
+is written on output as a literal that denotes it.
+
 ## Host interface of `streamlog run` and `streamlog ref run`
 
 `streamlog run` executes a program on PIM, the parallel runtime; `streamlog ref run`
@@ -1543,7 +1941,8 @@ executes it on PSI, the reference machine. Both connect the environment channels
 program (`Ext`) to the standard streams by the same line protocol.
 
 - **Output.** Each output event `c!v` is written to standard output as one line, `c!v`.
-- **Input.** Each line of standard input is one input event, written `c?v` or `c v`. Blank
+- **Input.** Each line of standard input is one input event, written `c?v` or `c v`, in UTF-8.
+  White space around `c` and `v` has no meaning, and a line may end in CR LF. Blank
   lines and lines starting with `%` are skipped. A line is read only when the run is
   waiting, that is, when the state is quiescent (§4.4): some task is receiving on an
   environment channel and nothing else can move. A line that is malformed, names a channel
@@ -1570,7 +1969,8 @@ program (`Ext`) to the standard streams by the same line protocol.
 - **Errors** are `fail`, `poisoned(e)`, and since v0.13 `closed` (a receive at the end of a
   stream, or a send to a channel no one can receive from), `dropped` (a promise carried by
   a message that no one can receive any more) and `aborted` (a member removed after its
-  group failed).
+  group failed). `err(e)` and `caught(e)` name them without the namespace `std::` of their
+  constructors: `err(poisoned(closed))`.
 
 ### Services of the host
 
@@ -1716,16 +2116,22 @@ log!"127.0.0.1:7000"
 ### JSON at the boundary
 
 With `--io json`, `run` and `ref run` write each output event as one line of JSON,
-`{"channel": "c", "value": v}`, and read each input line in the same form. Values are
-mapped as `--write` maps them (*Sets written to files*): an integer as a number, a rational
-whose decimal ends as that number, any other rational as `{"rat": "n/d"}`, a string or a
-constant as a string, a list or a set as an array (a set in the order `≺`), and a
-constructor with arguments as an object with one member, `{"std::failed": ["std::fail"]}`.
-An input is read at its channel's payload type, so `"a"` is a string for a `string`
-channel and the constant `a` for a channel of a data type, and `0.25` and `{"rat": "1/4"}`
-are the same input for a `rat` channel. A line that is not such an object, names no
-environment channel, or carries a value of another type is reported on standard error
-and skipped, as a line of text is. Blank lines are skipped.
+`{"channel": "c", "value": v}`, and read each input line in the same form. Values are mapped as
+`--write` maps them (*Sets written to files*): an integer as a number, a rational whose decimal
+ends as that number, any other rational as `{"rat": "n/d"}`, a string or a constant as a string,
+a list or a set as an array (a set in the order `≺`), and a constructor with arguments as an
+object with one member, `{"std::failed": ["std::fail"]}`. An input is read at its channel's
+payload type, so `"a"` is a string for a `string` channel and the constant `a` for a channel of
+a data type, and `0.25` and `{"rat": "1/4"}` are the same input for a `rat` channel. Numbers and
+strings are read as in a JSON table file (*Formats*): `5.0` and `1e2` are integers, `2.5` is
+none; a `rat` channel takes no string. A list may also be written with its constructors,
+`{"cons": [1, "nil"]}`, and `null`, `true` and `false` are no values. The members may stand in
+either order; members of other names are ignored, so an input line of `--trace`, with its
+`"input": true`, can be given back as it is. A line that is not such an object, names no
+environment channel, or carries a value of another type is reported on standard error and
+skipped, as a line of text is. Blank lines and lines starting with `%` are skipped. In a string
+written, `"`, `\`, the characters below U+0020, U+2028 and U+2029 are escaped, and every other
+character stands for itself.
 
 With `--trace` every event is a line of JSON, in order: outputs as above, inputs with
 `"input": true`, `{"err": e}` and `{"caught": e}` with the error as a value of
@@ -1738,7 +2144,9 @@ $ printf '{"channel": "ask", "value": {"rat": "7/3"}}\n' | streamlog run p.sl --
 {"channel": "outr", "value": {"rat": "7/3"}}
 ```
 
-Exit status (§5, X1 to X5):
+### Exit statuses
+
+The exit status of `run` and `ref run` says how the run ended (§5, X1 to X5):
 
 | Status | Meaning |
 | --- | --- |
@@ -1748,6 +2156,31 @@ Exit status (§5, X1 to X5):
 | 3 | Deadlocked with errors |
 | 4 | Terminated from outside: standard input ended while the run was waiting, or SIGTERM or Ctrl-C came (*Stopping a run*). No outcome is reported, since the run has none |
 | 5 | Resource stop. `run`: the limit on live tasks was reached. `ref run`: the step limit given with `--max-steps` was reached, or the process of a task, or a goal of its search, nested more than 50,000 levels (it grows with every call that is not the last of its body). Both: the memory limit was reached (`--max-memory`). A diagnostic precedes the exit |
+
+The other statuses belong to the tool and not to a run. They mean the same for every command:
+
+| Status | Meaning |
+| --- | --- |
+| 64 | Wrong usage: an unknown command, option, device, channel, format or encoding on the command line, a missing or wrong value, a directory to grant that does not exist, or a query of a kind that `explain` or `plan` does not show |
+| 65 | The program, or the query, is refused. This includes a file that it includes and a table file that cannot be read |
+| 66 | A file or directory named on the command line cannot be read, or the file is not text in its encoding: the program, the record of `replay`, a path of `test` |
+| 69 | This machine does not have the device |
+| 70 | An internal check failed: a mistake in StreamLog |
+| 73 | A file cannot be written (*Sets written to files*, `--record`) |
+| 141 | The reader closed standard output early |
+
+The commands that do not run the program for its events use these besides:
+
+| Command | Status |
+| --- | --- |
+| `check`, `fmt` | 0 the program is accepted |
+| `query`, `explain` | 0 there was an answer, 1 there was none; `query` 5 at the limit of `--max-steps`, and 0 at the end of a prompt |
+| `plan`, `devices`, `help`, `--version` | 0 |
+| `test`, `conform`, `device check` | 0 everything passed, 1 something did not |
+| `ref explore` | 0, 1 or 5 (*Every interleaving*) |
+| `replay` | 0 the run is an execution of the reference machine, 1 it is not, or the file is no record |
+
+### Stopping, recording and options of a run
 
 **Stopping a run** (0.3.40). SIGTERM and SIGINT (Ctrl-C), or Ctrl-C and Ctrl-Break in a
 console of Windows, end a run of `streamlog run`, not the process: the tasks stop at their
@@ -1844,14 +2277,9 @@ made two hundred times over is a value of two hundred nodes. Written out it has 
 than anyone can read, so printing it, or sending it on a channel of `Ext`, needs the memory of
 the whole text and ends at the limit.
 
-A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2).
-A run that neither halts nor waits goes on (X3): `run` has no time or step limit, and
-`ref run` has none without `--max-steps`. The statuses 64, 65, 66, 69, 70 and 73 belong
-to the tool and not to a run: wrong usage, a rejected program, an unreadable file, a device
-that this machine does not have (from 0.3.7 to 0.3.10 also a program that `run` did not
-run yet: one with ends or capabilities in messages of specification v0.13), a failed
-internal check, and a file that cannot be written
-(*Sets written to files*). A reader that closes standard output early (`streamlog run p.sl
+A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2). A
+run that neither halts nor waits goes on (X3): `run` has no time or step limit, and `ref run`
+has none without `--max-steps`. A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
 
@@ -1976,7 +2404,8 @@ streamlog run reach.sl --write report=reach.json --write log=- --decimals log=2
   JSON files, which hold one value.
 - `--format <channel>=tsv|json|jsonl`: the format, where the file's extension does not
   say it (`.tsv` and `.tab`, `.json`, `.jsonl` and `.ndjson`); standard output is
-  tab-separated unless this says otherwise.
+  tab-separated unless this says otherwise. The names of formats and encodings are those of
+  table files (*Formats*, *Encodings*).
 - `--encoding <channel>=utf-8|utf-16le|utf-16be|utf-32le|utf-32be`: UTF-8, without a
   byte order mark, unless this says otherwise; UTF-16 and UTF-32 are written with their
   mark, so the file says how it is to be read.
@@ -1984,19 +2413,19 @@ streamlog run reach.sl --write report=reach.json --write log=- --decimals log=2
   half to even (below).
 - `--crlf`: lines end in CR LF instead of LF.
 
-**What a format holds.** A tab-separated or JSON Lines file holds a set of rows, so the
-channel carries `set(τ)` where a row `τ` is `int`, `rat`, `string`, a data type of
-constants, or a data type with one constructor whose arguments are such types
-(`pair(node, node)`, `link(a, b)`): the cells of a row are the constructor's arguments.
-The rows are written in the canonical order `≺`, each cell as a table file reads it
-(*Tables read from files*), so a written file reads back as the same table. A JSON file
-holds a set of rows the same way, as an array of row arrays, and any other value as
-follows: an integer as a number, a rational as below, a string or a constant as a string,
-a set or a list as an array (a set in the order `≺`), and a constructor with arguments as
-an object with one member, `{"some": [0.125]}`. The options are checked against the
-program before it runs: a channel that is not an environment channel, a type the format
-does not hold, an unknown format or encoding, and `--append` for a JSON file are wrong
-usage (status 64).
+**What a format holds.** A tab-separated or JSON Lines file holds a set of rows, so the channel
+carries `set(τ)` where a row `τ` is `int`, `rat`, `string`, a data type of constants, or a data
+type with one constructor whose arguments are such types (`pair(node, node)`, `link(a, b)`): the
+cells of a row are the constructor's arguments. The rows are written in the canonical order `≺`,
+each cell as a table file reads it (*Tables read from files*), so a written file reads back as
+the same table, except for the two rows that a tab-separated file cannot hold (*Formats*): they
+are written, and read back as a comment and as an empty line. Write such a set as JSON Lines. A
+JSON file holds a set of rows the same way, as an array of row arrays, and any other value as
+follows: an integer as a number, a rational as below, a string or a constant as a string, a set
+or a list as an array (a set in the order `≺`), and a constructor with arguments as an object
+with one member, `{"some": [0.125]}`. The options are checked against the program before it
+runs: a channel that is not an environment channel, a type the format does not hold, an unknown
+format or encoding, and `--append` for a JSON file are wrong usage (status 64).
 
 **Rationals.** Exactly, by default: a rational whose decimal expansion ends is written as
 that decimal, the shortest (`25/2` is `12.5`, `-1/8` is `-0.125`, `3` is `3`); any other
@@ -2057,25 +2486,30 @@ Options: `--max-states <n>`, `--traces <n>`, the most traces printed (default 10
 without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
 exploration is incomplete.
 
-**Tests.** `streamlog test <file or directory>…` holds program files to what is written in
-them, in comment lines: `% events: <trace>` is an allowed trace, the lines of `--trace`
-joined by spaces (several lines allow several traces); `% input: <line>` is a line of
-standard input, in order; `% expect-error: <text>` says that the program must be rejected
-with a message containing the text; `% max-steps: <n>` is the step limit of its reference
-runs (default 100,000, or `--max-steps`); `% validate: off` turns off the check of
-configuration typing in its reference runs, as `--no-validate` does for every file (`on`, the
-default, leaves it to the command line). A file with `% events:` runs on the reference
-machine round-robin and with `--runs` random schedules (default 3), and on the parallel
-runtime `--runs` times each with one worker, four workers, four workers with a quantum of
-one, and the default; every run must end with a status from 0 to 4 and show one of the
-allowed traces. A file with none of these lines is only checked. A file without an
-initial process is a file to include and is skipped (`skip`), since the files that include
-it check it. A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` evaluates the batches of the
-parallel runs on a device, and `--no-validate` turns off the check of configuration typing
-in the reference runs, which takes most of their time on a long search. It prints `ok` or
-`FAIL` per file, with the first wrong trace, the allowed ones and the diagnostics, and a
-count of the files tested at the end. Status: 0 every file passed, 1 some did not, 64 usage, 66 a path that
-does not exist, 69 a device this machine does not have.
+**Tests.** `streamlog test <file or directory>…` holds program files to what is written in them,
+in comment lines: `% events: <trace>` is an allowed trace, the lines of `--trace` joined by
+spaces (several lines allow several traces); `% input: <line>` is a line of standard input, in
+order; `% expect-error: <text>` says that the program must be rejected with a message containing
+the text; `% max-steps: <n>` is the step limit of its reference runs (default 100,000, or
+`--max-steps`); `% validate: off` turns off the check of configuration typing in its reference
+runs, as `--no-validate` does for every file (`on`, the default, leaves it to the command line).
+Such a line begins in the first column with `%`, one space, the word and the colon, exactly so;
+every other line that starts with `%` is a comment and nothing more, a misspelt word
+(`% event:`) included. The space around the text after the colon does not count. A trace is
+compared as text, so its events stand as `--trace` prints them, with one space between two of
+them, and end with the outcome if the run has one. If there are several lines `% expect-error:`,
+each text is in some message, and the program is not run. A file with `% events:` runs on the
+reference machine round-robin and with `--runs` random schedules (default 3), and on the
+parallel runtime `--runs` times each with one worker, four workers, four workers with a quantum
+of one, and the default; every run must end with a status from 0 to 4 and show one of the
+allowed traces. A file with none of these lines is only checked. A file without an initial
+process is a file to include and is skipped (`skip`), since the files that include it check it.
+A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` evaluates the
+batches of the parallel runs on a device, and `--no-validate` turns off the check of
+configuration typing in the reference runs, which takes most of their time on a long search. It
+prints `ok` or `FAIL` per file, with the first wrong trace, the allowed ones and the
+diagnostics, and a count of the files tested at the end. Status: 0 every file passed, 1 some did
+not, 64 usage, 66 a path that does not exist, 69 a device this machine does not have.
 
 `streamlog --version` prints the version of the build, its stage (alpha while the major
 version is 0), the commit it was built from, the specification it implements, and the

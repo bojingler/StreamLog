@@ -1280,3 +1280,66 @@ const NEVER_QUALIFIED: &str =
 fn refused_ctor(name: &str, pos: Pos) -> Diag {
     Diag::at(pos, format!("constructor `{name}` belongs to a data declaration that has an error"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{JSON_DEPTH, MAX_EXPONENT};
+    use crate::parser::MAX_NESTING;
+    use std::collections::BTreeSet;
+    use streamlog_core::RESERVED_NAMESPACES;
+
+    /// `docs/syntax.md` in one line; a checkout on Windows may end its lines with CR LF.
+    fn document() -> String {
+        include_str!("../../../docs/syntax.md").split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The words between backquotes in the text between `from` and `to`.
+    fn listed(document: &str, from: &str, to: &str) -> BTreeSet<String> {
+        let rest = document.split_once(from).unwrap_or_else(|| panic!("no {from:?} in docs/syntax.md")).1;
+        let text = rest.split_once(to).unwrap_or_else(|| panic!("no {to:?} after {from:?}")).0;
+        text.split('`').skip(1).step_by(2).map(str::to_string).collect()
+    }
+
+    fn set(words: &[&str]) -> BTreeSet<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn the_document_lists_the_reserved_words() {
+        let document = document();
+        let words = listed(&document, "**Reserved words.**", "The specification reserves eight");
+        assert_eq!(words, set(RESERVED), "docs/syntax.md, *Restrictions of the concrete syntax*");
+        let types = listed(&document, "reserved as names of data types**", "Everything else may have them");
+        assert_eq!(types, set(TYPE_NAMES), "docs/syntax.md, *Restrictions of the concrete syntax*");
+        let namespaces = listed(&document, "names in the **reserved namespaces**", "(§1.1, §1.8)");
+        assert_eq!(namespaces, set(RESERVED_NAMESPACES), "docs/syntax.md, *Lexical rules*");
+    }
+
+    #[test]
+    fn the_document_states_the_limits() {
+        let limits = document();
+        let limits = limits.split_once("### Limits").expect("docs/syntax.md, *Limits*").1;
+        let grouped = |n: u64| {
+            let digits = n.to_string();
+            let mut text = String::new();
+            for (i, d) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i) % 3 == 0 {
+                    text.push(',');
+                }
+                text.push(d);
+            }
+            text
+        };
+        for (what, limit) in [
+            ("levels of nesting in a program", grouped(MAX_NESTING.into())),
+            ("levels of nesting in JSON", grouped(JSON_DEPTH as u64)),
+            ("exponent of a decimal", format!("−{0} to {0}", grouped(MAX_EXPONENT.unsigned_abs()))),
+            ("capacity of a channel", format!("1 to {}", grouped(u32::MAX.into()))),
+        ] {
+            let row = limits.split_once(&format!("| {what}")).unwrap_or_else(|| panic!("no row {what:?}")).1;
+            let cell = row.split('|').nth(1).unwrap_or_default().trim();
+            assert_eq!(cell, limit, "docs/syntax.md, *Limits*: {what}");
+        }
+    }
+}

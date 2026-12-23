@@ -1,7 +1,8 @@
 # StreamLog concrete syntax, both front-ends
 
 Both syntaxes are read into the same core program, and all checking is done on the
-core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
+core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The reference is
+`docs/syntax.md` of the repository, which says what Beta promises.
 
 ## Contents
 
@@ -25,7 +26,8 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
   saved in UTF-16 by an editor reads as written). Invalid bytes are an error with line,
   column and byte. Output is UTF-8.
 - Identifiers: a letter or `_`, then letters, digits, `_`, `'`. Unicode letters count
-  (`φ`, `r'`), except `ν`, which is the binder keyword.
+  (`φ`, `r'`), except `ν`, which is the binder keyword. Combining marks are no letters, and
+  nothing is normalized.
 - Qualified names `ns::name` (no spaces, one `::`). The built-ins live in the reserved
   namespaces `int`, `rat`, `string`, `ord`, `set`, `list`, `option`, `pair`, `ch`, `fut`,
   `prom`, `std`: `int::add`, `ord::lt`; nothing can be declared there. Any other namespace
@@ -44,8 +46,9 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 - Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free
   ones `⋄α` or `''a`. `α` and `⋄α` are different parameters: write the mark the same way
   at every occurrence. `''` is the ASCII spelling of `⋄` (`''α` is `⋄α`).
-- Strings: double quotes, escapes `\n \t \\ \"`.
-- `%` starts a comment to the end of the line. White space has no meaning.
+- Strings: double quotes, on one line, escapes `\n \t \\ \"` and no others.
+- `%` starts a comment to the end of the line. White space has no meaning, but `p:-int` reads
+  `:-`: write `p : -int`.
 
 | Symbol | ASCII | | Symbol | ASCII |
 | --- | --- | --- | --- | --- |
@@ -53,6 +56,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal.
 | `∃` | `exists` | | `×` | `*` |
 | `⟨ ⟩` | `< >` | | `P₀ =` | `main =` or `P0 =` |
 | `⋄α` | `''α` | | `≤ ≥ ≠` | `=< >= \==` |
+| `⁺ ⁻` (ends) | `^+ ^-` | | `¬` | `not` before a name and `(` |
 
 ## Formal syntax (`.sl`)
 
@@ -76,7 +80,9 @@ type    ::= 'int' | 'rat' | 'string' | tparam | name [ '(' type (',' type)* ')' 
           | 'fut' '(' type ')' | 'set' '(' type ')'
 msg     ::= type [ ';' 'prom' '(' type ')' (',' 'prom' '(' type ')')* ]   promises in the message
 tparam  ::= α | ⋄α | 'a | ''a
-row     ::= '(' term (',' term)* ')'
+row     ::= '(' cell (',' cell)* ')'
+cell    ::= a literal, or a constant
+source  ::= 'from' string ( 'format' string | 'encoding' string )*
 pattern ::= a term without operators
 guard   ::= ( '(' '∃' ident ':' type ')' )* cond              procedure clauses only
 
@@ -99,8 +105,9 @@ action  ::= chan '⟨' term [ ';' cap (',' cap)* ] '⟩'           send
           | 'spawn' name '(' actual (',' actual)* ')'
           | 'group' cap name '(' actual (',' actual)* ')'      a call in a new group
           | 'once' atom | 'once' '(' cond ')'
-          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | '¬' query | 'not' call                             a negated call, in a pure clause
 equation ::= term '=' term
+          | term cmp term                                      a comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
           | term '=' agg '{' [ tvar (',' tvar)* ] '|' query '}'  an aggregate, in a pure clause
           | ident '!' ':=' term | ident ':=' term              bind
@@ -112,8 +119,8 @@ cap     ::= ident '!' | ident                                φ!, or a promise v
 cond    ::= atom ('.' atom)*                                  one atom, or a sequence
 atom    ::= query | term cmp term | term '=' term
 cmp     ::= '<' | '=<' | '≤' | '>' | '>=' | '≥' | '==' | '\==' | '≠'
-query   ::= (name | qname) '(' term (',' term)* ')'
-qname   ::= ident '::' ident                                  a built-in
+query   ::= call | '(' query ')'
+call    ::= name '(' term (',' term)* ')'                     of a predicate, a table or a built-in
 term    ::= term ('+' | '-') product | product
 product ::= product ('*' | '/' | 'div' | 'mod') unary | unary
 unary   ::= '-' unary | primary
@@ -130,6 +137,9 @@ Notes:
   constant, constructor or environment channel. Rebinding a spelling shadows it. In a
   clause head, an identifier is a constant only if one of that spelling is declared: a
   misspelt constant there is a variable and matches everything.
+- An action that begins with `(` is an equation, a comparison, a bind or a process in
+  parentheses as a whole: write `((x + 1) * 2 = y) . …`. After `once` a parenthesis opens the
+  condition. No other action stands in parentheses.
 - `f(e, …)` as an action is a receive if `f` is a channel, a procedure call if `f` is a
   `proc`, and a pure call inside a pure clause.
 - `φ! := t` binds a future of the scope. Inside a procedure, a promise parameter `u` is
@@ -138,8 +148,8 @@ Notes:
   comparisons and pure calls, and end in `0`.
 - `∃` and `ν` binders are parenthesized and scope over the rest of the sequence.
 - A table without `rows` and without `from` is empty.
-- **Tables read from files.** `source ::= 'from' string { 'format' string | 'encoding'
-  string }`, the same in both syntaxes, after the rows written. The file's rows and the
+- **Tables read from files.** The `source` is the same in both syntaxes, after the rows
+  written. The file's rows and the
   written ones are one set; the path is relative to the declaring file; the file is read
   when the program is loaded, by every command.
   - Format by extension, or `format`: `.tsv`/`.tab` (`"tsv"`: one row per line, cells
@@ -218,10 +228,10 @@ goal    ::= chan '!' term                                      send
           | term '=' term
           | term cmp term                                      comparison, in a pure clause
           | term '=' [ 'tabled' | '@gpu' ] 'all' '(' term ':' cond ')'
-          | ('¬' | 'not') query                                a negated call, in a pure clause
+          | '¬' query | 'not' call                             a negated call, in a pure clause
           | term '=' agg '{' [ ktvar (',' ktvar)* ] '|' query '}'   an aggregate, in a pure clause
 ktvar   ::= Var [ ':' type ]                                  the type may be left to inference
-chan    ::= Var [ '⁺' | '⁻' ]                                  a channel, or one of its ends
+chan    ::= Var [ '⁺' | '⁻' ] | ident                         a channel, or one of its ends; a channel of 'ext'
 recv    ::= Var | '(' Var ';' Var (',' Var)* ')'             with the capabilities of the message
 cond    ::= atom (',' atom)*
 ```
