@@ -15,7 +15,7 @@
 //!           [--allow-connect <host:port>]... [--max-connections <n>] [writing] [-- <argument>...]
 //! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
 //!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
-//! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+//! streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--moves] [--no-validate]
 //! streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
 //! streamlog explain <file> <query> [--answers <n>] [--json]
 //! streamlog plan <file> <query> [--device <name>]
@@ -63,7 +63,7 @@
 //! internal check failed.
 //!
 //! `ref explore` runs every interleaving of a small program on the reference machine and
-//! reports the traces of its runs, a shortest schedule for each deadlock, and whether some
+//! reports the traces of its runs, what led to each deadlock, and whether some
 //! run never ends (see [`explore`]).
 //!
 //! `query` asks a program pure queries and prints their answers (see [`query`]).
@@ -123,7 +123,7 @@ const USAGE: &str = "usage:
             [--allow-listen <address:port>]... [--allow-connect <host:port>]... [--max-connections <n>]
             [-- <argument>...]
   streamlog replay <file> <record> [--max-steps <n>] [--no-validate]
-  streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--no-validate]
+  streamlog ref explore <file> [--max-states <n>] [--traces <n>] [--moves] [--no-validate]
   streamlog query <file> [<query>] [--answers <n>] [--max-steps <n>]
   streamlog explain <file> <query> [--answers <n>] [--json]
   streamlog plan <file> <query> [--device <name>]
@@ -145,7 +145,7 @@ A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
 Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever the run is waiting.
 `ref explore` runs every interleaving on the reference machine, with the inputs of standard input offered to each,
-and prints the traces of all runs, a shortest schedule for each deadlock, and a fair run that never ends, if any.
+and prints the traces of all runs, what led to each deadlock (every move with --moves), and a fair run that never ends, if any.
 `query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
 without one it reads queries at a prompt, where `;` asks for the next answer.
 `explain` shows why each answer of a query over GPU-eligible predicates holds: one derivation, the shortest,
@@ -423,6 +423,7 @@ fn parse_explore_options(args: &[&str]) -> Result<explore::Options, String> {
                 i += 1;
                 options.traces = number(i)?;
             }
+            "--moves" => options.every_move = true,
             "--no-validate" => options.validating = false,
             other => return Err(format!("unknown option `{other}`")),
         }

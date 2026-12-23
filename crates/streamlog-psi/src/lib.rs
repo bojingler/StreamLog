@@ -3,6 +3,7 @@
 //! (§4.1) after every transition. It is the executable semantics of §6 item 8 and the
 //! reference evaluator of §5.1; it is built to be obviously right, not to be fast.
 
+pub mod account;
 pub mod canon;
 pub mod collect;
 pub mod controlled;

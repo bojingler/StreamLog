@@ -6,7 +6,7 @@ use crate::machine::{Enabled, Machine, State, Status};
 use std::fmt::Write;
 use streamlog_core::{FutState, Name, TaskId, interruption};
 
-fn shortened(text: String) -> String {
+pub(crate) fn shortened(text: String) -> String {
     const LIMIT: usize = 96;
     if text.chars().count() <= LIMIT {
         text

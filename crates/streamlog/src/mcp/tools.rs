@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use streamlog_core::{Printer, Program, Style, Term, expansion_to_string};
 use streamlog_pim::{Answers, Next};
+use streamlog_psi::account::schedule_lines;
 use streamlog_psi::{Exploration, Machine as Reference, Move, every_run_with};
 use streamlog_syntax::{Syntax, item_spans, module_source};
 
@@ -222,7 +223,7 @@ pub fn list() -> Json {
         tool(
             "explore",
             "Explore every interleaving",
-            "Run a small program under every schedule on the reference machine: the traces of all runs that end, a shortest schedule to each deadlock, and a fair run that never ends if there is one. States are compared up to renaming. An exploration cut off by its bounds says it is incomplete.",
+            "Run a small program under every schedule on the reference machine: the traces of all runs that end, what led to each deadlock on a shortest way (the data hold every move), and a fair run that never ends if there is one. States are compared up to renaming. An exploration cut off by its bounds says it is incomplete.",
             vec![
                 ("program", program.clone()),
                 ("inputs", strings("Input lines, offered to every run in order whenever it waits.")),
@@ -1078,10 +1079,10 @@ fn explore(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) ->
     if runs.deadlocks.is_empty() {
         text.push("deadlocks: none".into());
     } else {
-        text.push("deadlocks, each with a shortest schedule:".into());
+        text.push("deadlocks, each with a shortest way to it:".into());
         for (t, m) in &runs.deadlocks {
             text.push(format!("  {}", show(t)));
-            text.extend(m.iter().map(|m| format!("      {m}")));
+            text.extend(schedule_lines(&machine, m, false).iter().map(|m| format!("    {m}")));
         }
     }
     match &runs.endless {

@@ -18,6 +18,29 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.21` implements specification v0.13.11. It makes three things easier to read, and corrects the reader of the
+conformance scripts.
+
+### Changed (0.4.21)
+
+- **`streamlog ref explore` tells what led to a deadlock**: which task started, sent, received, kept a promise or ended,
+  with the message or the value, and then which tasks remain and what each waits for. Before, it printed every move by its
+  rule, 57 of them for an example of the guide that now takes 13 lines. `--moves` prints them all. The page in the
+  browser and the tool `explore` of `streamlog mcp` tell it the same way; the data of the tool hold every move, as before.
+- **The diagnostic of a run that did not halt** is worded more plainly: "the run was waiting for input on ask (the state
+  was quiescent); no error was shown (no `err` label); 1 task remained".
+- **The clauses of a refused declaration** no longer bring an error each: the declaration's own is enough.
+
+### Fixed (0.4.21)
+
+- `streamlog conform` cut a string in a script apart at a blank or a parenthesis, and took an input whose string holds a `!`
+  for an output. `streamlog test` was not affected.
+
+### Documentation (0.4.21)
+
+- `docs/syntax.md` names the one exception to what Beta promises: a program that the checker accepts and the specification
+  refuses may be refused by a repair, and this file says so then.
+
 Version `0.4.20` (2026-12-23) implements specification v0.13.11. It brings the compatibility corpus, to which every version from
 Beta on is held, and repairs two faults that were found while it was made.
 

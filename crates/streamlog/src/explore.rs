@@ -17,7 +17,8 @@ use crate::{EX_INTERNAL, load_program};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 use streamlog_core::Label;
-use streamlog_psi::{Exploration, Machine, Move, every_run};
+use streamlog_psi::account::{numbered, schedule_lines};
+use streamlog_psi::{Exploration, Machine, every_run};
 
 /// How long `ref explore` reads its inputs before it says that it does.
 const NOTE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
@@ -27,22 +28,19 @@ pub struct Options {
     /// How many traces are printed at most.
     pub traces: usize,
     pub validating: bool,
+    /// Whether every move of a schedule is printed, and not only what the tasks did to one another.
+    pub every_move: bool,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { max_states: 1_000_000, traces: 100, validating: true }
+        Options { max_states: 1_000_000, traces: 100, validating: true, every_move: false }
     }
 }
 
-/// The moves of a schedule, numbered; a long one is cut.
-fn print_schedule(moves: &[Move]) {
-    const SHOWN: usize = 200;
-    for (i, step) in moves.iter().take(SHOWN).enumerate() {
-        println!("    {:>4}. {step}", i + 1);
-    }
-    if moves.len() > SHOWN {
-        println!("          … and {} more", moves.len() - SHOWN);
+fn print_schedule(lines: &[String]) {
+    for line in lines {
+        println!("    {line}");
     }
 }
 
@@ -123,10 +121,10 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
     if runs.deadlocks.is_empty() {
         println!("deadlocks: none");
     } else {
-        println!("deadlocks, each with a shortest schedule:");
+        println!("deadlocks, each with a shortest way to it:");
         for (trace, moves) in &runs.deadlocks {
             println!("  {}", show(trace));
-            print_schedule(moves);
+            print_schedule(&schedule_lines(&machine, moves, options.every_move));
         }
     }
     match &runs.endless {
@@ -135,9 +133,9 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
             println!(
                 "runs that never end: some; a fair one (§3.7), as a schedule into a cycle and the cycle:"
             );
-            print_schedule(&endless.into);
+            print_schedule(&numbered(&endless.into));
             println!("  then, repeated without end (each time back in the same state up to a renaming):");
-            print_schedule(&endless.cycle);
+            print_schedule(&numbered(&endless.cycle));
         }
     }
     if runs.incomplete.is_some() {

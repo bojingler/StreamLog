@@ -424,8 +424,7 @@ passed.
 
 `test` holds program files to the `% events:` lines written in them, on both machines and
 under several schedules, and `ref explore` runs a small program under every schedule on
-the reference machine and prints the traces of all its runs, a shortest schedule for each
-deadlock, and a fair run that never ends if there is one (§3.7), with its states taken up
+the reference machine and prints the traces of all its runs, for each deadlock what led to it, and a fair run that never ends if there is one (§3.7), with its states taken up
 to renaming (`docs/syntax.md`, *Tests* and *Every interleaving*). `query` asks a program pure queries, from the command line or at a prompt,
 and prints their answers (*Queries*). [`examples/`](examples/README.md) holds the classic programs, each with its
 trace.

@@ -15,7 +15,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog check <file>` | parse and type-check; status 0 or 65. Also warns, on standard error, about a named variable that occurs only once in its clause (`file:line:col: warning: …`); warnings leave the status at 0. A program of several files is checked from the file with `main`; a message about another file starts with its name |
 | `streamlog run <file> [options]` | run on PIM, the parallel runtime |
 | `streamlog ref run <file> [options]` | run on PSI, the reference machine: one transition at a time, validating the state after each. Both machines run the negated calls and aggregates of specification v0.12, and `tabled all` and `@gpu all` over the predicates that only v0.12 makes eligible |
-| `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, a shortest schedule to each deadlock, and a fair run that never ends if there is one, as a schedule into a cycle and the cycle |
+| `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, what led to each deadlock and who waits for what (`--moves` for every move by rule), and a fair run that never ends if there is one, as a schedule into a cycle and the cycle |
 | `streamlog replay <file> <record>` | check a run recorded with `run --record` against the reference machine (below) |
 | `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
 | `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
@@ -399,9 +399,10 @@ waiting or still running, and how many tasks remained.
    legitimate (two tasks writing to `out`, two receivers on one channel), but then a test
    has to allow every outcome.
 4. Explore every schedule of a small version: `streamlog ref explore <file>` lists the
-   traces of all runs, so a test can allow each of them, and prints a shortest schedule for
-   every deadlock, move by move (`task 0.s1 R-RECV-EMPTY`: which task did what, by which
-   rule of the specification). It also says whether some run never ends, and counts only
+   traces of all runs, so a test can allow each of them, and tells for
+   every deadlock what led to it on a shortest way: which task started, sent, received or ended
+   (`client (task 0.s2) sends book(5) on Desk@0#0`), and which tasks remain, each with what it
+   waits for. `--moves` prints every move by its rule instead. It also says whether some run never ends, and counts only
    fair runs: a loop that continues only because some ready task is never scheduled is not
    one (a fair scheduler would run that task), while a receiver that is woken every round
    and always loses the message is one. States are compared up to renaming, so a server

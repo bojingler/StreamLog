@@ -14,8 +14,9 @@
 use std::cell::RefCell;
 use streamlog_check::{Checker, Delta, Gamma, elaborate};
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
+use streamlog_psi::account::{numbered, schedule_lines};
 use streamlog_psi::{
-    End, Environment, Exploration, Fired, Machine, Move, Schedule, State, deadlock_report, every_run,
+    End, Environment, Exploration, Fired, Machine, Schedule, State, deadlock_report, every_run,
     interruption_report, validate,
 };
 use streamlog_syntax::{Diag, Syntax, excerpt, load_in, parse_written_value, split_input};
@@ -273,13 +274,9 @@ fn show(trace: &[Label]) -> String {
     trace.iter().map(Label::to_string).collect::<Vec<_>>().join(" ")
 }
 
-fn schedule(out: &mut String, moves: &[Move]) {
-    const SHOWN: usize = 200;
-    for (i, step) in moves.iter().take(SHOWN).enumerate() {
-        out.push_str(&format!("    {:>4}. {step}\n", i + 1));
-    }
-    if moves.len() > SHOWN {
-        out.push_str(&format!("          … and {} more\n", moves.len() - SHOWN));
+fn lines(out: &mut String, lines: &[String]) {
+    for line in lines {
+        out.push_str(&format!("    {line}\n"));
     }
 }
 
@@ -327,10 +324,10 @@ pub fn explore(src: &str, syntax: Syntax, input: &str, max_states: usize) -> Rep
     if runs.deadlocks.is_empty() {
         text.push_str("deadlocks: none\n");
     } else {
-        text.push_str("deadlocks, each with a shortest schedule:\n");
+        text.push_str("deadlocks, each with a shortest way to it:\n");
         for (trace, moves) in &runs.deadlocks {
             text.push_str(&format!("  {}\n", show(trace)));
-            schedule(&mut text, moves);
+            lines(&mut text, &schedule_lines(&machine, moves, false));
         }
     }
     match &runs.endless {
@@ -339,11 +336,11 @@ pub fn explore(src: &str, syntax: Syntax, input: &str, max_states: usize) -> Rep
             text.push_str(
                 "runs that never end: some; a fair one (§3.7), as a schedule into a cycle and the cycle:\n",
             );
-            schedule(&mut text, &endless.into);
+            lines(&mut text, &numbered(&endless.into));
             text.push_str(
                 "  then, repeated without end (each time back in the same state up to a renaming):\n",
             );
-            schedule(&mut text, &endless.cycle);
+            lines(&mut text, &numbered(&endless.cycle));
         }
     }
     let status = if runs.incomplete.is_some() {

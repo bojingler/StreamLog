@@ -966,8 +966,13 @@ fn ref_explore_lists_every_trace_and_a_schedule_for_each_deadlock() {
     let ran = streamlog(&["ref", "explore", &racy], "");
     assert_eq!(ran.status, 1, "{}{}", ran.stdout, ran.stderr);
     assert!(ran.stdout.contains("  out!7 δ\n"), "{}", ran.stdout);
-    assert!(ran.stdout.contains("deadlocks, each with a shortest schedule:"), "{}", ran.stdout);
-    assert!(ran.stdout.contains("R-SEND"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("deadlocks, each with a shortest way to it:"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("\n    main (task 0) sends 7 on C@0#"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("\n    deadlock: 1 task remains, and none can move\n"), "{}", ran.stdout);
+    assert!(!ran.stdout.contains("R-SEND"), "{}", ran.stdout);
+    let ran = streamlog(&["ref", "explore", &racy, "--moves"], "");
+    assert!(ran.stdout.contains(" task 0 R-SEND\n"), "{}", ran.stdout);
+    assert!(!ran.stdout.contains("sends 7"), "{}", ran.stdout);
 
     // Inputs are offered to every run in order; the runs end waiting for more.
     let echo = program(

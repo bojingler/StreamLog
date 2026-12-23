@@ -82,7 +82,9 @@ answers of every module of the library are. The parts of the first sentence, and
   does not list.
 
 So a program that is accepted at Beta is accepted by every later version and may show the
-same traces. That a program is refused is not promised: a later version may give a meaning to
+same traces. Every version is tested for it against the programs and traces in `corpus/`. There is
+one exception: where the checker accepts a program that the specification refuses, the repair may
+refuse it, and the CHANGELOG says so. That a program is refused is not promised: a later version may give a meaning to
 a text that is no program today, in the places that §1.1 keeps free for it (*What a later
 version may take*).
 
@@ -2494,8 +2496,7 @@ channel; what was written before stays.
 **Every interleaving.** `streamlog ref explore <file>` runs a small program on the
 reference machine under every schedule and reports what it found: the traces of all runs
 that end, one per line as `--trace` would print them joined by spaces; for each state that
-ends in `δ`, a shortest schedule that leads to it, as numbered moves `task <id> <rule>
-<label>`; and whether a run never ends. Inputs come from standard input, one per line as
+ends in `δ`, a shortest way to it (*What led to a deadlock*, below); and whether a run never ends. Inputs come from standard input, one per line as
 for `run` (unless standard input is a terminal), and every run reads the next line whenever
 it is waiting, so they are offered to every interleaving at the same point; a run that is
 waiting when they are used up ends there, without an outcome. They are read to their end
@@ -2503,6 +2504,12 @@ before the first run; if that takes more than a second, a note on standard error
 command waits for. A program of which no task ever receives on an environment channel takes no
 input, and standard input is not read (both since 0.3.41).
 
+- **What led to a deadlock** (since 0.4.21). Of the moves of a shortest schedule, those by which
+  tasks start, reach one another and end are told, one per line, with the message or the value:
+  `client (task 0.s2) sends book(5,…) on Desk@0#0`. A task has the name of the procedure it was
+  started with, the first one is `main`. Then stands what `streamlog run` says of a deadlock: every
+  task that remains, what it waits for, and which task could end the wait. With `--moves`, every move
+  is printed instead, numbered, as `task <id> <rule> <label>`, with the rules of §3.
 - **States up to renaming** (§3.1). Two states that differ only in the identities of their
   tasks, the names allocated, their variables, and in mailboxes and futures that no task can
   reach any more, have the same future, so they are explored once. A server that answers on
@@ -2535,7 +2542,7 @@ input, and standard input is not read (both since 0.3.41).
   deadlocks, the runs that never end and the exit status are about every run, not only about those
   whose traces are printed.
 
-Options: `--max-states <n>`, `--traces <n>`, the most traces printed (default 100), and
+Options: `--max-states <n>`, `--traces <n>`, the most traces printed (default 100), `--moves`, and
 `--no-validate`. Status: 0 if every run ends with `✓` or waits at the end of the input,
 without an `err`; 1 if some run deadlocks, emits an `err` or never ends; 5 if the
 exploration is incomplete.

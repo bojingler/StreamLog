@@ -189,17 +189,37 @@ traces of the runs that end:
   says!booked(4) says!full(4) ✓
   says!full(5) says!booked(5) ✓
   δ
-deadlocks, each with a shortest schedule:
-…
+deadlocks, each with a shortest way to it:
+  δ
+    main (task 0) starts desk (task 0.s0)
+    main (task 0) starts client (task 0.s1)
+    main (task 0) starts client (task 0.s2)
+    client (task 0.s2) sends book(5,Back@0.s2#3) on Desk@0#0
+    desk (task 0.s0) receives book(5,Back@0.s2#3) from Desk@0#0
+    desk (task 0.s0) sends booked(5) on Back@0.s2#3
+    client (task 0.s2) receives booked(5) from Back@0.s2#3
+    client (task 0.s2) keeps the promise B@0#2! := booked(5)
+    main (task 0) sends close on Desk@0#0
+    desk (task 0.s0) receives close from Desk@0#0
+    desk (task 0.s0) ends
+    client (task 0.s1) sends book(6,Back@0.s1#3) on Desk@0#0
+    client (task 0.s2) ends
+    deadlock: 2 tasks remain, and none can move
+      task 0: waitf(A@0#1) at `wait A@0#1(X) . says⟨X⟩ . says⟨booked(5)⟩ . 0`
+        `A@0#1` is unresolved; task 0.s1 owns `A@0#1!`
+      task 0.s1: waitc(Back@0.s1#3) at `Back@0.s1#3(R) . (A@0#1! := R) . 0`
+        the mailbox of `Back@0.s1#3` holds 0 of 1 messages
 runs that never end: none
 ```
 
-These are all the runs there are, and the third is a deadlock. The command also prints a
-shortest way to it, move by move with the task that made the move; it is left out here. Of the
-messages it says this: the second client (task `0.s2`) books and gets its answer, `main`
-sends `close`, the desk takes it and ends, and only then does the first client (`0.s1`) send
-its booking, to nobody. Started first is not done first. A task may be slow at any moment, for
-a reason that is not in the program.
+These are all the runs there are, and the third is a deadlock. Below it stands a shortest way
+that leads there. A task has the name of the procedure it was started with and a number, and a
+name such as `Desk@0#0` is the channel `Desk` that task 0 made. Read the lines from top to
+bottom: the second client books and gets its answer, `main` sends `close`, the desk takes it
+and ends, and only then does the first client send its booking, to nobody. Then come the tasks
+that are left, each with what it waits for: `main` for a promise that the first client holds,
+and that client for an answer that no one will give. Started first is not done first. A task
+may be slow at any moment, for a reason that is not in the program.
 
 ## The repair
 
