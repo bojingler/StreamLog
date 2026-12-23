@@ -2239,9 +2239,7 @@ names.
 A run that waited for input at its end (status 4) replays to the same wait. A run that was
 stopped while its tasks could move, by a signal or by the limit on live tasks, has the entry
 `cut` before its status (0.3.40): its record is the beginning of an execution, and the replay
-follows it as far as it goes. With v0.13's features the replay remembers every state it
-tries: a stopped `soak.kl1` with 25,000 entries took it a minute, and one with 33,000 passed
-the limit of 8 GiB.
+follows it as far as it goes.
 
 **Programs with v0.13's ends, capabilities in messages or groups** (since 0.3.24), and so
 every program that uses the module `host` (its server runs in a group; its replies are
@@ -2249,16 +2247,28 @@ inputs of the record). Whether a channel is closed or abandoned depends on when 
 names, which the order of the operations does not fix, so the replay searches: a step that
 drops no name for good is taken at once; a step that does (a task's last use of an end, its
 end, a failure, R-KILL) waits until nothing else can move, so that every decision sees the
-names held as long as possible; then each such step is tried in turn, depth first, every
-visited state remembered. So is a step that gives a group or a channel its mark: a member
-fails only when the others have done what they did in the run. The summary says how many
-such choices it made.
+names held as long as possible; then each such step is tried in turn, depth first, and no
+state twice. So is a step that gives a group or a channel its mark: a member fails only when
+the others have done what they did in the run. The summary says how many such choices it
+made.
 The runtime adds, for these programs, what its books saw, in the order of their lock: `drop
 <task> <occ>…`, the names a task no longer holds (`12`, the send end `12+`, the receive end
 `12-`); `held <task> <n>` and `gone <task> <n>`, what a send on an end read about
 abandonment; `end <task> <n>`, a receive or `on` on an end that found the channel closed;
 and `alloc <task> f<n>` for the futures a task allocated. The replay tries the dropping
 steps in the order of the `drop` entries first; they are a hint, never a requirement.
+
+What such a replay costs is in proportion to the length of the record, if the state of the
+program does not grow. Between its steps the replay drops from the state of the reference
+machine the channels and futures that nothing can reach any more, which no rule reads again;
+it remembers a state it has tried by the choices that lead to it, in a few dozen bytes, and
+holds only about a hundred states in full. On a shared M3 Ultra, not in a timed run, the
+replay of a recorded `soak.kl1` with 99,000 entries took 21 s and 26 MiB, and that of a
+service with a million entries 43 s and 110 MiB. Two things still make a replay long: a
+state that is itself large, which every step copies and the validation types afresh; and a
+record that no execution follows, for which the other orders of the dropping steps are tried
+before it is refused, many of them where many tasks could drop names at the same time.
+`--max-steps` bounds it.
 
 ```text
 $ streamlog run hub.kl1 --record run.rec --workers 16

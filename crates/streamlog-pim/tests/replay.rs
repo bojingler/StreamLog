@@ -337,3 +337,30 @@ P₀ = (νc:int, 1) spawn slow(200, c⁺) . spawn drop(c⁻) . 0
         assert!(verdict.is_err() && effort.steps < 10_000, "{verdict:?} {effort:?}");
     }
 }
+
+/// The mark of a channel is that of the first failure, and a member that a failure removes
+/// sets one without a label. The record does not say when, only what the reader saw: both
+/// orders are runs, and the replay finds each.
+#[test]
+fn the_silent_mark_of_a_removed_member_waits_for_the_others() {
+    let src = "proc hold : +snd(int)
+hold(o) :- o⟨1⟩ . 0
+proc crew : +snd(int)
+crew(o) :- spawn hold(o) . (1 = 2) . 0
+proc bad : +snd(int)
+bad(o) :- (1 = 2) . o⟨2⟩ . 0
+proc read : +rcv(int)
+read(i) :- i(x) . 0
+P₀ = (νc:int, 1) (νw:std::outcome) group w! crew(c⁺) . spawn bad(c⁺) . spawn read(c⁻) . 0
+";
+    let mut prog = streamlog_syntax::load_formal(src).unwrap();
+    elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}"));
+    for (seen, accepted) in [("poisoned(fail)", true), ("poisoned(aborted)", true), ("closed", false)] {
+        let record = format!(
+            "{HEADER}\nalloc 0 0\nalloc 0 f1\nmember 0.s0 1\nevent 0.s0 caught(fail)\n\
+             event 0.s1 err(fail)\nevent 0.s2 err({seen})\nstatus 1\n"
+        );
+        let (verdict, _) = replay(&prog, &record, 10_000, Memory::default());
+        assert_eq!(verdict.is_ok(), accepted, "{verdict:?}\n{record}");
+    }
+}
