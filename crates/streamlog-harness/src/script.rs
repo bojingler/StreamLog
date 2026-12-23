@@ -35,10 +35,26 @@ impl std::fmt::Display for Item {
     }
 }
 
+/// The characters of a text that stand outside its string literals, with their places.
+fn outside_strings(s: &str) -> impl Iterator<Item = (usize, char)> {
+    let (mut inside, mut escaped) = (false, false);
+    s.char_indices().filter(move |&(_, ch)| {
+        let was = inside;
+        if escaped {
+            escaped = false;
+        } else if inside && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            inside = !inside;
+        }
+        !was && ch != '"'
+    })
+}
+
 /// The text up to the parenthesis that closes the one at `open`, and the rest after it.
 pub(crate) fn balanced(s: &str, open: usize) -> Result<(&str, &str), String> {
     let mut depth = 0usize;
-    for (i, ch) in s.char_indices().skip_while(|(i, _)| *i < open) {
+    for (i, ch) in outside_strings(s).skip_while(|(i, _)| *i < open) {
         match ch {
             '(' | '{' => depth += 1,
             ')' | '}' => {
@@ -53,10 +69,10 @@ pub(crate) fn balanced(s: &str, open: usize) -> Result<(&str, &str), String> {
     Err(format!("unclosed parenthesis in `{s}`"))
 }
 
-/// The first whitespace-delimited word at nesting depth zero, and the rest.
+/// The first word that white space ends, outside parentheses and strings, and the rest.
 fn word(s: &str) -> (&str, &str) {
     let mut depth = 0usize;
-    for (i, ch) in s.char_indices() {
+    for (i, ch) in outside_strings(s) {
         match ch {
             '(' | '{' => depth += 1,
             ')' | '}' => depth = depth.saturating_sub(1),
@@ -105,13 +121,10 @@ pub fn parse_event(prog: &Program, s: &str) -> Result<Label, String> {
         let inner = rest.strip_suffix(')').ok_or_else(|| format!("malformed event `{s}`"))?;
         return Ok(Label::Caught(error_value(inner)?));
     }
-    if let Some((c, v)) = s.split_once('!') {
-        return Ok(Label::Out(Symbol::from(c.trim()), value(prog, v)?));
-    }
-    if let Some((c, v)) = s.split_once('?') {
-        return Ok(Label::In(Symbol::from(c.trim()), value(prog, v)?));
-    }
-    Err(format!("`{s}` is not an event"))
+    // The first of the two marks: a string in the value may hold the other.
+    let at = s.find(['!', '?']).ok_or_else(|| format!("`{s}` is not an event"))?;
+    let (c, v) = (Symbol::from(s[..at].trim()), value(prog, &s[at + 1..])?);
+    Ok(if s[at..].starts_with('!') { Label::Out(c, v) } else { Label::In(c, v) })
 }
 
 /// Parses `inspect(φ) = None | Some(v) | Err(e)` at the start of `rest`; returns the
@@ -161,4 +174,31 @@ pub fn parse_script(prog: &Program, src: &str) -> Result<Vec<Item>, String> {
         rest = rest.trim_start();
     }
     Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A string may hold what else separates the parts of a script: the mark of the other kind of
+    /// event, white space, parentheses, an escaped quote.
+    #[test]
+    fn a_string_in_an_event_is_one_piece() {
+        let src = "Ext: a : ch(string), b : ch(string)\nmain = a(x) . b⟨x⟩ . 0\n";
+        let prog = streamlog_syntax::load_formal(src).unwrap();
+        for event in
+            ["a?\"hi!\"", "b!\"who?\"", "a?\"!?\"", "b!\"?!\"", "a?\"two (words!\"", "b!\"a\\\"} b\""]
+        {
+            let script = parse_script(&prog, &format!("{event} ✓")).unwrap();
+            let read: Vec<String> = script.iter().map(ToString::to_string).collect();
+            assert_eq!(read, [event, "✓"]);
+            assert!(matches!(
+                (&script[0], event.starts_with('a')),
+                (Item::Event(Label::In(..)), true) | (Item::Event(Label::Out(..)), false)
+            ));
+        }
+        let script = parse_script(&prog, "in(a, \"x) y\") b!\"z\"").unwrap();
+        assert!(matches!(&script[..], [Item::In(..), Item::Event(Label::Out(..))]), "{script:?}");
+        assert!(parse_script(&prog, "a").is_err_and(|e| e.contains("is not an event")));
+    }
 }
