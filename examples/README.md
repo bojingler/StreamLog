@@ -1,5 +1,8 @@
 # Example programs
 
+New to StreamLog? The [first steps](../docs/guides/first-steps.md) lead to these programs and
+explain how several of them are built.
+
 The programs that release 0.2 names (ROADMAP, *0.2 — First programs*): the classics of
 logic and concurrent programming, written in StreamLog as it is. Each file states in its
 `% events:` line what every run must show, with its inputs in `% input:` lines, and

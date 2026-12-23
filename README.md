@@ -47,7 +47,8 @@ path(X, Y) :- edge(X, Z), path(Z, Y).
 main :- S = @gpu all(Y : path(a, Y)), report ! S.
 ```
 
-Both syntaxes are defined in [`docs/syntax.md`](docs/syntax.md).
+Both syntaxes are defined in [`docs/syntax.md`](docs/syntax.md). To learn the language by
+writing programs, begin with the [first steps](docs/guides/first-steps.md).
 
 What the language has, each in a line; [`docs/features.md`](docs/features.md) describes them in detail:
 
@@ -494,7 +495,10 @@ cd proofs && lake build
 
 ## Guides and editors
 
-[`docs/guides/`](docs/guides/README.md) takes programmers from a language they know to
+New to logic programming? [First steps](docs/guides/first-steps.md) leads from a first program
+to a small server on TCP, in four parts, and to the programs of `examples/`.
+
+[`docs/guides/`](docs/guides/README.md) also takes programmers from a language they know to
 StreamLog: [Prolog](docs/guides/from-prolog.md), [KL1 and GHC](docs/guides/from-kl1.md),
 [actors](docs/guides/from-actors.md) and [Datalog](docs/guides/from-datalog.md). Each
 gives the idioms of that language with their StreamLog form, or the reason why there is
@@ -573,7 +577,7 @@ the same commit as what they describe.
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
-| `docs/` | What the language and its tools have, in detail (`features.md`); what the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/` for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
+| `docs/` | What the language and its tools have, in detail (`features.md`); what the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/`, the first steps and the guides for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |
 | `editors/` | Syntax highlighting: TextMate grammars of both syntaxes, as an extension that Visual Studio Code loads from the directory |
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |

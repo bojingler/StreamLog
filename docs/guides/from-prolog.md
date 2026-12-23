@@ -141,6 +141,8 @@ aggregate (stratification). A test for difference needs no negation: `X \== Y`.
 
 ## Where to go next
 
+- [First steps](first-steps.md) if you would rather see the language grow program by
+  program, tasks and servers included.
 - `docs/syntax.md` for the whole language as written, and the skill
   streamlog-programming for idioms and the checker's messages.
 - `streamlog query` to try a predicate on its own before building on it.

@@ -128,6 +128,8 @@ answer. `examples/knowledge/reachability.kl1` is a service built on this.
 
 - The skill streamlog-bulk-queries: when to use which form, what makes a predicate
   eligible, and the devices with their batching.
+- [Knowledge](first-steps-knowledge.md), the third part of the first steps: rules over files,
+  explanations, and a service whose facts change.
 - `examples/knowledge/`: a points-to analysis, an RDFS closure, an authorization check with
   rules that deny, and others, over tables in files.
 - `streamlog explain` to see why an answer holds, and `streamlog plan` to see how the bulk

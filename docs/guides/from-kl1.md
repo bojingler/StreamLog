@@ -171,5 +171,6 @@ main :- once (digit(X), digit(Y), X + Y == 15, X * Y == 56), out ! X, out ! Y.
   tasks, Hamming's problem from three streams, a bank account as a server, a ring and a
   tree of tasks; and with groups and closing channels a publish and subscribe hub and a
   workflow with a deadline.
+- [First steps](first-steps.md), which builds a server up from its first message.
 - The other guides: [from Prolog](from-prolog.md), [from actors](from-actors.md),
   [from Datalog](from-datalog.md).

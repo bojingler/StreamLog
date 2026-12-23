@@ -157,6 +157,8 @@ first counter above is stopped.
 
 ## Where to go next
 
+- [First steps](first-steps.md), whose second and fourth parts build a server from its first
+  message to a program on TCP.
 - The skill streamlog-programming, idiom *A server with one handler per request*, and
   `examples/bank.kl1`, a bank account as a server with clients that deposit at the same
   time.
