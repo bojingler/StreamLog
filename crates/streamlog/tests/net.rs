@@ -107,7 +107,8 @@ fn a_recorded_server_replays_without_a_network() {
 
 /// One program that is both sides: it listens, connects to itself, and talks. Then what is
 /// refused: an address that is not granted, in either direction, one that is none, and a port
-/// where nobody listens any more. The grants are of the command line alone, and a grant that
+/// where nobody listens any more. The listener closes on its own once no task holds it, and nothing
+/// orders that before the next request, so the program asks again until it has. The grants are of the command line alone, and a grant that
 /// is no address is a usage error.
 #[test]
 fn a_program_connects_where_the_run_allows() {
@@ -129,10 +130,15 @@ server(host::link(C, _)) :-
 :- proc refused(+host::link).
 refused(host::no_link(Y)) :- said ! Y.
 refused(host::link(_, _)) :- out ! \"open\".
+:- proc closed(+snd(host::message), +string, +host::link, +int).
+closed(_, _, host::no_link(Y), _) :- said ! Y.
+closed(K, A, host::link(_, _), N) :-
+    if N > 0 then new D : fut(int), host::after(K, 20, D!), wait(D, _), host::connect(K, A, 0, Z), closed(K, A, Z, N - 1)
+    else out ! \"open\".
 :- proc both(+snd(host::message), +host::link).
 both(_, host::no_link(Y)) :- said ! Y.
 both(K, host::link(L, A)) :-
-    spawn client(K, A), host::accept(L, 1500, X), server(X), host::connect(K, A, 0, Z), refused(Z), once local(A, B),
+    spawn client(K, A), host::accept(L, 1500, X), server(X), host::connect(K, A, 0, Z), closed(K, A, Z, 250), once local(A, B),
     out ! B.
 :- pred local(+string, -string).
 local(A, B) :- string::slice(A, 0, 9, B).

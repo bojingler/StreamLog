@@ -26,7 +26,7 @@ A correction release within 0.4. It repairs a false deadlock in programs with gr
 and brings what the work towards Beta has corrected since `0.4.10`: forms that a closed language should not have are
 refused, and the document of the concrete syntax is complete. It has the code of `0.4.21`.
 
-Implements StreamLog Formal Specification v0.13.11. As of `0.4.22`: 540 tests; 385 conformance cases on the parallel
+Implements StreamLog Formal Specification v0.13.11. As of `0.4.22`: 541 tests; 385 conformance cases on the parallel
 runtime, 375 on the reference machine; 7,826 constants in the Lean development (3,766 theorems), on the three standard axioms
 only.
 
@@ -120,6 +120,8 @@ A refusal can be lifted later, and what Beta accepts stays accepted. So these go
   integration on Linux, macOS and Windows.
 - `0.4.20` under Windows 11 with two RTX 5090: the device checks of `opencl`, `cuda`, `cuda:1` and `xpu`, and the conformance cases on
   each. No code of a device has changed since. It is the first run on these cards since `0.3.26`.
+- Two tests asked for an order that nothing promises, and failed once on a busy machine: the place of a `caught(…)` among the
+  lines of a run, and a connection refused at once after the listener was let go of. They ask for what is promised now.
 - The verification of this release itself is in its release notes on GitHub.
 
 ## [0.4.10] - 2026-12-23

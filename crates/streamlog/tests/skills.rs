@@ -262,6 +262,37 @@ fn shows(shown: &[String], printed: &[String]) -> bool {
     }
 }
 
+/// Whether a run printed what the guide shows. A `caught(…)` tells of a failure inside a group, and
+/// often of one that runs beside the program, such as the host's own server: it may come between any
+/// other lines, or after them. All others stand in the order shown.
+fn agrees(shown: &[String], printed: &[String]) -> bool {
+    let parts = |lines: &[String]| {
+        let (mut caught, rest): (Vec<String>, Vec<String>) =
+            lines.iter().cloned().partition(|l| l.starts_with("caught("));
+        caught.sort_unstable();
+        (caught, rest)
+    };
+    let ((shown_caught, shown_rest), (caught, rest)) = (parts(shown), parts(printed));
+    shows(shown, printed) || shown_caught == caught && shows(&shown_rest, &rest)
+}
+
+#[test]
+fn a_caught_failure_may_come_at_another_place() {
+    let lines = |text: &str| text.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let shown = lines("a caught(fail) caught(x) b");
+    for (printed, same) in [
+        ("a caught(fail) caught(x) b", true),
+        ("a caught(fail) b caught(x)", true),
+        ("caught(x) a b caught(fail)", true),
+        ("b caught(fail) caught(x) a", false),
+        ("a caught(fail) b", false),
+        ("a caught(fail) caught(x) caught(x) b", false),
+        ("a caught(fail) caught(y) b", false),
+    ] {
+        assert_eq!(agrees(&shown, &lines(printed)), same, "{printed}");
+    }
+}
+
 #[test]
 fn the_first_steps_print_what_the_guide_shows() {
     let dir = scratch("first-steps");
@@ -283,7 +314,7 @@ fn the_first_steps_print_what_the_guide_shows() {
                 let end = rest.iter().position(|l| l.starts_with("$ ")).unwrap_or(rest.len());
                 let printed = typed(command, &dir);
                 assert!(
-                    shows(&rest[..end], &printed),
+                    agrees(&rest[..end], &printed),
                     "{origin}: $ {command}\nthe guide shows:\n{}\nit prints:\n{}",
                     rest[..end].join("\n"),
                     printed.join("\n")

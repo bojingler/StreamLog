@@ -2112,8 +2112,9 @@ log!"127.0.0.1:7000"
   `host::late`, or `host::ended`.
 - **A link lives as long as some task holds its end.** There is nothing to close: when no
   task holds the end any more, because the last one has let go of it, has ended, failed or
-  been removed with its group, the host closes the socket. What was sent before still
-  arrives. A task that waits for a reply holds the link until it has it.
+  been removed with its group, the host closes the socket. It does so soon and beside the
+  program: a `connect` to the address of a listener that was let go of a moment ago may still
+  give a link, on which nothing comes. What was sent before still arrives. A task that waits for a reply holds the link until it has it.
 - **Time limits.** The number in every request that can wait is a limit in milliseconds; 0
   means none. After it the reply is `host::late`, and nothing is lost: a connection or a
   text that comes later is there for the next request, and a text being sent goes on.

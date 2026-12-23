@@ -393,6 +393,9 @@ log!timed_out("trip 2")
 log!cancelled("hotel")
 ```
 
+The second `caught` tells of the host's own server, which ends beside the program: the line may also come
+later.
+
 **Things to try.** Let the harbour answer a caller who names no port of ours, and keep the
 line. Let the master also restore a ferry. Let a caller ask `from to` and get the quickest
 way: `kv-server.kl1` shows how to take a line apart.
