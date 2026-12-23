@@ -712,7 +712,15 @@ fn spelled(files: &[File], i: usize) -> String {
 mod tests {
     use super::*;
 
-    const DOC: &str = include_str!("../../../docs/syntax.md");
+    /// A text of the repository with the line ends it has there: Git on Windows may check it out with
+    /// CR LF.
+    fn lf(text: &str) -> String {
+        text.replace("\r\n", "\n")
+    }
+
+    fn reference() -> String {
+        lf(include_str!("../../../docs/syntax.md"))
+    }
 
     /// The identifiers of a text, with whether `(` follows.
     fn idents(text: &str) -> Vec<(String, bool)> {
@@ -784,7 +792,7 @@ mod tests {
             let prog = read(src, Syntax::Kl1, 0).unwrap();
             let kept = |n: &str| declared(&prog.items).iter().any(|(d, _)| *d == format!("constructor {n}"));
             let mut checked = 0;
-            for item in src.split("\n:- ").skip(1) {
+            for item in lf(src).split("\n:- ").skip(1) {
                 let item = item.split(".\n").next().unwrap();
                 let names = idents(item);
                 let public_item = match names[0].0.as_str() {
@@ -809,7 +817,8 @@ mod tests {
     /// each search ends.
     #[test]
     fn every_public_predicate_has_a_measure() {
-        let table = DOC.split("**Every search ends**").nth(1).unwrap().split("\n**").next().unwrap();
+        let doc = reference();
+        let table = doc.split("**Every search ends**").nth(1).unwrap().split("\n**").next().unwrap();
         for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
             for item in read(src, Syntax::Kl1, 0).unwrap().items {
                 let SItem::Pred { name, .. } = item else { continue };
@@ -825,7 +834,8 @@ mod tests {
     /// other name that the module declares.
     #[test]
     fn the_reference_lists_the_public_names() {
-        let library = DOC.split("\n## The standard library\n").nth(1).unwrap().split("\n## ").next().unwrap();
+        let doc = reference();
+        let library = doc.split("\n## The standard library\n").nth(1).unwrap().split("\n## ").next().unwrap();
         for ((module, src), public) in MODULES.iter().zip(PUBLIC) {
             let part = library.split(&format!("\n**{module}**")).nth(1).unwrap_or_else(|| panic!("{module}"));
             let part = part.split("\n**").next().unwrap();
