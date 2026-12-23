@@ -84,3 +84,4 @@ import StreamLog.Theorem4v13Inst
 import StreamLog.Track13
 import StreamLog.RegressionC11v13
 import StreamLog.Corollary11v13
+import StreamLog.Lifting13
