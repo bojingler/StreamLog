@@ -410,3 +410,67 @@ fn a_number_with_a_suffix_is_no_program() {
     let src = "pred p : −string\np(x) :- x = \"1e5\" . 0\nmain = 0\n";
     formal(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
 }
+
+/// The looser forms that the parsers took until 0.4.16, by accident, and that no version promises
+/// (decided 2026-12-23): each is refused with what to write, and its neighbours are what they were.
+#[test]
+fn forms_that_were_read_by_accident_are_refused() {
+    let zero = "has a leading zero";
+    let rows = "a table without rows is declared without `rows`";
+    let greek = "cannot name a data type";
+    let receive = "stands without parentheses of its own";
+    for (src, says) in [
+        ("main = 00", zero),
+        ("Ext: out : ch(int)\nmain = out⟨1⟩ . 000", zero),
+        ("Ext: out : ch(int)\nmain = out⟨007⟩ . 0", "without, `7`"),
+        ("Ext: out : ch(int)\nmain = out⟨-00⟩ . 0", zero),
+        ("Ext: out : ch(rat)\nmain = out⟨01/2⟩ . 0", "without, `1/2`"),
+        ("Ext: out : ch(rat)\nmain = out⟨1/02⟩ . 0", "without, `1/2`"),
+        ("table t : −int rows\nmain = 0", rows),
+        ("table t : −int rows (1),\nmain = 0", rows),
+        ("table t : −int row (1), (2),\nmain = 0", rows),
+        ("data φ = a | b\nmain = 0", greek),
+        ("data εx(α) = a(α)\nmain = 0", greek),
+        ("Ext: i : ch(int)\nmain = i((x)) . 0", receive),
+        ("Ext: i : ch(int)\nmain = i(((x))) . 0", receive),
+        ("main = (νc:int, 1) c((x)) . 0", receive),
+    ] {
+        let e = formal(&format!("{src}\n")).expect_err(src);
+        assert!(e.contains(says), "{src}: {e}");
+    }
+    for src in [
+        "main = 0",
+        "Ext: out : ch(int)\nmain = out⟨-0⟩ . out⟨10⟩ . out⟨100⟩ . 0",
+        "Ext: out : ch(rat)\nmain = out⟨0/7⟩ . out⟨10/20⟩ . 0",
+        "Ext: out : ch(int)\nmain = (∃x01:int) x01 = 1 . out⟨x01⟩ . 0",
+        "table t : −int\nmain = 0",
+        "table t : −int rows (1), (2)\nmain = 0",
+        "data geo::φ = a | b\nmain = 0",
+        "data tree(α) = leaf | node(tree(α), α, tree(α))\nmain = 0",
+        "Ext: i : ch(int)\nmain = i(x) . 0",
+        "Ext: i : ch(int)\nproc p : +int\np(x) :- 0\nmain = i(x) . p((x)) . 0",
+    ] {
+        formal(&format!("{src}\n")).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    }
+    let aggregate = "of an aggregate must be a variable";
+    let kl1_with = |body: &str| {
+        format!(":- table t(-int) = {{(1)}}.\n:- pred n(-int).\nn(N) :- {body}.\nmain :- true.\n")
+    };
+    for (src, says) in [
+        (kl1_with("N = count{y | t(y)}"), aggregate),
+        (kl1_with("N = sum{y : int | t(y)}"), aggregate),
+        (kl1_with("N = 07"), zero),
+        (":- data φ = a | b.\nmain :- true.\n".to_string(), greek),
+    ] {
+        let e = kl1(&src).expect_err(&src);
+        assert!(e.contains(says), "{src}: {e}");
+    }
+    for src in [
+        kl1_with("N = count{Y | t(Y)}"),
+        kl1_with("N = sum{Y : int | t(Y)}"),
+        ":- table t(-int) = {}.\nmain :- true.\n".to_string(),
+        ":- table t(-int).\nmain :- true.\n".to_string(),
+    ] {
+        kl1(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    }
+}

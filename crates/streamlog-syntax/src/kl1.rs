@@ -10,7 +10,7 @@
 use crate::anon::is_anonymous;
 use crate::ast::*;
 use crate::lexer::{Diag, Pos, Tok, capacity, lex_file};
-use crate::parser::{MAX_NESTING, Parser, finish, no_includes, starts_operand};
+use crate::parser::{MAX_NESTING, Parser, data_name, finish, no_includes, starts_operand};
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_core::{DataDecl, Infer, Pole, Symbol, Ty, builtin, prelude};
 
@@ -220,7 +220,7 @@ fn action(p: &mut Parser) -> PResult<SAct> {
                         || p.cmp_op().is_some()
                         || matches!(p.peek(), Tok::Plus | Tok::Minus | Tok::Times | Tok::Slash);
                     if !operator {
-                        return Ok(SAct::App(name, es, pos));
+                        return Ok(SAct::App(name, es, pos, false));
                     }
                 }
                 p.restore(save);
@@ -345,7 +345,8 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
     let (kw, kpos) = p.ident()?;
     match kw.as_str() {
         "data" => {
-            let (name, _) = symbol(p, "the data type")?;
+            let (name, npos) = symbol(p, "the data type")?;
+            data_name(&name, npos)?;
             let params = p.data_params()?;
             p.expect(&Tok::Eq)?;
             let mut alts = Vec::new();
@@ -871,7 +872,7 @@ impl Inference<'_> {
                     SAct::Wait(k, x, pos) => binds = Some((x.clone(), self.payload(scope, k, *pos, false))),
                     SAct::Group(_, q, es, _) => self.call(scope, q, es),
                     // In the formal syntax `c(x)` is a receive when `c` is a channel.
-                    SAct::App(f, es, pos) if self.formal && self.is_channel(scope, f) => {
+                    SAct::App(f, es, pos, _) if self.formal && self.is_channel(scope, f) => {
                         match es.as_slice() {
                             [SActual::Term(STerm::Ident(x, _))] => {
                                 binds = Some((x.clone(), self.payload(scope, f, *pos, true)));
@@ -879,7 +880,7 @@ impl Inference<'_> {
                             _ => self.call(scope, f, es),
                         }
                     }
-                    SAct::App(f, es, _) | SAct::Spawn(f, es, _) => self.call(scope, f, es),
+                    SAct::App(f, es, ..) | SAct::Spawn(f, es, _) => self.call(scope, f, es),
                     SAct::Unify(a, b, _) | SAct::Cmp(_, a, b, _) => {
                         let (a, b) = (self.term(scope, a), self.term(scope, b));
                         self.unify(&a, &b);

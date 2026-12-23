@@ -135,7 +135,7 @@ fn the_classic_sudoku_with_51_empty_cells() {
         "000419005",
         "000080079",
     ];
-    let input: String = rows.iter().map(|row| format!("given {row}\n")).collect();
+    let input: String = rows.iter().map(|row| format!("given \"{row}\"\n")).collect();
     let (status, stdout) = run("sudoku.kl1", &input, &[]);
     assert_eq!(status, Some(0));
     let solution = [

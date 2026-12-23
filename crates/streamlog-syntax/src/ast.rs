@@ -123,7 +123,9 @@ pub enum SAct {
     /// `k⟨t ; w̄⟩`, `k` a channel or, with a mark, one of its ends (v0.13)
     Send(String, Option<Pole>, STerm, Vec<SActual>, Pos),
     /// `f(e…)`: a receive `k(x)`, a procedure call or a pure call, decided by what `f` is.
-    App(String, Vec<SActual>, Pos),
+    /// `f(ē)`: a call, or a receive `k(x)` if `f` is a channel. The flag says that the first actual
+    /// begins with a parenthesis: `p((x))` is a call, and `k((x))` is no receive.
+    App(String, Vec<SActual>, Pos, bool),
     /// An explicit receive `k(x ; ȳ)`: the KL1 front-end writes receives unambiguously, and
     /// the formal syntax with an end or with capabilities (v0.13).
     Recv(String, Option<Pole>, String, Vec<String>, Pos),

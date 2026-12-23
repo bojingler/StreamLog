@@ -18,6 +18,31 @@ file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `0.4.17` implements specification SPEC-0417. It refuses, before Beta, the forms
+that the parsers read by accident: a refusal can be lifted later, and what is accepted then stays.
+
+### Changed (0.4.17)
+
+- **Specification v0.13.10**, by its author, says in §6 what the later check for deadlocks answers: "free of
+  deadlock" means that no run ends in `δ`, runs with failures included. No rule changes.
+- **Refused now**, each with a message that says what to write:
+  - a numeral with a leading zero, in a program and in an input line: `main = 00`, `007`, `01/2`. Table files and
+    `string::to_int` still read them. `examples/sudoku.kl1` takes its rows as strings therefore;
+  - `rows` with no row after it, and a comma after the last row. A table without rows is declared without
+    the word;
+  - a receive with parentheses around its variable, `c((x))`;
+  - a data type with a name such as `φ`, which is a type parameter wherever a type stands;
+  - in the KL1 syntax, an aggregate over a name in small letters, `count{y | p(y)}`;
+  - a JSON object that has a member twice: an input line of `--io json` is skipped with a message, a table file
+    is refused.
+- **The replay of programs without ends, groups or capabilities in messages** takes time in proportion to the
+  record too, and no longer with its square: a record of 84,007 steps in 0.6 s instead of 91 s (one run each on an
+  Apple M4 Max, not a timed run).
+
+### Verified (0.4.17)
+
+- VERIFIED-0417
+
 Version `0.4.16` (2026-12-23) implements specification v0.13.9. It repairs a false deadlock in programs with
 groups, and the replay of long records takes far less time and memory.
 

@@ -42,6 +42,7 @@ core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The re
   is a division: `3 / 4`, `x/2`. Decimals are no literals: write `3/2`, not `1.5`. In the
   formal syntax write `1 . 0`, with a space, to end the process after a number (`1.0` is refused).
   Between a number and a word stands a space: `1 then`; `1then`, `1e5` and `1_000` are refused.
+  No leading zeros: `7`, not `007` (an input line `c?007` is refused too).
 - Operators: `+ - * /`, `div`, `mod` (not reserved: only operators between two operands),
   comparisons `< =< > >= == \==` and `≤ ≥ ≠`, and `[ ]` for lists.
 - Type parameters: `α`, `β` (a lower-case Greek identifier in a type) or `'a`; name-free

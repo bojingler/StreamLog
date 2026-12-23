@@ -589,6 +589,7 @@ impl<'a> JsonReader<'a> {
                 }
                 self.bump();
                 let mut members = Vec::new();
+                let mut keys = std::collections::HashSet::new();
                 self.ws();
                 if self.peek() == Some(b'}') {
                     self.bump();
@@ -602,6 +603,10 @@ impl<'a> JsonReader<'a> {
                             )));
                         }
                         let key = self.string()?;
+                        // Readers differ on which of the two counts, so neither does.
+                        if !keys.insert(key.clone()) {
+                            return Err(self.error(format!("the member `{key}` occurs twice in one object")));
+                        }
                         self.ws();
                         if self.peek() != Some(b':') {
                             return Err(
@@ -1157,6 +1162,7 @@ mod tests {
             ("{\"rows\": []}", 1, 1),
             ("[[01, \"a\"]]", 1, 4),
             ("[[1, \"\\ud800\"]]", 1, 7),
+            ("[[1, {\"rat\": \"1/2\", \"\\u0072at\": \"1/3\"}]]", 1, 31),
         ] {
             let e = json_rows(text, &cols, 0).unwrap_err();
             assert_eq!(e.pos.map(|p| (p.line, p.col)), Some((line, col)), "{text}: {}", e.msg);

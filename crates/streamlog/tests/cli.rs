@@ -364,7 +364,7 @@ fn the_version_names_the_build() {
     let version = env!("CARGO_PKG_VERSION");
     let stage = if version.starts_with("0.") { "(alpha)" } else { "(" };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.9"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.10"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }
@@ -1100,7 +1100,9 @@ fn events_and_inputs_cross_the_boundary_as_json_on_both_machines() {
          P₀ = outr⟨1/3⟩ . outs⟨\"a \\\"quoted\\\" line\"⟩ . outl⟨cons(1, cons(2, nil))⟩ .\n\
          \x20    outo⟨std::failed(std::poisoned(std::fail))⟩ . ask(x) . outr⟨x⟩ . (1 = 2) . 0\n",
     );
-    let input = "not json\n{\"channel\": \"ask\", \"value\": \"x\"}\n{\"channel\": \"ask\", \"value\": {\"rat\": \"7/3\"}}\n";
+    let input = "not json\n{\"channel\": \"ask\", \"value\": \"x\"}\n\
+                 {\"channel\": \"ask\", \"value\": 1, \"value\": 2}\n\
+                 {\"channel\": \"ask\", \"value\": {\"rat\": \"7/3\"}}\n";
     let expected = "{\"channel\": \"outr\", \"value\": {\"rat\": \"1/3\"}}\n\
                     {\"channel\": \"outs\", \"value\": \"a \\\"quoted\\\" line\"}\n\
                     {\"channel\": \"outl\", \"value\": [1, 2]}\n\

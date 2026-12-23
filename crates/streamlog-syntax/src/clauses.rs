@@ -318,7 +318,7 @@ impl Idents for SAct {
                     }
                 }
             }
-            SAct::App(callee, es, _) | SAct::Spawn(callee, es, _) => {
+            SAct::App(callee, es, ..) | SAct::Spawn(callee, es, _) => {
                 f(callee);
                 for e in es {
                     match e {

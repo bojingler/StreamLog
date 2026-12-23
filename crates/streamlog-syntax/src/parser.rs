@@ -50,6 +50,20 @@ pub(crate) fn is_greek(name: &str) -> bool {
     name.chars().next().is_some_and(|c| ('α'..='ω').contains(&c))
 }
 
+/// A data type has no name that is read as a type parameter wherever a type stands: a value of a
+/// type declared as `φ` could be sent nowhere.
+pub(crate) fn data_name(name: &str, pos: Pos) -> PResult<()> {
+    if !is_greek(name) {
+        return Ok(());
+    }
+    Err(Diag::at(
+        pos,
+        format!(
+            "`{name}` cannot name a data type: a name that begins with a small Greek letter is a type parameter where a type stands (§1.9)"
+        ),
+    ))
+}
+
 impl Parser {
     pub(crate) fn new(toks: Vec<Token>) -> Parser {
         let mut preds = std::collections::BTreeSet::new();
@@ -593,6 +607,14 @@ impl Parser {
         if !self.eat(&Tok::Bar) {
             loop {
                 let (z, zpos) = self.ident()?;
+                if !typed && !crate::kl1::is_variable(&z) {
+                    return Err(Diag::at(
+                        zpos,
+                        format!(
+                            "the tuple variable `{z}` of an aggregate must be a variable: it starts with an upper-case letter or `_`"
+                        ),
+                    ));
+                }
                 let ty = if self.eat(&Tok::Colon) {
                     Some(self.ty()?)
                 } else if typed {
@@ -775,9 +797,10 @@ impl Parser {
                 self.expect(&Tok::RParen)?;
                 return Ok(SAct::Recv(name, end, x, ys, pos));
             }
+            let parenthesis = self.peek() == &Tok::LParen;
             let es = self.actuals()?;
             self.expect(&Tok::RParen)?;
-            return Ok(SAct::App(name, es, pos));
+            return Ok(SAct::App(name, es, pos, parenthesis));
         }
         if end.is_some() {
             return Err(
@@ -938,7 +961,8 @@ impl Parser {
             && matches!(self.peek_at(2), Tok::Eq | Tok::LParen)
         {
             self.bump();
-            let (name, _) = self.ident()?;
+            let (name, npos) = self.ident()?;
+            data_name(&name, npos)?;
             let params = self.data_params()?;
             self.expect(&Tok::Eq)?;
             let mut alts = Vec::new();
@@ -993,8 +1017,15 @@ impl Parser {
                     _ => {
                         let mut rows = Vec::new();
                         if self.eat_kw("rows") || self.eat_kw("row") {
-                            while self.peek() == &Tok::LParen {
-                                self.bump();
+                            // At least one row, and none missing after a comma: a table without
+                            // rows is declared without the word.
+                            loop {
+                                if !self.eat(&Tok::LParen) {
+                                    return Err(self.error(format!(
+                                        "expected a row `(…)`, found {}: a table without rows is declared without `rows`, and no comma follows the last row",
+                                        self.peek()
+                                    )));
+                                }
                                 rows.push(self.term_list()?);
                                 self.expect(&Tok::RParen)?;
                                 if !self.eat(&Tok::Comma) {

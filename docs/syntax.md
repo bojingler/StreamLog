@@ -103,7 +103,7 @@ version may take*).
 - An **integer** literal is a sequence of the digits `0` to `9`. Where a term may begin, a sign
   `-` before it is part of the literal, even with a space: `-3` and `- 3` are the same literal
   (*Operators and lists*). Integers have no size limit (§1.2): `18446744073709551616` is a
-  literal like any other, and `007` is `7`.
+  literal like any other, and `007` is refused (*Restrictions*).
 - A **rational** literal `n/d` is one token: digits, a slash and digits that are not zero,
   with no space in between, and a sign as for integers (§1.2). It denotes the quotient:
   `2/4` is the value `1/2`, and `4/2` is the value `2`, of type `rat`. `1/0` is not a
@@ -330,7 +330,8 @@ Notes.
   program of v0.12 keeps its meaning.
 - **Operators** stand only where their calls have a place (*Operators and lists*): not in
   a clause head, a set value, a table row, or the template or destination of an all form.
-- **Tables.** The rows follow the signature; a table without `rows` is empty. A cell is a
+- **Tables.** The rows follow the signature; a table without `rows` is empty.
+  After `rows` stands at least one row, and no comma after the last. A cell is a
   literal, with its sign, or a constant (`nil` and `none` included): no variable, and no
   constructor with arguments, list or set. Rows are a set:
   their order in the file has no meaning (§1.6). A table may also read rows from a file,
@@ -788,6 +789,14 @@ main :- (out ! 1 | out ! 2), out ! 3.
   `1e5`, `1_000`. It was read as two words, which would have closed the way for numerals with an
   exponent, a base, a unit or separated digits. Write a space between the two. `x1then` is a name.
   The specification speaks of a letter; `_` is refused by this syntax, where a name can begin with it.
+- **A numeral has no leading zero**, except `0` itself (since 0.4.17): `00`, `007`, `01/2` and `1/02` are
+  refused, in a program and in an input line. `-0` is `0`. The cells of a table file (*Formats*) and
+  `string::to_int` read digits that others wrote, and take leading zeros.
+- **A data type has no name that begins with a small Greek letter** (since 0.4.17): where a type stands,
+  such a name is a type parameter (§1.9), so nothing could have the declared type. A qualified name may
+  have one after the `::`.
+- **A receive binds a variable without parentheses of its own** (since 0.4.17): `c(x)`, and not `c((x))`.
+  In a call, `p((x))` is `p(x)`.
 - **The names of the prelude are reserved** (§1.1, §1.9): `list`, `option` and `pair` are
   not names of declared data types, and `nil`, `cons`, `none`, `some` and `pair` are not
   declared as constants, constructors, predicates or procedures. Data type names and type
@@ -1325,8 +1334,8 @@ row cannot be written tab-separated: the empty string as its only cell, which re
 line. JSON and JSON Lines hold it.
 
 **Decimals are read exactly.** A decimal is written as a JSON number is, `-? digits
-(. digits)? ([eE] [+-]? digits)?`, in both formats (leading zeros allowed, as in a
-numeral; `.5`, `5.` and `+5` are not decimals). Its value is the rational it denotes,
+(. digits)? ([eE] [+-]? digits)?`, in both formats (in a tab-separated file with leading
+zeros, unlike a numeral of a program; `.5`, `5.` and `+5` are not decimals). Its value is the rational it denotes,
 not a floating-point approximation: `12.50` is 25/2, `0.1` is 1/10, `1.5e3` is 1500, and
 `0.1 + 0.2 = 0.3` holds of the values read. A fixed-point decimal is such a rational, so
 `rat` holds every one of them. At an `int` column a decimal is accepted only if its
@@ -1342,7 +1351,8 @@ or, for a rational without a finite decimal expansion, the object `{"rat": "1/3"
 a `string` column is a JSON string, with its escapes; a surrogate
 pair `\ud83d\ude00` is one character, and a surrogate without its partner is an error. A
 cell of a data-type column is a JSON string naming a constant. `null`, `true`, `false`,
-arrays and other objects are no cells. In JSON Lines a line of white space only is no
+arrays and other objects are no cells. An object with the same member twice is an error, since
+readers of JSON differ on which of the two counts. In JSON Lines a line of white space only is no
 row. Arrays and objects nest at most 1,000 levels deep, so a file cannot exhaust the
 stack.
 
@@ -2138,7 +2148,8 @@ a data type, and `0.25` and `{"rat": "1/4"}` are the same input for a `rat` chan
 strings are read as in a JSON table file (*Formats*): `5.0` and `1e2` are integers, `2.5` is
 none; a `rat` channel takes no string. A list may also be written with its constructors,
 `{"cons": [1, "nil"]}`, and `null`, `true` and `false` are no values. The members may stand in
-either order; members of other names are ignored, so an input line of `--trace`, with its
+either order, each once (a line that has a member twice is skipped with a message, since 0.4.17);
+members of other names are ignored, so an input line of `--trace`, with its
 `"input": true`, can be given back as it is. A line that is not such an object, names no
 environment channel, or carries a value of another type is reported on standard error and
 skipped, as a line of text is. Blank lines and lines starting with `%` are skipped. In a string
@@ -2538,7 +2549,7 @@ version is 0), the commit it was built from, the specification it implements, an
 devices built in, for example:
 
 ```text
-streamlog 0.4.16 (alpha), commit 349dc31, specification v0.13.9
+streamlog 0.4.16 (alpha), commit 349dc31, specification v0.13.10
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

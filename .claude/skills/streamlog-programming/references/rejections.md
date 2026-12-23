@@ -111,6 +111,11 @@ The checker knows these forms, and `streamlog run` and `streamlog ref run` run t
 | `` `set` is a built-in type, and its name is reserved: a data type cannot have it (§1.1) `` | a data type called `set`, `ch`, `snd`, `rcv`, `fut`, `prom`, `int`, `rat` or `string` | another name for the type; a predicate, a constant or a variable may have the name |
 | `` `1.0` is not a number here: a rational is written as a fraction, such as `3/2` … `` | a decimal, or in the formal syntax a number and the end of the process written together | `3/2` for the number; `1 . 0` for the end |
 | `` `1then` is neither a number nor a name: put a space between the two, `1 then` (§1.1) `` | a number directly followed by a letter or `_` (`1e5`, `2x`, `1_000`) | a space before the word; numbers have no exponent, unit or separator |
+| `` `007` has a leading zero: a numeral is written without, `7` `` | a padded number, in a program or an input line | `7`; keep a code such as `007` as a string |
+| `` expected a row `(…)`, found …: a table without rows is declared without `rows`, and no comma follows the last row `` | `rows` with nothing after it, or a comma after the last row | drop the word, or the comma |
+| `` a receive binds a variable, which stands without parentheses of its own: `c(x)` `` | `c((x))` | `c(x)` |
+| `` `φ` cannot name a data type: a name that begins with a small Greek letter is a type parameter … `` | `data φ = …` | a name in Latin letters |
+| `` the tuple variable `y` of an aggregate must be a variable … `` (KL1) | `count{y \| p(y)}` | `count{Y \| p(Y)}` |
 | `` `row` is a reserved word (§1.1) ``, or `the name bound by new … must be a variable` | a reserved word used as a name: `row`, `rows`, `main`, `data`, `table`, `wait` and the others listed in [syntax.md](syntax.md), *Restrictions* (natural names in grid programs) | another name: `line`, `Rows` |
 | `1/0 is not a literal` | a rational literal with denominator zero | `rat::make(n, d, q)` divides at run time and has no answer for `d = 0` |
 | `1/2 has type rat, expected int` | a rational literal, `4/2` included, where an `int` is needed | the types stay apart: `rat::floor`, `rat::num`, or an `int` literal |

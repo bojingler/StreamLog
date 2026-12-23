@@ -371,7 +371,7 @@ through the control room and the laboratory.
 The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
 each push after it raises the last number until `0.5.0`. Two of them are releases too: `0.4.7`, 0.4
 with TCP, and `0.4.10`, the same with a crash repaired. The specification has versions of
-its own and is at v0.13.9 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
+its own and is at v0.13.10 (2026-12-23, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
 depth-first search fixed as the meaning of the forms that search, a rule for what a later
 version may take from a program, and one for library modules and their open types):
 channels that close, promises carried by messages, and groups of tasks that report one
@@ -544,8 +544,7 @@ What 0.4 leaves:
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
 - **Tools.** The replay copies and validates the whole state at every step, so it is slow for
-  programs with many live tasks; for programs without v0.13's features its time still grows with
-  the square of the record. `explain` cannot take a relation as a literal,
+  programs with many live tasks. `explain` cannot take a relation as a literal,
   so what an agent decided on a set it held cannot be explained from the command line.
 - **Engines**, all after 1.0 by the owner's decision (*Engines that scale*). A GPU device
   launches one kernel at a time and waits for it, so a larger GPU hardly shortens a large

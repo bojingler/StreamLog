@@ -69,7 +69,9 @@ pub(crate) fn ask(text: &str, syntax: Syntax, file: u32, context: &[SItem]) -> R
     let vars: Vec<String> = query_vars(&ctx, &cond).into_iter().filter(|v| v != "_").collect();
     let body = cond.atoms.iter().rev().fold(SProc::Nil, |rest, atom| {
         let act = match atom.clone() {
-            SAtom::Call(q) => SAct::App(q.pred, q.args.into_iter().map(SActual::Term).collect(), q.pos),
+            SAtom::Call(q) => {
+                SAct::App(q.pred, q.args.into_iter().map(SActual::Term).collect(), q.pos, false)
+            }
             SAtom::Cmp(op, a, b, pos) => SAct::Cmp(op, a, b, pos),
             SAtom::Eq(a, b, pos) => SAct::Unify(a, b, pos),
         };

@@ -502,7 +502,7 @@ impl Lower {
                     let (a, b) = (self.term(a, Ctx::Pure)?, self.term(b, Ctx::Pure)?);
                     Ok(Goal::Unify(a, b, Box::new(self.goal(rest)?)))
                 }
-                SAct::App(pred, es, pos) => {
+                SAct::App(pred, es, pos, _) => {
                     let mut args = Vec::new();
                     for e in es {
                         match e {
@@ -675,12 +675,18 @@ impl Lower {
                     ),
                 ));
             }
-            SAct::App(f, es, pos) => {
+            SAct::App(f, es, pos, parenthesis) => {
                 let is_position =
                     self.lookup(f).is_some() || self.globals.get(f.as_str()) == Some(&Global::Ext);
                 if is_position {
                     // A receive `k(x)`.
                     return match es.as_slice() {
+                        [SActual::Term(STerm::Ident(x, xpos))] if *parenthesis => Err(Diag::at(
+                            *xpos,
+                            format!(
+                                "a receive binds a variable, which stands without parentheses of its own: `{f}({x})`"
+                            ),
+                        )),
                         [SActual::Term(STerm::Ident(x, xpos))] => {
                             let k = self.position(f, *pos)?;
                             Ok(Action::Recv(k, self.bind_var(x, *xpos)?, Vec::new()))
@@ -1175,7 +1181,7 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
 fn act_pos(act: &SAct) -> Pos {
     match act {
         SAct::Send(.., pos)
-        | SAct::App(.., pos)
+        | SAct::App(_, _, pos, _)
         | SAct::Recv(.., pos)
         | SAct::Unify(.., pos)
         | SAct::Bind(.., pos)

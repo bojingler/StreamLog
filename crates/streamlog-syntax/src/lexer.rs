@@ -242,6 +242,17 @@ fn no_suffix(chars: &[char], i: usize, number: &str, pos: Pos) -> Result<(), Dia
     ))
 }
 
+/// A numeral has no leading zero, except `0` itself: `007` and `1/02` are no text of the language, so
+/// that `main = 00` is no second way to write the end of a process and a later version may give such
+/// digits a meaning. `shown` is the number without them.
+fn no_leading_zero(numerals: &[&str], shown: &dyn Fn() -> String, pos: Pos) -> Result<(), Diag> {
+    if !numerals.iter().any(|n| n.len() > 1 && n.starts_with('0')) {
+        return Ok(());
+    }
+    let written = numerals.join("/");
+    Err(Diag::at(pos, format!("`{written}` has a leading zero: a numeral is written without, `{}`", shown())))
+}
+
 /// Splits source text into tokens. `%` starts a comment that runs to the end of the line.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     lex_file(src, 0)
@@ -360,11 +371,13 @@ fn lex_collecting(
                         ),
                     ));
                 }
+                no_leading_zero(&[&s, &ds], &|| format!("{n}/{d}"), pos)?;
                 no_decimal(&chars, i, &format!("{s}/{ds}"), pos)?;
                 no_suffix(&chars, i, &format!("{s}/{ds}"), pos)?;
                 out.push(Token { tok: Tok::Rat(n, d), pos, end: Pos { line, col, file } });
                 continue;
             }
+            no_leading_zero(&[&s], &|| n.to_string(), pos)?;
             no_decimal(&chars, i, &s, pos)?;
             no_suffix(&chars, i, &s, pos)?;
             out.push(Token { tok: Tok::Int(n), pos, end: Pos { line, col, file } });

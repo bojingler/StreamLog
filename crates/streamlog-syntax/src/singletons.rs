@@ -98,7 +98,7 @@ impl Counter<'_> {
                     }
                 }
             }
-            SAct::App(f, es, pos) | SAct::Spawn(f, es, pos) => {
+            SAct::App(f, es, pos, _) | SAct::Spawn(f, es, pos) => {
                 // In the formal syntax a receive `c(x)` is written as a call.
                 self.occurs(f, *pos);
                 for e in es {

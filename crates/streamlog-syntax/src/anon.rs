@@ -108,7 +108,7 @@ impl Renamer {
                 Self::not_here(q, *pos, "called")?;
                 self.actuals(es)?;
             }
-            SAct::App(f, es, pos) | SAct::Spawn(f, es, pos) => {
+            SAct::App(f, es, pos, _) | SAct::Spawn(f, es, pos) => {
                 Self::not_here(f, *pos, "called or received from")?;
                 self.actuals(es)?;
             }
