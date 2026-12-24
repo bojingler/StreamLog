@@ -128,6 +128,14 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
 - **The memory limit costs less.** Since `0.3.38` every allocation and release looked at two values of its thread; it
   is one now. The queens need 8 % fewer instructions, the ring 6 %, and the tree of tasks 11 % with both changes.
 
+### Fixed (after 1.0.0-beta.2)
+
+- **What a program sent still arrives when it lets go of a connection, also to a slow reader.** `docs/syntax.md` says so, but
+  the rest was cut off a second after the connection was let go of, and half a second after the end of the program, while the
+  other side was still reading. That happened after a `send` that had come back with `host::late`, or that nobody waited for. Now it
+  goes on as long as the other side takes something within five seconds, and the program ends when all is sent. A
+  run that is told to end (SIGTERM, Ctrl-C) still ends within half a second. The fault is in every version since `0.4.4`.
+
 Version `1.0.0-beta.2` (2026-12-24) changes nothing in the language: every program means what it meant. It mends
 what the evaluation of the skills and the guide for newcomers had found missing in the tools and in the library, and
 Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.

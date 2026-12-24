@@ -2188,7 +2188,9 @@ log!"127.0.0.1:7000"
   task holds the end any more, because the last one has let go of it, has ended, failed or
   been removed with its group, the host closes the socket. It does so soon and beside the
   program: a `connect` to the address of a listener that was let go of a moment ago may still
-  give a link, on which nothing comes. What was sent before still arrives. A task that waits for a reply holds the link until it has it.
+  give a link, on which nothing comes. What was sent before still arrives, however long the other side
+  takes over it, also after the end of the program, which waits for that; it is given up when the other
+  side takes nothing for five seconds, or when the run is told to end (SIGTERM, Ctrl-C). A task that waits for a reply holds the link until it has it.
 - **Time limits.** The number in every request that can wait is a limit in milliseconds; 0
   means none. It counts from the request on: for `receive_line` it is the time for the whole line,
   however often a piece of it comes. After it the reply is `host::late`, and nothing is lost: a

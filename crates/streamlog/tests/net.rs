@@ -216,7 +216,8 @@ main :- host::start(K), host::args(K, As), once count(As, N),
 
 /// Much text in both directions. A program that does not receive holds its sender back: of
 /// 32 MiB the test cannot send all before the program begins to receive. Everything arrives,
-/// and what the program sends arrives as well, though the test begins to read late.
+/// and what the program sends arrives as well, though the test begins to read late and takes
+/// its time: the program has let go of the connection by then and has ended.
 #[test]
 fn much_text_is_held_back_and_arrives_whole() {
     let file = in_turn(
@@ -253,12 +254,44 @@ more(Y, C, N) :- if host::text(T) = Y, string::length(T, M) then whole(C, N + M)
     // Nobody reads: the system does not take 32 MiB in time, but they are on their way,
     // also when the program lets go of the connection.
     assert_eq!(server.line(), "said!host::late");
+    let began = Instant::now();
     let mut all = String::new();
-    client.0.read_to_string(&mut all).unwrap();
+    while Read::by_ref(&mut client.0).take(MUCH as u64 / 16).read_to_string(&mut all).unwrap() > 0 {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     assert_eq!(all.len(), MUCH);
+    assert!(began.elapsed() > Duration::from_secs(3));
     assert!(all.lines().all(|l| l == "0123456789abcde"));
     let (status, _, told) = server.end();
     assert_eq!(status, Some(0), "{told}");
+}
+
+/// A run that is told to end does not wait for a side that takes nothing of what was sent to it,
+/// neither for the five seconds after which that is given up nor for ever.
+#[cfg(unix)]
+#[test]
+fn a_run_that_is_told_to_end_does_not_wait_for_a_side_that_does_not_read() {
+    let file = in_turn(
+        "net-told.kl1",
+        "turn(C) :- host::receive_line(C, 0, Y), said ! Y, once doubled(\"0123456789abcdef\", 21, T),
+    host::send(C, T, 50, Y1), said ! Y1.
+",
+    );
+    for way in &WAYS[..2] {
+        let mut server = Server::start(way, &file, &["--", "2"]);
+        let mut deaf = server.client();
+        deaf.say("much\n");
+        assert_eq!(server.line(), "said!host::text(\"much\")");
+        assert_eq!(server.line(), "said!host::late");
+        let began = Instant::now();
+        let id = server.child.id().to_string();
+        assert!(std::process::Command::new("kill").args(["-TERM", &id]).status().unwrap().success());
+        let (status, _, told) = server.end();
+        let took = began.elapsed();
+        assert_eq!(status, Some(4), "{way:?}: {told}");
+        assert!(took < Duration::from_secs(4), "{way:?}: {took:?}");
+        drop(deaf);
+    }
 }
 
 /// Other sides that never close: when the program has let go of a connection, its place is

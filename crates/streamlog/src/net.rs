@@ -29,13 +29,17 @@ const LINE: usize = 65_536;
 /// greatest length and its end, a character having at most four bytes.
 const LINE_BYTES: usize = 4 * LINE + 8;
 
-/// How long a link that was hung up may take to send what was still to be sent, and then how
-/// long to wait for the other side to finish, before its socket is closed regardless.
+/// How long the other side of a link that was hung up may take nothing of what is still to be sent,
+/// before the rest is given up. Not less: the system says that there is room again only when a good
+/// part of its buffer has gone, which takes seconds on a slow line.
+const STALLED: Duration = Duration::from_secs(5);
+/// How long to wait then for the other side to finish, before the socket is closed regardless.
 const LINGER: Duration = Duration::from_secs(1);
 /// How much is written to a connection at a time.
 const WRITE: usize = 64 << 10;
 
-/// How long the end of a run waits for its connections to close.
+/// How long the end of a run waits for its connections to close, once all is sent, or once the run was
+/// told to end.
 const AT_THE_END: Duration = Duration::from_millis(500);
 
 /// The connections open at a time, unless `--max-connections` says otherwise.
@@ -214,6 +218,8 @@ pub struct Inbox {
     closing: bool,
     /// The writer has written all, and said so to the other side.
     written: bool,
+    /// How many pieces the system has taken from the writer.
+    pieces: usize,
 }
 
 /// What a receive asks for: what has come, or a whole line.
@@ -370,8 +376,15 @@ enum Link {
 /// Links that were hung up and have not closed yet.
 #[derive(Default)]
 struct Closing {
-    count: Mutex<usize>,
+    count: Mutex<Count>,
     changed: Condvar,
+}
+
+/// How many links are being closed, and how many of them have something to send yet.
+#[derive(Default)]
+struct Count {
+    open: usize,
+    sending: usize,
 }
 
 /// A reply that is ready: the number of its request, and the reply as the program reads it.
@@ -632,7 +645,10 @@ impl Net {
         match self.links.remove(request) {
             None => Vec::new(),
             Some(Link::Listener(l)) => {
-                self.close(move |_| l.shared.close());
+                self.close(move |sent| {
+                    sent();
+                    l.shared.close();
+                });
                 l.accepts.into_iter().map(ended).collect()
             }
             Some(Link::Connection(c)) => {
@@ -641,47 +657,57 @@ impl Net {
                 conn.changed.notify_all();
                 // Without its orders the writer writes what is left, and ends.
                 drop(writer);
-                self.close(move |linger| conn.close(linger));
+                self.close(move |sent| conn.close(sent));
                 receives.into_iter().map(|(r, _)| r).chain(sends).map(ended).collect()
             }
         }
     }
 
-    /// Closes a link on a thread of its own, since it may take a while.
-    fn close(&self, how: impl FnOnce(Duration) + Send + 'static) {
-        let closing = self.closing.clone();
-        *lock(&closing.count) += 1;
-        let done = move || {
-            *lock(&closing.count) -= 1;
+    /// Closes a link on a thread of its own, since it may take a while. `how` calls what it is given
+    /// when nothing is left to send.
+    fn close(&self, how: impl FnOnce(&dyn Fn()) + Send + 'static) {
+        fn less(closing: &Closing, open: usize, sending: usize) {
+            let mut count = lock(&closing.count);
+            count.open -= open;
+            count.sending -= sending;
             closing.changed.notify_all();
-        };
-        let counted = self.closing.clone();
-        if spawn(move || {
-            how(LINGER);
-            done();
-        })
-        .is_err()
+        }
         {
+            let mut count = lock(&self.closing.count);
+            count.open += 1;
+            count.sending += 1;
+        }
+        let closing = self.closing.clone();
+        let started = spawn(move || {
+            how(&|| less(&closing, 0, 1));
+            less(&closing, 1, 0);
+        });
+        if started.is_err() {
             // No thread to be had: the end of the process closes what is left.
-            *lock(&counted.count) -= 1;
+            less(&self.closing, 1, 1);
         }
     }
 }
 
-/// The end of a run: every link is hung up, and what was sent has a moment to arrive.
+/// The end of a run: every link is hung up, and what was sent still arrives. A run that was told to end
+/// does not wait for that.
 impl Drop for Net {
     fn drop(&mut self) {
         for link in self.links.keys().cloned().collect::<Vec<_>>() {
             self.hang_up(&link);
         }
-        let until = Instant::now() + AT_THE_END;
+        let mut until = Instant::now() + AT_THE_END;
         let mut count = lock(&self.closing.count);
-        while *count > 0 {
+        while count.open > 0 {
+            if count.sending > 0 && streamlog_signal::asked().is_none() {
+                until = Instant::now() + AT_THE_END;
+            }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return;
             }
-            let wait = self.closing.changed.wait_timeout(count, left);
+            // Not the whole time at once: a signal wakes nobody here.
+            let wait = self.closing.changed.wait_timeout(count, left.min(AT_THE_END / 5));
             count = wait.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
@@ -863,7 +889,13 @@ fn write_all(conn: &Conn, orders: &Receiver<ToWrite>, to: &Arrivals, link: &str)
             // though nobody reads: a send would be done at once, and all of the text in the
             // system's memory.
             ToWrite::Text(request, text) => {
-                (request, text.chunks(WRITE).try_for_each(|piece| (&conn.stream).write_all(piece)))
+                let write = |piece: &[u8]| {
+                    (&conn.stream).write_all(piece)?;
+                    lock(&conn.inbox).pieces += 1;
+                    conn.changed.notify_all();
+                    Ok(())
+                };
+                (request, text.chunks(WRITE).try_for_each(write))
             }
             ToWrite::Finish(request) => {
                 let done = conn.stream.shutdown(Shutdown::Write);
@@ -885,14 +917,19 @@ fn write_all(conn: &Conn, orders: &Receiver<ToWrite>, to: &Arrivals, link: &str)
 }
 
 impl Conn {
-    /// Closes a connection that was hung up: once what was to be sent is sent, and the other
-    /// side has finished as well, or has had time to. A socket closed while text from the
-    /// other side is unread would lose what was sent last.
-    fn close(&self, linger: Duration) {
-        for done in [|i: &Inbox| i.written, |i: &Inbox| i.end.is_some()] {
-            let until = Instant::now() + linger;
+    /// Closes a connection that was hung up: once what was to be sent is sent (it calls `sent`), or
+    /// the other side has taken nothing of it for a while, and once the other side has finished as
+    /// well, or has had time to. A socket closed while text from the other side is unread would lose
+    /// what was sent last.
+    fn close(&self, sent: &dyn Fn()) {
+        // Waits until `done`, and starts over with every piece that the other side takes.
+        let wait = |limit: Duration, done: fn(&Inbox) -> bool| {
             let mut inbox = lock(&self.inbox);
+            let (mut until, mut pieces) = (Instant::now() + limit, inbox.pieces);
             while !done(&inbox) {
+                if inbox.pieces != pieces {
+                    (until, pieces) = (Instant::now() + limit, inbox.pieces);
+                }
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() {
                     break;
@@ -900,11 +937,14 @@ impl Conn {
                 let wait = self.changed.wait_timeout(inbox, left);
                 inbox = wait.unwrap_or_else(PoisonError::into_inner).0;
             }
-        }
+        };
+        wait(STALLED, |i| i.written);
+        sent();
+        wait(LINGER, |i| i.end.is_some());
         let _ = self.stream.shutdown(Shutdown::Both);
         // The place of the connection is free, and its socket closed, when both threads have
         // ended. They do so now, on Windows with some help.
-        let until = Instant::now() + 10 * linger;
+        let until = Instant::now() + 10 * LINGER;
         let mut inbox = lock(&self.inbox);
         while !(inbox.written && inbox.end.is_some()) && Instant::now() < until {
             streamlog_signal::unblock(&self.stream);
