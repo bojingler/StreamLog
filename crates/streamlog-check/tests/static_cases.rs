@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use streamlog_check::check_program;
+use streamlog_core::{Program, Symbol, Term, Ty};
 use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 fn conformance() -> PathBuf {
@@ -137,4 +138,72 @@ fn rejections_beyond_the_table() {
     assert!(e[0].contains("name-free"), "{e:?}");
     // A write capability cannot be sent (§2.5 remarks): it is not a term.
     assert!(verdict("main = (νφ:int) (νc:int, 1) c<φ!> . 0").is_err());
+}
+
+/// The rows of a table that hold constants of its types are taken without the inference (a
+/// table may have millions). Whatever the cell, that has to agree with the inference, which
+/// looks at every row as soon as one of them is wrong: so each row is checked alone and beside
+/// one that no table may have.
+#[test]
+fn rows_taken_without_the_inference_are_those_it_accepts() {
+    let types = ["int", "rat", "string", "c", "d", "set(int)", "list(int)", "option(c)"];
+    let datas = "data c = red | green\ndata d = dark | with(int)\n";
+    let constant = |name: &str| Term::constant(name, 0);
+    let with = |name: &str, args: Vec<Term>| {
+        let Term::Ctor(c, _) = &constant(name) else { unreachable!() };
+        Term::Ctor(c.clone(), args.into())
+    };
+    let ascribed = |t: Term, ty: Ty| Term::Asc(Box::new((t, ty)));
+    let half = loaded("table t : -rat rows (1/2)\nmain = 0").tables[&Symbol::new("t")][0][0].clone();
+    let cells = [
+        Term::int(1),
+        half.clone(),
+        Term::Str("red".into()),
+        constant("red"),
+        constant("dark"),
+        constant("nil"),
+        constant("none"),
+        constant("cons"),
+        constant("with"),
+        constant("nowhere"),
+        with("with", vec![Term::int(1)]),
+        with("red", vec![Term::int(1)]),
+        Term::set(vec![Term::int(1)]),
+        Term::Tup(vec![Term::int(1)].into()),
+        ascribed(Term::int(1), Ty::Rat),
+        ascribed(Term::int(1), Ty::Int),
+        ascribed(half, Ty::Rat),
+        ascribed(constant("red"), Ty::Rat),
+    ];
+    let no_row = vec![Term::Tup(vec![].into())];
+    for ty in types {
+        let mut prog = loaded(&format!("{datas}table t : -{ty}\nmain = 0"));
+        // No program declares a name twice, but a host may make one: the first counts.
+        prog.datas.last_mut().unwrap().alts.push((Symbol::new("red"), Vec::new()));
+        // The messages about the rows alone, without those about the declarations.
+        let messages = |rows: Vec<Vec<Term>>| -> Vec<String> {
+            let mut prog = prog.clone();
+            prog.tables.insert(Symbol::new("t"), rows.into());
+            let errors = check_program(&prog).err().unwrap_or_default();
+            errors.iter().map(ToString::to_string).filter(|e| e.contains("table t")).collect()
+        };
+        let beside = messages(vec![no_row.clone()]).len();
+        assert_eq!(beside, 1, "{ty}");
+        let one = cells.iter().map(|cell| vec![cell.clone()]);
+        let others = cells.iter().map(|cell| vec![cell.clone(), Term::int(1)]);
+        for row in one.chain(others).chain([vec![]]) {
+            let mut slowly = messages(vec![row.clone(), no_row.clone()]);
+            slowly.truncate(slowly.len() - beside);
+            assert_eq!(messages(vec![row.clone()]), slowly, "{row:?} in a column of {ty}");
+        }
+    }
+    let accepted = |ty: &str, cell: &str| verdict(&format!("{datas}table t : -{ty} rows ({cell})\nmain = 0"));
+    assert!(
+        accepted("c", "green").is_ok() && accepted("rat", "1").is_ok() && accepted("d", "green").is_err()
+    );
+}
+
+/// A program as loaded, without the verdict of the checker.
+fn loaded(src: &str) -> Program {
+    load_formal(src).unwrap_or_else(|ds| panic!("{src}: {}", ds[0]))
 }
