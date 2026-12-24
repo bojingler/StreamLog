@@ -392,10 +392,13 @@ fn batches_once<D: Device + Clone>(d: &D, seed: u64, most: usize) -> Result<(), 
 
     let reference = ColumnEngine::new(Cpu, &ext)?;
     let mut engine = ColumnEngine::new(d.clone(), &ext)?;
-    // Small plans now and then, so that a batch is cut into several.
-    if rng.chance(30) {
-        let most_rows = ext.values().map(|rows| rows.len()).max().unwrap_or(0);
-        engine.max_pairs = most_rows.max(1) * (1 + rng.below(3));
+    // Small plans now and then, so that a batch is cut into several, and smaller ones, so that a
+    // request looks at its rows in pieces.
+    let most_rows = ext.values().map(|rows| rows.len()).max().unwrap_or(0).max(1);
+    match rng.below(10) {
+        0..3 => engine.max_pairs = most_rows * (1 + rng.below(3)),
+        3..6 => engine.max_pairs = most_rows / 8 + 1 + rng.below(most_rows),
+        _ => {}
     }
     for plan in reference.plans(&batch)? {
         let cpu = Cpu;

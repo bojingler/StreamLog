@@ -1858,7 +1858,7 @@ pub fn evaluate_from<D: Device>(
             }
             codes_of.insert(p, codes);
         }
-        held.tables().insert(p.clone(), table);
+        held.tables().insert(p.clone(), Lies::Device(table));
     }
 
     // The dictionary of each relation asked for, and the codes by it, if they are others.
@@ -1880,7 +1880,7 @@ pub fn evaluate_from<D: Device>(
     }
     let mut give = |p: &Symbol| -> Res<()> {
         let Some((dictionary, codes)) = own.get(p) else { return Ok(()) };
-        let table = held.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
+        let table = held.on_device(p)?.ok_or(format!("`{p}` is not on the device"))?;
         let kinds = kinds(rules, p);
         let table = match codes {
             Some(codes) => run_on.translated(&table, &kinds, codes)?,
@@ -2340,12 +2340,39 @@ impl<'d> Site<'d> {
 
 struct Held<'d, D: Device> {
     device: &'d D,
-    tables: Mutex<BTreeMap<Symbol, Table<D>>>,
+    tables: Mutex<BTreeMap<Symbol, Lies<D>>>,
+}
+
+/// Where a relation of a site lies. The dense plan ends on the host, and what nobody reads on the
+/// device is not brought there.
+enum Lies<D: Device> {
+    Device(Table<D>),
+    Host(Coded),
 }
 
 impl<D: Device> Held<'_, D> {
-    fn tables(&self) -> std::sync::MutexGuard<'_, BTreeMap<Symbol, Table<D>>> {
+    fn tables(&self) -> std::sync::MutexGuard<'_, BTreeMap<Symbol, Lies<D>>> {
         self.tables.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The relation on the device, if this site has it.
+    fn on_device(&self, p: &Symbol) -> Res<Option<Table<D>>> {
+        let mut tables = self.tables();
+        let Coded { data, rows, cols } = match tables.get(p) {
+            None => return Ok(None),
+            Some(Lies::Device(table)) => return Ok(Some(table.clone())),
+            Some(Lies::Host(_)) => match tables.remove(p) {
+                Some(Lies::Host(coded)) => coded,
+                _ => unreachable!("it was there"),
+            },
+        };
+        let data = match Arc::try_unwrap(data) {
+            Ok(data) => self.device.upload_vec(data)?,
+            Err(shared) => self.device.upload(&shared)?,
+        };
+        let table = Table { data: Arc::new(data), rows, cols };
+        tables.insert(p.clone(), Lies::Device(table.clone()));
+        Ok(Some(table))
     }
 }
 
@@ -2392,19 +2419,28 @@ impl<D: Device> Place for Held<'_, D> {
 
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()> {
         let data = Arc::new(self.device.upload(&table.data)?);
-        self.tables().insert(p.clone(), Table { data, rows: table.rows, cols: table.cols });
+        self.tables().insert(p.clone(), Lies::Device(Table { data, rows: table.rows, cols: table.cols }));
         Ok(())
     }
 
     fn download(&self, p: &Symbol) -> Res<Coded> {
-        let t = self.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
+        let t = match self.tables().get(p) {
+            None => return Err(format!("`{p}` is not on the device")),
+            Some(Lies::Host(Coded { data, rows, cols })) => {
+                return Ok(Coded { data: data.clone(), rows: *rows, cols: *cols });
+            }
+            Some(Lies::Device(table)) => table.clone(),
+        };
         let data = self.device.download(&t.data, t.rows * t.cols)?;
         Ok(Coded { data: Arc::new(data), rows: t.rows, cols: t.cols })
     }
 
     fn take(&self, p: &Symbol) -> Res<Coded> {
-        let Table { data, rows, cols } =
-            self.tables().remove(p).ok_or(format!("`{p}` is not on the device"))?;
+        let Table { data, rows, cols } = match self.tables().remove(p) {
+            None => return Err(format!("`{p}` is not on the device")),
+            Some(Lies::Host(coded)) => return Ok(coded),
+            Some(Lies::Device(table)) => table,
+        };
         let data = match Arc::try_unwrap(data) {
             Ok(buffer) => self.device.download_vec(buffer, rows * cols)?,
             Err(shared) => self.device.download(&shared, rows * cols)?,
@@ -2419,10 +2455,10 @@ impl<D: Device> Place for Held<'_, D> {
     fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>> {
         // The relations it reads are complete, and the lock is not held while it runs. Only
         // those are taken: all the tables held here would make a chain quadratic.
-        let known: BTreeMap<Symbol, Table<D>> = {
-            let tables = self.tables();
-            job.reads.iter().filter_map(|&p| Some((p.clone(), tables.get(p)?.clone()))).collect()
-        };
+        let mut known: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+        for &p in job.reads {
+            known.extend(self.on_device(p)?.map(|table| (p.clone(), table)));
+        }
         Ok(match component(self.device, job, &known, between, stays)? {
             Ended::Whole((relations, rounds, inferences, report, dense)) => {
                 self.tables().extend(relations);
@@ -2521,7 +2557,7 @@ fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
 /// What evaluating a component gives: the relations of its predicates (ascending and
 /// distinct), its rounds, its inferences, what each round did, and its dense plan if it
 /// took one.
-type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64, Vec<RoundReport>, Option<DenseReport>);
+type Evaluated<D> = (Vec<(Symbol, Lies<D>)>, usize, u64, Vec<RoundReport>, Option<DenseReport>);
 
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete. It
@@ -2693,7 +2729,8 @@ fn component<D: Device>(
             }));
         }
     }
-    let relations = full.into_iter().map(|(p, held)| Ok((p, run.whole(held)?))).collect::<Res<_>>()?;
+    let whole = |(p, held)| Ok((p, Lies::Device(run.whole(held)?)));
+    let relations = full.into_iter().map(whole).collect::<Res<_>>()?;
     Ok(Ended::Whole((relations, rounds, run.inferences, report, None)))
 }
 
@@ -3199,7 +3236,7 @@ fn dense<D: Device>(
     let (first, second) = data[held..].split_at_mut(held);
     known.bits.pairs(&domain.constants, &known.counts, first, second);
     drop(known);
-    let table = Table { data: Arc::new(device.upload_vec(data)?), rows: held, cols: 3 };
+    let table = Lies::Host(Coded { data: Arc::new(data), rows: held, cols: 3 });
     let name = |on: &Option<usize>| on.map_or(own.name(), |i| placed.list[i].name());
     let products = used.iter().map(name).collect::<Vec<_>>().join(", ");
     Ok((

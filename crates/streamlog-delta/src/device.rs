@@ -615,7 +615,7 @@ pub struct WithProduct<D, M> {
 }
 
 /// The columns in one piece of memory, copied on several threads if they are long.
-fn one_after_the_other(columns: &[&[u32]]) -> Vec<u32> {
+pub(crate) fn one_after_the_other(columns: &[&[u32]]) -> Vec<u32> {
     let mut all = vec![0; columns.iter().map(|c| c.len()).sum()];
     let mut rest = all.as_mut_slice();
     for column in columns {

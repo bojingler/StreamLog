@@ -32,7 +32,7 @@
 //! device computes again.
 
 use crate::datalog::{self, Coding, Columns, Kind};
-use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME};
+use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME, one_after_the_other};
 use crate::engine::{Cache, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
@@ -217,8 +217,9 @@ impl Relation {
     }
 }
 
-/// The most pairs of a plan with several requests. Lengths on a device are below 2³².
-const MAX_PAIRS: usize = 1 << 28;
+/// The most pairs that are looked at together: the steps of a plan have several buffers of as many
+/// elements, so these take 128 MiB at most each.
+const MAX_PAIRS: usize = 1 << 25;
 
 /// The most elements of the instances that are kept on the device though no request asked for
 /// them, but only the computation of another one ([`Kept`](crate::engine::Kept), *aside*):
@@ -632,25 +633,39 @@ impl<D: Device> ColumnEngine<D> {
         Ok(rows)
     }
 
-    /// Evaluates one plan and writes the answers of its requests.
-    fn run(&self, store: &Store<D::Buffer>, plan: &Plan, answers: &mut [Answer]) -> Result<(), String> {
+    /// The rows that the plan of `data` finds, projected to `width` columns behind the number of
+    /// their request: distinct, ascending, and how many.
+    fn found(
+        &self,
+        store: &Store<D::Buffer>,
+        data: &[u32],
+        pairs: usize,
+        width: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
         let d = &self.device;
-        let (pairs, sent, width) = (plan.pairs, &plan.sent, plan.width());
-        let cols = 1 + width;
-        let plan = d.upload(&plan.data)?;
+        let plan = d.upload(data)?;
         let flags = d.matches(&store.buffer, &plan, pairs)?;
         let (positions, found) = d.scan(&flags, pairs)?;
         if found == 0 {
-            return Ok(());
+            return Ok((Vec::new(), 0));
         }
         let matching = d.compact(&flags, &positions, pairs, found)?;
+        drop((flags, positions));
         let rows = d.project(&store.buffer, &plan, &matching, found, width)?;
-        let order = d.sort(&rows, found, cols)?;
-        let sorted = d.gather(&rows, found, cols, &order, found)?;
-        let first = d.unique(&sorted, found, cols)?;
-        let (positions, distinct) = d.scan(&first, found)?;
-        let kept = d.compact(&first, &positions, found, distinct)?;
-        let result = d.gather(&sorted, found, cols, &kept, distinct)?;
+        drop(matching);
+        self.each_once(rows, found, 1 + width)
+    }
+
+    /// The rows of a table of the device, each once and ascending, and how many.
+    fn each_once(&self, rows: D::Buffer, n: usize, cols: usize) -> Result<(Vec<u32>, usize), String> {
+        let d = &self.device;
+        let order = d.sort(&rows, n, cols)?;
+        let sorted = d.gather(&rows, n, cols, &order, n)?;
+        drop((rows, order));
+        let first = d.unique(&sorted, n, cols)?;
+        let (positions, distinct) = d.scan(&first, n)?;
+        let kept = d.compact(&first, &positions, n, distinct)?;
+        let result = d.gather(&sorted, n, cols, &kept, distinct)?;
         let data = d.download(&result, cols * distinct)?;
         if data.len() != cols * distinct {
             return Err(format!(
@@ -658,6 +673,72 @@ impl<D: Device> ColumnEngine<D> {
                 data.len()
             ));
         }
+        Ok((data, distinct))
+    }
+
+    /// As [`ColumnEngine::found`], for a plan with one request that looks at more than `max_pairs` rows:
+    /// it looks at so many of them at a time.
+    fn found_in_pieces(
+        &self,
+        store: &Store<D::Buffer>,
+        plan: &Plan,
+        width: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
+        let mut pieces: Vec<(Vec<u32>, usize)> = Vec::new();
+        let mut data = plan.data.clone();
+        for start in (0..plan.pairs).step_by(self.max_pairs) {
+            let rows = self.max_pairs.min(plan.pairs - start);
+            // The first row and the number of rows in the head of the request.
+            data[1 + 1] = plan.data[1 + 1] + start as u32;
+            data[1 + 2] = rows as u32;
+            let piece = self.found(store, &data, rows, width)?;
+            if piece.1 > 0 {
+                pieces.push(piece);
+            }
+        }
+        if pieces.len() < 2 {
+            return Ok(pieces.pop().unwrap_or_default());
+        }
+        let cols = 1 + width;
+        let row = |(data, n): &(Vec<u32>, usize), i: usize| -> Vec<u32> {
+            (0..cols).map(|w| data[w * n + i]).collect()
+        };
+        // If the projection begins with the first columns the pieces ascend, and only the last row of
+        // one may be the first of the next.
+        let mut skipped = vec![0];
+        for (before, after) in pieces.iter().zip(&pieces[1..]) {
+            match row(before, before.1 - 1).cmp(&row(after, 0)) {
+                std::cmp::Ordering::Less => skipped.push(0),
+                std::cmp::Ordering::Equal => skipped.push(1),
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        let ascend = skipped.len() == pieces.len();
+        if !ascend {
+            skipped = vec![0; pieces.len()];
+        }
+        let pieces = || pieces.iter().zip(&skipped);
+        let n = pieces().map(|((_, n), skip)| n - skip).sum();
+        let columns: Vec<&[u32]> = (0..cols)
+            .flat_map(|w| pieces().map(move |((data, n), skip)| &data[w * n + skip..(w + 1) * n]))
+            .collect();
+        if ascend {
+            return Ok((one_after_the_other(&columns), n));
+        }
+        if (cols * n) as u64 >= u64::from(NONE) {
+            return Err("the rows found do not fit in one buffer".into());
+        }
+        self.each_once(self.device.upload_columns(&columns)?, n, cols)
+    }
+
+    /// Evaluates one plan and writes the answers of its requests.
+    fn run(&self, store: &Store<D::Buffer>, plan: &Plan, answers: &mut [Answer]) -> Result<(), String> {
+        let (sent, width) = (&plan.sent, plan.width());
+        let (data, distinct) = if plan.pairs > self.max_pairs && sent.len() == 1 {
+            self.found_in_pieces(store, plan, width)?
+        } else {
+            self.found(store, &plan.data, plan.pairs, width)?
+        };
         // The rows arrive sorted by request and then by their columns, which is the
         // canonical order of the projected tuples.
         let table = Arc::new(data);

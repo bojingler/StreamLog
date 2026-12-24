@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use streamlog_core::Symbol;
+use streamlog_core::{Symbol, Term};
 use streamlog_delta::conformance::{self, Rng, check, constant};
 use streamlog_delta::datalog::{Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, naive};
 use streamlog_delta::device::{
@@ -130,6 +130,42 @@ fn a_batch_that_exceeds_one_plan_is_cut_and_answered_alike() {
     engine.max_pairs = 3;
     assert_eq!(engine.plans(&batch).unwrap().iter().map(|p| p.sent.len()).collect::<Vec<_>>(), vec![1; 10]);
     assert_eq!(engine.evaluate(&batch).unwrap(), whole);
+}
+
+/// A request that looks at more rows than a plan is to have looks at them in pieces. What the pieces
+/// find may ascend from one to the next, with the last row of one as the first of the other, or not.
+#[test]
+fn a_large_relation_is_looked_at_in_pieces() {
+    let rng = &mut Rng::new(11);
+    let c = |i: usize| Term::Int((i as i64).into());
+    let mut rows = Vec::new();
+    for i in 0..9 {
+        for j in 0..rng.below(12) {
+            rows.push(vec![c(i), c((7 * j + i) % 13), c(rng.below(3))]);
+        }
+    }
+    let ext = Extensions::from([(Symbol::new("r"), Tuples::from_rows(rows))]);
+    let of = |args: &[Arg], project: &[usize]| req("r", args.to_vec(), project.to_vec());
+    let v = Arg::Var;
+    let batch = [
+        of(&[v(0), v(1), v(2)], &[0]),
+        of(&[v(0), v(1), v(2)], &[0, 1, 2]),
+        of(&[v(0), v(1), v(2)], &[1]),
+        of(&[v(0), v(1), v(2)], &[2, 0]),
+        of(&[v(0), v(1), v(2)], &[]),
+        of(&[v(0), v(1), Arg::Const(c(1))], &[1, 0]),
+        of(&[v(0), v(0), v(2)], &[0]),
+        of(&[Arg::Const(c(4)), v(1), v(2)], &[1]),
+        of(&[v(0), Arg::Const(c(5)), v(2)], &[2]),
+        of(&[v(0), v(1), Arg::Const(c(7))], &[0]),
+    ];
+    let expected = RowEngine::new(ext.clone()).evaluate(&batch).unwrap();
+    assert!(expected[0].len() > 5 && expected[9].is_empty());
+    let mut engine = ColumnEngine::new(Cpu, &ext).unwrap();
+    for most in 1..=60 {
+        engine.max_pairs = most;
+        assert_eq!(engine.evaluate(&batch).unwrap(), expected, "{most} rows at a time");
+    }
 }
 
 #[test]
