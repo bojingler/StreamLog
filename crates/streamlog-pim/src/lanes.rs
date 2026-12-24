@@ -19,10 +19,13 @@
 //! itself, sooner than a thread wakes up. The worker calls after a few more transitions,
 //! or before one that may take long or may itself wait ([`overdue`]).
 
+use crate::code::NodeId;
+use crate::engine::Lists;
 use crate::rt::lock;
+use crate::store;
 use crate::sync::{AtomicU64, Latch, Ordering};
 use crate::task::Task;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 /// A worker's queue. On a cache line of its own, since each is written by another worker.
@@ -115,6 +118,70 @@ crate::sync::thread_local! {
     }
 }
 
+/// What a worker keeps for the next use instead of giving it back to the allocator: the room of
+/// ended tasks, of the store that a loop leaves for its next round, and of ended searches. All of
+/// it is empty, so nothing that a program holds lives longer for it, and there is little of it.
+#[derive(Default)]
+struct Spare {
+    // The boxes are what is kept: tasks go around in them.
+    #[allow(clippy::vec_box)]
+    tasks: Vec<Box<Task>>,
+    cells: Vec<store::Cell>,
+    lists: Lists,
+}
+
+crate::sync::thread_local! {
+    static SPARE: RefCell<Spare> = RefCell::new(Spare::default());
+}
+
+/// How many ended tasks a worker keeps.
+const TASKS: usize = 64;
+
+/// A task that is about to start at `node`, in the room of an ended one if there is one.
+pub fn new_task(id: u64, node: NodeId) -> Box<Task> {
+    match SPARE.with(|spare| spare.borrow_mut().tasks.pop()) {
+        Some(mut task) => {
+            (task.id, task.node) = (id, node);
+            task
+        }
+        None => Box::new(Task::new(id, node)),
+    }
+}
+
+/// The task has ended. What it holds is released now.
+pub fn end_task(mut task: Box<Task>) {
+    task.clear();
+    SPARE.with(|spare| {
+        let tasks = &mut spare.borrow_mut().tasks;
+        if tasks.len() < TASKS && task.is_small() {
+            tasks.push(task);
+        }
+    });
+}
+
+/// Calls `f` with an empty list of cells for the next round of a loop; what `f` leaves in it is
+/// released.
+pub fn with_cells<T>(f: impl FnOnce(&mut Vec<store::Cell>) -> T) -> T {
+    SPARE.with(|spare| {
+        let cells = &mut spare.borrow_mut().cells;
+        let result = f(cells);
+        cells.clear();
+        result
+    })
+}
+
+/// Empty lists for a search.
+pub fn lists() -> Lists {
+    SPARE.with(|spare| std::mem::take(&mut spare.borrow_mut().lists))
+}
+
+/// The lists of a search that has ended.
+pub fn end_lists(mut lists: Lists) {
+    if lists.clear() {
+        SPARE.with(|spare| spare.borrow_mut().lists = lists);
+    }
+}
+
 /// How many transitions a worker takes before it calls a sleeper for a task it queued.
 const GRACE: u32 = 8;
 
@@ -191,6 +258,50 @@ pub fn elsewhere(me: usize, lanes: usize) -> Option<Elsewhere> {
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
+    use streamlog_core::Term;
+
+    /// What an ended task held is released when it ends, not when its room is used again, and a new
+    /// task finds nothing of it.
+    #[test]
+    fn an_ended_task_leaves_nothing_but_room() {
+        let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
+        let mut task = new_task(7, 3);
+        task.store.cells = vec![store::Cell::of(Term::Set(held.clone())), store::Cell::Int(5)];
+        task.answers.push(Term::Set(held.clone()));
+        task.owned.push(9);
+        task.frames.push(crate::task::Frame { ret: 1, base: 1 });
+        task.spawned = 4;
+        assert_eq!(std::sync::Arc::strong_count(&held), 3);
+        let room = task.store.cells.as_ptr();
+        end_task(task);
+        assert_eq!(std::sync::Arc::strong_count(&held), 1);
+        let next = new_task(8, 4);
+        assert_eq!(next.store.cells.as_ptr(), room, "the room is used again");
+        assert_eq!(format!("{next:?}"), format!("{:?}", Task::new(8, 4)));
+    }
+
+    /// Room that is large, or more than a worker needs, goes back to the allocator, and a frame
+    /// gets room of about its size: a million tasks may wait with theirs.
+    #[test]
+    fn little_room_is_kept() {
+        let mut large = new_task(1, 1);
+        large.store.cells = Vec::with_capacity(100_000);
+        end_task(large);
+        assert!(new_task(2, 1).store.cells.capacity() < 100_000);
+        for id in 0..3 * TASKS as u64 {
+            end_task(Box::new(Task::new(id, 1)));
+        }
+        assert_eq!(SPARE.with(|spare| spare.borrow().tasks.len()), TASKS);
+        for (had, slots, has) in [(0, 5, 5), (4, 5, 5), (18, 5, 18), (19, 5, 5), (400, 3, 3)] {
+            let mut cells = Vec::with_capacity(had);
+            store::room(&mut cells, slots);
+            assert_eq!(cells.capacity(), has, "room for {slots} in one of {had}");
+        }
+        with_cells(|cells| cells.push(store::Cell::Int(1)));
+        with_cells(|cells| assert!(cells.is_empty()));
+        let mut lists = Lists::default();
+        assert!(lists.clear());
+    }
 
     /// F2 across the queues: whatever the worker, every other queue is served first again and
     /// again, after a number of turns that depends only on the number of workers.

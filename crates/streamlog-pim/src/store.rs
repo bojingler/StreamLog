@@ -107,6 +107,17 @@ impl Cell {
     }
 }
 
+/// Room for a frame of `slots` cells in a list that was used before, or in a new one if it is too
+/// small, or much larger than needed: the task may wait with it for long, and there may be
+/// a million like it.
+pub fn room(cells: &mut Vec<Cell>, slots: u32) {
+    let slots = slots as usize;
+    debug_assert!(cells.is_empty());
+    if cells.capacity() < slots || cells.capacity() > 2 * slots + 8 {
+        *cells = Vec::with_capacity(slots);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub cells: Vec<Cell>,
@@ -183,6 +194,20 @@ impl Store {
     }
 
     /// A new frame of `n` unbound cells; returns its base.
+    /// Forgets everything in it.
+    pub fn clear(&mut self) {
+        self.cells.clear();
+        self.trail.clear();
+        self.trail_limit = 0;
+    }
+
+    /// Whether the room it takes is small.
+    pub fn is_small(&self) -> bool {
+        const FEW: usize = 64;
+        let most = self.cells.capacity().max(self.trail.capacity());
+        most.max(self.pairs.capacity()).max(self.steps.capacity()) <= FEW
+    }
+
     pub fn alloc(&mut self, n: u32) -> u32 {
         let base = self.cells.len() as u32;
         self.cells.resize(self.cells.len() + n as usize, Cell::Unbound);
@@ -213,10 +238,23 @@ impl Store {
         then
     }
 
-    /// The cells below `cells` that were bound since the trail had length `trail`.
-    pub fn bound_since(&self, cells: u32, trail: u32) -> Vec<u32> {
-        let since = self.trail[trail as usize..].iter();
-        since.filter(|e| **e < u64::from(cells)).map(|e| *e as u32).collect()
+    /// Makes the cells below `cells` that were bound since the trail had length `trail` independent
+    /// of the cells above, and takes those bindings off the trail. Whether that was possible: not
+    /// if a term leaves a variable of the cells above. Each content is a term equal to the one it
+    /// replaces, so those that come later may read those that came before.
+    pub fn detach_since(&mut self, code: &Code, cells: u32, trail: u32) -> bool {
+        let mut all = true;
+        for k in trail as usize..self.trail.len() {
+            let entry = self.trail[k];
+            if entry < u64::from(cells) {
+                match self.detach(code, &Tm::Cell(entry as u32)) {
+                    Some(content) => self.cells[entry as usize] = content,
+                    None => all = false,
+                }
+            }
+        }
+        self.trail.truncate(trail as usize);
+        all
     }
 
     /// Follows the bindings of a cell until it is an unbound variable or has a shape.
@@ -563,6 +601,29 @@ impl Store {
         }
     }
 
+    /// The same for a term of a few nodes, built without a work list; `Err` if it has more than
+    /// `steps`, which also bounds the depth of the recursion.
+    fn few(&self, code: &Code, t: Seen, steps: &mut u32) -> Result<Option<Term>, ()> {
+        Ok(match t {
+            Seen::Var(_) | Seen::Cap(_) => None,
+            Seen::Int(n) => Some(Term::int(n)),
+            Seen::Val(v) => Some((**v).clone()),
+            Seen::Code(_, _, CTerm::Ground(t)) => Some(t.clone()),
+            Seen::Code(_, _, CTerm::Slot(_)) => None,
+            Seen::Code(_, base, CTerm::Ctor(c, args) | CTerm::Closed(c, args)) => {
+                *steps = steps.checked_sub(args.len() as u32 + 1).ok_or(())?;
+                let mut built = Vec::with_capacity(args.len());
+                for a in args {
+                    match self.few(code, self.look(code, *a, base), steps)? {
+                        Some(v) => built.push(v),
+                        None => return Ok(None),
+                    }
+                }
+                Some(Term::Ctor(c.clone(), built.into()))
+            }
+        })
+    }
+
     /// The term as a ground value, or `None` if a variable in it is unbound. Parts that the
     /// cells share are shared in the value.
     pub fn resolve(&self, code: &Code, t: &Tm) -> Option<Term> {
@@ -570,16 +631,10 @@ impl Store {
             Visit(Tm),
             Build(&'a streamlog_core::Ctor, usize, (TermId, u32)),
         }
-        // Most terms asked for are one value, which needs no walk.
-        match self.view(code, t) {
-            View::Var(_) | View::Cap(_) => return None,
-            View::Int(n) => return Some(Term::int(n)),
-            View::Val(v) => return Some((*v).clone()),
-            View::Code(id, _) => {
-                if let CTerm::Ground(t) = code.term(id) {
-                    return Some(t.clone());
-                }
-            }
+        // Most terms asked for are one value, or a constructor around a few.
+        let mut steps = 32;
+        if let Ok(v) = self.few(code, self.see(code, t), &mut steps) {
+            return v;
         }
         // The values built of terms of the code, once the walk is long (see `Met`; here the
         // value is needed again).

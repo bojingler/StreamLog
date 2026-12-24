@@ -157,3 +157,50 @@ main :- L = [{edges}], S = {{{edges}}},
     // ways), 90 not; in 6 the first is one more than the second, and in 6 the other way round.
     assert_eq!(all.len(), 100 + 90 + 45 + 55 + 10 + 90 + 10 + 6 + 10 + 6);
 }
+
+/// The last call of a task whose output is a pattern with an open place: nobody reads the
+/// output any more, but the call must still fail if the pattern does not fit. So the store cannot
+/// start afresh for such a call as for others in this position.
+#[test]
+fn the_pattern_of_a_last_call_is_checked() {
+    let program = |pattern: &str| {
+        format!(
+            ":- ext out : ch(int).
+:- proc give(-pair(int, list(int))).
+give(P) :- out ! 2, P = pair(2, [3, 4]).
+main :- out ! 1, give({pattern}).
+"
+        )
+    };
+    for (pattern, fits) in [
+        ("_", true),
+        ("pair(2, _)", true),
+        ("pair(_, [3 | _])", true),
+        ("pair(_, [_, 4])", true),
+        ("pair(1, _)", false),
+        ("pair(_, [_, 5])", false),
+        ("pair(_, [_])", false),
+    ] {
+        let src = program(pattern);
+        let prog = load(&src).unwrap_or_else(|e| panic!("{e}\\n{src}"));
+        let psi = Psi::new(&prog).unwrap_or_else(|e| panic!("{e}"));
+        let (labels, end) =
+            run(&psi, &mut psi.initial(), &Schedule::RoundRobin, &mut Silent, 10_000, &mut |s, _| {
+                validate(&psi, s)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let expected: Vec<Label> =
+            labels.into_iter().filter(|l| matches!(l, Label::Out(..) | Label::Err(_))).collect();
+        assert_eq!(expected.len(), if fits { 2 } else { 3 }, "{pattern}: {expected:?}");
+        let machine = Machine::start(streamlog_pim::load(&prog).unwrap(), Config::default());
+        let mut trace = Vec::new();
+        let outcome = loop {
+            match machine.next_event(Duration::from_secs(60)) {
+                Some(Event::Label(l)) => trace.push(l),
+                Some(Event::Halt(outcome)) => break outcome,
+                other => panic!("{pattern}: {other:?} after {trace:?}"),
+            }
+        };
+        assert_eq!((trace, End::Halted(outcome)), (expected, end), "{pattern}");
+    }
+}

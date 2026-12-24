@@ -33,6 +33,7 @@
 //! S-AGG does on the reference machine.
 
 use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
+use crate::lanes;
 use crate::store::{Store, Tm, View};
 use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
@@ -129,6 +130,23 @@ pub struct Search {
     subs: Vec<Sub>,
 }
 
+/// The lists of a search, which its worker keeps for the next one (`crate::lanes`).
+#[derive(Default)]
+pub struct Lists {
+    konts: Vec<Kont>,
+    choices: VecDeque<Choice>,
+}
+
+impl Lists {
+    /// Empties them. Whether they are small enough to be kept.
+    pub fn clear(&mut self) -> bool {
+        const FEW: usize = 1024;
+        self.konts.clear();
+        self.choices.clear();
+        self.konts.capacity() <= FEW && self.choices.capacity() <= FEW
+    }
+}
+
 /// Whether the clause may match the call with these arguments, read in the frame at
 /// `base`: not if its guard names a constructor and the argument has another one.
 fn may_match(code: &Code, store: &Store, clause: &ClauseCode, args: &[TermId], base: u32) -> bool {
@@ -220,12 +238,13 @@ impl Search {
         let trail = store.trail.len() as u32;
         // Every binding of a variable of the task is undone when the search backtracks.
         store.trail_limit = cells;
+        let Lists { konts, choices } = lanes::lists();
         Search {
             goal: query,
             base,
             kont: NO_KONT,
-            konts: Vec::new(),
-            choices: VecDeque::new(),
+            konts,
+            choices,
             cells,
             trail,
             backtrack: false,
@@ -511,24 +530,20 @@ impl Search {
     /// which are then released.
     pub fn commit(self, code: &Code, store: &mut Store) {
         debug_assert!(self.subs.is_empty(), "an answer is found outside every sub-search");
-        let bound = store.bound_since(self.cells, self.trail);
-        let detached: Option<Vec<_>> =
-            bound.iter().map(|cell| store.detach(code, &Tm::Cell(*cell))).collect();
-        store.trail.truncate(self.trail as usize);
+        let detached = store.detach_since(code, self.cells, self.trail);
         store.trail_limit = 0;
         // An answer is ground in a well-moded program. If it is not, the frames stay.
-        if let Some(detached) = detached {
-            for (cell, content) in bound.into_iter().zip(detached) {
-                store.cells[cell as usize] = content;
-            }
+        if detached {
             store.cells.truncate(self.cells as usize);
         }
+        lanes::end_lists(Lists { konts: self.konts, choices: self.choices });
     }
 
     /// The end of a search that is exhausted: nothing of it remains in the store.
     pub fn finish(self, store: &mut Store) {
         store.trail.truncate(self.trail as usize);
         store.trail_limit = 0;
+        lanes::end_lists(Lists { konts: self.konts, choices: self.choices });
     }
 
     /// Or-parallel search: the alternatives not yet tried at the oldest choice point, as a

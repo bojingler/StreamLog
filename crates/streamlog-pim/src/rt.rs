@@ -1204,9 +1204,9 @@ impl Shared {
         // `Some(0)`: a collection at every allocation (for tests).
         let every = self.config.collect == Some(0);
         let mut marks = crate::collect::Marks::new(self.resources.len());
-        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut seen: Vec<u64> = Vec::new();
         let mut task = |marks: &mut crate::collect::Marks, t: &Task| {
-            seen.insert(t.id);
+            seen.push(t.id);
             marks.task(t);
         };
         // The tasks in the wait queues, and the resources that are kept as they are: those
@@ -1263,6 +1263,9 @@ impl Shared {
         for id in lock(&self.prefix).values() {
             marks.id(*id);
         }
+        // A task that moved meanwhile may have been seen twice.
+        seen.sort_unstable();
+        seen.dedup();
         let live_tasks = self.counts.live.load(Ordering::SeqCst) as usize;
         if seen.len() != live_tasks {
             // A task was between two places: free nothing now, and try again later.
@@ -1295,6 +1298,9 @@ impl Shared {
         }
         let next = |live: u64| if every { live + 1 } else { live.saturating_mul(2).max(min as u64) };
         let freed = self.resources.sweep(|id| marks.is_marked(id), next);
+        if self.busy.is_none() && self.holders.is_none() {
+            return;
+        }
         let freed: std::collections::HashSet<u32> = freed.into_iter().collect();
         if let Some(busy) = &self.busy {
             lock(busy).retain(|id| !freed.contains(id));

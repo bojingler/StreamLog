@@ -16,7 +16,7 @@ use crate::lanes;
 use crate::orpar::{self, Kind};
 use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
-use crate::store::{Cell, Store, Tm, View};
+use crate::store::{self, Cell, Store, Tm, View};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
@@ -148,6 +148,29 @@ impl Task {
             committed: 0,
             group: None,
         }
+    }
+
+    /// Makes it a task that has not begun, as [`Task::new`] does, with nothing of what it was but the
+    /// room of its lists. The pattern names every field, so the compiler asks about a new one.
+    pub fn clear(&mut self) {
+        #[rustfmt::skip]
+        let Task {
+            id, path, spawned, label, root, node, base, frames, store, owned, search, answers, record,
+            status, chosen, input, delivered, committed, group,
+        } = self;
+        (*id, *node, *base, *spawned, *committed) = (0, 0, 0, 0, 0);
+        (*label, *root, *status, *chosen) = (None, false, Status::Run, false);
+        (*search, *record, *input, *delivered, *group) = (None, None, None, None, None);
+        *path = Path::root();
+        *answers = Vec::new();
+        frames.clear();
+        store.clear();
+        owned.clear();
+    }
+
+    /// Whether the room it takes is small.
+    pub fn is_small(&self) -> bool {
+        self.store.is_small() && self.frames.capacity() <= 64 && self.owned.capacity() <= 64
     }
 
     /// The `@gpu all` form at the head, if there is one: its query and its template.
@@ -307,17 +330,9 @@ impl Task {
     /// The name that the term denotes, if it denotes one; for an end `c⁺` or `c⁻` (v0.13), the
     /// name of its channel.
     fn name_at(&self, code: &Code, t: TermId) -> Option<Name> {
-        let name = |t: &Term| match t {
+        match self.store.whole(code, t, self.base)? {
             Term::Name(n) | Term::End(n, _) => Some(n.clone()),
             _ => None,
-        };
-        match self.store.view(code, &Tm::Code(t, self.base)) {
-            View::Val(v) => name(v.as_ref()),
-            View::Code(id, _) => match code.term(id) {
-                CTerm::Ground(t) => name(t),
-                _ => None,
-            },
-            View::Var(_) | View::Int(_) | View::Cap(_) => None,
         }
     }
 
@@ -352,11 +367,8 @@ impl Task {
 
     /// The pole of the end that the term denotes, if it denotes an end `c⁺` or `c⁻` (v0.13).
     fn end_at(&self, code: &Code, t: TermId) -> Option<Pole> {
-        match self.store.view(code, &Tm::Code(t, self.base)) {
-            View::Val(v) => match v.as_ref() {
-                Term::End(_, p) => Some(*p),
-                _ => None,
-            },
+        match self.store.whole(code, t, self.base)? {
+            Term::End(_, p) => Some(*p),
             _ => None,
         }
     }
@@ -673,6 +685,28 @@ fn fault(task: Box<Task>, rt: &Shared, why: &str) -> Ran {
     Ran::Stopped
 }
 
+/// A new task for the call of `callee` with these actuals of `task`, which refer to no frame of it,
+/// and with the write capabilities among them; `None` if there are no such arguments.
+fn child(
+    task: &Task,
+    rt: &Shared,
+    code: &Code,
+    callee: &crate::code::ProcCode,
+    es: &[CActual],
+) -> Option<Box<Task>> {
+    let mut child = lanes::new_task(rt.next_task_id(), callee.body);
+    store::room(&mut child.store.cells, callee.slots);
+    for e in es {
+        let cell = task.arg_cell(code, e, true)?;
+        if let Cell::Cap(f) = cell {
+            child.owned.push(f);
+        }
+        child.store.cells.push(cell);
+    }
+    child.store.cells.resize(callee.slots as usize, Cell::Unbound);
+    Some(child)
+}
+
 /// R-PAR: the task becomes the task of the left component and a new task for the right
 /// one. Each has its own copy of the variables; the write capabilities go to the side in
 /// which they occur. `Err` gives the task back if its head is not a composition.
@@ -748,8 +782,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 None => {
                     rt.did(&task);
                     unbook(&task, rt, None, None);
-                    let group = task.group.clone();
-                    drop(task);
+                    let group = task.group.take();
+                    lanes::end_task(task);
                     if let Some(group) = group {
                         groups::leave(rt, &group);
                     }
@@ -1045,36 +1079,38 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     crate::counters::count(|n| *n.calls.entry(callee.name.clone()).or_default() += 1);
                 }
                 let tail = matches!(code.node(*next), CProc::Nil);
-                let detached: Option<Vec<Cell>> = if tail && task.frames.is_empty() {
-                    es.iter().map(|e| task.arg_cell(code, e, true)).collect()
-                } else {
-                    None
-                };
-                match detached {
-                    // The whole remaining process is this call, and its arguments refer to
-                    // no frame: the store starts afresh. A loop by tail recursion at the
-                    // bottom of a task therefore runs in constant space.
-                    Some(mut cells) => {
+                // The whole remaining process is this call. If its arguments refer to no frame, the
+                // store starts afresh: a loop by tail recursion at the bottom of a task therefore
+                // runs in constant space, and the room of one round serves the next but one.
+                let afresh = tail
+                    && task.frames.is_empty()
+                    && lanes::with_cells(|cells| {
+                        store::room(cells, callee.slots);
+                        for e in es {
+                            match task.arg_cell(code, e, true) {
+                                Some(cell) => cells.push(cell),
+                                None => return false,
+                            }
+                        }
                         cells.resize(callee.slots as usize, Cell::Unbound);
-                        task.store.cells = cells;
-                        task.base = 0;
-                    }
-                    None => {
-                        let cells: Option<Vec<Cell>> =
-                            es.iter().map(|e| task.arg_cell(code, e, false)).collect();
-                        let Some(cells) = cells else {
+                        std::mem::swap(cells, &mut task.store.cells);
+                        true
+                    });
+                if afresh {
+                    task.base = 0;
+                } else {
+                    let frame = task.store.alloc(callee.slots);
+                    for (i, e) in es.iter().enumerate() {
+                        let Some(cell) = task.arg_cell(code, e, false) else {
                             return fault(task, rt, "a call with an actual that is not a write capability");
                         };
-                        let frame = task.store.alloc(callee.slots);
-                        for (i, cell) in cells.into_iter().enumerate() {
-                            task.store.cells[frame as usize + i] = cell;
-                        }
-                        // The continuation of a call in tail position is `0`: no frame.
-                        if !tail {
-                            task.frames.push(Frame { ret: *next, base });
-                        }
-                        task.base = frame;
+                        task.store.cells[frame as usize + i] = cell;
                     }
+                    // The continuation of a call in tail position is `0`: no frame.
+                    if !tail {
+                        task.frames.push(Frame { ret: *next, base });
+                    }
+                    task.base = frame;
                 }
                 task.node = callee.body;
             }
@@ -1090,25 +1126,13 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     return kill(task, rt);
                 }
                 let callee = code.proc(*q);
-                let cells: Option<Vec<Cell>> = es.iter().map(|e| task.arg_cell(code, e, true)).collect();
-                let Some(mut cells) = cells else {
+                let Some(mut child) = child(&task, rt, code, callee, es) else {
                     return fault(task, rt, "a spawn with an argument that is not ground");
                 };
                 // The write capabilities move to the new task.
-                let moved: Vec<u32> = cells
-                    .iter()
-                    .filter_map(|cell| match cell {
-                        Cell::Cap(f) => Some(*f),
-                        _ => None,
-                    })
-                    .collect();
-                task.owned.retain(|f| !moved.contains(f));
-                cells.resize(callee.slots as usize, Cell::Unbound);
-                let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
+                task.owned.retain(|f| !child.owned.contains(f));
                 child.path = task.path.spawned(task.spawned);
                 task.spawned += 1;
-                child.store.cells = cells;
-                child.owned = moved;
                 // The new task is a member of the spawner's group.
                 child.group = task.group.clone();
                 if let Some(inner) = guard.as_mut() {
@@ -1142,20 +1166,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                     return fault(task, rt, "a group through something that is not a write capability");
                 };
                 let callee = code.proc(*q);
-                let cells: Option<Vec<Cell>> = es.iter().map(|e| task.arg_cell(code, e, true)).collect();
-                let Some(mut cells) = cells else {
+                let Some(mut child) = child(&task, rt, code, callee, es) else {
                     return fault(task, rt, "a group with an argument that is not ground");
                 };
-                let moved: Vec<u32> = cells
-                    .iter()
-                    .filter_map(|cell| match cell {
-                        Cell::Cap(f) => Some(*f),
-                        _ => None,
-                    })
-                    .collect();
                 // `w` moves to the group, the promise actuals to the new task.
-                task.owned.retain(|g| !moved.contains(g) && *g != f);
-                cells.resize(callee.slots as usize, Cell::Unbound);
+                task.owned.retain(|g| !child.owned.contains(g) && *g != f);
                 let parent = match (&grp, guard.as_mut()) {
                     (Some(g), Some(inner)) => Some((g, &mut **inner)),
                     _ => None,
@@ -1163,11 +1178,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let group = Group::new(parent, f);
                 rt.did(&task);
                 drop(guard);
-                let mut child = Box::new(Task::new(rt.next_task_id(), callee.body));
                 child.path = task.path.spawned(task.spawned);
                 task.spawned += 1;
-                child.store.cells = cells;
-                child.owned = moved;
                 child.group = Some(group);
                 if !rt.born() {
                     rt.stop(Stop::Resource(format!(
