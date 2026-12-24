@@ -110,6 +110,26 @@ fn a_local_variable_that_was_read_before_is_compared() {
     );
 }
 
+/// In the head the constructor chooses the clauses; further on in the body the pattern has to see that
+/// the term has another one with as many arguments.
+#[test]
+fn another_constructor_does_not_fit() {
+    answers(
+        "
+        :- data side = left(int) | right(int).
+        :- pred q(-side).
+        q(left(1)).
+        q(right(2)).
+        q(left(3)).
+        :- pred p(-t).
+        p(leaf(X)) :- q(S), S = left(X).
+        p(two(X, 0)) :- q(S), q(T), S = left(X), T = right(X).
+        ",
+        "constructors with one argument each",
+        "{leaf(1),leaf(3)}",
+    );
+}
+
 /// An output pattern is put together, with a check whether the variable occurs in it, and found to
 /// be the same term when its equation comes again at the end of the body.
 #[test]
