@@ -351,21 +351,8 @@ impl Search {
                         };
                         let after = (taken + 1..clauses.len()).find(fits);
                         self.taken(store, after.unwrap_or(0) as u32, after.is_none());
-                        let clause = &clauses[taken];
-                        // A fresh variant of the clause: a new frame, with the parameters
-                        // standing for the arguments (S-CALL).
-                        let frame = store.alloc(clause.slots);
-                        for (i, a) in args.iter().enumerate() {
-                            let cell = store.param(code, &Tm::Code(*a, top.base));
-                            store.cells[frame as usize + i] = cell;
-                        }
-                        self.kont = if *next == TRUE {
-                            top.kont
-                        } else {
-                            self.konts.push(Kont { goal: *next, base: top.base, parent: top.kont });
-                            (self.konts.len() - 1) as u32
-                        };
-                        (self.goal, self.base) = (clause.body, frame);
+                        let then = Kont { goal: *next, base: top.base, parent: top.kont };
+                        self.enter(code, store, &clauses[taken], args, then);
                     }
                     PredBody::Rows(rows) => {
                         // The rows that match, in canonical order: one branch each.
@@ -651,8 +638,12 @@ impl Search {
                     let k = self.konts[self.kont as usize];
                     (self.goal, self.base, self.kont) = (k.goal, k.base, k.parent);
                 }
-                CGoal::Unify(a, b, next) => {
-                    if store.unify(code, &Tm::Code(*a, self.base), &Tm::Code(*b, self.base)) {
+                CGoal::Unify(a, b, next, pattern) => {
+                    let holds = match pattern {
+                        Some(pattern) => store.take_apart(code, pattern, *a, *b, self.base),
+                        None => store.unify(code, &Tm::Code(*a, self.base), &Tm::Code(*b, self.base)),
+                    };
+                    if holds {
                         self.goal = *next;
                     } else {
                         self.backtrack = true;
@@ -669,9 +660,28 @@ impl Search {
                         self.backtrack = true;
                     }
                 }
-                CGoal::Call(..) | CGoal::Builtin(..) => {
+                CGoal::Call(p, args, next) => {
                     *calls += 1;
-                    self.push_choice(store);
+                    let PredBody::Clauses(clauses) = &code.pred(*p).body else {
+                        self.push_choice(store, 0);
+                        self.backtrack = true;
+                        continue;
+                    };
+                    // A choice point only if more than one clause may match.
+                    let fits = |j: &usize| may_match(code, store, &clauses[*j], args, self.base);
+                    let Some(taken) = (0..clauses.len()).find(fits) else {
+                        self.backtrack = true;
+                        continue;
+                    };
+                    if let Some(after) = (taken + 1..clauses.len()).find(fits) {
+                        self.push_choice(store, after as u32);
+                    }
+                    let then = Kont { goal: *next, base: self.base, parent: self.kont };
+                    self.enter(code, store, &clauses[taken], args, then);
+                }
+                CGoal::Builtin(..) => {
+                    *calls += 1;
+                    self.push_choice(store, 0);
                     self.backtrack = true;
                 }
                 CGoal::Not(atom, _) => {
@@ -691,14 +701,36 @@ impl Search {
         }
     }
 
-    /// A choice point for the goal at hand, with the state to return to.
-    fn push_choice(&mut self, store: &mut Store) {
+    /// The call of a clause with these arguments: a fresh variant of it, which is a new frame with the
+    /// parameters standing for the arguments (S-CALL). After it the search goes on with `then`, in
+    /// whose frame the arguments are read.
+    #[inline]
+    fn enter(&mut self, code: &Code, store: &mut Store, clause: &ClauseCode, args: &[TermId], then: Kont) {
+        let frame = store.cells.len() as u32;
+        store.cells.reserve(clause.slots as usize);
+        for a in args {
+            let cell = store.arg(code, *a, then.base);
+            store.cells.push(cell);
+        }
+        store.cells.resize((frame + clause.slots) as usize, Cell::Unbound);
+        self.kont = if then.goal == TRUE {
+            then.parent
+        } else {
+            self.konts.push(then);
+            (self.konts.len() - 1) as u32
+        };
+        (self.goal, self.base) = (clause.body, frame);
+    }
+
+    /// A choice point for the goal at hand, with the state to return to and the alternative to take
+    /// then.
+    fn push_choice(&mut self, store: &mut Store, next: u32) {
         let cells = store.cells.len() as u32;
         self.choices.push_back(Choice {
             call: self.goal,
             base: self.base,
             kont: self.kont,
-            next: 0,
+            next,
             trail: store.trail.len() as u32,
             cells,
             konts: self.konts.len() as u32,
@@ -711,7 +743,7 @@ impl Search {
     /// exhausted (`retry`).
     fn open_sub(&mut self, store: &mut Store) {
         self.subs.push(Sub { at: self.choices.len() as u32, tuples: Vec::new() });
-        self.push_choice(store);
+        self.push_choice(store, 0);
     }
 
     /// An answer of the innermost sub-search.

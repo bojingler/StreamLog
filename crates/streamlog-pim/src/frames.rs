@@ -161,7 +161,7 @@ impl<'a> Reached<'a> {
             }
             goal = match g {
                 CGoal::True | CGoal::Answered => return,
-                CGoal::Unify(a, b, next) => {
+                CGoal::Unify(a, b, next, _) => {
                     self.slots(*a, base);
                     self.slots(*b, base);
                     *next

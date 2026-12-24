@@ -23,7 +23,7 @@
 //! the newest choice point goes away itself, and the mark of an older one is recorded on the
 //! trail like a binding (see `mark`).
 
-use crate::code::{CTerm, Code, TermId};
+use crate::code::{CTerm, Code, Part, Pattern, TermId};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -309,12 +309,46 @@ impl Store {
 
     /// The content for a cell that is to stand for the term: used to pass arguments.
     pub fn param(&self, code: &Code, t: &Tm) -> Cell {
-        match self.view(code, t) {
-            View::Var(cell) => Cell::Ref(cell),
-            View::Code(id, base) => Cell::Code(id, base),
-            View::Int(n) => Cell::Int(n),
-            View::Val(v) => Cell::Val(v),
-            View::Cap(f) => Cell::Cap(f),
+        match t {
+            Tm::Code(id, base) => self.arg(code, *id, *base),
+            Tm::Cell(cell) => self.held(code, *cell).unwrap_or_else(Cell::Ref),
+            Tm::Val(v) => Cell::Val(v.clone()),
+        }
+    }
+
+    /// The same for a term of the code.
+    #[inline]
+    pub fn arg(&self, code: &Code, id: TermId, base: u32) -> Cell {
+        self.content(code, id, base).unwrap_or_else(Cell::Ref)
+    }
+
+    /// The content for a cell that is to stand for the term of the code, or the unbound variable that
+    /// the term is.
+    #[inline]
+    fn content(&self, code: &Code, id: TermId, base: u32) -> Result<Cell, u32> {
+        match code.term(id) {
+            CTerm::Slot(slot) => self.held(code, base.wrapping_add(*slot)),
+            CTerm::Ground(t) => Ok(small(t).map_or(Cell::Ground(id, base), Cell::Int)),
+            CTerm::Closed(..) => Ok(Cell::Ground(id, base)),
+            CTerm::Ctor(..) => Ok(Cell::Code(id, base)),
+        }
+    }
+
+    /// What the last cell holds to which the bindings of this one lead, or that cell if it is unbound.
+    /// A mark ([`Cell::Ground`]) goes with it: what is ground now is ground as long as the binding
+    /// made with this content stands, since that is newer than all the bindings the term relies on.
+    #[inline]
+    fn held(&self, code: &Code, mut cell: u32) -> Result<Cell, u32> {
+        loop {
+            match &self.cells[cell as usize] {
+                Cell::Unbound => return Err(cell),
+                Cell::Ref(next) => cell = *next,
+                bound @ (Cell::Code(id, base) | Cell::Ground(id, base)) => match code.term(*id) {
+                    CTerm::Slot(slot) => cell = base.wrapping_add(*slot),
+                    _ => return Ok(bound.clone()),
+                },
+                bound => return Ok(bound.clone()),
+            }
         }
     }
 
@@ -333,6 +367,12 @@ impl Store {
     /// that is safe (see `mark`). The arguments are looked at from left to right, and the
     /// check stops at the first occurrence.
     fn scan(&mut self, code: &Code, var: u32, id: TermId, base: u32) -> Scan {
+        // Most terms are seen through at one look.
+        match self.content(code, id, base) {
+            Ok(Cell::Ground(..) | Cell::Int(_) | Cell::Val(_)) => return Scan::Ground,
+            Err(cell) => return if cell == var { Scan::Occurs } else { Scan::Open },
+            Ok(_) => {}
+        }
         let mut steps = std::mem::take(&mut self.steps);
         let found = self.scan_with(code, var, id, base, &mut steps);
         steps.clear();
@@ -494,6 +534,69 @@ impl Store {
             Seen::Code(_, _, CTerm::Ground(t)) => Some(t),
             _ => None,
         }
+    }
+
+    /// The equation `a = b` of a goal read in the frame at `base`, with its pattern: the same as
+    /// [`Store::unify`], which it leaves to it if the variable is not bound to a constructor of the
+    /// code.
+    pub fn take_apart(&mut self, code: &Code, pattern: &Pattern, a: TermId, b: TermId, base: u32) -> bool {
+        let (from, args) = match self.chase(code, base.wrapping_add(pattern.slot)) {
+            Seen::Var(var) => return self.put_together(code, var, pattern, base),
+            // It was put together by this very term.
+            Seen::Code(id, from, _) if id == pattern.term && from == base => return true,
+            Seen::Code(_, from, CTerm::Ctor(c, args) | CTerm::Closed(c, args)) => {
+                if *c != pattern.ctor || args.len() != pattern.parts.len() {
+                    return false;
+                }
+                (from, args)
+            }
+            Seen::Code(_, _, CTerm::Ground(Term::Ctor(c, args))) if args.is_empty() => {
+                return *c == pattern.ctor && pattern.parts.is_empty();
+            }
+            _ => return self.unify(code, &Tm::Code(a, base), &Tm::Code(b, base)),
+        };
+        for (part, arg) in pattern.parts.iter().zip(args) {
+            let holds = match part {
+                Part::First(slot) => self.first(code, base.wrapping_add(*slot), *arg, from),
+                Part::Term(t) => self.unify(code, &Tm::Code(*t, base), &Tm::Code(*arg, from)),
+            };
+            if !holds {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Binds the unbound variable to the term of the pattern, unless it occurs in it. It does not in
+    /// the variables that occur for the first time, which are unbound.
+    fn put_together(&mut self, code: &Code, var: u32, pattern: &Pattern, base: u32) -> bool {
+        let mut ground = true;
+        for part in &pattern.parts {
+            match part {
+                Part::First(_) => ground = false,
+                Part::Term(t) => match self.scan(code, var, *t, base) {
+                    Scan::Occurs => return false,
+                    Scan::Open => ground = false,
+                    Scan::Ground => {}
+                },
+            }
+        }
+        let term = if ground { Cell::Ground(pattern.term, base) } else { Cell::Code(pattern.term, base) };
+        self.bind(var, term);
+        true
+    }
+
+    /// Unifies the unbound cell `cell`, to which nothing refers yet, with the term.
+    fn first(&mut self, code: &Code, cell: u32, id: TermId, base: u32) -> bool {
+        match self.content(code, id, base) {
+            // A write capability is not a term (§1.3).
+            Ok(Cell::Cap(_)) => return false,
+            Ok(content) => self.bind(cell, content),
+            // The younger variable points to the older one, as in `unify_step`.
+            Err(var) if var < cell => self.bind(cell, Cell::Ref(var)),
+            Err(var) => self.bind(var, Cell::Ref(cell)),
+        }
+        true
     }
 
     /// Most general unifier with occurs check (§1.7), recorded in the cells. The pairs of

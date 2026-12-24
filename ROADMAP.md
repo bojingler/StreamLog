@@ -618,7 +618,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   measured cost.
 - *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
-  shared counts. What is left is the speed of one worker: reading and unifying terms.
+  shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
+  apart without a check for their new variables.
 - *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
   what each machine has and measures.
 

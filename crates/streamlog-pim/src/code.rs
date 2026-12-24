@@ -78,7 +78,8 @@ impl Slots {
 #[derive(Debug)]
 pub enum CGoal {
     True,
-    Unify(TermId, TermId, GoalId),
+    /// `t = u . G`, and how to take a term apart by it, if it is an equation for that.
+    Unify(TermId, TermId, GoalId, Option<Box<Pattern>>),
     Call(PredIx, Vec<TermId>, GoalId),
     /// `b(ū) . G` for a built-in `b` (§1.8), its arguments in the order of its schema.
     Builtin(&'static Builtin, Vec<TermId>, GoalId),
@@ -88,6 +89,28 @@ pub enum CGoal {
     Agg(u32, GoalId),
     /// The end of the search of a negated call or of an aggregate's atom: an answer of it.
     Answered,
+}
+
+/// An equation between a variable and a constructor, as a pattern in the head of a clause makes one.
+/// When the variable is bound to a term with this constructor, its parts are taken one by one.
+#[derive(Debug)]
+pub struct Pattern {
+    /// The slot of the variable, and the other side.
+    pub slot: u32,
+    pub term: TermId,
+    pub ctor: Ctor,
+    pub parts: Vec<Part>,
+}
+
+/// An argument of the constructor of a [`Pattern`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    /// A variable that occurs nowhere before in the body, nor a second time in the equation: its
+    /// slot is unbound, and nothing refers to it. So it takes what stands there, without a check
+    /// whether it occurs in it.
+    First(u32),
+    /// Any other term, to be unified with what stands there.
+    Term(TermId),
 }
 
 /// The goal [`CGoal::Answered`].
@@ -385,6 +408,12 @@ struct Scope {
     vars: HashMap<Var, u32>,
     names: HashMap<(Symbol, u32), u32>,
     slots: u32,
+    /// How often each variable that a pure body binds has occurred in it so far, by its slot.
+    read: HashMap<u32, u32>,
+    /// The terms with arguments of its equations so far. An output pattern stands in two of them
+    /// (`docs/syntax.md`, *Patterns and clause sets*): as one term of the code, it is found to be the
+    /// same at one look.
+    built: HashMap<Term, TermId>,
 }
 
 struct Compiler<'p> {
@@ -411,7 +440,7 @@ fn closed(t: &Term) -> bool {
 impl Compiler<'_> {
     /// See [`ClauseCode::guard`]. The parameters are the first `params` slots.
     fn guard(&self, body: GoalId, params: u32) -> Option<(u32, Ctor)> {
-        let CGoal::Unify(a, b, _) = self.code.goal(body) else { return None };
+        let CGoal::Unify(a, b, ..) = self.code.goal(body) else { return None };
         let ctor = |t: TermId| match self.code.term(t) {
             CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) | CTerm::Closed(c, _) => Some(c.clone()),
             _ => None,
@@ -423,10 +452,59 @@ impl Compiler<'_> {
         param(*a).zip(ctor(*b)).or_else(|| param(*b).zip(ctor(*a)))
     }
 
+    /// Counts how often the variables of the body occur in these terms, the next ones to be read when
+    /// the body runs. (The code is not built in that order.)
+    fn reads<'t>(&mut self, terms: impl IntoIterator<Item = &'t Term>) {
+        let mut todo: Vec<&Term> = terms.into_iter().collect();
+        while let Some(t) = todo.pop() {
+            match t {
+                Term::Var(x) => {
+                    let slot = self.scope.vars.get(x);
+                    if let Some(n) = slot.and_then(|slot| self.scope.read.get_mut(slot)) {
+                        *n += 1;
+                    }
+                }
+                Term::Ctor(_, args) | Term::Tup(args) => todo.extend(args),
+                _ => {}
+            }
+        }
+    }
+
+    /// A side of an equation of a pure body.
+    fn side(&mut self, t: &Term) -> Result<TermId, String> {
+        if !matches!(t, Term::Ctor(_, args) if !args.is_empty()) {
+            return self.term(t);
+        }
+        if let Some(id) = self.scope.built.get(t) {
+            return Ok(*id);
+        }
+        let id = self.term(t)?;
+        self.scope.built.insert(t.clone(), id);
+        Ok(id)
+    }
+
+    /// See [`Pattern`]: for the equation `x = t` of a pure body that was just counted.
+    fn pattern(&self, x: TermId, t: TermId) -> Option<Pattern> {
+        let CTerm::Slot(slot) = self.code.term(x) else { return None };
+        let (ctor, args) = match self.code.term(t) {
+            CTerm::Ctor(c, args) | CTerm::Closed(c, args) => (c, args.as_slice()),
+            CTerm::Ground(Term::Ctor(c, args)) if args.is_empty() => (c, [].as_slice()),
+            _ => return None,
+        };
+        let part = |a: &TermId| match self.code.term(*a) {
+            CTerm::Slot(s) if self.scope.read.get(s) == Some(&1) => Part::First(*s),
+            _ => Part::Term(*a),
+        };
+        Some(Pattern { slot: *slot, term: t, ctor: ctor.clone(), parts: args.iter().map(part).collect() })
+    }
+
     fn bind_var(&mut self, x: &Var) -> u32 {
         let slot = self.scope.slots;
         self.scope.slots += 1;
-        self.scope.vars.insert(x.clone(), slot);
+        if self.scope.vars.insert(x.clone(), slot).is_some() {
+            // The name stands for another variable from here on.
+            self.scope.built.clear();
+        }
         slot
     }
 
@@ -550,24 +628,31 @@ impl Compiler<'_> {
         match g {
             Goal::True => Ok(TRUE),
             Goal::Exists(x, _, rest) => {
-                self.bind_var(x);
+                let slot = self.bind_var(x);
+                self.scope.read.insert(slot, 0);
                 self.goal(rest)
             }
             Goal::Unify(a, b, rest) => {
-                let (a, b) = (self.term(a)?, self.term(b)?);
+                self.reads([a, b]);
+                let (a, b) = (self.side(a)?, self.side(b)?);
+                let pattern = self.pattern(a, b).or_else(|| self.pattern(b, a)).map(Box::new);
                 let next = self.goal(rest)?;
-                Ok(self.push_goal(CGoal::Unify(a, b, next)))
+                Ok(self.push_goal(CGoal::Unify(a, b, next, pattern)))
             }
             Goal::Call(q, rest) => {
+                self.reads(&q.args);
                 let next = self.goal(rest)?;
                 self.call(q, next)
             }
             Goal::Not(q, rest) => {
+                self.reads(&q.args);
                 let atom = self.call(q, ANSWERED)?;
                 let next = self.goal(rest)?;
                 Ok(self.push_goal(CGoal::Not(atom, next)))
             }
             Goal::Agg(a, rest) => {
+                self.reads([&a.dest]);
+                self.reads(&a.atom.args);
                 let dest = self.term(&a.dest)?;
                 // The tuple is bound in the atom only; its variables are slots of the frame.
                 let tuple: Vec<u32> = a.tuple.iter().map(|(z, _)| self.bind_var(z)).collect();
@@ -857,7 +942,7 @@ fn slots_read(code: &Code) -> (Vec<Slots>, Vec<Slots>) {
         let goal = |g: &GoalId| goals[*g as usize];
         goals.push(match g {
             CGoal::True | CGoal::Answered => Slots::NONE,
-            CGoal::Unify(a, b, next) => term(a).and(term(b)).and(goal(next)),
+            CGoal::Unify(a, b, next, _) => term(a).and(term(b)).and(goal(next)),
             CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
                 args.iter().fold(goal(next), |all, a| all.and(term(a)))
             }
@@ -973,7 +1058,7 @@ fn goal_slots(code: &Code, g: GoalId, out: &mut Vec<u32>) {
     while let Some(g) = todo.pop() {
         match code.goal(g) {
             CGoal::True | CGoal::Answered => {}
-            CGoal::Unify(a, b, next) => {
+            CGoal::Unify(a, b, next, _) => {
                 term_slots(code, *a, out);
                 term_slots(code, *b, out);
                 todo.push(*next);

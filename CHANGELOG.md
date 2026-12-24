@@ -67,6 +67,10 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   Each stood in an allocation, and a call of `int::add` or `ord::lt` made up to five more. Unification looks at terms
   where they are instead of counting a holder at each step, and two names are compared by their place, not letter by
   letter. Larger integers take the general way, as before.
+- **A search enters the only clause that can match at once**, without a choice point, and takes a pattern such as
+  `[H | T]` apart without a check for the variables that occur in it for the first time; that a term is ground is
+  remembered when it is passed on as an argument. In instructions: the naive reverse of 1,000 elements 2.0 G instead of 4.7,
+  and the queens 0.55 instead of 0.77, both after the changes below.
 - **A worker uses the room of ended tasks, of a loop's last round and of ended searches again**, a little of it and empty,
   instead of asking the allocator for each. What a task held is released when it ends, as before, and a
   waiting task has room of about the size of its frame. With the integers, in instructions: the queens 0.8 G instead of 5.7, the
