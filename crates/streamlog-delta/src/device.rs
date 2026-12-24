@@ -70,6 +70,24 @@ pub const ZERO: u32 = 1 << 31;
 
 pub type Res<T> = Result<T, String>;
 
+/// The most rows a table may have without a look at the memory that is left.
+const UNASKED: usize = 1 << 26;
+
+/// An error if a step with a table of this size, which takes `width` elements for each row of it,
+/// would take more memory than `device` has left. The caller gives the evaluation up then, and
+/// the relations are evaluated in another way; reaching the limit of the process would end it.
+/// Fewer rows are not looked at.
+pub(crate) fn affordable<D: Device>(device: &D, rows: usize, cols: usize, width: usize) -> Res<()> {
+    let bytes = rows.saturating_mul(width).saturating_mul(size_of::<u32>());
+    if rows > UNASKED && device.room().is_some_and(|room| bytes > room) {
+        let mib = bytes >> 20;
+        return Err(format!(
+            "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, more than the memory limit leaves"
+        ));
+    }
+    Ok(())
+}
+
 /// A device. Every primitive accepts the length zero. A failure is reported as `Err` and is
 /// never absorbed into a result.
 pub trait Device: Send + Sync + 'static {
@@ -77,6 +95,13 @@ pub trait Device: Send + Sync + 'static {
 
     /// The name that the batch record carries.
     fn name(&self) -> &str;
+
+    /// The bytes that new buffers may take, if the device knows without trying. One whose
+    /// buffers are memory of the process does: an allocation beyond the limit of the process
+    /// ends it. A device with memory of its own refuses a buffer that does not fit.
+    fn room(&self) -> Option<usize> {
+        None
+    }
 
     fn upload(&self, data: &[u32]) -> Res<Self::Buffer>;
 
@@ -520,6 +545,10 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
         self.products.name()
     }
 
+    fn room(&self) -> Option<usize> {
+        self.device.room()
+    }
+
     fn upload(&self, data: &[u32]) -> Res<D::Buffer> {
         self.device.upload(data)
     }
@@ -647,6 +676,10 @@ impl Device for Cpu {
 
     fn name(&self) -> &str {
         "cpu"
+    }
+
+    fn room(&self) -> Option<usize> {
+        streamlog_memory::room()
     }
 
     fn upload(&self, data: &[u32]) -> Res<Vec<u32>> {
@@ -882,5 +915,39 @@ impl Device for Cpu {
         let mut out = vec![0; n * w];
         product_rows(a, b, n, 0, &mut out);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cores, Host, Parallel};
+
+    /// The devices of the host look at what the memory limit leaves before a table of many
+    /// millions of rows, and not for a smaller one. (Nothing is counted in this process, so all
+    /// of seven eighths of the limit is left.)
+    #[test]
+    fn a_large_table_is_made_only_if_the_memory_limit_leaves_room() {
+        let cores = Cores::new();
+        let host = Parallel(Host);
+        assert_eq!((Cpu.room(), host.room(), cores.room()), (None, None, None));
+        assert!(affordable(&Cpu, UNASKED + 1, 3, 1 << 40).is_ok());
+
+        streamlog_memory::set_limit(Some(8 << 30));
+        let room = Some(7 << 30);
+        assert_eq!((Cpu.room(), host.room(), cores.room()), (room, room, room));
+        assert!(affordable(&Cpu, UNASKED, 3, 1 << 40).is_ok());
+        assert!(affordable(&Cpu, UNASKED + 1, 3, 27).is_ok());
+        let why = affordable(&Cpu, UNASKED + 1, 3, 28).expect_err("7 GiB and a row");
+        assert_eq!(
+            why,
+            "a table of 67108865 rows and 3 columns is too large for the device: a step with it may take 7168 MiB, more than the memory limit leaves"
+        );
+        assert!(affordable(&Cpu, usize::MAX, 3, usize::MAX).is_err());
+        // What a dropped buffer had is there for the next one.
+        drop(cores.upload(&vec![1; 1 << 20]));
+        assert!(cores.room() >= room.map(|room: usize| room + (4 << 20)));
+        streamlog_memory::set_limit(None);
+        assert_eq!(cores.room(), None);
     }
 }

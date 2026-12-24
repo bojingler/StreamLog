@@ -11,7 +11,7 @@
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
 use crate::device::{
-    CODE, COLUMN, COUNT, Device, EQ, NONE, Res, TEST, check_arith, check_reduce, check_tests,
+    CODE, COLUMN, COUNT, Device, EQ, NONE, Res, TEST, affordable, check_arith, check_reduce, check_tests,
 };
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
@@ -30,6 +30,11 @@ pub trait Launcher: Send + Sync + 'static {
     type Buffer: Send + Sync + 'static;
 
     fn name(&self) -> &str;
+
+    /// As [`Device::room`].
+    fn room(&self) -> Option<usize> {
+        None
+    }
 
     /// A buffer of `len` elements with unspecified contents. The length may be zero.
     fn alloc(&self, len: usize) -> Res<Self::Buffer>;
@@ -277,6 +282,10 @@ impl<L: Launcher> Device for Parallel<L> {
         self.0.name()
     }
 
+    fn room(&self) -> Option<usize> {
+        self.0.room()
+    }
+
     fn upload(&self, data: &[u32]) -> Res<L::Buffer> {
         element("upload", data.len())?;
         self.0.upload(data)
@@ -393,6 +402,7 @@ impl<L: Launcher> Device for Parallel<L> {
             return Err("join: the result does not fit in 32 bits".into());
         }
         let total = total as usize;
+        affordable(self, total, 2, 2)?;
         let (left, right) = (steps.alloc(total)?, steps.alloc(total)?);
         steps.launch(Kernel::Expand, total, &[total, n], &[offsets, starts, order], &[left, right])?;
         Ok((steps.take(left)?, steps.take(right)?, total))
@@ -508,6 +518,10 @@ impl Launcher for Host {
 
     fn name(&self) -> &str {
         "host"
+    }
+
+    fn room(&self) -> Option<usize> {
+        streamlog_memory::room()
     }
 
     fn alloc(&self, len: usize) -> Res<Self::Buffer> {

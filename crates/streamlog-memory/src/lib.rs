@@ -155,6 +155,15 @@ pub fn exceeded() -> bool {
     IN_USE.load(Ordering::Relaxed) > SOFT.load(Ordering::Relaxed)
 }
 
+/// The bytes that may still be taken before [`exceeded`] says so. `None` if there is no limit.
+/// Who is about to take a great deal at once, and can do without, asks here first.
+pub fn room() -> Option<usize> {
+    let soft = SOFT.load(Ordering::Relaxed);
+    // Without a limit it is seven eighths of the largest number, or all of it.
+    let limited = soft < isize::MAX - isize::MAX / 8;
+    limited.then(|| usize::try_from(soft - IN_USE.load(Ordering::Relaxed)).unwrap_or(0))
+}
+
 /// Counts an allocation of `size` bytes. `false` if it would pass the limit.
 #[inline]
 fn grow(size: usize) -> bool {
@@ -307,9 +316,12 @@ mod tests {
         set_limit(Some(base + (32 << 20)));
         assert_eq!(limit(), Some(base + (32 << 20)));
         assert!(!exceeded());
+        let left = room().expect("there is a limit");
+        assert!((27 << 20..=28 << 20).contains(&left), "{left}");
         // Past seven eighths: exceeded, and allocations still succeed.
         let most = vec![2u8; 29 << 20];
         assert!(exceeded());
+        assert_eq!(room(), Some(0));
         // Past the limit: the allocation fails, which `try_reserve` reports.
         let mut more: Vec<u8> = Vec::new();
         assert!(more.try_reserve_exact(8 << 20).is_err());
@@ -323,6 +335,6 @@ mod tests {
         assert!(exceeded());
         drop(past);
         set_limit(None);
-        assert_eq!(limit(), None);
+        assert_eq!((limit(), room()), (None, None));
     }
 }

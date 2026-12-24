@@ -241,3 +241,32 @@ fn decimals_are_read_exactly_in_every_format() {
         assert!(err.contains(expected), "{err}");
     }
 }
+
+/// A rule whose join has 67 million rows, more than are made without a look at the memory that is
+/// left, and whose relation has 8,200. Under a limit that has no room for them the relation is
+/// evaluated without the device, slowly; the limit is not reached, wherever in the evaluation the
+/// memory would have ended.
+#[test]
+#[ignore = "takes about a minute with an optimized build"]
+fn a_join_without_room_is_evaluated_without_the_device() {
+    let d = dir("room");
+    let n = 8_200;
+    let rows = (1..=n).map(|i| format!("{i}\t0\n0\t{}\n", n + i));
+    std::fs::write(d.join("e.tsv"), rows.collect::<String>()).unwrap();
+    for (name, body) in [("two sides", "e(X, Y), e(Y, Z), 0 < Z"), ("one side", "e(X, Y), e(Y, _)")] {
+        let src = format!(
+            ":- table e(-int, -int) from \"e.tsv\".\n:- pred p(-int).\np(X) :- {body}.\n:- ext n : ch(int).\n\
+             main :- S = @gpu all(X : p(X)), once set::card(S, N), n ! N.\n"
+        );
+        let program = d.join("room.kl1");
+        std::fs::write(&program, src).unwrap();
+        for (limit, room) in
+            [("1000", false), ("1500", false), ("2000", false), ("3000", true), ("8192", true)]
+        {
+            let told = run(&["run", program.to_str().unwrap(), "--device", "cores", "--max-memory", limit]);
+            assert_eq!((told.0, told.1), (Some(0), format!("n!{n}\n")), "{name}, {limit} MiB: {}", told.2);
+            let refused = "did not compute the extensions (a table of 67240000 rows and";
+            assert_eq!(told.2.contains(refused), !room, "{name}, {limit} MiB: {}", told.2);
+        }
+    }
+}

@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 streamlog-core.workspace = true
 streamlog-harness.workspace = true
+streamlog-memory.workspace = true

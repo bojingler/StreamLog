@@ -308,7 +308,11 @@ with that atom reading the delta and the others the full relations. The iteratio
 when a round adds nothing. A table whose rows times columns, the zeros among them, would be
 2³² − 1 or more is an error, never a wrong relation: a relation of two columns has at most
 1,431,655,764 rows. A device without the memory for a table reports that its allocation
-failed.
+failed. A device whose buffers are memory of the process (`cpu`, `host`, `cores`) cannot wait for
+that, since reaching the memory limit ends the process: it says how many bytes the limit leaves
+(`room`, since `1.0.0-beta.3`), and a step that would make a table of more than 2²⁶ rows and has
+no room for it is an error too. After such an error the relations are evaluated without the
+device.
 
 A negated atom (specification v0.12, since 0.2.28) is an anti-join, made of the primitives
 above, so no device needs a kernel of its own for it: the rows of its relation that fit it

@@ -26,8 +26,8 @@
 //! - `scan` and `compact` count per part first, then write per part.
 
 use crate::device::{
-    ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, arith_of, check_arith, check_reduce, check_tests,
-    last_mask, need, operand_of, passes, request_of,
+    ANY, CONST, Device, HEAD, Head, NONE, Res, affordable, aggregate, arith_of, check_arith, check_reduce,
+    check_tests, last_mask, need, operand_of, passes, request_of,
 };
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -501,9 +501,18 @@ impl Cores {
     }
 
     /// The rows of a table in sorted order.
-    fn order(&self, table: &[u32], rows: usize, cols: usize) -> Sorted {
+    fn order(&self, table: &[u32], rows: usize, cols: usize) -> Res<Sorted> {
         let packing = self.packing(table, rows, cols);
-        match packing.key + packing.index {
+        let bits = packing.key + packing.index;
+        // What is sorted is there twice, since runs are merged from one place to another, and
+        // then the numbers of the rows.
+        let element = match bits {
+            0..=64 => 2,
+            65..=128 => 4,
+            _ => 1,
+        };
+        affordable(self, rows, cols, 2 * element + 1)?;
+        Ok(match bits {
             0..=64 => Sorted::Narrow(self.packed(table, rows, &packing), packing),
             65..=128 => Sorted::Wide(self.packed(table, rows, &packing), packing),
             _ => {
@@ -515,7 +524,7 @@ impl Cores {
                     compare(table, rows, *a as usize, table, rows, *b as usize, cols).then(a.cmp(b))
                 }))
             }
-        }
+        })
     }
 
     /// The bits that the columns of a table need.
@@ -727,6 +736,11 @@ impl Device for Cores {
         "cores"
     }
 
+    /// What lies on the shelf is taken first, or given back.
+    fn room(&self) -> Option<usize> {
+        streamlog_memory::room().map(|room| room + self.stock.lock().spare)
+    }
+
     fn upload(&self, data: &[u32]) -> Res<Block> {
         let mut out = self.take(data.len());
         self.fill(&mut out, LIGHT, |start, piece| piece.copy_from_slice(&data[start..start + piece.len()]));
@@ -900,7 +914,7 @@ impl Device for Cores {
 
     fn sort(&self, table: &Block, rows: usize, cols: usize) -> Res<Block> {
         need("sort", table, rows * cols)?;
-        let sorted = self.order(table, rows, cols);
+        let sorted = self.order(table, rows, cols)?;
         let mut out = self.take(rows);
         self.fill(&mut out, LIGHT, |start, piece| {
             for (k, slot) in piece.iter_mut().enumerate() {
@@ -932,7 +946,7 @@ impl Device for Cores {
         if n == 0 || m == 0 {
             return Ok((Block(self.take(0)), Block(self.take(0)), 0));
         }
-        let sorted = self.order(b, m, cols);
+        let sorted = self.order(b, m, cols)?;
         let (mut starts, mut counts) = (self.take::<u32>(n), self.take::<u32>(n));
         self.fill2(&mut starts, &mut counts, 32, |start, s, c| {
             for (k, (s, c)) in s.iter_mut().zip(c).enumerate() {
@@ -947,6 +961,7 @@ impl Device for Cores {
             return Err("join: the result does not fit in 32 bits".into());
         }
         let (offsets, total) = self.scan(&counts, n)?;
+        affordable(self, total, 2, 2)?;
         let (mut left, mut right) = (self.take(total), self.take(total));
         self.fill2(&mut left, &mut right, 2, |start, l, r| {
             if l.is_empty() {

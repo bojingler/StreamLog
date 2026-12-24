@@ -71,7 +71,7 @@
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
-    NONE, Products, Res, SAME, SUB, SUM, ZERO,
+    NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
 };
 use crate::engine::Rows;
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
@@ -948,8 +948,11 @@ struct Evaluator<'d, D: Device> {
 }
 
 impl<D: Device> Evaluator<'_, D> {
-    fn sized(&self, rows: usize, cols: usize) -> Res<()> {
-        fits(rows, cols, self.limit)
+    /// Whether a table of this size may be made on the device, while the step holds `beside`
+    /// more elements for each of its rows.
+    fn sized(&self, rows: usize, cols: usize, beside: usize) -> Res<()> {
+        fits(rows, cols, self.limit)?;
+        affordable(self.device, rows, cols, cols + beside)
     }
 
     fn table(&self, data: D::Buffer, rows: usize, cols: usize) -> Table<D> {
@@ -973,6 +976,7 @@ impl<D: Device> Evaluator<'_, D> {
         if found == t.rows {
             return Ok(t.clone());
         }
+        self.sized(found, t.cols, 1)?;
         let index = self.device.compact(flags, &positions, t.rows, found)?;
         drop(positions);
         Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &index, found)?, found, t.cols))
@@ -1066,7 +1070,7 @@ impl<D: Device> Evaluator<'_, D> {
             }
             Some((rows, vars)) => {
                 // A head may have more columns than the rows it is made from.
-                self.sized(rows.rows, 1 + rule.slots.len())?;
+                self.sized(rows.rows, 1 + rule.slots.len(), 0)?;
                 // A column of the rows for a variable, a new column for a constant.
                 let constants: Vec<Option<D::Buffer>> = rule
                     .slots
@@ -1130,7 +1134,8 @@ impl<D: Device> Evaluator<'_, D> {
         let keep_right: Vec<usize> =
             vars.iter().copied().filter(|v| !left_vars.contains(v) && needed(*v)).collect();
         let cols = 1 + keep_left.len() + keep_right.len();
-        self.sized(total, cols)?;
+        // Two sides are put together from what was taken of each, in the place of the numbers.
+        self.sized(total, cols, if keep_right.is_empty() { 0 } else { cols - 1 })?;
         // The rows of one side at the indices, with the columns that stay.
         let taken = |t: Table<D>, vars: &[usize], keep: &[usize], index: D::Buffer| -> Res<D::Buffer> {
             let from = of(&t, vars, keep)?;
@@ -1172,7 +1177,7 @@ impl<D: Device> Evaluator<'_, D> {
         let (data, groups) =
             self.device.reduce(&distinct.data, distinct.rows, distinct.cols, keys, aggregate.op, keys)?;
         drop(distinct);
-        self.sized(groups, keys + 1)?;
+        self.sized(groups, keys + 1, 0)?;
         let mut reduced = self.table(data, groups, keys + 1);
         if aggregate.op == COUNT || aggregate.op == SUM {
             let wanted = match acc.as_ref() {
@@ -1231,7 +1236,7 @@ impl<D: Device> Evaluator<'_, D> {
             })
         };
         let operands = [operand(&c.left)?, operand(&c.right)?].concat();
-        self.sized(rows.rows, rows.cols + 1)?;
+        self.sized(rows.rows, rows.cols + 1, 2)?;
         let (results, flags) = self.device.arith(&rows.data, rows.rows, rows.cols, c.op, &operands)?;
         let widened = self.table(
             self.device.assemble(&[(&rows.data, 0, rows.cols * rows.rows), (&results, 0, rows.rows)])?,
@@ -1338,7 +1343,7 @@ impl<D: Device> Evaluator<'_, D> {
             return Ok(tables.remove(0));
         }
         let rows = tables.iter().map(|t| t.rows).sum();
-        self.sized(rows, cols)?;
+        self.sized(rows, cols, 0)?;
         let mut parts = Vec::with_capacity(cols * tables.len());
         for j in 0..cols {
             parts.extend(tables.iter().map(|t| (&*t.data, j * t.rows, t.rows)));
@@ -1375,6 +1380,7 @@ impl<D: Device> Evaluator<'_, D> {
 
     /// The rows in lexicographic order.
     fn sorted(&self, t: Table<D>) -> Res<Table<D>> {
+        self.sized(t.rows, t.cols, 1)?;
         let order = self.device.sort(&t.data, t.rows, t.cols)?;
         Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &order, t.rows)?, t.rows, t.cols))
     }
@@ -1385,7 +1391,7 @@ impl<D: Device> Evaluator<'_, D> {
             return Ok(b.clone());
         }
         let rows = a.rows + b.rows;
-        self.sized(rows, a.cols)?;
+        self.sized(rows, a.cols, 0)?;
         Ok(self.table(self.device.merge(&a.data, a.rows, &b.data, b.rows, a.cols)?, rows, a.cols))
     }
 
@@ -2917,6 +2923,7 @@ fn dense<D: Device>(
         });
         full.data.iter_mut().zip(&delta.data).for_each(|(x, y)| *x |= y);
         fits(held, 3, limit)?;
+        affordable(device, held, 3, 2 * 3)?;
     }
 
     // The rows, ascending: codes in the order of the bits. They are written where they stay:
