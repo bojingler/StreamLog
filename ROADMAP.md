@@ -612,8 +612,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
   without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Two GPUs on one closure.
-- *`cores`.* Built, and to be timed on each machine: buffers whose memory is used again, and steps cut by their
-  work. Still to do: clearly faster on 128 threads than on 16.
+- *`cores`.* Built, and to be timed on each machine: buffers whose memory is used again, large pages on
+  Linux, and steps cut by their work, on as many threads as they are worth.
 - *Batches.* Built, and to be timed on each machine: the extensions of the load and the answers of a batch stay
   in codes until the task that asked reads them.
 - *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by

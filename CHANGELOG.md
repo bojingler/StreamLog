@@ -48,6 +48,11 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   tried every row of the relation. A program of 2,500 questions about a closure of 5 million rows, on a Threadripper in use by
   others: under `--device cores` 0.4 s instead of 6.8, `cuda` 0.6 instead of 6.7, `cpu` 5.3 instead of 11.4, and with
   `tabled all` 0.8 instead of 7.6, with a sixth to a quarter of the memory.
+- **Dense relations: what the host does between the products is a third of what it was**, counting inferences by whole words
+  where a matrix is full, finding places in a table instead of by search, and checking the order of the rows a device
+  gave without a branch. The rounds of a closure over 4,096 constants (16.8 million pairs) take 0.05 s instead of
+  0.16, and the whole of it, with the loading of the relation, 0.62 to 0.64 s instead of 0.76 to 0.77, on the
+  `cores` of the same Threadripper.
 - **`streamlog_pim::load_with` takes the evaluation as it is** (Rust hosts): `|rules| streamlog_devices::extensions(name, rules)`, without
   `.map(|e| e.ext)`. `Code::extensions` gives `streamlog_delta::Extensions`, whose relations are `Tuples`: `rows()` makes
   terms of them.

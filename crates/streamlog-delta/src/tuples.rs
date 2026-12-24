@@ -83,15 +83,30 @@ impl Codes {
                 Kind::Rank => self.coding.dictionary.len() as u32,
                 Kind::Int => NONE,
             };
-            if let Some(code) = column.iter().find(|code| **code >= end) {
+            // The greatest first: that is found in one pass without a branch.
+            if column.iter().max().is_some_and(|most| *most >= end)
+                && let Some(code) = column.iter().find(|code| **code >= end)
+            {
                 return Err(Wrong::NoCode(*code));
             }
         }
-        let above = |i: usize| {
-            let differs = columns.iter().find(|column| column[i - 1] != column[i]);
-            differs.is_some_and(|column| column[i - 1] < column[i])
-        };
-        if (1..self.rows).all(above) { Ok(()) } else { Err(Wrong::Order) }
+        // Whether each row is above the one before it, for some hundred rows at a time: by the last
+        // column alone, then by the one before it unless it is equal there, and so on.
+        const PIECE: usize = 1 << 10;
+        for first in (1..self.rows).step_by(PIECE) {
+            let last = (first + PIECE).min(self.rows);
+            let mut above = [0u32; PIECE];
+            for column in columns.iter().rev() {
+                let (before, here) = (&column[first - 1..last - 1], &column[first..last]);
+                for ((above, x), y) in above.iter_mut().zip(before).zip(here) {
+                    *above = u32::from(x < y) | (u32::from(x == y) & *above);
+                }
+            }
+            if above[..last - first].contains(&0) {
+                return Err(Wrong::Order);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -336,6 +351,21 @@ mod tests {
             assert_eq!(Tuples::of_codes(twice).map(|_| ()), Err(Wrong::Order), "row {i} twice");
         }
         assert_eq!(with(n + 31, 0), Err(Wrong::Order), "a row below the one before it");
+        // In a table of several pieces, wherever two rows of it meet.
+        let long: Vec<u32> = (0..5000).collect();
+        let numbers = |rows: &[u32]| {
+            let table = [vec![0; rows.len()], vec![0; rows.len()], rows.to_vec()].concat();
+            let kinds = vec![Kind::Rank, Kind::Int];
+            let (table, stride) = (Arc::new(table), rows.len());
+            Tuples::of_codes(Codes { table, stride, from: 0, rows: stride, kinds, ..good.clone() })
+                .map(|_| ())
+        };
+        assert_eq!(numbers(&long), Ok(()));
+        for i in [1, 1023, 1024, 1025, 2047, 2048, 2049, 4999] {
+            let mut twice = long.clone();
+            twice[i] = twice[i - 1];
+            assert_eq!(numbers(&twice), Err(Wrong::Order), "row {i} of 5000 twice");
+        }
         // Without columns there is one row at most, the empty one.
         let none = |rows| Codes {
             table: Arc::new(vec![0; 3]),
