@@ -4,7 +4,7 @@
 //! what it writes.
 
 use crate::arrivals::{Arrivals, Line, Next};
-use crate::host::{Host, HostConfig};
+use crate::host::{Answers, HostConfig};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
@@ -228,11 +228,20 @@ pub fn end_on_request() {
 /// The exit status of a run that was ended from outside (X4).
 const TERMINATED: u8 = 4;
 
+/// Whether an event belongs to the talk of a program with the module `host`.
+pub fn is_talk(label: &Label) -> bool {
+    match label {
+        Label::Out(c, _) => *c == crate::host::out_channel(),
+        Label::In(c, _) => *c == crate::host::in_channel(),
+        _ => false,
+    }
+}
+
 /// The output of a run with a host: a value sent on `host_out` is a request for the host,
-/// and is not printed (with `--trace` it is, as an event).
+/// and is not printed (with `--trace` it is, as an event, unless the host is that of a test).
 pub struct HostOut<'h> {
     pub prog: &'h Program,
-    pub host: Option<&'h RefCell<Host>>,
+    pub host: Option<&'h RefCell<Answers>>,
     pub inner: &'h dyn Output,
     pub trace: bool,
 }
@@ -247,7 +256,9 @@ impl Output for HostOut<'_> {
     }
 
     fn event(&self, label: &Label) {
-        self.inner.event(label);
+        if !(is_talk(label) && self.host.is_some_and(|h| h.borrow().is_test())) {
+            self.inner.event(label);
+        }
     }
 
     fn send(&self, label: &Label) {
@@ -257,7 +268,7 @@ impl Output for HostOut<'_> {
                     self.inner.diagnostic(&told);
                 }
                 if self.trace {
-                    self.inner.event(label);
+                    self.event(label);
                 }
             }
             _ => self.inner.send(label),
@@ -280,7 +291,7 @@ pub struct Lines<'a> {
     pub pending: VecDeque<(Symbol, Term)>,
     /// `--inputs eager`: inputs offered while the run goes on.
     pub eager: bool,
-    pub host: Option<&'a RefCell<Host>>,
+    pub host: Option<&'a RefCell<Answers>>,
     /// The channels on which a task may ever receive: asked only with a host or eager inputs,
     /// where an input can wait for its receiver.
     pub receivable: BTreeSet<Symbol>,
@@ -291,7 +302,7 @@ impl<'a> Lines<'a> {
         prog: &'a Program,
         feed: Feed<'a>,
         out: &'a dyn Output,
-        host: Option<&'a RefCell<Host>>,
+        host: Option<&'a RefCell<Answers>>,
     ) -> Lines<'a> {
         Lines {
             prog,
@@ -338,6 +349,9 @@ impl Lines<'_> {
     /// Waits for the host to have something: a timer is due after `due`, and the network may
     /// bring something at any time.
     fn wait_for_host(&self, due: Option<Duration>) {
+        if self.host.is_some_and(|h| h.borrow_mut().wait(self.prog)) {
+            return;
+        }
         let limit = due.map_or(LOOK, |d| d.min(LOOK));
         match &self.queue {
             Some(arrivals) => arrivals.wait_for_news(limit),
@@ -537,8 +551,8 @@ pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, 
 }
 
 /// The host of a run whose program includes the module `host`, if the run has one.
-fn host_of(prog: &Program, input: &Feed<'_>) -> Option<Host> {
-    Host::of(prog, input.host.clone()?, input.queue.clone().unwrap_or_default())
+fn host_of(prog: &Program, input: &Feed<'_>) -> Option<Answers> {
+    Answers::of(prog, input.host.clone()?, input.queue.clone().unwrap_or_default())
 }
 
 pub struct RunOptions {

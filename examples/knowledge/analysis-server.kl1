@@ -38,6 +38,11 @@
 % `tools/facts.py` stands in for the editor: it reads the facts from StreamLog programs. The test
 % suite plays an editor that changes a project at random and compares every answer with its own
 % (`crates/streamlog/tests/servers.rs`).
+%
+% Two files and three questions in `streamlog test`:
+%
+% host-client: "127.0.0.1:7001" "begin a.kl1\ndefine 1 f\nuse 2 g\nimport b.kl1\nend\nbegin b.kl1\ndefine 1 g\ndefine 2 h\nuse 3 nix\nend\nproblems\nunused b.kl1\nuses g b.kl1\n" "ok\nok\nfound 1\n3 nix b.kl1\nfound 1\n2 h\nfound 1\n2 a.kl1\n"
+% events: log!listening("127.0.0.1:7001")
 
 :- include(host).
 

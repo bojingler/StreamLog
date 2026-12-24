@@ -131,8 +131,8 @@ No ferries on Sunday.
 ```
 
 ```kl1 notice.kl1
-% input: host_in?host::rep(0,host::text("No ferries on Sunday.\n"))
-% events: host_out!host::req(0,host::read("notice.txt")) host_in?host::rep(0,host::text("No ferries on Sunday.\n")) says!"No ferries on Sunday.\n" ✓
+% host-file: "notice.txt" "No ferries on Sunday.\n"
+% events: says!"No ferries on Sunday.\n" ✓
 
 :- include(host).
 :- ext says : ch(string), sorry : ch(string).
@@ -161,9 +161,17 @@ must have something to say to them.
 
 The tables of part 3 needed no permission. They are part of the program, read before it runs.
 
-The first two lines are a test. `streamlog test` has no host, so that a test does not depend
-on your files or on the time of day; the replies have to be written down as input. You need
-not work them out. `--trace` shows the talk with the host, which is otherwise hidden:
+The first two lines are a test. A test must not depend on your files or on the time of day, so
+`streamlog test` does not look at them: the lines `% host-…:` say what the program finds, here a
+file and its text.
+
+```console
+$ streamlog test notice.kl1
+ok   notice.kl1 (16 runs; every run explored, 366 states)
+1 of 1 files passed
+```
+
+`--trace` shows the talk with the host, which is otherwise hidden:
 
 ```console
 $ streamlog run notice.kl1 --allow-read . --trace
@@ -171,9 +179,6 @@ host_out!host::req(0,host::read("notice.txt"))
 host_in?host::rep(0,host::text("No ferries on Sunday.\n"))
 says!"No ferries on Sunday.\n"
 ✓
-$ streamlog test notice.kl1
-ok   notice.kl1 (16 runs; every run explored, 366 states)
-1 of 1 files passed
 ```
 
 ## Not for ever: a time limit
@@ -183,6 +188,8 @@ waits on one channel at a time, so the answer and the time limit come on the sam
 whichever is first counts:
 
 ```kl1 patience.kl1
+% host-clock: 0
+% events: says!too_late ✓
 :- include(host).
 :- data word = confirmed | too_late.
 :- ext says : ch(word).
@@ -208,6 +215,9 @@ before, the slower task would send to nobody and fail. So this run lasts until t
 has answered, one second. To stop the harbour when the patience is over, put both into
 a group and let it fail; `workflow.kl1`, below, does that.
 
+A test does not wait. Its clock, which `% host-clock:` sets, stands still while the program has
+something to do, and then goes to the next timer at once.
+
 ## The harbour on the network
 
 Now everything comes together. The harbour listens on a port of your machine. A caller sends
@@ -216,6 +226,9 @@ master cancels ferries from the keyboard, while callers are being answered. Save
 `sailing.kl1` and the two tables of part 3, as `harbour.kl1`:
 
 ```kl1 harbour.kl1
+% host-client: "127.0.0.1:7000" "dunn\nfara\n" "alva brim cray dunn eday\nalva brim cray dunn eday\n"
+% events: log!listening("127.0.0.1:7000") log!open(1) log!closed(1,std::done)
+
 :- include(host).
 :- include("sailing.kl1").
 :- data note = listening(string) | open(int) | closed(int, std::outcome) | cannot(host::reply).
@@ -273,6 +286,15 @@ begin(host::link(Listener, Address)) :-
     spawn board(Board⁻, {}), spawn master(Board⁺), door(Listener, Board⁺, 1).
 
 main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
+```
+
+The first two lines are its test. `% host-client:` is a caller: what it sends, and what it must have
+received when the run ends. No network is needed for that:
+
+```console
+$ streamlog test harbour.kl1
+ok   harbour.kl1 (16 runs; 5000 states explored, not every run)
+1 of 1 files passed
 ```
 
 A program may use the network only at the addresses that you allow:

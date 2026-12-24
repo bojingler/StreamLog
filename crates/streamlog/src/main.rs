@@ -97,6 +97,7 @@ mod plan;
 mod query;
 mod replay;
 mod runs;
+mod test_host;
 mod write;
 
 use runs::{PimOptions, RunOptions, Stdio};

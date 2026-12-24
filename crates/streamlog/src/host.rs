@@ -8,9 +8,10 @@
 
 use crate::arrivals::Arrivals;
 use crate::net::{Address, Demand, MAX_CONNECTIONS, Net, Want};
+use crate::test_host::TestHost;
 use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use streamlog_core::{Program, Symbol, Term, quoted};
 
@@ -27,6 +28,82 @@ pub struct HostConfig {
     pub listen: Vec<Address>,
     pub connect: Vec<Address>,
     pub max_connections: Option<usize>,
+    /// The host of a test in place of this machine: then nothing above counts.
+    pub test: Option<Arc<Mutex<TestHost>>>,
+}
+
+/// Who answers the requests of a run: this machine, or the host of a test.
+pub enum Answers {
+    Machine(Box<Host>),
+    Test(Arc<Mutex<TestHost>>),
+}
+
+fn lock(host: &Mutex<TestHost>) -> MutexGuard<'_, TestHost> {
+    host.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Answers {
+    /// Who answers a program that includes the module `host`; `None` for any other. `arrivals` is
+    /// where the run waits for its environment.
+    pub fn of(prog: &Program, config: HostConfig, arrivals: Arc<Arrivals>) -> Option<Answers> {
+        match config.test {
+            // Made for a program that includes the module (`TestHost::of`).
+            Some(test) => Some(Answers::Test(test)),
+            None => Host::of(prog, config, arrivals).map(|host| Answers::Machine(Box::new(host))),
+        }
+    }
+
+    /// Whether this is the host of a test, whose talk with the program is no part of the trace.
+    pub fn is_test(&self) -> bool {
+        matches!(self, Answers::Test(_))
+    }
+
+    /// [`Host::request`].
+    pub fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
+        match self {
+            Answers::Machine(host) => host.request(prog, value),
+            Answers::Test(host) => {
+                lock(host).request(prog, value);
+                None
+            }
+        }
+    }
+
+    /// [`Host::take_ready`].
+    pub fn take_ready(&mut self, prog: &Program) -> Option<Term> {
+        match self {
+            Answers::Machine(host) => host.take_ready(prog),
+            Answers::Test(host) => lock(host).take_ready(),
+        }
+    }
+
+    /// [`Host::next_due`]; in a test nobody waits for a time.
+    pub fn next_due(&self) -> Option<Duration> {
+        match self {
+            Answers::Machine(host) => host.next_due(),
+            Answers::Test(_) => None,
+        }
+    }
+
+    /// [`Host::busy`].
+    pub fn busy(&self) -> bool {
+        match self {
+            Answers::Machine(host) => host.busy(),
+            Answers::Test(host) => lock(host).busy(),
+        }
+    }
+
+    /// Everything waits. The clock of a test goes on by itself; for this machine's the run has to
+    /// wait, and this is `false`.
+    pub fn wait(&mut self, prog: &Program) -> bool {
+        match self {
+            Answers::Machine(_) => false,
+            Answers::Test(host) => {
+                lock(host).wait(prog);
+                true
+            }
+        }
+    }
 }
 
 /// What `--allow-read` or `--allow-write` grants, a directory with everything below it or a single
@@ -91,8 +168,19 @@ fn absolute(path: &Path) -> PathBuf {
     out
 }
 
+/// A random number less than `bound`, by xorshift64*: enough for the programs' own randomness, and
+/// repeatable by its seed.
+pub fn draw(state: &mut u64, bound: u64) -> u64 {
+    let mut x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D) % bound
+}
+
 /// The reply that carries a list of strings.
-fn strings(items: &[String]) -> String {
+pub fn strings(items: &[String]) -> String {
     let items: Vec<String> = items.iter().map(|s| quoted(s)).collect();
     format!("host::strings([{}])", items.join(", "))
 }
@@ -201,7 +289,7 @@ impl Host {
     }
 
     /// A reply as a value of `host::answer`, read as a value of the program is.
-    fn answer(prog: &Program, number: &str, reply: &str) -> Option<Term> {
+    pub fn answer(prog: &Program, number: &str, reply: &str) -> Option<Term> {
         let read = |reply: &str| {
             streamlog_syntax::parse_written_value(prog, &format!("host::rep({number}, {reply})"))
         };
@@ -211,16 +299,6 @@ impl Host {
             read(reply).or_else(|d| failed(format!("the reply is no value of the program: {}", d.msg)));
         debug_assert!(value.is_ok(), "{number}: {reply}");
         value.ok().map(|v| v.strip())
-    }
-
-    fn draw(&mut self, bound: u64) -> u64 {
-        // xorshift64*: enough for the programs' own randomness, and repeatable by its seed.
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D) % bound
     }
 
     /// A value the program sent on `host_out`. Returns a diagnostic for the run's standard
@@ -281,7 +359,7 @@ impl Host {
                             self.seed, self.seed
                         ));
                     }
-                    format!("host::number({})", self.draw(bound))
+                    format!("host::number({})", draw(&mut self.rng, bound))
                 }
                 _ => format!("host::failed({})", quote("the bound of a random number is a positive integer")),
             },
@@ -433,7 +511,7 @@ fn time_limit(ms: &streamlog_core::Integer) -> Option<u64> {
 }
 
 /// What the program asks of a link (`host::demand`).
-fn demand_of(demand: &Term) -> Option<Demand> {
+pub fn demand_of(demand: &Term) -> Option<Demand> {
     let Term::Ctor(kind, fields) = demand else { return None };
     match (kind.name.as_str(), fields.as_slice()) {
         ("host::next_peer", []) => Some(Demand::NextPeer),

@@ -1600,7 +1600,7 @@ text first. For a walk of your own, take the list of `codes`.
 | `receive(+C, +int, −host::reply)` | text from the other side, as much as has come: `host::text(s)`, `host::ended`, `host::late`, or `host::failed(why)` |
 | `receive_line(+C, +int, −host::reply)` | the next line, without its line end; replies as `receive` |
 | `send(+C, +string, +int, −host::reply)`, `send_line` | text to the other side, `send_line` with a line end after it: `host::done`, `host::late`, or `host::failed(why)` |
-| `finish(+C, −host::reply)` | tells the other side that nothing more comes; receiving goes on |
+| `finish(+C, −host::reply)` | tells the other side that nothing more comes; receiving goes on. Another `finish` is `host::done` as well, and a `send` after it `"connection lost"` |
 
 ## Queries
 
@@ -1883,7 +1883,7 @@ A program is named by its **root file**, the one with `main`, relative to the di
 | `explain` | explains the answers of a query over GPU-eligible predicates as `streamlog explain` does (*Explanations*): the first answers (10 by default, at most 50 a call) with their trees as text and as data, and the number of answers in all; with no answer, `no` and the reason. Bounded by `budget`, the atoms the iteration of `T_p` derives over all its iterations (default 10,000,000), so its result is reproducible | nothing |
 | `run` | runs the program on the parallel runtime (`machine: "pim"`, one worker by default) or on the reference machine (`"psi"`), with input lines given up front; the events as `--trace` prints them, and the state of the run (below) | nothing |
 | `explore` | every interleaving, as `ref explore` (*Every interleaving*): the traces, the deadlocks with their schedules, a fair run that never ends; `complete` is false when a bound cut it off | nothing |
-| `test` | `streamlog test` on files or directories; a file whose runs spent their budget is *not concluded* rather than failed | nothing |
+| `test` | `streamlog test` on files or directories, with its exploration and the host that the lines of a file describe; a file whose runs spent their budget is *not concluded* rather than failed | nothing |
 | `next` | goes on with an open query (more answers) or a paused run (a new budget), or ends it with `close: true` | nothing |
 | `start` | starts a **live run**: as `run`, but when it is quiescent with no input left it stays open, *waiting*, with the channels it receives on | nothing |
 | `offer` | gives a live run an input (`c?v` or `c v`, R-IN) and lets it go on until it halts, waits again or spends its budget; an input for a channel that no task of the waiting run receives on is refused | nothing |
@@ -2136,9 +2136,11 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
   removed client waited for is cancelled, so the run does not wait for it: the server sends
   `host::hang_up(n)` on `host_out`, `n` the number of the request.
 - A program without the module `host` is not affected: `host_out` and `host_in` are then
-  ordinary channels of the line protocol. The test runner `streamlog test` and the
-  workspace server `streamlog mcp` answer nothing either, so a test of a program that uses the host gives the replies as `% input:` lines
-  (`lib/tests/host.kl1`).
+  ordinary channels of the line protocol.
+- **In a test** the lines `% host-…:` of the file say what the clock, the files and the network
+  are (*The host of a test*, below). Without them `streamlog test` answers nothing, and neither
+  does the tool `run` of the workspace server `streamlog mcp`: the replies are then given as input
+  lines (`lib/tests/host.kl1`).
 
 ### TCP
 
@@ -2654,8 +2656,66 @@ A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` ev
 batches of the parallel runs on a device, and `--no-validate` turns off the check of
 configuration typing in the reference runs, which takes most of their time on a long search. It
 prints `ok` or `FAIL` per file, with the first wrong trace, the allowed ones and the
-diagnostics, and a count of the files tested at the end. Status: 0 every file passed, 1 some did
+diagnostics, and a count of the files tested at the end. If the first run takes all its steps, the
+others are not made, since they might never end. Status: 0 every file passed, 1 some did
 not, 64 usage, 66 a path that does not exist, 69 a device this machine does not have.
+
+**The host of a test** (since 1.0.0-beta.2). A program that includes the module `host` asks for the
+time, files and connections (*Services of the host*). In a test, lines of the file say what it finds,
+so that every run finds the same, on every machine, and nothing outside the test is read, written or
+connected to:
+
+| Line | What it says |
+| --- | --- |
+| `% host-clock: 1000` | the time at the start, in milliseconds (0 without the line); `1000 to 61000`: and the clock goes no further |
+| `% host-args: "one" "two"` | the arguments |
+| `% host-env: "NAME" "value"` | an environment variable; without such a line none may be read |
+| `% host-seed: 7` | the seed of the random numbers, as `--seed` (1 without the line) |
+| `% host-file: "path" "text"` | a file; `"path" failed "not UTF-8"`: one that cannot be used, and why |
+| `% host-file-after: "path" "text"` | the file as it must be at the end of every run; `"path" none`: there must be none |
+| `% host-client: "127.0.0.1:7000" "sends" "receives"` | a client that connects to the program's listener at this address, sends the first text and finishes; at the end of every run it must have received the second, if there is one |
+| `% host-server: "example.org:80" "sends" "receives"` | a server for one connection of the program, likewise; `failed "refused"` after the address: the connection fails so; `late`: it does not answer |
+
+```kl1
+% host-file: "notice.txt" "No ferries on Sunday.\n"
+% host-clock: 5000
+% events: says!"No ferries on Sunday.\n" at!5250 ✓
+
+:- include(host).
+:- ext says : ch(string), at : ch(int).
+
+:- proc show(+host::reply).
+show(host::text(T)) :- says ! T.
+show(_) :- says ! "no notice".
+
+main :-
+    host::start(K), host::read_file(K, "notice.txt", Y), show(Y),
+    new T : fut(int), host::after(K, 250, T!), wait(T, At), at ! At.
+```
+
+- **One such line turns the host of the test on.** What no line gives is not there: another file is
+  `"not found"`, another address `"refused"`. Texts are strings as in a program, on one line, with `\n` for
+  its end. A line that is not written so fails the file, and so does one in a program without the
+  module `host` or without `% events:`.
+- **The clock stands still while the program can move.** When everything waits it goes to the next
+  timer at once: a time limit of an hour is tested without waiting, and of two timers the
+  shorter always comes first. Work therefore takes no time, and a test does not show whether it is done
+  before a limit on a real machine. A program that sets one timer after the other for ever needs
+  an end, `% host-clock: 0 to 5000`: it then waits when the next timer is later.
+- **Files are in memory**, and the program may write everywhere but to a file that `failed`. A directory
+  is there if a file lies in it. The answers are those of a real host in the same words, except where a
+  system speaks for itself (`list_dir` of a file).
+- **Connections.** Clients at one address are accepted in the order of their lines. A listener on port 0
+  gets the port 49152, the next one 49153, and the client lines give the address as the program
+  does, `127.0.0.1:0`. Clients show as `127.0.0.1:50001` and so on, in the order of all
+  lines for connections. The other side has sent everything at once: a test does not show what
+  happens when a text arrives in parts.
+- **The talk with the host is not in the trace** of such a test, so `% events:` has only what
+  the program shows; a `caught(…)` of the module stays. Replies come before lines of `% input:`, and both
+  before the clock moves.
+- The runs on both machines and the exploration each have a host of their own. A fault at the
+  end of a run (a file, what a client received, a client or server nobody connected to) fails the
+  test with a sentence that says so.
 
 `streamlog --version` prints the version of the build, its stage (`beta` now,
 `alpha` while the version began with 0), the commit it was built from, the specification it implements, and the

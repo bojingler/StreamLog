@@ -10,6 +10,8 @@
 //! - `% max-steps: <n>`: the step limit of its runs on the reference machine.
 //! - `% validate: off`: its runs on the reference machine do not check configuration
 //!   typing after every transition, as with `--no-validate` (`on`, the default, checks).
+//! - `% host-…: …`: what the host of its runs is, for a program that includes the module `host`:
+//!   its clock, files, arguments and connections ([`crate::test_host`]).
 //!
 //! A file with `% events:` is run on the reference machine (round-robin, then `--runs`
 //! random schedules) and on the parallel runtime (`--runs` times each with one worker, four
@@ -23,15 +25,19 @@
 //! if a line looks like one of these and is none, says nothing, or stands where it has no effect
 //! ([`unread`]).
 
+use crate::host::HostConfig;
 use crate::runs::{self, Captured, PimOptions, RunOptions};
+use crate::test_host::{LINES, TestHost};
 use crate::{EX_NOINPUT, EX_UNAVAILABLE};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, PoisonError};
 use streamlog_check::elaborate;
-use streamlog_core::{Label, Program};
+use streamlog_core::{Label, Program, Symbol, Term};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::account::{numbered, schedule_lines};
-use streamlog_psi::{Exploration, Machine, Schedule, every_run};
+use streamlog_psi::{Exploration, Machine, Schedule, World, every_run_in};
 use streamlog_syntax::{Syntax, has_initial_process, load_in};
 
 pub struct Options {
@@ -112,8 +118,12 @@ fn directives(src: &str, key: &str) -> Vec<String> {
     src.lines().filter_map(|line| line.strip_prefix(&prefix).map(|rest| rest.trim().to_string())).collect()
 }
 
-/// The words of the lines that are read.
+/// The words of the lines that are read, but for those of the host ([`LINES`]).
 const WORDS: [&str; 5] = ["events", "input", "expect-error", "max-steps", "validate"];
+
+fn words() -> impl Iterator<Item = &'static str> {
+    WORDS.into_iter().chain(LINES)
+}
 
 /// How many letters are to be inserted, dropped, replaced or exchanged with their neighbour to
 /// make `b` of `a`.
@@ -136,7 +146,7 @@ fn distance(a: &str, b: &str) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// The word that a comment begins with before its first colon, if it is one of [`WORDS`] or close
+/// The word that a comment begins with before its first colon, if it is one of [`words`] or close
 /// to one: with a letter in four wrong, in capitals, or its parts joined otherwise. `text` is what
 /// follows the `%`.
 fn meant(text: &str) -> Option<(&str, &'static str)> {
@@ -151,7 +161,7 @@ fn meant(text: &str) -> Option<(&str, &'static str)> {
         return Some((written, "events"));
     }
     let near = |w: &&str| distance(&word, w) <= w.len() / 4;
-    WORDS.into_iter().filter(near).min_by_key(|w| distance(&word, w)).map(|w| (written, w))
+    words().filter(near).min_by_key(|w| distance(&word, w)).map(|w| (written, w))
 }
 
 /// What is wrong with the lines of a file that state an expectation, each with its line: what looks
@@ -161,6 +171,7 @@ fn unread(src: &str, runs: bool) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     let conformance = !directives(src, "case").is_empty();
     let mut first = [None; WORDS.len()];
+    let mut host = None;
     for (i, line) in src.lines().enumerate() {
         let Some(text) = line.trim_start().strip_prefix('%') else { continue };
         let Some((written, word)) = meant(text) else { continue };
@@ -182,8 +193,12 @@ fn unread(src: &str, runs: bool) -> Vec<(usize, String)> {
             }
             continue;
         };
-        first[WORDS.iter().position(|w| *w == word).expect("one of them")].get_or_insert(i + 1);
-        if value.trim().is_empty() {
+        match WORDS.iter().position(|w| *w == word) {
+            Some(at) => first[at].get_or_insert(i + 1),
+            None => host.get_or_insert(i + 1),
+        };
+        // `% host-args:` alone: there are none.
+        if value.trim().is_empty() && word != "host-args" {
             let hint = match word {
                 "events" => "; for a run that shows no event, write `% events: none`",
                 _ => "",
@@ -208,6 +223,9 @@ fn unread(src: &str, runs: bool) -> Vec<(usize, String)> {
             "a program that must be rejected (`% expect-error:`) does not run, so it has no `% events:`"
                 .into(),
         ));
+    }
+    if let Some(line) = host.filter(|_| runs && events.is_none()) {
+        found.push((line, "without `% events:` the program does not run, so this line is not read".into()));
     }
     if let Some(line) = events.or(error).filter(|_| !runs) {
         found.push((
@@ -313,7 +331,66 @@ fn one(file: &Path, options: &Options) -> FileResult {
 struct Expected<'a> {
     allowed: &'a [String],
     input: &'a [String],
+    host: Option<&'a TestHost>,
     validating: bool,
+}
+
+/// What is around the program of a test: its lines of input, and its host.
+struct Around<'a> {
+    prog: &'a Program,
+    inputs: Vec<(Symbol, Term)>,
+    host: Option<&'a TestHost>,
+    /// The channels on which a task may ever receive.
+    receivable: BTreeSet<Symbol>,
+}
+
+impl World for Around<'_> {
+    /// How many lines were given, and the host.
+    type State = (usize, Option<TestHost>);
+
+    fn start(&self) -> Self::State {
+        (0, self.host.cloned())
+    }
+
+    fn shown(&self, (_, host): &mut Self::State, label: &Label) {
+        if let (Some(host), Label::Out(c, v)) = (host, label) {
+            if *c == crate::host::out_channel() {
+                host.request(self.prog, v);
+            }
+        }
+    }
+
+    /// As `Lines::next_input` does for a run: a reply that is ready, the next line, or what the
+    /// host's clock brings; a line that no task takes now waits as long as the host can move the
+    /// program on.
+    fn next(&self, (given, host): &mut Self::State, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
+        let channel = crate::host::in_channel();
+        let mut host = host.as_mut().filter(|_| receiving.contains(&channel));
+        loop {
+            if let Some(reply) = host.as_mut().and_then(|h| h.take_ready()) {
+                return Some((channel, reply));
+            }
+            let busy = host.as_ref().is_some_and(|h| h.busy());
+            match self.inputs.get(*given) {
+                Some((c, _)) if !receiving.contains(c) && self.receivable.contains(c) && busy => {}
+                Some(input) => {
+                    *given += 1;
+                    return Some(input.clone());
+                }
+                None if !busy => return None,
+                None => {}
+            }
+            host.as_mut()?.wait(self.prog);
+        }
+    }
+
+    fn in_trace(&self, label: &Label) -> bool {
+        self.host.is_none() || !runs::is_talk(label)
+    }
+
+    fn fault(&self, (_, host): &Self::State) -> Option<String> {
+        host.as_ref()?.fault()
+    }
 }
 
 fn shown(trace: &str) -> &str {
@@ -336,7 +413,9 @@ fn explored(prog: &Program, expected: &Expected<'_>, options: &Options) -> Resul
         validating: expected.validating,
         ..Exploration::default()
     };
-    let runs = every_run(&machine, machine.initial(), &inputs, &exploration).map_err(internal)?;
+    let around = Around { prog, inputs, host: expected.host, receivable: prog.receivable() };
+    let runs =
+        every_run_in(&machine, machine.initial(), &around, &exploration, &mut || false).map_err(internal)?;
     let states = runs.coverage.states;
     let line = |trace: &[Label]| trace.iter().map(Label::to_string).collect::<Vec<_>>().join(" ");
     let mut report = Vec::new();
@@ -347,6 +426,11 @@ fn explored(prog: &Program, expected: &Expected<'_>, options: &Options) -> Resul
         report.extend(schedule_lines(&machine, moves, false).iter().map(|l| format!("    {l}")));
     } else if let Some(trace) = runs.traces.iter().map(|t| line(t)).find(|t| !expected.allowed.contains(t)) {
         report.push(format!("  got:      {}", shown(&trace)));
+    } else if let Some((why, moves)) = &runs.fault {
+        report.push(format!("  at its end {why}"));
+        report.push("  a shortest way to it:".into());
+        report.extend(schedule_lines(&machine, moves, false).iter().map(|l| format!("    {l}")));
+        return Err(report);
     } else if let Some(endless) = &runs.endless {
         report.push(format!(
             "  got:      a run that never ends: after {} steps this, again and again (`streamlog ref explore` shows the way there)",
@@ -430,20 +514,35 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             return Verdict::Failed;
         }
     };
-    let lines = || -> runs::Input<'_> { Box::new(input.iter().cloned()) };
+    let host = match TestHost::of(&prog, src) {
+        Ok(host) => host,
+        Err(wrong) => {
+            report.push(format!("FAIL {name}: its host is not described"));
+            report.extend(wrong.iter().map(|(line, why)| format!("  {name}:{line}: {why}")));
+            return Verdict::Failed;
+        }
+    };
+    // Every run has the lines of input and a host of its own, which is looked at when it ends.
+    let feed = |host: &Option<Arc<Mutex<TestHost>>>| runs::Feed {
+        host: host.clone().map(|test| HostConfig { test: Some(test), ..HostConfig::default() }),
+        ..runs::Feed::lines(Box::new(input.iter().cloned()))
+    };
+    let own = || host.clone().map(|host| Arc::new(Mutex::new(host)));
     // A budget of the server bounds every run; a reference run that reaches it, below the
     // file's own step limit, is cut off like a parallel run that pauses.
     let max_steps =
         options.budget.map_or(max_steps, |b| max_steps.min(usize::try_from(b).unwrap_or(usize::MAX)));
     let budget_bounds = options.budget.is_some_and(|b| usize::try_from(b).is_ok_and(|b| b == max_steps));
     let (mut passed, mut bad, mut cut) = (0, 0, 0);
-    let mut judge = |label: &str, status: u8, out: Captured| {
+    let mut judge = |label: &str, (status, out, host): (u8, Captured, Option<Arc<Mutex<TestHost>>>)| {
         if status == runs::PAUSED || (status == 5 && budget_bounds && label.starts_with("ref")) {
             cut += 1;
             return;
         }
         let trace = out.lines.into_inner().join(" ");
-        if status <= 4 && allowed.contains(&trace) {
+        let expected = allowed.contains(&trace);
+        let fault = host.and_then(|h| h.lock().unwrap_or_else(PoisonError::into_inner).fault());
+        if status <= 4 && expected && fault.is_none() {
             passed += 1;
             return;
         }
@@ -452,9 +551,10 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         if bad == 1 {
             report.push(format!("FAIL {name}: {label} (status {status})"));
             report.push(format!("  got:      {}", shown(&trace)));
-            for a in &allowed {
-                report.push(format!("  allowed:  {}", shown(a)));
+            if !expected {
+                report.extend(allowed.iter().map(|a| format!("  allowed:  {}", shown(a))));
             }
+            report.extend(fault.map(|why| format!("  at its end {why}")));
             for line in out.diagnostics.into_inner().lines().take(20) {
                 report.push(format!("  stderr:   {line}"));
             }
@@ -463,8 +563,9 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
     let reference = |schedule: Schedule| {
         let out = Captured::default();
         let options = RunOptions { schedule, max_steps, trace: true, validating, steps: false };
-        let status = runs::reference(&prog, &options, runs::Feed::lines(lines()), &out);
-        (status, out)
+        let host = own();
+        let status = runs::reference(&prog, &options, feed(&host), &out);
+        (status, out, host)
     };
     let parallel = |workers: Option<usize>, quantum: Option<u32>| {
         let mut config = Config::default();
@@ -485,25 +586,27 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             inspect: None,
         };
         let out = Captured::default();
-        let status = runs::parallel(&prog, &options, runs::Feed::lines(lines()), &out);
-        (status, out)
+        let host = own();
+        let status = runs::parallel(&prog, &options, feed(&host), &out);
+        (status, out, host)
     };
-    let (status, out) = reference(Schedule::RoundRobin);
-    judge("ref run", status, out);
-    for i in 1..=options.runs {
-        let (status, out) = reference(Schedule::Random(i as u64));
-        judge(&format!("ref run --schedule random:{i}"), status, out);
-        let (status, out) = parallel(Some(1), None);
-        judge("run --workers 1", status, out);
-        let (status, out) = parallel(Some(4), None);
-        judge("run --workers 4", status, out);
-        let (status, out) = parallel(Some(4), Some(1));
-        judge("run --workers 4 --quantum 1", status, out);
-        let (status, out) = parallel(None, None);
-        judge("run", status, out);
+    let first = reference(Schedule::RoundRobin);
+    // A run that takes all its steps may be one that never ends, which the parallel runtime would
+    // make for ever: the others are not made.
+    let goes_on = first.0 == 5 && !budget_bounds;
+    judge("ref run", first);
+    for i in 1..=if goes_on { 0 } else { options.runs } {
+        judge(&format!("ref run --schedule random:{i}"), reference(Schedule::Random(i as u64)));
+        judge("run --workers 1", parallel(Some(1), None));
+        judge("run --workers 4", parallel(Some(4), None));
+        judge("run --workers 4 --quantum 1", parallel(Some(4), Some(1)));
+        judge("run", parallel(None, None));
     }
     if bad > 0 {
         report.push(format!("     {bad} of {} runs of {name} failed", passed + bad + cut));
+        if goes_on {
+            report.push("     the others were not made: they might never end".into());
+        }
         Verdict::Failed
     } else if cut > 0 {
         report.push(format!(
@@ -515,7 +618,11 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         report.push(format!("ok   {name} ({passed} runs)"));
         Verdict::Passed
     } else {
-        match explored(&prog, &Expected { allowed: &allowed, input: &input, validating }, options) {
+        match explored(
+            &prog,
+            &Expected { allowed: &allowed, input: &input, host: host.as_ref(), validating },
+            options,
+        ) {
             Ok(note) => {
                 report.push(format!("ok   {name} ({passed} runs; {note})"));
                 Verdict::Passed

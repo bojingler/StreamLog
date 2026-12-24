@@ -58,7 +58,7 @@ pub struct Address {
 }
 
 impl Address {
-    fn parse(text: &str, any_port: bool) -> Result<Address, String> {
+    pub fn parse(text: &str, any_port: bool) -> Result<Address, String> {
         let wrong = || format!("`{text}` is not an address `host:port`");
         let (host, port) = text.rsplit_once(':').ok_or_else(wrong)?;
         let host = match host.strip_prefix('[') {
@@ -190,15 +190,15 @@ struct Conn {
 }
 
 /// How the other side's text ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum End {
     Finished,
     Failed(String),
 }
 
 /// What came from the other side and was not yet received.
-#[derive(Default)]
-struct Inbox {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Inbox {
     bytes: Vec<u8>,
     /// Where the first byte not yet received is.
     at: usize,
@@ -225,13 +225,18 @@ pub enum Want {
 
 /// What a receive gets.
 #[derive(Debug, PartialEq, Eq)]
-enum Got {
+pub enum Got {
     Text(String),
     Ended,
     Failed(String),
 }
 
 impl Inbox {
+    /// All that a side has to say which has finished: that of a test (`crate::test_host`).
+    pub fn whole(text: &str) -> Inbox {
+        Inbox { bytes: text.as_bytes().to_vec(), end: Some(End::Finished), ..Inbox::default() }
+    }
+
     fn rest(&self) -> &[u8] {
         &self.bytes[self.at..]
     }
@@ -267,7 +272,7 @@ impl Inbox {
     }
 
     /// What there is for a receive now; `None` if it has to wait.
-    fn receive(&mut self, want: Want) -> Option<Got> {
+    pub fn receive(&mut self, want: Want) -> Option<Got> {
         if let Some(why) = &self.broken {
             return Some(Got::Failed(why.clone()));
         }
@@ -844,23 +849,34 @@ fn read_all(conn: &Conn, to: &Arrivals, link: &str) {
 }
 
 /// The thread that writes to a connection. When nobody can ask it for more, it tells the
-/// other side that nothing more comes.
+/// other side that nothing more comes. What an order after a finish gets does not depend on the
+/// system, nor on whether the other side has finished meanwhile: another finish has nothing to
+/// do, and a text cannot be sent any more.
 fn write_all(conn: &Conn, orders: &Receiver<ToWrite>, to: &Arrivals, link: &str) {
     let mut broken: Option<String> = None;
+    let mut finished = false;
     for order in orders {
         let (request, done) = match order {
+            ToWrite::Text(request, _) if finished => (request, Err(ErrorKind::BrokenPipe.into())),
+            ToWrite::Finish(request) if finished => (request, Ok(())),
             // In pieces, since Windows takes a single write whole, however large it is and
             // though nobody reads: a send would be done at once, and all of the text in the
             // system's memory.
             ToWrite::Text(request, text) => {
                 (request, text.chunks(WRITE).try_for_each(|piece| (&conn.stream).write_all(piece)))
             }
-            ToWrite::Finish(request) => (request, conn.stream.shutdown(Shutdown::Write)),
+            ToWrite::Finish(request) => {
+                let done = conn.stream.shutdown(Shutdown::Write);
+                finished = done.is_ok();
+                (request, done)
+            }
         };
-        if let (None, Err(e)) = (&broken, done) {
-            broken = Some(why(&e));
+        let done = done.map_err(|e| why(&e));
+        // What failed once fails from then on.
+        if broken.is_none() && !finished {
+            broken = done.clone().err();
         }
-        let result = broken.clone().map_or(Ok(()), Err);
+        let result = broken.clone().map_or(done, Err);
         to.tell(News(Kind::Sent { link: link.to_string(), request, result }));
     }
     let _ = conn.stream.shutdown(Shutdown::Write);

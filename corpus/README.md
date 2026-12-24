@@ -85,6 +85,7 @@ held to the record with its standard input, its standard output and its exit sta
 **Programs that use the host** (the clock, files, the network) have no repeatable runs with a real host. They
 are recorded with the host's replies given as `input` lines, or, without such lines, up to the point where they
 wait for the first reply. The promised command answers such requests itself, so it is not run on them.
+The lines `% host-…:` with which a program describes its host to `streamlog test` are comments here.
 
 **The files are kept byte for byte.** `.gitattributes` turns off the conversion of line ends for this
 directory. The index has a checksum of each file, so that a record that was edited, lost or added by

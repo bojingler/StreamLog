@@ -173,9 +173,21 @@ that can wait has a time limit. There is no encryption.
 the next. The query is checked like a clause, and its answers come in the order of the
 reference machine. `streamlog explain reach.sl 'path(a, d)'` shows why an answer of a
 GPU-eligible predicate holds: the shortest derivation, with every clause and table row
-located by file and line, negated calls and aggregates included (`¬dst(a)`,
-`count{y | path(a, y)} = 3` over the rows it counts). `streamlog plan` shows how the bulk
+located by file and line, negated calls and aggregates (`¬dst(a)`,
+`count{y | path(a, y)} = 3` over the rows it counts), and predicates that take relations as arguments
+included, whose sets are written in the query. `streamlog plan` shows how the bulk
 engine evaluates it: components, joins or the dense plan, and the rows of every round.
+
+## Tests in the program file
+
+A program says in comment lines what must happen to it, `% events: out!1 out!2 ✓`, and `streamlog
+test` holds it to that on both machines, with different schedules, workers and turns. When these
+runs pass, the reference machine explores the others, up to 5,000 states, so a deadlock or a trace
+that shows only in rare schedules is found, with a shortest way to it; the `ok` line says whether every
+run was explored. A program that uses the module `host` finds what lines of the file give it
+(`% host-clock:`, `% host-file:`, `% host-client:` and others): a time limit of an hour is tested at once,
+and a server is tested with its clients, without a network ([syntax.md](syntax.md), *The host of a
+test*). `streamlog check` tells every error of the text and of names at once.
 
 ## Runs you can check
 

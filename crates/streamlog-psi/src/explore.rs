@@ -322,6 +322,9 @@ pub struct Runs {
     pub deadlocks: Vec<(Vec<Label>, Vec<Move>)>,
     /// A fair run that never ends, if there is one. Its trace is not among `traces`.
     pub endless: Option<Endless>,
+    /// What is wrong with the world at the end of some run ([`World::fault`]), if anything, with a
+    /// shortest schedule of such a run.
+    pub fault: Option<(String, Vec<Move>)>,
     /// Why the exploration stopped before it had seen every state, if it did. What it
     /// found is then real, but "no deadlock" and "no run that never ends" are not
     /// concluded, and runs that end may be missing from `traces`.
@@ -370,12 +373,54 @@ struct Node {
     parent: Option<(usize, Move)>,
 }
 
-/// The key of a state in the exploration: the state up to renaming, or as it is, with the
-/// position in the input script.
+/// What an exploration has around the program: it hears what a run shows, and says what comes next
+/// when the run waits. What it knows after a part of a run is its [`World::State`], which belongs to
+/// the state of the exploration: two runs that meet in a state of the program go on alike only if
+/// their worlds do.
+pub trait World {
+    type State: Clone + Eq + std::hash::Hash;
+    fn start(&self) -> Self::State;
+    /// The run has shown this event, or taken this input.
+    fn shown(&self, state: &mut Self::State, label: &Label);
+    /// The next input when the run waits, receiving on these channels: for one of them, or for
+    /// another, which nobody takes and which is skipped. `None` when none comes any more.
+    fn next(&self, state: &mut Self::State, receiving: &[Symbol]) -> Option<(Symbol, Term)>;
+    /// Whether an event belongs to the trace of a run, and not to its talk with the world.
+    fn in_trace(&self, _label: &Label) -> bool {
+        true
+    }
+    /// What is wrong with the world at the end of a run, if anything.
+    fn fault(&self, _state: &Self::State) -> Option<String> {
+        None
+    }
+}
+
+/// The inputs of a script, in their order, each when the run waits, as the line protocol gives them.
+pub struct Script<'a>(pub &'a [(Symbol, Term)]);
+
+impl World for Script<'_> {
+    /// How many were given.
+    type State = usize;
+
+    fn start(&self) -> usize {
+        0
+    }
+
+    fn shown(&self, _: &mut usize, _: &Label) {}
+
+    fn next(&self, given: &mut usize, _: &[Symbol]) -> Option<(Symbol, Term)> {
+        let next = self.0.get(*given).cloned();
+        *given += usize::from(next.is_some());
+        next
+    }
+}
+
+/// The key of a state in the exploration: the state up to renaming, or as it is, with what is
+/// around it (for a script, the position in it).
 #[derive(PartialEq, Eq, Hash)]
-enum Key {
-    UpToRenaming(Canonical, usize),
-    AsItIs(State, usize),
+enum Key<W> {
+    UpToRenaming(Canonical, W),
+    AsItIs(State, W),
 }
 
 /// What fairness needs to know of the tasks of a state, by number.
@@ -418,30 +463,43 @@ pub fn every_run_with(
     options: &Exploration,
     stop: &mut dyn FnMut() -> bool,
 ) -> Result<Runs, String> {
+    every_run_in(machine, start, &Script(inputs), options, stop)
+}
+
+/// As [`every_run_with`], in a world that may answer what the program shows.
+pub fn every_run_in<W: World>(
+    machine: &Machine<'_>,
+    start: State,
+    world: &W,
+    options: &Exploration,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Runs, String> {
     use std::collections::HashMap;
     use std::collections::VecDeque;
     let mut runs = Runs::default();
-    let key = |state: &State, tasks: &[TaskId], pos: usize| {
+    let key = |state: &State, tasks: &[TaskId], around: &W::State| {
         if options.up_to_renaming {
-            Key::UpToRenaming(canonical(state, tasks), pos)
+            Key::UpToRenaming(canonical(state, tasks), around.clone())
         } else {
-            Key::AsItIs(state.clone(), pos)
+            Key::AsItIs(state.clone(), around.clone())
         }
     };
     // The tasks of a state in the order of their numbers: by age, or by identity.
     let first: Vec<TaskId> = start.tasks.keys().cloned().collect();
-    let mut index: HashMap<Key, usize> = HashMap::new();
+    let mut index: HashMap<Key<W::State>, usize> = HashMap::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut facts: Vec<Option<Vec<TaskFacts>>> = Vec::new();
     let mut graph: Vec<Edge> = Vec::new();
     let mut moves: Vec<Move> = Vec::new();
-    let mut queue: VecDeque<(State, Vec<TaskId>, usize, usize)> = VecDeque::new();
-    index.insert(key(&start, &first, 0), 0);
+    let mut queue: VecDeque<(State, Vec<TaskId>, W::State, usize)> = VecDeque::new();
+    let mut fault: Option<(String, usize)> = None;
+    let around = world.start();
+    index.insert(key(&start, &first, &around), 0);
     nodes.push(Node { edges: Vec::new(), end: None, parent: None });
     facts.push(None);
-    queue.push_back((start, first, 0, 0));
+    queue.push_back((start, first, around, 0));
     // Breadth first, so that the first path to a state is a shortest schedule.
-    'explore: while let Some((state, tasks, pos, at)) = queue.pop_front() {
+    'explore: while let Some((state, tasks, around, at)) = queue.pop_front() {
         if streamlog_memory::exceeded() {
             runs.incomplete = Some("the exploration filled the memory the process may use".into());
             break;
@@ -463,7 +521,7 @@ pub fn every_run_with(
             return Err(format!("task {id} is stuck (progress fails): {why}"));
         }
         facts[at] = Some(task_facts(&state, &tasks, &all));
-        let mut next_states: Vec<(State, usize, Move)> = Vec::new();
+        let mut next_states: Vec<(State, W::State, Move)> = Vec::new();
         let ready = ready_steps(machine, &state, &all);
         let receiving: Vec<(&TaskId, &Symbol)> = all
             .iter()
@@ -476,28 +534,34 @@ pub fn every_run_with(
             for (id, rule) in ready {
                 let mut next = state.clone();
                 let fired = machine.step_with(&mut next, id, rule)?;
+                let mut around = around.clone();
+                world.shown(&mut around, &fired.label);
                 next_states.push((
                     next,
-                    pos,
+                    around,
                     Move::Step { actor: fired.actor, rule: fired.rule, label: fired.label },
                 ));
             }
         } else if !receiving.is_empty() {
-            // Waiting: the next input line, if there is one, as the line protocol reads it.
-            match inputs.get(pos) {
+            // Waiting: the next input, if there is one.
+            let mut after = around.clone();
+            let channels: Vec<Symbol> = receiving.iter().map(|(_, c)| (*c).clone()).collect();
+            match world.next(&mut after, &channels) {
                 None => nodes[at].end = Some(RunEnd::Waiting),
                 Some((c, v)) => {
                     let takers: Vec<&TaskId> =
-                        receiving.iter().filter(|(_, rc)| *rc == c).map(|(id, _)| *id).collect();
+                        receiving.iter().filter(|(_, rc)| **rc == c).map(|(id, _)| *id).collect();
                     if takers.is_empty() {
-                        next_states.push((state.clone(), pos + 1, Move::Skipped(c.clone(), v.clone())));
+                        next_states.push((state.clone(), after.clone(), Move::Skipped(c.clone(), v.clone())));
                     }
                     for id in takers {
                         let mut next = state.clone();
-                        let fired = machine.step(&mut next, id, Some(v))?;
+                        let fired = machine.step(&mut next, id, Some(&v))?;
+                        let mut after = after.clone();
+                        world.shown(&mut after, &fired.label);
                         next_states.push((
                             next,
-                            pos + 1,
+                            after,
                             Move::Step { actor: fired.actor, rule: fired.rule, label: fired.label },
                         ));
                     }
@@ -508,7 +572,10 @@ pub fn every_run_with(
             let outcome = machine.halt(&state).ok_or("a state without transitions is not terminal")?;
             nodes[at].end = Some(RunEnd::Halted(outcome));
         }
-        for (next, next_pos, step) in next_states {
+        if nodes[at].end.is_some() && fault.is_none() {
+            fault = world.fault(&around).map(|why| (why, at));
+        }
+        for (next, next_around, step) in next_states {
             if runs.coverage.transitions >= options.max_transitions {
                 runs.incomplete =
                     Some(format!("the exploration took its {} transitions", options.max_transitions));
@@ -533,7 +600,7 @@ pub fn every_run_with(
             let unnoticed = matches!(&step, Move::Step { actor: a, rule: Rule::Send, .. }
                 if all.iter().any(|(t, e)| t == a && matches!(e, Enabled::Step(Rule::SendGone))));
             let ended = tasks.iter().position(|id| !next.tasks.contains_key(id));
-            let k = key(&next, &next_tasks, next_pos);
+            let k = key(&next, &next_tasks, &next_around);
             let target = match index.get(&k) {
                 Some(&target) => target,
                 None => {
@@ -545,7 +612,7 @@ pub fn every_run_with(
                     let target = nodes.len();
                     nodes.push(Node { edges: Vec::new(), end: None, parent: Some((at, step.clone())) });
                     facts.push(None);
-                    queue.push_back((next, next_tasks, next_pos, target));
+                    queue.push_back((next, next_tasks, next_around, target));
                     index.insert(k, target);
                     target
                 }
@@ -575,7 +642,9 @@ pub fn every_run_with(
             let mut trace: Vec<Label> = path
                 .iter()
                 .filter_map(|m| match m {
-                    Move::Step { label, .. } if label.is_visible() => Some(label.clone()),
+                    Move::Step { label, .. } if label.is_visible() && world.in_trace(label) => {
+                        Some(label.clone())
+                    }
                     _ => None,
                 })
                 .collect();
@@ -585,6 +654,8 @@ pub fn every_run_with(
             }
         }
     }
+
+    runs.fault = fault.map(|(why, at)| (why, schedule(at)));
 
     // A fair run that never ends: a component that holds one, entered by its state that
     // the search reached first, and a cycle through it checked by the single-cycle rule.
@@ -609,7 +680,7 @@ pub fn every_run_with(
         .zip(&moves)
         .map(|(e, step)| {
             let label = match step {
-                Move::Step { label, .. } if label.is_visible() => Some(label),
+                Move::Step { label, .. } if label.is_visible() && world.in_trace(label) => Some(label),
                 _ => None,
             };
             Shown { from: e.from, to: e.to, label }

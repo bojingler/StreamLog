@@ -24,6 +24,11 @@
 %
 % and then `nc 127.0.0.1 7000`. Nothing is encrypted, and whoever connects may do everything:
 % keep it on the loopback interface.
+%
+% A client in `streamlog test`, and then nobody any more, so that the server waits:
+%
+% host-client: "127.0.0.1:7000" "put a 1\nput b two words\nget b\ndel a\nget a\nlist\nget\n" "ok\nok\nvalue two words\nok\nnone\nkeys b\nerror: put <key> <value>, get <key>, del <key> or list\n"
+% events: log!listening("127.0.0.1:7000") log!open(1,"127.0.0.1:50001") log!closed(1)
 
 :- include(host).
 :- include(mapkit).

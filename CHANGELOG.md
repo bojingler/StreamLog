@@ -40,14 +40,37 @@ the commit message and in this file as it stood at that commit.
   instance (§3.6) is now derived as a predicate of its own, and shown with its sets.
 - **A grant for a single file**: `--allow-read notes.txt` and `--allow-write out.txt` grant that file and nothing
   beside it. They were refused, since a grant was a directory. A file to write need not exist yet.
+- **Tests for programs that use the clock, files or the network.** Lines `% host-…:` in a program file say
+  what its host is in `streamlog test`: the clock, arguments, variables, the seed, files before and after the
+  run, clients of its listeners and servers it connects to (`docs/syntax.md`, *The host of a test*). The clock
+  goes to the next timer when everything waits, so a limit of an hour is tested at once. The exploration
+  follows the host too. Before, the replies had to be written out as input lines, and a server could not be
+  tested this way at all. A test holds the described host to what real files and a real client answer.
+  `examples/workflow.kl1`, `examples/kv-server.kl1` and the analysis server have such lines now. A file without
+  them behaves as before.
+- **Proofs: Theorems 4 and 5 and Corollary 1.1 on the hypotheses of §4 alone**, and the extension of a
+  predicate is reached after finitely many rounds. The hypotheses that stood in for these steps are gone. The Lean
+  build has 222 jobs and 9,109 constants (4,501 theorems), on the three standard axioms only. What remains
+  open is named in `proofs/README.md`.
 
 ### Changed
 
+- **A second `host::finish` on a connection is `host::done`**, and a send after a finish always fails with `"connection
+  lost"`. Both depended on the system and on whether the other side had finished meanwhile.
+- **`streamlog test` stops after a first run that takes all its steps** and says so. It went on to the parallel
+  runtime, where a program that never ends hung the test.
 - **A search that goes along a long list while an older alternative is open is no longer quadratic** (parallel
   runtime). The occurs check remembers which terms it found ground, but it forgot every one that was older
   than the newest open alternative, and read the rest of the list anew at each element. It remembers them
   now and takes the mark back when the search goes back behind it. Found with `textkit::lines` on a million
   characters. No answer changes.
+
+### Verified
+
+- The release commit of `1.0.0-beta.1` on fresh clones: on the M3 Ultra 544 tests, 385 conformance cases on the
+  runtime and every device, the Lean build and loom; on Linux with an RTX 4090 542 tests and the cases, `cuda` and
+  `opencl` included; under Windows, on the same code, 533 tests and the cases. The packages of the release start and
+  run on macOS, Linux and Windows on x86-64; the one for Linux on ARM is built and not tried.
 
 ## [1.0.0-beta.1] - 2026-12-24
 

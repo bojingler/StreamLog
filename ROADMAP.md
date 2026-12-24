@@ -148,8 +148,7 @@ suites.
   0.2.37); tables read from files and results written to them; an explanation of each
   answer.
 - **Missing.** Rationals computed on the devices (they run on the CPU); the cores of a large
-  machine put to full use: on 128 threads `cores` is no faster than on 16 (*After 1.0*,
-  *Engines that scale*).
+  machine put to full use: on 128 threads `cores` is no faster than on 16 (*Beta*, *Engines that scale*).
 
 ### All three at once
 
@@ -214,7 +213,7 @@ of its own.
   Context Protocol the tools that assistants already have become its channels.
 - **What it asks of speed.** Every call of every agent asks what it reaches, over all the
   systems: a recursive query over millions of facts for each step. How far one machine
-  carries this is what *the gigalips* measures (*After 1.0*).
+  carries this is what *the gigalips* measures (*Beta*, *Engines that scale*).
 - **What it does not claim.** That the model is right, or the rules: they are typed, moded
   and explained, and as right as their authors. That a call is answered in time without a
   timer.
@@ -348,7 +347,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*) |
+| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | The beta period (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
@@ -359,8 +358,8 @@ through the control room and the laboratory.
   scheduler say, but never another one. `docs/syntax.md` (*What is normative, and what is
   promised*) says what else stays. `N` counts the pushes to the main branch; those that are
   released say so.
-- **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
-  without an erratum and without a change of meaning.
+- **`1.0.0`**: the beta after a period of six months without an erratum and without a change of
+  meaning, so not before 24 June 2027 (*Decided*, item 44).
 - **Alpha, `0.x.y`**, until then. An alpha release was `0.x.0`, and between two releases `y` counted
   the pushes. It promised that what the tools accept is sound as far as we know and that a build
   can be named, and not that the language stays as it is.
@@ -436,13 +435,13 @@ What 0.2 leaves:
   tree-sitter. Listing
   the editor extension in a marketplace is a publication, still to decide; the browser
   page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
-- **Engines** (README, *Speed*), moved after 1.0 with those of 0.3 by the owner's decision
-  at the 0.3.0 round (*After 1.0*, *Engines that scale*). The hand-over of parts: the
+- **Engines** (README, *Speed*), moved with those of 0.3 by the owner's decision
+  at the 0.3.0 round, now into the beta period (*Beta*, *Engines that scale*). The hand-over of parts: the
   queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on 128,
   with the CPU time growing 4.6
   times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
   of a million tasks gains up to eight workers and loses beyond; it is one of the benchmarks
-  of the engines after 1.0. A search
+  of the engines. A search
   keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB. Reading the
   store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
   as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
@@ -486,8 +485,8 @@ What 0.3 leaves:
   in an encoding other than UTF-8 (`--io-encoding`): none is placed in a release.
 - **Engines and devices.** The engine optimizations and the measurements that this section
   named — merging instead of sorting again, the limit of 2²⁶ rows, `xpu`'s cost model,
-  `cores` on a large machine, where a GPU pays, and the gigalips — moved after 1.0 by the
-  owner's decision at the release round (*After 1.0*, *Engines that scale*). Rationals,
+  `cores` on a large machine, where a GPU pays, and the gigalips — moved by the owner's
+  decision at the release round, now into the beta period (*Beta*, *Engines that scale*). Rationals,
   strings and sets that rules make under `@gpu all` are computed on the CPU and read by the
   device as a table; a value column beside each code column would carry them, if analytics
   need rationals on the device. One lock guards all kept extensions, so a second instance
@@ -540,9 +539,8 @@ What 0.4 leaves:
   to change afterwards, and the bridge to the Model Context Protocol come once the host
   library has settled.
 - **Tools.** The replay copies and validates the whole state at every step, so it is slow for
-  programs with many live tasks. `explain` cannot take a relation as a literal,
-  so what an agent decided on a set it held cannot be explained from the command line.
-- **Engines**, all after 1.0 by the owner's decision (*Engines that scale*). A GPU device
+  programs with many live tasks.
+- **Engines**, all in the beta period (*Engines that scale*). A GPU device
   launches one kernel at a time and waits for it, so a larger GPU hardly shortens a large
   evaluation. Two questions about one relation value compute what they share twice. The CPU's
   evaluator of relation instances has no index, so without `--device` a closure over a few
@@ -564,9 +562,9 @@ could not be changed afterwards was decided and written down before. Beta rests 
    standing hypotheses of §4 and the definitions these refer to, and nothing else: a step keeps a state
    well-typed, a task that runs has a next step, and a future is bound at most once, by its one owner
    (`proofs/README.md`, `Program.Standing13`). Lemma 7(a), that the extension of an eligible predicate is
-   finite, is among them. Theorems 4 and 5 and Corollary 1.1 are proved under hypotheses that their rows
-   in that document name one by one. Not mechanized: that `ext(p)` is computable. The proofs are about the rules of the specification. That the
-   checker and the machines implement those rules is a matter of tests: the conformance suite,
+   finite, is among them, and so are Theorems 4 and 5 and Corollary 1.1 (since `1.0.0-beta.2`), with the
+   extension reached after finitely many rounds. Not mechanized: that `ext(p)` is computable. The proofs
+   are about the rules of the specification. That the checker and the machines implement those rules is a matter of tests: the conformance suite,
    validation after every transition, runs compared with the reference machine, fuzzing.
 4. **Meaning kept, by test.** Every later version must accept each program of the corpus and run it
    only to traces that its record admits (`corpus/README.md`); programs may be added to the corpus,
@@ -590,26 +588,45 @@ could not be changed afterwards was decided and written down before. Beta rests 
 | 10. A cost model, constructed terms on the GPU, distribution | Not about the meaning of a program |
 | 13, 14. More of the library, export lists, conversions, decimal literals | New names in reserved places, and texts that are refused today |
 
-**`1.0.0`** follows when a beta has gone through its stated period without an erratum and without a
-change of meaning. The interface for hosts in Rust is frozen then, and not before.
+**`1.0.0`** follows after six months without an erratum and without a change of meaning, so not before
+24 June 2027 (*Decided*, item 44).
 
-## After 1.0
+### The beta period
 
-Conservative extensions, each for the applications it opens. Their order is decided by what
-the users of 1.0 build.
+None of this changes the language. In this order:
 
-| Theme | Opens | Needs |
-| --- | --- | --- |
-| **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
-| **Engines that scale** | Bulk queries over public graphs of hundreds of millions of rows; every core of a large machine; the gigalips, measured | No change to the language. Moved here from 0.2 and 0.3 by the owner's decision at the 0.3.0 round. Merging the new rows into the sorted relation instead of sorting it again every round; relations beyond 2²⁶ rows, and the codes of millions of constants built faster at load; `xpu` with a cost model per member fitted at two sizes (today it times its members on one small batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine), and buffers shared without copies where CPU and GPU share memory; `cores` that is faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows; the hand-over of parts beyond 32 workers; a search that does not keep every frame until it ends; two GPUs on one closure; dense relations as bit matrices (0.4) beyond the largest matrix an engine takes, and their rounds placed by measured cost; a tune-in at startup (*Decided*, item 37) that sets the scheduler's basic routing parameters from what each machine has and measures. The tree of tasks of `examples/` is one of the benchmarks they are measured by, by the owner's decision of 2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for 3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Fair work stealing, moved here from 0.4 by the owner's decision of 2026-12-17, to be tried when it can be tested: only if a profile shows the shared run queue as a limit again, and only in a form that keeps the scheduler fair. Then the measurements: where a GPU pays, from timed runs on public graphs and fact sets published beside the numbers of the engines people know, and *the gigalips* (below). Every primitive still returns what `cpu` returns |
-| **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
-| **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), under which every answer is reached after finitely many steps; richer modes with partial structures (§6, item 3) |
-| **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
-| **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
-| **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
-| **A wider bulk engine** | Shortest paths; dataflow analyses; who controls a company through the shares of others; the alignment of sequences, which the project did for proteins; answers with their reasons, their counts and their costs; rewriting modulo equations | Aggregates inside recursion, over a lattice. Facts with a tag that the rules combine (provenance semirings): the facts an answer rests on, the number of its derivations, its least cost, with weights as exact rationals. GPU unification for constructed terms (§6, item 10) |
-| **A compiler** | Speed; a language that builds itself | An abstract machine and native code, as KLIC compiled KL1 to C; the checker written in StreamLog, as PIMOS was written in KL1 |
-| **Predicates as values** | Libraries with map and fold | Pure predicates as arguments, typed and moded |
+1. **What programmers met first** (`1.0.0-beta.2`): text in the library (`textkit`), every error of a
+   file at once, rare deadlocks found by `streamlog test`, tests for programs that use the clock, files or
+   the network, and the proofs of Theorems 4 and 5 without extra hypotheses.
+2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
+   work. They say what the optimizations gain, and which of them are worth doing.
+3. **Engines that scale**, the optimizations for each platform, below.
+4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
+
+**Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
+core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
+from 0.2, 0.3 and 0.4 by the owner's decisions:
+
+- *The extension of a predicate.* Merging the new rows into the sorted relation instead of sorting
+  it again every round; relations beyond 2²⁶ rows; the codes of millions of constants built faster at
+  load.
+- *`xpu`.* A cost model per member fitted at two sizes: today it times its members on one small
+  batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine. Buffers
+  shared without copies where CPU and GPU share memory. Two GPUs on one closure.
+- *`cores`.* Faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its
+  results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows.
+- *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by
+  measured cost.
+- *The parallel runtime.* The hand-over of parts beyond 32 workers; a search that does not keep every
+  frame until it ends. The tree of tasks of `examples/` is one of the benchmarks, by the owner's decision of
+  2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for
+  3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Fair work stealing only if a profile shows
+  the shared run queue as a limit again, and only in a form that keeps the scheduler fair.
+- *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
+  what each machine has and measures.
+
+Then the measurements that are published: where a GPU pays, from timed runs on public graphs and fact sets
+beside the numbers of the engines people know, and the gigalips.
 
 **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
 and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
@@ -619,8 +636,25 @@ named measurement: `ext(p)` of recursive predicates over public graphs, on the l
 NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
 counts it, a head row that a rule derives before the rows already known are removed. The
 number is published whatever it is, and with what it is not: a row derived bottom-up is not
-a call in a top-down search, which is what the 1980s counted. It waits for *Engines that
-scale*, since it says little before them.
+a call in a top-down search, which is what the 1980s counted. It is taken last, since it
+says little before the optimizations.
+
+## After 1.0
+
+Conservative extensions, each for the applications it opens. Their order is decided by what
+the users of 1.0 build.
+
+| Theme | Opens | Needs |
+| --- | --- | --- |
+| **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
+| **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
+| **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), under which every answer is reached after finitely many steps; richer modes with partial structures (§6, item 3) |
+| **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
+| **Constraints** | Scheduling, timetabling, configuration | Finite domains inside encapsulated search, in the line of GDCC, the project's constraint language |
+| **Guarantees** | Coordination that must not deadlock; bounded resources; a checker that need not be taken on trust | Deadlock-freedom for a typed fragment (§6, item 1a); starvation-freedom (item 1b); the cost model (item 10); the checker tested against an executable form of the Lean definitions |
+| **A wider bulk engine** | Shortest paths; dataflow analyses; who controls a company through the shares of others; the alignment of sequences, which the project did for proteins; answers with their reasons, their counts and their costs; rewriting modulo equations | Aggregates inside recursion, over a lattice. Facts with a tag that the rules combine (provenance semirings): the facts an answer rests on, the number of its derivations, its least cost, with weights as exact rationals. GPU unification for constructed terms (§6, item 10) |
+| **A compiler** | Speed; a language that builds itself | An abstract machine and native code, as KLIC compiled KL1 to C; the checker written in StreamLog, as PIMOS was written in KL1 |
+| **Predicates as values** | Libraries with map and fold | Pure predicates as arguments, typed and moded |
 
 ## What is not planned
 
@@ -818,7 +852,7 @@ user and, where it reached the language, by specification v0.11:
     case rationals matter for analytics, and is not where the work starts.
 35. **Dense relations as bit matrices, with the Apple Neural Engine where present**,
     decided by the owner on 2026-12-17 after a test slice: a first take in 0.4 (*0.4*,
-    *Engines*), and the work of making it fast after 1.0 (*Engines that scale*). The
+    *Engines*), and the work of making it fast later (*Engines that scale*, item 44). The
     scheduler uses the Neural Engine for what it does exactly, the Boolean matrix
     product, and only where it is present and Core ML's plan puts the product on it;
     counts and sums, which its 16-bit numbers cannot hold, stay with the other engines.
@@ -844,9 +878,9 @@ user and, where it reached the language, by specification v0.11:
 37. **A tune-in at startup for the scheduler's routing**, decided by the owner on
     2026-12-18 after the timed runs of the dense plan (`0.3.27`, `0.3.28`): where a GPU
     starts to pay depends on the machine (from about 4,096 constants on the M4 Max, from
-    about 1,024 on the Linux machine with an RTX 4090), so no fixed size limit is set. Until
-    1.0 `xpu` keeps its fixed order for dense rounds, the GPU first. After 1.0 (*Engines
-    that scale*), the number of CPUs, GPUs and NPUs (the Neural Engine) varies from machine
+    about 1,024 on the Linux machine with an RTX 4090), so no fixed size limit is set. For
+    now `xpu` keeps its fixed order for dense rounds, the GPU first. As the last of the
+    optimizations of the beta period (item 44; first placed after 1.0), the number of CPUs, GPUs and NPUs (the Neural Engine) varies from machine
     to machine, so the runtime tunes in at startup: it measures the engines it finds and
     decides the basic routing parameters of the scheduler from that, such as the size from
     which dense rounds go to a GPU and which members of `xpu` take which batches.
@@ -928,6 +962,11 @@ user and, where it reached the language, by specification v0.11:
 
 43. **The specification is closed at v0.13.12**, declared by the owner on 2026-12-24, and Beta stands on
     it.
+44. **The beta period**, decided by the owner on 2026-12-24. It lasts six months, and `1.0.0` follows if
+    there was no erratum and no change of meaning in them. The versions are `1.0.0-beta.N`, one number
+    for each push to the main branch. JSON is an encoding of its own beside the written form of
+    values: a list stays an array there. When the rest of the plan after the first beta is done, the
+    optimizations for each platform follow within the period; they were placed after 1.0 before.
 
 ## Standing work
 

@@ -18,10 +18,15 @@
 %
 %   streamlog run examples/workflow.kl1
 %
-% The first trip is booked in time; the second is not, and its hotel is cancelled:
-% log!booked("trip 1") log!timed_out("trip 2") log!cancelled("hotel"), in about a third
-% of a second. `streamlog test` answers no request of the host, so this file has no
-% `% events:` line; the test suite of the command line runs it with the host.
+% The first trip is booked in time; the second is not, and its hotel is cancelled, in about a
+% third of a second. In `streamlog test` the clock of the test goes to the next timer when
+% everything waits, so the outcome does not depend on the machine. The second `caught` tells of
+% the host's own server, which ends beside the program:
+%
+% host-clock: 0
+% events: log!booked("trip 1") caught(fail) caught(poisoned(aborted)) log!timed_out("trip 2") log!cancelled("hotel") ✓
+% events: log!booked("trip 1") caught(fail) log!timed_out("trip 2") caught(poisoned(aborted)) log!cancelled("hotel") ✓
+% events: log!booked("trip 1") caught(fail) log!timed_out("trip 2") log!cancelled("hotel") caught(poisoned(aborted)) ✓
 
 :- include(host).
 :- data note = confirmed(string) | late | off.

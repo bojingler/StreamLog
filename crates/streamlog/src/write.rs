@@ -58,6 +58,7 @@ impl Spec {
             listen: self.listen.clone(),
             connect: self.connect.clone(),
             max_connections: self.max_connections,
+            test: None,
         });
         // Standard input on a thread of its own, so that eager inputs, the host and a request
         // to end the run do not wait for a line; the iterator of lines is empty.

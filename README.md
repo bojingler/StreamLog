@@ -84,6 +84,8 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
   or JSON; host services granted on the command line.
 - **[Queries and explanations](docs/features.md#queries-and-explanations).** `streamlog query`, `explain`
   and `plan`.
+- **[Tests in the program file](docs/features.md#tests-in-the-program-file).** Expected traces, rare
+  deadlocks found by exploring, and a clock, files and clients of the test's own.
 - **[Runs you can check](docs/features.md#runs-you-can-check).** Record and replay on the reference
   machine, counters, batches, and an inspector.
 - **[A workspace for an assistant](docs/features.md#a-workspace-for-an-assistant).** `streamlog mcp`, over
@@ -98,7 +100,7 @@ keeps its meaning. What is promised, and what is not, is written down
 version to it with the 585 programs of the [compatibility corpus](corpus/README.md). All of v0.13.12
 is implemented, by the checker, the reference machine and the parallel runtime; `explain` covers the pure
 rules, and `@gpu all` those of them that are eligible (§3.6), on every device. Theorems 1 to 5 of the
-specification are proved in Lean, 1 to 3 for v0.13 under the standing hypotheses of §4 alone;
+specification are proved in Lean for v0.13, under the standing hypotheses of §4 alone;
 [`proofs/README.md`](proofs/README.md) says what each proof assumes.
 
 A beta is not tuned and not meant for production use. `1.0.0` follows when a beta has gone through

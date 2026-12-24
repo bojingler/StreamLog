@@ -114,15 +114,9 @@ stopped by a signal. When a group removes a task that used the host, the run sho
 still waiting for; neither is an error of the run. The other tasks keep the host, and a timer
 the task waited for is cancelled.
 
-`streamlog test` has no host: give the replies as `% input:` lines,
-`host_in?host::rep(0, host::time(1000))`, numbered from 0 in the order of the requests. The
-requests are in the trace, `host_out!host::req(0,host::time_now)`, so `% events:` needs them
-too: take the line from a `run --trace`. Tasks that ask at the same time get their numbers in
-either order; then give one `% events:` line for each. The request that each procedure sends
-stands in the table of the module (**streamlog-programming**, `references/syntax.md`), so the
-expectation can be written before the first run. Such a test checks what the program does
-with a reply, not that the file has that text: run it once with the grant too, and write a
-second test for `host::failed(…)`.
+In `streamlog test` the lines `% host-…:` of the file say what the program finds: the clock, files,
+arguments, connections (*Testing a program that uses the host*, below). Nothing outside the
+test is touched, so run the program once with its grants too.
 
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
@@ -533,3 +527,57 @@ its traces and how large it is.
 
 Keep test programs small. A program whose behaviour depends on input is best tested with
 several files that differ only in their `% input:` lines.
+
+### Testing a program that uses the host
+
+A program with `:- include(host).` needs lines that say what it finds. One of them is enough to turn
+the host of the test on, and what no line gives is not there:
+
+```kl1
+% host-clock: 1000
+% host-args: "127.0.0.1:0"
+% host-client: "127.0.0.1:0" "one\ntwo\n" "one\ntwo\n"
+% events: log!"127.0.0.1:49152" log!"nobody for a minute" at!61000 ✓
+:- include(host).
+:- ext log : ch(string), at : ch(int).
+
+main :- host::start(K), host::args(K, As), once As = [A], host::listen(K, A, X), begin(X, K).
+
+:- proc begin(+host::link, +snd(host::message)).
+begin(host::no_link(_), _) :- log ! "cannot listen".
+begin(host::link(L, A), K) :- log ! A, serve(L), host::now(K, T), at ! T.
+
+:- proc serve(+snd(host::order)).
+serve(L) :- host::accept(L, 60000, X), take(X, L).
+:- proc take(+host::link, +snd(host::order)).
+take(host::no_link(_), _) :- log ! "nobody for a minute".
+take(host::link(C, _), L) :- echo(C), serve(L).
+
+:- proc echo(+snd(host::order)).
+echo(C) :- host::receive_line(C, 1000, Y), answer(Y, C).
+:- proc answer(+host::reply, +snd(host::order)).
+answer(Y, C) :- if host::text(T) = Y then host::send_line(C, T, 1000, _), echo(C) else true.
+```
+
+| Line | Says |
+| --- | --- |
+| `% host-clock: 1000`, `% host-clock: 0 to 5000` | the time at the start, in ms; how far the clock may go |
+| `% host-args: "a" "b"`, `% host-env: "NAME" "value"`, `% host-seed: 7` | arguments, an environment variable, the seed of `random` |
+| `% host-file: "path" "text"`, `% host-file: "path" failed "not UTF-8"` | a file, or one that cannot be used |
+| `% host-file-after: "path" "text"`, `% host-file-after: "path" none` | the file at the end of every run |
+| `% host-client: "address" "sends" "receives"` | a client of the program's listener, and what it must have received |
+| `% host-server: "address" "sends" "receives"`, `… failed "refused"`, `… late` | a server that the program connects to |
+
+- The clock stands still while the program can move and goes to the next timer when everything waits:
+  a limit of a minute is tested at once. A program that sets timers for ever needs an end,
+  `0 to 5000`.
+- The requests and replies are not in the trace: `% events:` has only the program's own channels, and
+  `caught(…)`.
+- Another file is `"not found"`, another address `"refused"`, and without a `% host-env:` line no variable may
+  be read. Write a second test for these cases: a program that never saw `host::failed(…)` is half
+  tested.
+- The other side of a connection sends everything at once and finishes. Text that comes in parts, and work
+  that is too slow for its limit, need a real run.
+- Without any such line nothing is answered: then `% input:` lines give the replies,
+  `host_in?host::rep(0, host::time(1000))`, and `% events:` has the requests too. Only for a test of the
+  talk itself.
