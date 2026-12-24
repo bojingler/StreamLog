@@ -2120,8 +2120,7 @@ main :- host::start(K), rounds(K, 4), new D : fut(int), host::after(K, 80, D!), 
 /// (each round has one closure, which both of its questions read);
 /// without `--device`, by the machine's own evaluator on the CPU. The exposure service of
 /// the examples at 512 hosts: its trace was established by the joins, with the dense plan
-/// off. At 128 hosts the CPU's evaluator gives what the device gives (at 512 it takes
-/// minutes), and the dense plan is not taken below 256 constants.
+/// off. At 128 hosts the CPU's evaluator, which knows no dense plan, gives what the device gives.
 #[test]
 fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_plan() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/knowledge/exposure.kl1");
@@ -2150,7 +2149,7 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         &["--device", "cores", "--counters"],
         small,
         trace,
-        "8 computed on the device `cores` (0 by the dense plan), 0 on the CPU",
+        "8 computed on the device `cores` (4 by the dense plan), 0 on the CPU",
     );
     // Two instances of one predicate in one evaluation, each a predicate of its own.
     let two = program(

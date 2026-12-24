@@ -129,9 +129,9 @@ How to restructure:
   the rows and time of every round; `run --bulk-report` prints the same for the evaluation
   at load on standard error. Atoms are evaluated in the order written: put the most
   selective atom first, and the atom on the recursive predicate after the table that
-  binds its join variable. A closure over a dense binary relation (256 to 16,384
-  constants, at least one pair in 32) is evaluated as products of bit matrices instead of
-  joins: the plan says `dense, n = …` and the device of the products. Keep such a
+  binds its join variable. A closure of a binary relation with 64 to 65,536
+  constants goes over from joins to products of bit matrices as soon as it derives many
+  pairs: the plan says `dense, n = …`, after which round, and the device of the products. Keep such a
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
   p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
   the answers are the same either way, and the columns may be constants of a data type,

@@ -214,20 +214,31 @@ fn xpu_measures_its_members_and_computes_a_large_closure() {
 
 #[test]
 fn xpu_gives_the_products_of_the_dense_plan_to_its_devices() {
-    // A closure over 300 constants, dense enough that `Dense::Auto` takes the plan.
-    let rng = &mut Rng::new(300);
+    // A closure over 600 constants with so many arcs that each constant reaches every other: every
+    // pair is joined once with the arcs that go on from it. `Dense::Auto` takes the plan, and the
+    // products have enough bits for a device.
+    let n = 600;
+    let rng = &mut Rng::new(n as u64);
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
-    let mut rules = Rules::default();
-    let rows = (0..300 * 40).map(|_| vec![constant(rng.below(300)), constant(rng.below(300))]);
-    rules.tables.insert(edge.clone(), rows.collect::<Vec<_>>().into());
-    rules.arity.insert(edge.clone(), 2);
-    rules.arity.insert(path.clone(), 2);
     let atom = |p: &Symbol, a, b| Atom::new(p, vec![Slot::Var(a), Slot::Var(b)]);
+    let mut arcs: Vec<_> = (0..n * n / 3).map(|_| (rng.below(n), rng.below(n))).collect();
+    arcs.sort_unstable();
+    arcs.dedup();
+    let rows = arcs.iter().map(|(a, b)| vec![constant(*a), constant(*b)]);
+    let mut rules = Rules {
+        tables: [(edge.clone(), rows.collect::<Vec<_>>().into())].into(),
+        arity: [(edge.clone(), 2), (path.clone(), 2)].into(),
+        ..Rules::default()
+    };
     rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
     rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&path, 0, 1), atom(&edge, 1, 2)] });
-    let expected = datalog::evaluate(&Cpu, &Rules { dense: datalog::Dense::Never, ..rules.clone() }).unwrap();
     let found = extensions("xpu", &rules).unwrap();
-    assert_eq!(found, expected);
+    let rows = &found.ext[&path];
+    assert_eq!((rows.len(), found.inferences), (n * n, ((n + 1) * arcs.len()) as u64));
+    for i in (0..n * n).step_by(601).chain([n * n - 1]) {
+        let row = [0, 1].map(|w| rows.constant(i, w).into_owned());
+        assert_eq!(row, [constant(i / n), constant(i % n)], "row {i}");
+    }
     let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan is taken");
     eprintln!("`xpu`: the products at n = {} on {}", dense.n, dense.products);
     let devices = xpu_dense();

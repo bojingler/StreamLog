@@ -1811,14 +1811,18 @@ cores: 2 components, 6 rounds, 10 rows derived, 12 inferences, 98 µs
 ```
 
 A recursive component that takes the **dense plan** (since 0.3.25, A8) says so under its
-first line: `dense, n = 4096: after the first round, each round is a product of bit
+first line: `dense, n = 4096: after round 3, each round is a product of bit
 matrices of 4096 constants (`product` on metal)`, naming the device of the products: the
 component's own, and on `xpu` those of its devices that computed some of them, such as
 `cores, metal` (`ane` among them, where Core ML's plan puts products of that size on the Neural
-Engine). It is a component of one binary predicate whose recursive
+Engine). It says `computed on the host, from the bits of its first matrix` if no product had
+enough bits for a device. It is a component of one binary predicate whose recursive
 clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)`, or
-`p(x, z) :- p(x, y), p(y, z)`, with between 256 and 16,384 constants, and with at least one
-pair in 32 among the rows it multiplies. Its rows, its rounds and its inferences are those
+`p(x, z) :- p(x, y), p(y, z)`, with 64 to 65,536 constants. It begins with joins and goes over
+between two rounds, as soon as the next joins would go through about as many rows as such a matrix has
+elements; so the closure of a graph with few arcs goes over once many pairs are derived (until
+`1.0.0-beta.2`: after the first round or never, with 256 to 16,384 constants, and only if one pair
+in 32 was there at the start). Its rows, its rounds and its inferences are those
 of the joins; only how a round is computed differs.
 
 **What it shows.** The derived predicates the query reaches, by the strongly connected
@@ -2497,7 +2501,9 @@ searches that idle workers took), one `all` and one `once` searched by every wor
 integer arithmetic at four magnitudes, from a machine word to 52 words (`--rounds <n>`
 sums of a thousand consecutive integers, once adding the numbers and once their squares),
 `ext(p)` on each device (`--closures <n>`: the closures of `n` independent graphs, which
-`xpu` spreads over its members), and batches
+`xpu` spreads over its members; with up to 65,536 nodes they go over from joins to the dense plan,
+which counts the inferences of the joins but does not make them one by one: a line under the
+table says so), and batches
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
 `--in-flight <n>`, default 4). With `--device xpu` it first measures what rounds and batches
 take on `xpu`'s members and prints it, so that the measurement is not counted in the first

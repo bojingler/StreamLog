@@ -55,8 +55,8 @@ before. The programs of `examples/` that use this: `pipeline.kl1`, `hub.kl1`,
 semi-naive iteration over columns of codes: on the CPU as a row engine, on every core, or on
 a GPU through Metal, OpenCL or CUDA ([`device-abi.md`](device-abi.md)). `@gpu` is a placement
 annotation and never changes a result (Theorem 4). Requests that wait at the same time are
-evaluated as one batch. A recursion over a dense binary relation of 256 to 16,384
-constants runs its rounds as products of bit matrices (since 0.3.25); its rows, rounds and
+evaluated as one batch. A recursion over a binary relation of 64 to 65,536 constants, such as a closure, runs its rounds as
+products of bit matrices from where that is less work than joins (since 0.3.25); its rows, rounds and
 inferences are those of the joins. On a Mac with Apple silicon the products can run on
 the Neural Engine, through Core ML (the device `ane`, since 0.3.26); `xpu` gives each product
 to the device that was the fastest at its size so far, and tries the others now and then.

@@ -262,6 +262,22 @@ later (Core ML is loaded with `dlopen`, so an older system simply has no `ane`),
 Neural Engine is among Core ML's compute devices. The private interfaces below Core ML are
 not used.
 
+**When the dense plan begins** (since `1.0.0-beta.3`). A component that has the form begins with joins.
+After each round it compares: what is held times 8, plus 32 times the rows that the next joins would
+derive if the pairs were spread evenly, with the elements of a matrix of its constants, `n · w`. Once
+it is as much, or a relation that is multiplied has as many rows, the pairs become matrices and the
+rounds go on as products, so that a closure of a graph with few arcs is not joined to its end. The
+rule looks at counts only, so a program always takes the same way. With fewer than 64 constants or
+more than 65,536 it stays with the joins, and also if the matrices would take more than half
+of the memory left.
+
+**Products from bits.** Where the first matrix has fewer bits than elements, a product is computed
+on the host: for each bit, a row of the second matrix is added to the result. Rows without bits are
+never looked at, so a round costs what it joins and what it writes, not the size of the matrix.
+If the relation of the component stands first in every recursive clause, all matrices are kept with rows and
+columns exchanged, so that the relation that stays the same, and mostly has few bits, stands first.
+The devices get the other products (all products in the checks of a device, `Dense::Always`).
+
 **Placement of the products.** On a single device a component's products run on that
 device. `xpu` gives each product to one of its members or to `ane`, if `takes` is true at that
 size (`datalog::evaluate_placed` with `Multipliers`): to the one that was the fastest so far.

@@ -58,6 +58,16 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   its size**, and tries the others with a product now and then; it gave all of them to the first GPU before. On an M4 Max
   in use by others, the rounds of the closure over 4,096 constants take 0.04 s on `cores` instead of 0.10, 0.08 on
   `metal` instead of 0.18 to 0.25, and 0.05 on `xpu`, which stays on `cores` there, instead of 0.18.
+- **A closure goes over from joins to bit matrices between two rounds**, as soon as that is less work. The dense plan
+  began after the first round or never, with 256 to 16,384 constants, and only where one pair in 32 was
+  there from the start; but the closure of a graph with few arcs often holds a large part of all pairs. Now a
+  component begins with joins and goes over when many pairs are derived, with 64 to 65,536 constants; `streamlog
+  plan` says after which round. Products of a matrix with few bits are computed on the host, from its bits, and
+  touch only rows that have some. The rows, the rounds and the inferences are those of the joins. The closure of
+  5.1 million rows named above takes 0.016 s on the `cores` of an M4 Max in use by others instead of 0.26, one of 82 million 0.17
+  instead of 2.5, and on `metal` 0.03 instead of 0.48 and 0.29 instead of 3.8. With more constants, or rules of another form,
+  the joins remain, and with them the numbers above. `streamlog bench` says where its count of inferences is one
+  of matrix products, which do not make them one by one.
 - **Large tables are loaded faster.** Files of tables are read, sorted, checked and coded on several threads, and each
   constant is compared once, not once for every cell it stands in. On a Threadripper in use by others, a program with
   three million rows is loaded and evaluated in 1.7 s instead of 37 if they are strings, and in 0.8 s instead of 13 if
@@ -140,6 +150,8 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
 
 ### Fixed (after 1.0.0-beta.2)
 
+- **`streamlog plan` and `run --bulk-report` count the whole time of a round.** They left out the time for adding the new
+  rows to the relation, which with many rounds is half of the evaluation or more.
 - **Rust 1.85 is enough to build StreamLog, as the README says.** Since `0.1.0` the sources used conditions that only Rust 1.88
   has, so that with 1.85 to 1.87, which some Linux distributions ship, no version up to `1.0.0-beta.2` can be built.
   CI builds with the oldest promised version from now on.

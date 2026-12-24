@@ -36,7 +36,7 @@ use std::time::Instant;
 use streamlog_core::Symbol;
 use streamlog_delta::Extensions;
 use streamlog_delta::conformance::{self, constant};
-use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
+use streamlog_delta::datalog::{self, Atom, ComponentReport, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::{
     Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
     Request, RowEngine, Trials, WithProduct, Work,
@@ -462,14 +462,15 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
 /// (about 1 ms, against 2 ms on an RTX 4090 and 8 ms on an M4 Max).
 const SMALL: usize = 1 << 14;
 
-/// The evaluation on `cores`, if no table of it is larger than [`SMALL`] and no component takes
-/// the dense plan, whose products have a place of their own ([`xpu_dense`]).
+/// The evaluation on `cores`, if no table of it is larger than [`SMALL`] and no component has
+/// products for a device: these have a place of their own ([`xpu_dense`]).
 fn small(rules: &Rules) -> Option<Evaluation> {
     if rules.tables.values().any(|rows| rows.len() > SMALL) {
         return None;
     }
     let found = datalog::evaluate_within(&cores(), rules, SMALL).ok()?;
-    found.components.iter().all(|c| c.dense.is_none()).then_some(found)
+    let on_device = |c: &ComponentReport| c.dense.as_ref().is_some_and(|dense| !dense.products.is_empty());
+    (!found.components.iter().any(on_device)).then_some(found)
 }
 
 /// `ext(p)` over the members named, each with its pace: every component begins where it would

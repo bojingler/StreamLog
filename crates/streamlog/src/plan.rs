@@ -240,10 +240,17 @@ pub fn report(
         // The dense plan (A8): its rounds are products of bit matrices, not the joins below.
         if let Some(dense) = &component.dense {
             let size = dense.n;
+            let after = match dense.from {
+                1 => "after the first round".to_string(),
+                rounds => format!("after round {rounds}"),
+            };
+            let product = match dense.products.as_str() {
+                "" => "computed on the host, from the bits of its first matrix".to_string(),
+                devices => format!("`product` on {devices}"),
+            };
             let _ = writeln!(
                 out,
-                "  dense, n = {size}: after the first round, each round is a product of bit matrices of {size} constants (`product` on {}), the rows that are not new removed on the host",
-                dense.products
+                "  dense, n = {size}: {after}, each round is a product of bit matrices of {size} constants ({product}), the rows that are not new removed on the host",
             );
         }
         for i in own {

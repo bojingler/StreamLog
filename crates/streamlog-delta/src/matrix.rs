@@ -1,0 +1,551 @@
+//! Bit matrices on the host: what the dense plan of `ext(p)` ([`crate::datalog::Dense`]) keeps
+//! between its products, and the products that are not worth a device.
+//!
+//! A matrix of `n` columns is `n` rows of `w = ⌈n/32⌉` elements, laid out as `Device::product`
+//! takes it. A relation that is multiplied again and again and has fewer pairs than its matrix
+//! has elements is kept as a list of its bits ([`List`]) instead: a product then looks at the bits
+//! and at nothing else.
+//!
+//! Between two rounds only the rows are looked at that a round adds to ([`Sum`]): the last rounds of
+//! a long recursion change a few rows of a large matrix.
+//!
+//! Large matrices are worked on by several threads, each on rows of its own; the results do not
+//! depend on their number.
+
+use streamlog_core::threads::{at_once, parts_for};
+
+/// So many elements of a matrix are worth one item of [`parts_for`]: they are looked at in the
+/// order in which they lie, many at a time.
+const ELEMENTS: usize = 8;
+
+/// `n` rows of `w` elements.
+pub(crate) struct Bits {
+    pub n: usize,
+    pub w: usize,
+    pub data: Vec<u32>,
+}
+
+/// `f` on some rows at a time of a matrix, of another one, and of what there is for each row, on
+/// as many threads as it is worth to look at so many elements. `f` gets the place of the first row.
+fn by_rows<T: Send>(
+    a: &mut Bits,
+    b: Option<&mut Bits>,
+    each: &mut [T],
+    elements: usize,
+    f: impl Fn(usize, &mut [u32], &mut [u32], &mut [T]) + Sync,
+) {
+    let rows = a.n.div_ceil(parts_for(elements / ELEMENTS)).max(1);
+    let size = rows * a.w.max(1);
+    let mut others = b.map(|b| b.data.chunks_mut(size));
+    let parts = a.data.chunks_mut(size).zip(each.chunks_mut(rows)).enumerate();
+    let parts = parts.map(|(k, (part, each))| {
+        let other = others.as_mut().and_then(Iterator::next).unwrap_or_default();
+        (k * rows, part, other, each)
+    });
+    at_once(parts.collect::<Vec<_>>(), |(first, a, b, each)| f(first, a, b, each));
+}
+
+/// The places of the bits of a row, ascending.
+fn places(row: &[u32]) -> impl Iterator<Item = usize> {
+    row.iter().enumerate().flat_map(|(e, word)| {
+        let mut bits = *word;
+        std::iter::from_fn(move || {
+            (bits != 0).then(|| {
+                let place = e * 32 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                place
+            })
+        })
+    })
+}
+
+impl Bits {
+    pub fn empty(n: usize) -> Bits {
+        let w = n.div_ceil(32);
+        Bits { n, w, data: vec![0; n * w] }
+    }
+
+    #[cfg(test)]
+    pub fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)>) -> Bits {
+        let mut m = Bits::empty(n);
+        pairs.for_each(|(i, j)| m.data[i * m.w + j / 32] |= 1 << (j % 32));
+        m
+    }
+
+    /// The matrix of a relation over the domain, from its two columns, the first ascending.
+    pub fn of_relation(domain: &Domain, (first, second): (&[u32], &[u32])) -> Bits {
+        let mut m = Bits::empty(domain.constants.len());
+        let w = m.w;
+        // Parts of about as many pairs, each with whole rows of the matrix.
+        let size = first.len().div_ceil(parts_for(first.len())).max(1);
+        let mut parts = Vec::new();
+        let mut rows = &mut m.data[..];
+        let (mut from, mut row) = (0, 0);
+        while from < first.len() {
+            let last = first[(from + size - 1).min(first.len() - 1)];
+            let end = from + first[from..].partition_point(|c| *c <= last);
+            let after = domain.place(last) + 1;
+            let (part, others) = std::mem::take(&mut rows).split_at_mut((after - row) * w);
+            rows = others;
+            parts.push((row, part, &first[from..end], &second[from..end]));
+            (from, row) = (end, after);
+        }
+        at_once(parts, |(row, data, first, second)| {
+            for (i, j) in domain.pairs((first, second)) {
+                data[(i - row) * w + j / 32] |= 1 << (j % 32);
+            }
+        });
+        m
+    }
+
+    pub fn row(&self, i: usize) -> &[u32] {
+        &self.data[i * self.w..(i + 1) * self.w]
+    }
+
+    /// How many bits each row has.
+    pub fn rows(&self) -> Vec<u64> {
+        (0..self.n).map(|i| count(self.row(i))).collect()
+    }
+
+    /// The counts of 32 columns are added up at once, as binary numbers of `PLACES` places: one
+    /// word holds the same place of all 32. Before they could overflow they are added to the sums.
+    fn columns_added(&self) -> Vec<u64> {
+        const PLACES: usize = 8;
+        let mut counts = vec![0u64; self.w * 32];
+        let mut places = vec![0u32; PLACES * self.w];
+        for rows in self.data.chunks(((1 << PLACES) - 1) * self.w) {
+            places.fill(0);
+            let mut carry = vec![0u32; self.w];
+            for row in rows.chunks_exact(self.w) {
+                carry.copy_from_slice(row);
+                for place in places.chunks_exact_mut(self.w) {
+                    for (sum, carry) in place.iter_mut().zip(&mut carry) {
+                        (*sum, *carry) = (*sum ^ *carry, *sum & *carry);
+                    }
+                }
+            }
+            for (p, place) in places.chunks_exact(self.w).enumerate() {
+                for (word, counts) in place.iter().zip(counts.chunks_exact_mut(32)) {
+                    counts.iter_mut().enumerate().for_each(|(j, n)| *n += u64::from(word >> j & 1) << p);
+                }
+            }
+        }
+        counts.truncate(self.n);
+        counts
+    }
+
+    /// The matrix with rows and columns exchanged.
+    pub fn transposed(&self) -> Bits {
+        let mut out = Bits::empty(self.n);
+        let w = self.w.max(1);
+        // Blocks of 32 rows and 32 columns, so a part has whole blocks of rows.
+        let blocks = self.w.div_ceil(parts_for(self.data.len() / ELEMENTS)).max(1);
+        at_once(out.data.chunks_mut(blocks * 32 * w).enumerate(), |(k, part)| {
+            for (r, rows) in part.chunks_mut(32 * w).enumerate() {
+                let r = k * blocks + r;
+                for c in 0..w {
+                    let mut block = [0; 32];
+                    let lines = self.data.iter().skip(c * 32 * w + r).step_by(w);
+                    block.iter_mut().zip(lines).for_each(|(x, y)| *x = *y);
+                    transpose(&mut block);
+                    rows.iter_mut().skip(c).step_by(w).zip(block).for_each(|(x, y)| *x = y);
+                }
+            }
+        });
+        out
+    }
+
+    /// The set bits `(i, j)`, row by row and each row in ascending order, as the constants
+    /// `domain[i]` and `domain[j]`: a column of the first ones and one of the second. `counts` are
+    /// the bits of the rows.
+    pub fn pairs(&self, domain: &[u32], counts: &[u64], mut first: &mut [u32], mut second: &mut [u32]) {
+        // Parts of about as many pairs, each with whole rows.
+        let size = first.len().div_ceil(parts_for(first.len())).max(1);
+        let mut parts = Vec::new();
+        let (mut from, mut pairs) = (0, 0);
+        for (i, count) in counts.iter().enumerate() {
+            pairs += *count as usize;
+            if pairs >= size || i + 1 == self.n {
+                let (a, others) = std::mem::take(&mut first).split_at_mut(pairs);
+                first = others;
+                let (b, others) = std::mem::take(&mut second).split_at_mut(pairs);
+                second = others;
+                parts.push((from..i + 1, a, b));
+                (from, pairs) = (i + 1, 0);
+            }
+        }
+        at_once(parts, |(rows, first, second)| {
+            let mut k = 0;
+            for i in rows {
+                let start = k;
+                for (word, constants) in self.row(i).iter().zip(domain.chunks(32)) {
+                    if *word == u32::MAX {
+                        second[k..k + 32].copy_from_slice(constants);
+                        k += 32;
+                        continue;
+                    }
+                    let mut bits = *word;
+                    while bits != 0 {
+                        second[k] = constants[bits.trailing_zeros() as usize];
+                        k += 1;
+                        bits &= bits - 1;
+                    }
+                }
+                first[start..k].fill(domain[i]);
+            }
+        });
+    }
+}
+
+/// The sum of the products of a round. A round may add to a few rows of a large matrix only: no
+/// step looks at the others.
+pub(crate) struct Sum {
+    pub bits: Bits,
+    /// How many bits each row has; while products are added, one for a row that something was
+    /// added to.
+    pub counts: Vec<u64>,
+}
+
+impl Sum {
+    pub fn of(bits: Bits) -> Sum {
+        Sum { counts: bits.rows(), bits }
+    }
+
+    pub fn empty(n: usize) -> Sum {
+        Sum { bits: Bits::empty(n), counts: vec![0; n] }
+    }
+
+    /// The places of the bits of row `i`, ascending.
+    pub fn places(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        places(if self.counts[i] > 0 { self.bits.row(i) } else { &[] })
+    }
+
+    /// How many of the `ones` bits each column has.
+    pub fn columns(&self, ones: usize) -> Vec<u64> {
+        // From about one bit in eight on, to add whole words is less work than to look at the bits.
+        if ones / 4 > self.bits.data.len() { self.bits.columns_added() } else { self.columns_by_bits() }
+    }
+
+    fn columns_by_bits(&self) -> Vec<u64> {
+        let mut counts = vec![0; self.bits.n];
+        (0..self.bits.n).flat_map(|i| self.places(i)).for_each(|j| counts[j] += 1);
+        counts
+    }
+
+    fn filled(&self) -> usize {
+        self.counts.iter().filter(|c| **c > 0).count()
+    }
+
+    /// Removes every bit.
+    pub fn clear(&mut self) {
+        let elements = self.filled() * self.bits.w;
+        let w = self.bits.w.max(1);
+        by_rows(&mut self.bits, None, &mut self.counts, elements, |_, rows, _, counts| {
+            for (row, count) in rows.chunks_exact_mut(w).zip(counts).filter(|(_, count)| **count > 0) {
+                row.fill(0);
+                *count = 0;
+            }
+        });
+    }
+
+    /// Adds the bits of a matrix.
+    pub fn add(&mut self, other: &[u32]) {
+        let (w, elements) = (self.bits.w, self.bits.data.len());
+        by_rows(&mut self.bits, None, &mut self.counts, elements, |first, rows, _, counts| {
+            rows.iter_mut().zip(&other[first * w..]).for_each(|(x, y)| *x |= y);
+            counts.fill(1);
+        });
+    }
+
+    /// Adds the product of a matrix and `b`: to each row the rows of `b` whose places `row` gives,
+    /// `ones` of them altogether that are not empty.
+    pub fn add_product<I: Iterator<Item = usize>>(
+        &mut self,
+        row: impl Fn(usize) -> I + Sync,
+        ones: usize,
+        b: &Sum,
+    ) {
+        let w = self.bits.w.max(1);
+        by_rows(&mut self.bits, None, &mut self.counts, ones.saturating_mul(w), |first, rows, _, counts| {
+            for (i, (out, count)) in rows.chunks_exact_mut(w).zip(counts).enumerate() {
+                let mut from = row(first + i).filter(|k| b.counts[*k] > 0).map(|k| b.bits.row(k));
+                // Four rows at a time, so that the sum is written less often.
+                while let Some(p) = from.next() {
+                    *count = 1;
+                    match (from.next(), from.next(), from.next()) {
+                        (Some(q), Some(s), Some(t)) => {
+                            for ((((x, p), q), s), t) in out.iter_mut().zip(p).zip(q).zip(s).zip(t) {
+                                *x |= p | q | s | t;
+                            }
+                        }
+                        (q, s, _) => {
+                            for y in [Some(p), q, s].into_iter().flatten() {
+                                out.iter_mut().zip(y).for_each(|(x, y)| *x |= y);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Takes out of the sum the bits that `known` has, and adds the others to `known`.
+    pub fn settle(&mut self, known: &mut Bits) {
+        let elements = 2 * self.filled() * self.bits.w;
+        let w = self.bits.w.max(1);
+        by_rows(&mut self.bits, Some(known), &mut self.counts, elements, |_, new, known, counts| {
+            let rows = new.chunks_exact_mut(w).zip(known.chunks_exact_mut(w)).zip(counts);
+            for ((new, known), added) in rows.filter(|(_, count)| **count > 0) {
+                for (x, k) in new.iter_mut().zip(&mut *known) {
+                    *x &= !*k;
+                    *k |= *x;
+                }
+                *added = count(new);
+            }
+        });
+    }
+}
+
+/// How many bits the elements have.
+fn count(row: &[u32]) -> u64 {
+    row.iter().map(|word| u64::from(word.count_ones())).sum()
+}
+
+/// Exchanges the rows and the columns of 32 rows of 32 bits, bit 0 the first column: halves of
+/// rows that lie across from each other are exchanged, then halves of these, down to single bits.
+fn transpose(block: &mut [u32; 32]) {
+    let mut half = 16;
+    let mut low = 0x0000_FFFFu32;
+    while half > 0 {
+        let mut i = 0;
+        while i < 32 {
+            let other = (block[i] >> half ^ block[i + half]) & low;
+            block[i] ^= other << half;
+            block[i + half] ^= other;
+            // The next row whose place has a zero where `half` has its bit.
+            i = (i + half + 1) & !half;
+        }
+        half /= 2;
+        low ^= low << half;
+    }
+}
+
+/// The bits of a matrix with few of them, row by row.
+pub(crate) struct List {
+    /// Where the bits of each row begin in `places`, and where the last row ends.
+    starts: Vec<usize>,
+    places: Vec<u32>,
+}
+
+impl List {
+    /// The list of these bits, in any order, but no bit twice.
+    pub fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)> + Clone) -> List {
+        let mut starts = vec![0; n + 1];
+        pairs.clone().for_each(|(i, _)| starts[i + 1] += 1);
+        (0..n).for_each(|i| starts[i + 1] += starts[i]);
+        let mut places = vec![0; starts[n]];
+        let mut next = starts.clone();
+        for (i, j) in pairs {
+            places[next[i]] = j as u32;
+            next[i] += 1;
+        }
+        List { starts, places }
+    }
+
+    /// The places of the bits of row `i`.
+    pub fn row(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        self.places[self.starts[i]..self.starts[i + 1]].iter().map(|k| *k as usize)
+    }
+}
+
+/// The constants of a dense component, ascending, and where each of them stands.
+pub(crate) struct Domain {
+    pub constants: Vec<u32>,
+    /// The place of every code from the least constant on, if the codes lie close enough together.
+    places: Vec<u32>,
+}
+
+impl Domain {
+    /// The constants among these codes.
+    pub fn of<'p>(codes: impl Iterator<Item = &'p [u32]> + Clone) -> Domain {
+        let count = codes.clone().map(<[_]>::len).sum::<usize>();
+        let codes = || codes.clone().flatten().copied();
+        let (least, most) = codes().fold((u32::MAX, 0), |(l, m), c| (l.min(c), m.max(c)));
+        // Ranks of a dictionary do. Numbers may be far apart.
+        if count > 0 && ((most - least) as usize) < 4 * count {
+            let mut places = vec![0; (most - least) as usize + 1];
+            codes().for_each(|c| places[(c - least) as usize] = 1);
+            let mut constants = Vec::new();
+            for (code, place) in (least..=most).zip(&mut places) {
+                if std::mem::replace(place, constants.len() as u32) == 1 {
+                    constants.push(code);
+                }
+            }
+            return Domain { constants, places };
+        }
+        let mut constants: Vec<u32> = codes().collect();
+        constants.sort_unstable();
+        constants.dedup();
+        Domain { constants, places: Vec::new() }
+    }
+
+    fn place(&self, code: u32) -> usize {
+        if self.places.is_empty() {
+            return self.constants.binary_search(&code).expect("a constant of the domain");
+        }
+        self.places[(code - self.constants[0]) as usize] as usize
+    }
+
+    /// The places of the pairs of two columns of constants of the domain.
+    pub fn pairs<'a>(
+        &'a self,
+        (first, second): (&'a [u32], &'a [u32]),
+    ) -> impl Iterator<Item = (usize, usize)> + Clone + 'a {
+        first.iter().zip(second).map(|(a, b)| (self.place(*a), self.place(*b)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conformance::Rng;
+
+    type Pairs = Vec<(usize, usize)>;
+
+    /// Random matrices of every density, with sizes on both sides of a word and of the number of
+    /// rows whose bits are added up before the sums overflow, and some that take several threads.
+    fn matrices() -> Vec<(usize, Pairs, String)> {
+        let rng = &mut Rng::new(7);
+        let mut out = Vec::new();
+        for n in [1, 31, 32, 33, 64, 254, 255, 256, 300, 600, 4200] {
+            for percent in if n < 1000 { &[0, 1, 10, 50, 99, 100][..] } else { &[0, 1] }.iter().copied() {
+                let mut set = Vec::new();
+                (0..n).for_each(|i| set.extend((0..n).filter(|_| rng.chance(percent)).map(|j| (i, j))));
+                out.push((n, set, format!("n = {n}, {percent} %")));
+            }
+        }
+        out
+    }
+
+    fn exchanged(set: &[(usize, usize)]) -> impl Iterator<Item = (usize, usize)> + Clone + '_ {
+        set.iter().map(|&(i, j)| (j, i))
+    }
+
+    #[test]
+    fn rows_columns_and_pairs_of_a_matrix() {
+        for (n, set, what) in matrices() {
+            let m = Bits::of(n, set.iter().copied());
+            let (mut rows, mut columns) = (vec![0; n], vec![0; n]);
+            set.iter().for_each(|&(i, j)| (rows[i], columns[j]) = (rows[i] + 1, columns[j] + 1));
+            assert_eq!(m.rows(), rows, "{what}");
+            assert_eq!(m.columns_added(), columns, "{what}");
+            let constants: Vec<u32> = (0..n as u32).map(|i| 5 + 3 * i).collect();
+            let (mut first, mut second) = (vec![0; set.len()], vec![0; set.len()]);
+            m.pairs(&constants, &rows, &mut first, &mut second);
+            let expected = set.iter().map(|&(i, j)| (constants[i], constants[j]));
+            assert!(first.into_iter().zip(second).eq(expected), "{what}");
+            assert_eq!(m.transposed().data, Bits::of(n, exchanged(&set)).data, "{what}");
+            let m = Sum::of(m);
+            assert_eq!(m.columns_by_bits(), columns, "{what}");
+            assert_eq!(m.columns(set.len()), columns, "{what}");
+            assert!((0..n).flat_map(|i| m.places(i).map(move |j| (i, j))).eq(set.iter().copied()), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_list_has_the_bits_of_its_matrix() {
+        for (n, set, what) in matrices() {
+            let list = List::of(n, set.iter().copied());
+            assert!((0..n).flat_map(|i| list.row(i).map(move |j| (i, j))).eq(set.iter().copied()), "{what}");
+            // Given in the order of the columns, each row has its places ascending all the same.
+            let list = List::of(n, exchanged(&set));
+            let m = Sum::of(Bits::of(n, exchanged(&set)));
+            assert!((0..n).all(|i| list.row(i).eq(m.places(i))), "{what}");
+        }
+    }
+
+    /// Bits that are known are taken out, the others are known afterwards; a product is added to
+    /// what is there; and a sum that is cleared is as a new one.
+    #[test]
+    fn sums_are_settled_multiplied_and_cleared() {
+        let of_size = |n| matrices().into_iter().filter(move |m| m.0 == n).collect::<Vec<_>>();
+        for n in [1, 31, 33, 256, 300, 4200] {
+            let some = of_size(n);
+            for (a, b) in some.iter().flat_map(|a| some.iter().map(move |b| (a, b))) {
+                let what = format!("{} and {}", a.2, b.2);
+                let (x, y) = (Bits::of(n, a.1.iter().copied()), Bits::of(n, b.1.iter().copied()));
+                let (mut new, mut known) = (Sum::empty(n), Sum::empty(n));
+                new.add(&x.data);
+                assert_eq!(new.bits.data, x.data, "{what}");
+                known.add(&y.data);
+                let mut known = known.bits;
+                new.settle(&mut known);
+                let both = x.data.iter().zip(&y.data);
+                assert!(new.bits.data.iter().copied().eq(both.clone().map(|(x, y)| x & !y)), "{what}");
+                assert!(known.data.iter().copied().eq(both.map(|(x, y)| x | y)), "{what}");
+                assert_eq!(new.counts, new.bits.rows(), "{what}");
+
+                let list = List::of(n, a.1.iter().copied());
+                let mut product = vec![0; x.data.len()];
+                crate::device::product_rows(&x.data, &y.data, n, 0, &mut product);
+                let (x, y) = (Sum::of(x), Sum::of(y));
+                let there = new.bits.data.clone();
+                let mut sum = new;
+                for from_list in [true, false] {
+                    if from_list {
+                        sum.add_product(|i| list.row(i), a.1.len(), &y);
+                    } else {
+                        sum.add_product(|i| x.places(i), a.1.len(), &y);
+                    }
+                    let found = sum.bits.data.iter().copied();
+                    let there = if from_list { &there[..] } else { &vec![0; there.len()] };
+                    assert!(found.eq(product.iter().zip(there).map(|(c, d)| c | d)), "{what}");
+                    let mut nothing = Bits::empty(n);
+                    sum.settle(&mut nothing);
+                    assert_eq!(sum.counts, sum.bits.rows(), "{what}");
+                    assert_eq!(nothing.data, sum.bits.data, "{what}");
+                    sum.clear();
+                    assert!(sum.bits.data.iter().all(|x| *x == 0) && sum.counts == vec![0; n], "{what}");
+                }
+            }
+        }
+    }
+
+    /// A relation given by its columns, whose first one ascends, has the matrix of its pairs, also
+    /// where its rows are cut into parts for several threads.
+    #[test]
+    fn the_matrix_of_a_relation() {
+        for (n, set, what) in matrices() {
+            let constants: Vec<u32> = (0..n as u32).map(|i| 5 + 3 * i).collect();
+            let domain = Domain::of(std::iter::once(&constants[..]));
+            let column = |of: fn(&(usize, usize)) -> usize| set.iter().map(|p| constants[of(p)]).collect();
+            let (first, second): (Vec<u32>, Vec<u32>) = (column(|p| p.0), column(|p| p.1));
+            let m = Bits::of_relation(&domain, (&first, &second));
+            assert!(m.data == Bits::of(n, set.iter().copied()).data, "{what}");
+        }
+    }
+
+    /// Codes that lie close together and codes far apart, the least and the greatest among them.
+    #[test]
+    fn the_domain_of_relations_and_the_places_in_it() {
+        let far = |c: u32| c * 1000 + 7;
+        for code in [|c| c, |c| c + 90, far, |c| if c == 3 { u32::MAX - 1 } else { c }] as [fn(u32) -> u32; 4]
+        {
+            let relations: [[&[u32]; 2]; 3] = [[&[3, 4, 3], &[9, 3, 5]], [&[], &[]], [&[9, 1], &[9, 0]]];
+            let coded =
+                relations.map(|r| r.map(|column| column.iter().map(|c| code(*c)).collect::<Vec<_>>()));
+            let domain = Domain::of(coded.iter().flatten().map(Vec::as_slice));
+            let mut constants: Vec<u32> = [0, 1, 3, 4, 5, 9].map(code).to_vec();
+            constants.sort_unstable();
+            assert_eq!(domain.constants, constants);
+            // The table of places only where the codes lie close together: it is as long as their range.
+            let range = constants[constants.len() - 1] - constants[0];
+            assert_eq!(domain.places.len(), if range == 9 { 10 } else { 0 });
+            for [first, second] in &coded {
+                let placed = domain.pairs((first, second)).map(|(i, j)| (constants[i], constants[j]));
+                assert!(placed.eq(first.iter().copied().zip(second.iter().copied())));
+            }
+        }
+        assert!(Domain::of(std::iter::once(&[][..])).constants.is_empty());
+    }
+}

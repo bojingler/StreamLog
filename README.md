@@ -152,9 +152,10 @@ of 2026-12-24; ROADMAP, *The beta period*, *Engines that scale*). That covers me
 and fair work stealing. It also covers the measurements that need them: where a GPU
 pays, and the gigalips. The numbers below are where that work will start, and the tree
 of tasks is one of its benchmarks. One piece came earlier, as a first take in 0.4:
-dense relations as bit matrices. Since `0.3.25` a recursion over a binary relation of
-256 to 16,384 constants that is dense enough runs its rounds as products of bit matrices
-on the device (`streamlog plan` says `dense, n = …`). Timed on the M4 Max (2026-12-18,
+dense relations as bit matrices. Since `0.3.25` a recursion over a binary relation that is dense
+enough runs its rounds as products of bit matrices
+(`streamlog plan` says `dense, n = …`), since `1.0.0-beta.3` from the round on where that is less
+work than joins. Timed on the M4 Max (2026-12-18,
 `streamlog bench --dense`): on `cores` its rounds are 22 to 31 times faster than the joins
 at 1,024 and 2,048 constants, and from 2,048 (random) or 4,096 (ring) constants on the joins
 no longer fit under the engine's row limit while the dense plan finishes in seconds; the

@@ -28,6 +28,7 @@ pub mod datalog;
 pub mod device;
 pub mod engine;
 pub mod kernels;
+mod matrix;
 pub mod pace;
 pub mod parallel;
 pub mod request;

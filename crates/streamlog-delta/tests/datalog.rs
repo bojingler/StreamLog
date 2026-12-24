@@ -9,7 +9,7 @@ use streamlog_delta::datalog::{
     Atom, Dense, MAX_ROWS, Multipliers, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread,
     evaluate_within, naive,
 };
-use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Parallel, Trials};
+use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Pace, Parallel, Trials};
 
 fn k(i: usize) -> Term {
     constant(i)
@@ -670,12 +670,9 @@ fn random(rng: &mut Rng, n: usize, percent: usize) -> Vec<Vec<usize>> {
     out
 }
 
-#[test]
-fn the_dense_plan_gives_what_the_joins_give() {
-    // A8: a recursion over a binary relation, its rounds products of bit matrices. The rows,
-    // the rounds and the inferences are those of the joins, on every device; every shape
-    // the plan takes, alone and together, at sizes on both sides of a multiple of 32.
-    let rng = &mut Rng::new(8);
+/// The first rule of `p` over `b`, and every shape of recursion that the dense plan takes, alone and
+/// together.
+fn dense_shapes() -> Vec<(&'static str, Vec<Rule>)> {
     let base = || Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("b", &[v(0), v(1)])] };
     let right = |e: &str| Rule {
         head: atom("p", &[v(0), v(2)]),
@@ -690,15 +687,26 @@ fn the_dense_plan_gives_what_the_joins_give() {
         head: atom("p", &[v(0), v(2)]),
         body: vec![atom("p", &[v(0), v(1)]), atom("p", &[v(1), v(2)])],
     };
-    let shapes: Vec<(&str, Vec<Rule>)> = vec![
+    vec![
         ("right", vec![base(), right("e")]),
         ("left", vec![base(), left("e")]),
         ("square", vec![base(), square()]),
         ("all three", vec![base(), right("e"), left("f"), square()]),
-    ];
+        ("both sides", vec![base(), right("e"), left("f")]),
+        ("twice right", vec![base(), right("e"), right("f")]),
+    ]
+}
+
+#[test]
+fn the_dense_plan_gives_what_the_joins_give() {
+    // A8: a recursion over a binary relation, its rounds products of bit matrices. The rows,
+    // the rounds and the inferences are those of the joins, on every device; every shape
+    // the plan takes, alone and together, at sizes on both sides of a multiple of 32.
+    let rng = &mut Rng::new(8);
+    let shapes = dense_shapes();
     for n in [1usize, 5, 31, 33, 70] {
         for percent in [3, 20, 60] {
-            for (what, rules) in &shapes {
+            for (what, rules) in &shapes[..4] {
                 let (b, e, f) =
                     (random(rng, n, percent / 2 + 1), random(rng, n, percent), random(rng, n, percent));
                 fn as_refs(r: &[Vec<usize>]) -> Vec<&[usize]> {
@@ -750,16 +758,92 @@ fn the_dense_plan_gives_what_the_joins_give() {
         }
     }
     // Not the form: a constant, a test, a third atom, a head with one variable twice.
+    let base = dense_shapes()[0].1[0].clone();
     let constant_in_body = Rule {
         head: atom("p", &[v(0), v(2)]),
         body: vec![atom("p", &[v(0), v(1)]), atom("e", &[v(1), c(0)]), atom("e", &[c(0), v(2)])],
     };
     let mut other =
-        program(&[("b", 2, &[&[0, 1]]), ("e", 2, &[&[1, 0]])], &[("p", 2)], vec![base(), constant_in_body]);
+        program(&[("b", 2, &[&[0, 1]]), ("e", 2, &[&[1, 0]])], &[("p", 2)], vec![base, constant_in_body]);
     other.dense = Dense::Always;
     let found = evaluate(&Cpu, &other).unwrap();
     assert_eq!(found.rows(), naive(&other).unwrap());
     assert!(found.components.iter().all(|c| c.dense.is_none()), "a rule of another form keeps the joins");
+}
+
+/// By itself a component goes over to the dense plan between any two of its rounds, as soon as that pays: with
+/// few pairs to start from after some rounds of joins, with many at once. Every round is what the
+/// joins make of it, also if the component moved to another device before.
+#[test]
+fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
+    let rng = &mut Rng::new(9);
+    // `pairs` random pairs of `n` constants.
+    let mut relation = |n: usize, pairs: usize| -> Vec<Vec<Term>> {
+        let mut rows: Vec<_> = (0..pairs).map(|_| vec![rng.below(n), rng.below(n)]).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        rows.into_iter().map(|row| row.into_iter().map(constant).collect()).collect()
+    };
+    let rounds = |found: &streamlog_delta::datalog::Evaluation| -> Vec<(usize, u64)> {
+        found.components.iter().flat_map(|c| &c.rounds).map(|r| (r.added[0].1, r.inferences)).collect()
+    };
+    let joining = Cores::new();
+    let (mut joins_first, mut at_once, mut never, mut moved, mut on_a_device) = (0, 0, 0, 0, 0);
+    // (constants, pairs of `b`, of `e` and `f`)
+    for (n, b, e) in [
+        (80, 60, 100),
+        (100, 100, 90),
+        (200, 30, 260),
+        (300, 300, 400),
+        (400, 400, 380),
+        (260, 40, 60),
+        // So few pairs that the first rounds are work for the other site.
+        (400, 2, 700),
+        (500, 1, 900),
+        // Many to multiply, and few of `p` if it stands on one side only.
+        (450, 3, 120_000),
+    ] {
+        let many = e > 100_000;
+        for (what, shape) in dense_shapes().into_iter().filter(|(what, _)| !many || what.contains("ight")) {
+            let mut rules = program(&[("b", 2, &[]), ("e", 2, &[]), ("f", 2, &[])], &[("p", 2)], shape);
+            for (name, pairs) in [("b", b), ("e", e), ("f", e)] {
+                rules.tables.insert(Symbol::new(name), relation(n, pairs).into());
+            }
+            let what = format!("{what}, n = {n}");
+            let expected = evaluate(&joining, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
+            // The first site is the faster one for a few rows only.
+            let slower = Pace::measured(&[(0, 0.0), (10, 10.0)]);
+            let steady = Pace::measured(&[(0, 2.5), (10, 2.5)]);
+            let cores = Cores::with(3, 1);
+            let moving = [Site::on(&Cpu).pace(Arc::new(slower)), Site::on(&cores).pace(Arc::new(steady))];
+            for (device, found) in [
+                ("cpu", evaluate(&Cpu, &rules)),
+                ("cores", evaluate(&cores, &rules)),
+                ("moving", evaluate_spread(&moving, &rules)),
+            ] {
+                let found = found.unwrap();
+                assert_eq!(found, expected, "{what}, {device}: rows, rounds or inferences");
+                assert_eq!(rounds(&found), rounds(&expected), "{what}, {device}");
+                let component = &found.components[0];
+                let Some(dense) = &component.dense else {
+                    never += 1;
+                    continue;
+                };
+                assert!((1..component.rounds.len()).contains(&dense.from), "{what}, {device}: {dense:?}");
+                joins_first += usize::from(dense.from > 1);
+                at_once += usize::from(dense.from == 1);
+                moved += usize::from(!component.moves.is_empty());
+                // Of a relation with so few pairs every product is computed on the host. `p` itself
+                // may become dense.
+                let itself = what.starts_with("square") || what.starts_with("all three");
+                assert!(dense.products.is_empty() || many || itself, "{what}, {device}: {dense:?}");
+                on_a_device += usize::from(!dense.products.is_empty());
+            }
+        }
+    }
+    let kinds = [joins_first, at_once, never, moved, on_a_device];
+    eprintln!("after some joins, at once, never, after a move, products on a device: {kinds:?}");
+    assert!(kinds.iter().all(|k| *k > 0), "{kinds:?}");
 }
 
 /// A multiplier for the placement test: `cpu`'s product, taken from a size on, and counted.

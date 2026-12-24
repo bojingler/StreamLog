@@ -25,7 +25,9 @@
 //! depend on each other and can be computed at the same time (on `xpu`, on different
 //! devices). An inference is a head row that a rule derives, before the rows
 //! already known are removed ([`streamlog_delta::datalog::Evaluation`]); every device must
-//! report the same number and the same relation.
+//! report the same number and the same relation. Closures of up to 65,536 nodes go over from joins
+//! to products of bit matrices where that is less work; those count the inferences of the joins and
+//! do not make them one by one, and a line under the table says so.
 //!
 //! **Batches.** Requests `path(k, y)` on `ext(path)` of the same graph, in batches of
 //! 256, several batches at a time, on each device: what `xpu` spreads over its members. The
@@ -518,6 +520,7 @@ fn bottom_up(options: &Options) -> Result<(), String> {
         "device", "rows", "rounds", "inferences", "seconds", "LIPS"
     );
     let mut reference = None;
+    let mut matrices = false;
     for device in &devices {
         let what = streamlog_devices::probe(device).map_err(|why| format!("the device `{device}`: {why}"))?;
         let mut times = Vec::new();
@@ -526,6 +529,7 @@ fn bottom_up(options: &Options) -> Result<(), String> {
             let started = Instant::now();
             let found = streamlog_devices::extensions(device, &rules)?;
             times.push(started.elapsed().as_secs_f64());
+            matrices |= found.components.iter().any(|c| c.dense.is_some());
             shape = (found.ext.values().map(Tuples::len).sum::<usize>(), found.rounds, found.inferences);
             // Every device must compute the same relation in the same way.
             match &reference {
@@ -543,6 +547,11 @@ fn bottom_up(options: &Options) -> Result<(), String> {
             shape.1,
             grouped(shape.2),
             rate(shape.2, seconds)
+        );
+    }
+    if matrices {
+        println!(
+            "  (from some round on by products of bit matrices, which count the inferences of the joins but do not make them one by one)"
         );
     }
     Ok(())

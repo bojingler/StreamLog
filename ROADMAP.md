@@ -539,11 +539,9 @@ What 0.4 leaves:
   library has settled.
 - **Tools.** The replay copies and validates the whole state at every step, so it is slow for
   programs with many live tasks.
-- **Engines**, all in the beta period (*Engines that scale*). A GPU device
-  launches one kernel at a time and waits for it, so a larger GPU hardly shortens a large
-  evaluation. Two questions about one relation value compute what they share twice. The CPU's
-  evaluator of relation instances has no index, so without `--device` a closure over a few
-  hundred constants takes minutes. Which device computes a dense round is a fixed order.
+- **Engines.** What 0.4 left here is built in the beta period (*Engines that scale*): kernels that are
+  handed to a GPU together, relation instances that share what they compute, and an index for the CPU's
+  evaluator of them.
 
 ## Beta — The language is closed, `1.0.0-beta.1`
 
@@ -617,8 +615,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *Batches.* Built, and to be timed on each machine: the extensions of the load and the answers of a batch stay
   in codes until the task that asked reads them.
 - *Dense relations as bit matrices.* Built, and to be timed on each machine: products that go from bit to bit and
-  end when a row is full, and that `xpu` places by what they took so far. Still to do: beyond the largest
-  matrix an engine takes.
+  end when a row is full, and that `xpu` places by what they took so far; and a closure that begins with
+  joins and goes over to matrices of up to 65,536 constants between two rounds. Still to do: rules
+  whose atoms have constants, tests or more columns, made binary first.
 - *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
@@ -637,7 +636,9 @@ named measurement: `ext(p)` of recursive predicates over public graphs, on the l
 NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
 counts it, a head row that a rule derives before the rows already known are removed. The
 number is published whatever it is, and with what it is not: a row derived bottom-up is not
-a call in a top-down search, which is what the 1980s counted. It is taken last, since it
+a call in a top-down search, which is what the 1980s counted. Products of bit matrices count the
+inferences of the joins they replace and do not make them one by one, so their number is
+given apart and is not the answer to this question. It is taken last, since it
 says little before the optimizations.
 
 ## After 1.0

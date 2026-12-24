@@ -74,6 +74,7 @@ use crate::device::{
     NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
 };
 use crate::engine::Rows;
+use crate::matrix::{Bits, Domain, List, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
@@ -207,19 +208,36 @@ pub struct Rules {
 /// inferences are the same.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Dense {
-    /// Where it should pay: a domain of 256 to `DENSE_MAX` constants, and at least one pair
-    /// in 32 among the rows multiplied (a product costs `n/32` word operations per pair, a
-    /// join as many as the other relation has rows per constant).
+    /// Between two rounds, as soon as it pays: with 64 to 65,536 constants, when a round of joins
+    /// works through as many rows as a matrix has elements, or a relation that is multiplied has
+    /// that many.
     #[default]
     Auto,
     /// Never: always the joins.
     Never,
-    /// Whenever the component has the form and its domain fits (tests, `device check`).
+    /// From the second round on, whenever the component has the form and at most `DENSE_MAX`
+    /// constants, and with every product on a device (tests, `device check`).
     Always,
 }
 
-/// The most constants of the domain of a dense component: a matrix of 32 MB.
+/// The most constants that every device multiplies matrices of, and the most with
+/// [`Dense::Always`]: a matrix of 32 MB.
 pub const DENSE_MAX: usize = 16_384;
+
+/// The fewest and the most constants of a component that goes over to the dense plan by itself:
+/// a matrix of 512 MB. Fewer than 64 are the affair of the joins, which `streamlog plan` shows
+/// step by step.
+const DENSE_LEAST: usize = 64;
+const DENSE_MOST: usize = 65_536;
+
+/// When a component goes over to the dense plan. A round of joins sorts and compares every row that it
+/// derives, and copies all that is held when it adds what is new; a round of the dense plan goes
+/// through the elements of some matrices, however many of their bits are set. So the plan pays as
+/// soon as the rows of a round, each counted as so many elements, are as many as a matrix has.
+/// What is held never becomes less, so it stays so. That is why a relation of few pairs may start
+/// with joins and go over: its closure is often a large part of all pairs.
+const HELD: f64 = 8.0;
+const DERIVED: f64 = 32.0;
 
 impl Rules {
     /// The derived predicates: those that are no tables and not given.
@@ -840,8 +858,11 @@ pub struct ComponentReport {
 pub struct DenseReport {
     /// The size of the domain: the matrices are `n × n`.
     pub n: usize,
+    /// The rounds that were joins, before it was taken.
+    pub from: usize,
     /// The devices of its products: the component's own, or those of the [`Multipliers`] that
-    /// computed some of them, separated by commas.
+    /// computed some of them, separated by commas. Empty if all were computed on the host, as they
+    /// are where the first matrix is small or has few bits.
     pub products: String,
 }
 
@@ -2190,6 +2211,8 @@ struct Between {
     rounds: usize,
     inferences: u64,
     report: Vec<RoundReport>,
+    /// What the dense plan would start with, unless the component never takes it.
+    ahead: Option<Ahead>,
 }
 
 /// Where a component begins, and the rows and the elements of the relations it reads.
@@ -2438,13 +2461,12 @@ fn component<D: Device>(
     stays: Stays<'_>,
 ) -> Res<Ended<Evaluated<D>>> {
     let Job { limit, rules, own, preds, dense: placed, .. } = *job;
-    if rules.dense != Dense::Never && between.is_none() {
-        if let [p] = preds {
-            if let Some(done) = dense(device, limit, rules, own, known, p, placed)? {
-                return Ok(Ended::Whole(done));
-            }
-        }
-    }
+    // The relation of the component, and its rules, if they may become products.
+    let mut form = match preds {
+        [p] if rules.dense != Dense::Never => recursion(rules, own, p).map(|shapes| (p, shapes)),
+        _ => None,
+    };
+    let mut ahead: Option<Ahead> = None;
     let mut run = Evaluator { device, limit, inferences: 0 };
     let empty = |p: &Symbol| -> Res<Table<D>> {
         Ok(Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 1 + rules.arity[p] })
@@ -2467,6 +2489,10 @@ fn component<D: Device>(
             delta.insert(p, here(added)?);
         }
         (rounds, report, run.inferences) = (left.rounds, left.report, left.inferences);
+        ahead = left.ahead;
+    }
+    if rounds > 0 && ahead.is_none() {
+        form = None;
     }
     loop {
         let started = std::time::Instant::now();
@@ -2534,7 +2560,7 @@ fn component<D: Device>(
             inferences: run.inferences - inferences_before,
             time: started.elapsed(),
         });
-        if !added {
+        if !added && !(rounds == 1 && rules.dense == Dense::Always) {
             break;
         }
         for (p, new) in &next {
@@ -2545,6 +2571,24 @@ fn component<D: Device>(
             }
         }
         delta = next;
+        if let (1, Some((p, shapes))) = (rounds, &form) {
+            ahead = Ahead::of(device, rules.dense, shapes, known, &full[*p])?;
+        }
+        // Adding the new rows to the relation is work of the round.
+        report.last_mut().expect("this round").time = started.elapsed();
+        if let Some((p, shapes)) = &form {
+            let (first, held, added) = (report[0].added[0].1, full[*p].rows, delta[*p].rows);
+            if let Some(ahead) = ahead.take_if(|ahead| ahead.pays(rules.dense, shapes, first, held, added)) {
+                let take = |of: &mut BTreeMap<Symbol, Table<D>>| of.remove(*p).expect("its relation");
+                let (full, delta) = (take(&mut full), take(&mut delta));
+                let from = Joined { full, delta, rounds, inferences: run.inferences, report };
+                let forced = rules.dense == Dense::Always;
+                return Ok(Ended::Whole(dense(&run, p, shapes, ahead, from, forced, placed)?));
+            }
+            if ahead.is_none() {
+                form = None;
+            }
+        }
         let held = full.values().chain(delta.values()).map(|t| t.rows * t.cols).sum();
         if !stays((run.inferences - inferences_before) as usize, held) {
             let fetched = |t: &Table<D>| -> Res<Coded> {
@@ -2558,7 +2602,13 @@ fn component<D: Device>(
                 .iter()
                 .map(|p| Ok((p.clone(), fetched(&full[p])?, fetched(&delta[p])?)))
                 .collect::<Res<_>>()?;
-            return Ok(Ended::Between(Between { relations, rounds, inferences: run.inferences, report }));
+            return Ok(Ended::Between(Between {
+                relations,
+                rounds,
+                inferences: run.inferences,
+                report,
+                ahead,
+            }));
         }
     }
     Ok(Ended::Whole((full.into_iter().collect(), rounds, run.inferences, report, None)))
@@ -2612,107 +2662,130 @@ fn shape<'a>(rule: &'a Compiled, p: &Symbol, rules: &Rules) -> Option<Shape<'a>>
     }
 }
 
-/// A bit matrix on the host: `n` rows of `w` elements (`Device::product`).
-struct Bits {
-    n: usize,
-    w: usize,
-    data: Vec<u32>,
+/// The recursive rules of the component of `p` alone, if the dense plan takes them all.
+fn recursion<'a>(rules: &Rules, own: &[&'a Compiled], p: &Symbol) -> Option<Vec<Shape<'a>>> {
+    // Both columns of one kind: the rows and the columns of the matrices are one domain of
+    // codes, ranks or numbers. Either kind's codes ascend in the canonical order (a number's
+    // code is the number offset by 2³¹), so the bits of a row-major matrix, read in order,
+    // are the pairs in that order.
+    if rules.arity.get(p) != Some(&2) || kinds(rules, p).windows(2).any(|k| k[0] != k[1]) {
+        return None;
+    }
+    let recursive = own.iter().filter(|rule| rule.steps.iter().any(|s| &s.pred == p));
+    let shapes: Vec<_> = recursive.map(|rule| shape(rule, p, rules)).collect::<Option<_>>()?;
+    if shapes.is_empty() { None } else { Some(shapes) }
 }
 
-impl Bits {
-    fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)>) -> Bits {
-        let w = n.div_ceil(32);
-        let mut data = vec![0; n * w];
-        for (i, j) in pairs {
-            data[i * w + j / 32] |= 1 << (j % 32);
+/// A table of pairs from the device, its column of zeros first.
+fn columns<D: Device>(device: &D, t: &Table<D>) -> Res<Vec<u32>> {
+    device.download(&t.data, t.rows * t.cols)
+}
+
+/// The two columns of such a table.
+fn both(table: &[u32]) -> (&[u32], &[u32]) {
+    let rows = table.len() / 3;
+    (&table[rows..2 * rows], &table[2 * rows..])
+}
+
+/// How many values an ascending column has, counted by leaps and no further than one more than `most`.
+fn distinct(column: &[u32], most: usize) -> usize {
+    let (mut rest, mut count) = (column, 0);
+    while let Some(value) = rest.first().filter(|_| count <= most) {
+        let mut leap = 1;
+        while rest.get(leap).is_some_and(|next| next == value) {
+            leap *= 2;
         }
-        Bits { n, w, data }
+        let end = rest.len().min(leap);
+        rest = &rest[leap / 2 + rest[leap / 2..end].partition_point(|next| next == value)..];
+        count += 1;
     }
+    count
+}
 
-    fn count(&self) -> usize {
-        self.data.iter().map(|x| x.count_ones() as usize).sum()
-    }
+/// What the dense plan of a component starts with, as soon as its first round is done.
+struct Ahead {
+    /// The constants of the first rows and of the relations multiplied, in the order of their
+    /// codes, which is the canonical order; a round adds none.
+    domain: Domain,
+    /// The other relations that the recursive rules read.
+    others: BTreeMap<Symbol, Vec<u32>>,
+}
 
-    fn row(&self, i: usize) -> &[u32] {
-        &self.data[i * self.w..(i + 1) * self.w]
-    }
-
-    /// How many bits each row has.
-    fn rows(&self) -> Vec<u64> {
-        let ones = |i| self.row(i).iter().map(|word| u64::from(word.count_ones())).sum();
-        (0..self.n).map(ones).collect()
-    }
-
-    /// How many of the `ones` bits each column has.
-    fn columns(&self, ones: usize) -> Vec<u64> {
-        // From about one bit in eight on, to add whole words is less work than to look at the bits.
-        if ones / 4 > self.data.len() { self.columns_added() } else { self.columns_by_bits() }
-    }
-
-    fn columns_by_bits(&self) -> Vec<u64> {
-        let mut counts = vec![0; self.w * 32];
-        for i in 0..self.n {
-            for (word, counts) in self.row(i).iter().zip(counts.chunks_exact_mut(32)) {
-                let mut bits = *word;
-                while bits != 0 {
-                    counts[bits.trailing_zeros() as usize] += 1;
-                    bits &= bits - 1;
+impl Ahead {
+    /// `rows` are those of the first round. `None` if the component has too few or too many constants
+    /// for `plan`. Too many are mostly seen in the first columns, before all is read.
+    fn of<D: Device>(
+        device: &D,
+        plan: Dense,
+        shapes: &[Shape<'_>],
+        known: &BTreeMap<Symbol, Table<D>>,
+        rows: &Table<D>,
+    ) -> Res<Option<Ahead>> {
+        let constants = match plan {
+            Dense::Always => 0..=DENSE_MAX,
+            Dense::Auto => DENSE_LEAST..=DENSE_MOST,
+            Dense::Never => return Ok(None),
+        };
+        let few = |table: &[u32]| distinct(both(table).0, *constants.end()) <= *constants.end();
+        let rows = columns(device, rows)?;
+        if !few(&rows) {
+            return Ok(None);
+        }
+        let mut others = BTreeMap::new();
+        for s in shapes {
+            let (Shape::Right(e) | Shape::Left(e)) = s else { continue };
+            if !others.contains_key(*e) {
+                let table = known.get(e).ok_or(format!("`{e}` was read before it was computed"))?;
+                let table = columns(device, table)?;
+                if !few(&table) {
+                    return Ok(None);
                 }
+                others.insert((*e).clone(), table);
             }
         }
-        counts.truncate(self.n);
-        counts
+        let domain = {
+            let tables = std::iter::once(&rows).chain(others.values()).map(|t| both(t));
+            Domain::of(tables.flat_map(|(first, second)| [first, second]))
+        };
+        Ok(constants.contains(&domain.constants.len()).then_some(Ahead { domain, others }))
     }
 
-    /// The counts of 32 columns are added up at once, as binary numbers of [`PLACES`] places: one
-    /// word holds the same place of all 32. Before they could overflow they are added to the sums.
-    fn columns_added(&self) -> Vec<u64> {
-        const PLACES: usize = 8;
-        let mut counts = vec![0u64; self.w * 32];
-        let mut places = vec![0u32; PLACES * self.w];
-        for rows in self.data.chunks(((1 << PLACES) - 1) * self.w) {
-            places.fill(0);
-            let mut carry = vec![0u32; self.w];
-            for row in rows.chunks_exact(self.w) {
-                carry.copy_from_slice(row);
-                for place in places.chunks_exact_mut(self.w) {
-                    for (sum, carry) in place.iter_mut().zip(&mut carry) {
-                        (*sum, *carry) = (*sum ^ *carry, *sum & *carry);
-                    }
-                }
-            }
-            for (p, place) in places.chunks_exact(self.w).enumerate() {
-                for (word, counts) in place.iter().zip(counts.chunks_exact_mut(32)) {
-                    counts.iter_mut().enumerate().for_each(|(j, n)| *n += u64::from(word >> j & 1) << p);
-                }
+    /// Whether the next rounds are to be products. `first` are the rows of the first round, `held`
+    /// all rows of `p`, and `added` those of the last round.
+    fn pays(&self, plan: Dense, shapes: &[Shape<'_>], first: usize, held: usize, added: usize) -> bool {
+        let n = self.domain.constants.len();
+        let elements = n * n.div_ceil(32);
+        let rows = |e: &Symbol| self.others[e].len() / 3;
+        match plan {
+            Dense::Always => true,
+            Dense::Never => false,
+            Dense::Auto => {
+                let multiplied = shapes.iter().map(|s| match s {
+                    Shape::Right(e) | Shape::Left(e) => rows(e),
+                    Shape::Square => first,
+                });
+                // What the joins of the next round derive, if the rows are spread evenly.
+                let derived = shapes.iter().map(|s| match s {
+                    Shape::Right(e) | Shape::Left(e) => added as f64 * rows(e) as f64,
+                    Shape::Square => 2.0 * added as f64 * held as f64,
+                });
+                let round = HELD * held as f64 + DERIVED * derived.sum::<f64>() / n.max(1) as f64;
+                (round >= elements as f64 || multiplied.sum::<usize>() >= elements)
+                    // Three matrices for the pairs, and one of a relation.
+                    && streamlog_memory::room().is_none_or(|room| 4 * size_of::<u32>() * elements < room / 2)
             }
         }
-        counts.truncate(self.n);
-        counts
     }
+}
 
-    /// The set bits `(i, j)`, row by row and each row in ascending order, as the constants
-    /// `domain[i]` and `domain[j]`.
-    fn pairs(&self, domain: &[u32], first: &mut [u32], second: &mut [u32]) {
-        let mut k = 0;
-        for i in 0..self.n {
-            let start = k;
-            for (word, constants) in self.row(i).iter().zip(domain.chunks(32)) {
-                if *word == u32::MAX {
-                    second[k..k + 32].copy_from_slice(constants);
-                    k += 32;
-                    continue;
-                }
-                let mut bits = *word;
-                while bits != 0 {
-                    second[k] = constants[bits.trailing_zeros() as usize];
-                    k += 1;
-                    bits &= bits - 1;
-                }
-            }
-            first[start..k].fill(domain[i]);
-        }
-    }
+/// A relation that the dense plan multiplies, with how many bits its rows and its columns have.
+struct Factor {
+    ones: usize,
+    columns: Vec<u64>,
+    /// Its bits, if they are fewer than the elements of its matrix.
+    list: Option<List>,
+    /// Its matrix, if it has no list or stands second in a product.
+    matrix: Option<Sum>,
 }
 
 /// The inferences of the join that the product `a · b` replaces: the pairs `(i, k)` of `a`
@@ -2721,198 +2794,137 @@ fn joined_rows(columns: &[u64], rows: &[u64]) -> u64 {
     columns.iter().zip(rows).map(|(c, r)| c * r).sum()
 }
 
-/// The matrix of a relation that is multiplied, and how many bits it, its rows and its columns have.
-struct Factor {
-    m: Bits,
-    ones: usize,
-    rows: Vec<u64>,
-    columns: Vec<u64>,
+/// A component of one binary relation between two rounds of joins.
+struct Joined<D: Device> {
+    full: Table<D>,
+    delta: Table<D>,
+    rounds: usize,
+    inferences: u64,
+    report: Vec<RoundReport>,
 }
 
-/// The constants of a dense component, ascending, and where each of them stands.
-struct Domain {
-    constants: Vec<u32>,
-    /// The place of every code from the least constant on, if the codes lie close enough together.
-    places: Vec<u32>,
-}
-
-impl Domain {
-    fn of<'p>(relations: impl Iterator<Item = &'p [(u32, u32)]> + Clone) -> Domain {
-        let codes = || relations.clone().flatten().flat_map(|&(a, b)| [a, b]);
-        let count = 2 * relations.clone().map(<[_]>::len).sum::<usize>();
-        let (least, most) = codes().fold((u32::MAX, 0), |(l, m), c| (l.min(c), m.max(c)));
-        // Ranks of a dictionary do. Numbers may be far apart.
-        if count > 0 && ((most - least) as usize) < 4 * count {
-            let mut places = vec![0; (most - least) as usize + 1];
-            codes().for_each(|c| places[(c - least) as usize] = 1);
-            let mut constants = Vec::new();
-            for (code, place) in (least..=most).zip(&mut places) {
-                if std::mem::replace(place, constants.len() as u32) == 1 {
-                    constants.push(code);
-                }
-            }
-            return Domain { constants, places };
-        }
-        let mut constants: Vec<u32> = codes().collect();
-        constants.sort_unstable();
-        constants.dedup();
-        Domain { constants, places: Vec::new() }
-    }
-
-    /// The bits of a relation whose constants are of the domain.
-    fn matrix(&self, pairs: &[(u32, u32)]) -> Bits {
-        let n = self.constants.len();
-        if self.places.is_empty() {
-            let place = |c: u32| self.constants.binary_search(&c).expect("a constant of the domain");
-            return Bits::of(n, pairs.iter().map(|&(a, b)| (place(a), place(b))));
-        }
-        let place = |c: u32| self.places[(c - self.constants[0]) as usize] as usize;
-        Bits::of(n, pairs.iter().map(|&(a, b)| (place(a), place(b))))
-    }
-}
-
-/// The dense plan of the component of `p` (A8): the base rules as the joins take them in
-/// the first round, then each round the products of the recursive rules on the device
-/// (`Device::product`), the new pairs those not known (on the host), until a round adds
-/// none: the semi-naive iteration of `component`, with its rounds and its inferences.
-/// `None` if the component does not have the form, its domain is too large, or `Dense::Auto`
-/// expects the joins to be cheaper.
+/// The dense plan of the component of `p` (A8), from where the joins have left it: each round the
+/// products of the recursive rules, the new pairs those not known (on the host), until a round
+/// adds none. It is the semi-naive iteration of `component`, with its rounds and its inferences.
+///
+/// A product goes to the devices ([`Multipliers`]) or is computed here: where the first matrix has
+/// fewer bits than elements, and where it is small. (`Dense::Always` is for tests of the devices,
+/// which get every product then.)
+///
+/// If `p` stands first in every recursive rule, `P · E`, all matrices are kept with rows and
+/// columns exchanged: `Eᵀ · Pᵀ` has the relation first that stays the same and that often has
+/// few bits.
 fn dense<D: Device>(
-    device: &D,
-    limit: usize,
-    rules: &Rules,
-    own: &[&Compiled],
-    known: &BTreeMap<Symbol, Table<D>>,
+    on: &Evaluator<'_, D>,
     p: &Symbol,
+    shapes: &[Shape<'_>],
+    Ahead { domain, others }: Ahead,
+    from: Joined<D>,
+    forced: bool,
     placed: Multipliers<'_>,
-) -> Res<Option<Evaluated<D>>> {
-    // Both columns of one kind: the rows and the columns of the matrices are one domain of
-    // codes, ranks or numbers. Either kind's codes ascend in the canonical order (a number's
-    // code is the number offset by 2³¹), so the bits of a row-major matrix, read in order,
-    // are the pairs in that order.
-    if rules.arity.get(p) != Some(&2) || kinds(rules, p).windows(2).any(|k| k[0] != k[1]) {
-        return Ok(None);
-    }
-    let (mut base, mut shapes) = (Vec::new(), Vec::new());
-    for &rule in own {
-        if rule.steps.iter().any(|s| &s.pred == p) {
-            match shape(rule, p, rules) {
-                Some(s) => shapes.push(s),
-                None => return Ok(None),
-            }
-        } else {
-            base.push(rule);
-        }
-    }
-    if shapes.is_empty() {
-        return Ok(None);
-    }
-    let read = |q: &Symbol| known.get(q).ok_or(format!("`{q}` was read before it was computed"));
-    let started = std::time::Instant::now();
-
-    // The first round: the base rules, as `component` takes them.
-    let mut run = Evaluator { device, limit, inferences: 0 };
-    let empty = Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 3 };
-    let mut heads = Vec::new();
-    for &rule in &base {
-        let sources: Vec<&Table<D>> = rule.steps.iter().map(|s| read(&s.pred)).collect::<Res<_>>()?;
-        if rule.steps.iter().zip(&sources).any(|(s, t)| !s.negated && s.aggregate.is_none() && t.rows == 0) {
-            continue;
-        }
-        if let Some(rows) = run.fire(rule, &sources)? {
-            heads.push(rows);
-        }
-    }
-    let first = if heads.is_empty() { empty } else { run.fresh(run.union(heads, 3)?, &empty)? };
-    let pairs = |t: &Table<D>| -> Res<Vec<(u32, u32)>> {
-        let d = device.download(&t.data, t.rows * t.cols)?;
-        Ok((0..t.rows).map(|i| (d[t.rows + i], d[2 * t.rows + i])).collect())
-    };
-    let start = pairs(&first)?;
-    drop(first);
-    let mut others: BTreeMap<&Symbol, Vec<(u32, u32)>> = BTreeMap::new();
-    for s in &shapes {
-        if let Shape::Right(e) | Shape::Left(e) = s {
-            if !others.contains_key(e) {
-                others.insert(e, pairs(read(e)?)?);
-            }
-        }
-    }
-
-    // The domain: the constants of the first rows and of the relations multiplied, in the
-    // order of their codes, which is the canonical order; a round adds none.
-    let domain = Domain::of(std::iter::once(&start[..]).chain(others.values().map(Vec::as_slice)));
+) -> Res<Evaluated<D>> {
+    /// So many elements are gone through sooner than a device is asked.
+    const SMALL: usize = 1 << 20;
+    let mut started = std::time::Instant::now();
+    let Evaluator { device, limit, .. } = *on;
+    let Joined { full, delta, mut rounds, mut inferences, mut report } = from;
     let n = domain.constants.len();
-    let multiplied: usize = shapes
-        .iter()
-        .map(|s| match s {
-            Shape::Right(e) | Shape::Left(e) => others[e].len(),
-            Shape::Square => start.len(),
-        })
-        .sum();
-    let take = match rules.dense {
-        Dense::Always => n <= DENSE_MAX,
-        Dense::Auto => (256..=DENSE_MAX).contains(&n) && multiplied.saturating_mul(32) >= n * n,
-        Dense::Never => false,
+    let exchanged = shapes.iter().all(|s| matches!(s, Shape::Right(_)));
+    // The matrix of a table, whose rows ascend.
+    let matrix = |table: &[u32]| {
+        let m = Bits::of_relation(&domain, both(table));
+        if exchanged { m.transposed() } else { m }
     };
-    if !take {
-        return Ok(None);
-    }
-    let mut factors: BTreeMap<&Symbol, Factor> = BTreeMap::new();
-    for (e, pairs) in others {
-        let m = domain.matrix(&pairs);
-        let (ones, rows, columns) = (pairs.len(), m.rows(), m.columns(pairs.len()));
-        factors.insert(e, Factor { m, ones, rows, columns });
+
+    let (mut held, mut added) = (full.rows, delta.rows);
+    let mut known = Sum::of(matrix(&columns(device, &full)?));
+    let mut new = if added == held {
+        Sum { bits: Bits { data: known.bits.data.clone(), ..known.bits }, counts: known.counts.clone() }
+    } else {
+        Sum::of(matrix(&columns(device, &delta)?))
+    };
+    drop((full, delta));
+    let elements = known.bits.data.len();
+    // The matrix that the next round is written to.
+    let mut next = Sum::empty(n);
+    let mut factors: BTreeMap<Symbol, Factor> = BTreeMap::new();
+    for (e, table) in others {
+        let ones = table.len() / 3;
+        let (first, second) = both(&table);
+        let pairs = domain.pairs(if exchanged { (second, first) } else { (first, second) });
+        let mut columns = vec![0; n];
+        pairs.clone().for_each(|(_, j)| columns[j] += 1);
+        let list = (!forced && ones < elements).then(|| List::of(n, pairs));
+        let stands_second = !exchanged && shapes.contains(&Shape::Right(&e));
+        let matrix = (stands_second || list.is_none()).then(|| Sum::of(matrix(&table)));
+        factors.insert(e, Factor { ones, columns, list, matrix });
     }
 
-    let mut full = domain.matrix(&start);
-    let mut delta = Bits { n, w: full.w, data: full.data.clone() };
-    // The pairs in each of them.
-    let (mut held, mut added) = (start.len(), start.len());
-    let mut inferences = run.inferences;
-    let mut rounds = 1;
-    let mut report = vec![RoundReport {
-        added: vec![(p.clone(), start.len())],
-        inferences: run.inferences,
-        time: started.elapsed(),
-    }];
-    let own_products = Products(device);
+    // The bits of the columns, where a rule asks for them.
+    let by_columns = shapes.iter().any(|s| match s {
+        Shape::Square => true,
+        Shape::Right(_) => !exchanged,
+        Shape::Left(_) => false,
+    });
+    let columns_of = |m: &Sum, ones| if by_columns { m.columns(ones) } else { Vec::new() };
+    let mut known_columns = columns_of(&known, held);
+    let mut new_columns = if added == held { known_columns.clone() } else { columns_of(&new, added) };
+
+    let before = rounds;
+    let own = Products(device);
     // Which devices computed products.
     let mut used: BTreeSet<Option<usize>> = BTreeSet::new();
-    let mut product = |a: &Bits, ones: usize, b: &Bits| -> Res<Vec<u32>> {
-        let (c, on) = placed.product(a, ones, b, &own_products)?;
-        used.insert(on);
-        Ok(c)
-    };
     while added > 0 {
-        let started = std::time::Instant::now();
-        let mut candidates = vec![0u32; full.data.len()];
+        next.clear();
         let mut joined = 0;
-        let mut add = |c: Vec<u32>| candidates.iter_mut().zip(c).for_each(|(x, y)| *x |= y);
-        for s in &shapes {
+        // Adds the product of a matrix of this round, of `ones` bits, and another. `work`: how many
+        // rows of the second one it joins.
+        let mut multiply = |next: &mut Sum, a: &Sum, ones: usize, work: usize, b: &Sum| -> Res<()> {
+            if !forced && (ones < elements || work * a.bits.w <= SMALL) {
+                next.add_product(|i| a.places(i), work, b);
+                return Ok(());
+            }
+            let (c, on) = placed.product(&a.bits, ones, &b.bits, &own)?;
+            used.insert(on);
+            next.add(&c);
+            Ok(())
+        };
+        // The bits of the first matrix that have a row of the second to join.
+        let joining = |columns: &[u64], b: &Sum| -> usize {
+            columns.iter().zip(&b.counts).filter(|(_, r)| **r > 0).map(|(c, _)| *c as usize).sum()
+        };
+        for s in shapes {
             match s {
-                Shape::Right(e) => {
-                    let Factor { m, rows, .. } = &factors[e];
-                    joined += joined_rows(&delta.columns(added), rows);
-                    add(product(&delta, added, m)?);
+                Shape::Right(e) if !exchanged => {
+                    let e = factors[*e].matrix.as_ref().expect("it stands second");
+                    joined += joined_rows(&new_columns, &e.counts);
+                    multiply(&mut next, &new, added, joining(&new_columns, e), e)?;
                 }
-                Shape::Left(e) => {
-                    let Factor { m, ones, columns, .. } = &factors[e];
-                    joined += joined_rows(columns, &delta.rows());
-                    add(product(m, *ones, &delta)?);
+                Shape::Right(e) | Shape::Left(e) => {
+                    let Factor { ones, columns, list, matrix } = &factors[*e];
+                    joined += joined_rows(columns, &new.counts);
+                    let work = joining(columns, &new);
+                    match (list, matrix) {
+                        (Some(list), _) => next.add_product(|i| list.row(i), work, &new),
+                        (None, Some(e)) => multiply(&mut next, e, *ones, work, &new)?,
+                        (None, None) => unreachable!("a relation has a list or a matrix"),
+                    }
                 }
                 Shape::Square => {
-                    joined += joined_rows(&delta.columns(added), &full.rows());
-                    joined += joined_rows(&full.columns(held), &delta.rows());
-                    add(product(&delta, added, &full)?);
-                    add(product(&full, held, &delta)?);
+                    joined += joined_rows(&new_columns, &known.counts);
+                    joined += joined_rows(&known_columns, &new.counts);
+                    multiply(&mut next, &new, added, joining(&new_columns, &known), &known)?;
+                    multiply(&mut next, &known, held, joining(&known_columns, &new), &new)?;
                 }
             }
         }
-        let new: Vec<u32> = candidates.iter().zip(&full.data).map(|(c, k)| c & !k).collect();
-        delta = Bits { n, w: full.w, data: new };
-        added = delta.count();
+        std::mem::swap(&mut new, &mut next);
+        new.settle(&mut known.bits);
+        added = new.counts.iter().sum::<u64>() as usize;
         held += added;
+        new_columns = columns_of(&new, added);
+        known.counts.iter_mut().zip(&new.counts).for_each(|(x, y)| *x += y);
+        known_columns.iter_mut().zip(&new_columns).for_each(|(x, y)| *x += y);
         inferences += joined;
         rounds += 1;
         report.push(RoundReport {
@@ -2920,23 +2932,31 @@ fn dense<D: Device>(
             inferences: joined,
             time: started.elapsed(),
         });
-        full.data.iter_mut().zip(&delta.data).for_each(|(x, y)| *x |= y);
+        started = std::time::Instant::now();
         fits(held, 3, limit)?;
         affordable(device, held, 3, 2 * 3)?;
     }
 
     // The rows, ascending: codes in the order of the bits. They are written where they stay:
     // a list of the pairs would be larger than the table.
-    let rows = held;
-    drop((delta, factors));
-    let mut data = vec![0u32; 3 * rows];
-    let (first, second) = data[rows..].split_at_mut(rows);
-    full.pairs(&domain.constants, first, second);
-    drop(full);
-    let table = Table { data: Arc::new(device.upload(&data)?), rows, cols: 3 };
-    let name = |on: &Option<usize>| on.map_or(own_products.name(), |i| placed.list[i].name());
-    let placed = DenseReport { n, products: used.iter().map(name).collect::<Vec<_>>().join(", ") };
-    Ok(Some((vec![(p.clone(), table)], rounds, inferences, report, Some(placed))))
+    drop((new, next, factors));
+    if exchanged {
+        known = Sum::of(known.bits.transposed());
+    }
+    let mut data = vec![0u32; 3 * held];
+    let (first, second) = data[held..].split_at_mut(held);
+    known.bits.pairs(&domain.constants, &known.counts, first, second);
+    drop(known);
+    let table = Table { data: Arc::new(device.upload(&data)?), rows: held, cols: 3 };
+    let name = |on: &Option<usize>| on.map_or(own.name(), |i| placed.list[i].name());
+    let products = used.iter().map(name).collect::<Vec<_>>().join(", ");
+    Ok((
+        vec![(p.clone(), table)],
+        rounds,
+        inferences,
+        report,
+        Some(DenseReport { n, from: before, products }),
+    ))
 }
 
 /// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads
@@ -2972,62 +2992,22 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conformance::Rng;
     use streamlog_core::Number;
 
-    /// Random matrices of every density, with sizes on both sides of a word and of the number of
-    /// rows whose bits are added up before the sums overflow.
     #[test]
-    fn rows_columns_and_pairs_of_a_matrix() {
-        let rng = &mut Rng::new(7);
-        for n in [1, 31, 32, 33, 64, 254, 255, 256, 300, 600] {
-            for percent in [0, 1, 10, 50, 99, 100] {
-                let mut set = Vec::new();
-                (0..n).for_each(|i| set.extend((0..n).filter(|_| rng.chance(percent)).map(|j| (i, j))));
-                let m = Bits::of(n, set.iter().copied());
-                let what = format!("n = {n}, {percent} %");
-                assert_eq!(m.count(), set.len(), "{what}");
-                let (mut rows, mut columns) = (vec![0; n], vec![0; n]);
-                set.iter().for_each(|&(i, j)| (rows[i], columns[j]) = (rows[i] + 1, columns[j] + 1));
-                assert_eq!(m.rows(), rows, "{what}");
-                assert_eq!(m.columns_by_bits(), columns, "{what}");
-                assert_eq!(m.columns_added(), columns, "{what}");
-                assert_eq!(m.columns(set.len()), columns, "{what}");
-                let constants: Vec<u32> = (0..n as u32).map(|i| 5 + 3 * i).collect();
-                let (mut first, mut second) = (vec![0; set.len()], vec![0; set.len()]);
-                m.pairs(&constants, &mut first, &mut second);
-                let expected: Vec<_> = set.iter().map(|&(i, j)| (constants[i], constants[j])).collect();
-                assert_eq!(first.into_iter().zip(second).collect::<Vec<_>>(), expected, "{what}");
+    fn values_are_counted_by_leaps() {
+        let rng = &mut crate::conformance::Rng::new(11);
+        for case in 0..2000 {
+            let mut column: Vec<u32> = Vec::new();
+            for value in 0..rng.below(12) as u32 {
+                column.extend(std::iter::repeat_n(3 * value, rng.below(1 << (case % 8))));
+            }
+            let mut values = column.clone();
+            values.dedup();
+            for most in [0, 1, 5, 11, 100] {
+                assert_eq!(distinct(&column, most), values.len().min(most + 1), "{column:?}, {most}");
             }
         }
-    }
-
-    /// Codes that lie close together and codes far apart, the least and the greatest among them.
-    #[test]
-    fn the_domain_of_relations_and_its_matrices() {
-        let far = |c: u32| c * 1000 + 7;
-        for code in [|c| c, |c| c + 90, far, |c| if c == 3 { u32::MAX - 1 } else { c }] as [fn(u32) -> u32; 4]
-        {
-            let relations: [&[(u32, u32)]; 3] = [&[(3, 9), (4, 3), (3, 5)], &[], &[(9, 9), (1, 0)]];
-            let coded: Vec<Vec<_>> =
-                relations.iter().map(|r| r.iter().map(|&(a, b)| (code(a), code(b))).collect()).collect();
-            let domain = Domain::of(coded.iter().map(Vec::as_slice));
-            let mut constants: Vec<u32> = [0, 1, 3, 4, 5, 9].map(code).to_vec();
-            constants.sort_unstable();
-            assert_eq!(domain.constants, constants);
-            // The table of places only where the codes lie close together: it is as long as their range.
-            let range = constants[constants.len() - 1] - constants[0];
-            assert_eq!(domain.places.len(), if range == 9 { 10 } else { 0 });
-            for pairs in &coded {
-                let m = domain.matrix(pairs);
-                let (mut first, mut second) = (vec![0; pairs.len()], vec![0; pairs.len()]);
-                m.pairs(&constants, &mut first, &mut second);
-                let mut expected = pairs.clone();
-                expected.sort_unstable();
-                assert_eq!(first.into_iter().zip(second).collect::<Vec<_>>(), expected);
-            }
-        }
-        assert!(Domain::of(std::iter::once(&[][..])).constants.is_empty());
     }
 
     /// The tables as they were coded before: a search for each cell, and a set of the rows.
