@@ -2,32 +2,42 @@
 //!
 //! Every primitive returns what [`Cpu`](crate::Cpu) returns, bit for bit; only the way
 //! there differs. The work of a primitive is cut into consecutive parts, at most one per
-//! thread and none smaller than the *grain*. The parts run at the same time on the device's
-//! [`Workers`]: scoped threads of the standard library started for the step, unless others
-//! are given (`streamlog-devices` gives a pool of threads that live as long as the
+//! thread and none with less work than the *grain*. The parts run at the same time on the
+//! device's [`Workers`]: scoped threads of the standard library started for the step, unless
+//! others are given (`streamlog-devices` gives a pool of threads that live as long as the
 //! process). Every element of a result is written by the part that owns it, so the result
-//! does not depend on the order in which the parts finish. An input smaller than the grain
-//! is done on the calling thread alone, where handing out parts would cost more than it
-//! saves.
+//! does not depend on the order in which the parts finish. A step with less work than four
+//! grains is done on the calling thread alone, where handing out parts would cost more than
+//! it saves.
+//!
+//! The memory of a buffer that is dropped serves a later one (`Stock`). So a new buffer is
+//! full of what was there before, and every step writes every element of its result.
 //!
 //! Where a CPU does better with another algorithm than a GPU, this device uses it. The
 //! contract fixes results, not algorithms:
 //!
 //! - `sort` sorts *packed keys* (the columns of a row and its index in one integer, for
 //!   tables of up to three columns) by a merge sort: the parts are sorted side by side, then
-//!   merged in pairs, each round cut among all threads (see `split`). A table of four
-//!   columns or more is sorted by comparing rows.
+//!   merged in pairs, each round cut among all threads (see `split`), unless they already
+//!   ascend one after another: the rows of a batch do, and the keys of many joins. A table
+//!   of four columns or more is sorted by comparing rows.
 //! - `join` sorts `b` once and finds the rows of `b` equal to each row of `a` by binary
 //!   search; `difference` searches `b`, which arrives sorted, the same way.
 //! - `scan` and `compact` count per part first, then write per part.
 
 use crate::device::{
     ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, arith_of, check_arith, check_reduce, check_tests,
-    group_starts, need, operand_of, passes, product_rows, request_of,
+    need, operand_of, passes, product_rows, request_of,
 };
 use std::cmp::Ordering;
-use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::VecDeque;
+use std::ops::{Deref, DerefMut, Range};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The work of an element that is only read or copied: the unit of the costs by which a step
+/// is cut into parts.
+const LIGHT: usize = 1;
 
 /// What runs the parts of a step of [`Cores`].
 pub trait Workers: Send + Sync + std::fmt::Debug {
@@ -58,17 +68,224 @@ impl Workers for Scoped {
     }
 }
 
+/// The elements of a buffer: codes, or the packed rows of a sort.
+trait Element: Copy + Default + Send + Sync + 'static {
+    /// What tests find where a primitive reads an element that was never written.
+    const UNWRITTEN: Self;
+    fn shelve(data: Vec<Self>) -> Spare;
+    fn on(spare: &mut Spare) -> Option<&mut Vec<Self>>;
+}
+
+macro_rules! element {
+    ($t:ty, $kind:ident) => {
+        impl Element for $t {
+            // No code, no flag and no index.
+            const UNWRITTEN: $t = 0xDEAD_BEEF;
+            fn shelve(data: Vec<$t>) -> Spare {
+                Spare::$kind(data)
+            }
+            fn on(spare: &mut Spare) -> Option<&mut Vec<$t>> {
+                if let Spare::$kind(data) = spare { Some(data) } else { None }
+            }
+        }
+    };
+}
+element!(u32, Codes);
+element!(u64, Narrow);
+element!(u128, Wide);
+
+/// Memory that no buffer uses, by the type of its elements.
+#[derive(Debug)]
+enum Spare {
+    Codes(Vec<u32>),
+    Narrow(Vec<u64>),
+    Wide(Vec<u128>),
+}
+
+impl Spare {
+    fn bytes(&self) -> usize {
+        match self {
+            Spare::Codes(data) => size_of_val(&data[..]),
+            Spare::Narrow(data) => size_of_val(&data[..]),
+            Spare::Wide(data) => size_of_val(&data[..]),
+        }
+    }
+}
+
+/// The memory of the buffers of a device, used again from step to step.
+///
+/// Every primitive writes its results into new buffers, and a round of an evaluation makes
+/// some thirty of them. Taken from the system's allocator each time, large ones are mapped
+/// and unmapped anew: the system clears every page and hands it out at its first use, one
+/// fault each, under a lock that all threads share: some 200,000 faults for a closure of
+/// five million rows. So a buffer that is dropped goes on the shelf, and the next one of
+/// about its size takes it, with whatever is written there. In a closure this saves only
+/// a part of the faults, for the relation grows and needs larger memory in every round.
+///
+/// The device needs hardly more memory for it: before new memory is taken, the shelf gives
+/// back, the oldest first, what would bring the memory of all buffers and of the shelf above
+/// the most that the buffers ever needed at one time, and an eighth of that. When an
+/// evaluation or a batch is done ([`Device::rest`]), all but [`Stock::KEPT`] goes back.
+#[derive(Debug, Default)]
+struct Stock(Mutex<Shelf>);
+
+#[derive(Debug, Default)]
+struct Shelf {
+    /// The memory of dropped buffers, the one dropped last at the end.
+    spares: VecDeque<Spare>,
+    /// The bytes on the shelf.
+    spare: usize,
+    /// The bytes of the memory that buffers have, and those they asked for, now and at most
+    /// since the last [`Stock::rest`].
+    lent: usize,
+    asked: usize,
+    most: usize,
+}
+
+impl Shelf {
+    /// Takes from the shelf, the oldest first, what is above `keep` bytes.
+    fn above(&mut self, keep: usize) -> Vec<Spare> {
+        let mut given = Vec::new();
+        while self.spare > keep {
+            let Some(old) = self.spares.pop_front() else { break };
+            self.spare -= old.bytes();
+            given.push(old);
+        }
+        given
+    }
+}
+
+impl Stock {
+    /// Smaller buffers, in bytes, are left to the system's allocator, which has them at hand.
+    const SMALL: usize = 1 << 16;
+    /// What may stay on the shelf when nothing is computed.
+    const KEPT: usize = 4 << 20;
+
+    fn lock(&self) -> MutexGuard<'_, Shelf> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The elements to ask the system for when `n` are needed: an eighth more at most. A
+    /// relation that still grows by a little in every round then fits where it was before
+    /// the last. What is not used of new memory is not touched either.
+    fn rounded(n: usize) -> usize {
+        n.next_multiple_of(1 << (n / 8).max(1).ilog2())
+    }
+
+    /// Memory for `n` elements, whose contents are whatever was there before.
+    fn take<T: Element>(self: &Arc<Self>, n: usize) -> Memory<T> {
+        let mut data = if n * size_of::<T>() < Stock::SMALL {
+            vec![T::default(); n]
+        } else {
+            self.shelved(n).unwrap_or_else(|size| vec![T::default(); size])
+        };
+        if cfg!(debug_assertions) {
+            data[..n].fill(T::UNWRITTEN);
+        }
+        Memory { data, len: n, stock: self.clone() }
+    }
+
+    /// Memory from the shelf for `n` elements, or how many to ask the system for.
+    fn shelved<T: Element>(&self, n: usize) -> Result<Vec<T>, usize> {
+        let asked = n * size_of::<T>();
+        let mut shelf = self.lock();
+        shelf.asked += asked;
+        shelf.most = shelf.most.max(shelf.asked);
+        // The smallest that is large enough, but none that is more than twice too large.
+        let fits = |spare: &mut Spare| T::on(spare).map(|v| v.len()).filter(|len| (n..=2 * n).contains(len));
+        let found = shelf.spares.iter_mut().enumerate().filter_map(|(i, s)| Some((fits(s)?, i))).min();
+        if let Some(mut spare) = found.and_then(|(_, i)| shelf.spares.remove(i)) {
+            let bytes = spare.bytes();
+            shelf.spare -= bytes;
+            shelf.lent += bytes;
+            return T::on(&mut spare).map(std::mem::take).ok_or(n);
+        }
+        let size = Stock::rounded(n);
+        shelf.lent += size * size_of::<T>();
+        let room = (shelf.most + shelf.most / 8).saturating_sub(shelf.lent);
+        let given = shelf.above(room);
+        // Given back before new memory is taken, and not under the lock.
+        drop(shelf);
+        drop(given);
+        Err(size)
+    }
+
+    /// Puts the memory of a buffer of `n` elements, which is dropped, on the shelf.
+    fn give<T: Element>(&self, data: Vec<T>, n: usize) {
+        let asked = n * size_of::<T>();
+        if asked < Stock::SMALL {
+            return;
+        }
+        let spare = T::shelve(data);
+        let mut shelf = self.lock();
+        shelf.asked -= asked;
+        shelf.lent -= spare.bytes();
+        shelf.spare += spare.bytes();
+        shelf.spares.push_back(spare);
+    }
+
+    /// Gives back all but [`Stock::KEPT`] of what lies on the shelf.
+    fn rest(&self) {
+        let mut shelf = self.lock();
+        shelf.most = shelf.asked;
+        let given = shelf.above(Stock::KEPT);
+        drop(shelf);
+        drop(given);
+    }
+}
+
+/// Elements in memory of a stock, which it goes back to.
+struct Memory<T: Element> {
+    /// The elements are the first `len`; behind them may be more memory.
+    data: Vec<T>,
+    len: usize,
+    stock: Arc<Stock>,
+}
+
+impl<T: Element> Deref for Memory<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.data[..self.len]
+    }
+}
+
+impl<T: Element> DerefMut for Memory<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.data[..self.len]
+    }
+}
+
+impl<T: Element> Drop for Memory<T> {
+    fn drop(&mut self) {
+        self.stock.give(std::mem::take(&mut self.data), self.len);
+    }
+}
+
+/// A buffer of [`Cores`].
+pub struct Block(Memory<u32>);
+
+impl Deref for Block {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.0
+    }
+}
+
 /// The reference primitives, on several threads.
 #[derive(Clone, Debug)]
 pub struct Cores {
     threads: usize,
     grain: usize,
     workers: Arc<dyn Workers>,
+    stock: Arc<Stock>,
 }
 
 impl Cores {
-    /// The smallest part of a primitive, in elements, by default.
+    /// The smallest part of a primitive by default, in elements that are only copied; of
+    /// elements that cost more, as many fewer.
     pub const GRAIN: usize = 1 << 15;
+    /// The fewest grains of work that are handed out in parts.
+    const WORTH: usize = 4;
 
     /// One thread per core of the machine, and the default grain.
     pub fn new() -> Cores {
@@ -83,25 +300,34 @@ impl Cores {
 
     /// As [`Cores::with`], with the parts of every step run by `workers`.
     pub fn with_workers(threads: usize, grain: usize, workers: Arc<dyn Workers>) -> Cores {
-        Cores { threads: threads.max(1), grain: grain.max(1), workers }
+        Cores { threads: threads.max(1), grain: grain.max(1), workers, stock: Arc::default() }
     }
 
     pub fn threads(&self) -> usize {
         self.threads
     }
 
-    /// The length of a part of `n` elements; every part has it but the last.
-    fn size(&self, n: usize) -> usize {
-        let parts = (n / self.grain).clamp(1, self.threads);
+    /// Memory of the device's stock, whose contents are whatever was there before: a step
+    /// writes every element of what it takes.
+    fn take<T: Element>(&self, n: usize) -> Memory<T> {
+        self.stock.take(n)
+    }
+
+    /// The length of a part of `n` elements, each of them `cost` times the work of copying
+    /// one; every part has it but the last. With less work than [`Cores::WORTH`] grains there
+    /// is one part: to wake others and to wait for them would take about as long.
+    fn size(&self, n: usize, cost: usize) -> usize {
+        let grains = n.saturating_mul(cost) / self.grain;
+        let parts = if grains < Cores::WORTH { 1 } else { grains.min(self.threads) };
         n.div_ceil(parts).max(1)
     }
 
     /// The parts of `0..n`, in order.
-    fn ranges(&self, n: usize) -> Vec<Range<usize>> {
+    fn ranges(&self, n: usize, cost: usize) -> Vec<Range<usize>> {
         if n == 0 {
             return std::iter::once(0..0).collect();
         }
-        let size = self.size(n);
+        let size = self.size(n, cost);
         (0..n).step_by(size).map(|start| start..(start + size).min(n)).collect()
     }
 
@@ -119,8 +345,8 @@ impl Cores {
     }
 
     /// `f` on every part of `0..n`; the results in the order of the parts.
-    fn map<T: Send, F: Fn(Range<usize>) -> T + Sync>(&self, n: usize, f: F) -> Vec<T> {
-        let ranges = self.ranges(n);
+    fn map<T: Send, F: Fn(Range<usize>) -> T + Sync>(&self, n: usize, cost: usize, f: F) -> Vec<T> {
+        let ranges = self.ranges(n, cost);
         let results: Vec<Mutex<Option<T>>> = ranges.iter().map(|_| Mutex::new(None)).collect();
         self.each(ranges, |k, range| {
             *results[k].lock().unwrap_or_else(PoisonError::into_inner) = Some(f(range));
@@ -134,8 +360,8 @@ impl Cores {
     }
 
     /// `f` on consecutive pieces of `out`, with the index of the first element of each.
-    fn fill<T: Send, F: Fn(usize, &mut [T]) + Sync>(&self, out: &mut [T], f: F) {
-        let size = self.size(out.len());
+    fn fill<T: Send, F: Fn(usize, &mut [T]) + Sync>(&self, out: &mut [T], cost: usize, f: F) {
+        let size = self.size(out.len(), cost);
         if size >= out.len() {
             f(0, out);
             return;
@@ -144,12 +370,12 @@ impl Cores {
     }
 
     /// [`Cores::fill`] over two outputs of the same length, cut alike.
-    fn fill2<A: Send, B: Send, F>(&self, a: &mut [A], b: &mut [B], f: F)
+    fn fill2<A: Send, B: Send, F>(&self, a: &mut [A], b: &mut [B], cost: usize, f: F)
     where
         F: Fn(usize, &mut [A], &mut [B]) + Sync,
     {
         debug_assert_eq!(a.len(), b.len());
-        let size = self.size(a.len());
+        let size = self.size(a.len(), cost);
         if size >= a.len() {
             f(0, a, b);
             return;
@@ -176,11 +402,17 @@ impl Cores {
 
     /// `f` on the parts of the rows of a table of `m` rows, column after column in `out`:
     /// each part gets the index of its first row and its piece of every column.
-    fn fill_columns<F: Fn(usize, &mut [&mut [u32]]) + Sync>(&self, out: &mut [u32], m: usize, f: F) {
+    fn fill_columns<F: Fn(usize, &mut [&mut [u32]]) + Sync>(
+        &self,
+        out: &mut [u32],
+        m: usize,
+        cost: usize,
+        f: F,
+    ) {
         if m == 0 {
             return;
         }
-        let size = self.size(m);
+        let size = self.size(m, cost);
         let mut parts: Vec<Vec<&mut [u32]>> = (0..m.div_ceil(size)).map(|_| Vec::new()).collect();
         for column in out.chunks_mut(m) {
             for (k, piece) in column.chunks_mut(size).enumerate() {
@@ -193,25 +425,29 @@ impl Cores {
     /// The elements in the order of `cmp`, which must be a total order without ties: the
     /// parts are sorted side by side, then merged in pairs, round after round, every thread
     /// writing its own piece of each round.
-    fn sort_by<T, C>(&self, mut v: Vec<T>, cmp: C) -> Vec<T>
+    fn sort_by<T, C>(&self, mut v: Memory<T>, cmp: C) -> Memory<T>
     where
-        T: Copy + Send + Sync,
+        T: Element,
         C: Fn(&T, &T) -> Ordering + Sync,
     {
-        let mut runs = self.ranges(v.len());
+        let mut runs = self.ranges(v.len(), 16);
         if runs.len() == 1 {
             v.sort_unstable_by(&cmp);
             return v;
         }
-        self.fill(&mut v, |_, piece| piece.sort_unstable_by(&cmp));
-        let mut other = v.clone();
+        self.fill(&mut v, 16, |_, piece| piece.sort_unstable_by(&cmp));
+        // Much of what is sorted ascends already, and then the runs do so one after another.
+        if runs.windows(2).all(|r| cmp(&v[r[0].end - 1], &v[r[1].start]) != Ordering::Greater) {
+            return v;
+        }
+        let mut other = self.take(v.len());
         while runs.len() > 1 {
             let merged: Vec<Range<usize>> = runs.chunks(2).map(|p| p[0].start..p[p.len() - 1].end).collect();
             let (from, pairs, merged_ref, cmp) = (&v, &runs, &merged, &cmp);
             // Every thread writes its own piece of the result, whichever merges it falls
             // into: a merge of two long runs is shared by many threads, so the last rounds
             // are not left to one or two of them.
-            self.fill(&mut other, |start, piece| {
+            self.fill(&mut other, 4, |start, piece| {
                 let end = start + piece.len();
                 let first = merged_ref.partition_point(|m| m.end <= start);
                 for (k, m) in merged_ref.iter().enumerate().skip(first) {
@@ -246,7 +482,10 @@ impl Cores {
             0..=64 => Sorted::Narrow(self.packed(table, rows, &packing), packing),
             65..=128 => Sorted::Wide(self.packed(table, rows, &packing), packing),
             _ => {
-                let indices = (0..rows as u32).collect();
+                let mut indices = self.take(rows);
+                self.fill(&mut indices, LIGHT, |start, piece| {
+                    piece.iter_mut().zip(start as u32..).for_each(|(slot, i)| *slot = i);
+                });
                 Sorted::Rows(self.sort_by(indices, |a, b| {
                     compare(table, rows, *a as usize, table, rows, *b as usize, cols).then(a.cmp(b))
                 }))
@@ -260,7 +499,7 @@ impl Cores {
         let columns: Vec<u32> = (0..cols)
             .map(|c| {
                 let column = &table[c * rows..(c + 1) * rows];
-                let all = self.map(rows, |r| column[r].iter().fold(0, |all, x| all | x));
+                let all = self.map(rows, LIGHT, |r| column[r].iter().fold(0, |all, x| all | x));
                 bits(all.into_iter().fold(0, |all, x| all | x))
             })
             .collect();
@@ -269,9 +508,9 @@ impl Cores {
 
     /// The packed keys of the rows, sorted. The index in the low bits breaks ties, so
     /// equal rows keep their order.
-    fn packed<P: Packed>(&self, table: &[u32], rows: usize, packing: &Packing) -> Vec<P> {
-        let mut keys = vec![P::default(); rows];
-        self.fill(&mut keys, |start, piece| {
+    fn packed<P: Packed>(&self, table: &[u32], rows: usize, packing: &Packing) -> Memory<P> {
+        let mut keys = self.take(rows);
+        self.fill(&mut keys, 2, |start, piece| {
             for (k, p) in piece.iter_mut().enumerate() {
                 let key = packing.columns.iter().enumerate();
                 let key = key.fold(P::default(), |p, (c, bits)| p.push(*bits, table[c * rows + start + k]));
@@ -375,7 +614,7 @@ struct Packing {
 }
 
 /// An integer that holds a packed row.
-trait Packed: Copy + Ord + Default + Send + Sync {
+trait Packed: Element + Ord {
     /// The number with `x` put behind it in `bits` bits, which are at least those of `x` and
     /// at most 32.
     fn push(self, bits: u32, x: u32) -> Self;
@@ -411,10 +650,10 @@ impl Packed for u128 {
 
 /// The rows of a table in sorted order.
 enum Sorted {
-    Narrow(Vec<u64>, Packing),
-    Wide(Vec<u128>, Packing),
+    Narrow(Memory<u64>, Packing),
+    Wide(Memory<u128>, Packing),
     /// Rows that do not fit into 128 bits with their index: the row indices.
-    Rows(Vec<u32>),
+    Rows(Memory<u32>),
 }
 
 impl Sorted {
@@ -457,31 +696,52 @@ impl Sorted {
 }
 
 impl Device for Cores {
-    type Buffer = Vec<u32>;
+    type Buffer = Block;
 
     fn name(&self) -> &str {
         "cores"
     }
 
-    fn upload(&self, data: &[u32]) -> Res<Vec<u32>> {
-        Ok(data.to_vec())
+    fn upload(&self, data: &[u32]) -> Res<Block> {
+        let mut out = self.take(data.len());
+        self.fill(&mut out, LIGHT, |start, piece| piece.copy_from_slice(&data[start..start + piece.len()]));
+        Ok(Block(out))
     }
 
-    fn download(&self, buffer: &Vec<u32>, len: usize) -> Res<Vec<u32>> {
+    fn download(&self, buffer: &Block, len: usize) -> Res<Vec<u32>> {
         need("download", buffer, len)?;
-        Ok(buffer[..len].to_vec())
-    }
-
-    fn assemble(&self, parts: &[(&Vec<u32>, usize, usize)]) -> Res<Vec<u32>> {
-        let mut out = Vec::with_capacity(parts.iter().map(|p| p.2).sum());
-        for (buffer, start, len) in parts {
-            need("assemble", buffer, start + len)?;
-            out.extend_from_slice(&buffer[*start..start + len]);
-        }
+        let mut out = vec![0; len];
+        self.fill(&mut out, LIGHT, |start, piece| piece.copy_from_slice(&buffer[start..start + piece.len()]));
         Ok(out)
     }
 
-    fn matches(&self, store: &Vec<u32>, plan: &Vec<u32>, pairs: usize) -> Res<Vec<u32>> {
+    fn assemble(&self, parts: &[(&Block, usize, usize)]) -> Res<Block> {
+        // Where each range begins in the result.
+        let (mut starts, mut total) = (Vec::with_capacity(parts.len()), 0);
+        for (buffer, start, len) in parts {
+            need("assemble", buffer, start + len)?;
+            starts.push(total);
+            total += len;
+        }
+        let mut out = self.take(total);
+        self.fill(&mut out, LIGHT, |first, piece| {
+            let mut done = 0;
+            // The last range that begins at or before the piece, and those after it.
+            let from = starts.partition_point(|s| *s <= first).saturating_sub(1);
+            for ((buffer, start, len), at) in parts[from..].iter().zip(&starts[from..]) {
+                if done == piece.len() {
+                    break;
+                }
+                let skip = first + done - at;
+                let count = (len - skip).min(piece.len() - done);
+                piece[done..done + count].copy_from_slice(&buffer[start + skip..][..count]);
+                done += count;
+            }
+        });
+        Ok(Block(out))
+    }
+
+    fn matches(&self, store: &Block, plan: &Block, pairs: usize) -> Res<Block> {
         let requests = plan.first().copied().unwrap_or(0) as usize;
         need("matches", plan, 1 + HEAD * requests)?;
         let mut counted = 0;
@@ -495,8 +755,8 @@ impl Device for Cores {
         if counted != pairs {
             return Err(format!("matches: the plan has {counted} pairs, not {pairs}"));
         }
-        let mut flags = vec![0; pairs];
-        self.fill(&mut flags, |start, piece| {
+        let mut flags = self.take(pairs);
+        self.fill(&mut flags, 4, |start, piece| {
             if piece.is_empty() {
                 return;
             }
@@ -521,13 +781,13 @@ impl Device for Cores {
                 *flag = u32::from(fits);
             }
         });
-        Ok(flags)
+        Ok(Block(flags))
     }
 
-    fn scan(&self, x: &Vec<u32>, n: usize) -> Res<(Vec<u32>, usize)> {
+    fn scan(&self, x: &Block, n: usize) -> Res<(Block, usize)> {
         need("scan", x, n)?;
         let x = &x[..n];
-        let sums = self.map(n, |r| x[r].iter().map(|v| u64::from(*v)).sum::<u64>());
+        let sums = self.map(n, LIGHT, |r| x[r].iter().map(|v| u64::from(*v)).sum::<u64>());
         let total: u64 = sums.iter().sum();
         if total >= u64::from(NONE) {
             return Err("scan: the total does not fit in 32 bits".into());
@@ -538,30 +798,30 @@ impl Device for Cores {
             bases.push(sum);
             sum += s;
         }
-        let size = self.size(n);
-        let mut out = vec![0; n];
-        self.fill(&mut out, |start, piece| {
+        let size = self.size(n, LIGHT);
+        let mut out = self.take(n);
+        self.fill(&mut out, LIGHT, |start, piece| {
             let mut sum = bases[start / size];
             for (slot, v) in piece.iter_mut().zip(&x[start..]) {
                 *slot = sum as u32;
                 sum += u64::from(*v);
             }
         });
-        Ok((out, total as usize))
+        Ok((Block(out), total as usize))
     }
 
     /// Ignores `positions`, as `cpu` does: each part counts its own flags.
-    fn compact(&self, flags: &Vec<u32>, positions: &Vec<u32>, n: usize, total: usize) -> Res<Vec<u32>> {
+    fn compact(&self, flags: &Block, positions: &Block, n: usize, total: usize) -> Res<Block> {
         need("compact", flags, n)?;
         need("compact", positions, n)?;
         let flags = &flags[..n];
-        let counts = self.map(n, |r| flags[r].iter().filter(|f| **f != 0).count());
+        let counts = self.map(n, 2, |r| flags[r].iter().filter(|f| **f != 0).count());
         let set: usize = counts.iter().sum();
         if set != total {
             return Err(format!("compact: {set} flags are set, not {total}"));
         }
-        let ranges = self.ranges(n);
-        let mut out = vec![0; total];
+        let ranges = self.ranges(n, 2);
+        let mut out = self.take(total);
         self.fill_lengths(&mut out, &counts, |k, piece| {
             let r = ranges[k].clone();
             let indices = r.filter(|i| flags[*i] != 0);
@@ -569,53 +829,40 @@ impl Device for Cores {
                 *slot = i as u32;
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    fn project(
-        &self,
-        store: &Vec<u32>,
-        plan: &Vec<u32>,
-        pairs: &Vec<u32>,
-        found: usize,
-        width: usize,
-    ) -> Res<Vec<u32>> {
+    fn project(&self, store: &Block, plan: &Block, pairs: &Block, found: usize, width: usize) -> Res<Block> {
         need("project", pairs, found)?;
-        let mut out = vec![0; (1 + width) * found];
-        self.fill_columns(&mut out, found, |start, columns| {
+        let mut out = self.take((1 + width) * found);
+        self.fill_columns(&mut out, found, 8, |start, columns| {
             for k in 0..columns[0].len() {
                 let pair = pairs[start + k] as usize;
                 let r = request_of(plan, pair);
                 let head = Head::read(plan, r);
                 let row = head.row_start + (pair - head.pair_start);
                 columns[0][k] = r as u32;
-                for w in 0..head.width.min(width) {
-                    columns[1 + w][k] = store[plan[head.projection + w] as usize + row];
+                for (w, column) in columns[1..].iter_mut().enumerate() {
+                    column[k] =
+                        if w < head.width { store[plan[head.projection + w] as usize + row] } else { 0 };
                 }
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    fn gather(
-        &self,
-        table: &Vec<u32>,
-        rows: usize,
-        cols: usize,
-        index: &Vec<u32>,
-        m: usize,
-    ) -> Res<Vec<u32>> {
+    fn gather(&self, table: &Block, rows: usize, cols: usize, index: &Block, m: usize) -> Res<Block> {
         need("gather", table, rows * cols)?;
         need("gather", index, m)?;
         let index = &index[..m];
         if cols > 0 {
-            let outside = self.map(m, |r| index[r].iter().copied().find(|i| *i as usize >= rows));
+            let outside = self.map(m, LIGHT, |r| index[r].iter().copied().find(|i| *i as usize >= rows));
             if let Some(i) = outside.into_iter().flatten().next() {
                 return Err(format!("gather: index {i} in a table of {rows} rows"));
             }
         }
-        let mut out = vec![0; cols * m];
-        self.fill_columns(&mut out, m, |start, columns| {
+        let mut out = self.take(cols * m);
+        self.fill_columns(&mut out, m, 2 * cols, |start, columns| {
             for (j, column) in columns.iter_mut().enumerate() {
                 let from = &table[j * rows..(j + 1) * rows];
                 for (slot, i) in column.iter_mut().zip(&index[start..]) {
@@ -623,65 +870,60 @@ impl Device for Cores {
                 }
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    fn sort(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
+    fn sort(&self, table: &Block, rows: usize, cols: usize) -> Res<Block> {
         need("sort", table, rows * cols)?;
         let sorted = self.order(table, rows, cols);
-        let mut out = vec![0; rows];
-        self.fill(&mut out, |start, piece| {
+        let mut out = self.take(rows);
+        self.fill(&mut out, LIGHT, |start, piece| {
             for (k, slot) in piece.iter_mut().enumerate() {
                 *slot = sorted.index(start + k);
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    fn unique(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
+    fn unique(&self, table: &Block, rows: usize, cols: usize) -> Res<Block> {
         need("unique", table, rows * cols)?;
-        let mut out = vec![0; rows];
-        self.fill(&mut out, |start, piece| {
+        let mut out = self.take(rows);
+        self.fill(&mut out, 4, |start, piece| {
             for (k, flag) in piece.iter_mut().enumerate() {
                 let i = start + k;
                 *flag =
                     u32::from(i == 0 || compare(table, rows, i, table, rows, i - 1, cols) != Ordering::Equal);
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
     /// `b` is sorted once; each row of `a` finds its run of equal rows by binary search,
     /// and the pairs are written in parts of equal length, each finding its first row of
     /// `a` by binary search in the offsets.
-    fn join(
-        &self,
-        a: &Vec<u32>,
-        n: usize,
-        b: &Vec<u32>,
-        m: usize,
-        cols: usize,
-    ) -> Res<(Vec<u32>, Vec<u32>, usize)> {
+    fn join(&self, a: &Block, n: usize, b: &Block, m: usize, cols: usize) -> Res<(Block, Block, usize)> {
         need("join", a, n * cols)?;
         need("join", b, m * cols)?;
         if n == 0 || m == 0 {
-            return Ok((Vec::new(), Vec::new(), 0));
+            return Ok((Block(self.take(0)), Block(self.take(0)), 0));
         }
         let sorted = self.order(b, m, cols);
-        let (mut starts, mut counts) = (vec![0u32; n], vec![0u32; n]);
-        self.fill2(&mut starts, &mut counts, |start, s, c| {
+        let (mut starts, mut counts) = (self.take::<u32>(n), self.take::<u32>(n));
+        self.fill2(&mut starts, &mut counts, 32, |start, s, c| {
             for (k, (s, c)) in s.iter_mut().zip(c).enumerate() {
                 let (low, len) = sorted.equal(b, m, a, n, start + k, cols);
                 (*s, *c) = (low as u32, len as u32);
             }
         });
-        let pairs: u64 = self.map(n, |r| counts[r].iter().map(|c| u64::from(*c)).sum::<u64>()).iter().sum();
+        let counts = Block(counts);
+        let pairs: u64 =
+            self.map(n, LIGHT, |r| counts[r].iter().map(|c| u64::from(*c)).sum::<u64>()).iter().sum();
         if pairs >= u64::from(NONE) {
             return Err("join: the result does not fit in 32 bits".into());
         }
         let (offsets, total) = self.scan(&counts, n)?;
-        let (mut left, mut right) = (vec![0u32; total], vec![0u32; total]);
-        self.fill2(&mut left, &mut right, |start, l, r| {
+        let (mut left, mut right) = (self.take(total), self.take(total));
+        self.fill2(&mut left, &mut right, 2, |start, l, r| {
             if l.is_empty() {
                 return;
             }
@@ -696,16 +938,16 @@ impl Device for Cores {
                 *r = sorted.index(starts[i] as usize + (t - offsets[i] as usize));
             }
         });
-        Ok((left, right, total))
+        Ok((Block(left), Block(right), total))
     }
 
     /// Each piece of `a` walks along `b` from where the row before it belongs: the rows of `a`
     /// usually ascend too, and then neighbours are close to each other in `b`.
-    fn difference(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Res<Vec<u32>> {
+    fn difference(&self, a: &Block, n: usize, b: &Block, m: usize, cols: usize) -> Res<Block> {
         need("difference", a, n * cols)?;
         need("difference", b, m * cols)?;
-        let mut out = vec![0; n];
-        self.fill(&mut out, |start, piece| {
+        let mut out = self.take(n);
+        self.fill(&mut out, 16, |start, piece| {
             let mut at = 0;
             for (k, flag) in piece.iter_mut().enumerate() {
                 let less = |j: usize| compare(b, m, j, a, n, start + k, cols) == Ordering::Less;
@@ -714,18 +956,18 @@ impl Device for Cores {
                 *flag = u32::from(!there);
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
     /// Every thread writes its own piece of the result, from where the merge crosses its
     /// start. Between two rows of `b` the rows of `a` are copied as they lie, so a small `b`
     /// costs little more than the copy.
-    fn merge(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Res<Vec<u32>> {
+    fn merge(&self, a: &Block, n: usize, b: &Block, m: usize, cols: usize) -> Res<Block> {
         need("merge", a, n * cols)?;
         need("merge", b, m * cols)?;
         let before = |i: usize, j: usize| compare(a, n, i, b, m, j, cols) != Ordering::Greater;
-        let mut out = vec![0; cols * (n + m)];
-        self.fill_columns(&mut out, n + m, |start, columns| {
+        let mut out = self.take(cols * (n + m));
+        self.fill_columns(&mut out, n + m, 2 * cols, |start, columns| {
             let len = columns.first().map_or(0, |c| c.len());
             let (mut i, last) = (cross(n, m, start, before), cross(n, m, start + len, before));
             let mut at = 0;
@@ -743,65 +985,70 @@ impl Device for Cores {
             }
             copy(a, n, i, last - i);
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    fn filter(&self, table: &Vec<u32>, rows: usize, cols: usize, tests: &[u32]) -> Res<Vec<u32>> {
+    fn filter(&self, table: &Block, rows: usize, cols: usize, tests: &[u32]) -> Res<Block> {
         need("filter", table, rows * cols)?;
         check_tests(tests, cols)?;
-        let mut out = vec![0; rows];
-        self.fill(&mut out, |start, piece| {
+        let mut out = self.take(rows);
+        self.fill(&mut out, 4, |start, piece| {
             for (k, flag) in piece.iter_mut().enumerate() {
                 *flag = u32::from(passes(table, rows, tests, start + k));
             }
         });
-        Ok(out)
+        Ok(Block(out))
     }
 
-    /// The groups are found in one pass; their aggregates on every core.
     fn reduce(
         &self,
-        table: &Vec<u32>,
+        table: &Block,
         rows: usize,
         cols: usize,
         keys: usize,
         op: u32,
         value: usize,
-    ) -> Res<(Vec<u32>, usize)> {
+    ) -> Res<(Block, usize)> {
         need("reduce", table, rows * cols)?;
         check_reduce(cols, keys, op, value)?;
-        let starts = group_starts(table, rows, keys);
+        let first = |i: usize| i == 0 || compare(table, rows, i, table, rows, i - 1, keys) != Ordering::Equal;
+        let starts = self.map(rows, 4, |r| r.filter(|i| first(*i)).collect::<Vec<usize>>()).concat();
         let groups = starts.len();
-        let mut results: Vec<Option<u32>> = vec![None; groups];
-        self.fill(&mut results, |first, piece| {
-            for (k, slot) in piece.iter_mut().enumerate() {
+        let mut out = self.take((keys + 1) * groups);
+        let over = AtomicBool::new(false);
+        // A group costs as much as it has rows, on average.
+        self.fill_columns(&mut out, groups, 4 * rows.div_ceil(groups.max(1)), |first, columns| {
+            for k in 0..columns[0].len() {
                 let g = first + k;
                 let (start, end) = (starts[g], starts.get(g + 1).copied().unwrap_or(rows));
-                *slot = aggregate(op, end - start, (start..end).map(|i| table[value * rows + i]));
+                for (j, key) in columns[..keys].iter_mut().enumerate() {
+                    key[k] = table[j * rows + start];
+                }
+                let elements = (start..end).map(|i| table[value * rows + i]);
+                match aggregate(op, end - start, elements) {
+                    Some(element) => columns[keys][k] = element,
+                    None => over.store(true, AtomicOrdering::Relaxed),
+                }
             }
         });
-        let mut out = vec![0; (keys + 1) * groups];
-        for (g, &start) in starts.iter().enumerate() {
-            for j in 0..keys {
-                out[j * groups + g] = table[j * rows + start];
-            }
-            out[keys * groups + g] = results[g].ok_or("reduce: a count or a sum does not fit in 32 bits")?;
+        if over.into_inner() {
+            return Err("reduce: a count or a sum does not fit in 32 bits".into());
         }
-        Ok((out, groups))
+        Ok((Block(out), groups))
     }
 
     fn arith(
         &self,
-        table: &Vec<u32>,
+        table: &Block,
         rows: usize,
         cols: usize,
         op: u32,
         operands: &[u32],
-    ) -> Res<(Vec<u32>, Vec<u32>)> {
+    ) -> Res<(Block, Block)> {
         need("arith", table, rows * cols)?;
         check_arith(cols, op, operands)?;
-        let (mut results, mut flags) = (vec![0; rows], vec![0; rows]);
-        self.fill2(&mut results, &mut flags, |first, results, flags| {
+        let (mut results, mut flags) = (self.take(rows), self.take(rows));
+        self.fill2(&mut results, &mut flags, 4, |first, results, flags| {
             for (k, (result, flag)) in results.iter_mut().zip(flags.iter_mut()).enumerate() {
                 let i = first + k;
                 let (a, b) =
@@ -813,23 +1060,171 @@ impl Device for Cores {
                 };
             }
         });
-        if flags.contains(&2) {
+        if self.map(rows, LIGHT, |r| flags[r].contains(&2)).contains(&true) {
             return Err("arith: a result does not fit in 32 bits".into());
         }
-        Ok((results, flags))
+        Ok((Block(results), Block(flags)))
     }
 
     /// Whole rows of the result in each part, so that no element is written by two threads.
-    fn product(&self, a: &Vec<u32>, b: &Vec<u32>, n: usize) -> Res<Vec<u32>> {
+    fn product(&self, a: &Block, b: &Block, n: usize) -> Res<Block> {
         let w = n.div_ceil(32);
         need("product", a, n * w)?;
         need("product", b, n * w)?;
-        let mut out = vec![0; n * w];
+        let mut out = self.take(n * w);
         if w == 0 {
-            return Ok(out);
+            return Ok(Block(out));
         }
-        let per = self.size(n);
+        // A row of the result ORs a row of `b` for every bit of its own: `w` elements each.
+        let per = self.size(n, n * w);
         self.each(out.chunks_mut(per * w).collect(), |k, piece| product_rows(a, b, n, k * per, piece));
-        Ok(out)
+        Ok(Block(out))
+    }
+
+    fn rest(&self) {
+        self.stock.rest();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conformance::Rng;
+
+    fn stock() -> Arc<Stock> {
+        Arc::default()
+    }
+
+    #[test]
+    fn a_buffer_takes_the_memory_of_one_that_was_dropped() {
+        let stock = stock();
+        let first = stock.take::<u32>(100_000);
+        let at = first.as_ptr();
+        // It is in use: the next one has memory of its own.
+        assert_ne!(stock.take::<u32>(100_000).as_ptr(), at);
+        drop(stock.take::<u32>(300_000));
+        drop(first);
+        // A little more and a good deal less than before fit; more than twice too large does not,
+        // nor does memory for elements of another size.
+        assert_eq!(stock.take::<u32>(100_001).as_ptr(), at);
+        assert_eq!(stock.take::<u32>(60_000).len(), 60_000);
+        assert_ne!(stock.take::<u32>(20_000).as_ptr(), at);
+        assert_ne!(stock.take::<u64>(50_000).as_ptr().addr(), at.addr());
+        // Small ones do not come from the shelf and do not go there.
+        let shelved = stock.lock().spares.len();
+        drop(stock.take::<u32>(1000));
+        assert_eq!(stock.take::<u32>(0).len(), 0);
+        assert_eq!(stock.lock().spares.len(), shelved);
+    }
+
+    #[test]
+    fn the_shelf_holds_little_more_than_was_needed_at_one_time() {
+        let stock = stock();
+        let rng = &mut Rng::new(5);
+        let mut held: Vec<Memory<u32>> = Vec::new();
+        let mut wide: Vec<Memory<u64>> = Vec::new();
+        let mut most = 0;
+        for _ in 0..1000 {
+            let there = |shelf: &Shelf| shelf.lent + shelf.spare;
+            let before = there(&stock.lock());
+            let below = 1 << (17 + rng.below(4));
+            let n = Stock::SMALL + rng.below(below);
+            match rng.below(6) {
+                0 | 1 => held.push(stock.take(n)),
+                2 => wide.push(stock.take(n)),
+                3 if !wide.is_empty() => drop(wide.swap_remove(rng.below(wide.len()))),
+                4 | 5 if !held.is_empty() => drop(held.swap_remove(rng.below(held.len()))),
+                _ => {}
+            }
+            let asked: usize = held.iter().map(|b| 4 * b.len()).sum::<usize>()
+                + wide.iter().map(|b| 8 * b.len()).sum::<usize>();
+            most = most.max(asked);
+            let shelf = stock.lock();
+            assert_eq!((shelf.asked, shelf.most), (asked, most));
+            assert_eq!(shelf.spare, shelf.spares.iter().map(Spare::bytes).sum::<usize>());
+            let lent = held.iter().map(|b| 4 * b.data.len()).sum::<usize>()
+                + wide.iter().map(|b| 8 * b.data.len()).sum::<usize>();
+            assert_eq!(shelf.lent, lent);
+            // Only new memory makes it more, and then nothing lies there that it could do without.
+            if there(&shelf) > before {
+                assert!(shelf.spare == 0 || there(&shelf) <= most + most / 8);
+            }
+        }
+        stock.rest();
+        assert!(stock.lock().spare <= Stock::KEPT);
+        held.clear();
+        wide.clear();
+        stock.rest();
+        let shelf = stock.lock();
+        assert!(shelf.spare <= Stock::KEPT);
+        assert_eq!((shelf.asked, shelf.lent, shelf.most), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_result_that_does_not_fit_is_found_in_every_part() {
+        use crate::device::{ADD, CODE, COLUMN, SUM, ZERO};
+        let device = Cores::with(5, 1);
+        let rows = 23;
+        // One group per row, whose number fits, but not its sum with one more, or two of them.
+        for at in 0..rows {
+            let mut numbers = vec![ZERO + 1; rows];
+            numbers[at] = NONE - 1;
+            let table = device.upload(&numbers).unwrap();
+            let sums = device.arith(&table, rows, 1, ADD, &[COLUMN, 0, CODE, ZERO + 1]);
+            assert!(sums.is_err_and(|why| why.contains("32 bits")), "arith, row {at}");
+            let keys = (0..2 * rows as u32).map(|i| i / 2);
+            let twice = numbers.iter().flat_map(|n| [*n, *n]);
+            let table = device.upload(&keys.chain(twice).collect::<Vec<_>>()).unwrap();
+            let sums = device.reduce(&table, 2 * rows, 2, 1, SUM, 1);
+            assert!(sums.is_err_and(|why| why.contains("32 bits")), "reduce, group {at}");
+        }
+    }
+
+    /// However an evaluation ends, hardly any memory stays on the shelf: neither that of the
+    /// steps nor that of the tables, which are dropped last. The same after a batch.
+    #[test]
+    fn an_evaluation_gives_its_memory_back() {
+        use crate::datalog::{Atom, Rule, Rules, Slot, evaluate_within};
+        use crate::{Arg, ColumnEngine, Engine, Request};
+        use streamlog_core::{Symbol, Term};
+        // One buffer of a column of `p` alone is larger than what may be kept.
+        const ROWS: usize = 600_000;
+        const { assert!(4 * 2 * ROWS > Stock::KEPT) };
+        let atom = |p: &str, x, y| Atom {
+            pred: Symbol::new(p),
+            args: vec![Slot::Var(x), Slot::Var(y)],
+            negated: false,
+            aggregate: None,
+        };
+        let numbers: Vec<_> =
+            (0..ROWS as i64).map(|i| vec![Term::int(2 * i), Term::int(2 * i + 1)]).collect();
+        let mut rules = Rules::default();
+        rules.tables.insert(Symbol::new("e"), numbers.clone());
+        rules.arity.extend([(Symbol::new("e"), 2), (Symbol::new("p"), 2)]);
+        rules.rules.push(Rule { head: atom("p", 0, 1), body: vec![atom("e", 0, 1)] });
+        rules.rules.push(Rule { head: atom("p", 1, 0), body: vec![atom("e", 0, 1)] });
+        // The rows of `p` are twice those of `e`: the second limit is found on the device.
+        for (limit, fits) in [(2 * ROWS, true), (2 * ROWS - 1, false)] {
+            let device = Cores::with(3, 1);
+            assert_eq!(evaluate_within(&device, &rules, limit).is_ok(), fits, "limit {limit}");
+            let shelf = device.stock.lock();
+            assert_eq!((shelf.asked, shelf.lent), (0, 0), "limit {limit}: a buffer is in use");
+            assert!(shelf.spare <= Stock::KEPT, "limit {limit}: {} bytes are kept", shelf.spare);
+        }
+        let device = Cores::with(3, 1);
+        let ext = [(Symbol::new("e"), Arc::new(numbers))].into_iter().collect();
+        let engine = ColumnEngine::new(device.clone(), &ext).unwrap();
+        let all =
+            Request { pred: Symbol::new("e"), args: vec![Arg::Var(0), Arg::Var(1)], project: vec![0, 1] };
+        assert_eq!(engine.evaluate(&[all]).unwrap()[0].rows.len(), ROWS);
+        let spare = device.stock.lock().spare;
+        assert!(spare <= Stock::KEPT, "{spare} bytes are kept after a batch");
+    }
+
+    #[test]
+    fn new_memory_has_room_for_an_eighth_more_at_most() {
+        for n in (0..100).chain([1000, 4096, 100_000, 5_100_800, 1 << 28, (1 << 28) + 1]) {
+            assert!((n..=n + n / 8).contains(&Stock::rounded(n)), "{n}");
+        }
     }
 }

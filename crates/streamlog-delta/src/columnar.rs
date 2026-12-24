@@ -27,7 +27,7 @@
 //! which the engine that stands in for the device computes again.
 
 use crate::datalog;
-use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
+use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME};
 use crate::engine::{Computed, Engine, Instances, Kept, Rows, instance_of};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
@@ -460,6 +460,7 @@ impl<D: Device> Engine for ColumnEngine<D> {
     }
 
     fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
+        let _resting = Resting(&self.device);
         let mut answers = vec![Answer::default(); batch.len()];
         // The requests by the store they read: the extensions computed at load, or an
         // instance, each request renumbered to the instance's own columns.

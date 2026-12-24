@@ -1679,6 +1679,8 @@ pub fn evaluate_placed(
         next.sort_unstable();
         ready = next;
     }
+    // Before the rows of terms are made, which take more memory than the tables.
+    sites.iter().for_each(|site| site.0.rest());
 
     let mut ext = BTreeMap::new();
     for p in derived.iter().filter(|p| rules.wanted.as_ref().is_none_or(|w| w.contains(*p))) {
@@ -1770,6 +1772,8 @@ trait Place: Sync {
     fn holds(&self, p: &Symbol) -> bool;
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()>;
     fn download(&self, p: &Symbol) -> Res<Coded>;
+    /// The components are evaluated ([`Device::rest`]).
+    fn rest(&self);
     /// Evaluates a component on the tables held here, from its beginning or from where it was
     /// left `between` two rounds, and keeps its relations here if it is finished here.
     fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>>;
@@ -1887,6 +1891,15 @@ impl<D: Device> Held<'_, D> {
     }
 }
 
+/// The end of an evaluation, whether it gave a result or an error: the tables are dropped
+/// first, so that a device which keeps their memory gives it back too.
+impl<D: Device> Drop for Held<'_, D> {
+    fn drop(&mut self) {
+        self.tables().clear();
+        self.device.rest();
+    }
+}
+
 impl<D: Device> Place for Held<'_, D> {
     fn holds(&self, p: &Symbol) -> bool {
         self.tables().contains_key(p)
@@ -1902,6 +1915,10 @@ impl<D: Device> Place for Held<'_, D> {
         let t = self.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
         let data = self.device.download(&t.data, t.rows * t.cols)?;
         Ok(Coded { data, rows: t.rows, cols: t.cols })
+    }
+
+    fn rest(&self) {
+        self.device.rest();
     }
 
     fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>> {

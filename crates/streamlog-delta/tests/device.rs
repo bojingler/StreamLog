@@ -455,12 +455,14 @@ fn product_is_the_composition_of_relations() {
     // A8: row i of the product holds j when some k has (i, k) in a and (k, j) in b. The
     // padding bits of the inputs are all set: those of a are ignored, those of the result
     // cleared.
-    fn on<D: Device<Buffer = Vec<u32>>>(d: &D) {
+    fn on<D: Device>(d: &D) {
         for n in [0usize, 1, 5, 32, 33, 70] {
             let a: Vec<(usize, usize)> = (0..n).map(|i| (i, (i * 7 + 3) % n.max(1))).collect();
             let b: Vec<(usize, usize)> =
                 (0..n).flat_map(|i| [(i, (i + 1) % n.max(1)), (i, (i * i) % n.max(1))]).collect();
-            let found = d.product(&matrix(n, &a), &matrix(n, &b), n).unwrap();
+            let (ma, mb) = (d.upload(&matrix(n, &a)).unwrap(), d.upload(&matrix(n, &b)).unwrap());
+            let found = d.product(&ma, &mb, n).unwrap();
+            let found = d.download(&found, n * n.div_ceil(32)).unwrap();
             let expected = compose(&a, &b);
             let mut clean = matrix(n, &expected.iter().copied().collect::<Vec<_>>());
             let w = n.div_ceil(32);
@@ -469,7 +471,8 @@ fn product_is_the_composition_of_relations() {
             }
             assert_eq!(found, clean, "{}, n = {n}", d.name());
         }
-        assert!(d.product(&vec![0; 3], &vec![0; 4], 4).is_err(), "{}: a matrix too short", d.name());
+        let (short, whole) = (d.upload(&[0; 3]).unwrap(), d.upload(&[0; 4]).unwrap());
+        assert!(d.product(&short, &whole, 4).is_err(), "{}: a matrix too short", d.name());
     }
     on(&Cpu);
     on(&streamlog_delta::Cores::with(3, 1));
@@ -654,6 +657,34 @@ fn the_kernels_on_the_host_agree_with_the_reference_device() {
     assert_eq!(engine.evaluate(&batch).unwrap(), RowEngine::new(fixture()).evaluate(&batch).unwrap());
 }
 
+/// Some primitives of `cores` on plain lists, as `cpu` has them.
+struct OnLists(streamlog_delta::Cores);
+
+impl OnLists {
+    fn sort(&self, t: &[u32], rows: usize, cols: usize) -> Result<Vec<u32>, String> {
+        Ok(self.0.sort(&self.0.upload(t)?, rows, cols)?.to_vec())
+    }
+
+    fn unique(&self, t: &[u32], rows: usize, cols: usize) -> Result<Vec<u32>, String> {
+        Ok(self.0.unique(&self.0.upload(t)?, rows, cols)?.to_vec())
+    }
+
+    fn join(&self, a: &[u32], n: usize, b: &[u32], m: usize, cols: usize) -> Joined {
+        let (left, right, total) = self.0.join(&self.0.upload(a)?, n, &self.0.upload(b)?, m, cols)?;
+        Ok((left.to_vec(), right.to_vec(), total))
+    }
+
+    fn difference(&self, a: &[u32], n: usize, b: &[u32], m: usize, c: usize) -> Result<Vec<u32>, String> {
+        Ok(self.0.difference(&self.0.upload(a)?, n, &self.0.upload(b)?, m, c)?.to_vec())
+    }
+
+    fn merge(&self, a: &[u32], n: usize, b: &[u32], m: usize, cols: usize) -> Result<Vec<u32>, String> {
+        Ok(self.0.merge(&self.0.upload(a)?, n, &self.0.upload(b)?, m, cols)?.to_vec())
+    }
+}
+
+type Joined = Result<(Vec<u32>, Vec<u32>, usize), String>;
+
 #[test]
 fn the_primitives_on_every_core_agree_with_the_reference_device() {
     use streamlog_delta::Cores;
@@ -670,7 +701,7 @@ fn the_primitives_on_every_core_agree_with_the_reference_device() {
     assert_eq!(check(&Cores::with(16, Cores::GRAIN), 29, 40, 70_000), Ok(40));
     // Rows are packed into 64 bits or 128 where they fit, and compared column by column where
     // they do not: columns of every width, with elements on both sides of a power of two.
-    let device = Cores::with(4, 1);
+    let device = OnLists(Cores::with(4, 1));
     let mut mixed = 1u32;
     for (cols, bits) in [(1, 32), (2, 11), (2, 28), (2, 29), (3, 32), (4, 13), (4, 30), (4, 32), (5, 32)] {
         let (n, m) = (200, 150);
@@ -693,8 +724,8 @@ fn the_primitives_on_every_core_agree_with_the_reference_device() {
         }
     }
     // The empty key: every row is equal to every other.
-    assert_eq!(device.sort(&vec![], 7, 0), Cpu.sort(&vec![], 7, 0));
-    assert_eq!(device.join(&vec![], 7, &vec![], 5, 0), Cpu.join(&vec![], 7, &vec![], 5, 0));
+    assert_eq!(device.sort(&[], 7, 0), Cpu.sort(&vec![], 7, 0));
+    assert_eq!(device.join(&[], 7, &[], 5, 0), Cpu.join(&vec![], 7, &vec![], 5, 0));
     // Five columns.
     let rows = 300;
     let wide: Vec<u32> = (0..5 * rows as u32).map(|v| (v * 7919) % 4 + u32::from(v % 3 == 0)).collect();

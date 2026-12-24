@@ -228,6 +228,21 @@ pub trait Device: Send + Sync + 'static {
     /// whose bit is set in row `i` of `a`. Bits of `a` at `n` or beyond are ignored, and
     /// those of the result are zero (`product_rows`).
     fn product(&self, a: &Self::Buffer, b: &Self::Buffer, n: usize) -> Res<Self::Buffer>;
+
+    /// An evaluation or a batch on the device is done: a device that keeps the memory of
+    /// buffers that were dropped, to use it again, gives it back now, but for a little. It
+    /// says nothing about buffers that are held, and other work may be going on.
+    fn rest(&self) {}
+}
+
+/// Tells a device that the work on it is done ([`Device::rest`]) when it is dropped, whether
+/// the work gave a result or an error.
+pub(crate) struct Resting<'d, D: Device>(pub(crate) &'d D);
+
+impl<D: Device> Drop for Resting<'_, D> {
+    fn drop(&mut self) {
+        self.0.rest();
+    }
 }
 
 /// The bits of the last element of a row of a bit matrix of `n` columns that are columns.
@@ -583,6 +598,10 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
         let w = n.div_ceil(32);
         let (a, b) = (self.device.download(a, n * w)?, self.device.download(b, n * w)?);
         self.device.upload(&self.products.product(&a, &b, n)?)
+    }
+
+    fn rest(&self) {
+        self.device.rest();
     }
 }
 

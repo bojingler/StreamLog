@@ -358,19 +358,36 @@ of them, as long as each primitive returns exactly what the table above says.
 
 The `cores` device (`crates/streamlog-delta/src/cores.rs`) replaces all of them with
 algorithms suited to a CPU, and uses no kernel. Each primitive is cut into consecutive
-parts, at most one per thread and none smaller than a grain (32,768 elements by default).
+parts, at most one per thread and none smaller than a grain: 32,768 elements by default
+that are only copied, or as many fewer as an element of the step costs more (a comparison
+of two rows counts as 16 copies). A step of less than four grains is not cut.
 The parts of a step run at the same time on the device's workers (the trait `Workers`):
 scoped threads started for the step, unless others are given. The device that
 `streamlog-devices` opens by the name `cores` gives the pool of the process, threads
 started once at its first use (`crates/streamlog-devices/src/pool.rs`): started anew for
-every step, threads cost more than many steps on a machine of 128 threads. Every element of
-a result is written by the part that owns it. `sort` packs the columns of a row and its index into one integer, each column in as many bits as its
-greatest element needs, 64 bits or 128 in all, and sorts those by a merge sort (parts sorted
-side by side, then merged in pairs, each round cut among all threads by binary search in
-both runs, so that every thread writes its own piece of the merged result); rows that do not fit
-into 128 bits are sorted by comparing them. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
-search. `difference` and `merge` use that their tables ascend: `difference` looks for each
-row of `a` in `b` from where the row before it belongs, in steps of growing width, and
+every step, threads cost more than many steps on a machine of 128 threads. The caller of a
+step wakes two of them, and each that comes wakes two more while parts are left that nobody
+took, so a short step wakes few. Every element of a result is written by the part that owns
+it.
+
+The memory of buffers that were dropped is used again (since `1.0.0-beta.3`): taken from
+the system each time, the pages of every large result are cleared and handed out one by
+one, some 200,000 of them in a closure of five million rows. A buffer then starts with
+whatever was written there before, so every step writes every element of its result, zeros
+included. In a build with debug assertions, as the tests are, a new buffer is filled with a
+number that is no code (`0xDEADBEEF`), so a step that leaves an element out differs from
+`cpu`. What lies ready is bounded: before new memory is taken, as much is given back as
+brings it, together with the buffers in use, to an eighth more than the buffers needed at
+one time.
+
+`sort` packs the columns of a row and its index into one integer, each column in as many
+bits as its greatest element needs, 64 bits or 128 in all, and sorts those by a merge sort:
+parts sorted side by side, then, unless they already ascend one after another, merged in
+pairs, each round cut among all threads by binary search in both runs, so that every thread
+writes its own piece of the merged result. Rows that do not fit into 128 bits are sorted by
+comparing them. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by
+binary search. `difference` and `merge` use that their tables ascend: `difference` looks for
+each row of `a` in `b` from where the row before it belongs, in steps of growing width, and
 `merge` cuts the result among the threads as a round of `sort` does and copies the rows of
 the longer table between two rows of the shorter one as they lie.
 
@@ -381,6 +398,10 @@ The devices made of kernels do that.
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
 thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and
 the conformance tests compare both with `cpu`.
+
+`rest` is no primitive: the engine calls it when an evaluation of `ext(p)` or a batch is
+done, with a result or an error. A device that keeps memory for later buffers gives it back then, but for a little
+(`cores`: 4 MiB); the default does nothing.
 
 ## Obligations of a device
 
