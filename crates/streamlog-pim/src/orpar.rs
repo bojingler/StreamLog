@@ -461,16 +461,16 @@ fn hand_in(job: Job, fault: Option<&str>) {
     {
         let mut state = lock(&record.state);
         state.answers.append(&mut found);
-        if let Some(why) = fault
-            && state.fault.is_none()
-        {
-            state.fault = Some(why.to_string());
-            record.over.store(true, Ordering::SeqCst);
+        if let Some(why) = fault {
+            if state.fault.is_none() {
+                state.fault = Some(why.to_string());
+                record.over.store(true, Ordering::SeqCst);
+            }
         }
-        if let Kind::First = kind
-            && let Some(Place::Open(_)) = state.order.get(&key)
-        {
-            state.order.remove(&key);
+        if let Kind::First = kind {
+            if let Some(Place::Open(_)) = state.order.get(&key) {
+                state.order.remove(&key);
+            }
         }
         state.open -= 1;
         tell(&record, state);

@@ -173,12 +173,14 @@ fn a_run_cut_off_anywhere_replays_as_far_as_it_went() {
             ended += usize::from(!cut);
             // A cut record is held to every entry it has: with its last event altered it is no
             // beginning of an execution.
-            if cut && let Some(at) = record.rfind("\nevent ") {
-                let end = at + 1 + record[at + 1..].find('\n').unwrap();
-                let altered = format!("{}!{}", &record[..end], &record[end..]);
-                let replayed = streamlog_psi::replay::replay(prog, &altered, 20_000, false, &input);
-                assert!(replayed.is_err(), "{what}: an altered record is accepted\n{altered}");
-                rejected += 1;
+            if cut {
+                if let Some(at) = record.rfind("\nevent ") {
+                    let end = at + 1 + record[at + 1..].find('\n').unwrap();
+                    let altered = format!("{}!{}", &record[..end], &record[end..]);
+                    let replayed = streamlog_psi::replay::replay(prog, &altered, 20_000, false, &input);
+                    assert!(replayed.is_err(), "{what}: an altered record is accepted\n{altered}");
+                    rejected += 1;
+                }
             }
         };
     for (kind, program) in [("v0.12", program as fn(u64) -> String), ("v0.13", program_v013)] {

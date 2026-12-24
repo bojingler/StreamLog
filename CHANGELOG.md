@@ -140,6 +140,9 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
 
 ### Fixed (after 1.0.0-beta.2)
 
+- **Rust 1.85 is enough to build StreamLog, as the README says.** Since `0.1.0` the sources used conditions that only Rust 1.88
+  has, so that with 1.85 to 1.87, which some Linux distributions ship, no version up to `1.0.0-beta.2` can be built.
+  CI builds with the oldest promised version from now on.
 - **What a program sent still arrives when it lets go of a connection, also to a slow reader.** `docs/syntax.md` says so, but
   the rest was cut off a second after the connection was let go of, and half a second after the end of the program, while the
   other side was still reading. That happened after a `send` that had come back with `host::late`, or that nobody waited for. Now it

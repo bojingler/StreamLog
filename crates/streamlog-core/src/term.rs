@@ -323,10 +323,10 @@ impl Args {
 
     /// Moves the arguments to `into` if no other term shares them; otherwise only lets go.
     fn take_unshared(&mut self, into: &mut Vec<Term>) {
-        if let Some(mut args) = self.terms.take()
-            && let Some(args) = Arc::get_mut(&mut args)
-        {
-            into.extend(args.iter_mut().map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+        if let Some(mut args) = self.terms.take() {
+            if let Some(args) = Arc::get_mut(&mut args) {
+                into.extend(args.iter_mut().map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+            }
         }
     }
 

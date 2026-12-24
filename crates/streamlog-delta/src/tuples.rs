@@ -84,10 +84,10 @@ impl Codes {
                 Kind::Int => NONE,
             };
             // The greatest first: that is found in one pass without a branch.
-            if column.iter().max().is_some_and(|most| *most >= end)
-                && let Some(code) = column.iter().find(|code| **code >= end)
-            {
-                return Err(Wrong::NoCode(*code));
+            if column.iter().max().is_some_and(|most| *most >= end) {
+                if let Some(code) = column.iter().find(|code| **code >= end) {
+                    return Err(Wrong::NoCode(*code));
+                }
             }
         }
         // Whether each row is above the one before it, for some hundred rows at a time: by the last

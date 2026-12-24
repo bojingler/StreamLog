@@ -55,11 +55,11 @@ impl Marks {
 
     /// The resource `id` is reachable.
     pub fn id(&mut self, id: u32) {
-        if let Some(m) = self.marked.get_mut(id as usize)
-            && !*m
-        {
-            *m = true;
-            self.todo.push(id);
+        if let Some(m) = self.marked.get_mut(id as usize) {
+            if !*m {
+                *m = true;
+                self.todo.push(id);
+            }
         }
     }
 

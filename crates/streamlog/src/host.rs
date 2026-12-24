@@ -447,10 +447,10 @@ impl Host {
                     Some(demand) => self.net.order(&number, &link.to_string(), demand),
                     None => vec![(number.clone(), format!("host::failed({})", quote("no such request")))],
                 };
-                if let Some(ms) = time_limit(ms)
-                    && !replies.iter().any(|(n, _)| *n == number)
-                {
-                    self.at(ms, number, Kind::Limit);
+                if let Some(ms) = time_limit(ms) {
+                    if !replies.iter().any(|(n, _)| *n == number) {
+                        self.at(ms, number, Kind::Limit);
+                    }
                 }
                 self.reply(prog, replies);
                 return None;

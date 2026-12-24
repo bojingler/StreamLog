@@ -178,8 +178,10 @@ impl Books {
     /// reads whether the channel is closed.
     pub fn decide_receive(&mut self, who: &Path, c: u32) -> bool {
         let closed = self.closed(c);
-        if closed && let Some(log) = &mut self.log {
-            log.push(Entry::End(who.id(), c));
+        if closed {
+            if let Some(log) = &mut self.log {
+                log.push(Entry::End(who.id(), c));
+            }
         }
         closed
     }

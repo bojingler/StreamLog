@@ -51,6 +51,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: The oldest Rust that the documents promise
+        if: runner.os == 'Linux'
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal
+          cargo "+$oldest" check --workspace --all-targets --target-dir target/oldest
       - name: Tests
         run: cargo test --workspace
       - name: Release build

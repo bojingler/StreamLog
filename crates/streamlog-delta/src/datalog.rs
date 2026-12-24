@@ -2062,16 +2062,15 @@ fn run(
             .collect();
         for (c, Begin { site: s, .. }) in ready.iter().zip(&begin) {
             for &p in &reads[*c] {
-                if let Some(o) = owner.get(p)
-                    && s != o
-                    && !host.contains_key(p)
-                {
-                    host.insert(p.clone(), Arc::new(sites[*o].0.download(p)?));
+                if let Some(o) = owner.get(p) {
+                    if s != o && !host.contains_key(p) {
+                        host.insert(p.clone(), Arc::new(sites[*o].0.download(p)?));
+                    }
                 }
-                if let Some(table) = host.get(p)
-                    && !sites[*s].0.holds(p)
-                {
-                    sites[*s].0.upload(p, table)?;
+                if let Some(table) = host.get(p) {
+                    if !sites[*s].0.holds(p) {
+                        sites[*s].0.upload(p, table)?;
+                    }
                 }
             }
         }
@@ -2439,12 +2438,12 @@ fn component<D: Device>(
     stays: Stays<'_>,
 ) -> Res<Ended<Evaluated<D>>> {
     let Job { limit, rules, own, preds, dense: placed, .. } = *job;
-    if rules.dense != Dense::Never
-        && between.is_none()
-        && let [p] = preds
-        && let Some(done) = dense(device, limit, rules, own, known, p, placed)?
-    {
-        return Ok(Ended::Whole(done));
+    if rules.dense != Dense::Never && between.is_none() {
+        if let [p] = preds {
+            if let Some(done) = dense(device, limit, rules, own, known, p, placed)? {
+                return Ok(Ended::Whole(done));
+            }
+        }
     }
     let mut run = Evaluator { device, limit, inferences: 0 };
     let empty = |p: &Symbol| -> Res<Table<D>> {
@@ -2833,10 +2832,10 @@ fn dense<D: Device>(
     drop(first);
     let mut others: BTreeMap<&Symbol, Vec<(u32, u32)>> = BTreeMap::new();
     for s in &shapes {
-        if let Shape::Right(e) | Shape::Left(e) = s
-            && !others.contains_key(e)
-        {
-            others.insert(e, pairs(read(e)?)?);
+        if let Shape::Right(e) | Shape::Left(e) = s {
+            if !others.contains_key(e) {
+                others.insert(e, pairs(read(e)?)?);
+            }
         }
     }
 

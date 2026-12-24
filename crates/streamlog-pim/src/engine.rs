@@ -212,10 +212,10 @@ fn completes(code: &Code, store: &mut Store, b: &Builtin, args: &[TermId], base:
                 (Some(Small::One(v)), [out]) => return store.unify_int(code, *out, base, v),
                 _ => {}
             }
-        } else if let (Some(v), Some(w)) = (store.whole(code, *x, base), store.whole(code, *y, base))
-            && let Some(holds) = b.compare(v, w)
-        {
-            return holds;
+        } else if let (Some(v), Some(w)) = (store.whole(code, *x, base), store.whole(code, *y, base)) {
+            if let Some(holds) = b.compare(v, w) {
+                return holds;
+            }
         }
     }
     // The `+` positions come first in every row of the table but that of `member`.

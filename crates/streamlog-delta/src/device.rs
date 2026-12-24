@@ -79,13 +79,13 @@ const UNASKED: usize = 1 << 26;
 /// Fewer rows are not looked at.
 pub(crate) fn affordable<D: Device>(device: &D, rows: usize, cols: usize, width: usize) -> Res<()> {
     let bytes = rows.saturating_mul(width).saturating_mul(size_of::<u32>());
-    if rows > UNASKED
-        && let Some(room) = device.room().filter(|room| bytes > *room)
-    {
-        let (mib, left) = (bytes >> 20, room >> 20);
-        return Err(format!(
-            "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, and {left} MiB are left"
-        ));
+    if rows > UNASKED {
+        if let Some(room) = device.room().filter(|room| bytes > *room) {
+            let (mib, left) = (bytes >> 20, room >> 20);
+            return Err(format!(
+                "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, and {left} MiB are left"
+            ));
+        }
     }
     Ok(())
 }

@@ -290,21 +290,21 @@ impl Task {
         let code: &Code = &rt.code;
         // The task's own part is exhausted, and workers still search parts of the tree that
         // it handed over.
-        if self.search.is_none()
-            && let Some(record) = self.record.as_deref().cloned()
-        {
-            let decided = orpar::decide(rt, &record, budget, &mut self.store);
-            if decided.is_some() {
-                self.record = None;
+        if self.search.is_none() {
+            if let Some(record) = self.record.as_deref().cloned() {
+                let decided = orpar::decide(rt, &record, budget, &mut self.store);
+                if decided.is_some() {
+                    self.record = None;
+                }
+                return decided;
             }
-            return decided;
         }
         match self.seek(rt, query, budget) {
             Found::Paused => {
-                if matches!(mode, Mode::Quantum(_))
-                    && let Some(search) = self.search.as_mut()
-                {
-                    orpar::offer_parts(rt, search, &self.store, &mut self.record, Kind::First, self.base);
+                if matches!(mode, Mode::Quantum(_)) {
+                    if let Some(search) = self.search.as_mut() {
+                        orpar::offer_parts(rt, search, &self.store, &mut self.record, Kind::First, self.base);
+                    }
                 }
                 None
             }
@@ -890,13 +890,14 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         // R-SEND-GONE (v0.13): a send on a send end of a channel that no task can
                         // receive from, decided from the books at this moment. A send on `c`
                         // itself is never on an abandoned channel: the sender holds `c`.
-                        if end.is_some()
-                            && let Some(holders) = &rt.holders
-                            && lock(&holders.books).decide_send(&task.path, id)
-                        {
-                            drop(inner);
-                            drop(guard);
-                            return raise(task, rt, ErrorValue::Closed);
+                        if end.is_some() {
+                            if let Some(holders) = &rt.holders {
+                                if lock(&holders.books).decide_send(&task.path, id) {
+                                    drop(inner);
+                                    drop(guard);
+                                    return raise(task, rt, ErrorValue::Closed);
+                                }
+                            }
                         }
                         if inner.queue.len() < chan.capacity {
                             // R-SEND; the message enables the wake of one receiver. The
@@ -1406,17 +1407,17 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         Found::Paused => {
                             // Workers that wait take over parts of the tree, on a turn of
                             // the machine's own scheduler.
-                            if matches!(mode, Mode::Quantum(_))
-                                && let Some(search) = task.search.as_mut()
-                            {
-                                orpar::offer_parts(
-                                    rt,
-                                    search,
-                                    &task.store,
-                                    &mut task.record,
-                                    Kind::All(*template),
-                                    base,
-                                );
+                            if matches!(mode, Mode::Quantum(_)) {
+                                if let Some(search) = task.search.as_mut() {
+                                    orpar::offer_parts(
+                                        rt,
+                                        search,
+                                        &task.store,
+                                        &mut task.record,
+                                        Kind::All(*template),
+                                        base,
+                                    );
+                                }
                             }
                             continue;
                         }

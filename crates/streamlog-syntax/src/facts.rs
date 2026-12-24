@@ -75,9 +75,8 @@ fn pieces(text: &str, parts: usize) -> Vec<&str> {
     let size = text.len().div_ceil(parts).max(1);
     let mut pieces = Vec::with_capacity(parts);
     let mut rest = text;
-    while rest.len() > size
-        && let Some(end) = rest.as_bytes()[size..].iter().position(|b| *b == b'\n')
-    {
+    while rest.len() > size {
+        let Some(end) = rest.as_bytes()[size..].iter().position(|b| *b == b'\n') else { break };
         let (piece, after) = rest.split_at(size + end + 1);
         pieces.push(piece);
         rest = after;

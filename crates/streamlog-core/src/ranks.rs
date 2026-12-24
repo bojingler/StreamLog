@@ -390,10 +390,10 @@ impl<'a> Seen<'a> {
 
     /// The number of the term, a new one if it was not met before.
     fn number(&mut self, t: &'a Term) -> u32 {
-        if let Some((last, number)) = self.last
-            && same(last, t)
-        {
-            return number;
+        if let Some((last, number)) = self.last {
+            if same(last, t) {
+                return number;
+            }
         }
         let hash = hash(self.seed, t);
         let mask = self.places.len() - 1;

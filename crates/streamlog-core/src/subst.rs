@@ -285,11 +285,11 @@ fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
         match step {
             Step::Visit(t) => match walk(t, bindings) {
                 t @ (Term::Ctor(_, args) | Term::Tup(args)) if !t.is_ground() => {
-                    if !parts.enter_bound(t, || ())
-                        && let Some(v) = known.get(&(args.as_ptr() as usize))
-                    {
-                        built.push(v.clone());
-                        continue;
+                    if !parts.enter_bound(t, || ()) {
+                        if let Some(v) = known.get(&(args.as_ptr() as usize)) {
+                            built.push(v.clone());
+                            continue;
+                        }
                     }
                     steps.push(Step::Build(t));
                     steps.extend(args.iter().rev().map(Step::Visit));

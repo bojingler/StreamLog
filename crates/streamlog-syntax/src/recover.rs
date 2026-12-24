@@ -108,14 +108,13 @@ fn read(src: &str, syntax: Syntax, file: u32) -> Read {
                 let (next, sure) = next_item(&p, &tokens, from, at, syntax);
                 // An item of the formal syntax ends where it cannot go on, so what stands behind it on
                 // its line may be the rest of it.
-                if let Some((begin, place)) = last.take()
-                    && syntax == Syntax::Formal
-                    && start.col > 1
-                {
-                    let keep = prog.extents.iter().take_while(|e| e.0 != place).count();
-                    prog.extents.truncate(keep);
-                    prog.items.truncate(keep);
-                    from = begin;
+                if let Some((begin, place)) = last.take() {
+                    if syntax == Syntax::Formal && start.col > 1 {
+                        let keep = prog.extents.iter().take_while(|e| e.0 != place).count();
+                        prog.extents.truncate(keep);
+                        prog.items.truncate(keep);
+                        from = begin;
+                    }
                 }
                 unread.push((from, next));
                 p.go_on_at(next);

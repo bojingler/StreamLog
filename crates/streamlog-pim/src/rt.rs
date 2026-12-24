@@ -1718,26 +1718,26 @@ impl Shared {
         }
         // Backpressure: an output waits while the host has too many unread ones. It holds
         // no other lock here, and a stop ends the wait.
-        if let Some(max) = self.config.max_pending
-            && output
-        {
-            if events.pending.len() > max && self.my_lane().is_some_and(|lane| !lane.is_empty()) {
-                // This worker is held up: another takes what waits in its lane.
-                drop(events);
-                self.call();
-                events = lock(&self.events);
-            }
-            if events.pending.len() > max && events.awaited > 0 {
-                self.events_ready.notify_all();
-            }
-            while events.pending.len() > max && !self.stopping.load(Ordering::SeqCst) {
-                events.held_up += 1;
-                events = self
-                    .events_taken
-                    .wait_timeout(events, Duration::from_millis(20))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
-                events.held_up -= 1;
+        if let Some(max) = self.config.max_pending {
+            if output {
+                if events.pending.len() > max && self.my_lane().is_some_and(|lane| !lane.is_empty()) {
+                    // This worker is held up: another takes what waits in its lane.
+                    drop(events);
+                    self.call();
+                    events = lock(&self.events);
+                }
+                if events.pending.len() > max && events.awaited > 0 {
+                    self.events_ready.notify_all();
+                }
+                while events.pending.len() > max && !self.stopping.load(Ordering::SeqCst) {
+                    events.held_up += 1;
+                    events = self
+                        .events_taken
+                        .wait_timeout(events, Duration::from_millis(20))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                    events.held_up -= 1;
+                }
             }
         }
         self.shown(events);

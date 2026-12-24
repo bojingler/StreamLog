@@ -862,10 +862,10 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 out.diagnostic(&format!("streamlog: {diagnostic}\n"));
             }
             told = diagnostics.len();
-            if ended.is_none()
-                && let Some(by) = streamlog_signal::asked()
-            {
-                ended = Some((by, machine.interrupt()));
+            if ended.is_none() {
+                if let Some(by) = streamlog_signal::asked() {
+                    ended = Some((by, machine.interrupt()));
+                }
             }
             // Nothing to show at the moment: what was held back is shown.
             if !machine.event_soon() {

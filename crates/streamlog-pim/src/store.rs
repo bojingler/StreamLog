@@ -795,10 +795,10 @@ impl Store {
                 }
                 View::Int(_) | View::Val(_) | View::Cap(_) => {}
                 View::Code(id, base) => {
-                    if let CTerm::Ctor(_, args) = code.term(id)
-                        && !met.again(|| (id, base))
-                    {
-                        stack.extend(args.iter().rev().map(|a| Tm::Code(*a, base)));
+                    if let CTerm::Ctor(_, args) = code.term(id) {
+                        if !met.again(|| (id, base)) {
+                            stack.extend(args.iter().rev().map(|a| Tm::Code(*a, base)));
+                        }
                     }
                 }
             }

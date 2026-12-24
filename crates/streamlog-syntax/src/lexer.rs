@@ -330,11 +330,11 @@ pub(crate) fn lex_all(src: &str, file: u32) -> (Vec<Token>, Vec<Diag>) {
             }
             i = i.max(from + 1);
         }
-        if let Some(last) = (start..rest).rev().find(|i| !chars[*i].is_whitespace())
-            && chars[last] == '.'
-        {
-            let at = |i: usize| Pos { col: (i - start) as u32 + 1, ..pos };
-            out.push(Token { tok: Tok::Dot, pos: at(last), end: at(last + 1) });
+        if let Some(last) = (start..rest).rev().find(|i| !chars[*i].is_whitespace()) {
+            if chars[last] == '.' {
+                let at = |i: usize| Pos { col: (i - start) as u32 + 1, ..pos };
+                out.push(Token { tok: Tok::Dot, pos: at(last), end: at(last + 1) });
+            }
         }
         (start, line) = (line_end, line + 1);
     }
