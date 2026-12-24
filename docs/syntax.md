@@ -1818,9 +1818,10 @@ component's own, and on `xpu` those of its devices that computed some of them, s
 Engine). It says `computed on the host, from the bits of its first matrix` if no product had
 enough bits for a device. It is a component of one binary predicate whose recursive
 clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)`, or
-`p(x, z) :- p(x, y), p(y, z)`, with 64 to 65,536 constants. The other atom, `e(y, z)`, may be one
-like `road(y, open, w, z)`, with constants, with columns that nothing else reads and in any order, and with tests on
-its variables, `y` and `z` among them; a test on `x` in the first form, or on `z` in the mirror, keeps the joins. It begins with joins and goes over
+`p(x, z) :- p(x, y), p(y, z)`, or, since `1.0.0-beta.4`, `p(x, z) :- e(x, u), p(u, v), f(v, z)`, as for the
+same generation; with 64 to 65,536 constants. Since then too an atom beside `p` may be one like
+`road(y, open, w, z)`, with constants, with columns that nothing else reads and in any order, and with tests on
+its own variables. A test that compares variables of two atoms keeps the joins. It begins with joins and goes over
 between two rounds, as soon as the next joins would go through about as many rows as such a matrix has
 elements; so the closure of a graph with few arcs goes over once many pairs are derived (until
 `1.0.0-beta.2`: after the first round or never, with 256 to 16,384 constants, and only if one pair

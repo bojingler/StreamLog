@@ -289,6 +289,45 @@ impl Sum {
         });
     }
 
+    /// Counts the bits of the rows that something was added to; how many there are.
+    pub fn count(&mut self) -> usize {
+        let elements = self.filled() * self.bits.w;
+        let w = self.bits.w.max(1);
+        by_rows(&mut self.bits, None, &mut self.counts, elements, |_, rows, _, counts| {
+            for (row, added) in rows.chunks_exact(w).zip(counts).filter(|(_, count)| **count > 0) {
+                *added = count(row);
+            }
+        });
+        self.counts.iter().sum::<u64>() as usize
+    }
+
+    /// Adds the product of `a`, which has `ones` bits, and a matrix with few of them.
+    pub fn add_listed(&mut self, a: &Sum, ones: usize, b: &List) {
+        let w = self.bits.w.max(1);
+        // Each bit of the product is a place somewhere in a row, and no element looked at in order.
+        let looked = ones.saturating_mul(b.places.len()) / self.bits.n.max(1);
+        let elements = (ones + looked).saturating_mul(ELEMENTS);
+        by_rows(&mut self.bits, None, &mut self.counts, elements, |first, rows, _, counts| {
+            for (i, (out, count)) in rows.chunks_exact_mut(w).zip(counts).enumerate() {
+                for j in a.places(first + i).flat_map(|k| b.row(k)) {
+                    out[j / 32] |= 1 << (j % 32);
+                    *count = 1;
+                }
+            }
+        });
+    }
+
+    /// The rows that a join finds which meets the pair `(i, j)` `left[i] · right[j]` times, over all bits.
+    pub fn joined(&self, left: &[u64], right: &[u64]) -> u64 {
+        let ones = self.counts.iter().sum::<u64>() as usize;
+        let rows = self.bits.n.div_ceil(parts_for(ones)).max(1);
+        let sums = at_once(left.chunks(rows).enumerate(), |(k, left)| {
+            let of = |i: usize| self.places(i).map(|j| right[j]).sum::<u64>();
+            left.iter().enumerate().filter(|(_, l)| **l > 0).map(|(i, l)| l * of(k * rows + i)).sum::<u64>()
+        });
+        sums.into_iter().sum()
+    }
+
     /// Takes out of the sum the bits that `known` has, and adds the others to `known`.
     pub fn settle(&mut self, known: &mut Bits) {
         let elements = 2 * self.filled() * self.bits.w;
@@ -489,16 +528,28 @@ mod tests {
                 let mut product = vec![0; x.data.len()];
                 crate::device::product_rows(&x.data, &y.data, n, 0, &mut product);
                 let (x, y) = (Sum::of(x), Sum::of(y));
+                let (left, right) = ((0..n as u64).map(|i| i % 5), (0..n as u64).map(|j| j % 7));
+                let met = a.1.iter().map(|&(i, j)| (i as u64 % 5) * (j as u64 % 7)).sum::<u64>();
+                assert_eq!(x.joined(&left.collect::<Vec<_>>(), &right.collect::<Vec<_>>()), met, "{what}");
+                let listed = List::of(n, b.1.iter().copied());
                 let there = new.bits.data.clone();
                 let mut sum = new;
-                for from_list in [true, false] {
-                    if from_list {
-                        sum.add_product(|i| list.row(i), a.1.len(), &y);
-                    } else {
-                        sum.add_product(|i| x.places(i), a.1.len(), &y);
+                for way in 0..3 {
+                    match way {
+                        0 => sum.add_product(|i| list.row(i), a.1.len(), &y),
+                        1 => sum.add_product(|i| x.places(i), a.1.len(), &y),
+                        _ => sum.add_listed(&x, a.1.len(), &listed),
+                    }
+                    if way > 0 {
+                        let mut counted = Sum {
+                            bits: Bits { data: sum.bits.data.clone(), ..sum.bits },
+                            counts: sum.counts.clone(),
+                        };
+                        assert_eq!(counted.count() as u64, sum.bits.rows().iter().sum::<u64>(), "{what}");
+                        assert_eq!(counted.counts, sum.bits.rows(), "{what}");
                     }
                     let found = sum.bits.data.iter().copied();
-                    let there = if from_list { &there[..] } else { &vec![0; there.len()] };
+                    let there = if way == 0 { &there[..] } else { &vec![0; there.len()] };
                     assert!(found.eq(product.iter().zip(there).map(|(c, d)| c | d)), "{what}");
                     let mut nothing = Bits::empty(n);
                     sum.settle(&mut nothing);

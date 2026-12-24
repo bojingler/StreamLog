@@ -132,10 +132,10 @@ How to restructure:
   binds its join variable. A closure of a binary relation with 64 to 65,536
   constants goes over from joins to products of bit matrices as soon as it derives many
   pairs: the plan says `dense, n = …`, after which round, and the device of the products. Keep such a
-  recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
-  p(x, y), p(y, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
+  recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, `p(x, z) :-
+  p(x, y), p(y, z)`, or `p(x, z) :- e(x, u), p(u, v), f(v, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
   columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`); two atoms
-  there, or a test that compares `x` with `z`, keep the joins, so give two atoms a predicate of their own.
+  on one side, or a test that compares variables of two atoms, keep the joins, so give two atoms a predicate of their own.
   The answers are the same either way, and the columns may be constants of a data type,
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the

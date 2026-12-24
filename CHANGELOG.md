@@ -24,6 +24,10 @@ the commit message and in this file as it stood at that commit.
   the rounds and the inferences are those of the joins. Over 5,000 places and 16,000 roads with a state and a length
   (20 million pairs) the whole program took 0.2 s instead of 1.1 to 1.45 on `cores` of an M4 Max, and 0.25 instead of 1.0
   on `metal`.
+- **The same generation goes over to bit matrices as well**: a recursive clause with the predicate between two atoms, as in
+  `sg(X, Y) :- up(X, U), sg(U, V), down(V, Y)`, is two products in a row. Over 10,000 constants and 20,000 random pairs (63
+  million rows, 255 million inferences) the whole program took 0.8 to 1.0 s instead of 3.8 to 4.0 on `cores` of an M4 Max, and
+  5 GiB of memory instead of 13.
 
 Version `1.0.0-beta.3` (2026-12-24) changes nothing in the language: every program means what it meant. It is about speed
 and memory, and mends three faults. One thing may be noticed: a program with more than one possible trace may show another one

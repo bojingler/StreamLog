@@ -711,7 +711,11 @@ fn dense_shapes_of_atoms() -> Vec<(&'static str, Vec<Rule>)> {
         head: atom("p", &[v(0), v(2)]),
         body: [rest, vec![atom("p", &[v(1), v(2)])]].concat(),
     };
+    // `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with u and v as 1 and 4.
+    let both = |body: Vec<Atom>| Rule { head: atom("p", &[v(0), v(2)]), body };
+    let within = || atom("p", &[v(1), v(4)]);
     let e = |x, y| atom("e", &[v(x), v(y)]);
+    let f = |x, y| atom("f", &[v(x), v(y)]);
     let g = |x, w, y| atom("g", &[x, w, y]);
     let ne = |a, b| atom("ord::ne", &[a, b]);
     vec![
@@ -729,6 +733,15 @@ fn dense_shapes_of_atoms() -> Vec<(&'static str, Vec<Rule>)> {
             "twice the same relation",
             vec![base(), right(vec![e(1, 2)]), right(vec![e(2, 1)]), left(vec![e(0, 1)])],
         ),
+        ("both", vec![base(), both(vec![e(0, 1), within(), f(4, 2)])]),
+        ("both, the same generation", vec![base(), both(vec![e(1, 0), within(), e(4, 2)])]),
+        ("both, in another order", vec![base(), both(vec![f(4, 2), within(), e(0, 1), ne(v(4), v(2))])]),
+        (
+            "both, a third column",
+            vec![base(), both(vec![g(v(0), v(3), v(1)), within(), g(v(2), v(5), v(4)), ne(v(5), c(1))])],
+        ),
+        ("both and one side", vec![base(), both(vec![e(0, 1), within(), f(4, 2)]), right(vec![f(1, 2)])]),
+        ("both, a constant", vec![base(), both(vec![g(v(0), c(1), v(1)), within(), g(v(4), c(0), v(2))])]),
         ("no pair", vec![base(), right(vec![e(1, 2), atom("ord::lt", &[v(1), v(1)])])]),
     ]
 }
@@ -759,7 +772,7 @@ fn the_dense_plan_gives_what_the_joins_give() {
         for percent in [3, 20, 60] {
             // An atom's pairs are made before the products, which the first shapes try at all sizes.
             let few = n <= 33 && percent <= 20;
-            for (what, rules) in &shapes[..if few { shapes.len() } else { plain }] {
+            for (at, (what, rules)) in shapes[..if few { shapes.len() } else { plain }].iter().enumerate() {
                 let (b, e, f) =
                     (random(rng, n, percent / 2 + 1), random(rng, n, percent), random(rng, n, percent));
                 fn as_refs(r: &[Vec<usize>]) -> Vec<&[usize]> {
@@ -793,7 +806,11 @@ fn the_dense_plan_gives_what_the_joins_give() {
                     let what = format!("{what}, {kind}");
                     let joins = Rules { dense: Dense::Never, ..dense.clone() };
                     let expected = evaluate(&Cpu, &joins).unwrap();
-                    assert_eq!(expected.rows(), naive(&joins).unwrap(), "{what}, n = {n}");
+                    // The definition goes through every combination of rows: small sizes hold the joins
+                    // to it, and the joins hold the products at all of them.
+                    if n <= 5 || at < plain && n <= 33 {
+                        assert_eq!(expected.rows(), naive(&joins).unwrap(), "{what}, n = {n}");
+                    }
                     for (device, found) in [
                         ("cpu", evaluate(&Cpu, dense)),
                         ("cores", evaluate(&Cores::with(3, 1), dense)),
@@ -831,6 +848,23 @@ fn the_dense_plan_gives_what_the_joins_give() {
         ("a constant beside it", p(v(0), v(2)), vec![p(v(0), c(1)), e(c(1), v(2))]),
         ("no variable in common", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(3), v(2))]),
         ("negated", p(v(0), v(1)), vec![p(v(0), v(1)), not("e", &[v(0), v(1)])]),
+        (
+            "both, a test across",
+            p(v(0), v(2)),
+            vec![e(v(0), v(1)), p(v(1), v(4)), e(v(4), v(2)), ne(v(1), v(4))],
+        ),
+        (
+            "both, a test of the ends",
+            p(v(0), v(2)),
+            vec![e(v(0), v(1)), p(v(1), v(4)), e(v(4), v(2)), ne(v(0), v(2))],
+        ),
+        (
+            "both, a third in common",
+            p(v(0), v(2)),
+            vec![atom("g", &[v(0), v(3), v(1)]), p(v(1), v(4)), atom("g", &[v(4), v(3), v(2)])],
+        ),
+        ("both on one side", p(v(0), v(2)), vec![e(v(0), v(1)), p(v(1), v(2)), e(v(3), v(1))]),
+        ("both ends meet", p(v(0), v(2)), vec![e(v(0), v(1)), p(v(1), v(0)), e(v(0), v(2))]),
     ] {
         let g: &[&[usize]] = &[&[0, 1, 2], &[1, 0, 2], &[2, 0, 1]];
         let tables: [(&str, usize, &[&[usize]]); 3] =
@@ -906,6 +940,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
         (3000, PATHS, PATHS),
         // One pair to begin with, and the relation multiplied decides.
         (450, 1, 9_000),
+        // Two relations that decide together, and neither alone.
+        (450, 1, 4_000),
         // So few pairs that the first rounds are work for the other site.
         (400, 2, 700),
         (500, 1, 900),
@@ -914,7 +950,11 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
     ] {
         let many = e > 100_000;
         let of_atoms = dense_shapes_of_atoms().into_iter().filter(|(what, _)| {
-            e < 1_000 && (what.ends_with("a constant") || what.ends_with("a third column"))
+            // Their atoms have no tests, which the count of fitting rows below does not know.
+            let of_an_atom = ["right, a constant", "left, a constant", "right, a third column"]
+                .contains(what)
+                || ["left, a third column", "both, a constant"].contains(what);
+            e < 1_000 && of_an_atom || e <= 4_000 && *what == "both"
         });
         let shapes = dense_shapes().into_iter().filter(|(what, _)| !many || what.contains("ight"));
         for (what, shape) in shapes.chain(of_atoms) {
@@ -965,10 +1005,14 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                         rules.tables[&atom.pred].iter().filter(fits).count() as f64
                     };
                     // By each recursive rule: what the next joins derive of a row, and the rows multiplied.
-                    let atoms = rules.rules[1..].iter().map(|rule| &rule.body);
-                    let by_rule = atoms.map(|body| match body.iter().find(|a| a.pred != Symbol::new("p")) {
-                        Some(other) => (of(other), of(other)),
-                        None => (2.0 * held, first),
+                    let by_rule = rules.rules[1..].iter().map(|rule| {
+                        let others = rule.body.iter().filter(|a| rules.tables.contains_key(&a.pred));
+                        match others.map(of).collect::<Vec<_>>()[..] {
+                            [] => (2.0 * held, first),
+                            [one] => (one, one),
+                            [one, two] => (one * two / dense.n as f64, one + two),
+                            _ => unreachable!("no rule of this test"),
+                        }
                     });
                     let (derived, multiplied) = by_rule.fold((0.0, 0.0), |s, r| (s.0 + r.0, s.1 + r.1));
                     let elements = (dense.n * dense.n.div_ceil(32)) as f64;
@@ -980,9 +1024,10 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                 at_once += usize::from(dense.from == 1);
                 moved += usize::from(!component.moves.is_empty());
                 // Of a relation with so few pairs every product is computed on the host. `p` itself
-                // may become dense.
-                let itself = what.starts_with("square") || what.starts_with("all three");
-                assert!(dense.products.is_empty() || e >= 9_000 || itself, "{what}, {device}: {dense:?}");
+                // may become dense, and so
+                // may the first of two products in a row.
+                let itself = ["square", "all three", "both,"].iter().any(|w| what.starts_with(w));
+                assert!(dense.products.is_empty() || e >= 4_000 || itself, "{what}, {device}: {dense:?}");
                 on_a_device += usize::from(!dense.products.is_empty());
             }
         }

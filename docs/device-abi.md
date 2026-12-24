@@ -265,21 +265,27 @@ not used.
 **When the dense plan begins** (since `1.0.0-beta.3`). A component that has the form begins with joins.
 After each round it compares: what is held times 8, plus 32 times the rows that the next joins would
 derive if the pairs were spread evenly, with the elements of a matrix of its constants, `n · w`. Once
-it is as much, or a relation that is multiplied has as many rows, the pairs become matrices and the
+it is as much, or the relations that are multiplied have as many rows, the pairs become matrices and the
 rounds go on as products, so that a closure of a graph with few arcs is not joined to its end. The
 rule looks at counts only, so a program always takes the same way. With fewer than 64 constants or
 more than 65,536 it stays with the joins, and also if the matrices would take more than half
 of the memory left.
 
-**The atoms that become a matrix.** In a recursive clause `p(x, z) :- p(x, y), e(…)` or its mirror the other atom
-may have constants, a variable twice, its columns in any order, further columns that nothing else reads, and tests
+**Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
+the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are
+counted, and the second takes them. A pair of the first product that several `u` give is met once there, where
+the joins meet it for each; the inferences are counted as theirs, `rows of E in column u · rows of F in row v` for each
+new pair `(u, v)`.
+
+**The atoms that become a matrix.** The atom beside `p`, or each of the two, may have constants, a variable twice, its columns in any order, further columns that nothing else reads, and tests
 on its own variables. Its pairs `(y, z)` are selected once, when the first round is done, by the same steps as in the
 joins, and sorted. A pair is held as often as the atom has rows for it: the joins derive that many rows with it, and so
 many are counted as inferences, while the matrix has one bit. If there is no memory for the pairs, the component stays
 with the joins.
 
 **Products from bits.** Where the first matrix has fewer bits than elements, a product is computed
-on the host: for each bit, a row of the second matrix is added to the result. Rows without bits are
+on the host: for each bit, a row of the second matrix is added to the result, or, in the second of two products in a row,
+the few bits of that row. Rows without bits are
 never looked at, so a round costs what it joins and what it writes, not the size of the matrix.
 If the relation of the component stands first in every recursive clause, all matrices are kept with rows and
 columns exchanged, so that the relation that stays the same, and mostly has few bits, stands first.
