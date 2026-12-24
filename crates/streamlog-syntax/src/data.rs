@@ -9,6 +9,7 @@
 //! a written row applies to them.
 
 use crate::ast::{STerm, STy};
+use crate::facts::{self, FileRows};
 use crate::lexer::{Diag, Pos, is_ident_continue, is_ident_start};
 use streamlog_core::Integer;
 
@@ -200,6 +201,20 @@ pub fn decode(bytes: &[u8], declared: Option<Encoding>) -> Result<(String, Encod
     Ok((text, encoding))
 }
 
+/// As [`decode`], for bytes that nobody else needs: a text in UTF-8 is not copied.
+pub fn decode_owned(
+    mut bytes: Vec<u8>,
+    declared: Option<Encoding>,
+) -> Result<(String, Encoding), DecodeError> {
+    if Encoding::of_mark(&bytes).is_none() && matches!(declared, None | Some(Encoding::Utf8)) {
+        match String::from_utf8(bytes) {
+            Ok(text) => return Ok((text, Encoding::Utf8)),
+            Err(e) => bytes = e.into_bytes(),
+        }
+    }
+    decode(&bytes, declared)
+}
+
 /// The text in `encoding`, with its byte order mark first if `mark`: what [`decode`] reads
 /// back as `text`.
 pub fn encode(text: &str, encoding: Encoding, mark: bool) -> Vec<u8> {
@@ -290,6 +305,11 @@ impl Format {
         }
     }
 
+    /// As [`Format::rows`], as the loader takes them.
+    pub fn table(self, text: &str, columns: &[Column], file: u32) -> Result<FileRows, Diag> {
+        facts::read(self, text, columns, file)
+    }
+
     /// The format a path's extension names: `.tsv` and `.tab` are tab-separated, `.json`
     /// is JSON, `.jsonl` and `.ndjson` are JSON Lines.
     pub fn of_path(path: &str) -> Option<Format> {
@@ -303,13 +323,31 @@ impl Format {
 /// row (a first cell that starts with one is written `\#`); a line may end in `\r\n`.
 pub fn tsv_rows(text: &str, columns: &[Column], file: u32) -> Result<Vec<Vec<STerm>>, Diag> {
     let mut rows = Vec::new();
+    tsv_lines(text, columns, file, |cells, pos| {
+        let cells = cells.iter().zip(columns).enumerate();
+        rows.push(cells.map(|(j, (cell, kind))| cell_term(cell, *kind, pos(j))).collect::<Result<_, _>>()?);
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+/// Gives `row` the cells of each row of a tab-separated text, as many as there are columns, with
+/// the place of each cell.
+pub(crate) fn tsv_lines(
+    text: &str,
+    columns: &[Column],
+    file: u32,
+    mut row: impl FnMut(&[&str], &dyn Fn(usize) -> Pos) -> Result<(), Diag>,
+) -> Result<(), Diag> {
+    let mut cells: Vec<&str> = Vec::with_capacity(columns.len());
     for (k, raw) in text.split('\n').enumerate() {
         let line = u32::try_from(k + 1).unwrap_or(u32::MAX);
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         if raw.is_empty() || raw.starts_with('#') {
             continue;
         }
-        let cells: Vec<&str> = raw.split('\t').collect();
+        cells.clear();
+        cells.extend(raw.split('\t'));
         if cells.len() != columns.len() {
             return Err(Diag::at(
                 Pos { line, col: 1, file },
@@ -320,16 +358,12 @@ pub fn tsv_rows(text: &str, columns: &[Column], file: u32) -> Result<Vec<Vec<STe
                 ),
             ));
         }
-        let mut col = 1u32;
-        let mut row = Vec::with_capacity(columns.len());
-        for (cell, kind) in cells.iter().zip(columns) {
-            row.push(cell_term(cell, *kind, Pos { line, col, file })?);
-            col =
-                col.saturating_add(u32::try_from(cell.chars().count()).unwrap_or(u32::MAX)).saturating_add(1);
-        }
-        rows.push(row);
+        row(&cells, &|j| {
+            let before = cells[..j].iter().map(|cell| cell.chars().count() + 1).sum::<usize>();
+            Pos { line, col: u32::try_from(before).unwrap_or(u32::MAX).saturating_add(1), file }
+        })?;
     }
-    Ok(rows)
+    Ok(())
 }
 
 /// How far the exponent of a decimal may reach, either way: `1e10000` is a number of ten

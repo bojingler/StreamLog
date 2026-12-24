@@ -1064,7 +1064,7 @@ impl Parser {
                             }
                         }
                         let source = self.table_source()?;
-                        SItem::Table { name, params, rows, source, file_rows: Vec::new(), pos }
+                        SItem::Table { name, params, rows, source, file_rows: Default::default(), pos }
                     }
                 }]);
             }

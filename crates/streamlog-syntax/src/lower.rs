@@ -5,10 +5,13 @@
 
 use crate::anon::{ANON, is_anonymous};
 use crate::ast::*;
+use crate::facts::{FileRows, Named, Piece};
 use crate::lexer::{Diag, Pos};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use streamlog_core::notation::{self, Arith, Cmp};
+use streamlog_core::threads::fill_parts;
 use streamlog_core::{
     Action, Actual, AggKind, Aggregate, Cap, DataDecl, Ends, Goal, Include, Mode, Msg, Name, Number,
     PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, Pole, PredKind, PredSig, Proc, ProcClause, ProcSig, Program,
@@ -895,6 +898,46 @@ pub fn lower(sp: &SProgram) -> Result<Program, Vec<Diag>> {
 /// Lowers a surface program, with the warnings about it besides the program: variables that
 /// occur only once (`crate::singletons`), in the order of the text.
 pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    let file_rows = sp.items.iter().map(|item| match item {
+        SItem::Table { file_rows, .. } => Some(FileRows::clone(file_rows)),
+        _ => None,
+    });
+    lower_with_rows(sp, file_rows.collect())
+}
+
+/// Puts the constants of data types into the rows of a file, where the places of their names stand
+/// (`crate::facts::Piece`): `constants` has each with a column it occurs in.
+fn put_constants(rows: &mut [Vec<Term>], constants: &[(usize, Term)]) {
+    let columns: BTreeSet<usize> = constants.iter().map(|(column, _)| *column).collect();
+    if columns.is_empty() {
+        return;
+    }
+    fill_parts(rows, |_, rows| {
+        for row in rows {
+            for &j in &columns {
+                let Term::Int(at) = &row[j] else { unreachable!("the reader put a place there") };
+                let at = at.small().and_then(|at| usize::try_from(at).ok()).expect("a place in a list");
+                row[j] = constants[at].1.clone();
+            }
+        }
+    });
+}
+
+/// Takes the rows read from files out of the program, for [`lower_with_rows`]: there may be
+/// millions, and they become the rows of the lowered program.
+pub(crate) fn take_rows(sp: &mut SProgram) -> Vec<Option<FileRows>> {
+    let taken = sp.items.iter_mut().map(|item| match item {
+        SItem::Table { file_rows, .. } => Some(Arc::unwrap_or_clone(std::mem::take(file_rows))),
+        _ => None,
+    });
+    taken.collect()
+}
+
+/// As [`lower_with_warnings`], with the rows that were read from the file of each item.
+pub(crate) fn lower_with_rows(
+    sp: &SProgram,
+    file_rows: Vec<Option<FileRows>>,
+) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut lo = Lower {
         prog: Program::empty(),
         data_arity: BTreeMap::new(),
@@ -1034,7 +1077,7 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
         }
     }
     // Table rows: constants only (§1.6).
-    for item in &sp.items {
+    for (item, file_rows) in sp.items.iter().zip(file_rows) {
         if let SItem::Table { name, rows, pos, .. } = item {
             let sym = Symbol::new(name);
             let Some(arity) = lo.prog.preds.get(&sym).map(|s| s.params.len()) else { continue };
@@ -1072,7 +1115,7 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                     Ok(())
                 })());
             }
-            if let SItem::Table { params, source: Some(source), file_rows, .. } = item {
+            if let SItem::Table { params, source: Some(source), .. } = item {
                 lo.prog.table_files.insert(
                     sym.clone(),
                     TableFile {
@@ -1083,32 +1126,30 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
                     },
                 );
                 // The rows of the file: the loader read each cell at its column's kind
-                // (`crate::data`), so a constant is all that is left to check, and the
-                // first wrong cell stops the table, with its place in the file.
+                // (`crate::facts`), so the constants of data types are all that is left to check.
+                // Each name is checked where it stands first, so the first wrong cell stops the
+                // table, with its place in the file.
                 attempt!((|| -> LResult<()> {
-                    for row in file_rows {
-                        let mut cells = Vec::with_capacity(row.len());
-                        for (cell, param) in row.iter().zip(params) {
-                            if let STerm::Ident(c, at) = cell {
-                                let (SParam::Val(_, ty) | SParam::Prom(ty)) = param;
-                                let STy::Named(tname, _, _) = ty else {
-                                    unreachable!("checked by the loader")
-                                };
-                                match lo.prog.ctor(&Symbol::new(c)) {
-                                    Some((decl, _, [])) if decl.name == Symbol::new(tname) => {}
-                                    _ => {
-                                        return Err(Diag::at(
-                                            *at,
-                                            format!(
-                                                "`{c}` is not a constant of the data type {tname}, the type of this column of `{name}`"
-                                            ),
-                                        ));
-                                    }
+                    for Piece { mut rows, names } in file_rows.into_iter().flat_map(|file| file.pieces) {
+                        let mut constants = Vec::with_capacity(names.len());
+                        for Named { column, name: c, pos: at } in names {
+                            let (SParam::Val(_, ty) | SParam::Prom(ty)) = &params[column];
+                            let STy::Named(tname, _, _) = ty else { unreachable!("checked by the loader") };
+                            match lo.prog.ctor(&Symbol::new(&c)) {
+                                Some((decl, _, [])) if decl.name == Symbol::new(tname) => {}
+                                _ => {
+                                    return Err(Diag::at(
+                                        at,
+                                        format!(
+                                            "`{c}` is not a constant of the data type {tname}, the type of this column of `{name}`"
+                                        ),
+                                    ));
                                 }
                             }
-                            cells.push(lo.term(cell, Ctx::Pure)?);
+                            constants.push((column, lo.term(&STerm::Ident(c, at), Ctx::Pure)?));
                         }
-                        lowered.push(cells);
+                        put_constants(&mut rows, &constants);
+                        lowered.append(&mut rows);
                     }
                     Ok(())
                 })());

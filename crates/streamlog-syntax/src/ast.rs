@@ -1,8 +1,10 @@
 //! Surface syntax tree: what a parser produces before names are resolved. Both front-ends
 //! build this tree; `lower` turns it into the core language.
 
+use crate::facts::FileRows;
 use crate::lexer::{Diag, Pos};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use streamlog_core::{AllKind, Ends, Integer, Pole};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -222,9 +224,9 @@ pub enum SItem {
         /// The file the table's other rows are read from, `from "…"` (docs/syntax.md,
         /// *Tables read from files*).
         source: Option<STableSource>,
-        /// The rows read from that file when the program is loaded (`crate::data`), as
-        /// terms whose positions are in the file.
-        file_rows: Vec<Vec<STerm>>,
+        /// The rows read from that file when the program is loaded. A copy of the item, for
+        /// the other files of the program or for another attempt, shares them.
+        file_rows: Arc<FileRows>,
         pos: Pos,
     },
     Proc {

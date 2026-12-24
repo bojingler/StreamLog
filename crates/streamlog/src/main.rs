@@ -101,6 +101,7 @@ mod test_host;
 mod write;
 
 use runs::{PimOptions, RunOptions, Stdio};
+use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -202,13 +203,13 @@ fn usage(why: &str) -> ExitCode {
 
 /// Reads, parses, elaborates and checks a program: what runs is the program of §1, with the
 /// operator notation of the source expanded. On failure the diagnostics have been printed.
-fn load_program(path: &str) -> Result<Program, ExitCode> {
+fn load_program(path: &str) -> Result<ManuallyDrop<Program>, ExitCode> {
     load_checked(path, false)
 }
 
 /// Loads, checks and elaborates a program; with `warn`, prints its warnings first
 /// (`streamlog check`).
-fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
+fn load_checked(path: &str, warn: bool) -> Result<ManuallyDrop<Program>, ExitCode> {
     load_source(path, None, warn).map(|(prog, _)| prog)
 }
 
@@ -218,11 +219,14 @@ const MOST_ERRORS: usize = 20;
 /// Loads, checks and elaborates a program, asked `query` if there is one (`streamlog
 /// query`): then also the variables of the query. With `warn`, prints the program's warnings
 /// first. Every message shows the line of the source it is about (`loading`).
+///
+/// A command loads one program and ends with it, so the program is never dropped: taking the
+/// rows of its tables apart, which may be millions, took longer than reading them.
 pub(crate) fn load_source(
     path: &str,
     query: Option<&str>,
     warn: bool,
-) -> Result<(Program, Vec<String>), ExitCode> {
+) -> Result<(ManuallyDrop<Program>, Vec<String>), ExitCode> {
     match loading::load(path, query, &mut loading::from_disk) {
         Ok(loaded) => {
             if warn {
@@ -230,7 +234,7 @@ pub(crate) fn load_source(
                     eprintln!("{}", w.shown());
                 }
             }
-            Ok((loaded.program, loaded.vars))
+            Ok((ManuallyDrop::new(loaded.program), loaded.vars))
         }
         Err(Failure::Unreadable(why)) => {
             eprintln!("streamlog: {why}");

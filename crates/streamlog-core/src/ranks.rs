@@ -17,7 +17,9 @@
 //! ranges one after the other are the order. The result is the same for every number of
 //! threads.
 
+use crate::hash::Seed;
 use crate::term::{Term, canon_cmp};
+use crate::threads::{at_once, in_parts, parts_for};
 use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
@@ -64,63 +66,18 @@ pub struct Ranks<'a> {
     pub codes: Vec<u32>,
 }
 
-/// The fewest cells a thread is started for: below that, starting it takes longer.
-const PART: usize = 1 << 15;
-
-/// The most threads one step is given. The work is reading memory, and more of them wait for
-/// it rather than for a core.
-const THREADS: usize = 32;
-
-/// The threads that are worth starting for so many items, of which each should have `least`.
-fn threads(items: usize, least: usize) -> usize {
-    if items < 2 * least {
-        return 1;
-    }
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    (items / least).min(cores).min(THREADS)
-}
-
-/// What `f` makes of each piece of work, in their order, each on a thread of its own: the
-/// first on this one.
-fn at_once<W: Send, R: Send>(work: impl IntoIterator<Item = W>, f: impl Fn(W) -> R + Sync) -> Vec<R> {
-    let mut work = work.into_iter();
-    let Some(first) = work.next() else { return Vec::new() };
-    std::thread::scope(|s| {
-        let f = &f;
-        let others: Vec<_> = work.map(|w| s.spawn(move || f(w))).collect();
-        let mut results = vec![f(first)];
-        for other in others {
-            results.push(other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
-        }
-        results
-    })
-}
-
-/// What `f` makes of parts of the items, in their order, on several threads if there are many
-/// items. `f` gets the place of the first item of its part.
-pub fn in_parts<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &[T]) -> R + Sync) -> Vec<R> {
-    let size = items.len().div_ceil(threads(items.len(), PART)).max(1);
-    at_once(items.chunks(size).enumerate(), |(k, part)| f(k * size, part))
-}
-
-/// As [`in_parts`], for items to be written: each thread gets a piece of them.
-pub fn fill_parts<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut [T]) -> R + Sync) -> Vec<R> {
-    let size = items.len().div_ceil(threads(items.len(), PART)).max(1);
-    at_once(items.chunks_mut(size).enumerate(), |(k, piece)| f(k * size, piece))
-}
-
 /// The constants of the cells, numbered in the canonical order. `None` if there are more
 /// constants than numbers of 32 bits, the largest of them left free.
 pub fn ranks<'a>(cells: &[Cells<'a>]) -> Option<Ranks<'a>> {
     let len = cells.iter().map(Cells::len).sum();
-    ranks_in(cells, threads(len, PART))
+    ranks_in(cells, parts_for(len))
 }
 
 fn ranks_in<'a>(cells: &[Cells<'a>], parts: usize) -> Option<Ranks<'a>> {
     let len: usize = cells.iter().map(Cells::len).sum();
     let size = len.div_ceil(parts.max(1)).max(1);
     let mut codes = vec![0u32; len];
-    let seed = std::hash::RandomState::new().hash_one(0u8);
+    let seed = Seed::default();
 
     // The distinct constants of each part; the codes are their numbers in the part for now.
     let found: Vec<Option<Vec<&'a Term>>> = at_once(codes.chunks_mut(size).enumerate(), |(k, codes)| {
@@ -417,7 +374,7 @@ fn same(a: &Term, b: &Term) -> bool {
 
 /// The distinct terms met so far, numbered as they came: a table with open addressing.
 struct Seen<'a> {
-    seed: u64,
+    seed: Seed,
     /// For each place the hash of a term and its number plus one, or zeros. The number of
     /// places is a power of two, and the term stands at the first free one from its hash on.
     places: Vec<(u32, u32)>,
@@ -427,7 +384,7 @@ struct Seen<'a> {
 }
 
 impl<'a> Seen<'a> {
-    fn new(seed: u64) -> Seen<'a> {
+    fn new(seed: Seed) -> Seen<'a> {
         Seen { seed, places: vec![(0, 0); 1 << 10], terms: Vec::new(), last: None }
     }
 
@@ -473,53 +430,15 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// The hash of a constant, equal for equal ones. The seed is another one in every call of
-/// [`ranks`], so nobody can write a file whose constants all fall on one place.
-fn hash(seed: u64, t: &Term) -> u32 {
-    let mut state = Mix(seed);
+/// The hash of a constant, equal for equal ones.
+fn hash(seed: Seed, t: &Term) -> u32 {
+    let mut state = seed.build_hasher();
     match t {
         Term::Int(n) if n.small().is_some() => state.write_i64(n.small().unwrap_or(0)),
         Term::Str(s) => state.write(s.as_bytes()),
         other => other.hash(&mut state),
     }
     (state.finish() >> 32) as u32
-}
-
-/// A hash that multiplies and folds, sixteen bytes at a time.
-struct Mix(u64);
-
-impl Mix {
-    fn fold(&mut self, a: u64, b: u64) {
-        let product = u128::from(self.0 ^ a ^ 0x9E37_79B9_7F4A_7C15) * u128::from(b ^ 0xD6E8_FEB8_6659_FD93);
-        self.0 = (product as u64 ^ (product >> 64) as u64).rotate_left(23) ^ a.wrapping_add(b);
-    }
-}
-
-impl Hasher for Mix {
-    fn write(&mut self, bytes: &[u8]) {
-        let word = |b: &[u8]| match b.first_chunk::<8>() {
-            Some(bytes) => u64::from_le_bytes(*bytes),
-            None => b.iter().rev().fold(0, |w, b| w << 8 | u64::from(*b)),
-        };
-        let mut chunks = bytes.chunks_exact(16);
-        for chunk in &mut chunks {
-            let (a, b) = chunk.split_at(8);
-            self.fold(word(a), word(b));
-        }
-        let rest = chunks.remainder();
-        let (a, b) = rest.split_at(rest.len().min(8));
-        self.fold(word(a), word(b) ^ (bytes.len() as u64) << 56);
-    }
-
-    fn write_i64(&mut self, n: i64) {
-        self.fold(n as u64, 0);
-    }
-
-    fn finish(&self) -> u64 {
-        let mut last = Mix(self.0);
-        last.fold(0, 0);
-        last.0
-    }
 }
 
 #[cfg(test)]
@@ -693,18 +612,5 @@ mod tests {
         expected.sort();
         expected.dedup();
         assert_eq!(ascending(rows), expected);
-    }
-
-    #[test]
-    fn parts_are_in_their_order() {
-        let items: Vec<usize> = (0..200_000).collect();
-        let parts = in_parts(&items, |start, part| (start, part.to_vec()));
-        assert!(parts.iter().all(|(start, part)| part.first() == Some(start)));
-        assert!(parts.into_iter().flat_map(|(_, part)| part).eq(items.iter().copied()));
-        let mut written = vec![0; items.len()];
-        fill_parts(&mut written, |start, piece| {
-            piece.iter_mut().enumerate().for_each(|(i, out)| *out = start + i);
-        });
-        assert_eq!(written, items);
     }
 }

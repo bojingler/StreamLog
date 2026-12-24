@@ -17,13 +17,14 @@
 
 use crate::Syntax;
 use crate::ast::{SInclude, SItem, SParam, SProgram};
-use crate::data::{Column, Encoding, Format, decode};
+use crate::data::{Column, Encoding, Format, decode_owned};
 use crate::kl1::read_kl1;
 use crate::lexer::{Diag, Pos, Tok, lex_all};
 use crate::parser::{finish, read_formal};
 use crate::query::ask;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use streamlog_core::{Spot, namespace};
 
 /// The modules of the standard library, written in StreamLog (`lib/` in the repository):
@@ -422,14 +423,14 @@ fn visit(
 }
 
 /// The declaration an item is, for the other files to see: a table without the rows read
-/// from its file, which no other file needs and which may be millions.
+/// from its file, which no other file needs.
 fn declaration(item: &SItem) -> Option<SItem> {
     if !is_declaration(item) {
         return None;
     }
     let mut item = item.clone();
     if let SItem::Table { file_rows, .. } = &mut item {
-        file_rows.clear();
+        *file_rows = Default::default();
     }
     Some(item)
 }
@@ -509,12 +510,12 @@ pub(crate) fn load_table(files: &mut [File], i: usize, k: usize, data: &mut Vec<
     };
     let file_name = full.display().to_string();
     let in_file = |d: Diag| Diag { file: Some(file_name.clone()), ..d };
-    let (text, _) = decode(&bytes, declared)
+    let (text, _) = decode_owned(bytes, declared)
         .map_err(|e| in_file(Diag::at(e.pos(file), format!("{} (byte {})", e.msg, e.offset))))?;
-    let rows = format.rows(&text, &columns, file).map_err(in_file)?;
+    let rows = format.table(&text, &columns, file).map_err(in_file)?;
     data.push(file_name);
     if let SItem::Table { file_rows, .. } = &mut files[i].prog.items[k] {
-        *file_rows = rows;
+        *file_rows = Arc::new(rows);
     }
     Ok(())
 }

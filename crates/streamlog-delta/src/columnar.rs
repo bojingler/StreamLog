@@ -41,7 +41,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
-use streamlog_core::ranks::{Cells, Ranks, in_parts, ranks};
+use streamlog_core::ranks::{Cells, Ranks, ranks};
+use streamlog_core::threads::in_parts;
 use streamlog_core::{Symbol, Term, canon_cmp};
 
 /// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two

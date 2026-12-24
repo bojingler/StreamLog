@@ -10,6 +10,7 @@ mod ast;
 mod clauses;
 mod coverage;
 pub mod data;
+mod facts;
 mod files;
 mod kl1;
 mod kl1_print;
@@ -148,8 +149,9 @@ pub fn load_with(
 ) -> LoadedWith {
     streamlog_core::deep(|| {
         let mut load = || {
-            let (surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
-            let (prog, warnings) = lower_with_warnings(&surface)
+            let (mut surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
+            let rows = lower::take_rows(&mut surface);
+            let (prog, warnings) = lower::lower_with_rows(&surface, rows)
                 .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
             let warnings = warnings.into_iter().map(|d| files::named(d, &names)).collect();
             Ok((prog, vars, warnings))

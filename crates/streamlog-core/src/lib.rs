@@ -7,6 +7,7 @@
 
 mod builtin;
 mod deep;
+pub mod hash;
 mod ids;
 mod infer;
 mod int;
@@ -19,6 +20,7 @@ mod rat;
 mod semantics;
 mod subst;
 mod term;
+pub mod threads;
 
 pub use builtin::{
     BUILTINS, Builtin, Completions, Kind, MEMBER, RESERVED_NAMESPACES, Slot, Small, builtin, cons,

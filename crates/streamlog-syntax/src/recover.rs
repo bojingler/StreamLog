@@ -297,7 +297,7 @@ fn read_all(
 fn without_rows(item: &mut SItem) {
     if let SItem::Table { source, file_rows, .. } = item {
         *source = None;
-        file_rows.clear();
+        *file_rows = Default::default();
     }
 }
 

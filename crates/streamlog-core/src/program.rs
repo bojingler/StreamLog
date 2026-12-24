@@ -3,6 +3,7 @@
 use crate::ids::{Name, Symbol, Var};
 use crate::proc::{Goal, Mapper, Proc, Query, Strip};
 use crate::term::{Ctor, Mode, ParamTy, Term, Ty};
+use crate::threads::in_parts;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
@@ -467,9 +468,12 @@ impl Program {
     /// `None` if it has none.
     pub fn stripped(&self) -> Option<Program> {
         struct Find(bool);
+        fn ascribed(t: &Term) -> bool {
+            t.any_subterm(true, |u| matches!(u, Term::Asc(_)))
+        }
         impl Mapper for Find {
             fn term(&mut self, t: &Term) -> Term {
-                self.0 |= t.any_subterm(true, |u| matches!(u, Term::Asc(_)));
+                self.0 |= ascribed(t);
                 t.clone()
             }
         }
@@ -481,10 +485,11 @@ impl Program {
         for c in self.proc_clauses.values().flatten() {
             c.body.map(&mut find);
         }
-        for t in self.tables.values().flatten().flatten() {
-            find.term(t);
-        }
-        if !find.0 {
+        // The rows of a table may be millions: looked at in parts, and none of them copied.
+        let in_rows = |rows: &Vec<Vec<Term>>| {
+            in_parts(rows, |_, rows| rows.iter().flatten().any(ascribed)).contains(&true)
+        };
+        if !find.0 && !self.tables.values().any(in_rows) {
             return None;
         }
         let mut out = Program::empty();

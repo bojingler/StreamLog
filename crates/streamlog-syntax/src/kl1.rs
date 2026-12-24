@@ -409,7 +409,7 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
                 }
             }
             let source = p.table_source()?;
-            Ok(vec![SItem::Table { name, params, rows, source, file_rows: Vec::new(), pos }])
+            Ok(vec![SItem::Table { name, params, rows, source, file_rows: Default::default(), pos }])
         }
         other => Err(Diag::at(
             kpos,

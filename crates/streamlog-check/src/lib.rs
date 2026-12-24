@@ -15,7 +15,7 @@ pub use typing::{
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use streamlog_core::ranks::in_parts;
+use streamlog_core::threads::in_parts;
 use streamlog_core::{
     Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty, Var,
     is_builtin_symbol, notation,

@@ -80,7 +80,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use streamlog_core::ranks::{Cells, fill_parts, in_parts};
+use streamlog_core::ranks::Cells;
+use streamlog_core::threads::{fill_parts, in_parts};
 use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
 
 /// The operation of an atom on an integer built-in with an output (§1.8): `ADD`, `SUB`,
