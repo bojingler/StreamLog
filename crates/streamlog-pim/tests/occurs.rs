@@ -88,6 +88,32 @@ cyc(r) :- (∃x:list(bit)) (∃v:list(bit)) x = cons(a, v) . v = cons(b, x) . ge
     );
 }
 
+/// The variable is itself an argument of the term, which the check sees at its first look: in an
+/// equation that puts the term together, there under another name, and where both sides are
+/// arguments of a call.
+#[test]
+fn a_variable_is_not_bound_to_a_term_directly_over_it() {
+    for (body, what) in [
+        ("x = cons(a, x) . gen(x)", "in one equation"),
+        ("(∃y:list(bit)) x = y . y = cons(a, x) . gen(x) . gen(y)", "under another name"),
+        (
+            "(∃y:list(bit)) y = x . x = cons(a, y) . gen(x) . gen(y)",
+            "under another name, the other way round",
+        ),
+        ("same(x, cons(a, x)) . gen(x)", "in a call"),
+        ("same(cons(a, x), x) . gen(x)", "in a call, the other way round"),
+    ] {
+        let preds = format!(
+            "pred same : −list(bit) × −list(bit)
+same(u, w) :- u = w . gen(u) . gen(w) . 0
+pred cyc : −list(bit)
+cyc(r) :- (∃x:list(bit)) {body} . r = nil . 0
+"
+        );
+        fails_at_once(&program(&preds, "cyc"), what);
+    }
+}
+
 #[test]
 fn a_mark_does_not_outlive_a_binding_it_relies_on() {
     // In the first clause of `q`, `v` is bound to `nil`, so the term of `c` is ground when

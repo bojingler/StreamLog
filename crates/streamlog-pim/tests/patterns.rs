@@ -110,6 +110,22 @@ fn a_local_variable_that_was_read_before_is_compared() {
     );
 }
 
+/// A term that was put together by the same clause at an earlier call is not the one of this call.
+#[test]
+fn the_same_pattern_of_an_earlier_call_is_taken_apart() {
+    answers(
+        "
+        :- pred step(+int, +t, -int).
+        step(0, S, X) :- S = two(X, _).
+        step(N, S, X) :- N > 0, S = two(K, L), W = two(K, L), step(N - 1, W, X).
+        :- pred p(-t).
+        p(leaf(X)) :- step(3, two(4, 9), X).
+        ",
+        "a term handed down",
+        "{leaf(4)}",
+    );
+}
+
 /// In the head the constructor chooses the clauses; further on in the body the pattern has to see that
 /// the term has another one with as many arguments.
 #[test]
@@ -128,6 +144,49 @@ fn another_constructor_does_not_fit() {
         "constructors with one argument each",
         "{leaf(1),leaf(3)}",
     );
+}
+
+/// A new variable that takes an unbound one is that variable from then on, whichever of the two is
+/// the older. Every variable is ground at the end of a body, by equations that would find the
+/// difference too, so what shows it is that a search fails before a call that never ends.
+#[test]
+fn a_new_variable_shares_the_unbound_one_that_it_takes() {
+    for (what, first, second, end) in [
+        (
+            "the new variable is the younger",
+            "T = two(A, B), T = two(C, D)",
+            "A = 1, B = 2, C = 5",
+            "T = two(A, B), T = two(C, D)",
+        ),
+        (
+            "the unbound one is bound through the new one",
+            "T = two(A, B), T = two(C, D)",
+            "C = 1, D = 2, A = 5",
+            "T = two(C, D), T = two(A, B)",
+        ),
+        (
+            "the new variable is the older",
+            "U = two(C, D), T = two(A, B), T = U",
+            "A = 1, B = 2, C = 5",
+            "T = two(A, B), T = U, U = two(C, D)",
+        ),
+    ] {
+        answers(
+            &format!(
+                "
+                :- pred forever(+int, -int).
+                forever(N, X) :- forever(N, X).
+                :- pred stuck(-int).
+                stuck(X) :- {first}, {second}, forever(1, X), {end}.
+                :- pred p(-t).
+                p(leaf(X)) :- stuck(X).
+                p(leaf(1)).
+                "
+            ),
+            what,
+            "{leaf(1)}",
+        );
+    }
 }
 
 /// An output pattern is put together, with a check whether the variable occurs in it, and found to
