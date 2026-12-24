@@ -1,8 +1,9 @@
 //! What the workers share: the resources (futures, channels, environment channels), the
-//! run queue, the census from which halting is detected, and the events of the run.
+//! shared run queue beside the workers' own ones, the census from which halting is detected,
+//! and the events of the run.
 //!
 //! **Where a task is.** A task is owned by exactly one place at a time: the worker that
-//! runs it, the run queue, the wait queue of the future or channel it is suspended on, the
+//! runs it, a run queue, the wait queue of the future or channel it is suspended on, the
 //! environment channel it is parked on (§5, F3), or the batcher while its `@gpu all`
 //! request is pending. Nothing else refers to it.
 //!
@@ -35,14 +36,16 @@
 //! takes its transition, R-GPU-ALL or R-GPU-FAIL, in its next turn.
 //!
 //! Lock order: a resource (several, in the order of their numbers) or an environment channel,
-//! then the books (`crate::holders`), then the census, then the events or the run queue, then
-//! the state of the batcher. No lock is taken in the other direction; the batcher delivers
-//! answers while it holds no lock.
+//! then the books (`crate::holders`), then the census, then the events or the shared run queue,
+//! then a worker's own queue (`crate::lanes`), then the state of the batcher. No lock is taken
+//! in the other direction; the batcher delivers answers while it holds no lock.
 
 use crate::Config;
 use crate::code::{CProc, Code, NodeId};
+use crate::lanes::{self, Elsewhere, Lane};
 use crate::orpar::{Job, Record};
-use crate::sync::{AtomicBool, AtomicU64, Condvar, Mutex, MutexGuard, Ordering, RwLock};
+use crate::sync::{AtomicBool, AtomicU64, Condvar, Latch, Lock, Mutex, MutexGuard, Ordering, fence};
+use crate::table::Table;
 use crate::task::{Status, Task};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, PoisonError, Weak};
@@ -51,9 +54,9 @@ use streamlog_core::{ErrorValue, FutState, Label, Outcome, Symbol, Term};
 use streamlog_delta::{Answer, Batcher, Delivery, Engine, Request};
 use streamlog_harness::{Entry, Query, SharedLog};
 
-/// Locks a mutex; a panic of another holder does not make the data unusable here.
-pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+/// Locks a `Mutex` or a `Latch`; a panic of another holder does not make the data unusable here.
+pub fn lock<L: Lock>(m: &L) -> L::Guard<'_> {
+    m.guard()
 }
 
 /// The same for a lock that every worker takes all the time and nobody holds for long: it tries
@@ -90,7 +93,7 @@ const SPINS: u32 = 200;
 pub struct Fut {
     pub id: u32,
     pub base: Symbol,
-    pub inner: Mutex<FutInner>,
+    pub inner: Latch<FutInner>,
 }
 
 pub struct FutInner {
@@ -103,7 +106,7 @@ pub struct Chan {
     pub id: u32,
     pub base: Symbol,
     pub capacity: usize,
-    pub inner: Mutex<ChanInner>,
+    pub inner: Latch<ChanInner>,
 }
 
 /// A message in a mailbox: a value and the futures whose write capabilities it carries
@@ -132,25 +135,6 @@ pub struct ChanInner {
 pub enum Resource {
     Fut(Arc<Fut>),
     Chan(Arc<Chan>),
-}
-
-/// The futures and channels by number (W5, `collect`): a slot is empty once its resource
-/// is collected, and its number is given to the next allocation. So a number is never
-/// above the largest live count, and the table does not grow over a long run.
-#[derive(Default)]
-pub struct Table {
-    pub slots: Vec<Option<Resource>>,
-    /// The numbers of the empty slots.
-    pub free: Vec<u32>,
-    /// The resources in the table.
-    pub live: usize,
-    /// When the live count reaches this, a collection is wanted.
-    pub collect_at: usize,
-    /// The collections made, the resources they freed, and the collections given up
-    /// because a task was between two places.
-    pub collections: u64,
-    pub freed: u64,
-    pub aborted: u64,
 }
 
 /// The tasks parked at a receive on one environment channel (F3), first-in first-out.
@@ -261,14 +245,16 @@ pub enum Work {
     Job(Box<Job>),
 }
 
-/// The run queue.
+/// The shared run queue. The tasks that workers make runnable go to their own ones
+/// ([`crate::lanes`]).
 #[derive(Default)]
 struct RunQueue {
     tasks: VecDeque<Box<Task>>,
     /// The jobs of or-parallel searches that no worker runs at the moment, oldest first.
     /// A worker takes one only when no task is waiting.
     jobs: VecDeque<Box<Job>>,
-    /// The workers that are in a turn.
+    /// The workers that are in a turn, or between two turns without having looked here. Only
+    /// they and the holder of this lock take tasks from the lanes.
     busy: usize,
 }
 
@@ -293,7 +279,7 @@ pub struct Shared {
     /// In a recorded run, how many steps each member of a group has taken that the failure of
     /// another member would have kept from it and that no other entry shows ([`Shared::did`]).
     pub effects: Mutex<BTreeMap<streamlog_core::TaskId, u32>>,
-    resources: RwLock<Table>,
+    resources: Table,
     /// A collection of the table is wanted (W5): no work is handed out, and the worker
     /// that ends the last turn collects (`Shared::next_work`).
     collect_wanted: AtomicBool,
@@ -310,8 +296,13 @@ pub struct Shared {
     events_ready: Condvar,
     /// The host took an event (`Config::max_pending`).
     events_taken: Condvar,
+    /// The run queues of the workers, by their numbers.
+    lanes: Vec<Lane>,
     queue: Mutex<RunQueue>,
-    /// The number of tasks on the run queue: written under its lock, read without it.
+    /// A sleeping worker has been called for the tasks in the lanes and has not looked yet: no
+    /// other need be called ([`Shared::call`]).
+    called: AtomicBool,
+    /// The number of tasks on the shared run queue: written under its lock, read without it.
     queued: AtomicU64,
     /// The workers waiting for work, and the jobs waiting for a worker: written under the
     /// lock of the run queue, read without it.
@@ -350,12 +341,14 @@ impl Shared {
         let tracking = code.tracking;
         let watching = tracking || code.nodes.iter().any(|n| matches!(n, CProc::Group(..)));
         let recording = config.recording;
+        let lanes = (0..config.workers.max(1)).map(|_| Lane::new()).collect();
         // Recorded runs name resources by number, and the controlled harness (no workers)
         // holds tasks itself: neither collects.
         let collect_at = match config.collect {
             Some(min) if !config.recording && config.workers > 0 => min.max(1),
             _ => usize::MAX,
         };
+        let resources = Table::new(config.workers, collect_at);
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -385,7 +378,7 @@ impl Shared {
                 counters: Mutex::new(crate::counters::Counters::default()),
                 allocations: Mutex::new(Vec::new()),
                 effects: Mutex::new(BTreeMap::new()),
-                resources: RwLock::new(Table { collect_at, ..Table::default() }),
+                resources,
                 collect_wanted: AtomicBool::new(false),
                 collecting: AtomicBool::new(false),
                 busy: watching.then(|| Mutex::new(std::collections::HashSet::new())),
@@ -399,6 +392,8 @@ impl Shared {
                 events: Mutex::new(Events::default()),
                 events_ready: Condvar::new(),
                 events_taken: Condvar::new(),
+                lanes,
+                called: AtomicBool::new(false),
                 queue: Mutex::new(RunQueue::default()),
                 queued: AtomicU64::new(0),
                 idle: AtomicU64::new(0),
@@ -427,19 +422,8 @@ impl Shared {
     /// A new resource, under the first free number (`collect`). Asks for a collection
     /// when the live count reaches the mark set by the last one.
     fn register(&self, make: impl FnOnce(u32) -> Resource) -> u32 {
-        let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
-        let id = match table.free.pop() {
-            Some(id) => id,
-            None => {
-                let id = u32::try_from(table.slots.len())
-                    .expect("fewer than 2^32 futures and channels are live at one time");
-                table.slots.push(None);
-                id
-            }
-        };
-        table.slots[id as usize] = Some(make(id));
-        table.live += 1;
-        if table.live >= table.collect_at {
+        let (id, full) = self.resources.enter(make);
+        if full {
             self.collect_wanted.store(true, Ordering::SeqCst);
         }
         id
@@ -448,8 +432,7 @@ impl Shared {
     /// The live futures and channels, the size of the table, the collections made and
     /// the resources they freed (for tests and reports).
     pub fn table_counts(&self) -> [u64; 4] {
-        let table = self.resources.read().unwrap_or_else(PoisonError::into_inner);
-        [table.live as u64, table.slots.len() as u64, table.collections, table.freed]
+        self.resources.counts()
     }
 
     /// R-NEWF: a fresh future, unresolved.
@@ -458,7 +441,7 @@ impl Shared {
             Resource::Fut(Arc::new(Fut {
                 id,
                 base: base.clone(),
-                inner: Mutex::new(FutInner { state: FutState::None, waiters: Vec::new() }),
+                inner: Latch::new(FutInner { state: FutState::None, waiters: Vec::new() }),
             }))
         })
     }
@@ -470,7 +453,7 @@ impl Shared {
                 id,
                 base: base.clone(),
                 capacity: capacity as usize,
-                inner: Mutex::new(ChanInner {
+                inner: Latch::new(ChanInner {
                     queue: VecDeque::new(),
                     mark: None,
                     receivers: VecDeque::new(),
@@ -482,13 +465,7 @@ impl Shared {
     }
 
     pub fn resource(&self, id: u32) -> Option<Resource> {
-        self.resources
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .slots
-            .get(id as usize)
-            .cloned()
-            .flatten()
+        self.resources.get(id)
     }
 
     pub fn future(&self, id: u32) -> Option<Arc<Fut>> {
@@ -506,14 +483,7 @@ impl Shared {
     }
 
     pub fn resources(&self) -> Vec<Resource> {
-        self.resources
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .slots
-            .iter()
-            .flatten()
-            .cloned()
-            .collect()
+        self.resources.iter().collect()
     }
 
     /// The resource `id` may get a waiter or a message (programs with ends, capabilities in
@@ -716,53 +686,145 @@ impl Shared {
 
     // -- the run queue -----------------------------------------------------------------
 
-    /// The physical dispatch: the task becomes available to the workers, at the back of
-    /// the queue (first-in first-out, so every runnable task is eventually scheduled: F2).
+    /// The physical dispatch: the task becomes available to the workers, at the back of a
+    /// queue (first-in first-out, so every runnable task is eventually scheduled: F2). A
+    /// worker's own queue, if a worker calls; the shared one otherwise.
     pub fn dispatch(&self, task: Box<Task>) {
-        let mut queue = lock_soon(&self.queue);
+        if let Some(lane) = self.my_lane() {
+            // The only task there may well be the next one of this worker.
+            if lane.push(task) > 1 || !lanes::may_defer() {
+                self.call();
+            }
+            return;
+        }
+        let mut queue = lock(&self.queue);
         queue.tasks.push_back(task);
         self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
         drop(queue);
         self.work.notify_one();
     }
 
+    /// The run queue of the calling thread, if it is one of the workers.
+    fn my_lane(&self) -> Option<&Lane> {
+        self.lanes.get(lanes::mine()?)
+    }
+
+    /// Calls a sleeping worker, if there is one, for tasks that were put into a lane before.
+    ///
+    /// Either this sees the sleeper (`idle`), or the sleeper, which counts itself before it
+    /// looks at the lanes for the last time, sees the task: the two fences allow no third
+    /// case. One call at a time is enough. The worker that comes takes the call back before
+    /// it looks, and calls the next one if it leaves tasks behind.
+    pub fn call(&self) {
+        fence(Ordering::SeqCst);
+        if self.idle.load(Ordering::SeqCst) > 0 && !self.called.swap(true, Ordering::SeqCst) {
+            // A worker that is about to sleep holds the lock until it does.
+            drop(lock(&self.queue));
+            self.work.notify_one();
+        }
+    }
+
+    /// The workers must do something other than to take the next task: the run is over, a
+    /// collection is wanted, or a run with a budget pauses. [`Shared::next_work`] sees to it.
+    fn is_interrupted(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+            || self.collect_wanted.load(Ordering::SeqCst)
+            || self.config.budget.is_some()
+                && (self.remaining.load(Ordering::SeqCst) == 0 || self.held.load(Ordering::SeqCst))
+    }
+
+    /// The task from another queue that is due before the worker's own ones, now and then
+    /// ([`lanes::elsewhere`]).
+    fn take_elsewhere(&self) -> Option<Box<Task>> {
+        match lanes::elsewhere(lanes::mine()?, self.lanes.len())? {
+            Elsewhere::Lane(other) => self.lanes[other].pop(),
+            Elsewhere::Shared if self.queued.load(Ordering::SeqCst) == 0 => None,
+            Elsewhere::Shared => self.take_shared(&mut lock(&self.queue)),
+        }
+    }
+
+    /// The task at the head of the shared queue.
+    fn take_shared(&self, queue: &mut RunQueue) -> Option<Box<Task>> {
+        let task = queue.tasks.pop_front()?;
+        self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+        Some(task)
+    }
+
+    /// A task from any queue: the shared one, the worker's own, then the others from the next
+    /// one on. Of another worker's tasks it takes the older half, and the first of them to
+    /// run. With the lock of the shared queue, so that no task moves while all are looked for.
+    fn take_any(&self, queue: &mut RunQueue) -> Option<Box<Task>> {
+        if let Some(task) = self.take_shared(queue) {
+            return Some(task);
+        }
+        let me = lanes::mine().filter(|&me| me < self.lanes.len())?;
+        if let Some(task) = self.lanes[me].pop() {
+            return Some(task);
+        }
+        for k in 1..self.lanes.len() {
+            let mut tasks = self.lanes[(me + k) % self.lanes.len()].half(64);
+            if let Some(task) = tasks.pop_front() {
+                self.lanes[me].append(tasks);
+                return Some(task);
+            }
+        }
+        None
+    }
+
     /// The task to run after `task` has used up its quantum, and is still runnable; `None`
     /// when the run is over. The worker stays in its turn.
     ///
-    /// If no task is waiting, the worker goes on with `task` and takes no lock: running it
-    /// again passes over no other task, so F2 holds as with the queue. A task dispatched
-    /// meanwhile is seen at the end of the quantum, so each worker goes on past it at most
-    /// once. Otherwise `task` goes to the back of the queue and the worker takes the head,
-    /// under one lock; the length of the queue is unchanged, so no waiting worker is woken.
+    /// If no task is waiting in the worker's lane or on the shared queue, it goes on with `task`
+    /// and takes no lock: running it again passes over no task that it has to serve, so F2 holds
+    /// as with the queue. Otherwise `task` goes to the back of the lane and the worker takes the
+    /// head, under one lock.
     pub fn requeue(&self, task: Box<Task>) -> Option<Work> {
-        if self.queued.load(Ordering::SeqCst) == 0
-            && !self.stopping.load(Ordering::SeqCst)
-            && !self.collect_wanted.load(Ordering::SeqCst)
-        {
-            return Some(Work::Task(task));
-        }
-        let mut queue = lock_soon(&self.queue);
-        queue.tasks.push_back(task);
-        if self.stopping.load(Ordering::SeqCst) {
+        let Some(lane) = self.my_lane() else {
+            // Only a worker has turns.
+            self.dispatch(task);
+            return self.next_work(true);
+        };
+        if self.is_interrupted() {
             // The task stays on the queue, where the report of the run finds it.
-            queue.busy -= 1;
-            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
-            return None;
+            lane.push(task);
+            return self.next_work(true);
         }
-        if self.collect_wanted.load(Ordering::SeqCst) {
-            // A collection is wanted: the task waits on the queue, the turn ends.
-            queue.busy -= 1;
-            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
-            drop(queue);
-            return self.next_work(false);
+        if let Some(other) = self.take_elsewhere() {
+            lane.push(task);
+            self.call();
+            return Some(Work::Task(other));
         }
-        queue.tasks.pop_front().map(Work::Task)
+        if lane.is_empty() {
+            if self.queued.load(Ordering::SeqCst) == 0 {
+                return Some(Work::Task(task));
+            }
+            let other = self.take_shared(&mut lock(&self.queue));
+            let Some(other) = other else { return Some(Work::Task(task)) };
+            lane.push(task);
+            return Some(Work::Task(other));
+        }
+        let (next, left) = lane.exchange(task);
+        if left {
+            self.call();
+        }
+        next.map(Work::Task)
     }
 
-    /// What to run next: the task at the head of the queue, or if there is none, the
-    /// oldest job of an or-parallel search; waits while there is neither. `None` when the
-    /// run is over. `after_turn`: the calling worker has just finished a turn.
+    /// What to run next: a task from the worker's own queue, or else from another one, or if
+    /// there is none, the oldest job of an or-parallel search; waits while there is neither.
+    /// `None` when the run is over. `after_turn`: the calling worker has just finished a turn.
     pub fn next_work(&self, after_turn: bool) -> Option<Work> {
+        if after_turn && !self.is_interrupted() {
+            // The way of a worker that has work, which takes only the lock of its own lane: it
+            // stays counted as busy.
+            let task = self.take_elsewhere().or_else(|| self.my_lane()?.pop());
+            if let Some(task) = task {
+                if self.my_lane().is_some_and(|lane| !lane.is_empty()) {
+                    self.call();
+                }
+                return Some(Work::Task(task));
+            }
+        }
         let mut queue = lock_soon(&self.queue);
         if after_turn {
             queue.busy -= 1;
@@ -790,16 +852,22 @@ impl Shared {
                 // The budget is spent: nothing is handed out until `resume`. The last
                 // worker to stop reports the pause, if work is left to do; with none left,
                 // the census decides whether the run waits or has halted, as without one.
-                let left = !queue.tasks.is_empty() || !queue.jobs.is_empty();
+                let left = self.tasks_waiting() || !queue.jobs.is_empty();
                 if queue.busy == 0 && left && !self.paused.swap(true, Ordering::SeqCst) {
                     self.report(Event::Paused);
                 }
                 queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
                 continue;
             }
-            if let Some(task) = queue.tasks.pop_front() {
+            // Whoever called for the tasks in the lanes has an answer now (`call`).
+            self.called.swap(false, Ordering::SeqCst);
+            fence(Ordering::SeqCst);
+            if let Some(task) = self.take_any(&mut queue) {
                 queue.busy += 1;
-                self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+                drop(queue);
+                if self.lanes.iter().any(|lane| !lane.is_empty()) {
+                    self.call();
+                }
                 return Some(Work::Task(task));
             }
             if let Some(job) = queue.jobs.pop_front() {
@@ -823,7 +891,12 @@ impl Shared {
                 continue;
             }
             self.idle.fetch_add(1, Ordering::SeqCst);
-            queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            // A task that was put into a lane since: its worker may not have seen that this one
+            // is idle (`call`).
+            fence(Ordering::SeqCst);
+            if self.lanes.iter().all(Lane::is_empty) {
+                queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            }
             self.idle.fetch_sub(1, Ordering::SeqCst);
         }
     }
@@ -958,7 +1031,7 @@ impl Shared {
     /// list of jobs: no task waits, every job on the list has a waiting worker to take it,
     /// and the run is not stopping. (Its owner may still want a part of it: `orpar::help`.)
     pub fn job_may_go_on(&self) -> bool {
-        self.queued.load(Ordering::SeqCst) == 0
+        !self.tasks_waiting()
             && self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst)
             && !self.stopping.load(Ordering::SeqCst)
             && !self.collect_wanted.load(Ordering::SeqCst)
@@ -987,8 +1060,7 @@ impl Shared {
             self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
             return (None, true);
         }
-        if let Some(task) = queue.tasks.pop_front() {
-            self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
+        if let Some(task) = self.take_any(&mut queue) {
             self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
             drop(queue);
             // One more job waits: a waiting worker may take it.
@@ -1035,9 +1107,9 @@ impl Shared {
         job
     }
 
-    /// Whether some task waits on the run queue.
+    /// Whether some task waits on a run queue.
     pub fn tasks_waiting(&self) -> bool {
-        self.queued.load(Ordering::SeqCst) > 0
+        self.queued.load(Ordering::SeqCst) > 0 || self.lanes.iter().any(|lane| !lane.is_empty())
     }
 
     // -- bulk queries ------------------------------------------------------------------
@@ -1131,8 +1203,7 @@ impl Shared {
         let min = self.config.collect.unwrap_or(usize::MAX).max(1);
         // `Some(0)`: a collection at every allocation (for tests).
         let every = self.config.collect == Some(0);
-        let slots = self.resources.read().unwrap_or_else(PoisonError::into_inner).slots.len();
-        let mut marks = crate::collect::Marks::new(slots);
+        let mut marks = crate::collect::Marks::new(self.resources.len());
         let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut task = |marks: &mut crate::collect::Marks, t: &Task| {
             seen.insert(t.id);
@@ -1182,6 +1253,9 @@ impl Shared {
             for t in &queue.tasks {
                 task(&mut marks, t);
             }
+            for lane in &self.lanes {
+                lane.with(|tasks| tasks.iter().for_each(|t| task(&mut marks, t)));
+            }
             for job in &queue.jobs {
                 job.visit(&mut marks);
             }
@@ -1192,9 +1266,7 @@ impl Shared {
         let live_tasks = self.counts.live.load(Ordering::SeqCst) as usize;
         if seen.len() != live_tasks {
             // A task was between two places: free nothing now, and try again later.
-            let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
-            table.collect_at = table.live.saturating_add(min);
-            table.aborted += 1;
+            self.resources.put_off(min);
             return;
         }
         // What the marked resources hold: the messages of a channel, the value of a future.
@@ -1221,21 +1293,9 @@ impl Shared {
                 None => {}
             }
         }
-        let mut freed = std::collections::HashSet::new();
-        let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
-        for (id, slot) in table.slots.iter_mut().enumerate() {
-            let id = id as u32;
-            if slot.is_some() && !marks.is_marked(id) {
-                *slot = None;
-                freed.insert(id);
-            }
-        }
-        table.free.extend(freed.iter().copied());
-        table.live -= freed.len();
-        table.collections += 1;
-        table.freed += freed.len() as u64;
-        table.collect_at = if every { table.live + 1 } else { table.live.saturating_mul(2).max(min) };
-        drop(table);
+        let next = |live: u64| if every { live + 1 } else { live.saturating_mul(2).max(min as u64) };
+        let freed = self.resources.sweep(|id| marks.is_marked(id), next);
+        let freed: std::collections::HashSet<u32> = freed.into_iter().collect();
         if let Some(busy) = &self.busy {
             lock(busy).retain(|id| !freed.contains(id));
         }
@@ -1262,6 +1322,9 @@ impl Shared {
             out.extend(lock(ext).parked.iter().map(|t| Remaining::of(t)));
         }
         out.extend(lock(&self.queue).tasks.iter().map(|t| Remaining::of(t)));
+        for lane in &self.lanes {
+            lane.with(|tasks| out.extend(tasks.iter().map(|t| Remaining::of(t))));
+        }
         if let Some(bulk) = &self.bulk {
             bulk.batcher.for_each_pending(|waiter| {
                 if let Waiter::Task(t) = waiter {
@@ -1442,6 +1505,12 @@ impl Shared {
         if let Some(max) = self.config.max_pending
             && output
         {
+            if events.pending.len() > max && self.my_lane().is_some_and(|lane| !lane.is_empty()) {
+                // This worker is held up: another takes what waits in its lane.
+                drop(events);
+                self.call();
+                events = lock(&self.events);
+            }
             while events.pending.len() > max && !self.stopping.load(Ordering::SeqCst) {
                 events = self
                     .events_taken
@@ -1474,15 +1543,13 @@ impl Shared {
         for (who, id, future) in lock(&self.allocations).iter() {
             out.push_str(&format!("alloc {who} {}{id}\n", if *future { "f" } else { "" }));
         }
-        let resources = self.resources.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for r in resources.slots.iter().flatten() {
-            if let Resource::Chan(c) = r {
+        for r in self.resources.iter() {
+            if let Resource::Chan(c) = &r {
                 for (who, send) in &lock(&c.inner).log {
                     out.push_str(&format!("chan {} {} {who}\n", c.id, if *send { "send" } else { "recv" }));
                 }
             }
         }
-        drop(resources);
         for (who, steps) in lock(&self.effects).iter() {
             out.push_str(&format!("member {who} {steps}\n"));
         }

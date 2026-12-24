@@ -309,7 +309,8 @@ thousand elements 1.051, 2.087 and 2.047 s (4.8 M and 2.4 M LIPS, 501,501 calls 
 - **The tree** gains up to four or eight workers, 1.7 times as fast as one on the M4 Max,
   2.2 times under Linux and 3.7 times under Windows, and loses beyond: on 128 workers under
   Linux its CPU time was 355 s against 3.0 s on one. Each task is short, and every spawn,
-  wait and resolved future goes through the one shared run queue, which is the suspect.
+  wait and resolved future went through one shared run queue. Each worker has had its own since
+  (CHANGELOG, *Unreleased*); the new times will follow with the next timed runs.
   The tree is one of the benchmarks of the engine work ahead ([ROADMAP](ROADMAP.md),
   *The beta period*, *Engines that scale*). A million tasks took about 1 GB at their peak.
 - **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its

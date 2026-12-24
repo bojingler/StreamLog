@@ -1,8 +1,9 @@
 //! PIM: the parallel runtime of StreamLog on the CPU, after the implementation contract of
 //! specification §5.
 //!
-//! A program is compiled once ([`code`]) and run by a fixed number of worker threads over
-//! one first-in first-out run queue ([`rt`]). Each task is a resumable interpreter state
+//! A program is compiled once ([`code`]) and run by a fixed number of worker threads ([`rt`]),
+//! each with a first-in first-out run queue of its own (`lanes`). Each task is a resumable
+//! interpreter state
 //! with its own binding store ([`task`], [`store`]); pure queries run on a trail-based
 //! depth-first engine ([`engine`]); `tabled all` and `@gpu all` read `ext(p)`, computed
 //! once at load by semi-naive iteration ([`tabled`]). A predicate whose extension depends
@@ -24,6 +25,7 @@ pub mod counters;
 pub mod engine;
 pub mod groups;
 pub mod holders;
+mod lanes;
 pub mod orpar;
 pub mod path;
 pub mod query;
@@ -32,6 +34,7 @@ pub mod report;
 pub mod rt;
 pub mod store;
 pub mod sync;
+mod table;
 pub mod tabled;
 pub mod task;
 
@@ -214,6 +217,7 @@ impl Drop for OnPanic<'_> {
 
 fn worker(rt: &Shared, index: u64) {
     let _guard = OnPanic(rt);
+    lanes::enter(index as usize);
     let mut rng = rt.config.jitter.map(|seed| (seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
     let quantum = rt.config.quantum.max(1);
     let counting = rt.config.counters;
@@ -241,7 +245,9 @@ fn worker(rt: &Shared, index: u64) {
                 }
                 granted => {
                     let mut left = granted;
+                    lanes::turn(true);
                     let ran = task::run_within(task, rt, Mode::Quantum(granted), &mut left);
+                    lanes::turn(false);
                     rt.refund(left);
                     if counting {
                         counters::count(|c| {

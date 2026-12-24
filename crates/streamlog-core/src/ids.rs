@@ -80,8 +80,12 @@ impl fmt::Debug for Var {
 /// represented as the path by which the task came to exist, which makes them independent
 /// of the schedule: R-PAR gives the two components the children `L` and `R`, and R-SPAWN
 /// gives the k-th task spawned by `i` the child `s<k>`.
+///
+/// The initial task's path is empty and `None`, no allocation. The parallel runtime gives the
+/// names of all futures and channels that identity, so a count of its holders would be written
+/// by every worker all the time. `None` comes before every path, as the empty one does.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TaskId(Arc<[u32]>);
+pub struct TaskId(Option<Arc<[u32]>>);
 
 impl TaskId {
     /// The step to the left component of R-PAR, in the list of steps an identity is made from.
@@ -94,10 +98,13 @@ impl TaskId {
     }
 
     pub fn root() -> Self {
-        TaskId(Arc::from([]))
+        TaskId(None)
+    }
+    fn steps(&self) -> &[u32] {
+        self.0.as_deref().unwrap_or_default()
     }
     fn child(&self, step: u32) -> Self {
-        self.0.iter().copied().chain([step]).collect()
+        self.steps().iter().copied().chain([step]).collect()
     }
     pub fn left(&self) -> Self {
         self.child(Self::LEFT)
@@ -113,14 +120,15 @@ impl TaskId {
 /// The task that these steps lead to from the initial one.
 impl FromIterator<u32> for TaskId {
     fn from_iter<I: IntoIterator<Item = u32>>(steps: I) -> Self {
-        TaskId(steps.into_iter().collect())
+        let mut steps = steps.into_iter().peekable();
+        TaskId(steps.peek().is_some().then(|| steps.collect()))
     }
 }
 
 impl fmt::Display for TaskId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("0")?;
-        for step in self.0.iter() {
+        for step in self.steps() {
             match step {
                 0 => f.write_str(".L")?,
                 1 => f.write_str(".R")?,
@@ -180,5 +188,19 @@ impl Supply {
         let id = self.0;
         self.0 += 1;
         id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_initial_task_is_the_empty_path_and_comes_first() {
+        assert_eq!(std::iter::empty().collect::<TaskId>(), TaskId::root());
+        assert_eq!(TaskId::root().to_string(), "0");
+        let first = TaskId::root().left();
+        assert!(TaskId::root() < first && first < first.left() && first.left() < TaskId::root().right());
+        assert_eq!(first.right().spawned(3).to_string(), "0.L.R.s3");
     }
 }

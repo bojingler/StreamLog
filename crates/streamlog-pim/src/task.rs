@@ -12,6 +12,7 @@ use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, Term
 use crate::engine::{Found, Search};
 use crate::groups::{self, Group};
 use crate::holders::{Occ, names_in};
+use crate::lanes;
 use crate::orpar::{self, Kind};
 use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
@@ -733,6 +734,12 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
         let node = code.node(task.node);
         if mode == Mode::Prefix && !matches!(node, CProc::NewFut { .. }) {
             return Ran::Yielded(task);
+        }
+        // A task that this worker made runnable waits in its lane: before a step that may
+        // take long, another worker is called for it.
+        let short = !matches!(node, CProc::Once(..) | CProc::If(..) | CProc::All { .. } | CProc::Group(..));
+        if lanes::overdue(short) {
+            rt.call();
         }
         match node {
             // R-END, or the return of a call: the continuation runs in the caller's frame.

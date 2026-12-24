@@ -618,10 +618,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by
   measured cost.
 - *The parallel runtime.* The hand-over of parts beyond 32 workers; a search that does not keep every
-  frame until it ends. The tree of tasks of `examples/` is one of the benchmarks, by the owner's decision of
-  2026-12-17: on the Linux machine it ran fastest on eight workers and took 355 s of CPU time on 128 for
-  3.2 s (`0.1.30`, README, *Speed*), and it has not been profiled. Fair work stealing only if a profile shows
-  the shared run queue as a limit again, and only in a form that keeps the scheduler fair.
+  frame until it ends. The tree of tasks of `examples/` stays one of the benchmarks: its workers no longer wait
+  for each other's locks, but all of them count the holders of the same names, which is the next suspect.
 - *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
   what each machine has and measures.
 

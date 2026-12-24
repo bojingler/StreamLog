@@ -29,6 +29,13 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   digit by digit in place of a sorting network (which took some 280 passes for ten million rows), prefix sums over
   blocks in place of 23 rounds of doubling, and a merge of their own. The kernels of a primitive are handed
   to the GPU together and waited for once. Their results are what they were, bit for bit.
+- **Every worker has a run queue of its own**, first-in first-out like the one queue that all shared before, and takes
+  from the others when its own is empty. So that the scheduler stays fair, a worker also serves another queue first
+  now and then. A task that sends and then waits hands the processor to the one it woke, without waking a thread. The
+  table of futures and channels has a lock for each entry instead of one for all, and the count of tasks, from which
+  halting is detected, has none. In the examples on 16 workers of an M4 Max, compared in turn while the machine was in
+  normal use: the ring 0.18 s instead of 0.70, no longer slower than on one worker, and the tree of 100,000 leaves
+  0.16 s instead of 0.51, no longer slower than on four.
 - **The CPU's evaluation of predicates with relation arguments reads only the rows it needs.** A call that knows the
   values of some columns read every row of the relation; it now reads the range that begins with them, or an index
   that is made at the first such call and grows with the relation. `examples/knowledge/exposure.kl1` with 512 hosts,

@@ -23,7 +23,7 @@
 //! next step.
 
 use crate::rt::{Resource, Shared, lock};
-use crate::sync::{AtomicBool, Mutex, Ordering};
+use crate::sync::{AtomicBool, Latch, Ordering};
 use crate::task::{Status, Task};
 use std::sync::{Arc, Weak};
 use streamlog_core::{ErrorValue, FutState};
@@ -35,7 +35,7 @@ pub struct Group {
     pub future: u32,
     /// Whether the group has a mark: read without the lock for the check at every step.
     pub marked: AtomicBool,
-    pub inner: Mutex<GroupInner>,
+    pub inner: Latch<GroupInner>,
 }
 
 pub struct GroupInner {
@@ -59,7 +59,7 @@ impl Group {
             parent: parent.as_ref().map(|(g, _)| Arc::clone(g)),
             future,
             marked: AtomicBool::new(false),
-            inner: Mutex::new(GroupInner { mark: None, members: 1, children: Vec::new() }),
+            inner: Latch::new(GroupInner { mark: None, members: 1, children: Vec::new() }),
         });
         if let Some((_, inner)) = parent {
             inner.members += 1;
