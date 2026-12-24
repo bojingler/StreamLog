@@ -183,7 +183,7 @@ accepts the length zero.
 
 | Primitive | Inputs | Result |
 | --- | --- | --- |
-| `upload`, `download` | A host array; a buffer and a length | Moves data between host and device |
+| `upload`, `download` | A host array; a buffer and a length | Moves data between host and device. A device whose buffers are memory of the process may take an array that the host gives away as it is (`upload_vec`, `upload_columns`), and give a buffer away (`download_vec`); by default these are copies |
 | `assemble` | Parts `(buffer, start, len)` | A new buffer: the ranges, one after the other |
 | `matches` | The store, a plan | One flag per pair of the plan: 1 if the row satisfies the pattern of the request |
 | `scan` | A buffer `x` of length `n` | The exclusive prefix sums `yᵢ = x₀ + … + xᵢ₋₁`, and the total, which must be below 2³² |
@@ -278,6 +278,11 @@ the same generation of a tree, adds `E · Δ · F` in a round: the first product
 counted, and the second takes them. A pair of the first product that several `u` give is met once there, where
 the joins meet it for each; the inferences are counted as theirs, `rows of E in column u · rows of F in row v` for each
 new pair `(u, v)`.
+
+**Ends that are to differ.** The same generation is mostly written with a test of the two ends, `x ≠ z`. The products of
+such rules are added up first, and the diagonal of the sum is cleared before those of the others follow. The joins do
+not count what the test refuses, so the pairs of a constant with itself that they would have met are counted from the bits
+and taken off the inferences. Any other test that compares variables of two atoms keeps the joins.
 
 **The atoms that become a matrix.** The atom beside `p`, or each of the two, may have constants, a variable twice, its columns in any order, further columns that nothing else reads, and tests
 on its own variables. Its pairs `(y, z)` are selected once, when the first round is done, by the same steps as in the

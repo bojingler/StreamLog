@@ -33,8 +33,10 @@
 //! Beside the memory the crate knows the other thing that a process takes from its machine:
 //! [`processors`], how many threads it can run at once.
 
+mod pages;
 mod processors;
 
+pub use pages::large_pages;
 pub use processors::processors;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -249,6 +251,8 @@ unsafe impl GlobalAlloc for Counting {
         let ptr = unsafe { System.alloc(layout) };
         if ptr.is_null() {
             shrink(layout.size());
+        } else if layout.size() >= pages::LARGE {
+            large_pages(ptr, layout.size());
         }
         ptr
     }
@@ -262,6 +266,8 @@ unsafe impl GlobalAlloc for Counting {
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if ptr.is_null() {
             shrink(layout.size());
+        } else if layout.size() >= pages::LARGE {
+            large_pages(ptr, layout.size());
         }
         ptr
     }

@@ -843,7 +843,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     // The engines that compute relation instances: the device's, and the CPU's, which is
     // the default and stands in for a device on a batch it fails.
     let engines: Vec<std::sync::Arc<dyn streamlog_delta::Engine>> =
-        config.engine.iter().cloned().chain([code.bulk_engine()]).collect();
+        config.engine.iter().cloned().chain([code.stand_in()]).collect();
     let mut machine = streamlog_pim::Machine::start(code, config);
     let trace = options.trace;
     let mut told = 0;

@@ -107,6 +107,14 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     let data = table(rng, n, 1, 1 << 20);
     same("download", seed, &data, &d.download(&up(&data)?, n)?)?;
     same("download of a prefix", seed, &data[..n / 2], &d.download(&up(&data)?, n / 2)?)?;
+    // ... of what the caller, or the device, needs no more
+    same("upload_vec", seed, &data, &d.download(&d.upload_vec(data.clone())?, n)?)?;
+    same("download_vec", seed, &data, &d.download_vec(up(&data)?, n)?)?;
+    same("download_vec of a prefix", seed, &data[..n / 2], &d.download_vec(up(&data)?, n / 2)?)?;
+    let halves = [&data[..n / 2], &[], &data[n / 2..], &data[..n / 3]];
+    let expected = halves.concat();
+    same("upload_columns", seed, &expected, &d.download(&d.upload_columns(&halves)?, expected.len())?)?;
+    same("upload_columns of nothing", seed, &[], &d.download(&d.upload_columns(&[])?, 0)?)?;
 
     // assemble: ranges of two buffers, empty ranges among them, and one range twice
     let (n, m) = (length(rng, most), length(rng, most));

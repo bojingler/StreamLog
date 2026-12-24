@@ -31,6 +31,7 @@
 //! row. Every request of a plan looks at one row at least.
 
 use std::collections::BTreeMap;
+use streamlog_core::threads::{at_once, fill_parts};
 
 /// The value that is no code.
 pub const NONE: u32 = u32::MAX;
@@ -110,6 +111,23 @@ pub trait Device: Send + Sync + 'static {
 
     /// The first `len` elements of the buffer.
     fn download(&self, buffer: &Self::Buffer, len: usize) -> Res<Vec<u32>>;
+
+    /// [`upload`](Device::upload) of what the caller needs no more. A device whose buffers are memory
+    /// of the process takes it as it is.
+    fn upload_vec(&self, data: Vec<u32>) -> Res<Self::Buffer> {
+        self.upload(&data)
+    }
+
+    /// The columns one after the other in a new buffer.
+    fn upload_columns(&self, columns: &[&[u32]]) -> Res<Self::Buffer> {
+        self.upload_vec(one_after_the_other(columns))
+    }
+
+    /// [`download`](Device::download) of a buffer that nobody needs any more. A device whose buffers
+    /// are memory of the process gives it away.
+    fn download_vec(&self, buffer: Self::Buffer, len: usize) -> Res<Vec<u32>> {
+        self.download(&buffer, len)
+    }
 
     /// The ranges put one after the other in a new buffer: of each part `(buffer, start,
     /// len)` the `len` elements from `start`. Because a table is stored column after
@@ -560,14 +578,11 @@ impl<D: Device> Multiplier for Together<'_, D> {
         need("product", b, n * w)?;
         // Whole rows for each: `n = 0` has none, and few rows not one for every device.
         let size = n.div_ceil(self.devices.len()).max(1) * w.max(1);
-        let parts = streamlog_core::threads::at_once(
-            a[..n * w].chunks(size).zip(&self.devices),
-            |(a, device)| -> Res<Vec<u32>> {
-                let rows = a.len() / w;
-                let c = device.product_of_rows(&device.upload(a)?, rows, &device.upload(&b[..n * w])?, n)?;
-                device.download(&c, a.len())
-            },
-        );
+        let parts = at_once(a[..n * w].chunks(size).zip(&self.devices), |(a, device)| -> Res<Vec<u32>> {
+            let rows = a.len() / w;
+            let c = device.product_of_rows(&device.upload(a)?, rows, &device.upload(&b[..n * w])?, n)?;
+            device.download(&c, a.len())
+        });
         Ok(parts.into_iter().collect::<Res<Vec<_>>>()?.concat())
     }
 }
@@ -599,6 +614,18 @@ pub struct WithProduct<D, M> {
     pub products: M,
 }
 
+/// The columns in one piece of memory, copied on several threads if they are long.
+fn one_after_the_other(columns: &[&[u32]]) -> Vec<u32> {
+    let mut all = vec![0; columns.iter().map(|c| c.len()).sum()];
+    let mut rest = all.as_mut_slice();
+    for column in columns {
+        let (here, after) = rest.split_at_mut(column.len());
+        fill_parts(here, |start, piece| piece.copy_from_slice(&column[start..start + piece.len()]));
+        rest = after;
+    }
+    all
+}
+
 impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
     type Buffer = D::Buffer;
 
@@ -616,6 +643,18 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
 
     fn download(&self, buffer: &D::Buffer, len: usize) -> Res<Vec<u32>> {
         self.device.download(buffer, len)
+    }
+
+    fn upload_vec(&self, data: Vec<u32>) -> Res<D::Buffer> {
+        self.device.upload_vec(data)
+    }
+
+    fn upload_columns(&self, columns: &[&[u32]]) -> Res<D::Buffer> {
+        self.device.upload_columns(columns)
+    }
+
+    fn download_vec(&self, buffer: D::Buffer, len: usize) -> Res<Vec<u32>> {
+        self.device.download_vec(buffer, len)
     }
 
     fn assemble(&self, parts: &[(&D::Buffer, usize, usize)]) -> Res<D::Buffer> {
@@ -750,6 +789,16 @@ impl Device for Cpu {
     fn download(&self, buffer: &Vec<u32>, len: usize) -> Res<Vec<u32>> {
         need("download", buffer, len)?;
         Ok(buffer[..len].to_vec())
+    }
+
+    fn upload_vec(&self, data: Vec<u32>) -> Res<Vec<u32>> {
+        Ok(data)
+    }
+
+    fn download_vec(&self, mut buffer: Vec<u32>, len: usize) -> Res<Vec<u32>> {
+        need("download", &buffer, len)?;
+        buffer.truncate(len);
+        Ok(buffer)
     }
 
     fn matches(&self, store: &Vec<u32>, plan: &Vec<u32>, pairs: usize) -> Res<Vec<u32>> {

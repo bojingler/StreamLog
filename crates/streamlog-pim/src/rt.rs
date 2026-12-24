@@ -399,7 +399,7 @@ impl Shared {
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
-                    Some(engine) => (engine.clone(), Some(code.bulk_engine())),
+                    Some(engine) => (engine.clone(), Some(code.stand_in())),
                     None => (code.bulk_engine(), None),
                 };
                 let me = me.clone();

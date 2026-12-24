@@ -12,7 +12,9 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
+use streamlog_core::threads::in_parts;
 use streamlog_core::{Symbol, Term, canon_cmp};
 
 /// `ext(p)` of predicates, by name.
@@ -84,30 +86,37 @@ impl Codes {
                 Kind::Int => NONE,
             };
             // The greatest first: that is found in one pass without a branch.
-            if column.iter().max().is_some_and(|most| *most >= end) {
+            let most = in_parts(column, |_, part| part.iter().copied().max().unwrap_or(0));
+            if most.iter().any(|most| *most >= end) {
                 if let Some(code) = column.iter().find(|code| **code >= end) {
                     return Err(Wrong::NoCode(*code));
                 }
             }
         }
-        // Whether each row is above the one before it, for some hundred rows at a time: by the last
-        // column alone, then by the one before it unless it is equal there, and so on.
-        const PIECE: usize = 1 << 10;
-        for first in (1..self.rows).step_by(PIECE) {
-            let last = (first + PIECE).min(self.rows);
-            let mut above = [0u32; PIECE];
-            for column in columns.iter().rev() {
-                let (before, here) = (&column[first - 1..last - 1], &column[first..last]);
-                for ((above, x), y) in above.iter_mut().zip(before).zip(here) {
-                    *above = u32::from(x < y) | (u32::from(x == y) & *above);
-                }
-            }
-            if above[..last - first].contains(&0) {
-                return Err(Wrong::Order);
+        // Without a column there is one row at most.
+        let Some(some) = columns.first() else {
+            return if self.rows > 1 { Err(Wrong::Order) } else { Ok(()) };
+        };
+        let ascend = in_parts(some, |start, part| ascending(&columns, start.max(1)..start + part.len()));
+        if ascend.contains(&false) { Err(Wrong::Order) } else { Ok(()) }
+    }
+}
+
+/// Whether each of these rows is above the one before it, for some hundred rows at a time: by the last
+/// column alone, then by the one before it unless it is equal there, and so on.
+fn ascending(columns: &[&[u32]], rows: Range<usize>) -> bool {
+    const PIECE: usize = 1 << 10;
+    rows.clone().step_by(PIECE).all(|first| {
+        let last = (first + PIECE).min(rows.end);
+        let mut above = [0u32; PIECE];
+        for column in columns.iter().rev() {
+            let (before, here) = (&column[first - 1..last - 1], &column[first..last]);
+            for ((above, x), y) in above.iter_mut().zip(before).zip(here) {
+                *above = u32::from(x < y) | (u32::from(x == y) & *above);
             }
         }
-        Ok(())
-    }
+        !above[..last - first].contains(&0)
+    })
 }
 
 /// A constant that a column of the rows asked for must have.
@@ -365,6 +374,20 @@ mod tests {
             let mut twice = long.clone();
             twice[i] = twice[i - 1];
             assert_eq!(numbers(&twice), Err(Wrong::Order), "row {i} of 5000 twice");
+        }
+        // In one that several threads look at, also where their parts meet.
+        let mut long: Vec<u32> = (0..150_000).collect();
+        assert_eq!(numbers(&long), Ok(()));
+        let mut starts = Vec::from([1, 149_999]);
+        for (start, _) in in_parts(&long, |start, part| (start, part.len())) {
+            starts.extend([start, start + 1].into_iter().filter(|i| *i > 0));
+        }
+        for i in starts {
+            let right = std::mem::replace(&mut long[i], i as u32 - 1);
+            assert_eq!(numbers(&long), Err(Wrong::Order), "row {i} of 150000 twice");
+            long[i] = NONE;
+            assert_eq!(numbers(&long), Err(Wrong::NoCode(NONE)), "row {i} of 150000");
+            long[i] = right;
         }
         // Without columns there is one row at most, the empty one.
         let none = |rows| Codes {

@@ -134,8 +134,9 @@ How to restructure:
   pairs: the plan says `dense, n = …`, after which round, and the device of the products. Keep such a
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, `p(x, z) :-
   p(x, y), p(y, z)`, or `p(x, z) :- e(x, u), p(u, v), f(v, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
-  columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`); two atoms
-  on one side, or a test that compares variables of two atoms, keep the joins, so give two atoms a predicate of their own.
+  columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`), and the clause may ask that the
+  two ends differ (`x \== z`); two atoms on one side, or any other test that compares variables of two atoms, keep the
+  joins, so give two atoms a predicate of their own.
   The answers are the same either way, and the columns may be constants of a data type,
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the

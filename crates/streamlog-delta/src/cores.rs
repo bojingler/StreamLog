@@ -201,6 +201,18 @@ impl Stock {
         Memory { data, len: n, stock: self.clone() }
     }
 
+    /// The elements as memory of this stock, which goes back to it.
+    fn adopt<T: Element>(self: &Arc<Self>, data: Vec<T>) -> Memory<T> {
+        let bytes = size_of_val(&data[..]);
+        if bytes >= Stock::SMALL {
+            let mut shelf = self.lock();
+            shelf.asked += bytes;
+            shelf.most = shelf.most.max(shelf.asked);
+            shelf.lent += bytes;
+        }
+        Memory { len: data.len(), data, stock: self.clone() }
+    }
+
     /// Memory from the shelf for `n` elements, or how many to ask the system for.
     fn shelved<T: Element>(&self, n: usize) -> Result<Vec<T>, usize> {
         let asked = n * size_of::<T>();
@@ -256,6 +268,21 @@ struct Memory<T: Element> {
     data: Vec<T>,
     len: usize,
     stock: Arc<Stock>,
+}
+
+impl<T: Element> Memory<T> {
+    /// Its elements, which don't go back to the stock.
+    fn leave(mut self) -> Vec<T> {
+        let mut data = std::mem::take(&mut self.data);
+        let asked = std::mem::take(&mut self.len);
+        if asked * size_of::<T>() >= Stock::SMALL {
+            let mut shelf = self.stock.lock();
+            shelf.asked -= asked * size_of::<T>();
+            shelf.lent -= size_of_val(&data[..]);
+        }
+        data.truncate(asked);
+        data
+    }
 }
 
 impl<T: Element> Deref for Memory<T> {
@@ -754,6 +781,21 @@ impl Device for Cores {
         Ok(out)
     }
 
+    fn upload_vec(&self, data: Vec<u32>) -> Res<Block> {
+        Ok(Block(self.stock.adopt(data)))
+    }
+
+    fn download_vec(&self, buffer: Block, len: usize) -> Res<Vec<u32>> {
+        need("download", &buffer, len)?;
+        // Memory from the shelf may be much larger than what is in it: that is not given away.
+        if buffer.0.data.len() - len > len / 8 {
+            return self.download(&buffer, len);
+        }
+        let mut data = buffer.0.leave();
+        data.truncate(len);
+        Ok(data)
+    }
+
     fn assemble(&self, parts: &[(&Block, usize, usize)]) -> Res<Block> {
         // Where each range begins in the result.
         let (mut starts, mut total) = (Vec::with_capacity(parts.len()), 0);
@@ -1234,6 +1276,33 @@ mod tests {
         drop(stock.take::<u32>(1000));
         assert_eq!(stock.take::<u32>(0).len(), 0);
         assert_eq!(stock.lock().spares.len(), shelved);
+    }
+
+    #[test]
+    fn a_buffer_is_made_of_a_vector_and_a_vector_of_a_buffer_where_they_are() {
+        let device = Cores::with(2, 1);
+        let counts = || {
+            let shelf = device.stock.lock();
+            (shelf.lent, shelf.asked)
+        };
+        for n in [0, 10, 100_000] {
+            let data: Vec<u32> = (0..n).collect();
+            let at = data.as_ptr();
+            let buffer = device.upload_vec(data).unwrap();
+            assert_eq!(buffer.as_ptr(), at);
+            let back = device.download_vec(buffer, n as usize).unwrap();
+            assert_eq!(back.as_ptr(), at);
+            assert!(back.into_iter().eq(0..n));
+            assert_eq!(counts(), (0, 0), "{n} elements that came and left");
+        }
+        // One that came goes to the shelf like any other; what has more memory than an eighth above
+        // what is asked for stays, and a copy leaves.
+        let buffer = device.upload_vec((0..100_000).collect()).unwrap();
+        let at = buffer.as_ptr();
+        assert_eq!(device.download_vec(buffer, 50_000).unwrap(), (0..50_000).collect::<Vec<u32>>());
+        assert_eq!(counts(), (0, 0));
+        assert_eq!(device.take::<u32>(90_000).as_ptr(), at);
+        assert!(device.download_vec(device.upload(&[1, 2]).unwrap(), 3).is_err());
     }
 
     #[test]

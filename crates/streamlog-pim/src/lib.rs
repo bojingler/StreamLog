@@ -566,6 +566,41 @@ impl Uncontrolled for UncontrolledRun {
 mod tests {
     use super::*;
 
+    /// The engine that stands in for a device has a copy of all relations: it is made for the first
+    /// batch that the device fails, and gives the answers then.
+    #[test]
+    fn the_engine_that_stands_in_is_made_when_a_device_fails() {
+        struct Fails(Arc<dyn streamlog_delta::Engine>, bool);
+        impl streamlog_delta::Engine for Fails {
+            fn device(&self) -> &str {
+                "fails"
+            }
+            fn evaluate(
+                &self,
+                batch: &[streamlog_delta::Request],
+            ) -> Result<Vec<streamlog_delta::Answer>, String> {
+                if self.1 { Err("no answer today".into()) } else { self.0.evaluate(batch) }
+            }
+        }
+        let src = "
+            :- table e(-int, -int) = {(1, 2), (2, 3)}.
+            :- ext n : ch(int).
+            main :- S = @gpu all(X : e(X, _)), once set::card(S, N), n ! N.";
+        let prog = streamlog_syntax::load(src, streamlog_syntax::Syntax::Kl1).expect("the program is read");
+        for fails in [false, true] {
+            let code = load(&prog).expect("the program loads");
+            let cores = streamlog_delta::ColumnEngine::new(streamlog_delta::Cpu, &code.extensions()).unwrap();
+            let engine = Fails(Arc::new(cores), fails);
+            let config = Config { engine: Some(Arc::new(engine)), ..Config::default() };
+            let mut machine = Machine::start(code.clone(), config);
+            assert!(matches!(machine.wait_event(), Event::Label(label) if label.to_string() == "n!2"));
+            assert_eq!(machine.wait_event(), Event::Halt(streamlog_core::Outcome::Completed));
+            assert_eq!(machine.device_diagnostics().len(), usize::from(fails));
+            machine.join();
+            assert_eq!(code.stand_in_made(), fails);
+        }
+    }
+
     /// A worker is started when there is work for it: one for a run with one task, all of them for
     /// a tree of tasks, and none after the last.
     #[test]

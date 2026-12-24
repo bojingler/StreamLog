@@ -14,7 +14,7 @@ use streamlog_core::{
 };
 
 use crate::relations::Relations;
-use streamlog_delta::{ColumnEngine, Cpu, Engine, Extensions, RowEngine, Tuples};
+use streamlog_delta::{Answer, ColumnEngine, Computed, Cpu, Engine, Extensions, Request, RowEngine, Tuples};
 
 pub type TermId = u32;
 pub type GoalId = u32;
@@ -293,6 +293,23 @@ pub struct Code {
     pub tracking: bool,
 }
 
+/// See [`Code::stand_in`].
+struct StandIn(Arc<Code>);
+
+impl Engine for StandIn {
+    fn device(&self) -> &str {
+        self.0.on_cpu().device()
+    }
+
+    fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
+        self.0.on_cpu().evaluate(batch)
+    }
+
+    fn instances_computed(&self) -> Computed {
+        self.0.engine.get().map(|engine| engine.instances_computed()).unwrap_or_default()
+    }
+}
+
 impl Code {
     pub fn term(&self, id: TermId) -> &CTerm {
         &self.terms[id as usize]
@@ -320,15 +337,28 @@ impl Code {
     /// relations cannot be laid out as columns of 32-bit codes, the engine over rows of
     /// terms stands in; the batch record names it `rows`.
     pub fn bulk_engine(&self) -> Arc<dyn Engine> {
-        self.engine
-            .get_or_init(|| {
-                let ext = self.extensions();
-                match ColumnEngine::new(Cpu, &ext) {
-                    Ok(engine) => Arc::new(engine.with_instances(self.instances())),
-                    Err(_) => Arc::new(RowEngine::new(ext).with_instances(self.instances())),
-                }
-            })
-            .clone()
+        self.on_cpu().clone()
+    }
+
+    /// [`Code::bulk_engine`], to stand in for the engine of a device: it is made when it gets its
+    /// first batch. It has a copy of all relations, which a run without a failure can do without.
+    pub fn stand_in(self: &Arc<Code>) -> Arc<dyn Engine> {
+        Arc::new(StandIn(self.clone()))
+    }
+
+    #[cfg(all(test, not(loom)))]
+    pub(crate) fn stand_in_made(&self) -> bool {
+        self.engine.get().is_some()
+    }
+
+    fn on_cpu(&self) -> &Arc<dyn Engine> {
+        self.engine.get_or_init(|| {
+            let ext = self.extensions();
+            match ColumnEngine::new(Cpu, &ext) {
+                Ok(engine) => Arc::new(engine.with_instances(self.instances())),
+                Err(_) => Arc::new(RowEngine::new(ext).with_instances(self.instances())),
+            }
+        })
     }
 
     /// The relation instances that `@gpu all` requests may name (specification v0.12,

@@ -187,16 +187,24 @@ impl Dictionary {
 
 /// A relation on the device: a column of `rows` elements for each of `kinds` in the store,
 /// from `at`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Relation {
     at: usize,
     rows: usize,
     /// What each column holds. The columns computed from terms hold ranks, whatever their type.
     kinds: Vec<Kind>,
-    /// The first column, on the host: it ascends, so a constant in the first argument of a
-    /// request selects a range of rows before the device is asked. Of a relation that was
-    /// computed on the device, it is fetched when a request first has such a constant.
-    first: OnceLock<Vec<u32>>,
+    first: First,
+}
+
+/// The first column of a relation, on the host: it ascends, so a constant in the first argument of a
+/// request selects a range of rows before the device is asked.
+#[derive(Clone)]
+enum First {
+    /// Of a relation computed at load: the program holds the codes, too.
+    Codes(Codes),
+    /// Of any other. If it was computed on the device, the column is fetched when a request first has
+    /// such a constant.
+    Column(OnceLock<Vec<u32>>),
 }
 
 impl Relation {
@@ -227,6 +235,14 @@ struct Store<B> {
     columns: Option<Columns<B>>,
 }
 
+/// Whether so many elements can be numbered on a device.
+fn sized(elements: usize) -> Result<(), String> {
+    if elements as u64 >= u64::from(NONE) {
+        return Err("the relations do not fit in one buffer".into());
+    }
+    Ok(())
+}
+
 impl<B> Store<B> {
     /// The relations `ext`, by the codes of one dictionary, uploaded as one buffer: the codes that
     /// the evaluation at load gave them, or else a dictionary made for them.
@@ -248,17 +264,20 @@ impl<B> Store<B> {
         ext: &[(&Symbol, &Codes)],
         coding: &Coding,
     ) -> Result<Store<B>, String> {
-        let elements: usize = ext.iter().map(|(_, codes)| codes.rows * codes.kinds.len()).sum();
-        let mut store: Vec<u32> = Vec::with_capacity(elements);
-        let mut relations = BTreeMap::new();
+        let mut store: Vec<&[u32]> = Vec::new();
+        let (mut at, mut relations) = (0, BTreeMap::new());
         for (name, codes) in ext {
-            let at = store.len();
-            (0..codes.kinds.len()).for_each(|w| store.extend_from_slice(codes.column(w)));
-            let first = if codes.kinds.is_empty() { Vec::new() } else { codes.column(0).to_vec() };
-            let relation = Relation { at, rows: codes.rows, kinds: codes.kinds.clone(), first: first.into() };
-            relations.insert((*name).clone(), relation);
+            store.extend((0..codes.kinds.len()).map(|w| codes.column(w)));
+            let first = First::Codes((*codes).clone());
+            relations.insert(
+                (*name).clone(),
+                Relation { at, rows: codes.rows, kinds: codes.kinds.clone(), first },
+            );
+            at += codes.rows * codes.kinds.len();
         }
-        Store::uploaded(device, coding.clone(), relations, &store)
+        sized(at)?;
+        let buffer = Arc::new(device.upload_columns(&store)?);
+        Ok(Store { coding: coding.clone(), relations, buffer, columns: None })
     }
 
     /// The store of relations given as rows of terms.
@@ -282,29 +301,19 @@ impl<B> Store<B> {
                 return Err(format!("the rows of `{name}` do not ascend"));
             }
             let kinds = vec![Kind::Rank; arity];
-            let relation = Relation { at, rows: rows.len(), kinds, first: first.into() };
+            let relation = Relation { at, rows: rows.len(), kinds, first: First::Column(first.into()) };
             relations.insert((*name).clone(), relation);
         }
-        Store::uploaded(device, Coding { dictionary: Arc::new(dictionary) }, relations, &store)
-    }
-
-    fn uploaded<D: Device<Buffer = B>>(
-        device: &D,
-        coding: Coding,
-        relations: BTreeMap<Symbol, Relation>,
-        store: &[u32],
-    ) -> Result<Store<B>, String> {
-        if store.len() as u64 >= u64::from(NONE) {
-            return Err("the relations do not fit in one buffer".into());
-        }
-        Ok(Store { coding, relations, buffer: Arc::new(device.upload(store)?), columns: None })
+        sized(store.len())?;
+        let coding = Coding { dictionary: Arc::new(dictionary) };
+        Ok(Store { coding, relations, buffer: Arc::new(device.upload_vec(store)?), columns: None })
     }
 
     /// The store of the relation `p` as an evaluation left it on the device: its columns are
     /// where they are, after the zeros.
     fn of(p: &Symbol, columns: Columns<B>) -> Store<B> {
         let Columns { data, rows, kinds, dictionary } = columns.clone();
-        let relation = Relation { at: rows, rows, kinds, first: OnceLock::new() };
+        let relation = Relation { at: rows, rows, kinds, first: First::Column(OnceLock::new()) };
         Store {
             coding: Coding { dictionary },
             relations: BTreeMap::from([(p.clone(), relation)]),
@@ -315,15 +324,19 @@ impl<B> Store<B> {
 
     /// The first column of a relation of the store, which has one.
     fn first<'r, D: Device<Buffer = B>>(&self, device: &D, rel: &'r Relation) -> Result<&'r [u32], String> {
-        if rel.first.get().is_none() {
+        let first = match &rel.first {
+            First::Codes(codes) => return Ok(codes.column(0)),
+            First::Column(first) => first,
+        };
+        if first.get().is_none() {
             let column = device.download(&self.buffer, rel.at + rel.rows)?.split_off(rel.at);
             if !column.is_sorted() {
                 return Err("the device returned rows that do not ascend".into());
             }
             // Another thread may have been faster: with the same column.
-            let _ = rel.first.set(column);
+            let _ = first.set(column);
         }
-        Ok(rel.first.get().map_or(&[], Vec::as_slice))
+        Ok(first.get().map_or(&[], Vec::as_slice))
     }
 }
 

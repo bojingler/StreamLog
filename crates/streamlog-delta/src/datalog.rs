@@ -1806,7 +1806,7 @@ pub fn evaluate_placed(
     for (p, site) in owner {
         let table = match tables.remove(&p) {
             Some(table) => table,
-            None => Arc::new(sites[site].0.download(&p)?),
+            None => Arc::new(sites[site].0.take(&p)?),
         };
         sites.iter().for_each(|site| site.0.release(&p));
         let tuples = coded(&p, &table)?;
@@ -2226,6 +2226,8 @@ trait Place: Sync {
     fn holds(&self, p: &Symbol) -> bool;
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()>;
     fn download(&self, p: &Symbol) -> Res<Coded>;
+    /// The relation, which is then held here no more.
+    fn take(&self, p: &Symbol) -> Res<Coded>;
     /// Gives the relation back, if it is held here.
     fn release(&self, p: &Symbol);
     /// Evaluates a component on the tables held here, from its beginning or from where it was
@@ -2370,6 +2372,10 @@ impl<P: Place> Place for &P {
         (**self).download(p)
     }
 
+    fn take(&self, p: &Symbol) -> Res<Coded> {
+        (**self).take(p)
+    }
+
     fn release(&self, p: &Symbol) {
         (**self).release(p)
     }
@@ -2394,6 +2400,16 @@ impl<D: Device> Place for Held<'_, D> {
         let t = self.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
         let data = self.device.download(&t.data, t.rows * t.cols)?;
         Ok(Coded { data: Arc::new(data), rows: t.rows, cols: t.cols })
+    }
+
+    fn take(&self, p: &Symbol) -> Res<Coded> {
+        let Table { data, rows, cols } =
+            self.tables().remove(p).ok_or(format!("`{p}` is not on the device"))?;
+        let data = match Arc::try_unwrap(data) {
+            Ok(buffer) => self.device.download_vec(buffer, rows * cols)?,
+            Err(shared) => self.device.download(&shared, rows * cols)?,
+        };
+        Ok(Coded { data: Arc::new(data), rows, cols })
     }
 
     fn release(&self, p: &Symbol) {
@@ -3183,7 +3199,7 @@ fn dense<D: Device>(
     let (first, second) = data[held..].split_at_mut(held);
     known.bits.pairs(&domain.constants, &known.counts, first, second);
     drop(known);
-    let table = Table { data: Arc::new(device.upload(&data)?), rows: held, cols: 3 };
+    let table = Table { data: Arc::new(device.upload_vec(data)?), rows: held, cols: 3 };
     let name = |on: &Option<usize>| on.map_or(own.name(), |i| placed.list[i].name());
     let products = used.iter().map(name).collect::<Vec<_>>().join(", ");
     Ok((

@@ -201,30 +201,7 @@ impl Workers for Pool {
 
     #[cfg(target_os = "linux")]
     fn new_memory(&self, start: *const u8, bytes: usize) {
-        large_pages(start, bytes);
-    }
-}
-
-/// Asks Linux to back the memory by large pages (2 MiB on x86-64 and on most ARM systems), as far as
-/// whole ones lie in it. A system set to `madvise`, as Ubuntu and Debian are, gives them only when
-/// asked. Without them the first writes to the buffers of a closure of twenty million rows are five
-/// million page faults, for which all threads need the same lock.
-#[cfg(target_os = "linux")]
-fn large_pages(start: *const u8, bytes: usize) {
-    use std::ffi::{c_int, c_void};
-    unsafe extern "C" {
-        fn madvise(addr: *mut c_void, length: usize, advice: c_int) -> c_int;
-    }
-    const MADV_HUGEPAGE: c_int = 14;
-    const PAGE: usize = 2 << 20;
-    let skipped = start.addr().next_multiple_of(PAGE) - start.addr();
-    let length = bytes.saturating_sub(skipped) / PAGE * PAGE;
-    // A single page is no gain over the faults of its smaller ones.
-    if length > PAGE {
-        // SAFETY: this advice changes how the system backs memory, never what is in it, and an
-        // address that is not mapped is an error that it returns. The advice may be refused, too:
-        // then the pages stay small.
-        unsafe { madvise(start.wrapping_add(skipped).cast_mut().cast(), length, MADV_HUGEPAGE) };
+        streamlog_memory::large_pages(start, bytes);
     }
 }
 
