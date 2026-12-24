@@ -212,6 +212,18 @@ pub fn pool() -> Arc<Pool> {
     POOL.get_or_init(|| Arc::new(Pool::new(streamlog_memory::processors() - 1))).clone()
 }
 
+impl streamlog_core::threads::Pool for Pool {
+    fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
+        Workers::run(self, n, part);
+    }
+}
+
+/// From now on the threads of [`pool`] also do what the loader, and the host's side of the bulk engine,
+/// do on several threads. The pool starts when there is such work.
+pub fn for_all_work() {
+    streamlog_core::threads::use_pool(|| pool());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

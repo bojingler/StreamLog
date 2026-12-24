@@ -1,6 +1,29 @@
-//! Work on many items at once, on threads of its own: for what a program is loaded with, which
-//! may be tables of millions of rows. The results are in the order of the items, whatever the
-//! number of threads, and few items are worked through on the caller's thread.
+//! Work on many items at once, on several threads: for what a program is loaded with, which may be
+//! tables of millions of rows, and for the matrices of the bulk engine. The results are in the order
+//! of the items, whatever the number of threads, and few items are worked through on the caller's
+//! thread.
+//!
+//! The threads are those of the pool that the process names ([`use_pool`]), or else threads that are
+//! started for the work and end with it. To start thirty of them takes about a millisecond on a
+//! machine with many cores, longer than a round of a recursion may take.
+
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+/// Threads that stay.
+pub trait Pool: Send + Sync {
+    /// Calls `part(0)`, …, `part(n - 1)`, as many of them at the same time as there are threads, and
+    /// returns when every call has returned; then a panic of a part is passed on. The calling thread
+    /// takes parts too, so that a part may call this again.
+    fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync));
+}
+
+static POOL: OnceLock<fn() -> Arc<dyn Pool>> = OnceLock::new();
+
+/// From now on work is done by the threads of this pool, which `pool` gives; it is first asked when
+/// there is work for several threads. The first call in a process decides.
+pub fn use_pool(pool: fn() -> Arc<dyn Pool>) {
+    let _ = POOL.set(pool);
+}
 
 /// The fewest items a thread is started for: below that, starting it takes longer.
 const PART: usize = 1 << 15;
@@ -18,12 +41,15 @@ pub fn parts_for(items: usize) -> usize {
     (items / PART).min(cores).min(THREADS)
 }
 
-/// What `f` makes of each piece of work, in their order, each on a thread of its own: the first
-/// on this one.
+/// What `f` makes of each piece of work, in their order, as many of them at the same time as there
+/// are threads. A panic is passed on.
 pub fn at_once<W: Send, R: Send>(work: impl IntoIterator<Item = W>, f: impl Fn(W) -> R + Sync) -> Vec<R> {
     let mut work = work.into_iter();
     let (Some(first), second) = (work.next(), work.next()) else { return Vec::new() };
     let Some(second) = second else { return vec![f(first)] };
+    if let Some(pool) = POOL.get() {
+        return on(&*pool(), [first, second].into_iter().chain(work), f);
+    }
     std::thread::scope(|s| {
         let f = &f;
         let others: Vec<_> = [second].into_iter().chain(work).map(|w| s.spawn(move || f(w))).collect();
@@ -33,6 +59,20 @@ pub fn at_once<W: Send, R: Send>(work: impl IntoIterator<Item = W>, f: impl Fn(W
         }
         results
     })
+}
+
+fn on<W: Send, R: Send>(pool: &dyn Pool, work: impl Iterator<Item = W>, f: impl Fn(W) -> R + Sync) -> Vec<R> {
+    // Each part takes its work from its place and leaves there what came of it.
+    let places: Vec<Mutex<(Option<W>, Option<R>)>> = work.map(|w| Mutex::new((Some(w), None))).collect();
+    pool.run(places.len(), &|k| {
+        let at = || places[k].lock().unwrap_or_else(PoisonError::into_inner);
+        let work = at().0.take();
+        let result = work.map(&f);
+        at().1 = result;
+    });
+    let result =
+        |place: Mutex<(Option<W>, Option<R>)>| place.into_inner().unwrap_or_else(PoisonError::into_inner).1;
+    places.into_iter().map(|place| result(place).expect("every part has run")).collect()
 }
 
 /// What `f` makes of the parts of the items, in their order. `f` gets the place of the first item
@@ -51,6 +91,27 @@ pub fn fill_parts<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut [T])
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Runs the last part first, all on this thread, and counts them.
+    struct Backwards(AtomicUsize);
+
+    impl Pool for Backwards {
+        fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
+            self.0.fetch_add(n, Ordering::Relaxed);
+            (0..n).rev().for_each(part);
+        }
+    }
+
+    #[test]
+    fn a_pool_does_the_work_and_the_results_are_in_their_order() {
+        let pool = Backwards(AtomicUsize::new(0));
+        let words = ["a", "bc", "", "def"].map(String::from);
+        let lengths = on(&pool, words.into_iter(), |word| (word.len(), word));
+        assert_eq!(lengths.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2, 0, 3]);
+        assert_eq!(lengths[3].1, "def");
+        assert_eq!(pool.0.into_inner(), 4);
+    }
 
     #[test]
     fn parts_are_in_their_order() {

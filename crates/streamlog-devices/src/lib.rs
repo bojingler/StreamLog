@@ -430,6 +430,7 @@ pub fn engine(
 /// `ext(p)` of the derived predicates of the rules, computed on the named device; on
 /// `rows`, by the definition.
 pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
+    pool::for_all_work();
     if let Some(ordinal) = cuda_ordinal(name) {
         return datalog::evaluate(&cuda_at(ordinal)?, rules);
     }

@@ -842,6 +842,7 @@ fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
 /// (`streamlog_core::deep`).
 fn main() -> ExitCode {
     quiet_on_broken_pipe();
+    streamlog_devices::pool::for_all_work();
     streamlog_core::deep(command)
 }
 
