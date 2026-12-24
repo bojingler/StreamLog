@@ -1303,7 +1303,7 @@ mod tests {
         let numbers: Vec<_> =
             (0..ROWS as i64).map(|i| vec![Term::int(2 * i), Term::int(2 * i + 1)]).collect();
         let mut rules = Rules::default();
-        rules.tables.insert(Symbol::new("e"), numbers.clone());
+        rules.tables.insert(Symbol::new("e"), numbers.clone().into());
         rules.arity.extend([(Symbol::new("e"), 2), (Symbol::new("p"), 2)]);
         rules.rules.push(Rule { head: atom("p", 0, 1), body: vec![atom("e", 0, 1)] });
         rules.rules.push(Rule { head: atom("p", 1, 0), body: vec![atom("e", 0, 1)] });

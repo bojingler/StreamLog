@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use streamlog_core::{Symbol, Term};
 
 /// `ext(p)` as rows of terms, ascending in the canonical order and without repetition.
-pub type Rows = Arc<Vec<Vec<Term>>>;
+pub use streamlog_core::Rows;
 
 pub trait Engine: Send + Sync {
     /// The device this engine evaluates on, as the batch record names it.

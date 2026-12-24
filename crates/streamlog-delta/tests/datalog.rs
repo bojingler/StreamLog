@@ -2,6 +2,7 @@
 //! rules, against the definition.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
@@ -37,7 +38,7 @@ fn rows(rows: &[&[usize]]) -> Vec<Vec<Term>> {
 fn program(tables: &[(&str, usize, &[&[usize]])], derived: &[(&str, usize)], rules: Vec<Rule>) -> Rules {
     let mut out = Rules { rules, ..Rules::default() };
     for (name, arity, facts) in tables {
-        out.tables.insert(Symbol::new(name), rows(facts));
+        out.tables.insert(Symbol::new(name), rows(facts).into());
         out.arity.insert(Symbol::new(name), *arity);
     }
     for (name, arity) in derived {
@@ -262,7 +263,7 @@ fn rules_that_are_not_evaluated_are_refused() {
         &[("p", 1 << 16)],
         vec![Rule { head: atom("p", &vec![v(0); 1 << 16]), body: vec![atom("u", &[v(0)])] }],
     );
-    wide.tables.insert(Symbol::new("u"), rows);
+    wide.tables.insert(Symbol::new("u"), rows.into());
     let why = evaluate(&Cpu, &wide).unwrap_err();
     assert!(why.contains("a table of 65536 rows and 65537 columns is too large for the device"), "{why}");
     // Two components fail at the same time, `p` with 16 rows and `q` with 20: the error is
@@ -432,7 +433,7 @@ fn columns_of_type_int_hold_numbers_in_their_order() {
         ["w", "below", "big", "low", "high", "far", "same"].map(Symbol::new);
     let mut rows: Vec<Vec<Term>> = weights.iter().enumerate().map(|(i, x)| vec![k(i), n(*x)]).collect();
     rows.push(vec![k(9), n(3)]);
-    rules.tables.insert(w.clone(), rows);
+    rules.tables.insert(w.clone(), rows.into());
     for (p, arity) in [(&w, 2), (&below, 2), (&big, 1), (&low, 1), (&high, 1), (&far, 1), (&same, 1)] {
         rules.arity.insert(p.clone(), arity);
     }
@@ -474,7 +475,7 @@ fn columns_of_type_int_hold_numbers_in_their_order() {
     // A number outside the codes in a table, or in a head, sends the evaluation away from
     // the device; the definition still has it.
     let mut outside = rules.clone();
-    outside.tables.get_mut(&w).unwrap().push(vec![k(8), n(greatest + 1)]);
+    Arc::make_mut(outside.tables.get_mut(&w).unwrap()).push(vec![k(8), n(greatest + 1)]);
     assert!(evaluate(&Cpu, &outside).unwrap_err().contains("outside the 32 bits"));
     assert!(naive(&outside).is_ok());
     let mut head = rules.clone();
@@ -521,10 +522,10 @@ fn aggregates_and_computations_are_evaluated_on_the_device() {
     use streamlog_delta::device::{COUNT, GREATEST, LEAST, SUM};
     let node = Ty::Data(Symbol::new("node"), vec![]);
     let mut rules = Rules::default();
-    rules.tables.insert(Symbol::new("e"), rows(&[&[0, 1], &[0, 2], &[1, 2]]));
+    rules.tables.insert(Symbol::new("e"), rows(&[&[0, 1], &[0, 2], &[1, 2]]).into());
     let weights: Vec<Vec<Term>> =
         [(0, 3), (1, -2), (2, 7), (3, 0)].iter().map(|(x, a)| vec![k(*x), n(*a)]).collect();
-    rules.tables.insert(Symbol::new("w"), weights);
+    rules.tables.insert(Symbol::new("w"), weights.into());
     let int = |cols: usize| vec![Ty::Int; cols];
     let typed: Vec<(&str, Vec<Ty>)> = vec![
         ("e", vec![node.clone(), node.clone()]),
@@ -624,7 +625,7 @@ fn aggregates_and_computations_are_evaluated_on_the_device() {
     // A sum that does not fit in 32 bits is computed on the CPU instead; the definition
     // has it.
     let mut big = rules.clone();
-    big.tables.get_mut(&Symbol::new("w")).unwrap().push(vec![k(4), n(2_147_483_640)]);
+    Arc::make_mut(big.tables.get_mut(&Symbol::new("w")).unwrap()).push(vec![k(4), n(2_147_483_640)]);
     assert!(evaluate(&Cpu, &big).unwrap_err().contains("does not fit"));
     assert_eq!(naive(&big).unwrap()[&Symbol::new("total")], vec![vec![n(2_147_483_648)]]);
     // An aggregate over its own component is refused, as a negated atom is.
@@ -711,7 +712,7 @@ fn the_dense_plan_gives_what_the_joins_give() {
                 // plan takes either kind, as long as all its columns are of one.
                 let mut numbers = ranks.clone();
                 for rows in numbers.tables.values_mut() {
-                    for row in rows.iter_mut() {
+                    for row in Arc::make_mut(rows) {
                         for t in row.iter_mut() {
                             let Term::Ctor(c, _) = t else { unreachable!("a constant k{{i}}") };
                             *t = Term::Int((3 * i64::from(c.idx) - 40).into());

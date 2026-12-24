@@ -180,7 +180,8 @@ fn a_buffer_that_a_device_refuses_is_an_error_and_no_answer() {
     let (e, p) = (Symbol::new("e"), Symbol::new("p"));
     let atom = |q: &Symbol, x, y| Atom::new(q, vec![Slot::Var(x), Slot::Var(y)]);
     let mut rules = Rules::default();
-    rules.tables.insert(e.clone(), (0..12).map(|i| vec![constant(i), constant(i + 1)]).collect());
+    let edges: Vec<_> = (0..12).map(|i| vec![constant(i), constant(i + 1)]).collect();
+    rules.tables.insert(e.clone(), edges.into());
     rules.arity.extend([(e.clone(), 2), (p.clone(), 2)]);
     rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&e, 0, 1)] });
     rules.rules.push(Rule { head: atom(&p, 0, 2), body: vec![atom(&p, 0, 1), atom(&e, 1, 2)] });
@@ -985,10 +986,10 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
 fn relations_of_two_evaluations_are_not_taken_for_codes_of_one_dictionary() {
     let evaluated = |name: &str, first: usize| {
         let (table, copy) = (Symbol::new(&format!("{name}0")), Symbol::new(name));
-        let rows = (first..first + 5).map(|i| vec![constant(i), constant(first + 4)]).collect();
+        let rows: Vec<_> = (first..first + 5).map(|i| vec![constant(i), constant(first + 4)]).collect();
         let atom = |p: &Symbol| Atom::new(p, vec![Slot::Var(0), Slot::Var(1)]);
         let rules = Rules {
-            tables: [(table.clone(), rows)].into(),
+            tables: [(table.clone(), rows.into())].into(),
             arity: [(table.clone(), 2), (copy.clone(), 2)].into(),
             rules: vec![Rule { head: atom(&copy), body: vec![atom(&table)] }],
             ..Rules::default()

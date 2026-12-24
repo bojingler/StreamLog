@@ -5,6 +5,10 @@ use crate::proc::{Goal, Mapper, Proc, Query, Strip};
 use crate::term::{Ctor, Mode, ParamTy, Term, Ty};
 use crate::threads::in_parts;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// Rows of constants. A copy shares them.
+pub type Rows = Arc<Vec<Vec<Term>>>;
 
 /// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
 /// declaration order, which is the order `≺` uses at every instance.
@@ -275,8 +279,10 @@ pub struct Program {
     pub preds: BTreeMap<Symbol, PredSig>,
     /// Handwritten clauses, in textual order. Only `pred` symbols have entries.
     pub clauses: BTreeMap<Symbol, Vec<PureClause>>,
-    /// Rows of each table: a set, kept ascending in `≺` and without duplicates.
-    pub tables: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    /// Rows of each table: a set, kept ascending in `≺` and without duplicates
+    /// ([`Program::set_table_rows`] is the one place that makes it so). There may be millions,
+    /// so whoever runs the program shares these and nobody changes them in place.
+    pub tables: BTreeMap<Symbol, Rows>,
     /// The tables read from files, with their declarations as written.
     pub table_files: BTreeMap<Symbol, TableFile>,
     pub procs: BTreeMap<Symbol, ProcSig>,
@@ -486,9 +492,8 @@ impl Program {
             c.body.map(&mut find);
         }
         // The rows of a table may be millions: looked at in parts, and none of them copied.
-        let in_rows = |rows: &Vec<Vec<Term>>| {
-            in_parts(rows, |_, rows| rows.iter().flatten().any(ascribed)).contains(&true)
-        };
+        let in_rows =
+            |rows: &Rows| in_parts(rows, |_, rows| rows.iter().flatten().any(ascribed)).contains(&true);
         if !find.0 && !self.tables.values().any(in_rows) {
             return None;
         }
@@ -600,7 +605,7 @@ impl Program {
 
     /// Inserts the rows of a table as a set in canonical order.
     pub fn set_table_rows(&mut self, p: Symbol, rows: Vec<Vec<Term>>) {
-        self.tables.insert(p, crate::ranks::ascending(rows));
+        self.tables.insert(p, Arc::new(crate::ranks::ascending(rows)));
     }
 }
 

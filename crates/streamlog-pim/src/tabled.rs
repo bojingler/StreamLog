@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
+use streamlog_core::Rows as TableRows;
 use streamlog_core::{
     AggKind, Goal, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin, canon_cmp,
 };
@@ -66,7 +67,7 @@ impl Env {
 
 /// Where a call reads its facts from.
 struct Facts<'a> {
-    tables: &'a BTreeMap<Symbol, Vec<Vec<Term>>>,
+    tables: &'a BTreeMap<Symbol, TableRows>,
     full: &'a BTreeMap<Symbol, Rows>,
     delta: &'a BTreeMap<Symbol, Rows>,
     /// The index, among the calls to derived predicates in the body, of the call that
@@ -105,7 +106,7 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
                 env.0.truncate(mark);
             };
             if let Some(rows) = facts.tables.get(&q.pred) {
-                for row in rows {
+                for row in rows.iter() {
                     each(row, env, derived);
                 }
             } else {
@@ -123,7 +124,7 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
 }
 
 /// The number of calls to derived predicates in a clause body.
-fn derived_calls(goal: &Goal, tables: &BTreeMap<Symbol, Vec<Vec<Term>>>) -> usize {
+fn derived_calls(goal: &Goal, tables: &BTreeMap<Symbol, TableRows>) -> usize {
     match goal {
         Goal::True => 0,
         Goal::Exists(_, _, rest) | Goal::Unify(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
@@ -148,7 +149,7 @@ fn head(p: &Symbol, clause: &PureClause, env: &Env) -> Result<Vec<Term>, String>
 /// The GPU-eligible predicates of a program as the bulk engine takes them.
 struct Taken<'p> {
     /// The tables with their rows, and the predicates of `computed` with theirs.
-    tables: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    tables: BTreeMap<Symbol, TableRows>,
     /// The predicates that create values (specification v0.12: an aggregate or a built-in
     /// with an output in a clause of their own), outside recursion by §3.6. Their extensions
     /// are computed here, on the CPU (`relations`), and the bulk engine reads them as
@@ -208,7 +209,7 @@ pub(crate) fn beyond_the_device(clauses: &[PureClause], sets_as_tables: bool) ->
 /// the task, under `@gpu all` for the bulk engine, which matches the requests on the
 /// device (`streamlog_delta::Instances`).
 fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
-    let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> = BTreeMap::new();
+    let mut tables: BTreeMap<Symbol, TableRows> = BTreeMap::new();
     let (mut computed, mut derived): (Vec<&Symbol>, Vec<&Symbol>) = (Vec::new(), Vec::new());
     for p in prog
         .preds
@@ -228,7 +229,7 @@ fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
         for p in &computed {
             let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
             rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
-            tables.insert((*p).clone(), rows);
+            tables.insert((*p).clone(), rows.into());
         }
     }
     Ok(Taken { tables, computed: computed.into_iter().cloned().collect(), derived })
@@ -484,11 +485,11 @@ pub(crate) fn clause_rule(
 pub fn extensions_from(
     prog: &Program,
     mut derived_rows: BTreeMap<Symbol, Vec<Vec<Term>>>,
-) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
+) -> Result<BTreeMap<Symbol, TableRows>, String> {
     let Taken { tables: mut out, derived, .. } = eligible(prog)?;
     for p in derived {
         let rows = derived_rows.remove(p).ok_or(format!("no extension was computed for `{p}`"))?;
-        out.insert(p.clone(), rows);
+        out.insert(p.clone(), rows.into());
     }
     Ok(out)
 }
@@ -505,7 +506,7 @@ pub fn extensions_of(evaluation: Evaluation) -> Extensions {
 /// order. The eligible predicates are closed under reachability (§3.6), so one fixpoint
 /// over all of them gives each its own; those with negated calls are not monotone and are
 /// evaluated by `relations`, by components, after it.
-pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, String> {
+pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, TableRows>, String> {
     let Taken { tables, derived: all, .. } = eligible(prog)?;
     let (derived, negating): (Vec<&Symbol>, Vec<&Symbol>) =
         all.into_iter().partition(|p| !streamlog_check::needs_v012(prog, p));
@@ -557,14 +558,14 @@ pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, Vec<Vec<Term>>>, St
     for (p, rows) in full {
         let mut rows: Vec<Vec<Term>> = rows.into_iter().collect();
         ascending(&mut rows);
-        out.insert(p, rows);
+        out.insert(p, rows.into());
     }
     if !negating.is_empty() {
         let relations = crate::relations::Relations::new(prog, negating.iter().copied());
         for p in negating {
             let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
             ascending(&mut rows);
-            out.insert(p.clone(), rows);
+            out.insert(p.clone(), rows.into());
         }
     }
     Ok(out)

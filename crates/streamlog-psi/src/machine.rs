@@ -405,7 +405,7 @@ impl<'p> Machine<'p> {
                 continue;
             }
             let rows = if sig.kind == PredKind::Table {
-                prog.tables.get(p).cloned().unwrap_or_default()
+                prog.tables.get(p).map(|rows| rows.to_vec()).unwrap_or_default()
             } else if !streamlog_check::needs_v012(prog, p) {
                 ext(prog, p)?
             } else if relation_positions(prog, p).is_empty() {

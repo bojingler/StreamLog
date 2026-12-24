@@ -635,8 +635,8 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
                 // its file, whose rows are read again when the program is loaded.
                 let file = prog.table_files.get(sym);
                 let rows = match file {
-                    Some(f) => f.written.clone(),
-                    None => prog.tables.get(sym).cloned().unwrap_or_default(),
+                    Some(f) => f.written.as_slice(),
+                    None => prog.tables.get(sym).map_or(&[][..], |rows| rows.as_slice()),
                 };
                 if !rows.is_empty() {
                     let mut p = Printer::for_clauses(style, prog, lists, canonical);

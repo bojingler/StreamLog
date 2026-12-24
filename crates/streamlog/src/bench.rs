@@ -467,8 +467,9 @@ fn closure(nodes: usize, edges: usize, closures: usize) -> Rules {
         let name =
             |base: &str| Symbol::new(&if closures == 1 { base.to_string() } else { format!("{base}{i}") });
         let (edge, path) = (name("edge"), name("path"));
-        let rows = (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]).collect();
-        rules.tables.insert(edge.clone(), rows);
+        let rows: Vec<_> =
+            (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]).collect();
+        rules.tables.insert(edge.clone(), rows.into());
         rules.arity.insert(edge.clone(), 2);
         rules.arity.insert(path.clone(), 2);
         let atom = |pred: &Symbol, a: usize, b: usize| Atom {
@@ -570,7 +571,7 @@ fn dense_rules(n: usize, ring: Option<usize>, density: usize) -> Rules {
     }
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
     let mut rules = Rules::default();
-    rules.tables.insert(edge.clone(), rows);
+    rules.tables.insert(edge.clone(), rows.into());
     rules.arity.insert(edge.clone(), 2);
     rules.arity.insert(path.clone(), 2);
     let atom = |pred: &Symbol, a: usize, b: usize| Atom::new(pred, vec![Slot::Var(a), Slot::Var(b)]);

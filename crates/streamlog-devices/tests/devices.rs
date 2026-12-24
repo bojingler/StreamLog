@@ -175,7 +175,7 @@ fn closure(nodes: usize, edges: usize) -> Rules {
     let atom = |p: &Symbol, a, b| Atom::new(p, vec![Slot::Var(a), Slot::Var(b)]);
     let rows = (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]);
     Rules {
-        tables: [(edge.clone(), rows.collect())].into(),
+        tables: [(edge.clone(), rows.collect::<Vec<_>>().into())].into(),
         arity: [(edge.clone(), 2), (path.clone(), 2)].into(),
         rules: vec![
             Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] },
@@ -219,7 +219,7 @@ fn xpu_gives_the_products_of_the_dense_plan_to_its_devices() {
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
     let mut rules = Rules::default();
     let rows = (0..300 * 40).map(|_| vec![constant(rng.below(300)), constant(rng.below(300))]);
-    rules.tables.insert(edge.clone(), rows.collect());
+    rules.tables.insert(edge.clone(), rows.collect::<Vec<_>>().into());
     rules.arity.insert(edge.clone(), 2);
     rules.arity.insert(path.clone(), 2);
     let atom = |p: &Symbol, a, b| Atom::new(p, vec![Slot::Var(a), Slot::Var(b)]);
@@ -275,7 +275,7 @@ fn a_relation_as_large_as_asked_for_is_what_is_known() {
     let (u, p) = (Symbol::new("u"), Symbol::new("p"));
     let atom = |q: &Symbol, args: &[usize]| Atom::new(q, args.iter().map(|x| Slot::Var(*x)).collect());
     let mut rules = Rules::default();
-    rules.tables.insert(u.clone(), (0..side).map(|i| vec![constant(i)]).collect());
+    rules.tables.insert(u.clone(), (0..side).map(|i| vec![constant(i)]).collect::<Vec<_>>().into());
     rules.arity.extend([(u.clone(), 1), (p.clone(), 2)]);
     rules.rules.push(Rule { head: atom(&p, &[0, 1]), body: vec![atom(&u, &[0]), atom(&u, &[1])] });
     rules.rules.push(Rule { head: atom(&p, &[0, 1]), body: vec![atom(&p, &[1, 0])] });

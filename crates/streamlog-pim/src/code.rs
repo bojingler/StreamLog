@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use streamlog_core::{
     Action, Actual, AggKind, AllKind, Builtin, Cap, Ctor, DataDecl, Goal, Mode, Name, ParamTy, PredKind,
-    Proc, Program, Query, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
+    Proc, Program, Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
 };
 
 use crate::relations::Relations;
@@ -242,7 +242,7 @@ pub enum PredBody {
     /// Handwritten clauses in textual order.
     Clauses(Vec<ClauseCode>),
     /// The rows of a table, ascending in `≺`.
-    Rows(Vec<Vec<Term>>),
+    Rows(Rows),
 }
 
 #[derive(Debug)]

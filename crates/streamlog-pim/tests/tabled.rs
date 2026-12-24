@@ -92,7 +92,7 @@ fn constants_in_a_question_select_the_rows_that_have_them() {
         let terms = |rows: Vec<_>| streamlog_delta::Tuples::from_rows(rows);
         Ok(streamlog_delta::datalog::Evaluation {
             ext: streamlog_delta::datalog::naive(rules)?.into_iter().map(|(p, r)| (p, terms(r))).collect(),
-            tables: rules.tables.iter().map(|(p, r)| (p.clone(), terms(r.clone()))).collect(),
+            tables: rules.tables.iter().map(|(p, r)| (p.clone(), terms(r.to_vec()))).collect(),
             ..Default::default()
         })
     };

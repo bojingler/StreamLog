@@ -762,7 +762,7 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
         {
             continue;
         }
-        for row in rows {
+        for row in rows.iter() {
             let place = format!("table {p}");
             if row.len() != sig.params.len() {
                 fail(place, format!("a row has {} column(s), expected {}", row.len(), sig.params.len()));

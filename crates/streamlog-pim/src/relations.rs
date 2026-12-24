@@ -41,7 +41,8 @@ use streamlog_delta::{Cache, InstanceRules};
 /// in order (none for a table or a predicate without them).
 pub use streamlog_delta::Instance;
 
-/// `Rel(q[W̄])`: the tuples at the output positions.
+/// `Rel(q[W̄])`: the tuples at the output positions, as a set. (The rows of a table, which the
+/// program shares, are [`streamlog_core::Rows`].)
 pub type Rows = BTreeSet<Vec<Term>>;
 
 /// The predicates whose extensions a run may ask for, and the extensions computed so far.
@@ -111,7 +112,8 @@ impl Relations {
                     (0..sig.params.len()).partition(|&i| sig.params[i].0 == Mode::In);
                 let body = match sig.kind {
                     PredKind::Table => {
-                        Body::Rows(Arc::new(prog.tables.get(&q).into_iter().flatten().cloned().collect()))
+                        let rows = prog.tables.get(&q).into_iter().flat_map(|rows| rows.iter());
+                        Body::Rows(Arc::new(rows.cloned().collect()))
                     }
                     PredKind::Pred => Body::Clauses(prog.clauses.get(&q).cloned().unwrap_or_default()),
                 };
@@ -230,7 +232,7 @@ impl Relations {
             rules.types.insert(name.clone(), types);
             let clauses = match &rel.body {
                 Body::Rows(rows) => {
-                    rules.tables.insert(name.clone(), rows.iter().cloned().collect());
+                    rules.tables.insert(name.clone(), rows.iter().cloned().collect::<Vec<_>>().into());
                     continue;
                 }
                 Body::Clauses(clauses) => clauses,
@@ -278,7 +280,7 @@ impl Relations {
         for (table, Elements { types, rows, .. }) in sets {
             rules.arity.insert(table.clone(), types.len());
             rules.types.insert(table.clone(), types);
-            rules.tables.insert(table, rows);
+            rules.tables.insert(table, rows.into());
         }
         rules.check()?;
         let named = |inst: &Instance| (names[inst].clone(), inst.clone());

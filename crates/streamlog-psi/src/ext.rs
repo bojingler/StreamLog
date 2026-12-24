@@ -516,7 +516,7 @@ fn constants(prog: &Program, p: &Symbol) -> BTreeSet<Term> {
     let mut consts = BTreeSet::new();
     for q in reach(prog, p) {
         if prog.preds.get(&q).map(|s| s.kind) == Some(PredKind::Table) {
-            for row in prog.tables.get(&q).into_iter().flatten() {
+            for row in prog.tables.get(&q).into_iter().flat_map(|rows| rows.iter()) {
                 consts.extend(row.iter().filter(|c| is_constant(c)).cloned());
             }
         }
@@ -599,7 +599,7 @@ pub fn ext_literal(prog: &Program, p: &Symbol, limit: usize) -> Result<Vec<Vec<T
         for q in preds {
             let rows = next.entry(q.clone()).or_default();
             if prog.preds.get(q).map(|s| s.kind) == Some(PredKind::Table) {
-                rows.extend(prog.tables.get(q).into_iter().flatten().cloned());
+                rows.extend(prog.tables.get(q).into_iter().flat_map(|rows| rows.iter()).cloned());
                 continue;
             }
             for clause in prog.clauses.get(q).into_iter().flatten() {

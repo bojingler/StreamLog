@@ -39,7 +39,7 @@ pub use proc::{
 };
 pub use program::{
     DataDecl, Include, PRELUDE_CTORS, PRELUDE_TYPES, PredKind, PredSig, ProcClause, ProcSig, Program,
-    PureClause, Sources, Spot, TableFile, WrittenBody, WrittenClause, prelude,
+    PureClause, Rows, Sources, Spot, TableFile, WrittenBody, WrittenClause, prelude,
 };
 pub use rat::{Number, Rational, gcd};
 pub use semantics::{ErrorValue, FutState, Label, Outcome, interruption};

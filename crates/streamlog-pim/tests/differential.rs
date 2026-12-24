@@ -534,7 +534,7 @@ fn ext_is_the_relation_the_reference_computes() {
             let expected = streamlog_psi::ext::ext(&prog, &p).unwrap();
             let found =
                 extensions.get(&p).unwrap_or_else(|| panic!("seed {seed}: no extension for `{p}`\n{src}"));
-            assert_eq!(found, &expected, "seed {seed}: ext({p}) differs from the reference\n{src}");
+            assert_eq!(**found, expected, "seed {seed}: ext({p}) differs from the reference\n{src}");
             nonempty += !expected.is_empty() as usize;
         }
 
@@ -556,7 +556,7 @@ fn ext_is_the_relation_the_reference_computes() {
         assert_eq!(on_device.rows(), by_definition, "seed {seed}\n{src}");
         assert!(!by_definition.is_empty(), "seed {seed}: no derived predicate\n{src}");
         for (p, rows) in &by_definition {
-            assert_eq!(rows, &extensions[p], "seed {seed}: ext({p}) of the rules differs\n{src}");
+            assert_eq!(rows, &*extensions[p], "seed {seed}: ext({p}) of the rules differs\n{src}");
         }
         let from_rules = streamlog_pim::tabled::extensions_from(&prog, by_definition).unwrap();
         assert_eq!(from_rules, extensions, "seed {seed}\n{src}");

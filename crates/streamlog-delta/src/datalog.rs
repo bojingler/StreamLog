@@ -73,6 +73,7 @@ use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
 };
+use crate::engine::Rows;
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
@@ -177,7 +178,7 @@ pub struct Rule {
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     /// The rows of every table.
-    pub tables: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    pub tables: BTreeMap<Symbol, Rows>,
     /// The number of arguments of every predicate, tables and derived predicates.
     pub arity: BTreeMap<Symbol, usize>,
     pub rules: Vec<Rule>,
@@ -3029,7 +3030,7 @@ mod tests {
         for (p, rows) in &rules.tables {
             let kinds = kinds(rules, p);
             let mut coded: BTreeSet<Vec<u32>> = BTreeSet::new();
-            for row in rows {
+            for row in rows.iter() {
                 let mut codes = Vec::new();
                 for (c, kind) in row.iter().zip(&kinds) {
                     codes.push(coding.code(*kind, c)?.ok_or_else(|| match kind {
@@ -3080,7 +3081,7 @@ mod tests {
                 let rows: Vec<Vec<Term>> =
                     (0..rows).map(|_| types.iter().map(|ty| cell(ty, &mut below)).collect()).collect();
                 rules.arity.insert(p.clone(), types.len());
-                rules.tables.insert(p.clone(), rows);
+                rules.tables.insert(p.clone(), rows.into());
                 if below(4) > 0 {
                     rules.types.insert(p, types);
                 }

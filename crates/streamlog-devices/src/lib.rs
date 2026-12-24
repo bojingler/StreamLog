@@ -202,7 +202,7 @@ fn layers(k: usize, m: usize) -> Rules {
     let edges = edges.chain((0..3 * k).map(|i| pair(far + i / 3, near + (i / 3 + i % 3) % k)));
     let atom = |pred: &Symbol, a, b| Atom::new(pred, vec![Slot::Var(a), Slot::Var(b)]);
     Rules {
-        tables: [(edge.clone(), edges.collect())].into(),
+        tables: [(edge.clone(), edges.collect::<Vec<_>>().into())].into(),
         arity: [(edge.clone(), 2), (path.clone(), 2)].into(),
         rules: vec![
             Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] },

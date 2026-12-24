@@ -458,8 +458,8 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
             if sig.kind == PredKind::Table {
                 let file = prog.table_files.get(sym);
                 let rows = match file {
-                    Some(f) => f.written.clone(),
-                    None => prog.tables.get(sym).cloned().unwrap_or_default(),
+                    Some(f) => f.written.as_slice(),
+                    None => prog.tables.get(sym).map_or(&[][..], |rows| rows.as_slice()),
                 };
                 let mut p = Printer::new(prog, lists);
                 let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();
