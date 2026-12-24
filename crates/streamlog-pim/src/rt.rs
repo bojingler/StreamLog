@@ -21,7 +21,10 @@
 //! lock is released, so the count of active tasks reaches zero exactly when no task has a
 //! transition of its own. At that moment the state is terminal (`✓` if no task is left,
 //! `δ` otherwise) or quiescent (some task is parked), and it stays so until the
-//! environment supplies an input.
+//! environment supplies an input. The counts are atomic, since tasks come, wait and go all the
+//! time and a lock around each step would hold up every worker. The census's lock is taken by the
+//! task that brings the number of active tasks to zero, which then looks at the state, and
+//! by whoever raises it from zero: so nothing moves while the state is looked at.
 //!
 //! **Bulk queries** (§5, *GPU phases*). A task at a `@gpu all` query hands its request,
 //! and itself, to the batcher; it is still in status `run` and still counted as active,
@@ -52,6 +55,37 @@ use streamlog_harness::{Entry, Query, SharedLog};
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The same for a lock that every worker takes all the time and nobody holds for long: it tries
+/// for a moment before it sleeps, because to put a thread to sleep and wake it again takes
+/// many times as long as the lock is held.
+fn lock_soon<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    #[cfg(not(loom))]
+    for _ in 0..SPINS {
+        match m.try_lock() {
+            Ok(guard) => return guard,
+            Err(std::sync::TryLockError::Poisoned(guard)) => return guard.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => std::hint::spin_loop(),
+        }
+    }
+    lock(m)
+}
+
+/// Adds `n` to a count that satisfies `may`, and says whether it did.
+fn raise(count: &AtomicU64, n: u64, may: impl Fn(u64) -> bool) -> bool {
+    let mut now = count.load(Ordering::SeqCst);
+    while may(now) {
+        match count.compare_exchange(now, now + n, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(other) => now = other,
+        }
+    }
+    false
+}
+
+/// How often [`lock_soon`] tries.
+#[cfg(not(loom))]
+const SPINS: u32 = 200;
 
 pub struct Fut {
     pub id: u32,
@@ -123,6 +157,24 @@ pub struct Table {
 #[derive(Default)]
 pub struct ExtChan {
     pub parked: VecDeque<Box<Task>>,
+}
+
+/// The counts of the census (`Census`), as the workers keep them.
+struct Counts {
+    live: AtomicU64,
+    active: AtomicU64,
+    parked: AtomicU64,
+}
+
+/// What the lock of the census guards: how the run ended, and whether its present standstill
+/// has been reported.
+#[derive(Default)]
+struct Verdict {
+    errors: bool,
+    halted: Option<Outcome>,
+    stopped: Option<Stop>,
+    /// `Event::Quiescent` has been reported since a task was last active.
+    quiet: bool,
 }
 
 /// The counts from which halting is detected, and how the run ended.
@@ -252,7 +304,8 @@ pub struct Shared {
     /// doomed tasks visit these instead of the whole table (`Shared::note_busy`).
     busy: Option<Mutex<std::collections::HashSet<u32>>>,
     pub ext: Vec<Mutex<ExtChan>>,
-    census: Mutex<Census>,
+    counts: Counts,
+    census: Mutex<Verdict>,
     events: Mutex<Events>,
     events_ready: Condvar,
     /// The host took an event (`Config::max_pending`).
@@ -337,7 +390,12 @@ impl Shared {
                 collecting: AtomicBool::new(false),
                 busy: watching.then(|| Mutex::new(std::collections::HashSet::new())),
                 ext,
-                census: Mutex::new(Census::default()),
+                counts: Counts {
+                    live: AtomicU64::new(0),
+                    active: AtomicU64::new(0),
+                    parked: AtomicU64::new(0),
+                },
+                census: Mutex::new(Verdict::default()),
                 events: Mutex::new(Events::default()),
                 events_ready: Condvar::new(),
                 events_taken: Condvar::new(),
@@ -661,7 +719,7 @@ impl Shared {
     /// The physical dispatch: the task becomes available to the workers, at the back of
     /// the queue (first-in first-out, so every runnable task is eventually scheduled: F2).
     pub fn dispatch(&self, task: Box<Task>) {
-        let mut queue = lock(&self.queue);
+        let mut queue = lock_soon(&self.queue);
         queue.tasks.push_back(task);
         self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
         drop(queue);
@@ -683,7 +741,7 @@ impl Shared {
         {
             return Some(Work::Task(task));
         }
-        let mut queue = lock(&self.queue);
+        let mut queue = lock_soon(&self.queue);
         queue.tasks.push_back(task);
         if self.stopping.load(Ordering::SeqCst) {
             // The task stays on the queue, where the report of the run finds it.
@@ -705,7 +763,7 @@ impl Shared {
     /// oldest job of an or-parallel search; waits while there is neither. `None` when the
     /// run is over. `after_turn`: the calling worker has just finished a turn.
     pub fn next_work(&self, after_turn: bool) -> Option<Work> {
-        let mut queue = lock(&self.queue);
+        let mut queue = lock_soon(&self.queue);
         if after_turn {
             queue.busy -= 1;
         }
@@ -719,7 +777,7 @@ impl Shared {
                 if queue.busy == 0 && !self.collecting.swap(true, Ordering::SeqCst) {
                     drop(queue);
                     self.collect();
-                    queue = lock(&self.queue);
+                    queue = lock_soon(&self.queue);
                     self.collect_wanted.store(false, Ordering::SeqCst);
                     self.collecting.store(false, Ordering::SeqCst);
                     self.work.notify_all();
@@ -761,7 +819,7 @@ impl Shared {
                 if let Some(bulk) = &self.bulk {
                     bulk.batcher.idle();
                 }
-                queue = lock(&self.queue);
+                queue = lock_soon(&self.queue);
                 continue;
             }
             self.idle.fetch_add(1, Ordering::SeqCst);
@@ -844,7 +902,9 @@ impl Shared {
         loop {
             let settled = {
                 let census = lock(&self.census);
-                census.active == 0 || census.halted.is_some() || census.stopped.is_some()
+                self.counts.active.load(Ordering::SeqCst) == 0
+                    || census.halted.is_some()
+                    || census.stopped.is_some()
             };
             if !settled || lock(&self.queue).busy == 0 || Instant::now() >= until {
                 return Some(self.remaining.load(Ordering::SeqCst));
@@ -1129,7 +1189,7 @@ impl Shared {
         for id in lock(&self.prefix).values() {
             marks.id(*id);
         }
-        let live_tasks = lock(&self.census).live;
+        let live_tasks = self.counts.live.load(Ordering::SeqCst) as usize;
         if seen.len() != live_tasks {
             // A task was between two places: free nothing now, and try again later.
             let mut table = self.resources.write().unwrap_or_else(PoisonError::into_inner);
@@ -1240,74 +1300,100 @@ impl Shared {
         self.events_ready.notify_all();
     }
 
-    /// Called with the census locked after the number of active tasks went down.
-    fn settle(&self, census: &mut Census) {
-        if census.active > 0 || census.halted.is_some() || census.stopped.is_some() {
+    /// One active task fewer. The one that was the last looks at the state, which nothing can
+    /// change meanwhile: no task is active, and the lock keeps the environment out.
+    fn rest(&self) {
+        if self.counts.active.fetch_sub(1, Ordering::SeqCst) > 1 {
             return;
         }
-        if census.parked > 0 {
+        let mut census = lock(&self.census);
+        // An input may have come before the lock was taken, and its task may even have come to
+        // rest again and looked at the state itself.
+        if self.counts.active.load(Ordering::SeqCst) > 0
+            || census.halted.is_some()
+            || census.stopped.is_some()
+            || census.quiet
+        {
+            return;
+        }
+        if self.counts.parked.load(Ordering::SeqCst) > 0 {
+            census.quiet = true;
             self.report(Event::Quiescent);
             return;
         }
         // Terminal (§4.4): R-HALT.
-        let outcome = if census.live == 0 { Outcome::Completed } else { Outcome::Deadlocked };
+        let live = self.counts.live.load(Ordering::SeqCst);
+        let outcome = if live == 0 { Outcome::Completed } else { Outcome::Deadlocked };
         census.halted = Some(outcome);
         self.report(Event::Halt(outcome));
         self.stop_workers();
     }
 
+    /// `n` more active tasks. From zero, which only the environment and the start of the run
+    /// do, under the lock of the census.
+    fn rouse(&self, n: u64) {
+        if n > 0 && !raise(&self.counts.active, n, |active| active > 0) {
+            let mut census = lock(&self.census);
+            census.quiet = false;
+            self.counts.active.fetch_add(n, Ordering::SeqCst);
+        }
+    }
+
     /// A task came to exist (the initial task, R-SPAWN, the second task of R-PAR). `false`
     /// if the limit on live tasks is reached; the task must then not be started.
     pub fn born(&self) -> bool {
-        let mut census = lock(&self.census);
-        if census.live >= self.config.max_tasks {
-            return false;
+        let most = self.config.max_tasks as u64;
+        let room = raise(&self.counts.live, 1, |live| live < most);
+        if room {
+            self.rouse(1);
         }
-        census.live += 1;
-        census.active += 1;
-        true
+        room
     }
 
     /// R-WAKE for `n` tasks. Called under the lock of the resource.
     pub fn woken(&self, n: usize) {
-        lock(&self.census).active += n;
+        self.rouse(n as u64);
     }
 
     /// A task suspended (R-WAIT-SUSP, R-RECV-EMPTY, R-SEND-BLK). Called under the lock of
     /// the resource, after the task entered its wait queue.
     pub fn suspended(&self) {
-        let mut census = lock(&self.census);
-        census.active -= 1;
-        self.settle(&mut census);
+        self.rest();
     }
 
     /// A task ended or failed (R-END, R-ERROR).
     pub fn gone(&self) {
-        let mut census = lock(&self.census);
-        census.live -= 1;
-        census.active -= 1;
-        self.settle(&mut census);
+        self.counts.live.fetch_sub(1, Ordering::SeqCst);
+        self.rest();
     }
 
     /// A task parked at a receive on an environment channel. Called under the lock of
     /// that channel, after the task entered its queue.
     pub fn parked(&self) {
-        let mut census = lock(&self.census);
-        census.parked += 1;
-        census.active -= 1;
-        self.settle(&mut census);
+        self.counts.parked.fetch_add(1, Ordering::SeqCst);
+        self.rest();
     }
 
     /// R-IN: a parked task took an input. Called under the lock of the channel.
     pub fn unparked(&self) {
-        let mut census = lock(&self.census);
-        census.parked -= 1;
-        census.active += 1;
+        // First active, then no longer parked: a state that is looked at in between, with
+        // another task at rest, is not taken for a terminal one.
+        self.rouse(1);
+        self.counts.parked.fetch_sub(1, Ordering::SeqCst);
     }
 
-    /// A copy of the counts.
+    /// The counts and how the run ended. While tasks run, the counts are of one moment each.
     pub fn census(&self) -> Census {
-        lock(&self.census).clone()
+        let census = lock(&self.census);
+        let count = |n: &AtomicU64| n.load(Ordering::SeqCst) as usize;
+        Census {
+            live: count(&self.counts.live),
+            active: count(&self.counts.active),
+            parked: count(&self.counts.parked),
+            errors: census.errors,
+            halted: census.halted,
+            stopped: census.stopped.clone(),
+        }
     }
 
     /// The memory in use has passed seven eighths of the limit of the process
