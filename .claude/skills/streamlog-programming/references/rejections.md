@@ -183,7 +183,7 @@ A message about an included file starts with its name: `shapes.kl1:4:1: …`, or
 | `` a clause of `area` stands apart from its declaration, which is in `shapes.sl` `` | clauses of a predicate or procedure in a file other than its declaration's | move the clauses next to the declaration |
 | `the initial process stands in the root file, and this file is included` | `main` in an included file | keep `main` in the file you run; a file to include has none |
 | `cannot read the included file` | a wrong path; it is relative to the including file | fix the path |
-| `` the standard library has no module `lists`; its modules are … `` | a misspelt module | `listkit`, `mapkit`, `numkit` or `host` |
+| `` the standard library has no module `lists`; its modules are … `` | a misspelt module | `listkit`, `mapkit`, `numkit`, `textkit` or `host` |
 | `` would be read relative to the file that includes it, and this text was given without a directory `` | a host read text with `load_formal`/`load_kl1` | read it with `streamlog_syntax::load_file(path)` |
 | `the program has no initial process` | `streamlog check` on a file meant to be included | check the file that includes it |
 

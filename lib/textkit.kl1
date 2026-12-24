@@ -1,0 +1,285 @@
+% textkit: predicates over text, a module of StreamLog's standard library.
+%
+%   :- include(textkit).          KL1-flavoured syntax
+%   include textkit               formal syntax
+%
+% Positions count characters (Unicode scalar values) from 0, as in `string::slice`. A blank
+% is one of the characters 9 to 13 (tab, line feed, vertical tab, form feed, carriage
+% return) and 32 (space), and no other. `find` enumerates; every other predicate has at
+% most one answer. docs/syntax.md, *The standard library*, is the reference.
+%
+% `string::code` and `string::slice` count from the front of the text at each call, so a walk
+% over a long text would take time with its square. Everything here halves the text down to
+% pieces of 32 characters first: the time grows little faster than the text.
+
+% The numbers of the characters of T, in order.
+:- pred textkit::codes(+string, -list(int)).
+textkit::codes(T, Cs) :- string::length(T, N), textkit::codes_onto(T, N, [], Cs).
+
+% The numbers of the N characters of T, followed by A.
+:- pred textkit::codes_onto(+string, +int, +list(int), -list(int)).
+textkit::codes_onto(T, N, A, Cs) :- N =< 32, textkit::codes_back(T, N, A, Cs).
+textkit::codes_onto(T, N, A, Cs) :- N > 32, H = N div 2, R = N - H,
+    string::slice(T, H, R, TR), textkit::codes_onto(TR, R, A, B),
+    string::slice(T, 0, H, TL), textkit::codes_onto(TL, H, B, Cs).
+
+:- pred textkit::codes_back(+string, +int, +list(int), -list(int)).
+textkit::codes_back(_, 0, A, A).
+textkit::codes_back(T, N, A, Cs) :- N > 0, I = N - 1, string::code(T, I, C),
+    textkit::codes_back(T, I, [C | A], Cs).
+
+% The text of the characters with these numbers; fails when one is the number of none.
+:- pred textkit::of_codes(+list(int), -string).
+textkit::of_codes(Cs, T) :- textkit::chars(Cs, Ss), textkit::concat(Ss, T).
+
+:- pred textkit::chars(+list(int), -list(string)).
+textkit::chars([], []).
+textkit::chars([C | Cs], [S | Ss]) :- string::of_code(C, S), textkit::chars(Cs, Ss).
+
+% The texts one after the other; "" for [].
+:- pred textkit::concat(+list(string), -string).
+textkit::concat(L, T) :- textkit::join(L, "", T).
+
+% The texts one after the other with S between them; "" for [].
+:- pred textkit::join(+list(string), +string, -string).
+textkit::join([], _, "").
+textkit::join([H | L], S, T) :- textkit::size([H | L], N), textkit::join_first(N, [H | L], S, _, T).
+
+:- pred textkit::size(+list(string), -int).
+textkit::size([], 0).
+textkit::size([_ | L], N) :- textkit::size(L, M), N = M + 1.
+
+% The first N >= 1 texts of L joined, and the rest of L.
+:- pred textkit::join_first(+int, +list(string), +string, -list(string), -string).
+textkit::join_first(1, [H | L], _, L, H).
+textkit::join_first(N, L, S, R, T) :- N > 1, H = N div 2,
+    textkit::join_first(H, L, S, M, A), textkit::join_first(N - H, M, S, R, B),
+    string::concat(A, S, AS), string::concat(AS, B, T).
+
+% Enumerates the positions at which P stands in T, from the first, overlapping ones too.
+:- pred textkit::find(+string, +string, -int).
+textkit::find(T, P, I) :- string::length(T, N), string::length(P, M), K = N - M + 1, K > 0,
+    textkit::find_in(T, P, M, K, I).
+
+% The positions I < K at which P stands in T, which has the K + M - 1 characters they need.
+:- pred textkit::find_in(+string, +string, +int, +int, -int).
+textkit::find_in(T, P, M, K, I) :- K =< 32, textkit::find_from(T, P, M, K, 0, I).
+textkit::find_in(T, P, M, K, I) :- K > 32, H = K div 2, string::slice(T, 0, H + M - 1, TL),
+    textkit::find_in(TL, P, M, H, I).
+textkit::find_in(T, P, M, K, I) :- K > 32, H = K div 2, R = K - H,
+    string::slice(T, H, R + M - 1, TR), textkit::find_in(TR, P, M, R, J), I = H + J.
+
+:- pred textkit::find_from(+string, +string, +int, +int, +int, -int).
+textkit::find_from(T, P, M, K, J, J) :- J < K, string::slice(T, J, M, P).
+textkit::find_from(T, P, M, K, J, I) :- J < K, textkit::find_from(T, P, M, K, J + 1, I).
+
+% Whether P stands somewhere in T.
+:- pred textkit::contains(+string, +string).
+textkit::contains(T, P) :- not textkit::lacks(T, P).
+
+:- pred textkit::lacks(+string, +string).
+textkit::lacks(T, P) :- not textkit::occurs(T, P).
+
+:- pred textkit::occurs(+string, +string).
+textkit::occurs(T, P) :- textkit::find(T, P, _).
+
+% Whether T begins with P, ends with P.
+:- pred textkit::starts_with(+string, +string).
+textkit::starts_with(T, P) :- string::length(P, M), string::slice(T, 0, M, P).
+
+:- pred textkit::ends_with(+string, +string).
+textkit::ends_with(T, P) :- string::length(T, N), string::length(P, M),
+    string::slice(T, N - M, M, P).
+
+% T before the first P and after it; fails when P does not stand in T.
+:- pred textkit::cut(+string, +string, -string, -string).
+textkit::cut(T, P, A, B) :- string::length(T, N), string::length(P, M), K = N - M + 1, K > 0,
+    textkit::first(T, P, M, K, I), I < K, string::slice(T, 0, I, A),
+    J = I + M, string::slice(T, J, N - J, B).
+
+% The first position I < K at which P stands in T; K when there is none.
+:- pred textkit::first(+string, +string, +int, +int, -int).
+textkit::first(T, P, M, K, I) :- K =< 32, textkit::first_from(T, P, M, K, 0, I).
+textkit::first(T, P, M, K, I) :- K > 32, H = K div 2, string::slice(T, 0, H + M - 1, TL),
+    textkit::first(TL, P, M, H, J), textkit::first_after(T, P, M, K, H, J, I).
+
+% J is the first position below H, or H when there is none: then it is one of the second half.
+:- pred textkit::first_after(+string, +string, +int, +int, +int, +int, -int).
+textkit::first_after(_, _, _, _, H, J, J) :- J < H.
+textkit::first_after(T, P, M, K, H, H, I) :- R = K - H, string::slice(T, H, R + M - 1, TR),
+    textkit::first(TR, P, M, R, J), I = H + J.
+
+:- pred textkit::first_from(+string, +string, +int, +int, +int, -int).
+textkit::first_from(_, _, _, K, K, K).
+textkit::first_from(T, P, M, K, J, I) :- J < K, string::slice(T, J, M, S),
+    textkit::first_step(T, P, M, K, J, S, I).
+
+:- pred textkit::first_step(+string, +string, +int, +int, +int, +string, -int).
+textkit::first_step(_, P, _, _, J, S, J) :- S == P.
+textkit::first_step(T, P, M, K, J, S, I) :- S \== P, textkit::first_from(T, P, M, K, J + 1, I).
+
+% The pieces of T between the occurrences of P, taken from the left without overlap: one
+% more than there are, so [T] when there is none. Fails for P = "".
+:- pred textkit::split(+string, +string, -list(string)).
+textkit::split(T, P, L) :- string::length(T, N), string::length(P, M), M > 0,
+    textkit::places(T, P, M, N - M + 1, 0, [], Is), textkit::between(Is, M, 0, N, Ps),
+    textkit::pieces(Ps, T, L).
+
+% The positions I < K at which P stands in T, each plus O, in order and followed by A.
+:- pred textkit::places(+string, +string, +int, +int, +int, +list(int), -list(int)).
+textkit::places(T, P, M, K, O, A, Is) :- K =< 32, textkit::places_back(T, P, M, K, O, A, Is).
+textkit::places(T, P, M, K, O, A, Is) :- K > 32, H = K div 2, R = K - H,
+    string::slice(T, H, R + M - 1, TR), textkit::places(TR, P, M, R, O + H, A, B),
+    string::slice(T, 0, H + M - 1, TL), textkit::places(TL, P, M, H, O, B, Is).
+
+:- pred textkit::places_back(+string, +string, +int, +int, +int, +list(int), -list(int)).
+textkit::places_back(_, _, _, K, _, A, A) :- K =< 0.
+textkit::places_back(T, P, M, K, O, A, Is) :- K > 0, J = K - 1, string::slice(T, J, M, S),
+    textkit::place(S, P, O + J, A, B), textkit::places_back(T, P, M, J, O, B, Is).
+
+:- pred textkit::place(+string, +string, +int, +list(int), -list(int)).
+textkit::place(S, P, I, A, [I | A]) :- S == P.
+textkit::place(S, P, _, A, A) :- S \== P.
+
+% The spans, pair(position, length), between the places Is of a text of M characters, from B
+% on up to N. A place before B overlaps the one taken before it.
+:- pred textkit::between(+list(int), +int, +int, +int, -list(pair(int, int))).
+textkit::between([], _, B, N, [pair(B, D)]) :- D = N - B.
+textkit::between([I | Is], M, B, N, [pair(B, D) | Ps]) :- I >= B, D = I - B,
+    textkit::between(Is, M, I + M, N, Ps).
+textkit::between([I | Is], M, B, N, Ps) :- I < B, textkit::between(Is, M, B, N, Ps).
+
+% The texts at the spans Ps of T, which are in order and do not overlap.
+:- pred textkit::pieces(+list(pair(int, int)), +string, -list(string)).
+textkit::pieces([], _, []).
+textkit::pieces([P | Ps], T, L) :- textkit::spans([P | Ps], N), string::length(T, Len),
+    textkit::pieces_onto(N, [P | Ps], T, 0, Len, [], L).
+
+:- pred textkit::spans(+list(pair(int, int)), -int).
+textkit::spans([], 0).
+textkit::spans([_ | L], N) :- textkit::spans(L, M), N = M + 1.
+
+% The texts at the N >= 1 spans Ps, followed by A. T begins at position O and has Len characters.
+:- pred textkit::pieces_onto(+int, +list(pair(int, int)), +string, +int, +int, +list(string), -list(string)).
+textkit::pieces_onto(1, [pair(I, D) | _], T, O, _, A, [S | A]) :- string::slice(T, I - O, D, S).
+textkit::pieces_onto(N, Ps, T, O, Len, A, L) :- N > 1, H = N div 2, textkit::skip(H, Ps, Qs, M),
+    K = M - O, R = Len - K, string::slice(T, K, R, TR), string::slice(T, 0, K, TL),
+    textkit::pieces_onto(N - H, Qs, TR, M, R, A, B),
+    textkit::pieces_onto(H, Ps, TL, O, K, B, L).
+
+% Ps without its first H spans, and the position at which the next one begins.
+:- pred textkit::skip(+int, +list(pair(int, int)), -list(pair(int, int)), -int).
+textkit::skip(0, [pair(I, D) | Ps], [pair(I, D) | Ps], I).
+textkit::skip(H, [_ | Ps], Qs, I) :- H > 0, textkit::skip(H - 1, Ps, Qs, I).
+
+% T with every P replaced by R, taken from the left without overlap. Fails for P = "".
+:- pred textkit::replace(+string, +string, +string, -string).
+textkit::replace(T, P, R, U) :- textkit::split(T, P, L), textkit::join(L, R, U).
+
+% The lines of T without their ends, which are a line feed (10) or a carriage return and a
+% line feed (13, 10). What follows the last line feed is a line unless it is "".
+:- pred textkit::lines(+string, -list(string)).
+textkit::lines(T, L) :- textkit::split(T, "\n", Ps), textkit::line_ends(Ps, L).
+
+:- pred textkit::line_ends(+list(string), -list(string)).
+textkit::line_ends([], []).
+textkit::line_ends([""], []).
+textkit::line_ends([S], [S]) :- S \== "".
+textkit::line_ends([S, S1 | Ps], [R | L]) :- string::length(S, N), textkit::no_return(S, N, R),
+    textkit::line_ends([S1 | Ps], L).
+
+:- pred textkit::no_return(+string, +int, -string).
+textkit::no_return(_, 0, "").
+textkit::no_return(S, N, R) :- N > 0, I = N - 1, string::slice(S, I, 1, E),
+    textkit::no_return_at(S, I, E, R).
+
+:- pred textkit::no_return_at(+string, +int, +string, -string).
+textkit::no_return_at(S, I, "\r", R) :- string::slice(S, 0, I, R).
+textkit::no_return_at(S, _, E, S) :- E \== "\r".
+
+% The words of T: the longest pieces without a blank.
+:- pred textkit::words(+string, -list(string)).
+textkit::words(T, L) :- string::length(T, N), textkit::words_in(T, N, 0, -1, [], E, Ps),
+    textkit::word_ends(0, E, Ps, Qs), textkit::pieces(Qs, T, L).
+
+% The spans of the words that begin in T, which has N characters and begins at position O,
+% read from its end. E is the end of the word that goes on after T, or -1, and A the spans
+% after it; F is the end of the word that goes on before T, or -1, and Ps the spans after it.
+:- pred textkit::words_in(+string, +int, +int, +int, +list(pair(int, int)), -int, -list(pair(int, int))).
+textkit::words_in(T, N, O, E, A, F, Ps) :- N =< 32, textkit::words_back(T, N, O, E, A, F, Ps).
+textkit::words_in(T, N, O, E, A, F, Ps) :- N > 32, H = N div 2, R = N - H,
+    string::slice(T, H, R, TR), textkit::words_in(TR, R, O + H, E, A, G, B),
+    string::slice(T, 0, H, TL), textkit::words_in(TL, H, O, G, B, F, Ps).
+
+:- pred textkit::words_back(+string, +int, +int, +int, +list(pair(int, int)), -int, -list(pair(int, int))).
+textkit::words_back(_, 0, _, E, A, E, A).
+textkit::words_back(T, N, O, E, A, F, Ps) :- N > 0, I = N - 1, string::code(T, I, C),
+    textkit::ink(C, K), textkit::word_step(K, O + N, E, A, G, B),
+    textkit::words_back(T, I, O, G, B, F, Ps).
+
+% The character before position P is a blank (0) or belongs to a word (1).
+:- pred textkit::word_step(+int, +int, +int, +list(pair(int, int)), -int, -list(pair(int, int))).
+textkit::word_step(1, P, -1, A, P, A).
+textkit::word_step(1, _, E, A, E, A) :- E >= 0.
+textkit::word_step(0, P, E, A, -1, B) :- textkit::word_ends(P, E, A, B).
+
+% The word that began at P, if one goes on to E, before the spans A.
+:- pred textkit::word_ends(+int, +int, +list(pair(int, int)), -list(pair(int, int))).
+textkit::word_ends(_, -1, A, A).
+textkit::word_ends(P, E, A, [pair(P, D) | A]) :- E >= 0, D = E - P.
+
+% 0 for the number of a blank, 1 for any other.
+:- pred textkit::ink(+int, -int).
+textkit::ink(C, 1) :- C > 32.
+textkit::ink(32, 0).
+textkit::ink(C, 1) :- C > 13, C < 32.
+textkit::ink(C, 0) :- C >= 9, C =< 13.
+textkit::ink(C, 1) :- C < 9.
+
+% T without the blanks at its beginning and its end.
+:- pred textkit::trim(+string, -string).
+textkit::trim(T, U) :- string::length(T, N), textkit::lead(T, N, I), textkit::tail(T, N, J),
+    textkit::inner(T, I, J, U).
+
+:- pred textkit::inner(+string, +int, +int, -string).
+textkit::inner(T, I, J, U) :- I < J, string::slice(T, I, J - I, U).
+textkit::inner(_, I, J, "") :- I >= J.
+
+% The number of blanks at the beginning of T, which has N characters.
+:- pred textkit::lead(+string, +int, -int).
+textkit::lead(T, N, I) :- N =< 32, textkit::lead_from(T, N, 0, I).
+textkit::lead(T, N, I) :- N > 32, H = N div 2, string::slice(T, 0, H, TL),
+    textkit::lead(TL, H, J), textkit::lead_after(T, N, H, J, I).
+
+:- pred textkit::lead_after(+string, +int, +int, +int, -int).
+textkit::lead_after(_, _, H, J, J) :- J < H.
+textkit::lead_after(T, N, H, H, I) :- R = N - H, string::slice(T, H, R, TR),
+    textkit::lead(TR, R, J), I = H + J.
+
+:- pred textkit::lead_from(+string, +int, +int, -int).
+textkit::lead_from(_, N, N, N).
+textkit::lead_from(T, N, J, I) :- J < N, string::code(T, J, C), textkit::ink(C, K),
+    textkit::lead_step(K, T, N, J, I).
+
+:- pred textkit::lead_step(+int, +string, +int, +int, -int).
+textkit::lead_step(1, _, _, J, J).
+textkit::lead_step(0, T, N, J, I) :- textkit::lead_from(T, N, J + 1, I).
+
+% The number of characters of T up to its last one that is no blank; 0 when there is none.
+:- pred textkit::tail(+string, +int, -int).
+textkit::tail(T, N, I) :- N =< 32, textkit::tail_back(T, N, I).
+textkit::tail(T, N, I) :- N > 32, H = N div 2, R = N - H, string::slice(T, H, R, TR),
+    textkit::tail(TR, R, J), textkit::tail_before(T, H, J, I).
+
+:- pred textkit::tail_before(+string, +int, +int, -int).
+textkit::tail_before(_, H, J, I) :- J > 0, I = H + J.
+textkit::tail_before(T, H, 0, I) :- string::slice(T, 0, H, TL), textkit::tail(TL, H, I).
+
+:- pred textkit::tail_back(+string, +int, -int).
+textkit::tail_back(_, 0, 0).
+textkit::tail_back(T, N, I) :- N > 0, J = N - 1, string::code(T, J, C), textkit::ink(C, K),
+    textkit::tail_step(K, T, N, I).
+
+:- pred textkit::tail_step(+int, +string, +int, -int).
+textkit::tail_step(1, _, N, N).
+textkit::tail_step(0, T, N, I) :- textkit::tail_back(T, N - 1, I).

@@ -1,0 +1,113 @@
+% The module textkit of the standard library, held to its documented answers: every answer of
+% each query, and the first answer of `find`, which enumerates. The long text has more than 32
+% characters, so its halves are looked at apart. A failed check is sent on `bad`.
+%
+% events: done!"textkit" ✓
+
+:- include(textkit).
+:- include("check.kl1").
+
+:- pred rejoined(+string, -string).
+rejoined(T, U) :- textkit::words(T, L), textkit::join(L, " ", U).
+
+:- pred recoded(+string, -string).
+recoded(T, U) :- textkit::codes(T, L), textkit::of_codes(L, U).
+
+% The trimmed text of T between forty blanks and a line end.
+:- pred framed(+string, -string).
+framed(T, U) :-
+    textkit::concat(["                                        ", T, "\r\n"], P), textkit::trim(P, U).
+
+main :-
+    Long = "one two three four five six seven eight nine ten eleven twelve",
+    A1 = all(l(L) : textkit::codes("aé€😀", L)),
+    A2 = all(l(L) : textkit::codes("", L)),
+    A3 = all(str(T) : textkit::of_codes([97, 233, 8364, 128512], T)),
+    A4 = all(str(T) : textkit::of_codes([], T)),
+    A5 = all(str(T) : textkit::of_codes([97, 55296], T)),
+    A6 = all(str(T) : textkit::concat(["ab", "", "c"], T)),
+    A7 = all(str(T) : textkit::concat([], T)),
+    A8 = all(str(T) : textkit::join(["a", "", "b"], ", ", T)),
+    A9 = all(str(T) : textkit::join([], ", ", T)),
+    A10 = all(i(I) : textkit::find("banana", "ana", I)),
+    A11 = all(i(I) : textkit::find("ab", "", I)),
+    A12 = all(i(I) : textkit::find("banana", "nab", I)),
+    A13 = all(i(I) : textkit::find("an", "ana", I)),
+    A14 = all(yes : textkit::contains("banana", "nan")),
+    A15 = all(yes : textkit::contains("banana", "nab")),
+    A16 = all(yes : textkit::starts_with("banana", "ban")),
+    A17 = all(yes : textkit::starts_with("banana", "ana")),
+    A18 = all(yes : textkit::ends_with("banana", "ana")),
+    A19 = all(yes : textkit::ends_with("ana", "banana")),
+    A20 = all(parts(A, B) : textkit::cut("key: a: b", ": ", A, B)),
+    A21 = all(parts(A, B) : textkit::cut("key", ": ", A, B)),
+    A22 = all(strs(Ls) : textkit::split("a,,b,", ",", Ls)),
+    A23 = all(strs(Ls) : textkit::split("aaaaa", "aa", Ls)),
+    A24 = all(strs(Ls) : textkit::split("abc", ",", Ls)),
+    A25 = all(strs(Ls) : textkit::split("", ",", Ls)),
+    A26 = all(strs(Ls) : textkit::split("abc", "", Ls)),
+    A27 = all(str(T) : textkit::replace("banana", "an", "AN!", T)),
+    A28 = all(str(T) : textkit::replace("abc", "", "-", T)),
+    A29 = all(strs(Ls) : textkit::lines("a\n\nb\r\nc", Ls)),
+    A30 = all(strs(Ls) : textkit::lines("a\nb\n", Ls)),
+    A31 = all(strs(Ls) : textkit::lines("", Ls)),
+    A32 = all(strs(Ls) : textkit::lines("a\rb\n", Ls)),
+    A33 = all(strs(Ls) : textkit::words("  the quick\tbrown\r\nfox ", Ls)),
+    A34 = all(strs(Ls) : textkit::words(" \n ", Ls)),
+    A35 = all(str(T) : textkit::trim("\t a b \r\n", T)),
+    A36 = all(str(T) : textkit::trim("  ", T)),
+    A37 = all(str(U) : rejoined(Long, U)),
+    A38 = all(str(U) : recoded(Long, U)),
+    A39 = all(i(I) : textkit::find(Long, "ght ni", I)),
+    A40 = all(parts(A, B) : textkit::cut(Long, " nine ten ", A, B)),
+    A41 = all(str(U) : textkit::replace(Long, " ", "", U)),
+    A42 = all(str(U) : framed(Long, U)),
+    once textkit::find("banana", "ana", First),
+    report("textkit", [
+        answers("codes", A1, {l([97, 233, 8364, 128512])}),
+        answers("codes of no text", A2, {l([])}),
+        answers("of_codes", A3, {str("aé€😀")}),
+        answers("of_codes of []", A4, {str("")}),
+        answers("of_codes of the number of no character", A5, {}),
+        answers("concat", A6, {str("abc")}),
+        answers("concat of []", A7, {str("")}),
+        answers("join", A8, {str("a, , b")}),
+        answers("join of []", A9, {str("")}),
+        answers("find", A10, {i(1), i(3)}),
+        answers("find no text", A11, {i(0), i(1), i(2)}),
+        answers("find what is not there", A12, {}),
+        answers("find what is longer than the text", A13, {}),
+        answers("contains", A14, {yes}),
+        answers("contains not", A15, {}),
+        answers("starts_with", A16, {yes}),
+        answers("starts_with not", A17, {}),
+        answers("ends_with", A18, {yes}),
+        answers("ends_with not", A19, {}),
+        answers("cut", A20, {parts("key", "a: b")}),
+        answers("cut where it is not", A21, {}),
+        answers("split", A22, {strs(["a", "", "b", ""])}),
+        answers("split overlapping", A23, {strs(["", "", "a"])}),
+        answers("split where it is not", A24, {strs(["abc"])}),
+        answers("split of no text", A25, {strs([""])}),
+        answers("split at no text", A26, {}),
+        answers("replace", A27, {str("bAN!AN!a")}),
+        answers("replace no text", A28, {}),
+        answers("lines", A29, {strs(["a", "", "b", "c"])}),
+        answers("lines, the last one ended", A30, {strs(["a", "b"])}),
+        answers("lines of no text", A31, {strs([])}),
+        answers("a carriage return inside a line", A32, {strs(["a\rb"])}),
+        answers("words", A33, {strs(["the", "quick", "brown", "fox"])}),
+        answers("words of blanks", A34, {strs([])}),
+        answers("trim", A35, {str("a b")}),
+        answers("trim of blanks", A36, {str("")}),
+        answers("a long text, its words joined", A37, 
+            {str("one two three four five six seven eight nine ten eleven twelve")}),
+        answers("a long text, codes and back", A38, 
+            {str("one two three four five six seven eight nine ten eleven twelve")}),
+        answers("a long text, find", A39, {i(36)}),
+        answers("a long text, cut", A40, {parts("one two three four five six seven eight", "eleven twelve")}),
+        answers("a long text, replace", A41, {str("onetwothreefourfivesixseveneightnineteneleventwelve")}),
+        answers("a long text, trim", A42, 
+            {str("one two three four five six seven eight nine ten eleven twelve")}),
+        first("find, the first", i(First), i(1))
+    ]).

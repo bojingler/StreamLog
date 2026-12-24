@@ -125,7 +125,7 @@ either syntax, each read once; every name is declared in one file, with its clau
 `include listkit` brings in a module of the standard library, written in StreamLog and
 built into the binary: `listkit` for lists (`listkit::append`, `listkit::msort`, …),
 `mapkit` for finite maps as sets of pairs, `numkit` for numbers (`numkit::gcd`,
-`numkit::between`, …), and `host` for the clock, timers, random numbers, arguments,
+`numkit::between`, …), `textkit` for text (`textkit::split`, `textkit::words`, …), and `host` for the clock, timers, random numbers, arguments,
 environment variables, files and TCP connections of a run (`host::now`, `host::listen`, …),
 which `run` and `ref run` answer (*Talking to other programs*). A program uses the public names of
 a module and nothing else of it, and the module promises to keep them, the sequence of their

@@ -880,7 +880,7 @@ its answers and its conditions; the specification is the reference. In short:
 | `string::length(s, n)` | `+string × −int` | `n` is the number of Unicode scalar values of `s` |
 | `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` followed by `t` |
 | `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` scalar values of `s` from position `i` on, counted from 0, and they exist |
-| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the scalar value at position `i` of `s`, counted from 0, and there is one |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the scalar value at position `i` of `s`, counted from 0, and there is one. It is counted from the front at each call; `textkit::codes` gives the numbers of a whole text |
 | `string::of_code(n, s)` | `+int × −string` | `s` is the one scalar value whose number is `n`, and there is one |
 | `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`: `of_int` writes the shortest one; `to_int` accepts an optional `-` and digits, leading zeros and `-0` included |
 | `set::insert(x, s, t)` | `+⋄α × +set(⋄α) × −set(⋄α)` | `t` is `s` with `x` |
@@ -1426,10 +1426,10 @@ the printed program reads the file again when it is loaded.
 
 ## The standard library
 
-Four modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
+Five modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
 `lib/` of the repository and compiled into the binary, so `include listkit` needs no
 installation. Each declares its names in a namespace of its own, `listkit::`, `mapkit::`,
-`numkit::` and `host::` (whose two environment channels, `host_out` and `host_in`, carry
+`numkit::`, `textkit::` and `host::` (whose two environment channels, `host_out` and `host_in`, carry
 the module's name as a prefix instead: a channel name is never qualified, §1.1), so a
 program that includes a module keeps its own names: its own `append`
 does not clash with `listkit::append` (O40-own). A program that declares a name of a module
@@ -1444,7 +1444,7 @@ integers; their versions for rationals begin with `rat_`. `''a` is a name-free t
 (§1.9): those predicates compare in the canonical order `≺` (§1.2).
 
 **Which predicates enumerate.** `listkit::elem`, `listkit::select`,
-`listkit::permutation`, `listkit::split`, `numkit::between`, and `mapkit::get` on a set
+`listkit::permutation`, `listkit::split`, `numkit::between`, `textkit::find`, and `mapkit::get` on a set
 with two pairs for one key: each has one answer per solution, in the order given, so
 `once` takes the first, `if` tries them in turn and `all` collects them. Every other
 predicate has at most one answer for given inputs, and fails where the table says.
@@ -1494,7 +1494,9 @@ inputs falls at each recursive call and each clause body makes finitely many cal
 | the second number, which is never negative: `x mod y < y` | `gcd`, and `lcm`, which asks it once |
 | the exponent: `e div 2 < e` for `e > 0` | `pow` |
 | the guess, a positive integer that falls until it is the root | `isqrt` |
-| none needed: no recursion | `get`, `abs`, `rat_abs`, `sign`, `rat_sign`, `min` and `max` of `numkit`, `divides`, `even`, `odd`, `rat_ceiling` |
+| the number of characters (for a search, of positions) still to be looked at: each half of more than 32 is smaller, and a piece of 32 is walked to its end | `codes`, `find`, `contains`, `cut`, `lines`, `words`, `trim`, `replace`, and `split` of `textkit` |
+| the number of texts: each half of two or more is smaller | `join`, `of_codes`, and `concat` of `textkit` |
+| none needed: no recursion | `get`, `abs`, `rat_abs`, `sign`, `rat_sign`, `min` and `max` of `numkit`, `divides`, `even`, `odd`, `rat_ceiling`, `starts_with`, `ends_with` |
 
 **listkit**: lists. Indices count from 0, as in `string::code`.
 
@@ -1550,6 +1552,29 @@ built-in, which is the specification's matter.
 | `divides(+int, +int)` | **`divides(d, n)`**: `d` divides `n`, that is `n` is `d` times an integer; `divides(0, n)` holds only for `n = 0` |
 | `even(+int)`, `odd(+int)` | `n` is even, odd; for negative numbers too |
 | `rat_ceiling(+rat, −int)` | the least integer `≥ q` (`rat::floor` is the built-in for the other side) |
+
+**textkit** (1.0.0-beta.2): text. A position counts characters (Unicode scalar values) from 0, as in
+`string::slice`. A blank is one of the characters 9 to 13 (tab, line feed, vertical tab, form feed, carriage
+return) and 32 (space), and no other. Nothing is said about letters, upper case or alphabets. The
+built-ins `string::code` and `string::slice` count from the front of the text at each call, so a program
+that walks along a long text with them takes time with the square of its length; these predicates halve the
+text first. For a walk of your own, take the list of `codes`.
+
+| Predicate | Answer |
+| --- | --- |
+| `codes(+string, −list(int))` | the numbers of the characters, in order |
+| `of_codes(+list(int), −string)` | the text of the characters with these numbers; fails when one is the number of none |
+| `concat(+list(string), −string)` | the texts one after the other; `""` for `[]` |
+| `join(+list(string), +string, −string)` | the texts with the second argument between them; `""` for `[]` |
+| `find(+string, +string, −int)` | **`find(t, p, i)`** enumerates the positions at which `p` stands in `t`, from the first, overlapping ones too: `1` and `3` for `"ana"` in `"banana"`. `""` stands at every position, the end included |
+| `contains(+string, +string)` | **`contains(t, p)`**: `p` stands somewhere in `t` |
+| `starts_with(+string, +string)`, `ends_with` | the first argument begins, ends with the second |
+| `cut(+string, +string, −string, −string)` | **`cut(t, p, a, b)`**: the text before the first `p` and the text after it; fails when `p` does not stand in `t` |
+| `split(+string, +string, −list(string))` | the pieces between the occurrences of the second argument, which are taken from the left without overlap: `["a", "", "b"]` for `"a,,b"` at `","`, and the whole text as the one piece when there is none, `""` included; **fails** at `""` |
+| `replace(+string, +string, +string, −string)` | **`replace(t, p, r, u)`**: `t` with every `p` replaced by `r`, taken as by `split`; **fails** for `p = ""` |
+| `lines(+string, −list(string))` | the lines without their ends, a line feed or a carriage return with a line feed; what follows the last end is a line unless it is `""`, so `[]` for `""` |
+| `words(+string, −list(string))` | the longest pieces without a blank |
+| `trim(+string, −string)` | the text without the blanks at its beginning and its end |
 
 **host** (0.3.14): the services of the host, for programs run by `streamlog run` and
 `streamlog ref run` (*Services of the host*, below). `K` is the server's channel, of type

@@ -32,7 +32,7 @@ machines and holds it to its `% events:` line, which lists what every run shows.
 | Partial lists, difference lists | none | Every output is ground at the end of its clause |
 | Unification without the occurs check | always with it | `X = f(X)` fails |
 | An exception, `catch/3` | `err(fail)`: the task that failed is removed; a `group` contains the failure and reports it | A failure in a pure predicate is backtracking, as in Prolog |
-| `"abc"` as a list of codes | `"abc"`, a string, with `string::` built-ins | |
+| `"abc"` as a list of codes | `"abc"`, a string, with `string::` built-ins | `textkit::codes` gives the list; `textkit` also splits, joins, searches and trims |
 | `:- op(…)` | none | The operators of the notation are fixed |
 | Modules | `:- include(listkit).`, names such as `listkit::append` | A namespace is part of the spelling and opens no scope |
 

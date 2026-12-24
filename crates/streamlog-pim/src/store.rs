@@ -14,15 +14,20 @@
 //! the marks, a list built one cell at a time, as `app` builds its result, is walked to its
 //! end at every cell, and the naive reverse costs a cube instead of a square. A mark is set
 //! when a cell is bound to a term found ground, and then it goes with the binding; or later,
-//! when a check finds a bound cell's term ground, but only on a cell created after the
-//! newest choice point, which backtracking removes together with every binding the mark
-//! relies on (see `scan_cell`).
+//! when a check finds a bound cell's term ground. The term may be ground only through
+//! bindings that backtracking undoes, so the mark is undone with them: a cell created after
+//! the newest choice point goes away itself, and the mark of an older one is recorded on the
+//! trail like a binding (see `mark`).
 
 use crate::code::{CTerm, Code, TermId};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 use streamlog_core::Term;
+
+/// On the trail, the bit above every cell's number that tells the mark of a bound cell
+/// ([`Cell::Ground`]) from a binding.
+const MARK: u64 = 1 << 32;
 
 #[derive(Clone, Debug)]
 pub enum Cell {
@@ -74,7 +79,7 @@ pub enum View {
 pub struct Store {
     pub cells: Vec<Cell>,
     /// The cells bound since the choice points that may still need them unbound.
-    pub trail: Vec<u32>,
+    pub trail: Vec<u64>,
     /// A binding of a cell below this index is recorded on the trail. Zero outside search.
     pub trail_limit: u32,
     /// The work stacks of `unify` and of the occurs check, empty between calls. They are
@@ -128,6 +133,17 @@ enum ScanStep {
     },
 }
 
+/// Takes back what an entry of the trail records: a binding, or the mark of a bound cell. A cell
+/// beyond the end is one that the caller's copy does not have.
+fn undo(cells: &mut [Cell], entry: u64) {
+    let Some(cell) = cells.get_mut((entry & !MARK) as usize) else { return };
+    if entry & MARK == 0 {
+        *cell = Cell::Unbound;
+    } else if let Cell::Ground(id, base) = *cell {
+        *cell = Cell::Code(id, base);
+    }
+}
+
 impl Store {
     /// A store of these cells, with an empty trail.
     pub fn with_cells(cells: Vec<Cell>, trail_limit: u32) -> Store {
@@ -143,17 +159,32 @@ impl Store {
 
     pub fn bind(&mut self, cell: u32, to: Cell) {
         if cell < self.trail_limit {
-            self.trail.push(cell);
+            self.trail.push(u64::from(cell));
         }
         self.cells[cell as usize] = to;
     }
 
-    /// Unbinds the cells recorded on the trail above `len`.
+    /// Unbinds the cells recorded on the trail above `len`, and takes back the marks recorded there.
     pub fn undo_to(&mut self, len: usize) {
         while self.trail.len() > len {
-            let cell = self.trail.pop().expect("nonempty");
-            self.cells[cell as usize] = Cell::Unbound;
+            let entry = self.trail.pop().expect("nonempty");
+            undo(&mut self.cells, entry);
         }
+    }
+
+    /// The cells as they were at a choice point that had `cells` of them and a trail of length `trail`.
+    pub fn cells_at(&self, cells: u32, trail: u32) -> Vec<Cell> {
+        let mut then = self.cells[..cells as usize].to_vec();
+        for entry in self.trail[trail as usize..].iter().rev() {
+            undo(&mut then, *entry);
+        }
+        then
+    }
+
+    /// The cells below `cells` that were bound since the trail had length `trail`.
+    pub fn bound_since(&self, cells: u32, trail: u32) -> Vec<u32> {
+        let since = self.trail[trail as usize..].iter();
+        since.filter(|e| **e < u64::from(cells)).map(|e| *e as u32).collect()
     }
 
     fn chase(&self, mut cell: u32) -> View {
@@ -273,13 +304,15 @@ impl Store {
         if open == 0 { Scan::Ground } else { Scan::Open }
     }
 
-    /// Marks a bound cell whose term the occurs check found ground, if it was created after
-    /// the newest choice point (it is at or above `trail_limit`): the term may be ground
-    /// only through bindings made since an older choice point, but backtracking to any
-    /// choice point that exists now removes the cell itself, and a choice point made later
-    /// undoes only later bindings. A cell below the limit is left as it is. A write
-    /// capability is not a term (§1.3): the variable never occurs in it, and a term holding
-    /// one is not marked.
+    /// Marks a bound cell whose term the occurs check found ground. The term may be ground only
+    /// through bindings made since an older choice point. A cell created after the newest choice
+    /// point (at or above `trail_limit`) is removed by backtracking to any choice point that
+    /// exists now, and a choice point made later undoes only later bindings, so its mark needs no
+    /// record. The mark of an older cell goes on the trail, above every binding it relies on, and
+    /// is taken back before any of them. Without it, a search that walks a long list while an
+    /// older alternative is open checks the rest of the list anew at every element, which costs
+    /// the square of its length. A write capability is not a term (§1.3): the variable never
+    /// occurs in it, and a term holding one is not marked.
     ///
     /// Marking such a term would change nothing, so no test can tell the two readings
     /// apart: a cell holding a capability becomes unbound again only when its binding is
@@ -287,9 +320,10 @@ impl Store {
     /// removes every mark made after that binding, and nothing but the occurs check reads a
     /// mark (`chase` reads a marked cell as a bound one). The plainer reading is kept.
     fn mark(&mut self, cell: u32, id: TermId, base: u32) {
-        if cell >= self.trail_limit {
-            self.cells[cell as usize] = Cell::Ground(id, base);
+        if cell < self.trail_limit {
+            self.trail.push(u64::from(cell) | MARK);
         }
+        self.cells[cell as usize] = Cell::Ground(id, base);
     }
 
     /// Unifies a term of the code with a ground value. `v` must not borrow from this store.

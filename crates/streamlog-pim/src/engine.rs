@@ -33,7 +33,7 @@
 //! S-AGG does on the reference machine.
 
 use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
-use crate::store::{Cell, Store, Tm, View};
+use crate::store::{Store, Tm, View};
 use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -536,8 +536,7 @@ impl Search {
     /// which are then released.
     pub fn commit(self, code: &Code, store: &mut Store) {
         debug_assert!(self.subs.is_empty(), "an answer is found outside every sub-search");
-        let bound: Vec<u32> =
-            store.trail[self.trail as usize..].iter().copied().filter(|cell| *cell < self.cells).collect();
+        let bound = store.bound_since(self.cells, self.trail);
         let detached: Option<Vec<_>> =
             bound.iter().map(|cell| store.detach(code, &Tm::Cell(*cell))).collect();
         store.trail.truncate(self.trail as usize);
@@ -599,16 +598,10 @@ impl Search {
         for sub in &mut self.subs {
             sub.at -= 1;
         }
-        // The store at the choice point: the cells that existed then, with the bindings
-        // made since undone. The bindings made before it are final for the new search,
+        // The store at the choice point: the cells that existed then, with the bindings and
+        // marks made since undone. The bindings made before it are final for the new search,
         // which never backtracks past the choice point, so its trail starts empty.
-        let mut cells = store.cells[..choice.cells as usize].to_vec();
-        for cell in &store.trail[choice.trail as usize..] {
-            if let Some(c) = cells.get_mut(*cell as usize) {
-                *c = Cell::Unbound;
-            }
-        }
-        let copy = Store::with_cells(cells, choice.cells);
+        let copy = Store::with_cells(store.cells_at(choice.cells, choice.trail), choice.cells);
         let search = Search {
             goal: choice.call,
             base: choice.base,

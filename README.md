@@ -77,7 +77,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
   apart, guards, and coverage checked.
 - **[Qualified names](docs/features.md#qualified-names).** `geo::area`: a namespace that is spelling only.
 - **[Included files and a standard library](docs/features.md#included-files-and-a-standard-library).**
-  `listkit`, `mapkit`, `numkit`, and `host` for the clock, timers, files and TCP.
+  `listkit`, `mapkit`, `numkit`, `textkit`, and `host` for the clock, timers, files and TCP.
 - **[Tables from files, results to files](docs/features.md#tables-from-files-results-to-files).** TSV,
   JSON and JSON Lines, read and written exactly; programs on public data.
 - **[Talking to other programs](docs/features.md#talking-to-other-programs).** One event per line, as text
@@ -584,7 +584,7 @@ the same commit as what they describe.
 | `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every version from Beta on is held; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
-| `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
+| `lib/` | The standard library, `listkit`, `mapkit`, `numkit`, `textkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the language and its tools have, in detail (`features.md`); what the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/`, the first steps and the guides for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |

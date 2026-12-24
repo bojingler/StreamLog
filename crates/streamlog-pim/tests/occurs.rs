@@ -88,8 +88,8 @@ cyc(r) :- (∃x:list(bit)) (∃v:list(bit)) x = cons(a, v) . v = cons(b, x) . ge
 #[test]
 fn a_mark_does_not_outlive_a_binding_it_relies_on() {
     // In the first clause of `q`, `v` is bound to `nil`, so the term of `c` is ground when
-    // `u = cons(a, c)` checks it. The cell of `c` is older than the choice point of `q`:
-    // a mark there would survive the backtracking that unbinds `v`, and hide `v` from the
+    // `u = cons(a, c)` checks it. The cell of `c` is older than the choice point of `q`, so its
+    // mark must be taken back with the binding of `v`: one that stayed would hide `v` from the
     // check of `x = cons(b, y)` in the second clause, where `y` holds `c`.
     fails_at_once(
         &program(
@@ -103,6 +103,59 @@ late(r) :- (∃v:list(bit)) (∃c:list(bit)) (∃u:list(bit)) c = cons(a, v) . q
         ),
         "late",
     );
+}
+
+#[test]
+fn a_mark_is_not_handed_over_with_a_part_of_the_search() {
+    // As above, but the first clause of `q` stays busy after the mark on `c` is made, so an
+    // idle worker takes the second clause, with a copy of the store as it was at the choice
+    // point. The binding of `v` is undone in the copy, and the mark on `c` must be too.
+    fails_at_once(
+        &program(
+            "pred q : −list(bit) × −list(bit)
+q(x, y) :- x = nil . gen(y) . 0
+q(x, y) :- x = cons(b, y) . gen(x) . gen(y) . 0
+pred spin : +int
+spin(n) :- n = 0 . 0
+spin(n) :- n > 0 . spin(n - 1) . 0
+pred late : −list(bit)
+late(r) :- (∃v:list(bit)) (∃c:list(bit)) (∃u:list(bit)) c = cons(a, v) . q(v, cons(a, c)) . u = cons(a, c) . spin(100000) . v = cons(b, nil) . r = nil . 0
+",
+            "late",
+        ),
+        "late, handed over",
+    );
+}
+
+#[test]
+fn a_list_older_than_an_open_choice_is_checked_once() {
+    // The list is built from its front, so none of its cells is ground when it is bound, and
+    // `walk` goes along it while the second clause of `p` is open. Each step binds `t` to the
+    // rest of the list. If a check that found the rest ground left no mark, because the list is
+    // older than that choice, each step would read the rest again: 50,000 elements would take
+    // over a billion steps, minutes in a build for tests.
+    let src = "data bit = a | b
+Ext: out : ch(int)
+
+pred mk : +int × −list(bit)
+mk(n, l) :- n = 0 . l = nil . 0
+mk(n, l) :- n > 0 . (∃h:bit) (∃t:list(bit)) l = cons(h, t) . mk(n - 1, t) . h = a . l = cons(h, t) . 0
+pred walk : +list(bit) × −int
+walk(xs, n) :- xs = nil . n = 7 . 0
+walk(xs, n) :- (∃x:bit) (∃t:list(bit)) xs = cons(x, t) . walk(t, n) . 0
+pred p : +list(bit) × −int
+p(xs, n) :- walk(xs, n) . 0
+p(xs, n) :- n = 8 . 0
+pred q : −int
+q(n) :- (∃l:list(bit)) mk(50000, l) . p(l, n) . 0
+
+P₀ = (∃n:int) once q(n) . out⟨n⟩ . 0
+";
+    let machine = Machine::start(load(src), Config { collect: Some(1), workers: 1, ..Config::default() });
+    match machine.next_event(Duration::from_secs(20)) {
+        Some(Event::Label(Label::Out(_, v))) => assert_eq!(v.to_string(), "7"),
+        other => panic!("no answer within 20 s, but {other:?}"),
+    }
 }
 
 #[test]

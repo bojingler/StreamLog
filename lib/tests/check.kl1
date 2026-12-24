@@ -8,7 +8,8 @@
 
 :- data val = i(int) | r(rat) | str(string) | yes
             | l(list(int)) | s(set(int)) | two(list(int), list(int)) | sel(int, list(int))
-            | z(list(pair(int, string))) | m(set(pair(string, int))) | ks(set(string)).
+            | z(list(pair(int, string))) | m(set(pair(string, int))) | ks(set(string))
+            | strs(list(string)) | parts(string, string).
 
 :- data check = answers(string, set(val), set(val)) | first(string, val, val).
 

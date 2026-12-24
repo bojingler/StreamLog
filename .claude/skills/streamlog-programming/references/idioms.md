@@ -799,43 +799,40 @@ P₀ = (∃t:bst) once insert_all([5, 2, 8, 1, 9, 3], leaf, t) . tree⟨t⟩ . (
 
 ## 19. Taking text apart: words and lines
 
-The library has nothing that splits or searches a string. `string::code(T, I, N)` gives the
-number of the character at position `I`, and counts from the front each time, so a walk over a
-long text takes time with its square. Halve the text with `string::slice` and put the two
-answers together: that takes little more time than the text is long, and the recursion stays shallow.
+`textkit` of the library splits, joins, searches and trims text. Here the lines of a small file of
+settings are cut at the first `:`, and a line without one is left out. `textkit::cut` fails where there
+is none, so the choice is a negated `contains`.
+
+What the library does not have, a program does on the list of `textkit::codes`, the numbers of the
+characters, with an ordinary recursion over a list. Don't walk along a long text with
+`string::code(T, I, N)`: it counts from the front at each call, so the walk takes time with the square of
+the length.
 
 ```kl1
-% events: words!3 words!0 words!2 first!pair("one two","three") ✓
-:- ext words : ch(int), first : ch(pair(string, string)).
+% events: settings!cons(pair("name","Ada Byron"),cons(pair("born","1815"),nil)) words!3 number!some(1815) number!none ✓
+:- include(textkit).
+:- include(listkit).
+:- ext settings : ch(list(pair(string, string))), words : ch(int), number : ch(option(int)).
 
-main :- once count_words("one two  three", A), words ! A,
-        once count_words("  ", B), words ! B, once count_words(" a bc ", C), words ! C,
-        once cut("one two\nthree", H, T), first ! pair(H, T).
+main :- T = "name:  Ada Byron\r\n# no colon\nborn: 1815\n",
+    once textkit::lines(T, Ls), once pairs(Ls, Ps), settings ! Ps,
+    once textkit::words(" one two\tthree ", Ws), once listkit::length(Ws, N), words ! N,
+    once number_of("1815", A), number ! A, once number_of("18x5", B), number ! B.
 
-% The words of a text, by halves: a word that both halves have a part of counts once.
-:- pred count_words(+string, -int).
-count_words("", 0).
-count_words(T, N) :- string::length(T, L), L > 0, words_of(T, L, N).
-:- pred words_of(+string, +int, -int).
-words_of(T, 1, N) :- letter(T, 0, N).
-words_of(T, L, N) :- L > 1, H = L div 2, R = L - H,
-    string::slice(T, 0, H, A), string::slice(T, H, R, B), words_of(A, H, NA), words_of(B, R, NB),
-    letter(A, H - 1, X), letter(B, 0, Y), N = NA + NB - X * Y.
-% 1 if the character at position I belongs to a word, 0 if it is a space (code 32).
-:- pred letter(+string, +int, -int).
-letter(T, I, 0) :- string::code(T, I, 32).
-letter(T, I, 1) :- string::code(T, I, X), X \== 32.
+:- pred pairs(+list(string), -list(pair(string, string))).
+pairs([], []).
+pairs([L | Ls], [pair(K, V) | Ps]) :- textkit::cut(L, ":", K, W), textkit::trim(W, V), pairs(Ls, Ps).
+pairs([L | Ls], Ps) :- not textkit::contains(L, ":"), pairs(Ls, Ps).
 
-% The text before the first line feed (code 10), and the text after it.
-:- pred cut(+string, -string, -string).
-cut(T, Head, Rest) :- string::length(T, L), L > 0, feed(T, L, I), string::slice(T, 0, I, Head),
-    J = I + 1, string::slice(T, J, L - J, Rest).
-% The positions of the line feeds in a text of L > 0 characters, in order, by halves.
-:- pred feed(+string, +int, -int).
-feed(T, 1, 0) :- string::code(T, 0, 10).
-feed(T, L, I) :- L > 1, H = L div 2, string::slice(T, 0, H, A), feed(A, H, I).
-feed(T, L, I) :- L > 1, H = L div 2, R = L - H, string::slice(T, H, R, B), feed(B, R, J), I = H + J.
+% The natural number that the text writes in digits, if it does.
+:- pred number_of(+string, -option(int)).
+number_of(T, some(N)) :- T \== "", textkit::codes(T, Cs), digits(Cs, 0, N).
+number_of(_, none).
+:- pred digits(+list(int), +int, -int).
+digits([], N, N).
+digits([C | Cs], A, N) :- C >= 48, C =< 57, digits(Cs, 10 * A + C - 48, N).
 ```
 
-A line that comes over TCP in pieces is cut in the same way: keep the text without a line feed,
-put what comes next behind it, and take off what `cut` gives.
+`number_of` has `none` as its last answer in every case, so ask it with `once`. A line that comes over TCP
+in pieces is cut in the same way: keep the text without a line feed, put what comes next behind it, and
+take off what `textkit::cut` gives.

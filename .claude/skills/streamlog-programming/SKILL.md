@@ -125,10 +125,10 @@ before you go on.
     read once. Every name is declared in one file, its clauses with it, and `main` stands
     in the file you run. `:- include(listkit).` brings in a module of the library, built
     into the binary: `listkit` (lists), `mapkit` (maps as `set(pair(k, v))`), `numkit`
-    (numbers), and `host` (the clock, timers, files, TCP, random numbers, arguments and
+    (numbers), `textkit` (text: split, join, find, words, lines, trim), and `host` (the clock, timers, files, TCP, random numbers, arguments and
     environment variables of a run; see streamlog-run-and-test). Their names are qualified, `listkit::append`, so yours never clash. Before
-    writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
-    map lookup, use the library's.
+    writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between`, a
+    map lookup, or anything that walks through a string, use the library's.
 18. **Negation and aggregates (specification v0.12).** In a pure
     clause, `¬item(x)` (ASCII and KL1: `not item(X)`) holds when the call has no answer;
     every argument must be ground before it, and it binds nothing. `(n = count{y:node |
@@ -211,7 +211,7 @@ checker and give the stated traces on both machines:
 - a server on TCP with a worker for each connection;
 - shared state in channels, taken in one order so that no two tasks wait for each other;
 - a binary search tree in the formal syntax: a recursive type and patterns in clause heads;
-- taking text apart: counting words, and cutting at a line feed.
+- taking text apart: lines, words and `key: value` with `textkit`, and a walk over the characters.
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -224,7 +224,7 @@ Don't invent these. Each has a usual workaround:
 | Missing | Instead |
 | --- | --- |
 | operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
-| splitting, trimming or searching a string | a recursion by halves over `string::slice` and `string::code` (idioms 19) |
+| splitting, trimming or searching a string with a built-in | `textkit` of the library (idioms 19); for a walk of your own, the list of `textkit::codes` |
 | a fold over a set (sum, product) | for a sum, a least or a greatest element, an aggregate over `member` (rule 18): `(t = sum{w:int \| member(w, s)})`; otherwise `set::to_list`, then `listkit::sum` or a recursion over the list |
 | closing a channel by hand | hand out its ends: `spawn producer(C⁺)`, and the reader's `on C⁻ ? X then … else …` sees the end once nobody can send any more (rule 6, idioms 15); or a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |

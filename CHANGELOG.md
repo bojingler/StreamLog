@@ -16,6 +16,22 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### Added
+
+- **A library module for text, `textkit`** (`include textkit`): split, join, find, replace, cut, trim, lines,
+  words, and the numbers of the characters as a list, 14 predicates, each held to its answers in
+  `lib/tests/textkit.kl1` and compared with Python on 4,000 random cases. They halve a text before they walk it,
+  because `string::code` and `string::slice` count from its front at each call: a walk of one's own along a
+  text of a million characters took time with the square of its length. New names only: no program changes.
+
+### Changed
+
+- **A search that goes along a long list while an older alternative is open is no longer quadratic** (parallel
+  runtime). The occurs check remembers which terms it found ground, but it forgot every one that was older
+  than the newest open alternative, and read the rest of the list anew at each element. It remembers them
+  now and takes the mark back when the search goes back behind it. Found with `textkit::lines` on a million
+  characters. No answer changes.
+
 ## [1.0.0-beta.1] - 2026-12-24
 
 The first beta. **The language is closed**: a program that this version accepts is accepted by every
