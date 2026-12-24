@@ -88,6 +88,8 @@ pub enum Tok {
     /// `⁺` or `⁻` after a channel name, ASCII `^+` and `^-`: an end of the channel (§1.3,
     /// v0.13)
     Up(Pole),
+    /// Where the text could not be read (`lex_all`): what follows on the line is left out.
+    Bad,
     Eof,
 }
 
@@ -135,6 +137,7 @@ impl fmt::Display for Tok {
             Tok::Exists => f.write_str("`exists`"),
             Tok::New => f.write_str("`new`"),
             Tok::Not => f.write_str("`¬`"),
+            Tok::Bad => f.write_str("text that cannot be read"),
             Tok::Eof => f.write_str("end of input"),
         }
     }
@@ -287,11 +290,67 @@ pub fn comments(src: &str) -> (Vec<(u32, String)>, Option<u32>) {
 fn lex_collecting(
     src: &str,
     file: u32,
-    mut comments: Option<&mut Vec<(u32, String)>>,
+    comments: Option<&mut Vec<(u32, String)>>,
 ) -> Result<Vec<Token>, Diag> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
-    let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
+    lex_from(&chars, 0, 1, file, comments, &mut out)?;
+    Ok(out)
+}
+
+/// The tokens of a text with every error in it, one a line: an error leaves the token [`Tok::Bad`]
+/// in its place, and the reading goes on with the next line; of the rest of the line the words stay,
+/// each as an identifier, for whoever asks what could be meant there, and a full stop at its end. No
+/// token goes over a line end.
+pub(crate) fn lex_all(src: &str, file: u32) -> (Vec<Token>, Vec<Diag>) {
+    let chars: Vec<char> = src.chars().collect();
+    let (mut out, mut diags) = (Vec::new(), Vec::new());
+    let (mut start, mut line) = (0, 1);
+    while let Err(d) = lex_from(&chars, start, line, file, None, &mut out) {
+        let pos = d.pos.unwrap_or(Pos { line, col: 1, file });
+        out.push(Token { tok: Tok::Bad, pos, end: pos });
+        diags.push(d);
+        let next = |i: usize| chars[i..].iter().position(|c| *c == '\n').map_or(chars.len(), |n| i + n + 1);
+        while line < pos.line {
+            (start, line) = (next(start), line + 1);
+        }
+        let line_end = next(start);
+        let mut i = (start + pos.col as usize - 1).min(line_end);
+        let rest = (i..line_end).find(|i| chars[*i] == '%').unwrap_or(line_end);
+        while i < rest {
+            let from = i;
+            while i < rest && (is_ident_continue(chars[i]) || i > from && chars[i] == ':') {
+                i += 1;
+            }
+            if i > from {
+                let word: String = chars[from..i].iter().collect();
+                let at = |i: usize| Pos { col: (i - start) as u32 + 1, ..pos };
+                let tok = Tok::Ident(word.trim_matches(':').to_string());
+                out.push(Token { tok, pos: at(from), end: at(i) });
+            }
+            i = i.max(from + 1);
+        }
+        if let Some(last) = (start..rest).rev().find(|i| !chars[*i].is_whitespace())
+            && chars[last] == '.'
+        {
+            let at = |i: usize| Pos { col: (i - start) as u32 + 1, ..pos };
+            out.push(Token { tok: Tok::Dot, pos: at(last), end: at(last + 1) });
+        }
+        (start, line) = (line_end, line + 1);
+    }
+    (out, diags)
+}
+
+/// Appends the tokens of the text from character `i` on, which begins line `line`.
+fn lex_from(
+    chars: &[char],
+    mut i: usize,
+    mut line: u32,
+    file: u32,
+    mut comments: Option<&mut Vec<(u32, String)>>,
+    out: &mut Vec<Token>,
+) -> Result<(), Diag> {
+    let mut col = 1u32;
     while i < chars.len() {
         let c = chars[i];
         let pos = Pos { line, col, file };
@@ -382,14 +441,14 @@ fn lex_collecting(
                     ));
                 }
                 no_leading_zero(&[&s, &ds], &|| format!("{n}/{d}"), pos)?;
-                no_decimal(&chars, i, &format!("{s}/{ds}"), pos)?;
-                no_suffix(&chars, i, &format!("{s}/{ds}"), pos)?;
+                no_decimal(chars, i, &format!("{s}/{ds}"), pos)?;
+                no_suffix(chars, i, &format!("{s}/{ds}"), pos)?;
                 out.push(Token { tok: Tok::Rat(n, d), pos, end: Pos { line, col, file } });
                 continue;
             }
             no_leading_zero(&[&s], &|| n.to_string(), pos)?;
-            no_decimal(&chars, i, &s, pos)?;
-            no_suffix(&chars, i, &s, pos)?;
+            no_decimal(chars, i, &s, pos)?;
+            no_suffix(chars, i, &s, pos)?;
             out.push(Token { tok: Tok::Int(n), pos, end: Pos { line, col, file } });
             continue;
         }
@@ -528,7 +587,7 @@ fn lex_collecting(
         out.push(Token { tok, pos, end: Pos { line, col, file } });
     }
     out.push(Token { tok: Tok::Eof, pos: Pos { line, col, file }, end: Pos { line, col, file } });
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]

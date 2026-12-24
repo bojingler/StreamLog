@@ -5,14 +5,19 @@
 //!
 //! The query is read as `streamlog query` reads it, into a generated predicate whose clause
 //! body is the query; its answers are the rows of that predicate's `ext`, and each answer
-//! is explained by the derivations of the query's atoms.
+//! is explained by the derivations of the query's atoms. A set that the query gives as a relation
+//! argument is a relation parameter of that predicate, whose relation instances are derived as
+//! predicates of their own (`streamlog_psi::ext::specialized`) and shown under their own names.
 
 use crate::{EX_USAGE, load_source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use streamlog_core::{PredKind, Printer, Program, Style, Symbol, Term, Ty, canon_cmp};
-use streamlog_psi::ext::{Aggregated, Premise, Staged, Stages, Step, derivations, stages_within};
+use streamlog_core::{Goal, PredKind, Printer, Program, Query, Style, Symbol, Term, Ty, Var, canon_cmp};
+use streamlog_psi::ext::{
+    Aggregated, Instance, Premise, Specialized, Staged, Stages, Step, derivations, relation_positions,
+    specialized, stages_within,
+};
 use streamlog_syntax::QUERY_FILE;
 use streamlog_syntax::data::{Column, Encoding, Format, decode};
 
@@ -37,11 +42,28 @@ struct Node {
 /// shown by, and the lines of the rows of tables read from files, found when first asked.
 struct Places<'a> {
     prog: &'a Program,
+    /// The relation instances that predicates of `prog` stand for.
+    instances: &'a BTreeMap<Symbol, Instance>,
     root: &'a str,
     rows: BTreeMap<Symbol, BTreeMap<Vec<Term>, (String, u32)>>,
 }
 
 impl Places<'_> {
+    /// The predicate of the program as written that `q` stands for.
+    fn written<'s>(&'s self, q: &'s Symbol) -> &'s Symbol {
+        self.instances.get(q).map_or(q, |(q, _)| q)
+    }
+
+    /// An atom as the program writes it, with its relation arguments in their places.
+    fn atom(&self, printer: &mut Printer, q: &Symbol, args: &[Term]) -> String {
+        let Some((written, relations)) = self.instances.get(q) else { return atom_text(printer, q, args) };
+        let mut all = args.to_vec();
+        for (i, w) in relation_positions(self.prog, written).into_iter().zip(relations) {
+            all.insert(i, w.clone());
+        }
+        atom_text(printer, written, &all)
+    }
+
     /// The file a spot names, as shown: the root by the path it was given as.
     fn file(&self, name: &str) -> String {
         if name.is_empty() { self.root.to_string() } else { name.to_string() }
@@ -117,7 +139,7 @@ fn node(
     q: &Symbol,
     row: &[Term],
 ) -> Node {
-    let atom = atom_text(printer, q, row);
+    let atom = places.atom(printer, q, row);
     let key = (q.clone(), row.to_vec());
     let step = &steps[&key];
     let table = places.prog.preds.get(q).is_some_and(|s| s.kind == PredKind::Table);
@@ -127,7 +149,7 @@ fn node(
         let at = if written { places.spot(&format!("table {q}")) } else { places.file_row(q, row) };
         (format!("table {q}"), at)
     } else {
-        let place = format!("clause {} of {q}", step.clause + 1);
+        let place = format!("clause {} of {}", step.clause + 1, places.written(q));
         let at = places.spot(&place);
         (place, at)
     };
@@ -152,7 +174,7 @@ fn premise_node(
         Premise::Atom(r, args) => node(places, steps, printer, shown, r, args),
         Premise::Test(b, args) => leaf(atom_text(printer, b, args), "built-in".into()),
         Premise::Absent(r, args) => {
-            leaf(format!("¬{}", atom_text(printer, r, args)), format!("no row of {r}"))
+            leaf(format!("¬{}", places.atom(printer, r, args)), format!("no row of {}", places.written(r)))
         }
         Premise::Aggregate(found) => {
             let Aggregated { kind, tuple, atom, args, value, members } = found;
@@ -161,13 +183,14 @@ fn premise_node(
             let text = format!(
                 "{}{{{vars}| {}}} = {}",
                 kind.word(),
-                atom_text(printer, atom, args),
+                places.atom(printer, atom, args),
                 printer.term(value)
             );
+            let of = places.written(atom);
             let by = match members.len() {
-                _ if streamlog_core::builtin(atom.as_str()).is_some() => format!("aggregate over {atom}"),
-                1 => format!("aggregate over 1 row of {atom}"),
-                n => format!("aggregate over {n} rows of {atom}"),
+                _ if streamlog_core::builtin(atom.as_str()).is_some() => format!("aggregate over {of}"),
+                1 => format!("aggregate over 1 row of {of}"),
+                n => format!("aggregate over {n} rows of {of}"),
             };
             let premises = members.iter().map(|row| node(places, steps, printer, shown, atom, row)).collect();
             Node { atom: text, by, at: None, repeated: false, premises }
@@ -250,19 +273,18 @@ pub(crate) enum Explained {
 
 /// Why the query has no answer: an atom that matches no row, or else that each atom matches
 /// rows on its own and no values satisfy them all.
-fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -> Vec<String> {
-    let Some(clause) = prog.clauses.get(q).and_then(|c| c.first()) else { return Vec::new() };
+fn reasons(places: &Places, stages: &Stages, q: &Symbol, printer: &mut Printer) -> Vec<String> {
+    let Some(clause) = places.prog.clauses.get(q).and_then(|c| c.first()) else { return Vec::new() };
     let mut atoms = Vec::new();
     let mut at = &clause.body;
     loop {
         match at {
-            streamlog_core::Goal::True => break,
+            Goal::True => break,
             // The query's own clause is generated from its atoms: no negation, no aggregate.
-            streamlog_core::Goal::Unify(_, _, rest)
-            | streamlog_core::Goal::Exists(_, _, rest)
-            | streamlog_core::Goal::Not(_, rest)
-            | streamlog_core::Goal::Agg(_, rest) => at = rest,
-            streamlog_core::Goal::Call(c, rest) => {
+            Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) | Goal::Not(_, rest) | Goal::Agg(_, rest) => {
+                at = rest
+            }
+            Goal::Call(c, rest) => {
                 if streamlog_core::builtin(c.pred.as_str()).is_none() {
                     let args = Term::Tup(c.args.clone().into());
                     let matches = stages.get(&c.pred).map_or(0, |rows| {
@@ -270,7 +292,11 @@ fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -
                             .filter(|r| streamlog_core::mgu(&args, &Term::Tup((*r).clone().into())).is_some())
                             .count()
                     });
-                    atoms.push((atom_text(printer, &c.pred, &c.args), c.pred.clone(), matches));
+                    atoms.push((
+                        places.atom(printer, &c.pred, &c.args),
+                        places.written(&c.pred).clone(),
+                        matches,
+                    ));
                 }
                 at = rest;
             }
@@ -290,17 +316,17 @@ fn reasons(prog: &Program, stages: &Stages, q: &Symbol, printer: &mut Printer) -
     vec!["a test of the query fails for every row".to_string()]
 }
 
-/// The answers of the query `q` of `prog` (its generated predicate, GPU-eligible), each
-/// explained, the first `limit` of them; within a budget of work (`stages_within`).
+/// The answers of a query, each explained, the first `limit` of them; within a budget of work
+/// (`stages_within`).
 pub(crate) fn explained(
-    prog: &Program,
-    q: &Symbol,
+    asked: &Specialized,
     vars: &[String],
     root: &str,
     limit: usize,
     budget: u64,
     stop: &mut dyn FnMut() -> bool,
 ) -> Result<Explained, String> {
+    let (prog, q) = (&asked.prog, &asked.root);
     let stages = match stages_within(prog, q, budget, stop)? {
         Staged::Done(s) => s,
         Staged::Budget => return Ok(Explained::Budget),
@@ -310,10 +336,10 @@ pub(crate) fn explained(
     printer.anonymous = true;
     let mut answers: Vec<&Vec<Term>> = stages.get(q).map(|s| s.keys().collect()).unwrap_or_default();
     answers.sort_by(|a, b| canon_cmp(&Term::Tup((*a).clone().into()), &Term::Tup((*b).clone().into())));
+    let mut places = Places { prog, instances: &asked.instances, root, rows: BTreeMap::new() };
     if answers.is_empty() {
-        return Ok(Explained::None(reasons(prog, &stages, q, &mut printer)));
+        return Ok(Explained::None(reasons(&places, &stages, q, &mut printer)));
     }
-    let mut places = Places { prog, root, rows: BTreeMap::new() };
     let mut out = Vec::new();
     for answer in answers.iter().take(limit) {
         let steps = derivations(prog, &stages, q, answer)?;
@@ -374,16 +400,56 @@ impl Answer {
     }
 }
 
-/// The predicate of the query loaded with `prog`, if the query is over GPU-eligible
-/// predicates; else the message.
-pub(crate) fn eligible_query(prog: &Program) -> Result<Symbol, String> {
+/// The program with the sets that the clause of `q` gives as relation arguments made relation
+/// parameters of `q`, at its end, and these sets.
+fn with_relations(prog: &Program, q: &Symbol) -> (Program, Vec<Term>) {
+    let mut out = prog.clone();
+    let mut sets = Vec::new();
+    let mut params = Vec::new();
+    let mut relations = |atom: &mut Query| {
+        for i in relation_positions(prog, &atom.pred) {
+            if matches!(&atom.args[i], Term::Set(_)) && atom.args[i].is_ground() {
+                let x = Var::new("#set", sets.len() as u32);
+                sets.push(std::mem::replace(&mut atom.args[i], Term::Var(x.clone())));
+                params.push((x, prog.preds[&atom.pred].params[i].clone()));
+            }
+        }
+    };
+    if let Some(clause) = out.clauses.get_mut(q).and_then(|c| c.first_mut()) {
+        let mut at = &mut clause.body;
+        loop {
+            at = match at {
+                Goal::True => break,
+                Goal::Unify(_, _, rest) | Goal::Exists(_, _, rest) => rest,
+                Goal::Call(atom, rest) | Goal::Not(atom, rest) => {
+                    relations(atom);
+                    rest
+                }
+                Goal::Agg(a, rest) => {
+                    relations(&mut a.atom);
+                    rest
+                }
+            };
+        }
+        clause.params.extend(params.iter().map(|(x, _)| x.clone()));
+        if let Some(sig) = out.preds.get_mut(q) {
+            sig.params.extend(params.into_iter().map(|(_, param)| param));
+        }
+    }
+    (out, sets)
+}
+
+/// The query loaded with `prog`, as the predicate whose rows are its answers, if it is over
+/// GPU-eligible predicates; else the message.
+pub(crate) fn eligible_query(prog: &Program) -> Result<Specialized, String> {
     let q = query_predicate(prog).ok_or("internal error: the query has no predicate")?;
-    streamlog_check::gpu_eligible(prog, &q).map_err(|why| {
+    let (prog, sets) = with_relations(prog, &q);
+    streamlog_check::gpu_eligible(&prog, &q).map_err(|why| {
         format!(
             "explain shows derivations in ext(p), and the query is not over GPU-eligible predicates: {why}"
         )
     })?;
-    Ok(q)
+    specialized(&prog, &q, &sets)
 }
 
 pub fn explain(path: &str, options: &Options) -> ExitCode {
@@ -395,15 +461,15 @@ pub fn explain(path: &str, options: &Options) -> ExitCode {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let q = match eligible_query(&prog) {
-        Ok(q) => q,
+    let asked = match eligible_query(&prog) {
+        Ok(asked) => asked,
         Err(why) => {
             eprintln!("streamlog: {why}");
             return ExitCode::from(EX_USAGE);
         }
     };
     let limit = options.answers.unwrap_or(usize::MAX);
-    match streamlog_core::deep(|| explained(&prog, &q, &vars, path, limit, u64::MAX, &mut || false)) {
+    match streamlog_core::deep(|| explained(&asked, &vars, path, limit, u64::MAX, &mut || false)) {
         Ok(Explained::Answers(answers, _)) => {
             for (n, a) in answers.iter().enumerate() {
                 if options.json {

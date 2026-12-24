@@ -35,7 +35,7 @@ pub struct Spec {
     pub seed: Option<u64>,
     /// The arguments after `--`, for the module `host`.
     pub args: Vec<String>,
-    /// `--allow-read dir` and `--allow-write dir`: where the module `host` may read and write.
+    /// `--allow-read path` and `--allow-write path`: where the module `host` may read and write.
     pub read: Vec<crate::host::Grant>,
     pub write: Vec<crate::host::Grant>,
     /// `--allow-listen address:port` and `--allow-connect host:port`: where the module `host`
@@ -82,7 +82,7 @@ fn pair<'a>(option: &str, value: Option<&'a str>) -> Result<(String, &'a str), S
 
 /// Takes the options of the boundary out of `args`: `--write c=target`, `--format c=f`,
 /// `--encoding c=e`, `--decimals c=n`, `--append`, `--crlf`, `--io text|json`,
-/// `--inputs quiescent|eager`, and for the module `host` `--allow-env`, `--allow-read dir`,
+/// `--inputs quiescent|eager`, and for the module `host` `--allow-env`, `--allow-read path`,
 /// `--allow-write dir`, `--allow-listen a:p`, `--allow-connect h:p`, `--max-connections n`,
 /// `--seed n` and the arguments after `--`. The other options are returned in order.
 pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
@@ -130,9 +130,10 @@ pub fn take(args: &[&str]) -> Result<(Vec<String>, Spec), String> {
             "--allow-env" => spec.allow_env = true,
             "--allow-read" | "--allow-write" => {
                 i += 1;
-                let dir = args.get(i).ok_or(format!("{option} needs a value, a directory"))?;
-                let grant = crate::host::Grant::of(dir).map_err(|why| format!("{option}: {why}"))?;
-                if option == "--allow-read" { spec.read.push(grant) } else { spec.write.push(grant) }
+                let path = args.get(i).ok_or(format!("{option} needs a value, a file or a directory"))?;
+                let write = option == "--allow-write";
+                let grant = crate::host::Grant::of(path, write).map_err(|why| format!("{option}: {why}"))?;
+                if write { spec.write.push(grant) } else { spec.read.push(grant) }
             }
             "--allow-listen" | "--allow-connect" => {
                 i += 1;

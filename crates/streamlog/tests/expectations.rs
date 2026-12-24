@@ -8,16 +8,16 @@ const PROGRAM: &str = "Ext: out : ch(int)\nmain = out⟨1⟩ . 0\n";
 
 /// The status and the output of `streamlog test` on a file with this text.
 fn test(name: &str, text: &str) -> (Option<i32>, String) {
+    test_with(name, text, &["--runs", "1"])
+}
+
+fn test_with(name: &str, text: &str, options: &[&str]) -> (Option<i32>, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("expectations");
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(name);
     std::fs::write(&file, text).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_streamlog"))
-        .arg("test")
-        .arg(&file)
-        .args(["--runs", "1"])
-        .output()
-        .unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_streamlog")).arg("test").arg(&file).args(options).output().unwrap();
     (out.status.code(), String::from_utf8(out.stdout).unwrap())
 }
 
@@ -103,4 +103,76 @@ fn a_run_without_an_event_is_expected_in_words() {
     let (status, out) = test("got-none.sl", &waits.replace("none", "i?1 ✓"));
     assert_eq!(status, Some(1), "{out}");
     assert!(out.contains("got:      none"), "{out}");
+}
+
+/// Two tasks take two keys in opposite order, the second one late: few runs deadlock.
+const RARE: &str = r#"% events: out!1 out!2 ✓
+% events: out!2 out!1 ✓
+:- ext out : ch(int).
+
+:- proc user(+int, +snd(int), +rcv(int), +snd(int), +rcv(int), +snd(int)).
+user(N, P, V, Q, W, End) :- V ? X, W ? Y, out ! N, Q ! Y, P ! X, End ! N.
+
+:- proc late(+int, +snd(int), +rcv(int), +snd(int), +rcv(int), +snd(int)).
+late(N, P, V, Q, W, End) :-
+    if N > 0 then late(N - 1, P, V, Q, W, End) else user(2, P, V, Q, W, End).
+
+main :-
+    new A : ch(int, 1), new B : ch(int, 1), new E : ch(int, 2), A⁺ ! 0, B⁺ ! 0,
+    spawn user(1, A⁺, A⁻, B⁺, B⁻, E⁺), spawn late(9, B⁺, B⁻, A⁺, A⁻, E⁺),
+    E⁻ ? _, E⁻ ? _, A⁻ ? _, B⁻ ? _.
+"#;
+
+/// It ends, unless the late message overtakes the early one.
+const ENDLESS: &str = r#"% events: out!1 ✓
+:- ext out : ch(int).
+:- proc put(+int, +int, +snd(int)).
+put(N, X, C) :- if N > 0 then put(N - 1, X, C) else C ! X.
+:- proc serve(+int).
+serve(X) :- if X == 1 then out ! 1 else serve(X).
+main :- new C : ch(int, 2), spawn put(0, 1, C⁺), spawn put(9, 2, C⁺), C⁻ ? X, serve(X), C⁻ ? _.
+"#;
+
+/// The runs that `streamlog test` makes may all pass although others would not: the exploration
+/// finds these (since 1.0.0-beta.2). With `--runs 0` the round-robin run is the only one.
+#[test]
+fn a_rare_deadlock_is_found_by_exploring() {
+    let (status, out) = test_with("rare.kl1", RARE, &["--runs", "0"]);
+    assert_eq!(status, Some(1), "{out}");
+    assert!(out.contains("1 runs passed, but the exploration of the others found one"), "{out}");
+    assert!(out.contains("  got:      δ\n  a shortest way to this deadlock:\n"), "{out}");
+    assert!(out.contains("deadlock: 3 tasks remain, and none can move"), "{out}");
+    // Without it, or with too few states, nothing is found, and the second says so.
+    let (status, out) = test_with("rare.kl1", RARE, &["--runs", "0", "--explore", "0"]);
+    assert!(status == Some(0) && out.contains("rare.kl1 (1 runs)\n"), "{out}");
+    let (status, out) = test_with("rare.kl1", RARE, &["--runs", "0", "--explore", "9"]);
+    assert!(
+        status == Some(0) && out.contains("rare.kl1 (1 runs; 9 states explored, not every run)"),
+        "{out}"
+    );
+    // A deadlock that the file allows is none to complain of.
+    let allowed = format!("% events: δ\n% events: out!1 δ\n% events: out!2 δ\n{RARE}");
+    let (status, out) = test_with("rare-allowed.kl1", &allowed, &["--runs", "0"]);
+    assert!(status == Some(0) && out.contains("every run explored"), "{out}");
+}
+
+#[test]
+fn a_rare_trace_and_a_run_that_never_ends_are_found_by_exploring() {
+    let one_order = RARE.replace("% events: out!2 out!1 ✓\n", "% events: δ\n");
+    let (status, out) = test_with("order.kl1", &one_order, &["--runs", "0"]);
+    assert!(status == Some(1) && out.contains("  got:      out!2 out!1 ✓\n"), "{out}");
+    let (status, out) = test_with("endless.kl1", ENDLESS, &["--runs", "0"]);
+    assert!(status == Some(1) && out.contains("a run that never ends: after "), "{out}");
+    assert!(out.contains("R-PROC"), "{out}");
+}
+
+/// The exploration gives the lines of input as the runs do, and knows a run that waits.
+#[test]
+fn the_exploration_takes_the_input_lines() {
+    let program = ":- ext inp : ch(int), out : ch(int).\n\
+                   :- proc echo(+int).\necho(N) :- inp ? X, out ! X, echo(N).\nmain :- echo(0).\n";
+    for (events, inputs) in [("none", ""), ("inp?1 out!1 inp?2 out!2", "% input: inp?1\n% input: inp?2\n")] {
+        let (status, out) = test("echo.kl1", &format!("% events: {events}\n{inputs}{program}"));
+        assert!(status == Some(0) && out.contains("; every run explored, "), "{out}");
+    }
 }

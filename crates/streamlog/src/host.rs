@@ -1,10 +1,10 @@
 //! The host's side of the library module `host` (`lib/host.kl1`; `docs/syntax.md`,
 //! *Services of the host*): `run` and `ref run` answer each request a program sends on
 //! `host_out` with a reply on `host_in`. The clock, timers, random numbers, the
-//! program's arguments, environment variables when `--allow-env` grants them, files in the
-//! directories `--allow-read` and `--allow-write` grant, and TCP at the addresses
-//! `--allow-listen` and `--allow-connect` grant (`crate::net`). Replies are inputs of the run (§3.2): delivered when the run waits, or as soon as the requester
-//! receives with `--inputs eager`.
+//! program's arguments, environment variables when `--allow-env` grants them, the files that
+//! `--allow-read` and `--allow-write` grant, singly or by their directory, and TCP at the addresses
+//! `--allow-listen` and `--allow-connect` grant (`crate::net`). Replies are inputs of the run
+//! (§3.2): delivered when the run waits, or as soon as the requester receives with `--inputs eager`.
 
 use crate::arrivals::Arrivals;
 use crate::net::{Address, Demand, MAX_CONNECTIONS, Net, Want};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use streamlog_core::{Program, Symbol, Term, quoted};
 
 /// What the command line grants the host: the arguments after `--`, environment
-/// variables, the directories it may read and write, the addresses it may listen on and
+/// variables, the files and directories it may read and write, the addresses it may listen on and
 /// connect to, how many connections it may have open, and the seed of the random numbers.
 #[derive(Clone, Debug, Default)]
 pub struct HostConfig {
@@ -29,22 +29,44 @@ pub struct HostConfig {
     pub max_connections: Option<usize>,
 }
 
-/// A directory granted by `--allow-read` or `--allow-write`: as given, made absolute, and
-/// resolved (symbolic links followed).
+/// What `--allow-read` or `--allow-write` grants, a directory with everything below it or a single
+/// file: as given, made absolute, and resolved (symbolic links followed).
 #[derive(Clone, Debug)]
 pub struct Grant {
     given: PathBuf,
     real: PathBuf,
+    file: bool,
 }
 
 impl Grant {
-    /// The grant of a directory that exists; otherwise why not.
-    pub fn of(dir: &str) -> Result<Grant, String> {
-        let real = Path::new(dir).canonicalize().map_err(|e| format!("`{dir}`: {e}"))?;
-        if !real.is_dir() {
-            return Err(format!("`{dir}` is not a directory"));
-        }
-        Ok(Grant { given: absolute(Path::new(dir)), real })
+    /// The grant of a directory or a file; otherwise why not. The file of a grant to write
+    /// (`create`) may not exist yet, but its directory must.
+    pub fn of(path: &str, create: bool) -> Result<Grant, String> {
+        let given = absolute(Path::new(path));
+        let real = match Path::new(path).canonicalize() {
+            Ok(real) => real,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+                // Neither a link that leads nowhere, nor the name of a directory (`out/`).
+                let named = !path.ends_with(['/', std::path::MAIN_SEPARATOR]);
+                let (Some(dir), Some(name)) = (given.parent(), given.file_name()) else {
+                    return Err(format!("`{path}`: {e}"));
+                };
+                if !named || std::fs::symlink_metadata(&given).is_ok() {
+                    return Err(format!("`{path}`: {e}"));
+                }
+                let dir = dir.canonicalize().map_err(|e| format!("the directory of `{path}`: {e}"))?;
+                return Ok(Grant { real: dir.join(name), given, file: true });
+            }
+            Err(e) => return Err(format!("`{path}`: {e}")),
+        };
+        let file = !real.is_dir();
+        Ok(Grant { given, real, file })
+    }
+
+    /// Whether the grant covers a path: as it is written, or with links followed (`real`).
+    fn covers(&self, path: &Path, real: bool) -> bool {
+        let within = |granted: &Path| if self.file { path == granted } else { path.starts_with(granted) };
+        within(&self.real) || !real && within(&self.given)
     }
 }
 
@@ -90,9 +112,7 @@ fn why(e: &std::io::Error) -> String {
 /// is refused before anything about it is looked up, so that the reply does not tell
 /// whether it exists.
 fn granted(path: &str, grants: &[Grant], create: bool) -> Result<PathBuf, String> {
-    let inside = |p: &Path, real: bool| {
-        grants.iter().any(|g| p.starts_with(if real { &g.real } else { &g.given }) || p.starts_with(&g.real))
-    };
+    let inside = |p: &Path, real: bool| grants.iter().any(|g| g.covers(p, real));
     let written = absolute(Path::new(path));
     if !inside(&written, false) {
         return Err("not allowed".into());

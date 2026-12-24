@@ -1,6 +1,6 @@
 % The module textkit of the standard library, held to its documented answers: every answer of
-% each query, and the first answer of `find`, which enumerates. The long text has more than 32
-% characters, so its halves are looked at apart. A failed check is sent on `bad`.
+% each query, and the first answer of `find`, which enumerates. The long text has 33 characters,
+% one more than a piece that is walked, so its halves are looked at apart. A failed check is sent on `bad`.
 %
 % events: done!"textkit" ✓
 
@@ -19,7 +19,7 @@ framed(T, U) :-
     textkit::concat(["                                        ", T, "\r\n"], P), textkit::trim(P, U).
 
 main :-
-    Long = "one two three four five six seven eight nine ten eleven twelve",
+    Long = "one two three four five six seven",
     A1 = all(l(L) : textkit::codes("aé€😀", L)),
     A2 = all(l(L) : textkit::codes("", L)),
     A3 = all(str(T) : textkit::of_codes([97, 233, 8364, 128512], T)),
@@ -58,8 +58,8 @@ main :-
     A36 = all(str(T) : textkit::trim("  ", T)),
     A37 = all(str(U) : rejoined(Long, U)),
     A38 = all(str(U) : recoded(Long, U)),
-    A39 = all(i(I) : textkit::find(Long, "ght ni", I)),
-    A40 = all(parts(A, B) : textkit::cut(Long, " nine ten ", A, B)),
+    A39 = all(i(I) : textkit::find(Long, "ur fi", I)),
+    A40 = all(parts(A, B) : textkit::cut(Long, " four five ", A, B)),
     A41 = all(str(U) : textkit::replace(Long, " ", "", U)),
     A42 = all(str(U) : framed(Long, U)),
     once textkit::find("banana", "ana", First),
@@ -101,13 +101,13 @@ main :-
         answers("trim", A35, {str("a b")}),
         answers("trim of blanks", A36, {str("")}),
         answers("a long text, its words joined", A37, 
-            {str("one two three four five six seven eight nine ten eleven twelve")}),
+            {str("one two three four five six seven")}),
         answers("a long text, codes and back", A38, 
-            {str("one two three four five six seven eight nine ten eleven twelve")}),
-        answers("a long text, find", A39, {i(36)}),
-        answers("a long text, cut", A40, {parts("one two three four five six seven eight", "eleven twelve")}),
-        answers("a long text, replace", A41, {str("onetwothreefourfivesixseveneightnineteneleventwelve")}),
+            {str("one two three four five six seven")}),
+        answers("a long text, find", A39, {i(16)}),
+        answers("a long text, cut", A40, {parts("one two three", "six seven")}),
+        answers("a long text, replace", A41, {str("onetwothreefourfivesixseven")}),
         answers("a long text, trim", A42, 
-            {str("one two three four five six seven eight nine ten eleven twelve")}),
+            {str("one two three four five six seven")}),
         first("find, the first", i(First), i(1))
     ]).

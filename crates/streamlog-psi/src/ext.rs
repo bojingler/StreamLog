@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::reach;
 use streamlog_core::{
-    AggKind, Goal, Mode, PredKind, Program, PureClause, Query, Subst, Symbol, Term, Ty, Var, builtin,
-    canon_cmp, mgu,
+    AggKind, Aggregate, Goal, Mode, PredKind, PredSig, Program, PureClause, Query, Subst, Symbol, Term, Ty,
+    Var, builtin, canon_cmp, mgu,
 };
 
 /// An interpretation `I ⊆ B_p`: for each predicate of `Reach(p)`, a set of constant tuples.
@@ -909,6 +909,84 @@ fn components(uses: &BTreeMap<Instance, BTreeSet<Instance>>) -> Vec<BTreeSet<Ins
     ordered
 }
 
+/// A program in which the relation instances of a predicate are predicates of their own.
+pub struct Specialized {
+    pub prog: Program,
+    /// The predicate that stands for `p[V̄]`.
+    pub root: Symbol,
+    /// The instance that each of the new predicates stands for. An instance without relation
+    /// arguments keeps its predicate.
+    pub instances: BTreeMap<Symbol, Instance>,
+}
+
+/// `p[V̄]` and every relation instance it reaches (§3.6) as predicates without relation
+/// positions, whose clauses have the values in the place of the relation parameters: `ext` of the
+/// new predicate is `ext(p)(V̄)`, and its atoms have derivations as those of any other
+/// (`streamlog explain`).
+pub fn specialized(prog: &Program, p: &Symbol, vs: &[Term]) -> Result<Specialized, String> {
+    let root: Instance = (p.clone(), vs.to_vec());
+    let uses = instances(prog, &root)?;
+    let names: BTreeMap<&Instance, Symbol> = uses
+        .keys()
+        .enumerate()
+        .map(|(i, inst)| {
+            let name =
+                if inst.1.is_empty() { inst.0.clone() } else { Symbol::new(&format!("{}#{i}", inst.0)) };
+            (inst, name)
+        })
+        .collect();
+    let mut out = prog.clone();
+    for (inst, name) in names.iter().filter(|(inst, _)| !inst.1.is_empty()) {
+        let sig = prog.preds.get(&inst.0).ok_or_else(|| format!("`{}` is not declared", inst.0))?;
+        let kept = outputs(prog, &inst.0, sig.params.len());
+        let params = kept.iter().map(|&i| sig.params[i].clone()).collect();
+        let mut clauses = Vec::new();
+        for clause in clauses_of(prog, &inst.0) {
+            let env = clause_env(prog, &clause, inst);
+            clauses.push(PureClause {
+                params: kept.iter().map(|&i| clause.params[i].clone()).collect(),
+                body: at_instance(prog, &clause.body, &env, &names)?,
+            });
+        }
+        out.preds.insert(name.clone(), PredSig { kind: PredKind::Pred, params });
+        out.clauses.insert(name.clone(), clauses);
+    }
+    let instances = names.iter().map(|(inst, name)| (name.clone(), (*inst).clone()));
+    let instances = instances.filter(|(_, inst)| !inst.1.is_empty()).collect();
+    Ok(Specialized { root: names[&root].clone(), prog: out, instances })
+}
+
+/// A clause body with the relation parameters replaced by their values and each atom that names a
+/// relation instance by one of its predicate in `names`.
+fn at_instance(
+    prog: &Program,
+    goal: &Goal,
+    env: &Subst,
+    names: &BTreeMap<&Instance, Symbol>,
+) -> Result<Goal, String> {
+    let atom = |q: &Query| -> Result<Query, String> {
+        let args: Vec<Term> = q.args.iter().map(|a| env.apply(a)).collect();
+        if builtin(q.pred.as_str()).is_some() {
+            return Ok(Query { pred: q.pred.clone(), args });
+        }
+        let inst = instance_of(prog, q, env)?;
+        let kept = outputs(prog, &q.pred, args.len());
+        Ok(Query { pred: names[&inst].clone(), args: kept.into_iter().map(|i| args[i].clone()).collect() })
+    };
+    let rest = |g: &Goal| at_instance(prog, g, env, names).map(Box::new);
+    Ok(match goal {
+        Goal::True => Goal::True,
+        Goal::Unify(a, b, g) => Goal::Unify(env.apply(a), env.apply(b), rest(g)?),
+        Goal::Exists(x, ty, g) => Goal::Exists(x.clone(), ty.clone(), rest(g)?),
+        Goal::Call(q, g) => Goal::Call(atom(q)?, rest(g)?),
+        Goal::Not(q, g) => Goal::Not(atom(q)?, rest(g)?),
+        Goal::Agg(a, g) => {
+            let found = Aggregate { dest: env.apply(&a.dest), atom: atom(&a.atom)?, ..(**a).clone() };
+            Goal::Agg(Box::new(found), rest(g)?)
+        }
+    })
+}
+
 /// `ext(p)(V̄) = Rel(p[V̄])` (§3.6), in ascending canonical order: the components of
 /// `Inst(p[V̄])` are computed one after the other, each by naive iteration of `T_C` from
 /// `∅` with the components it uses complete. `p` must be GPU-eligible and `vs` the set
@@ -971,7 +1049,8 @@ fn component_step(
 /// derivation exists for every atom ([`step`]). The root, the query's predicate, has no
 /// relation positions, and a relation argument is a relation parameter of its clause, so
 /// no instance it reaches has relation arguments: an atom is a predicate and a row of all
-/// its arguments, as before v0.12.
+/// its arguments, as before v0.12. A query that gives relations is made such a program
+/// first ([`specialized`]).
 fn stages_by_components(
     prog: &Program,
     p: &Symbol,

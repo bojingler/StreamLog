@@ -418,7 +418,7 @@ fn declaration(p: &mut Parser, pos: Pos) -> PResult<Vec<SItem>> {
     }
 }
 
-fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
+pub(crate) fn item(p: &mut Parser) -> PResult<Vec<SItem>> {
     let pos = p.pos();
     if p.eat(&Tok::ColonDash) {
         let items = declaration(p, pos)?;
@@ -1091,7 +1091,7 @@ pub(crate) fn read_kl1(src: &str, file: u32) -> Result<SProgram, Diag> {
 
 /// An include directive, if one begins here: `:- include("geo.kl1").` names a file,
 /// `:- include(listkit).` a module of the library (docs/syntax.md, *Included files*).
-fn include(p: &mut Parser) -> PResult<Option<(SInclude, Pos)>> {
+pub(crate) fn include(p: &mut Parser) -> PResult<Option<(SInclude, Pos)>> {
     let directive = p.peek() == &Tok::ColonDash
         && matches!(p.peek_at(1), Tok::Ident(w) if w == "include")
         && p.peek_at(2) == &Tok::LParen;

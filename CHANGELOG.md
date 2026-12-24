@@ -23,6 +23,23 @@ the commit message and in this file as it stood at that commit.
   `lib/tests/textkit.kl1` and compared with Python on 4,000 random cases. They halve a text before they walk it,
   because `string::code` and `string::slice` count from its front at each call: a walk of one's own along a
   text of a million characters took time with the square of its length. New names only: no program changes.
+- **`check` tells every error of the text and of names at once**, in all files of the program, where it
+  stopped at the first one before (`docs/syntax.md`, *Diagnostics*). After an error the reading goes on with
+  the next item. What may only follow from another error is not told: a declaration that could not be read
+  silences what uses it. The command line prints the first 20 errors and says how many more there are; the
+  tools of `streamlog mcp` return all. Tested by breaking the accepted programs of this repository at random:
+  in 125,441 broken items and 39,435 misspelt words every error stood in a broken place, and every item broken
+  by a stray token had one. The programs accepted are the same.
+- **`streamlog test` looks for rare deadlocks itself.** When the runs of a file pass, the reference machine
+  explores its other runs, up to 5,000 states (`--explore <n>`, 0 for none), and the file fails if one of them
+  shows a trace that is not allowed, a deadlock among them, or never ends; a deadlock comes with a shortest way
+  to it. The line of a file that passes says whether every run was explored. No file of this repository
+  fails by it; most take less than a second longer.
+- **`streamlog explain` answers queries with relation arguments**: `explain agent.kl1 'refusal({pair("alice",
+  "ops")}, "alice", "db", R)'` was refused, because a derivation could not name the set. Each relation
+  instance (§3.6) is now derived as a predicate of its own, and shown with its sets.
+- **A grant for a single file**: `--allow-read notes.txt` and `--allow-write out.txt` grant that file and nothing
+  beside it. They were refused, since a grant was a directory. A file to write need not exist yet.
 
 ### Changed
 

@@ -160,6 +160,13 @@ pub fn in_reserved_namespace(name: &str) -> bool {
     namespace(name).is_some_and(|ns| RESERVED_NAMESPACES.contains(&ns))
 }
 
+/// What is said about a query of a name in a reserved namespace that is no built-in.
+pub fn no_such_builtin(name: &str) -> String {
+    format!(
+        "`{name}` is in a reserved namespace and is not a built-in: the table of §1.8 has no such name, and nothing can be declared there (§1.1; query)"
+    )
+}
+
 /// Whether a symbol belongs to the class of built-in symbols (§1.1): `member`, or a
 /// qualified name in a reserved namespace, whether or not the table holds it. Such a name
 /// cannot be declared, bound or given clauses. A qualified name in any other namespace is a

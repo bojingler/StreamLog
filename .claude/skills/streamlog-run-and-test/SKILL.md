@@ -88,11 +88,12 @@ cancellable timer `host::alarm(K, Ms, Name, F!)` with `host::cancel(K, Name)` al
 through the one server that `host::start(K)` spawns; pass `K` to every task that asks.
 Options: `--seed n` repeats the random numbers (the run prints the seed it used), `-- a b`
 passes arguments, `--allow-env` lets the program read environment variables, and
-`--allow-read dir` / `--allow-write dir` grant files inside a directory (neither `..` nor
-a symbolic link leads out). Without a grant the reply is `host::failed("not allowed")`:
-match it like any other reply, `host::text(S)` or `host::failed(Why)`. A grant names a
-directory, never a single file; it and the program's paths are relative to the directory the
-command runs in.
+`--allow-read path` / `--allow-write path` grant a single file, or a directory with everything
+below it (neither `..` nor a symbolic link leads out). Without a grant the reply is `host::failed("not allowed")`:
+match it like any other reply, `host::text(S)` or `host::failed(Why)`. The grants and the
+program's paths are relative to the directory the command runs in. Grant the file that the
+program needs (`--allow-read notes.txt`) rather than its directory; a file to write need not
+exist yet.
 
 TCP needs grants too: `--allow-listen 127.0.0.1:7000` for `host::listen`, `--allow-connect
 example.org:7000` for `host::connect`, each repeatable, `*` for any port; an address is
@@ -506,6 +507,7 @@ main :- new C : ch(msg, 2), spawn producer(C), consumer(C).
 ```sh
 streamlog test tests/                      # every .sl and .kl1 file below tests/
 streamlog test tests/server.kl1 --runs 10  # more random schedules
+streamlog test tests/server.kl1 --explore 200000  # explore more states for a rare deadlock
 streamlog test tests/ --device cores       # the parallel runs with bulk queries on a device
 streamlog test tests/ --no-validate        # faster reference runs, without the check of every state
 ```
@@ -514,15 +516,20 @@ For each file it runs `ref run` round-robin and with N random schedules, and `ru
 and 4 workers, quantum 1 and the default, N times each (N = 3 unless `--runs` says
 otherwise). The reference runs check the typing of the state after every transition; on
 a long search that is most of their time, and `--no-validate` leaves it out. Every trace
-must be one of the allowed ones, and every run must end with status 0–4. It prints `ok`
+must be one of the allowed ones, and every run must end with status 0–4. If they all pass, it
+explores the other runs like `ref explore`, up to 5,000 states (`--explore <n>`, 0 for none), and
+fails the file if one shows another trace, deadlocks or never ends. Read the `ok` line:
+`(16 runs; every run explored, 312 states)` excludes a rare deadlock, `(16 runs; 5000 states
+explored, not every run)` does not; then test a smaller version of the program, or raise the
+number. It prints `ok`
 or `FAIL` per file, a failing file with its first wrong trace, the allowed ones and the
 diagnostics, and a count of the files tested at the end. Exit status: 0 all passed, 1 something failed, 64
 usage, 66 a path that does not exist, 69 a device this machine does not have.
 
-**`ok` says that none of these runs went wrong, not that none can**: a deadlock that needs a
-rare order of steps passes. For a program with several tasks, also run
-`streamlog ref explore <file>` on a small version of it: status 0 covers every schedule, for
-the inputs given.
+**`ok` without `every run explored` says that no run looked at went wrong, not that none can.** A
+deadlock may need a rare order of steps. For a program with several tasks, test a version small
+enough to be explored, with fewer clients and shorter lists; `streamlog ref explore <file>` shows
+its traces and how large it is.
 
 Keep test programs small. A program whose behaviour depends on input is best tested with
 several files that differ only in their `% input:` lines.

@@ -14,8 +14,10 @@
 //! A file with `% events:` is run on the reference machine (round-robin, then `--runs`
 //! random schedules) and on the parallel runtime (`--runs` times each with one worker, four
 //! workers, four workers with turns of one transition, and the default). Every run must end
-//! with the status of a run (0 to 4) and show one of the allowed traces. A file with none
-//! of these lines is only checked.
+//! with the status of a run (0 to 4) and show one of the allowed traces. When these runs do, the
+//! reference machine explores the others as `streamlog ref explore` does, up to `--explore` states
+//! ([`explored`]), so that a rare deadlock of a small program is found. A file with none of these
+//! lines is only checked.
 //!
 //! An expectation that is never read would be a test that passes for nothing, so a file fails
 //! if a line looks like one of these and is none, says nothing, or stands where it has no effect
@@ -26,9 +28,10 @@ use crate::{EX_NOINPUT, EX_UNAVAILABLE};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use streamlog_check::elaborate;
-use streamlog_core::Program;
+use streamlog_core::{Label, Program};
 use streamlog_pim::{Config, Policy};
-use streamlog_psi::Schedule;
+use streamlog_psi::account::{numbered, schedule_lines};
+use streamlog_psi::{Exploration, Machine, Schedule, every_run};
 use streamlog_syntax::{Syntax, has_initial_process, load_in};
 
 pub struct Options {
@@ -41,6 +44,8 @@ pub struct Options {
     pub device: Option<String>,
     /// Whether the reference runs check configuration typing after every transition.
     pub validating: bool,
+    /// The states that the exploration of the other runs of a file may visit; none, if 0.
+    pub explore: usize,
     /// The transitions each run may take (the workspace server): a run that spends them
     /// leaves its file not concluded, rather than failed. None on the command line.
     pub budget: Option<u64>,
@@ -54,6 +59,7 @@ impl Default for Options {
             max_steps: 100_000,
             device: None,
             validating: true,
+            explore: 5_000,
             budget: None,
         }
     }
@@ -303,6 +309,60 @@ fn one(file: &Path, options: &Options) -> FileResult {
     FileResult { file: name, verdict, lines }
 }
 
+/// The traces that a file allows and how it is run, for the exploration of its other runs.
+struct Expected<'a> {
+    allowed: &'a [String],
+    input: &'a [String],
+    validating: bool,
+}
+
+fn shown(trace: &str) -> &str {
+    if trace.is_empty() { "none" } else { trace }
+}
+
+/// Looks among all runs of a program, on the reference machine and within the bounds of `options`,
+/// for one that the file does not allow: another trace, a deadlock among them, or a run that never
+/// ends. What was explored, or the lines that say what was found.
+fn explored(prog: &Program, expected: &Expected<'_>, options: &Options) -> Result<String, Vec<String>> {
+    let internal = |why: String| vec![format!("  internal error: {why}")];
+    let inputs: Vec<_> =
+        expected.input.iter().filter_map(|line| runs::input_line(prog, line).ok().flatten()).collect();
+    let machine = Machine::new(prog).map_err(internal)?;
+    let exploration = Exploration {
+        max_states: options.explore,
+        max_transitions: options.budget.map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX)),
+        // Among more traces than are allowed there is one that is not.
+        keep: expected.allowed.len() + 1,
+        validating: expected.validating,
+        ..Exploration::default()
+    };
+    let runs = every_run(&machine, machine.initial(), &inputs, &exploration).map_err(internal)?;
+    let states = runs.coverage.states;
+    let line = |trace: &[Label]| trace.iter().map(Label::to_string).collect::<Vec<_>>().join(" ");
+    let mut report = Vec::new();
+    let deadlock = runs.deadlocks.iter().find(|(trace, _)| !expected.allowed.contains(&line(trace)));
+    if let Some((trace, moves)) = deadlock {
+        report.push(format!("  got:      {}", shown(&line(trace))));
+        report.push("  a shortest way to this deadlock:".into());
+        report.extend(schedule_lines(&machine, moves, false).iter().map(|l| format!("    {l}")));
+    } else if let Some(trace) = runs.traces.iter().map(|t| line(t)).find(|t| !expected.allowed.contains(t)) {
+        report.push(format!("  got:      {}", shown(&trace)));
+    } else if let Some(endless) = &runs.endless {
+        report.push(format!(
+            "  got:      a run that never ends: after {} steps this, again and again (`streamlog ref explore` shows the way there)",
+            endless.into.len()
+        ));
+        report.extend(numbered(&endless.cycle).iter().map(|l| format!("    {l}")));
+    } else {
+        return Ok(match runs.incomplete {
+            None => format!("every run explored, {states} states"),
+            Some(_) => format!("{states} states explored, not every run"),
+        });
+    }
+    report.extend(expected.allowed.iter().map(|a| format!("  allowed:  {}", shown(a))));
+    Err(report)
+}
+
 /// Tests the program of one file.
 fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut Vec<String>) -> Verdict {
     let expected_errors = directives(src, "expect-error");
@@ -347,7 +407,6 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
     // `none` is no event: it stands for the trace of a run that shows none, and waits.
     let allowed: Vec<String> =
         directives(src, "events").into_iter().map(|t| if t == "none" { String::new() } else { t }).collect();
-    let shown = |trace: &str| if trace.is_empty() { "none".to_string() } else { trace.to_string() };
     if allowed.is_empty() {
         report.push(format!("ok   {name} (checked; it has no % events:)"));
         return Verdict::Passed;
@@ -452,8 +511,22 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             passed + cut
         ));
         Verdict::Incomplete
-    } else {
+    } else if options.explore == 0 {
         report.push(format!("ok   {name} ({passed} runs)"));
         Verdict::Passed
+    } else {
+        match explored(&prog, &Expected { allowed: &allowed, input: &input, validating }, options) {
+            Ok(note) => {
+                report.push(format!("ok   {name} ({passed} runs; {note})"));
+                Verdict::Passed
+            }
+            Err(lines) => {
+                report.push(format!(
+                    "FAIL {name}: {passed} runs passed, but the exploration of the others found one that is not allowed"
+                ));
+                report.extend(lines);
+                Verdict::Failed
+            }
+        }
     }
 }

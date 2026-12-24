@@ -1751,9 +1751,29 @@ fan(a, 3)                      clause 1 of fan, graph.sl:14
 Such a program is evaluated by components (§3.6), each after those it reads, and the
 stages of a component are counted on from where those of the components before it ended:
 a negated call and an aggregate read components that are complete and of lower stages, and
-"least stage" means least in this count. A predicate with relation positions cannot be
-asked about directly (its relation arguments would have to be written in the query), so
-the derivations shown never pass one.
+"least stage" means least in this count.
+
+**Relation arguments** (since 1.0.0-beta.2). A predicate with relation positions (§3.6) is asked about
+with the sets written in the query. The derivation shows each atom with its sets, as the relation
+instance (§3.6) that it is, and an element read from one as a `built-in`:
+
+```text
+$ streamlog explain agent.kl1 'refusal({pair("alice", "ops")}, "alice", "db", R)'
+R = "a frozen system depends on it"
+refusal({pair("alice","ops")}, "alice", "db", "a frozen system depends on it")  clause 3 of refusal, agent.kl1:67
+├─ person("alice")                                             table person, agent.kl1:42
+├─ affected("db", "billing")                                   clause 1 of affected, agent.kl1:54
+│  └─ depends("billing", "db")                                 table depends, agent.kl1:37
+└─ frozen("billing")                                           table frozen, agent.kl1:38
+$ streamlog explain agent.kl1 'owner({pair("alice", "ops")}, "alice", S)' --answers 1
+S = "billing"
+owner({pair("alice","ops")}, "alice", "billing")        clause 1 of owner, agent.kl1:59
+├─ owns("billing", "ops")                               table owns, agent.kl1:36
+└─ member(pair("alice","ops"), {pair("alice","ops")})   built-in
+```
+
+The set stands in the call itself: a variable that an equation binds to a set is refused, and so is
+`member` of a set in the query, which needs no derivation.
 
 **JSON.** `--json` prints one line per answer, `{"answer": {"Y": "c"}, "derivation":
 [node, …]}`, each node `{"atom": "path(a, c)", "by": "clause 2 of path", "at":
@@ -2087,16 +2107,17 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
 - **`--allow-env`**: environment variables may be read. Without it the reply is
   `host::failed("not allowed")`, which is data and no error: environment variables often
   hold secrets.
-- **`--allow-read <dir>`, `--allow-write <dir>`** (0.3.15, each repeatable): files may be
-  read (and directories listed), written and appended to inside the directory and below
-  it. Nothing is granted without them, and writing does not grant reading. A path is
+- **`--allow-read <path>`, `--allow-write <path>`** (0.3.15, each repeatable): files may be
+  read (and directories listed), written and appended to inside the directory `<path>` and below
+  it. If `<path>` is a file, that file alone is granted (since 1.0.0-beta.2); one to write need not exist
+  yet, but its directory must. Nothing is granted without them, and writing does not grant reading. A path is
   relative to the run's working directory. It is allowed if it lies inside a granted
   directory both as written, with `.` and `..` taken out, and with symbolic links
   followed, so neither `..` nor a link leads out. A write through a link that leads
   nowhere is refused too, since it would create the file wherever the link points. A path
   outside is refused before it is looked up, so the reply does not tell whether it
-  exists. A granted directory that does
-  not exist is a usage error (status 64).
+  exists. The grant of a path that does not exist, but for a new file to write, is a usage error
+  (status 64).
 - **Files are text in UTF-8, whole.** A failure is `host::failed(why)`, data again:
   `"not allowed"`, `"not found"`, `"not UTF-8"`, `"a directory"`, `"permission denied"`,
   or the system's message.
@@ -2621,7 +2642,13 @@ each text is in some message, and the program is not run. A file with `% events:
 reference machine round-robin and with `--runs` random schedules (default 3), and on the
 parallel runtime `--runs` times each with one worker, four workers, four workers with a quantum
 of one, and the default; every run must end with a status from 0 to 4 and show one of the
-allowed traces. A file with none of these lines is only checked. A file without an initial
+allowed traces. When all these runs do, the reference machine goes through the other runs of the
+file as `streamlog ref explore` does, with the same inputs, up to 5,000 states (`--explore <n>`; 0
+leaves it out), and the file fails if one of them shows another trace, a deadlock included, or
+never ends. The message shows that trace and, for a deadlock, a shortest way to it. The `ok` line
+says how far it went, `every run explored, 312 states` or `5000 states explored, not every run`:
+only the first excludes a rare deadlock. The bound counts states and no time, so the verdict is the
+same on every machine. A file with none of these lines is only checked. A file without an initial
 process, and without an expectation, is a file to include and is skipped (`skip`), since the files that include it check it.
 A directory stands for the `.sl` and `.kl1` files below it. `--device <name>` evaluates the
 batches of the parallel runs on a device, and `--no-validate` turns off the check of
@@ -2669,6 +2696,24 @@ Otherwise it stands where the place begins: the clause (for an output still unbo
 the body ends, say), the declaration, the initial process. A message about a capability
 that two actions use stands at the earlier one. A message about an included file names that file, one about a module of
 the library its name in angle brackets, `<listkit>`, and one about a query `<query>`.
+
+**Every error at once.** A program that is refused is told all its errors of one kind
+together, not only the first. The first kind are the errors of the text, of names and of
+clause sets, in every file of the program: after an error the reading goes on, in the
+KL1-flavoured syntax with the next line that begins at the margin or after the next full stop,
+in the formal syntax with the next line at the margin that begins an item. When there are none
+of these, the checker tells what it finds, one error for each clause, declaration or initial
+process. Within these:
+
+- An error that may be the mere consequence of another is not told. If a declaration has an
+  error, nothing is said about the items that use its name, and nothing about what uses them in
+  turn; if a clause has one, nothing about the other clauses of its procedure. So repairing the
+  errors told may bring up more.
+- An error in a table's file is told once for each file, with the first cell that is wrong.
+- If an include line leads to no file, any name might be declared there, so of the names
+  nothing is said, only the errors of the text.
+- The command line prints the first 20 errors and says how many there are besides. The server
+  (`streamlog mcp`) returns all.
 
 ### Embedding
 

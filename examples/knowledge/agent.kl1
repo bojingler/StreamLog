@@ -5,8 +5,8 @@
 % a tool: who asks, what, on which system. Nothing is done because the model said so. Every
 % proposal is a bulk query over the facts and the rules, against the memberships the agent
 % holds at that moment: the set of its reasons to refuse. A refusal names them, so that the
-% model can propose something else; `streamlog explain agent.kl1 'affected("db", "billing")'`
-% shows why a change of the database reaches billing.
+% model can propose something else; `streamlog explain agent.kl1 'refusal({pair("alice", "ops")},
+% "alice", "db", R)'` shows why alice, in the team ops, may not change the database.
 % An allowed call runs as a group of its own (specification v0.13): if the tool fails, the
 % group's outcome says so, and the agent rolls the change back instead of reporting it
 % done. The failure stays in the group, and the promise of the outcome cannot be lost

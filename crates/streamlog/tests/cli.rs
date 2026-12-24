@@ -463,6 +463,17 @@ fn check_accepts_and_rejects() {
         assert_eq!(ran.stdout, "");
     }
 
+    // Every error of the text and of names, up to 20; more are counted.
+    for (errors, note) in [(20, None), (23, Some("streamlog: 3 more errors, not shown"))] {
+        let procs = (0..errors).map(|n| format!(":- proc p{n}(+int).\np{n}(X) :- nobody(X).\n"));
+        let path = program("many-errors.kl1", &(procs.collect::<String>() + "main :- true.\n"));
+        let ran = streamlog(&["check", &path], "");
+        assert_eq!(ran.status, 65, "{}", ran.stderr);
+        assert_eq!(ran.stderr.matches("unknown procedure or channel `nobody`").count(), 20, "{}", ran.stderr);
+        assert_eq!(ran.stderr.contains("more errors"), note.is_some(), "{}", ran.stderr);
+        assert!(note.is_none_or(|n| ran.stderr.contains(n)), "{}", ran.stderr);
+    }
+
     assert_eq!(streamlog(&["check", &conformance("no-such-file.sl")], "").status, 66);
     assert_eq!(streamlog(&[], "").status, 64);
     assert_eq!(

@@ -172,7 +172,7 @@ host_in?host::rep(0,host::text("No ferries on Sunday.\n"))
 says!"No ferries on Sunday.\n"
 ✓
 $ streamlog test notice.kl1
-ok   notice.kl1 (16 runs)
+ok   notice.kl1 (16 runs; every run explored, 366 states)
 1 of 1 files passed
 ```
 

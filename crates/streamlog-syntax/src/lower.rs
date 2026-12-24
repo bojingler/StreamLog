@@ -57,6 +57,16 @@ const RESERVED: &[&str] = &[
 /// `PRELUDE_TYPES`.
 const TYPE_NAMES: &[&str] = &["int", "rat", "string", "set", "ch", "snd", "rcv", "fut", "prom"];
 
+/// Whether a word has a meaning in every program, whatever the program declares: a reserved word, the
+/// name of a type, or a name of the prelude or of a built-in.
+pub(crate) fn is_known(word: &str) -> bool {
+    RESERVED.contains(&word)
+        || TYPE_NAMES.contains(&word)
+        || PRELUDE_TYPES.contains(&word)
+        || PRELUDE_CTORS.contains(&word)
+        || is_builtin_symbol(word)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Global {
     Ctor,
@@ -385,6 +395,14 @@ impl Lower {
                 q.pos,
                 format!("`{}` is a variable or a name, not a pure predicate", q.pred),
             ));
+        }
+        // Said as the checker says it, which also judges programs that were not read from a text.
+        if is_builtin_symbol(&q.pred) {
+            if builtin(&q.pred).is_none() {
+                return Err(Diag::at(q.pos, streamlog_core::no_such_builtin(&q.pred)));
+            }
+        } else if self.globals.get(&q.pred) != Some(&Global::Pred) {
+            return Err(Diag::at(q.pos, format!("`{}` is not a declared pure predicate (query)", q.pred)));
         }
         let args = q.args.iter().map(|a| self.term(a, ctx)).collect::<LResult<Vec<_>>>()?;
         Ok(Query { pred: Symbol::new(&q.pred), args })

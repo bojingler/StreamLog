@@ -847,14 +847,14 @@ fn explain(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) ->
         Ok(l) => l,
         Err(out) => return Ok(out),
     };
-    let pred = match eligible_query(&loaded.program) {
-        Ok(p) => p,
+    let asked = match eligible_query(&loaded.program) {
+        Ok(asked) => asked,
         Err(why) => return Ok(failed(why)),
     };
     let want = usize::try_from(a.num("answers")?.unwrap_or(10).min(ANSWERS)).unwrap_or(10);
     let budget = a.num("budget")?.unwrap_or(QUERY_STEPS);
     let mut watch = Watch { ask: cancelled, seen: false };
-    let result = explained(&loaded.program, &pred, &loaded.vars, &name, want, budget, &mut || watch.check())?;
+    let result = explained(&asked, &loaded.vars, &name, want, budget, &mut || watch.check())?;
     let (text, data, line) = match result {
         Explained::Stopped => {
             ws.transcribe("explain", &name, &format!("{q}: cancelled"), &[]);

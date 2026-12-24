@@ -535,10 +535,7 @@ impl<'a> Checker<'a> {
     fn pred_instance(&self, q: &Query) -> TResult<(Vec<(Mode, Ty)>, bool)> {
         if is_builtin_symbol(q.pred.as_str()) {
             let Some(b) = builtin(q.pred.as_str()) else {
-                return Err(format!(
-                    "`{}` is in a reserved namespace and is not a built-in: the table of §1.8 has no such name, and nothing can be declared there (§1.1; query)",
-                    q.pred
-                ));
+                return Err(streamlog_core::no_such_builtin(q.pred.as_str()));
             };
             if b.arity() != q.args.len() {
                 return Err(format!(

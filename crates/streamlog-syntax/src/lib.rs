@@ -17,6 +17,7 @@ mod lexer;
 mod lower;
 mod parser;
 mod query;
+mod recover;
 mod singletons;
 mod value;
 pub mod write;
@@ -114,10 +115,7 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Dia
 /// reads nothing. Without a path, the program may include modules of the standard library
 /// but no files.
 pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
-    streamlog_core::deep(|| {
-        let (surface, names, _) = files::assemble(src, syntax, path, None, &mut |p| read_source(p))?;
-        lower_with_warnings(&surface).map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect())
-    })
+    load_with(src, syntax, path, None, &mut |p| read_source(p)).map(|(prog, _, warnings)| (prog, warnings))
 }
 
 /// A program asked a query (docs/syntax.md, *Queries*): the program of [`load_in`], with a
@@ -132,20 +130,15 @@ pub fn load_query(
     path: Option<&Path>,
     query: &str,
 ) -> Result<(Program, Vec<String>), Vec<Diag>> {
-    streamlog_core::deep(|| {
-        let (surface, names, vars) =
-            files::assemble(src, syntax, path, Some(query), &mut |p| read_source(p))?;
-        let (prog, _) = lower_with_warnings(&surface)
-            .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
-        Ok((prog, vars))
-    })
+    load_with(src, syntax, path, Some(query), &mut |p| read_source(p)).map(|(prog, vars, _)| (prog, vars))
 }
 
 /// Reads, parses and lowers a program as [`load_in`] does, asked `query` if there is one
 /// (as [`load_query`]), with every file that an include line leads to read by `read`:
 /// what the workspace server uses to keep reads inside its directory and to check a
 /// program with a file it is editing. The program, the variables of the query (none
-/// without one), and the warnings.
+/// without one), and the warnings; or every error of the text and of its names that is no mere
+/// consequence of another, in the order of the text.
 pub fn load_with(
     src: &str,
     syntax: Syntax,
@@ -154,11 +147,18 @@ pub fn load_with(
     read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
 ) -> LoadedWith {
     streamlog_core::deep(|| {
-        let (surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
-        let (prog, warnings) = lower_with_warnings(&surface)
-            .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
-        let warnings = warnings.into_iter().map(|d| files::named(d, &names)).collect();
-        Ok((prog, vars, warnings))
+        let mut load = || {
+            let (surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
+            let (prog, warnings) = lower_with_warnings(&surface)
+                .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
+            let warnings = warnings.into_iter().map(|d| files::named(d, &names)).collect();
+            Ok((prog, vars, warnings))
+        };
+        load().map_err(|first: Vec<Diag>| {
+            // An error in the query is told alone: the program has none.
+            let asked = first.iter().any(|d| d.file.as_deref() == Some(QUERY_FILE));
+            if asked { first } else { recover::every_error(src, syntax, path, query.is_some(), read, first) }
+        })
     })
 }
 

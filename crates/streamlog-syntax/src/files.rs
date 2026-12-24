@@ -19,7 +19,7 @@ use crate::Syntax;
 use crate::ast::{SInclude, SItem, SParam, SProgram};
 use crate::data::{Column, Encoding, Format, decode};
 use crate::kl1::read_kl1;
-use crate::lexer::{Diag, Pos, Tok, lex_file};
+use crate::lexer::{Diag, Pos, Tok, lex_all};
 use crate::parser::{finish, read_formal};
 use crate::query::ask;
 use std::collections::{BTreeMap, BTreeSet};
@@ -191,19 +191,20 @@ pub fn module_source(name: &str) -> Option<&'static str> {
     MODULES.iter().find(|(m, _)| *m == name).map(|(_, src)| *src)
 }
 
-struct File {
+#[derive(Clone)]
+pub(crate) struct File {
     /// The name diagnostics give it: the path as the include line leads to it, or
     /// `<listkit>` for a module of the library.
-    name: String,
+    pub(crate) name: String,
     /// Whether it is a module of the standard library.
-    module: bool,
+    pub(crate) module: bool,
     /// The directory its own include lines are relative to; none for a text given without
     /// one, and for the library.
-    dir: Option<PathBuf>,
-    prog: SProgram,
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) prog: SProgram,
     /// The text, for the rules on the names of modules; none for a module, and none for a root
     /// that includes nothing.
-    src: Option<String>,
+    pub(crate) src: Option<String>,
 }
 
 /// The name under which diagnostics about a query stand (`streamlog query`).
@@ -259,21 +260,27 @@ pub(crate) fn assemble(
     // The files tables are read from come after the program's own, in the list of names.
     let data = load_tables(&mut files).map_err(|d| vec![named(d, &names)])?;
     names.extend(data);
+    let mut prog = put_together(files, &names)?;
+    prog.comments = comments;
+    Ok((prog, names, vars))
+}
+
+/// The program of the files, once they and the rows of their tables have been read: the rules on what
+/// files may hold, and the translation of each. `names` are its files in the loader's order.
+pub(crate) fn put_together(mut files: Vec<File>, names: &[String]) -> Result<SProgram, Vec<Diag>> {
     let spots = spots(&files);
     if files.len() == 1 {
         let mut prog = files.pop().expect("the root").prog;
         finish(&mut prog, &[]).map_err(|d| vec![d])?;
         prog.spots = spots;
-        prog.names = names.clone();
-        prog.comments = comments;
-        return Ok((prog, names, vars));
+        prog.names = names.to_vec();
+        return Ok(prog);
     }
     let rules = rules(&files);
     if !rules.is_empty() {
-        return Err(rules.into_iter().map(|d| named(d, &names)).collect());
+        return Err(rules.into_iter().map(|d| named(d, names)).collect());
     }
-    let mut merged =
-        SProgram { kl1: files[0].prog.kl1, spots, names: names.clone(), comments, ..SProgram::default() };
+    let mut merged = SProgram { kl1: files[0].prog.kl1, spots, names: names.to_vec(), ..SProgram::default() };
     merged.includes = files[0].prog.includes.clone();
     for f in &files[1..] {
         let names = declared(&f.prog.items).into_iter().filter(|(name, _)| !name.starts_with("constructor "));
@@ -290,15 +297,15 @@ pub(crate) fn assemble(
         // A module knows all cases of its own types.
         let open = if f.module { BTreeSet::new() } else { open_types(&files) };
         let mut prog = SProgram { items: f.prog.items.clone(), kl1: f.prog.kl1, open, ..SProgram::default() };
-        finish(&mut prog, &context).map_err(|d| vec![named(d, &names)])?;
+        finish(&mut prog, &context).map_err(|d| vec![named(d, names)])?;
         finished.push(prog);
     }
     for prog in finished {
         merged.items.extend(prog.items);
-        merged.warnings.extend(prog.warnings.into_iter().map(|d| named(d, &names)));
+        merged.warnings.extend(prog.warnings.into_iter().map(|d| named(d, names)));
         merged.written.extend(prog.written);
     }
-    Ok((merged, names, vars))
+    Ok(merged)
 }
 
 /// The diagnostic with the name of its file, if that is not the root: `names` are the files
@@ -319,6 +326,69 @@ fn read(src: &str, syntax: Syntax, file: u32) -> Result<SProgram, Diag> {
     }
 }
 
+/// What an include line leads to.
+pub(crate) struct Included {
+    /// What tells it from every other: a module, or the file it is.
+    pub key: String,
+    pub name: String,
+    pub src: String,
+    pub syntax: Syntax,
+    /// The directory that its own include lines are relative to.
+    pub dir: Option<PathBuf>,
+}
+
+/// Finds and reads what an include line at `pos` leads to, in a file of the directory `dir`.
+pub(crate) fn resolve(
+    target: &SInclude,
+    pos: Pos,
+    dir: Option<&Path>,
+    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+) -> Result<Included, Diag> {
+    match target {
+        SInclude::Module(module) => {
+            let Some(src) = module_source(module) else {
+                let known: Vec<&str> = MODULES.iter().map(|(m, _)| *m).collect();
+                return Err(Diag::at(
+                    pos,
+                    format!(
+                        "the standard library has no module `{module}`; its modules are {} (docs/syntax.md, *The standard library*)",
+                        known.join(", ")
+                    ),
+                ));
+            };
+            Ok(Included {
+                key: format!("module {module}"),
+                name: format!("<{module}>"),
+                src: src.to_string(),
+                syntax: Syntax::Kl1,
+                dir: None,
+            })
+        }
+        SInclude::File(path) => {
+            let Some(dir) = dir else {
+                return Err(Diag::at(
+                    pos,
+                    format!(
+                        "`{path}` would be read relative to the file that includes it, and this text was given without a directory: read the program from its file (`streamlog_syntax::load_file`)"
+                    ),
+                ));
+            };
+            let full = dir.join(path);
+            let cannot =
+                |e| Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()));
+            let canonical = std::fs::canonicalize(&full).map_err(cannot)?;
+            let src = read_file(&full).map_err(cannot)?;
+            Ok(Included {
+                key: canonical.display().to_string(),
+                name: full.display().to_string(),
+                src,
+                syntax: Syntax::of_path(path),
+                dir: full.parent().map(Path::to_path_buf),
+            })
+        }
+    }
+}
+
 /// Reads the files that file `i` includes, depth first, each once.
 fn visit(
     i: usize,
@@ -329,41 +399,8 @@ fn visit(
     let includes = files[i].prog.includes.clone();
     for (target, pos) in includes {
         let module = matches!(target, SInclude::Module(_));
-        let (key, name, src, syntax, dir) = match &target {
-            SInclude::Module(module) => {
-                let Some(src) = module_source(module) else {
-                    let known: Vec<&str> = MODULES.iter().map(|(m, _)| *m).collect();
-                    return Err(Diag::at(
-                        pos,
-                        format!(
-                            "the standard library has no module `{module}`; its modules are {} (docs/syntax.md, *The standard library*)",
-                            known.join(", ")
-                        ),
-                    ));
-                };
-                (format!("module {module}"), format!("<{module}>"), src.to_string(), Syntax::Kl1, None)
-            }
-            SInclude::File(path) => {
-                let Some(dir) = files[i].dir.clone() else {
-                    return Err(Diag::at(
-                        pos,
-                        format!(
-                            "`{path}` would be read relative to the file that includes it, and this text was given without a directory: read the program from its file (`streamlog_syntax::load_file`)"
-                        ),
-                    ));
-                };
-                let full = dir.join(path);
-                let canonical = std::fs::canonicalize(&full).map_err(|e| {
-                    Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()))
-                })?;
-                let src = read_file(&full).map_err(|e| {
-                    Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()))
-                })?;
-                let parent = full.parent().map(Path::to_path_buf);
-                let name = full.display().to_string();
-                (canonical.display().to_string(), name, src, Syntax::of_path(path), parent)
-            }
-        };
+        let Included { key, name, src, syntax, dir } =
+            resolve(&target, pos, files[i].dir.as_deref(), read_file)?;
         if seen.contains_key(&key) {
             continue;
         }
@@ -405,82 +442,84 @@ fn load_tables(files: &mut [File]) -> Result<Vec<String>, Diag> {
     let mut data = Vec::new();
     for i in 0..files.len() {
         for k in 0..files[i].prog.items.len() {
-            let SItem::Table { name, params, source: Some(source), .. } = &files[i].prog.items[k] else {
-                continue;
-            };
-            let (name, source) = (name.clone(), source.clone());
-            let mut columns = Vec::with_capacity(params.len());
-            for (j, param) in params.iter().enumerate() {
-                let (SParam::Val(_, ty) | SParam::Prom(ty)) = param;
-                let Some(column) = Column::of(ty) else {
-                    return Err(Diag::at(
-                        source.pos,
-                        format!(
-                            "column {} of `{name}` has a type that a file does not hold: the columns of a table read from a file are of type int, rat, string or a data type without type arguments",
-                            j + 1
-                        ),
-                    ));
-                };
-                columns.push(column);
-            }
-            let Some(dir) = files[i].dir.clone() else {
-                return Err(Diag::at(
-                    source.pos,
-                    format!(
-                        "`{}` would be read relative to the file that declares the table, and this text was given without a directory: read the program from its file (`streamlog_syntax::load_file`)",
-                        source.path
-                    ),
-                ));
-            };
-            let format = match &source.format {
-                Some(f) => Format::parse(f).ok_or_else(|| {
-                    Diag::at(source.pos, format!("`{f}` is no format of a table file; the formats are {}", Format::NAMES))
-                })?,
-                None => Format::of_path(&source.path).ok_or_else(|| {
-                    Diag::at(
-                        source.pos,
-                        format!(
-                            "the extension of `{}` names no format of a table file ({}); name one with `format \"…\"`",
-                            source.path,
-                            Format::EXTENSIONS
-                        ),
-                    )
-                })?,
-            };
-            let declared = match &source.encoding {
-                Some(e) => Some(Encoding::parse(e).ok_or_else(|| {
-                    Diag::at(
-                        source.pos,
-                        format!(
-                            "`{e}` is no encoding of a table file; the encodings are {}",
-                            Encoding::NAMES
-                        ),
-                    )
-                })?),
-                None => None,
-            };
-            let full = dir.join(&source.path);
-            let bytes = std::fs::read(&full).map_err(|e| {
-                Diag::at(source.pos, format!("cannot read the table file `{}`: {e}", full.display()))
-            })?;
-            let Ok(file) = u32::try_from(files.len() + data.len()) else {
-                return Err(Diag::at(source.pos, "a program is read from at most 2³² files"));
-            };
-            let file_name = full.display().to_string();
-            let in_file = |d: Diag| Diag { file: Some(file_name.clone()), ..d };
-            let (text, _) = decode(&bytes, declared)
-                .map_err(|e| in_file(Diag::at(e.pos(file), format!("{} (byte {})", e.msg, e.offset))))?;
-            let rows = format.rows(&text, &columns, file).map_err(in_file)?;
-            data.push(file_name);
-            if let SItem::Table { file_rows, .. } = &mut files[i].prog.items[k] {
-                *file_rows = rows;
-            }
+            load_table(files, i, k, &mut data)?;
         }
     }
     Ok(data)
 }
 
-fn is_declaration(item: &SItem) -> bool {
+/// Reads the rows of item `k` of file `i`, if it is a table with a file, whose name is added to `data`.
+pub(crate) fn load_table(files: &mut [File], i: usize, k: usize, data: &mut Vec<String>) -> Result<(), Diag> {
+    let SItem::Table { name, params, source: Some(source), .. } = &files[i].prog.items[k] else {
+        return Ok(());
+    };
+    let (name, source) = (name.clone(), source.clone());
+    let mut columns = Vec::with_capacity(params.len());
+    for (j, param) in params.iter().enumerate() {
+        let (SParam::Val(_, ty) | SParam::Prom(ty)) = param;
+        let Some(column) = Column::of(ty) else {
+            return Err(Diag::at(
+                source.pos,
+                format!(
+                    "column {} of `{name}` has a type that a file does not hold: the columns of a table read from a file are of type int, rat, string or a data type without type arguments",
+                    j + 1
+                ),
+            ));
+        };
+        columns.push(column);
+    }
+    let Some(dir) = files[i].dir.clone() else {
+        return Err(Diag::at(
+            source.pos,
+            format!(
+                "`{}` would be read relative to the file that declares the table, and this text was given without a directory: read the program from its file (`streamlog_syntax::load_file`)",
+                source.path
+            ),
+        ));
+    };
+    let format = match &source.format {
+        Some(f) => Format::parse(f).ok_or_else(|| {
+            Diag::at(source.pos, format!("`{f}` is no format of a table file; the formats are {}", Format::NAMES))
+        })?,
+        None => Format::of_path(&source.path).ok_or_else(|| {
+            Diag::at(
+                source.pos,
+                format!(
+                    "the extension of `{}` names no format of a table file ({}); name one with `format \"…\"`",
+                    source.path,
+                    Format::EXTENSIONS
+                ),
+            )
+        })?,
+    };
+    let declared = match &source.encoding {
+        Some(e) => Some(Encoding::parse(e).ok_or_else(|| {
+            Diag::at(
+                source.pos,
+                format!("`{e}` is no encoding of a table file; the encodings are {}", Encoding::NAMES),
+            )
+        })?),
+        None => None,
+    };
+    let full = dir.join(&source.path);
+    let bytes = std::fs::read(&full)
+        .map_err(|e| Diag::at(source.pos, format!("cannot read the table file `{}`: {e}", full.display())))?;
+    let Ok(file) = u32::try_from(files.len() + data.len()) else {
+        return Err(Diag::at(source.pos, "a program is read from at most 2³² files"));
+    };
+    let file_name = full.display().to_string();
+    let in_file = |d: Diag| Diag { file: Some(file_name.clone()), ..d };
+    let (text, _) = decode(&bytes, declared)
+        .map_err(|e| in_file(Diag::at(e.pos(file), format!("{} (byte {})", e.msg, e.offset))))?;
+    let rows = format.rows(&text, &columns, file).map_err(in_file)?;
+    data.push(file_name);
+    if let SItem::Table { file_rows, .. } = &mut files[i].prog.items[k] {
+        *file_rows = rows;
+    }
+    Ok(())
+}
+
+pub(crate) fn is_declaration(item: &SItem) -> bool {
     matches!(
         item,
         SItem::Data { .. }
@@ -494,7 +533,7 @@ fn is_declaration(item: &SItem) -> bool {
 /// What the items declare, with where: data types, constructors, environment channels,
 /// tables, predicates and procedures. A data type is listed under its own name; its
 /// constructors are listed with the prefix `constructor `, since the two may coincide.
-fn declared(items: &[SItem]) -> Vec<(String, Pos)> {
+pub(crate) fn declared(items: &[SItem]) -> Vec<(String, Pos)> {
     let mut out = Vec::new();
     for item in items {
         match item {
@@ -669,7 +708,11 @@ fn open_types(files: &[File]) -> BTreeSet<String> {
 /// the module's channels. A program that does not include the module is free to do all of that.
 /// `home` is where each name is declared, and `twice` the names whose second declaration has been
 /// reported.
-fn module_rules(files: &[File], home: &BTreeMap<String, (usize, Pos)>, twice: &[String]) -> Vec<Diag> {
+pub(crate) fn module_rules(
+    files: &[File],
+    home: &BTreeMap<String, (usize, Pos)>,
+    twice: &[String],
+) -> Vec<Diag> {
     let mut diags = Vec::new();
     let included = included(files);
     if included.is_empty() {
@@ -693,7 +736,7 @@ fn module_rules(files: &[File], home: &BTreeMap<String, (usize, Pos)>, twice: &[
                 Some(shown)
             })
             .collect();
-        let Some(tokens) = f.src.as_deref().and_then(|src| lex_file(src, i as u32).ok()) else { continue };
+        let Some((tokens, _)) = f.src.as_deref().map(|src| lex_all(src, i as u32)) else { continue };
         let mut said: Vec<String> = own;
         for t in tokens {
             let Tok::Ident(name) = t.tok else { continue };
@@ -733,6 +776,7 @@ fn spelled(files: &[File], i: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lexer::lex_file;
 
     /// A text of the repository with the line ends it has there: Git on Windows may check it out with
     /// CR LF.

@@ -397,15 +397,16 @@ The first three lines of `routes.kl1` are a test. `% input:` is a line of input,
 
 ```console
 $ streamlog test routes.kl1
-ok   routes.kl1 (16 runs)
+ok   routes.kl1 (16 runs; every run explored, 557 states)
 1 of 1 files passed
 ```
 
 To the program they are comments. `streamlog test` ran it sixteen times, on two machines. The
 **parallel runtime** is what `streamlog run` uses. The **reference machine** carries out the
 rules of the specification one by one and checks its own state after every step. It is slow
-and there to be right; `streamlog ref run` starts it. If a run shows something else, the test
-says `FAIL` with both lines. You get the text for the line from a run with `--trace`, which
+and there to be right; `streamlog ref run` starts it. Then the reference machine went through
+every order in which the steps of this program can happen, 557 states in all. If a run shows
+something else, the test says `FAIL` with both lines. You get the text for the line from a run with `--trace`, which
 also prints the inputs, the failures and how the run ended:
 
 ```console

@@ -176,8 +176,7 @@ main :-
 Run it, and it works: one client gets its seats, and the other hears that there are too few.
 Run it again, and it works again, perhaps the other way round. It is wrong all the same. While
 this page was written it ran sixty times on an Apple M4 Max, and one of the sixty runs ended
-in a deadlock. `streamlog test`, given the two good results, passed it every time it was
-asked.
+in a deadlock.
 
 `streamlog ref explore` does not try its luck. It runs a small program on the reference
 machine in **every** order in which its tasks can take turns:
@@ -248,9 +247,12 @@ traces of the runs that end:
 deadlocks: none
 runs that never end: none
 $ streamlog test seats.kl1
-ok   seats.kl1 (16 runs)
+ok   seats.kl1 (16 runs; every run explored, 3345 states)
 1 of 1 files passed
 ```
+
+`streamlog test` explores too: after its sixteen runs it goes through the others, up to 5,000 states,
+and with the first version it fails and shows the deadlock.
 
 No deadlock is left. There are still two results, and that is right: the client whose
 request comes first gets its seats, and nobody has said which that is. A program whose tasks

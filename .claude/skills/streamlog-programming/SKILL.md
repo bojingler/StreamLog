@@ -174,8 +174,9 @@ see how the checker reads it: KL1 implicit variables come out as explicit `exist
 2. Write pure predicates for decisions and searches, procedures for effects and tasks.
 3. Run `streamlog check <file>` after each change. A rejection names the clause, the
    construct and the rule, and points at the action or atom it is about (or at the
-   start of the clause, when the problem is at its end). It stops at the first error of
-   syntax or of a name, and reports one type error per clause: check again after a fix.
+   start of the clause, when the problem is at its end). It reports all errors of syntax and
+   of names together (the first 20 are printed), then, once there are none, one type error
+   per clause. What may only follow from another error is left out, so check again after a fix.
    [references/rejections.md](references/rejections.md) gives the usual causes and fixes.
    Try a pure predicate on its own before building on it:
    `streamlog query <file> 'path(a, Y)'` prints its answers in search order, `no` if there

@@ -140,6 +140,85 @@ fn the_host_replies_with_any_text() {
     }
 }
 
+/// A grant that names a file covers that file and nothing beside, above or below it; one to write
+/// may create it (since 1.0.0-beta.2).
+#[test]
+fn a_grant_of_a_single_file() {
+    let d = dir("single");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    file(&d, "notes.txt", "yes");
+    file(&d, "notes.txt.bak", "no");
+    file(&d, "other.txt", "no");
+    let at = |name: &str| d.join(name).to_str().unwrap().to_string();
+    let read = |names: &[&str]| {
+        let asks = names.iter().enumerate().map(|(i, name)| {
+            format!(", host::read_file(K, {:?}, X{i}), out ! X{i}", at(name).replace('\\', "/"))
+        });
+        let src = ":- include(host).\n:- ext out : ch(host::reply).\nmain :- host::start(K)".to_string();
+        src + &asks.collect::<String>() + ".\n"
+    };
+    let refused = "out!host::failed(\"not allowed\")\n";
+    let p = file(
+        &d,
+        "read.kl1",
+        &read(&["notes.txt", "sub/../notes.txt", "notes.txt.bak", "other.txt", "notes.txt/x", "."]),
+    );
+    for machine in MACHINES {
+        let (status, out, err) = run(machine, &p, &["--allow-read", &at("notes.txt")], b"");
+        assert_eq!((status, err.as_str()), (0, ""), "{machine:?}: {out}");
+        assert_eq!(out, "out!host::text(\"yes\")\n".repeat(2) + &refused.repeat(4), "{machine:?}");
+    }
+
+    // To write: a file that is not there yet, and none beside it. Reading it is another grant.
+    let src = format!(
+        ":- include(host).\n:- ext out : ch(host::reply).\nmain :- host::start(K),\n\
+         host::write_file(K, {0:?}, \"a\", A), out ! A, host::append_file(K, {0:?}, \"b\", B), out ! B,\n\
+         host::write_file(K, {1:?}, \"a\", C), out ! C, host::read_file(K, {0:?}, D), out ! D.\n",
+        at("new.txt").replace('\\', "/"),
+        at("sub/new.txt").replace('\\', "/"),
+    );
+    let p = file(&d, "write.kl1", &src);
+    for machine in MACHINES {
+        let _ = std::fs::remove_file(d.join("new.txt"));
+        let (status, out, err) = run(machine, &p, &["--allow-write", &at("new.txt")], b"");
+        assert_eq!((status, err.as_str()), (0, ""), "{machine:?}: {out}");
+        assert_eq!(out, "out!host::done\n".repeat(2) + &refused.repeat(2), "{machine:?}");
+        assert_eq!(std::fs::read(d.join("new.txt")).unwrap(), b"ab");
+        assert!(!d.join("sub/new.txt").exists());
+    }
+
+    // What is not there is granted to write only, and only if its directory is there.
+    let missing = [
+        ("--allow-read", "none.txt"),
+        ("--allow-write", "none/new.txt"),
+        ("--allow-write", "none/"),
+        ("--allow-write", ""),
+    ];
+    for (option, name) in missing {
+        let path = if name.is_empty() { String::new() } else { at(name) };
+        let (status, _, err) = run(&["run"], &p, &[option, &path], b"");
+        assert_eq!(status, 64, "{option} {path}: {err}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // The grant of a link is one of the file it leads to; if the file granted is replaced by a
+        // link to another, that one is not granted.
+        symlink(d.join("notes.txt"), d.join("link.txt")).unwrap();
+        symlink(d.join("nowhere.txt"), d.join("dangling.txt")).unwrap();
+        let p = file(&d, "link.kl1", &read(&["link.txt", "notes.txt", "other.txt"]));
+        let (_, out, _) = run(&["run"], &p, &["--allow-read", &at("link.txt")], b"");
+        assert_eq!(out, "out!host::text(\"yes\")\n".repeat(2) + refused);
+        assert_eq!(run(&["run"], &p, &["--allow-write", &at("dangling.txt")], b"").0, 64);
+        // `sub/loop.txt` leads out of what is granted.
+        symlink(d.join("other.txt"), d.join("sub/out.txt")).unwrap();
+        let p = file(&d, "out.kl1", &read(&["sub/out.txt"]));
+        let (_, out, _) = run(&["run"], &p, &["--allow-read", &at("sub")], b"");
+        assert_eq!(out, refused);
+    }
+}
+
 /// A list of more elements than a program may have levels.
 #[test]
 fn long_lists_come_in() {

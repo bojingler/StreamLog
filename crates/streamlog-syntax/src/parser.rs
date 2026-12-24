@@ -104,6 +104,31 @@ impl Parser {
     pub(crate) fn pos(&self) -> Pos {
         self.toks[self.i].pos
     }
+    /// The index of the token at hand.
+    pub(crate) fn at(&self) -> usize {
+        self.i
+    }
+    /// Goes on at the token with this index, after an error (`crate::recover`).
+    pub(crate) fn go_on_at(&mut self, i: usize) {
+        (self.i, self.depth, self.pure) = (i, 0, false);
+    }
+    /// Whether an item of the formal syntax seems to begin at the token with this index, which begins a
+    /// line: a declaration or the initial process by its first word, and a clause by the `:-` that
+    /// comes before another line begins at the margin. The item may have an error.
+    pub(crate) fn seems_item_at(&self, i: usize) -> bool {
+        let Tok::Ident(word) = &self.toks[i].tok else { return false };
+        let next = &self.toks[i + 1];
+        let apart = next.pos != self.toks[i].end;
+        match word.as_str() {
+            "main" | "P₀" | "P0" | "Ext" if next.tok != Tok::LParen => true,
+            "data" | "ext" | "pred" | "table" | "proc" | "include" if apart => true,
+            _ => self.toks[i + 1..]
+                .iter()
+                .take_while(|t| t.pos.col > 1 && t.tok != Tok::Eof)
+                .any(|t| t.tok == Tok::ColonDash),
+        }
+    }
+
     /// Where the token read last ends: the end of the item just parsed.
     pub(crate) fn last_end(&self) -> Pos {
         self.toks[self.i.saturating_sub(1)].end
@@ -952,7 +977,7 @@ impl Parser {
 
     // -- items -------------------------------------------------------------------------
 
-    fn item(&mut self) -> PResult<Vec<SItem>> {
+    pub(crate) fn item(&mut self) -> PResult<Vec<SItem>> {
         let pos = self.pos();
         let is_main =
             |p: &Parser| (p.is_kw("main") || p.is_kw("P₀") || p.is_kw("P0")) && p.peek_at(1) == &Tok::Eq;
@@ -1220,7 +1245,7 @@ impl Parser {
 
     /// An `include` line of the formal syntax, if one begins here: `include "geo.sl"` names
     /// a file, `include listkit` a module of the library (docs/syntax.md, *Included files*).
-    fn include(&mut self) -> PResult<Option<(SInclude, Pos)>> {
+    pub(crate) fn include(&mut self) -> PResult<Option<(SInclude, Pos)>> {
         if !self.is_kw("include") || !matches!(self.peek_at(1), Tok::Str(_) | Tok::Ident(_)) {
             return Ok(None);
         }

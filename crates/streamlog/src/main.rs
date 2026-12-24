@@ -11,7 +11,7 @@
 //!                          [--trace] [--no-validate] [--steps] [boundary]
 //! streamlog replay <file> <record> [--max-steps <n>] [--no-validate]
 //! boundary: [--io text | json] [--inputs quiescent | eager] [--seed <n>] [--allow-env]
-//!           [--allow-read <dir>]... [--allow-write <dir>]... [--allow-listen <address:port>]...
+//!           [--allow-read <path>]... [--allow-write <path>]... [--allow-listen <address:port>]...
 //!           [--allow-connect <host:port>]... [--max-connections <n>] [writing] [-- <argument>...]
 //! writing: [--write <channel>=<file> | <channel>=-]... [--format <channel>=<f>]...
 //!          [--encoding <channel>=<e>]... [--decimals <channel>=<n>]... [--append] [--crlf]
@@ -20,7 +20,8 @@
 //! streamlog explain <file> <query> [--answers <n>] [--json]
 //! streamlog plan <file> <query> [--device <name>]
 //! streamlog mcp [--root <dir>] [--transcript <file> | none]
-//! streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
+//! streamlog test <file or directory>... [--runs <n>] [--explore <n>] [--max-steps <n>] [--device <name>]
+//!               [--no-validate]
 //! streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
 //! streamlog devices
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
@@ -119,7 +120,7 @@ const USAGE: &str = "usage:
   streamlog ref run <file> [--schedule round-robin | random:<seed>] [--max-steps <n>] [--trace]
                            [--no-validate] [--steps] [boundary]
   boundary: [--io text | json] [--inputs quiescent | eager] [--write <channel>=<file> | <channel>=-]...
-            [--seed <n>] [--allow-env] [--allow-read <dir>]... [--allow-write <dir>]...
+            [--seed <n>] [--allow-env] [--allow-read <path>]... [--allow-write <path>]...
             [--allow-listen <address:port>]... [--allow-connect <host:port>]... [--max-connections <n>]
             [-- <argument>...]
   streamlog replay <file> <record> [--max-steps <n>] [--no-validate]
@@ -128,7 +129,8 @@ const USAGE: &str = "usage:
   streamlog explain <file> <query> [--answers <n>] [--json]
   streamlog plan <file> <query> [--device <name>]
   streamlog mcp [--root <dir>] [--transcript <file> | none]
-  streamlog test <file or directory>... [--runs <n>] [--max-steps <n>] [--device <name>] [--no-validate]
+  streamlog test <file or directory>... [--runs <n>] [--explore <n>] [--max-steps <n>] [--device <name>]
+                 [--no-validate]
   streamlog conform [<directory>] [--machine pim | psi] [--repeats <n>] [--device <name>]
   streamlog devices
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
@@ -173,7 +175,7 @@ tasks, and the channels each task allocated. `replay <file> <record>` runs the r
 that the run is one of its executions (status 0), or says at which step it is not (status 1).
 The host: a program that includes the module host gets the time, timers, random numbers (--seed <n> repeats them),
 its arguments (those after --), environment variables (only with --allow-env), files (only inside the directories of
---allow-read <dir> and --allow-write <dir>, each repeatable) and TCP connections (only at the addresses of
+--allow-read <path> and --allow-write <path>, a file or a directory, each repeatable) and TCP connections (only at the addresses of
 --allow-listen <address:port> and --allow-connect <host:port>, each repeatable, the port may be *; at most 256 at a
 time, or --max-connections <n>) from `run` and `ref run`.
 `test` runs the program files given, or the .sl and .kl1 files in a directory, on both machines, and compares
@@ -209,6 +211,9 @@ fn load_checked(path: &str, warn: bool) -> Result<Program, ExitCode> {
     load_source(path, None, warn).map(|(prog, _)| prog)
 }
 
+/// How many errors of a refused program are printed.
+const MOST_ERRORS: usize = 20;
+
 /// Loads, checks and elaborates a program, asked `query` if there is one (`streamlog
 /// query`): then also the variables of the query. With `warn`, prints the program's warnings
 /// first. Every message shows the line of the source it is about (`loading`).
@@ -236,8 +241,11 @@ pub(crate) fn load_source(
                     eprintln!("{}", w.shown());
                 }
             }
-            for m in messages {
+            for m in messages.iter().take(MOST_ERRORS) {
                 eprintln!("{}", m.shown());
+            }
+            if let Some(more) = messages.len().checked_sub(MOST_ERRORS).filter(|n| *n > 0) {
+                eprintln!("streamlog: {more} more errors, not shown: these are the first {MOST_ERRORS}");
             }
             Err(ExitCode::from(EX_REJECTED))
         }
@@ -460,6 +468,10 @@ fn parse_test_options(args: &[&str]) -> Result<expect::Options, String> {
                     ));
                 }
                 options.device = Some(name.to_string());
+            }
+            "--explore" => {
+                i += 1;
+                options.explore = number(i)?;
             }
             "--no-validate" => options.validating = false,
             option if option.starts_with("--") => return Err(format!("unknown option `{option}`")),

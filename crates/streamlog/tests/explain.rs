@@ -227,3 +227,62 @@ last(b, d)                   clause 1 of last, v012.sl:16
         (Some(1), "no\n".into(), "streamlog: root(d) matches no row of root\n".into())
     );
 }
+
+/// `reach` and `apart` have a relation argument (§3.6): the query writes the set, and each relation
+/// instance is derived on its own.
+const RELATIONS: &str = "data node = a | b | c
+Ext: out : ch(int)
+table src : −node rows (a), (b), (c)
+pred reach : +set(pair(node, node)) × −node × −node
+reach(e, x, y) :- member(pair(x, y), e) . 0
+reach(e, x, y) :- (∃z:node) member(pair(x, z), e) . reach(e, z, y) . 0
+pred fan : +set(pair(node, node)) × −node × −int
+fan(e, x, n) :- src(x) . (n = count{y:node | reach(e, x, y)}) . 0
+pred apart : +set(pair(node, node)) × +set(pair(node, node)) × −node
+apart(e, f, x) :- (∃y:node) reach(e, x, y) . ¬reach(f, x, y) . 0
+P₀ = out⟨1⟩ . 0
+";
+
+#[test]
+fn relation_arguments_are_written_in_the_query() {
+    let d = dir("relations");
+    std::fs::write(d.join("r.sl"), RELATIONS).unwrap();
+    let tree = |query: &str| {
+        let (status, out, err) = explain(&d, &["r.sl", query]);
+        assert_eq!((status, err.as_str()), (Some(0), ""), "{query}: {out}");
+        out
+    };
+    assert_eq!(
+        tree("reach({pair(b, c), pair(a, b)}, a, c)"),
+        "reach({pair(a,b),pair(b,c)}, a, c)               clause 2 of reach, r.sl:6
+├─ member(pair(a,b), {pair(a,b),pair(b,c)})      built-in
+└─ reach({pair(a,b),pair(b,c)}, b, c)            clause 1 of reach, r.sl:5
+   └─ member(pair(b,c), {pair(a,b),pair(b,c)})   built-in
+"
+    );
+    // Two instances of one predicate in one derivation: a row of the one, and no row of the other.
+    let out = tree("apart({pair(a, b)}, {pair(b, a)}, x)");
+    assert!(out.starts_with("x = a\napart({pair(a,b)}, {pair(b,a)}, a) "), "{out}");
+    assert!(
+        out.contains("├─ reach({pair(a,b)}, a, b) ") && out.contains("clause 1 of reach, r.sl:5"),
+        "{out}"
+    );
+    assert!(out.contains("└─ ¬reach({pair(b,a)}, a, b) ") && out.contains("no row of reach\n"), "{out}");
+    // An aggregate over an instance, and the empty set.
+    let out = tree("fan({pair(a, b), pair(b, c)}, a, n)");
+    assert!(out.contains("count{y | reach({pair(a,b),pair(b,c)}, a, y)} = 2"), "{out}");
+    assert!(out.contains("aggregate over 2 rows of reach\n"), "{out}");
+    let out = tree("fan({}, a, n)");
+    assert!(out.starts_with("n = 0\n") && out.contains("aggregate over 0 rows of reach\n"), "{out}");
+    // No answer: the atom is named as it was written.
+    assert_eq!(
+        explain(&d, &["r.sl", "reach({pair(a, b)}, b, y)"]),
+        (Some(1), "no\n".into(), "streamlog: reach({pair(a,b)}, b, y) matches no row of reach\n".into())
+    );
+    // JSON names the predicate, and not the instance.
+    let (_, out, _) = explain(&d, &["r.sl", "reach({pair(a, b)}, a, y)", "--json"]);
+    assert!(out.contains(r#""atom": "reach({pair(a,b)}, a, b)", "by": "clause 1 of reach""#), "{out}");
+    // A set has to stand in the call.
+    let (status, _, err) = explain(&d, &["r.sl", "e = {pair(a, b)} . reach(e, a, y)"]);
+    assert!(status == Some(64) && err.contains("not over GPU-eligible predicates"), "{err}");
+}
