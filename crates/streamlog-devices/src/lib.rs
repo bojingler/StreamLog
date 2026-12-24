@@ -394,8 +394,7 @@ fn cuda_at(_ordinal: usize) -> Result<Parallel<Host>, String> {
 /// each step run by the threads of the process's [`pool`](pool::pool), which are started
 /// once.
 pub fn cores() -> Cores {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    Cores::with_workers(threads, Cores::GRAIN, pool::pool())
+    Cores::with_workers(streamlog_memory::processors(), Cores::GRAIN, pool::pool())
 }
 
 /// The engine that evaluates the batches of a program on the named device. `ext` is

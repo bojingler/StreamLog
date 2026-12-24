@@ -283,7 +283,7 @@ fn pim_run(src: &str, outputs: usize, config: Config) -> Result<(u64, u64, f64),
 
 /// The numbers of workers to measure: those asked for, or one and one per core.
 fn widths(options: &Options) -> Vec<usize> {
-    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let available = streamlog_memory::processors();
     let mut widths = options.workers.clone();
     if widths.is_empty() {
         widths.push(1);

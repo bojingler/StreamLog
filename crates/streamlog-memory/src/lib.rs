@@ -29,6 +29,13 @@
 //! round with nothing allocated.
 //!
 //! Without [`Counting`] installed, nothing is counted and [`exceeded`] is always `false`.
+//!
+//! Beside the memory the crate knows the other thing that a process takes from its machine:
+//! [`processors`], how many threads it can run at once.
+
+mod processors;
+
+pub use processors::processors;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

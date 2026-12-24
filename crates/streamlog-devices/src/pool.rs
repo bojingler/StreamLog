@@ -232,11 +232,7 @@ fn large_pages(start: *const u8, bytes: usize) {
 /// machine but one, since the caller of a step takes parts too.
 pub fn pool() -> Arc<Pool> {
     static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Arc::new(Pool::new(cores.saturating_sub(1)))
-    })
-    .clone()
+    POOL.get_or_init(|| Arc::new(Pool::new(streamlog_memory::processors() - 1))).clone()
 }
 
 #[cfg(test)]

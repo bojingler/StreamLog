@@ -132,7 +132,7 @@ impl Config {
 impl Default for Config {
     fn default() -> Config {
         Config {
-            workers: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            workers: streamlog_memory::processors(),
             quantum: 256,
             max_tasks: 1_000_000,
             jitter: None,

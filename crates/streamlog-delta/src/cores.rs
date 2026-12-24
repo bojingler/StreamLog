@@ -305,7 +305,7 @@ impl Cores {
 
     /// One thread per core of the machine, and the default grain.
     pub fn new() -> Cores {
-        Cores::with(std::thread::available_parallelism().map_or(1, |n| n.get()), Cores::GRAIN)
+        Cores::with(streamlog_memory::processors(), Cores::GRAIN)
     }
 
     /// At most `threads` threads, and parts of at least `grain` elements. The tests use a

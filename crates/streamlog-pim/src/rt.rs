@@ -440,11 +440,7 @@ impl Shared {
                 events_ready: Condvar::new(),
                 events_taken: Condvar::new(),
                 unread: Apart(AtomicU64::new(0)),
-                looks: if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
-                    LOOKS
-                } else {
-                    0
-                },
+                looks: if streamlog_memory::processors() > 1 { LOOKS } else { 0 },
                 lanes,
                 called: Apart(AtomicBool::new(false)),
                 queue: Apart(Mutex::new(RunQueue::default())),

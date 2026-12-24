@@ -30,6 +30,9 @@ the commit message and in this file as it stood at that commit.
   5 GiB of memory instead of 13.
 - **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
   than on one of them.
+- **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of
+  workers. Such a machine has its threads in groups of 64 at most, and a program saw one group only, although since Windows 11
+  it runs on all of them. A process that is bound to some threads of its group takes as many as it is bound to.
 
 ## [1.0.0-beta.3] - 2026-12-25
 
