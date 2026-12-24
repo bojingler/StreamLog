@@ -97,6 +97,9 @@ fn raise(count: &AtomicU64, n: u64, may: impl Fn(u64) -> bool) -> bool {
     false
 }
 
+/// How often [`Shared::watch`] looks: for ten or twenty microseconds. (Once under loom.)
+const LOOKS: u32 = if cfg!(loom) { 1 } else { 1_000 };
+
 /// How often [`lock_soon`] tries.
 #[cfg(not(loom))]
 const SPINS: u32 = 200;
@@ -272,6 +275,13 @@ struct RunQueue {
     /// The workers that are in a turn, or between two turns without having looked here. Only
     /// they and the holder of this lock take tasks from the lanes.
     busy: usize,
+    /// The workers that sleep until there is work, and how many of them have been called.
+    asleep: usize,
+    called: usize,
+    /// The workers that no thread has been started for yet: the last ones by their numbers.
+    unstarted: usize,
+    /// A worker looks whether a task comes ([`Shared::watch`]), and looks here again afterwards.
+    watched: bool,
 }
 
 #[derive(Default)]
@@ -282,6 +292,10 @@ struct Events {
     by: Vec<streamlog_core::TaskId>,
     /// What the host has not taken yet.
     pending: VecDeque<Event>,
+    /// How many threads of the host wait for an event, and how many workers for the host to take
+    /// some: only they are woken, since that costs more than all the rest of an event.
+    awaited: usize,
+    held_up: usize,
 }
 
 pub struct Shared {
@@ -312,6 +326,10 @@ pub struct Shared {
     events_ready: Condvar,
     /// The host took an event (`Config::max_pending`).
     events_taken: Condvar,
+    /// How many events the host has not taken: written under their lock, read without it.
+    unread: Apart<AtomicU64>,
+    /// How often [`Shared::watch`] looks.
+    looks: u32,
     /// The run queues of the workers, by their numbers.
     lanes: Vec<Lane>,
     queue: Apart<Mutex<RunQueue>>,
@@ -323,6 +341,8 @@ pub struct Shared {
     /// The workers waiting for work, and the jobs waiting for a worker: written under the
     /// lock of the run queue, read without it.
     idle: Apart<AtomicU64>,
+    /// Starts the worker of a number ([`Shared::start_when_needed`]).
+    starter: std::sync::OnceLock<Box<dyn Fn(u64) + Send + Sync>>,
     spare: AtomicU64,
     /// The parts that searches are splitting off for a waiting worker at the moment
     /// ([`Shared::wants_work`]).
@@ -417,11 +437,18 @@ impl Shared {
                 events: Mutex::new(Events::default()),
                 events_ready: Condvar::new(),
                 events_taken: Condvar::new(),
+                unread: Apart(AtomicU64::new(0)),
+                looks: if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+                    LOOKS
+                } else {
+                    0
+                },
                 lanes,
                 called: Apart(AtomicBool::new(false)),
                 queue: Apart(Mutex::new(RunQueue::default())),
                 queued: AtomicU64::new(0),
                 idle: Apart(AtomicU64::new(0)),
+                starter: std::sync::OnceLock::new(),
                 spare: AtomicU64::new(0),
                 promised: AtomicU64::new(0),
                 splits: std::sync::atomic::AtomicU64::new(0),
@@ -727,8 +754,10 @@ impl Shared {
         let mut queue = lock(&self.queue);
         queue.tasks.push_back(task);
         self.queued.store(queue.tasks.len() as u64, Ordering::SeqCst);
-        drop(queue);
-        self.work.notify_one();
+        // The worker that watches for a task sees this one; the next task wakes another.
+        if !std::mem::take(&mut queue.watched) {
+            self.wake(queue);
+        }
     }
 
     /// The run queue of the calling thread, if it is one of the workers.
@@ -746,9 +775,40 @@ impl Shared {
         fence(Ordering::SeqCst);
         if self.idle.load(Ordering::SeqCst) > 0 && !self.called.swap(true, Ordering::SeqCst) {
             // A worker that is about to sleep holds the lock until it does.
-            drop(lock(&self.queue));
-            self.work.notify_one();
+            self.wake(lock(&self.queue));
         }
+    }
+
+    /// One more worker comes to look at the queues: one that sleeps, or else one that has not
+    /// been started yet. If there is neither, all of them are at work and will look by themselves.
+    fn wake(&self, mut queue: MutexGuard<'_, RunQueue>) {
+        if queue.asleep > queue.called {
+            queue.called += 1;
+            drop(queue);
+            self.work.notify_one();
+        } else if queue.unstarted > 0 {
+            queue.unstarted -= 1;
+            let index = self.config.workers.max(1) - 1 - queue.unstarted;
+            drop(queue);
+            if let Some(start) = self.starter.get() {
+                start(index as u64);
+            }
+        }
+    }
+
+    /// From now on [`Shared::wake`] starts the workers, each with `start`, when there is work for
+    /// them: a short run does not wait for the threads of a large machine. Until then they count
+    /// as idle.
+    pub fn start_when_needed(&self, start: impl Fn(u64) + Send + Sync + 'static) {
+        let workers = self.config.workers.max(1);
+        lock(&self.queue).unstarted = workers;
+        self.idle.store(workers as u64, Ordering::SeqCst);
+        let _ = self.starter.set(Box::new(start));
+    }
+
+    /// A worker that [`Shared::wake`] has started is there, or could not be started.
+    pub fn no_longer_idle(&self) {
+        self.idle.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// The workers must do something other than to take the next task: the run is over, a
@@ -856,6 +916,7 @@ impl Shared {
         if after_turn {
             queue.busy -= 1;
         }
+        let mut watched = !after_turn;
         loop {
             if self.stopping.load(Ordering::SeqCst) {
                 return None;
@@ -917,12 +978,27 @@ impl Shared {
                 queue = lock_soon(&self.queue);
                 continue;
             }
+            // Nothing moves until something comes from outside, an input or the answers to a batch:
+            // often at once, and then this worker need not be woken. It looks at everything again
+            // before it sleeps.
+            if queue.busy == 0 && !queue.watched && !std::mem::replace(&mut watched, true) {
+                queue.watched = true;
+                drop(queue);
+                self.watch(|| self.queued.load(Ordering::SeqCst) > 0 || self.is_interrupted());
+                queue = lock_soon(&self.queue);
+                queue.watched = false;
+                continue;
+            }
             self.idle.fetch_add(1, Ordering::SeqCst);
             // A task that was put into a lane since: its worker may not have seen that this one
             // is idle (`call`).
             fence(Ordering::SeqCst);
             if self.lanes.iter().all(Lane::is_empty) {
+                queue.asleep += 1;
                 queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                queue.asleep -= 1;
+                // Woken by a call, by one for all, or by nobody: calls are only ever for sleepers.
+                queue.called = queue.called.saturating_sub(1).min(queue.asleep);
             }
             self.idle.fetch_sub(1, Ordering::SeqCst);
         }
@@ -1097,9 +1173,8 @@ impl Shared {
         }
         if let Some(task) = self.take_any(&mut queue) {
             self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
-            drop(queue);
             // One more job waits: a waiting worker may take it.
-            self.work.notify_one();
+            self.wake(queue);
             return (Some(Work::Task(task)), true);
         }
         let left = queue.jobs.len() > 1;
@@ -1113,8 +1188,7 @@ impl Shared {
         let mut queue = lock(&self.queue);
         queue.jobs.push_back(job);
         self.spare.store(queue.jobs.len() as u64, Ordering::SeqCst);
-        drop(queue);
-        self.work.notify_one();
+        self.wake(queue);
     }
 
     /// The oldest job of this record that no worker runs at the moment: the task that
@@ -1400,8 +1474,34 @@ impl Shared {
     // -- the census --------------------------------------------------------------------
 
     fn report(&self, event: Event) {
-        lock(&self.events).pending.push_back(event);
-        self.events_ready.notify_all();
+        let mut events = lock(&self.events);
+        self.show(&mut events, event);
+        self.shown(events);
+    }
+
+    /// An event for the host.
+    fn show(&self, events: &mut Events, event: Event) {
+        events.pending.push_back(event);
+        self.unread.store(events.pending.len() as u64, Ordering::SeqCst);
+    }
+
+    /// The host is woken if it waits for an event and there is one, once the lock is free.
+    fn shown(&self, events: MutexGuard<'_, Events>) {
+        let wake = events.awaited > 0 && !events.pending.is_empty();
+        drop(events);
+        if wake {
+            self.events_ready.notify_all();
+        }
+    }
+
+    /// The oldest event that the host has not taken.
+    fn taken(&self, events: &mut Events) -> Option<Event> {
+        let event = events.pending.pop_front()?;
+        self.unread.store(events.pending.len() as u64, Ordering::SeqCst);
+        if events.held_up > 0 {
+            self.events_taken.notify_all();
+        }
+        Some(event)
     }
 
     /// One fewer of a count: it goes to the credit of the worker. Of more than twice what it
@@ -1591,7 +1691,7 @@ impl Shared {
         }
         let mut events = lock(&self.events);
         if !matches!(label, Label::In(..)) {
-            events.pending.push_back(Event::Label(label.clone()));
+            self.show(&mut events, Event::Label(label.clone()));
         }
         if self.config.recording {
             events.by.push(who.id());
@@ -1612,16 +1712,20 @@ impl Shared {
                 self.call();
                 events = lock(&self.events);
             }
+            if events.pending.len() > max && events.awaited > 0 {
+                self.events_ready.notify_all();
+            }
             while events.pending.len() > max && !self.stopping.load(Ordering::SeqCst) {
+                events.held_up += 1;
                 events = self
                     .events_taken
                     .wait_timeout(events, Duration::from_millis(20))
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
+                events.held_up -= 1;
             }
         }
-        drop(events);
-        self.events_ready.notify_all();
+        self.shown(events);
     }
 
     /// Notes, in a recorded run, that `task` has bound a future, made a task or a group, or
@@ -1675,39 +1779,63 @@ impl Shared {
 
     /// The next event for the host; waits for it without limit.
     pub fn wait_event(&self) -> Event {
+        self.event_soon();
         let mut events = lock(&self.events);
         loop {
-            if let Some(event) = events.pending.pop_front() {
-                self.events_taken.notify_all();
+            if let Some(event) = self.taken(&mut events) {
                 return event;
             }
+            events.awaited += 1;
             events = self.events_ready.wait(events).unwrap_or_else(PoisonError::into_inner);
+            events.awaited -= 1;
         }
     }
 
     /// How many events the host has not taken yet.
     pub fn unread(&self) -> usize {
-        lock(&self.events).pending.len()
+        self.unread.load(Ordering::SeqCst) as usize
+    }
+
+    /// Whether there is an event for the host, or one comes within some microseconds: an input
+    /// is often answered sooner than a thread falls asleep and is woken.
+    pub fn event_soon(&self) -> bool {
+        self.watch(|| self.unread() > 0)
+    }
+
+    /// Looks again and again for a short time whether `there` holds. Not on a machine with one
+    /// core, where nothing happens meanwhile.
+    fn watch(&self, there: impl Fn() -> bool) -> bool {
+        for _ in 0..self.looks {
+            if there() {
+                return true;
+            }
+            crate::sync::pause();
+        }
+        there()
     }
 
     /// The next event for the host; waits for one for at most `timeout`.
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
+        if !timeout.is_zero() {
+            self.event_soon();
+        }
         let deadline = Instant::now() + timeout;
         let mut events = lock(&self.events);
         loop {
-            if let Some(event) = events.pending.pop_front() {
-                self.events_taken.notify_all();
+            if let Some(event) = self.taken(&mut events) {
                 return Some(event);
             }
             let now = Instant::now();
             if now >= deadline {
                 return None;
             }
+            events.awaited += 1;
             let (guard, _) = self
                 .events_ready
                 .wait_timeout(events, deadline - now)
                 .unwrap_or_else(PoisonError::into_inner);
             events = guard;
+            events.awaited -= 1;
         }
     }
 }

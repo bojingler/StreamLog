@@ -306,6 +306,7 @@ impl Writing<'_> {
                     text.insert_str(0, if self.crlf { "\r\n" } else { "\n" });
                 }
                 let mark = first && target.encoding != Encoding::Utf8;
+                self.inner.flush();
                 let mut out = std::io::stdout().lock();
                 out.write_all(&encode(&text, target.encoding, mark)).and_then(|_| out.flush())
             }
@@ -346,6 +347,10 @@ impl Output for Writing<'_> {
 
     fn diagnostic(&self, text: &str) {
         self.inner.diagnostic(text);
+    }
+
+    fn flush(&self) {
+        self.inner.flush();
     }
 
     fn event(&self, label: &Label) {

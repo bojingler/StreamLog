@@ -21,6 +21,11 @@ pub use loom::sync::{
 #[cfg(loom)]
 pub use loom::thread_local;
 
+#[cfg(loom)]
+pub use loom::thread::yield_now as pause;
+#[cfg(not(loom))]
+pub use std::hint::spin_loop as pause;
+
 /// A lock for what is held briefly and never waited for with a condition variable, such as a
 /// future or a channel, of which there are millions. On macOS a `Mutex` of the standard library is
 /// one of the system's, made and freed on the heap for each: to make one and lock it once takes

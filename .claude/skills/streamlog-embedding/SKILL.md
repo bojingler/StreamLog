@@ -90,7 +90,7 @@ Other calls on `Machine`:
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `workers` | worker threads | number of cores |
+| `workers` | worker threads at most, each started when there is work for it | number of cores |
 | `quantum` | transitions per turn before a task yields | 256 |
 | `max_tasks` | live tasks before a resource stop | 1,000,000 |
 | `jitter` | `Some(seed)`: random turn lengths, to shake out schedule assumptions in tests | `None` |

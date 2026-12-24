@@ -1283,9 +1283,10 @@ fn eager_inputs_lose_no_output_when_the_input_comes_after_quiescence() {
 /// With `--inputs eager`, a report of quiescence can be out of date although the run is
 /// quiescent again: an input was offered since, and what the program did with it waits behind
 /// the report. The outputs come at once all the same, and not only with the next line (seen on
-/// a CI runner with four CPUs; before 0.3.42 about one start in five showed it).
+/// a CI runner with four CPUs; before 0.3.42 about one start in five showed it). Without the option
+/// they do, too, although lines that follow each other at once are written together.
 #[test]
-fn an_eager_run_shows_its_outputs_before_it_waits_for_the_next_line() {
+fn a_run_shows_its_outputs_before_it_waits_for_the_next_line() {
     let file = program(
         "eager-outputs.kl1",
         ":- ext req : ch(int), out : ch(int).\n\
@@ -1293,9 +1294,10 @@ fn an_eager_run_shows_its_outputs_before_it_waits_for_the_next_line() {
          echo(_) :- req ? X, out ! X, echo(X).\n\
          main :- echo(0).\n",
     );
-    for start in 0..40 {
+    for start in 0..60 {
+        let inputs = if start < 40 { "eager" } else { "quiescent" };
         let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
-            .args(["run", &file, "--inputs", "eager"])
+            .args(["run", &file, "--inputs", inputs])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1330,6 +1332,71 @@ fn an_eager_run_shows_its_outputs_before_it_waits_for_the_next_line() {
         reader.join().unwrap();
         assert_eq!(late, None, "an output that did not come within 10 s");
     }
+}
+
+/// Lines that follow each other at once are written together, but none is held back while the run
+/// goes on without showing another one: it computes, or it waits for a timer.
+#[test]
+fn a_line_is_not_held_back_while_the_run_goes_on() {
+    let computes = "\
+        :- ext out : ch(int).\n\
+        :- proc spin(+int).\n\
+        spin(N) :- spin(N + 1).\n\
+        main :- out ! 1, spin(0).\n";
+    let waits = "\
+        :- include(host).\n\
+        :- ext out : ch(int).\n\
+        main :- host::start(K), out ! 1, new F : fut(int), host::after(K, 600000, F!), wait(F, _), out ! 2.\n";
+    for (name, src) in [("held-computes.kl1", computes), ("held-waits.kl1", waits)] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+            .args(["run", &program(name, src)])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut stdout, &mut line);
+            let _ = tell.send(line);
+        });
+        let line = told.recv_timeout(std::time::Duration::from_secs(20));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        reader.join().unwrap();
+        assert_eq!(line.as_deref(), Ok("out!1\n"), "{name}");
+    }
+}
+
+/// Standard output and standard error in one file: a diagnostic comes after the lines that the run
+/// had shown before it, though those are written together.
+#[test]
+fn a_diagnostic_comes_after_the_lines_before_it() {
+    let src = "\
+        :- ext out : ch(int).\n\
+        :- pred one(+int).\n\
+        one(1).\n\
+        :- proc count(+int, +int).\n\
+        count(N, M) :- if N > M then once one(2) else out ! N, count(N + 1, M).\n\
+        main :- count(1, 100).\n";
+    let file = program("order.kl1", src);
+    let both = PathBuf::from(&file).with_extension("txt");
+    let to = std::fs::File::create(&both).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+        .args(["run", &file])
+        .stdin(Stdio::null())
+        .stdout(to.try_clone().unwrap())
+        .stderr(to)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    let text = std::fs::read_to_string(&both).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let outputs: Vec<String> = (1..=100).map(|n| format!("out!{n}")).collect();
+    assert_eq!(lines[..100], outputs, "{text}");
+    assert_eq!(lines[100], "err(fail)", "{text}");
 }
 
 /// An input line that comes while a timer of the host is pending and no task receives on its

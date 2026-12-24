@@ -2403,12 +2403,14 @@ the whole text and ends at the limit.
 
 A run that is waiting is not ended by the machine and is never turned into `✓` or `δ` (X2). A
 run that neither halts nor waits goes on (X3): `run` has no time or step limit, and `ref run`
-has none without `--max-steps`. A reader that closes standard output early (`streamlog run p.sl
+has none without `--max-steps`. `run` writes lines that follow each other at once together; a line is
+held back for a millisecond at most, and not at all once the run computes without showing
+another one or waits. A reader that closes standard output early (`streamlog run p.sl
 | head -1`) ends any command quietly with status 141, as a shell reports a process that a
 broken pipe ended (since 0.2.30).
 
-Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
-cores); `--quantum <n>`, the transitions a task may take before it goes to the back of those that
+Options of `run`: `--workers <n>`, the greatest number of worker threads, each of them started when
+there is work for it (default: the number of cores); `--quantum <n>`, the transitions a task may take before it goes to the back of those that
 have used up theirs (default 256; a worker runs the newest of its tasks first, and every other one in
 its turn); `--max-tasks <n>`, the limit on tasks that exist at one time
 (default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
@@ -2792,6 +2794,7 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `Machine::start(code, config)` | Starts a run under the machine's own scheduler |
 | `wait_event()` | The next visible label `c!v` or `err(e)`, a notice that the state has become quiescent, the outcome, or a stop. Waits for it without limit; after the outcome or a stop nothing more comes |
 | `next_event(timeout)` | The same, or nothing if no event came within the timeout |
+| `event_soon()` | Whether there is an event, or one comes within some microseconds: if not, a host that collects what it passes on can pass it on now, before it waits |
 | `receiving()` | The environment channels on which a task is receiving |
 | `offer(c, v)` | The input `c?v`. Refused, with nothing changed, unless a task is receiving on `c` and `v` is a value of its payload type |
 | `offer_if_receiving(c, v)` | The same for a host that offers inputs while the run goes on (since 0.4.16): `Ok(false)`, with nothing changed, if no task is receiving on `c` at that moment, although `receiving()` may have named it just before |

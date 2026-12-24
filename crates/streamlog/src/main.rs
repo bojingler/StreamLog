@@ -395,8 +395,9 @@ fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode 
     let options = &options;
     match load_program(path) {
         Ok(prog) => {
-            let json = runs::JsonOut { prog: &prog, inner: &Stdio };
-            let inner: &dyn runs::Output = if writing.json { &json } else { &Stdio };
+            let together = runs::Together::default();
+            let json = runs::JsonOut { prog: &prog, inner: &together };
+            let inner: &dyn runs::Output = if writing.json { &json } else { &together };
             match writing.resolve(&prog, inner, options.trace) {
                 Ok(out) => {
                     let input = writing.feed(&prog);

@@ -6,12 +6,12 @@
 use crate::arrivals::{Arrivals, Line, Next};
 use crate::host::{Answers, HostConfig};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use streamlog_check::{Checker, Delta, Gamma};
 use streamlog_core::{Label, Outcome, Program, Symbol, Term};
 use streamlog_pim::{Config, Event, Stop};
@@ -33,6 +33,9 @@ pub trait Output {
     fn line(&self, line: &str);
     /// Text for standard error; it brings its own line breaks.
     fn diagnostic(&self, text: &str);
+    /// The run waits now, for its tasks or its environment: whoever reads the lines gets those
+    /// that were held back.
+    fn flush(&self) {}
     /// An output event `c!v` of the program: its line, unless the channel is written to a
     /// file (`crate::write`).
     fn send(&self, label: &Label) {
@@ -106,6 +109,10 @@ impl Output for JsonOut<'_> {
         };
         self.inner.line(&line);
     }
+
+    fn flush(&self) {
+        self.inner.flush();
+    }
 }
 
 /// One input line of `--io json` as a line `c?v` of the text protocol.
@@ -141,6 +148,56 @@ impl Output for Stdio {
 
     fn diagnostic(&self, text: &str) {
         eprint!("{text}");
+    }
+}
+
+/// The standard streams, for a run that says when it waits ([`Output::flush`]): lines that come one
+/// right after the other are written together, which a program that answers many short inputs
+/// spends most of its time on otherwise. A line is held back for [`HELD`] at most, and not at all
+/// once the run waits; and a diagnostic comes after the lines before it.
+#[derive(Default)]
+pub struct Together {
+    lines: RefCell<String>,
+    since: Cell<Option<Instant>>,
+}
+
+/// How long and how much [`Together`] holds back.
+const HELD: Duration = Duration::from_millis(1);
+const HELD_BYTES: usize = 1 << 16;
+
+impl Output for Together {
+    fn line(&self, line: &str) {
+        let mut lines = self.lines.borrow_mut();
+        lines.push_str(line);
+        lines.push('\n');
+        let much = lines.len() >= HELD_BYTES;
+        drop(lines);
+        let now = Instant::now();
+        let since = self.since.get().unwrap_or(now);
+        self.since.set(Some(since));
+        if much || now - since >= HELD {
+            self.flush();
+        }
+    }
+
+    fn diagnostic(&self, text: &str) {
+        self.flush();
+        Stdio.diagnostic(text);
+    }
+
+    fn flush(&self) {
+        self.since.set(None);
+        let lines = self.lines.take();
+        if !lines.is_empty() {
+            print!("{lines}");
+            let _ = io::stdout().flush();
+        }
+    }
+}
+
+impl Drop for Together {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -255,6 +312,10 @@ impl Output for HostOut<'_> {
         self.inner.diagnostic(text);
     }
 
+    fn flush(&self) {
+        self.inner.flush();
+    }
+
     fn event(&self, label: &Label) {
         if !(is_talk(label) && self.host.is_some_and(|h| h.borrow().is_test())) {
             self.inner.event(label);
@@ -338,17 +399,27 @@ impl Lines<'_> {
     /// `limit` is zero.
     fn next_line(&mut self, limit: Option<std::time::Duration>) -> Next {
         match &self.queue {
-            None => match self.lines.next() {
-                Some(line) => Next::Line(Ok(line)),
-                None => Next::End,
+            None => {
+                self.out.flush();
+                match self.lines.next() {
+                    Some(line) => Next::Line(Ok(line)),
+                    None => Next::End,
+                }
+            }
+            Some(arrivals) => match arrivals.next_line(Duration::ZERO) {
+                Next::NotYet => {
+                    self.out.flush();
+                    arrivals.next_line(limit.unwrap_or(LOOK).min(LOOK))
+                }
+                next => next,
             },
-            Some(arrivals) => arrivals.next_line(limit.unwrap_or(LOOK).min(LOOK)),
         }
     }
 
     /// Waits for the host to have something: a timer is due after `due`, and the network may
     /// bring something at any time.
     fn wait_for_host(&self, due: Option<Duration>) {
+        self.out.flush();
         if self.host.is_some_and(|h| h.borrow_mut().wait(self.prog)) {
             return;
         }
@@ -796,6 +867,10 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 && let Some(by) = streamlog_signal::asked()
             {
                 ended = Some((by, machine.interrupt()));
+            }
+            // Nothing to show at the moment: what was held back is shown.
+            if !machine.event_soon() {
+                out.flush();
             }
             // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
             // 2), in the order of the lines.

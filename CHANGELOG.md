@@ -46,6 +46,13 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   inferences for themselves. With the order above, the tree of a million tasks takes 2.5 G cycles on 16 workers of an
   M4 Max, almost as many as on one (2.0), where it took 15; and on a Threadripper 1.7 s of CPU time on 128 workers
   instead of 34, both machines in use by others.
+- **A program that answers many short inputs no longer waits for threads to wake.** The host and the last worker look for
+  some microseconds whether something comes before they sleep, only those that sleep are woken, and lines of output that
+  follow each other at once are written together. A line is held back for a millisecond at most, and not at all once
+  the run computes without showing anything, waits for a timer or needs a line of input that is not there. 300,000 lines
+  answered one by one take 0.7 s on an M4 Max in use, instead of 4 to 7.
+- **Workers are started when there is work for them**, not all at once: a short run on a machine with 128 threads does not
+  start 127 for nothing. If the system refuses a thread, the run goes on with those it has.
 - **Integers that fit in 64 bits need no memory of their own, and arithmetic and comparisons on them none at all.**
   Each stood in an allocation, and a call of `int::add` or `ord::lt` made up to five more. Unification looks at terms
   where they are instead of counting a holder at each step, and two names are compared by their place, not letter by

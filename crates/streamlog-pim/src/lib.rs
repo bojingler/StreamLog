@@ -54,6 +54,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use streamlog_core::{FutState, Label, Program, Symbol, Term};
 use streamlog_harness::{Observation, Uncontrolled};
+use sync::Mutex;
 use task::{Mode, Ran, Task};
 
 /// How a run is executed.
@@ -284,31 +285,49 @@ fn worker(rt: &Shared, index: u64) {
 /// A run of a program under the machine's own scheduler.
 pub struct Machine {
     rt: Arc<Shared>,
-    workers: Vec<JoinHandle<()>>,
+    /// The threads of the workers started so far.
+    workers: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl Machine {
     /// Starts a run: the initial state has one task, the initial process.
     pub fn start(code: Arc<Code>, config: Config) -> Machine {
-        let count = config.workers.max(1);
         let rt = Shared::new(code, config);
+        let workers = Arc::new(Mutex::new(Vec::new()));
+        let (of, threads) = (Arc::downgrade(&rt), workers.clone());
+        rt.start_when_needed(move |i| {
+            let Some(rt) = of.upgrade() else { return };
+            let mut threads = lock(&*threads);
+            // Once a run is to stop, its threads are waited for, and no further one comes
+            // (`Machine::join`).
+            if rt.is_stopping() {
+                return;
+            }
+            let run = {
+                let rt = rt.clone();
+                move || {
+                    rt.no_longer_idle();
+                    worker(&rt, i);
+                }
+            };
+            let thread = std::thread::Builder::new()
+                .name(format!("pim-{i}"))
+                // Unification and the construction of values recurse over terms.
+                .stack_size(16 << 20)
+                .spawn(run);
+            match thread {
+                Ok(thread) => threads.push(thread),
+                // The run goes on with the workers it has, if it has any.
+                Err(why) if threads.is_empty() => panic!("a worker thread cannot be started: {why}"),
+                Err(_) => rt.no_longer_idle(),
+            }
+        });
         let root = initial_task(&rt);
         if rt.born() {
             rt.dispatch(root);
         } else {
             rt.stop(Stop::Resource("the limit on live tasks is zero".into()));
         }
-        let workers = (0..count)
-            .map(|i| {
-                let rt = rt.clone();
-                std::thread::Builder::new()
-                    .name(format!("pim-{i}"))
-                    // Unification and the construction of values recurse over terms.
-                    .stack_size(16 << 20)
-                    .spawn(move || worker(&rt, i as u64))
-                    .expect("a worker thread can be started")
-            })
-            .collect();
         Machine { rt, workers }
     }
 
@@ -323,6 +342,12 @@ impl Machine {
     /// and be quiescent again, with its labels and the next report still to be read.
     pub fn unread(&self) -> usize {
         self.rt.unread()
+    }
+
+    /// Whether something waits for the host, or comes within some microseconds. For a host that
+    /// has work of its own to do before it waits: to pass on what it has collected.
+    pub fn event_soon(&self) -> bool {
+        self.rt.event_soon()
     }
 
     /// The next thing the host can see; waits for it without limit. After the outcome or
@@ -463,7 +488,8 @@ impl Machine {
 
     fn join(&mut self) {
         self.rt.stop_workers();
-        for worker in self.workers.drain(..) {
+        let workers = std::mem::take(&mut *lock(&*self.workers));
+        for worker in workers {
             // A panic of a worker has been reported as a fault already.
             let _ = worker.join();
         }
@@ -529,5 +555,37 @@ impl Uncontrolled for UncontrolledRun {
 
     fn inspect(&self, future: &Symbol) -> Option<FutState> {
         self.machine.inspect(future)
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::*;
+
+    /// A worker is started when there is work for it: one for a run with one task, all of them for
+    /// a tree of tasks, and none after the last.
+    #[test]
+    fn workers_are_started_when_there_is_work_for_them() {
+        let run = |src: &str| {
+            let prog =
+                streamlog_syntax::load(src, streamlog_syntax::Syntax::Kl1).expect("the program is read");
+            let config = Config { workers: 6, ..Config::default() };
+            let mut machine = Machine::start(load(&prog).expect("the program loads"), config);
+            assert_eq!(machine.wait_event(), Event::Halt(streamlog_core::Outcome::Completed));
+            let started = lock(&*machine.workers).len();
+            machine.join();
+            // None comes once the run is over.
+            for _ in 0..10 {
+                machine.rt.call();
+            }
+            assert_eq!(lock(&*machine.workers).len(), 0);
+            started
+        };
+        assert_eq!(run("main :- true."), 1);
+        let tree = "
+            :- proc tree(+int).
+            tree(N) :- if N > 0 then spawn tree(N - 1), tree(N - 1) else true.
+            main :- tree(16).";
+        assert_eq!((0..20).map(|_| run(tree)).max(), Some(6));
     }
 }

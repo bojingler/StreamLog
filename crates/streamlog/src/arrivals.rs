@@ -17,6 +17,8 @@ struct State {
     /// Standard input has ended: no further line comes.
     ended: bool,
     news: VecDeque<News>,
+    /// How many threads wait for something to arrive: they are woken, and nobody else is.
+    awaited: usize,
 }
 
 /// What has arrived and was not yet taken.
@@ -79,22 +81,43 @@ impl Arrivals {
         std::thread::spawn(move || {
             for line in lines_of(io::stdin().lock()) {
                 let mut state = to.state();
-                while state.lines.len() >= AHEAD {
-                    state = to.room.wait(state).unwrap_or_else(PoisonError::into_inner);
+                if state.lines.len() >= AHEAD {
+                    while state.lines.len() > AHEAD / 2 {
+                        state = to.room.wait(state).unwrap_or_else(PoisonError::into_inner);
+                    }
                 }
                 state.lines.push_back(line);
-                to.came.notify_all();
+                to.arrived(state);
             }
-            to.state().ended = true;
-            to.came.notify_all();
+            let mut state = to.state();
+            state.ended = true;
+            to.arrived(state);
         });
         arrivals
     }
 
     /// News of the network, from one of its threads.
     pub fn tell(&self, news: News) {
-        self.state().news.push_back(news);
-        self.came.notify_all();
+        let mut state = self.state();
+        state.news.push_back(news);
+        self.arrived(state);
+    }
+
+    /// Something has arrived.
+    fn arrived(&self, state: MutexGuard<'_, State>) {
+        let wake = state.awaited > 0;
+        drop(state);
+        if wake {
+            self.came.notify_all();
+        }
+    }
+
+    /// Waits until something arrives, at most `limit`.
+    fn wait<'a>(&self, mut state: MutexGuard<'a, State>, limit: Duration) -> MutexGuard<'a, State> {
+        state.awaited += 1;
+        let (mut state, _) = self.came.wait_timeout(state, limit).unwrap_or_else(PoisonError::into_inner);
+        state.awaited -= 1;
+        state
     }
 
     /// The news that came since the last call.
@@ -108,7 +131,11 @@ impl Arrivals {
         let mut state = self.state();
         loop {
             if let Some(line) = state.lines.pop_front() {
-                self.room.notify_one();
+                // The thread that reads waits once [`AHEAD`] lines are there, and goes on once half
+                // of them are taken: it is not woken for every line.
+                if state.lines.len() == AHEAD / 2 {
+                    self.room.notify_one();
+                }
                 return Next::Line(line);
             }
             if state.ended {
@@ -118,7 +145,7 @@ impl Arrivals {
             if !state.news.is_empty() || left.is_zero() {
                 return Next::NotYet;
             }
-            state = self.came.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+            state = self.wait(state, left);
         }
     }
 
@@ -131,7 +158,7 @@ impl Arrivals {
             if left.is_zero() {
                 return;
             }
-            state = self.came.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+            state = self.wait(state, left);
         }
     }
 }
