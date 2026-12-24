@@ -1229,6 +1229,16 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &order, t.rows)?, t.rows, t.cols))
     }
 
+    /// The rows of two ascending tables of the same columns, ascending.
+    fn merged(&self, a: &Table<D>, b: &Table<D>) -> Res<Table<D>> {
+        if a.rows == 0 {
+            return Ok(b.clone());
+        }
+        let rows = a.rows + b.rows;
+        self.sized(rows, a.cols)?;
+        Ok(self.table(self.device.merge(&a.data, a.rows, &b.data, b.rows, a.cols)?, rows, a.cols))
+    }
+
     /// The distinct rows, ascending, that `known` does not have. `known` is ascending and
     /// distinct.
     fn fresh(&self, candidates: &Table<D>, known: &Table<D>) -> Res<Table<D>> {
@@ -2006,7 +2016,7 @@ fn component<D: Device>(
         for (p, new) in &next {
             if new.rows > 0 {
                 // Both are ascending and distinct, and they share no row.
-                let merged = run.sorted(&run.union(&[&full[p], new], new.cols)?)?;
+                let merged = run.merged(&full[p], new)?;
                 full.insert(p.clone(), merged);
             }
         }

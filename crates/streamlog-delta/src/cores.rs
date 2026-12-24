@@ -287,18 +287,49 @@ fn merge<T: Copy, C: Fn(&T, &T) -> Ordering>(a: &[T], b: &[T], out: &mut [T], cm
 }
 
 /// How many elements of `a` are among the first `k` elements that [`merge`] writes from the
-/// sorted runs `a` and `b`: the point where the merge path crosses the `k`-th diagonal.
-/// `merge` takes `a[i - 1]` before `b[k - i]` exactly when it is not greater, so the
-/// answer is the largest `i` for which that holds; with the same rule on ties, the merges
-/// of the pieces between two such points are, together, the merge of the whole.
+/// sorted runs `a` and `b` ([`cross`]).
 fn split<T, C: Fn(&T, &T) -> Ordering>(a: &[T], b: &[T], k: usize, cmp: &C) -> usize {
-    let (mut low, mut high) = (k.saturating_sub(b.len()), k.min(a.len()));
+    cross(a.len(), b.len(), k, |i, j| cmp(&a[i], &b[j]) != Ordering::Greater)
+}
+
+/// The point where the path of a merge crosses the `k`-th diagonal: how many of the first
+/// `k` elements come from the first of two sorted runs of `n` and `m` elements. The merge
+/// takes element `i` of the first before element `j` of the second exactly when
+/// `before(i, j)`, that is, when it is not greater, so the answer is the largest `i` for which
+/// that holds of `i - 1` and `k - i`; with the same rule on ties, the merges of the pieces
+/// between two such points are, together, the merge of the whole.
+fn cross(n: usize, m: usize, k: usize, before: impl Fn(usize, usize) -> bool) -> usize {
+    let (mut low, mut high) = (k.saturating_sub(m), k.min(n));
     while low < high {
         let i = low + (high - low).div_ceil(2);
-        if cmp(&a[i - 1], &b[k - i]) != Ordering::Greater {
+        if before(i - 1, k - i) {
             low = i;
         } else {
             high = i - 1;
+        }
+    }
+    low
+}
+
+/// The first index in `from..to` for which `less` does not hold, or `to`; `less` holds of a
+/// first part of the range. Steps of growing width from `from`, then halving: few probes
+/// if the answer is near.
+fn gallop(from: usize, to: usize, less: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high, mut step) = (from, to, 1);
+    while low < high {
+        let probe = (low + step - 1).min(high - 1);
+        if !less(probe) {
+            high = probe;
+            break;
+        }
+        (low, step) = (probe + 1, 2 * step);
+    }
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if less(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
         }
     }
     low
@@ -637,43 +668,50 @@ impl Device for Cores {
         Ok((left, right, total))
     }
 
+    /// Each piece of `a` walks along `b` from where the row before it belongs: the rows of `a`
+    /// usually ascend too, and then neighbours are close to each other in `b`.
     fn difference(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Res<Vec<u32>> {
         need("difference", a, n * cols)?;
         need("difference", b, m * cols)?;
         let mut out = vec![0; n];
-        if cols <= 3 {
-            let mut keys = vec![0u128; m];
-            self.fill(&mut keys, |start, piece| {
-                for (k, slot) in piece.iter_mut().enumerate() {
-                    *slot = key(b, m, cols, start + k);
+        self.fill(&mut out, |start, piece| {
+            let mut at = 0;
+            for (k, flag) in piece.iter_mut().enumerate() {
+                let less = |j: usize| compare(b, m, j, a, n, start + k, cols) == Ordering::Less;
+                at = if at == 0 || less(at - 1) { gallop(at, m, less) } else { gallop(0, at, less) };
+                let there = at < m && compare(b, m, at, a, n, start + k, cols) == Ordering::Equal;
+                *flag = u32::from(!there);
+            }
+        });
+        Ok(out)
+    }
+
+    /// Every thread writes its own piece of the result, from where the merge crosses its
+    /// start. Between two rows of `b` the rows of `a` are copied as they lie, so a small `b`
+    /// costs little more than the copy.
+    fn merge(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Res<Vec<u32>> {
+        need("merge", a, n * cols)?;
+        need("merge", b, m * cols)?;
+        let before = |i: usize, j: usize| compare(a, n, i, b, m, j, cols) != Ordering::Greater;
+        let mut out = vec![0; cols * (n + m)];
+        self.fill_columns(&mut out, n + m, |start, columns| {
+            let len = columns.first().map_or(0, |c| c.len());
+            let (mut i, last) = (cross(n, m, start, before), cross(n, m, start + len, before));
+            let mut at = 0;
+            let mut copy = |from: &[u32], rows: usize, first: usize, count: usize| {
+                for (c, column) in columns.iter_mut().enumerate() {
+                    column[at..at + count].copy_from_slice(&from[c * rows + first..][..count]);
                 }
-            });
-            self.fill(&mut out, |start, piece| {
-                for (k, flag) in piece.iter_mut().enumerate() {
-                    *flag = u32::from(keys.binary_search(&key(a, n, cols, start + k)).is_err());
-                }
-            });
-        } else {
-            self.fill(&mut out, |start, piece| {
-                for (k, flag) in piece.iter_mut().enumerate() {
-                    let i = start + k;
-                    let (mut low, mut high) = (0, m);
-                    let mut absent = 1;
-                    while low < high {
-                        let mid = low + (high - low) / 2;
-                        match compare(b, m, mid, a, n, i, cols) {
-                            Ordering::Less => low = mid + 1,
-                            Ordering::Greater => high = mid,
-                            Ordering::Equal => {
-                                absent = 0;
-                                break;
-                            }
-                        }
-                    }
-                    *flag = absent;
-                }
-            });
-        }
+                at += count;
+            };
+            for j in start - i..start + len - last {
+                let next = gallop(i, last, |i| before(i, j));
+                copy(a, n, i, next - i);
+                copy(b, m, j, 1);
+                i = next;
+            }
+            copy(a, n, i, last - i);
+        });
         Ok(out)
     }
 

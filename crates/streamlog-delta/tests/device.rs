@@ -40,6 +40,10 @@ fn the_primitives_of_the_reference_device() {
     assert_eq!(d.join(&vec![1], 1, &vec![], 0, 1), Ok((vec![], vec![], 0)));
     // difference: the rows of a that b does not have.
     assert_eq!(d.difference(&vec![4, 1, 9, 1], 4, &vec![1, 4], 2, 1), Ok(vec![0, 0, 1, 0]));
+    // merge of two columns: (1,5), (3,1), (3,3) and (1,6), (3,1); equal rows stay.
+    let (a, b) = (vec![1, 3, 3, 5, 1, 3], vec![1, 3, 6, 1]);
+    assert_eq!(d.merge(&a, 3, &b, 2, 2), Ok(vec![1, 1, 3, 3, 3, 5, 6, 1, 1, 3]));
+    assert_eq!(d.merge(&vec![], 0, &vec![2, 9], 2, 1), Ok(vec![2, 9]));
     // download reads a prefix and refuses more than there is.
     assert_eq!(d.download(&vec![1, 2, 3], 2), Ok(vec![1, 2]));
     assert!(d.download(&vec![1, 2, 3], 4).is_err());
@@ -133,7 +137,7 @@ fn the_reference_device_passes_its_own_conformance_tests() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 29] = [
+const FAULTS: [&str; 31] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -163,6 +167,8 @@ const FAULTS: [&str; 29] = [
     "arith keeps a row that divides by zero",
     "product ORs the row of b after the one a names",
     "product leaves the bits of the result at n or beyond",
+    "merge puts the rows of b after those of a",
+    "merge writes the last row but one for the last",
 ];
 
 impl Device for Faulty {
@@ -315,6 +321,17 @@ impl Device for Faulty {
         let mut out = Cpu.difference(a, n, b, m, cols)?;
         if self.0 == 9 {
             out.iter_mut().for_each(|f| *f ^= 1);
+        }
+        Ok(out)
+    }
+    fn merge(&self, a: &Vec<u32>, n: usize, b: &Vec<u32>, m: usize, cols: usize) -> Result<Vec<u32>, String> {
+        if self.0 == 29 {
+            let parts: Vec<_> = (0..cols).flat_map(|c| [(a, c * n, n), (b, c * m, m)]).collect();
+            return Cpu.assemble(&parts);
+        }
+        let mut out = Cpu.merge(a, n, b, m, cols)?;
+        if self.0 == 30 && n + m > 1 {
+            out.chunks_mut(n + m).for_each(|column| column[n + m - 1] = column[n + m - 2]);
         }
         Ok(out)
     }
@@ -665,6 +682,8 @@ fn the_primitives_on_every_core_agree_with_the_reference_device() {
     let a: Vec<u32> = wide.iter().map(|v| v ^ 1).collect();
     assert_eq!(device.difference(&a, rows, &b, distinct, 5), Cpu.difference(&a, rows, &b, distinct, 5));
     assert_eq!(device.difference(&wide, rows, &b, distinct, 5), Cpu.difference(&wide, rows, &b, distinct, 5));
+    assert_eq!(device.merge(&sorted, rows, &b, distinct, 5), Cpu.merge(&sorted, rows, &b, distinct, 5));
+    assert_eq!(device.merge(&b, distinct, &sorted, rows, 5), Cpu.merge(&b, distinct, &sorted, rows, 5));
 }
 
 #[test]

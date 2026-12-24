@@ -157,6 +157,23 @@ pub trait Device: Send + Sync + 'static {
         cols: usize,
     ) -> Res<Self::Buffer>;
 
+    /// The rows of `a` and of `b` in one table, ascending. Both ascend lexicographically; they
+    /// have `n` and `m` rows of `cols` columns. A row that is in both is there twice. A
+    /// device without a way of its own puts them together and sorts.
+    fn merge(
+        &self,
+        a: &Self::Buffer,
+        n: usize,
+        b: &Self::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<Self::Buffer> {
+        let parts: Vec<_> = (0..cols).flat_map(|c| [(a, c * n, n), (b, c * m, m)]).collect();
+        let both = self.assemble(&parts)?;
+        let order = self.sort(&both, n + m, cols)?;
+        self.gather(&both, n + m, cols, &order, n + m)
+    }
+
     /// Flags on the rows of a table of `cols` columns: 1 if the row passes every test of
     /// `tests`, a list on the host of five elements per test: the operation (`LT`, `LE`,
     /// `EQ`, `NE`) and two operands, each a kind and a value: `COLUMN` and the number of a
@@ -530,6 +547,9 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
 
     fn difference(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {
         self.device.difference(a, n, b, m, cols)
+    }
+    fn merge(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {
+        self.device.merge(a, n, b, m, cols)
     }
 
     fn filter(&self, table: &D::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<D::Buffer> {

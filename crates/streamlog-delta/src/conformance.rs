@@ -199,6 +199,18 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     let expected = cpu.difference(&a, n, &b, m, cols)?;
     same("difference", seed, &expected, &d.download(&d.difference(&up(&a)?, n, &up(&b)?, m, cols)?, n)?)?;
 
+    // merge: both ascend, with rows of their own more than once and rows in common; often one
+    // is much shorter, as the new rows of a round are
+    let cols = 1 + rng.below(4);
+    let (n, m) = (length(rng, most), length(rng, most) / [1, 1, 50][rng.below(3)]);
+    let domain = [2, 5, 40][rng.below(3)];
+    let ascending = |t: Vec<u32>, rows: usize| cpu.gather(&t, rows, cols, &cpu.sort(&t, rows, cols)?, rows);
+    let a = ascending(table(rng, n, cols, domain), n)?;
+    let b = ascending(table(rng, m, cols, domain), m)?;
+    let expected = cpu.merge(&a, n, &b, m, cols)?;
+    let merged = d.merge(&up(&a)?, n, &up(&b)?, m, cols)?;
+    same("merge", seed, &expected, &d.download(&merged, cols * (n + m))?)?;
+
     // filter: up to four tests, each operand a column or a code near the values
     let cols = 1 + rng.below(3);
     let rows = length(rng, most);

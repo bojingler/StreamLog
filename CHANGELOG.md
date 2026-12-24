@@ -19,8 +19,13 @@ the commit message and in this file as it stood at that commit.
 ### Faster (after 1.0.0-beta.2)
 
 The optimizations of the beta period have begun (ROADMAP, *The beta period*), with what had become dearer since the
-timed runs of `0.2.2`. The counts are instructions on one worker of an M4 Max, the same input and output; they are no times.
+timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the same input and output; they are no times.
 
+- **What a round of a bulk evaluation derives is merged into the relation**, which was sorted anew after every round
+  before. `merge` is a primitive of the device contract now (`docs/device-abi.md`); `cores` has one of its own, and
+  finds the rows a relation already has by walking along it. The largest closure of the benchmark on `cores`
+  (5,000 nodes, 13,000 edges, 20.4 million rows) needs 153 G instructions instead of 247 G on 16 threads. The
+  devices made of kernels still put the tables together and sort.
 - **A long chain of tasks, each of which spawns the next, takes linear time again.** Since `0.3.18` a task carried a
   copy of its whole path, one step longer at each spawn: 40,000 tasks took 1.90 G instructions, now 0.49 G,
   and the more tasks the greater the difference. A task shares the path of the one that made it now, equal

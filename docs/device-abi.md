@@ -170,6 +170,7 @@ accepts the length zero.
 | `unique` | A sorted table | Flags: 1 on the first row of every run of equal rows |
 | `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
+| `merge` | Two ascending tables of the same columns | The rows of both in one table, ascending; a row that is in both is there twice |
 | `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
 | `reduce` | A table; the number of key columns; an aggregate; a value column | One row per run of rows with equal keys: the keys, then the count, the sum, the least or the greatest element; and the number of runs |
 | `arith` | A table; an operation; two operands on the host | Per row the result of the operation on two numbers, and flags: 0 where it divides by zero |
@@ -270,7 +271,8 @@ atoms that bind its variables are joined (`filter`, then `scan`, `compact`, `gat
 test of two constants is decided on the CPU, and a rule whose test fails is left out. The
 head rows of all rules of a predicate are put
 together, sorted and made distinct (`sort`, `gather`, `unique`), and the rows the relation
-already has are removed (`difference`): what is left is the delta of the round. From the
+already has are removed (`difference`): what is left is the delta of the round. It is
+merged into the relation (`merge`), which stays ascending. From the
 second round on, a rule is evaluated once for each of its atoms on a derived predicate,
 with that atom reading the delta and the others the full relations. The iteration ends
 when a round adds nothing. A table that would exceed 2²⁶ rows is an error, never a wrong
@@ -354,7 +356,14 @@ three columns and its index into one integer and sorts those by a merge sort (pa
 side by side, then merged in pairs, each round cut among all threads by binary search in
 both runs, so that every thread writes its own piece of the merged result); wider tables
 are sorted by comparing rows. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
-search; `difference` searches `b` the same way.
+search. `difference` and `merge` use that their tables ascend: `difference` looks for each
+row of `a` in `b` from where the row before it belongs, in steps of growing width, and
+`merge` cuts the result among the threads as a round of `sort` does and copies the rows of
+the longer table between two rows of the shorter one as they lie.
+
+`merge` is the one primitive with a definition of its own in the trait: a device that has
+nothing better puts the two tables together and sorts them (`assemble`, `sort`, `gather`).
+The devices made of kernels do that.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
 thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and
@@ -401,7 +410,7 @@ How each is run:
 | 2 on the fixture, 3, 4 | `streamlog conform --device <name>` | Every case of the specification; the device computes `ext(p)` of each program and evaluates its batches; the record must name the device, and a device failure fails the case |
 | 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
 
-The tests themselves were tested: a device with one of twenty-nine injected faults fails
+The tests themselves were tested: a device with one of thirty-one injected faults fails
 item 1 for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
 grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
 boundary between parts is crossed, on scoped threads and on the pool; six faults put by
