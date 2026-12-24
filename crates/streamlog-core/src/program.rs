@@ -624,3 +624,27 @@ impl Query {
         Query { pred: Symbol::new(pred), args }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No program can write an ascription in a row, but a host may make one: found even in the
+    /// last row of a large table and if nothing else has one.
+    #[test]
+    fn rows_are_a_set_and_an_ascription_among_them_is_removed() {
+        let t = Symbol::new("t");
+        let mut prog = Program::empty();
+        let plain: Vec<Vec<Term>> = (0..100_000).map(|i| vec![Term::int(i)]).collect();
+        // Rows in any order, some of them twice, are kept as a set.
+        prog.set_table_rows(t.clone(), plain.iter().rev().chain(&plain[7..70_000]).cloned().collect());
+        assert!(*prog.tables[&t] == plain);
+        assert!(prog.stripped().is_none());
+        let mut rows = plain.clone();
+        rows.push(vec![Term::asc(Term::int(100_000), Ty::Rat)]);
+        prog.tables.insert(t.clone(), rows.into());
+        let stripped = prog.stripped().expect("the last row has an ascription");
+        assert!(stripped.tables[&t].iter().take(100_000).eq(&plain));
+        assert_eq!(stripped.tables[&t][100_000..], [vec![Term::int(100_000)]]);
+    }
+}

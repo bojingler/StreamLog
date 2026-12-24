@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use streamlog_core::{Symbol, Term};
 use streamlog_syntax::{Diag, ItemKind, Pos, Syntax, item_spans, load_in, load_query};
 
 /// The errors of a program, each as `file:line:col message`.
@@ -395,4 +396,36 @@ fn a_misspelt_word_and_nothing_else() {
     }
     println!("{told_of} misspelt words told of, {unseen} accepted here");
     assert!(told_of > 300, "{told_of} misspelt words told of, {unseen} accepted here");
+}
+
+/// A file of tables large enough to be read in several pieces. Every row arrives, each name as
+/// the constant it is in every piece, and a name that is wrong in its column is told with its
+/// line even in the last piece, and even if the column beside it has the same name.
+#[test]
+fn a_large_table_is_read_in_pieces() {
+    let root =
+        ":- data c = a | b.\n:- data d = x | y.\n:- table t(-int, -c, -d) from \"t.tsv\".\nmain :- true.\n";
+    let rows = 200_000;
+    let names = |i: u32| (["b", "a", "a"][i as usize % 3], ["x", "y"][(i / 7) as usize % 2]);
+    let line = |i: u32| format!("{i}\t{}\t{}\n", names(i).0, names(i).1);
+    let text: String = (0..rows).map(line).collect();
+    let path = dir("large", &[("root.kl1", root), ("t.tsv", &text)]);
+    let (prog, _) = load_in(root, Syntax::Kl1, Some(&path)).unwrap_or_else(|e| panic!("{:?}", e[0]));
+    let read = &prog.tables[&Symbol::new("t")];
+    assert_eq!(read.len(), rows as usize);
+    for (i, row) in (0..).zip(read.iter()) {
+        let constant =
+            |name: &str| Term::Ctor(prog.ctor(&Symbol::new(name)).expect("declared").1, vec![].into());
+        assert_eq!(row[..], [Term::int(i), constant(names(i).0), constant(names(i).1)]);
+    }
+    for (wrong, message) in [
+        ("0\ta\tb\n", "`b` is not a constant of the data type d"),
+        ("0\ta\tz\n", "`z` is not a constant of the data type d"),
+        ("0\tx\tx\n", "`x` is not a constant of the data type c"),
+    ] {
+        let column = if wrong.starts_with("0\tx") { 3 } else { 5 };
+        let path = dir("large", &[("root.kl1", root), ("t.tsv", &(text.clone() + wrong))]);
+        let told = format!("t.tsv:{}:{column} {message}", rows + 1);
+        has(&errors(root, Syntax::Kl1, Some(&path)), &[&told]);
+    }
 }
