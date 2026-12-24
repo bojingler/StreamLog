@@ -18,7 +18,12 @@ use crate::objc::{Id, Object, Pool, describe, ns_string, send, text_of};
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
-use streamlog_delta::parallel::Launcher;
+use streamlog_delta::parallel::{Launch, Launcher};
+
+/// The threads of a group at most. Metal allows 1,024, but an index of many kernels works on a
+/// whole block of elements, so a grid is short, and groups that large leave cores without work
+/// (M4 Max: 64 took 10 % less time than 1,024 on a closure of 20.4 million rows).
+const GROUP: usize = 64;
 
 #[link(name = "Metal", kind = "framework")]
 unsafe extern "C" {
@@ -115,7 +120,7 @@ impl Metal {
             // SAFETY: `maxTotalThreadsPerThreadgroup` takes no argument and returns an
             // NSUInteger.
             let width = unsafe { send!(state.0, c"maxTotalThreadsPerThreadgroup"; usize) };
-            pipelines.push((state, width.max(1)));
+            pipelines.push((state, width.clamp(1, GROUP)));
         }
 
         // SAFETY: `newCommandQueue` takes no argument and returns an owned queue or nil.
@@ -199,22 +204,14 @@ impl Launcher for Metal {
         Ok(unsafe { self.contents(buffer)?.add(index).read() })
     }
 
-    fn launch(
-        &self,
-        kernel: Kernel,
-        n: usize,
-        parameters: &[u32],
-        inputs: &[&MetalBuffer],
-        outputs: &[&MetalBuffer],
-    ) -> Result<(), String> {
-        let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
-        let (state, width) = &self.0.pipelines[position];
-        if n == 0 || parameters.is_empty() {
-            return Ok(());
-        }
+    /// One command buffer with one encoder, whose dispatches run one after another. Apple's
+    /// documentation says that Metal tracks the buffers bound to an encoder; the barrier
+    /// between two dispatches makes what the first wrote visible to the second whatever it does.
+    fn run(&self, launches: &[Launch<'_, MetalBuffer>]) -> Result<(), String> {
+        const BUFFERS: usize = 1; // MTLBarrierScopeBuffers
         let _gate = self.gate();
         let _pool = Pool::new();
-        // SAFETY: every receiver below is live: the queue and the state are owned by
+        // SAFETY: every receiver below is live: the queue and the states are owned by
         // `self`, the buffers by the caller, and the command buffer and the encoder are
         // autoreleased objects kept alive by the pool of this scope. Each selector is
         // sent with the C signature of its method:
@@ -223,33 +220,51 @@ impl Launcher for Metal {
         //   setBytes:(const void*) length:(NSUInteger) atIndex:(NSUInteger)
         //   setBuffer:(id) offset:(NSUInteger) atIndex:(NSUInteger)
         //   dispatchThreadgroups:(MTLSize) threadsPerThreadgroup:(MTLSize)
+        //   memoryBarrierWithScope:(MTLBarrierScope, an NSUInteger)
         //   endEncoding, commit, waitUntilCompleted
         //   error                                              -> id
         // `setBytes` copies the parameters before it returns. The gate is held until the
-        // kernel has finished, so nothing else reads or writes the buffers meanwhile.
+        // last kernel has finished, so nothing else reads or writes the buffers meanwhile.
         unsafe {
             let commands = send!(self.0.queue.0, c"commandBuffer"; Id);
             let encoder = send!(commands, c"computeCommandEncoder"; Id);
             if commands.is_null() || encoder.is_null() {
                 return Err("Metal gave no command buffer".into());
             }
-            send!(encoder, c"setComputePipelineState:", state.0 => Id; ());
-            send!(encoder, c"setBytes:length:atIndex:",
-                parameters.as_ptr().cast::<c_void>() => *const c_void, 4 * parameters.len() => usize, 0usize => usize; ());
-            for (i, buffer) in inputs.iter().chain(outputs).enumerate() {
-                send!(encoder, c"setBuffer:offset:atIndex:", buffer.raw.0 => Id, 0usize => usize, 1 + i => usize; ());
+            let mut unknown = false;
+            for (k, Launch { kernel, n, parameters, inputs, outputs }) in launches.iter().enumerate() {
+                let Some(position) = Kernel::ALL.iter().position(|k| k == kernel) else {
+                    unknown = true;
+                    break;
+                };
+                let (state, width) = &self.0.pipelines[position];
+                if k > 0 {
+                    send!(encoder, c"memoryBarrierWithScope:", BUFFERS => usize; ());
+                }
+                send!(encoder, c"setComputePipelineState:", state.0 => Id; ());
+                send!(encoder, c"setBytes:length:atIndex:",
+                    parameters.as_ptr().cast::<c_void>() => *const c_void, 4 * parameters.len() => usize, 0usize => usize; ());
+                for (i, buffer) in inputs.iter().chain(outputs).enumerate() {
+                    send!(encoder, c"setBuffer:offset:atIndex:", buffer.raw.0 => Id, 0usize => usize, 1 + i => usize; ());
+                }
+                // Whole groups: the indices at and above `n` do nothing, by the first line of
+                // every kernel.
+                let groups = Size { width: n.div_ceil(*width), height: 1, depth: 1 };
+                let threads = Size { width: *width, height: 1, depth: 1 };
+                send!(encoder, c"dispatchThreadgroups:threadsPerThreadgroup:", groups => Size, threads => Size; ());
             }
-            // Whole groups: the indices at and above `n` do nothing, by the first line of
-            // every kernel.
-            let groups = Size { width: n.div_ceil(*width), height: 1, depth: 1 };
-            let threads = Size { width: *width, height: 1, depth: 1 };
-            send!(encoder, c"dispatchThreadgroups:threadsPerThreadgroup:", groups => Size, threads => Size; ());
+            // An encoder must be ended before it is released, whatever happened.
             send!(encoder, c"endEncoding"; ());
+            if unknown {
+                return Err("an unknown kernel".into());
+            }
             send!(commands, c"commit"; ());
             send!(commands, c"waitUntilCompleted"; ());
             let error = send!(commands, c"error"; Id);
             if !error.is_null() {
-                return Err(format!("the kernel `{}` failed on Metal: {}", kernel.name(), describe(error)));
+                let mut names: Vec<&str> = launches.iter().map(|l| l.kernel.name()).collect();
+                names.dedup();
+                return Err(format!("`{}` failed on Metal: {}", names.join("`, `"), describe(error)));
             }
         }
         Ok(())

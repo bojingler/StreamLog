@@ -3,9 +3,10 @@
 //!
 //! A GPU API contributes a [`Launcher`]: buffers, and the launch of a kernel over a grid.
 //! [`Parallel`] turns a launcher into a [`Device`] with data-parallel reference
-//! algorithms: prefix sums by doubling, sorting by a bitonic network over a permutation,
-//! joins by binary search in the sorted relation followed by a scan and an expansion
-//! step. Each returns exactly what the `cpu` device returns.
+//! algorithms: prefix sums over the sums of blocks, a stable sort digit by digit that counts
+//! per block, a merge whose blocks find their place by halving, joins by binary search in the
+//! sorted relation followed by a scan and an expansion step. No index waits for another, and
+//! none needs atomic operations. Each returns exactly what the `cpu` device returns.
 //!
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
@@ -14,6 +15,15 @@ use crate::device::{
 };
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
+
+/// A kernel to be run for every index below `n`. No buffer is both an input and an output.
+pub struct Launch<'a, B> {
+    pub kernel: Kernel,
+    pub n: usize,
+    pub parameters: Vec<u32>,
+    pub inputs: Vec<&'a B>,
+    pub outputs: Vec<&'a B>,
+}
 
 /// What a GPU API provides.
 pub trait Launcher: Send + Sync + 'static {
@@ -32,16 +42,9 @@ pub trait Launcher: Send + Sync + 'static {
     /// One element.
     fn peek(&self, buffer: &Self::Buffer, index: usize) -> Res<u32>;
 
-    /// Runs the kernel for every index below `n` and waits for it. No buffer is both an
-    /// input and an output.
-    fn launch(
-        &self,
-        kernel: Kernel,
-        n: usize,
-        parameters: &[u32],
-        inputs: &[&Self::Buffer],
-        outputs: &[&Self::Buffer],
-    ) -> Res<()>;
+    /// Runs the launches in their order, each reading what the ones before it wrote, and
+    /// waits for the last. An error of any of them is an error of the whole.
+    fn run(&self, launches: &[Launch<'_, Self::Buffer>]) -> Res<()>;
 }
 
 /// The device over a launcher.
@@ -53,6 +56,204 @@ fn element(what: &str, n: usize) -> Res<u32> {
     u32::try_from(n).ok().filter(|n| *n != NONE).ok_or_else(|| format!("{what}: {n} does not fit in 32 bits"))
 }
 
+/// The elements of a block of the prefix sums, and of the merge.
+const BLOCK: usize = 256;
+/// The entries of a block of the sort.
+const DEALT: usize = 512;
+/// The bits of a digit of the sort, at most: the kernels have room for 32 counts.
+const DIGIT: u32 = 5;
+
+/// A buffer of a list of launches: one that is there before, or one of its own.
+enum Place<'a, B> {
+    Given(&'a B),
+    Own(usize),
+}
+
+impl<B> Clone for Place<'_, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for Place<'_, B> {}
+
+type At<'a, L> = Place<'a, <L as Launcher>::Buffer>;
+
+/// A kernel, its grid, its parameters, and the places of its inputs and outputs.
+type Step<'a, B> = (Kernel, usize, Vec<u32>, Vec<Place<'a, B>>, Vec<Place<'a, B>>);
+
+/// The launches of a primitive, collected and then run together: to wait for each of them
+/// costs more than most of them take.
+struct Steps<'a, L: Launcher> {
+    launcher: &'a L,
+    own: Vec<Option<L::Buffer>>,
+    steps: Vec<Step<'a, L::Buffer>>,
+}
+
+/// Room for the prefix sums of a number of elements: for the sums of its blocks, the sums of
+/// blocks of those, and so on to one, and for what comes before each block on every level.
+struct Room<'a, B> {
+    zero: Place<'a, B>,
+    levels: Vec<(Place<'a, B>, Place<'a, B>)>,
+}
+
+impl<'a, L: Launcher> Steps<'a, L> {
+    fn on(launcher: &'a L) -> Self {
+        Steps { launcher, own: Vec::new(), steps: Vec::new() }
+    }
+
+    fn keep(&mut self, buffer: L::Buffer) -> At<'a, L> {
+        self.own.push(Some(buffer));
+        Place::Own(self.own.len() - 1)
+    }
+
+    fn alloc(&mut self, len: usize) -> Res<At<'a, L>> {
+        let buffer = self.launcher.alloc(len)?;
+        Ok(self.keep(buffer))
+    }
+
+    fn launch(
+        &mut self,
+        kernel: Kernel,
+        n: usize,
+        parameters: &[usize],
+        inputs: &[At<'a, L>],
+        outputs: &[At<'a, L>],
+    ) -> Res<()> {
+        element(kernel.name(), n)?;
+        let p = parameters.iter().map(|v| element(kernel.name(), *v)).collect::<Res<Vec<u32>>>()?;
+        debug_assert_eq!((inputs.len(), outputs.len()), kernel.buffers());
+        debug_assert_eq!(p.len(), kernel.parameters());
+        if n > 0 {
+            self.steps.push((kernel, n, p, inputs.to_vec(), outputs.to_vec()));
+        }
+        Ok(())
+    }
+
+    fn at<'b>(own: &'b [Option<L::Buffer>], place: Place<'b, L::Buffer>) -> Res<&'b L::Buffer> {
+        match place {
+            Place::Given(buffer) => Ok(buffer),
+            Place::Own(i) => own[i].as_ref().ok_or_else(|| "a buffer was used after it was taken".into()),
+        }
+    }
+
+    /// Runs what was collected since the last run.
+    fn run(&mut self) -> Res<()> {
+        let steps = std::mem::take(&mut self.steps);
+        let mut launches = Vec::with_capacity(steps.len());
+        for (kernel, n, parameters, inputs, outputs) in steps {
+            let inputs = inputs.into_iter().map(|b| Self::at(&self.own, b)).collect::<Res<_>>()?;
+            let outputs = outputs.into_iter().map(|b| Self::at(&self.own, b)).collect::<Res<_>>()?;
+            launches.push(Launch { kernel, n, parameters, inputs, outputs });
+        }
+        if launches.is_empty() { Ok(()) } else { self.launcher.run(&launches) }
+    }
+
+    /// An element, after the launches collected so far.
+    fn peek(&mut self, place: At<'a, L>, index: usize) -> Res<u32> {
+        self.run()?;
+        self.launcher.peek(Self::at(&self.own, place)?, index)
+    }
+
+    /// A buffer of its own, after the launches collected so far.
+    fn take(&mut self, place: At<'a, L>) -> Res<L::Buffer> {
+        self.run()?;
+        match place {
+            Place::Given(_) => Err("a buffer that was lent was taken".into()),
+            Place::Own(i) => self.own[i].take().ok_or_else(|| "a buffer was taken twice".into()),
+        }
+    }
+
+    fn room(&mut self, n: usize) -> Res<Room<'a, L::Buffer>> {
+        let zero = self.launcher.upload(&[0])?;
+        let mut room = Room { zero: self.keep(zero), levels: Vec::new() };
+        let mut len = n;
+        while len > 1 || room.levels.is_empty() {
+            let starts = self.alloc(len)?;
+            len = len.div_ceil(BLOCK);
+            room.levels.push((self.alloc(len)?, starts));
+        }
+        Ok(room)
+    }
+
+    /// The exclusive prefix sums of `n` elements, one at least, and a buffer whose first element
+    /// is their total, or 2³² − 1 if it is at least that: the sums of blocks, the sums of
+    /// blocks of these, until one is left; then back, every block starting from what comes
+    /// before it.
+    fn prefix_sums(
+        &mut self,
+        x: At<'a, L>,
+        n: usize,
+        room: &Room<'a, L::Buffer>,
+    ) -> Res<(At<'a, L>, At<'a, L>)> {
+        // What is summed on each level, and how many elements it has.
+        let mut levels = Vec::new();
+        let (mut from, mut len) = (x, n);
+        for (sums, _) in &room.levels {
+            levels.push((from, len));
+            self.launch(Kernel::Sums, len.div_ceil(BLOCK), &[len, BLOCK, 0, 0], &[from], &[*sums])?;
+            (from, len) = (*sums, len.div_ceil(BLOCK));
+            if len == 1 {
+                break;
+            }
+        }
+        let (total, mut before) = (from, room.zero);
+        for ((from, len), (_, starts)) in levels.into_iter().zip(&room.levels).rev() {
+            self.launch(Kernel::Prefix, len.div_ceil(BLOCK), &[len, BLOCK], &[from, before], &[*starts])?;
+            before = *starts;
+        }
+        Ok((before, total))
+    }
+
+    /// A buffer whose first element is the bitwise OR of the `n` elements, one at least, from
+    /// `from` on.
+    fn bits(&mut self, x: At<'a, L>, from: usize, n: usize) -> Res<At<'a, L>> {
+        let (mut x, mut from, mut len) = (x, from, n);
+        loop {
+            let blocks = len.div_ceil(BLOCK);
+            let out = self.alloc(blocks)?;
+            self.launch(Kernel::Sums, blocks, &[len, BLOCK, from, 1], &[x], &[out])?;
+            (x, from, len) = (out, 0, blocks);
+            if len == 1 {
+                return Ok(x);
+            }
+        }
+    }
+
+    /// The permutation that sorts a table, digit by digit from the last column to the first,
+    /// each from its lowest bits to the highest that an element has; every pass keeps the
+    /// order of equal digits. Codes are numbered from zero without gaps, so most columns
+    /// need a few digits.
+    fn sort(&mut self, table: At<'a, L>, rows: usize, cols: usize) -> Res<At<'a, L>> {
+        let (mut order, mut next) = (self.alloc(rows)?, self.alloc(rows)?);
+        self.launch(Kernel::Iota, rows, &[rows], &[], &[order])?;
+        if rows <= 1 {
+            return Ok(order);
+        }
+        let all = (0..cols).map(|c| self.bits(table, c * rows, rows)).collect::<Res<Vec<_>>>()?;
+        let bits = all.into_iter().map(|all| self.peek(all, 0)).collect::<Res<Vec<u32>>>()?;
+        let blocks = rows.div_ceil(DEALT);
+        let most = blocks << DIGIT;
+        let (counts, room) = (self.alloc(most)?, self.room(most)?);
+        for c in (0..cols).rev() {
+            let bits = u32::BITS - bits[c].leading_zeros();
+            // As few passes as the widest digits allow, of digits as even as can be.
+            let passes = bits.div_ceil(DIGIT);
+            let mut shift = 0;
+            for pass in 0..passes {
+                let width = (bits - shift).div_ceil(passes - pass);
+                let parameters = [rows, DEALT, c * rows, shift as usize, 1 << width];
+                self.launch(Kernel::Digits, blocks, &parameters, &[table, order], &[counts])?;
+                let (starts, _) = self.prefix_sums(counts, blocks << width, &room)?;
+                self.launch(Kernel::Deal, blocks, &parameters, &[table, order, starts], &[next])?;
+                std::mem::swap(&mut order, &mut next);
+                shift += width;
+            }
+        }
+        Ok(order)
+    }
+}
+
 impl<L: Launcher> Parallel<L> {
     fn launch(
         &self,
@@ -62,17 +263,10 @@ impl<L: Launcher> Parallel<L> {
         inputs: &[&L::Buffer],
         outputs: &[&L::Buffer],
     ) -> Res<()> {
-        let n32 = element(kernel.name(), n)?;
-        let mut p = Vec::with_capacity(parameters.len());
-        for v in parameters {
-            p.push(element(kernel.name(), *v)?);
-        }
-        debug_assert_eq!((inputs.len(), outputs.len()), kernel.buffers());
-        debug_assert_eq!(p.len(), kernel.parameters());
-        if n32 == 0 {
-            return Ok(());
-        }
-        self.0.launch(kernel, n, &p, inputs, outputs)
+        let mut steps = Steps::on(&self.0);
+        let given = |buffers: &[_]| buffers.iter().map(|b| Place::Given(*b)).collect::<Vec<_>>();
+        steps.launch(kernel, n, parameters, &given(inputs), &given(outputs))?;
+        steps.run()
     }
 }
 
@@ -95,14 +289,15 @@ impl<L: Launcher> Device for Parallel<L> {
     fn assemble(&self, parts: &[(&L::Buffer, usize, usize)]) -> Res<L::Buffer> {
         let total = parts.iter().map(|p| p.2).sum();
         element("assemble", total)?;
-        let out = self.0.alloc(total)?;
+        let mut steps = Steps::on(&self.0);
+        let out = steps.alloc(total)?;
         let mut to = 0;
         for (buffer, start, len) in parts {
             element("assemble", start + len)?;
-            self.launch(Kernel::Copy, *len, &[*len, *start, to], &[buffer], &[&out])?;
+            steps.launch(Kernel::Copy, *len, &[*len, *start, to], &[Place::Given(*buffer)], &[out])?;
             to += len;
         }
-        Ok(out)
+        steps.take(out)
     }
 
     fn matches(&self, store: &L::Buffer, plan: &L::Buffer, pairs: usize) -> Res<L::Buffer> {
@@ -111,26 +306,18 @@ impl<L: Launcher> Device for Parallel<L> {
         Ok(flags)
     }
 
-    /// By doubling: after the round with distance `d`, element `i` holds the sum of the
-    /// `2d` elements that end at `i`. The exclusive sums are the inclusive ones less the
-    /// element itself.
     fn scan(&self, x: &L::Buffer, n: usize) -> Res<(L::Buffer, usize)> {
         if n == 0 {
             return Ok((self.0.alloc(0)?, 0));
         }
-        let mut inclusive: Option<L::Buffer> = None;
-        let mut d = 1;
-        while d < n {
-            let next = self.0.alloc(n)?;
-            self.launch(Kernel::ScanStep, n, &[n, d], &[inclusive.as_ref().unwrap_or(x)], &[&next])?;
-            inclusive = Some(next);
-            d *= 2;
+        let mut steps = Steps::on(&self.0);
+        let room = steps.room(n)?;
+        let (sums, total) = steps.prefix_sums(Place::Given(x), n, &room)?;
+        let total = steps.peek(total, 0)?;
+        if total == NONE {
+            return Err("scan: the total does not fit in 32 bits".into());
         }
-        let inclusive = inclusive.as_ref().unwrap_or(x);
-        let total = self.0.peek(inclusive, n - 1)? as usize;
-        let exclusive = self.0.alloc(n)?;
-        self.launch(Kernel::Minus, n, &[n], &[inclusive, x], &[&exclusive])?;
-        Ok((exclusive, total))
+        Ok((steps.take(sums)?, total as usize))
     }
 
     fn compact(&self, flags: &L::Buffer, positions: &L::Buffer, n: usize, total: usize) -> Res<L::Buffer> {
@@ -168,30 +355,10 @@ impl<L: Launcher> Device for Parallel<L> {
         Ok(out)
     }
 
-    /// A bitonic network over a permutation that is padded to a power of two; the padding
-    /// sorts behind every row, so the first `rows` entries are the result.
     fn sort(&self, table: &L::Buffer, rows: usize, cols: usize) -> Res<L::Buffer> {
-        let size = rows.next_power_of_two();
-        let mut order = self.0.alloc(if rows == 0 { 0 } else { size })?;
-        if rows == 0 {
-            return Ok(order);
-        }
-        self.launch(Kernel::Iota, size, &[size], &[], &[&order])?;
-        if size == 1 {
-            return Ok(order);
-        }
-        let mut next = self.0.alloc(size)?;
-        let mut k = 2;
-        while k <= size {
-            let mut j = k / 2;
-            while j > 0 {
-                self.launch(Kernel::SortStep, size, &[rows, cols, size, k, j], &[table, &order], &[&next])?;
-                std::mem::swap(&mut order, &mut next);
-                j /= 2;
-            }
-            k *= 2;
-        }
-        Ok(order)
+        let mut steps = Steps::on(&self.0);
+        let order = steps.sort(Place::Given(table), rows, cols)?;
+        steps.take(order)
     }
 
     fn unique(&self, table: &L::Buffer, rows: usize, cols: usize) -> Res<L::Buffer> {
@@ -214,18 +381,21 @@ impl<L: Launcher> Device for Parallel<L> {
         if n == 0 || m == 0 {
             return Ok((self.0.alloc(0)?, self.0.alloc(0)?, 0));
         }
-        let order = self.sort(b, m, cols)?;
-        let (starts, counts) = (self.0.alloc(n)?, self.0.alloc(n)?);
-        self.launch(Kernel::Bounds, n, &[n, m, cols], &[a, b, &order], &[&starts, &counts])?;
-        // The number of pairs may exceed what a scan can count: it is added up here first.
-        let pairs: u64 = self.0.download(&counts, n)?.iter().map(|c| u64::from(*c)).sum();
-        if pairs >= u64::from(NONE) {
+        let mut steps = Steps::on(&self.0);
+        let (a, b) = (Place::Given(a), Place::Given(b));
+        let order = steps.sort(b, m, cols)?;
+        let (starts, counts) = (steps.alloc(n)?, steps.alloc(n)?);
+        steps.launch(Kernel::Bounds, n, &[n, m, cols], &[a, b, order], &[starts, counts])?;
+        let room = steps.room(n)?;
+        let (offsets, total) = steps.prefix_sums(counts, n, &room)?;
+        let total = steps.peek(total, 0)?;
+        if total == NONE {
             return Err("join: the result does not fit in 32 bits".into());
         }
-        let (offsets, total) = self.scan(&counts, n)?;
-        let (left, right) = (self.0.alloc(total)?, self.0.alloc(total)?);
-        self.launch(Kernel::Expand, total, &[total, n], &[&offsets, &starts, &order], &[&left, &right])?;
-        Ok((left, right, total))
+        let total = total as usize;
+        let (left, right) = (steps.alloc(total)?, steps.alloc(total)?);
+        steps.launch(Kernel::Expand, total, &[total, n], &[offsets, starts, order], &[left, right])?;
+        Ok((steps.take(left)?, steps.take(right)?, total))
     }
 
     fn difference(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {
@@ -233,6 +403,13 @@ impl<L: Launcher> Device for Parallel<L> {
         self.launch(Kernel::Difference, n, &[n, m, cols], &[a, b], &[&out])?;
         Ok(out)
     }
+
+    fn merge(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {
+        let out = self.0.alloc(cols * (n + m))?;
+        self.launch(Kernel::Merge, (n + m).div_ceil(BLOCK), &[n, m, cols, BLOCK], &[a, b], &[&out])?;
+        Ok(out)
+    }
+
     fn filter(&self, table: &L::Buffer, rows: usize, cols: usize, tests: &[u32]) -> Res<L::Buffer> {
         check_tests(tests, cols)?;
         let out = self.0.alloc(rows)?;
@@ -353,28 +530,24 @@ impl Launcher for Host {
         data.get(index).copied().ok_or_else(|| format!("peek: element {index} of {}", data.len()))
     }
 
-    fn launch(
-        &self,
-        kernel: Kernel,
-        n: usize,
-        parameters: &[u32],
-        inputs: &[&Self::Buffer],
-        outputs: &[&Self::Buffer],
-    ) -> Res<()> {
-        for (i, out) in outputs.iter().enumerate() {
-            let twice = inputs.iter().chain(&outputs[..i]).any(|other| std::ptr::eq(*other, *out));
-            if twice {
-                return Err(format!("{}: a buffer is read and written in one launch", kernel.name()));
+    fn run(&self, launches: &[Launch<'_, Self::Buffer>]) -> Res<()> {
+        for Launch { kernel, n, parameters, inputs, outputs } in launches {
+            for (i, out) in outputs.iter().enumerate() {
+                let twice = inputs.iter().chain(&outputs[..i]).any(|other| std::ptr::eq(*other, *out));
+                if twice {
+                    return Err(format!("{}: a buffer is read and written in one launch", kernel.name()));
+                }
             }
-        }
-        let abandoned = || format!("{}: a buffer was abandoned by a failed launch", kernel.name());
-        let ins = inputs.iter().map(|b| b.read()).collect::<Result<Vec<_>, _>>().map_err(|_| abandoned())?;
-        let mut outs =
-            outputs.iter().map(|b| b.write()).collect::<Result<Vec<_>, _>>().map_err(|_| abandoned())?;
-        let ins: Vec<&[u32]> = ins.iter().map(|g| g.as_slice()).collect();
-        let mut outs: Vec<&mut [u32]> = outs.iter_mut().map(|g| g.as_mut_slice()).collect();
-        for g in (0..n as u32).rev() {
-            kernels::host(kernel, g, parameters, &ins, &mut outs);
+            let abandoned = || format!("{}: a buffer was abandoned by a failed launch", kernel.name());
+            let ins =
+                inputs.iter().map(|b| b.read()).collect::<Result<Vec<_>, _>>().map_err(|_| abandoned())?;
+            let mut outs =
+                outputs.iter().map(|b| b.write()).collect::<Result<Vec<_>, _>>().map_err(|_| abandoned())?;
+            let ins: Vec<&[u32]> = ins.iter().map(|g| g.as_slice()).collect();
+            let mut outs: Vec<&mut [u32]> = outs.iter_mut().map(|g| g.as_mut_slice()).collect();
+            for g in (0..*n as u32).rev() {
+                kernels::host(*kernel, g, parameters, &ins, &mut outs);
+            }
         }
         Ok(())
     }

@@ -6,7 +6,8 @@
 //!
 //! There is one source for all devices, [`SOURCE`], in a restricted C dialect: functions
 //! over arrays of unsigned 32-bit integers with loops and conditionals, no pointers other
-//! than the buffers passed in, no recursion, no floating point and no library calls. A
+//! than the buffers passed in, short arrays of a fixed length, no recursion, no floating
+//! point and no library calls. A
 //! short prelude per API ([`METAL`], [`OPENCL`], [`CUDA`]) supplies the qualifiers and the
 //! index of the current element.
 //!
@@ -20,11 +21,13 @@
 pub enum Kernel {
     /// Parameters `[pairs]`; inputs store, plan; output the flags.
     Match,
-    /// One round of the prefix sums. Parameters `[n, d]`; input `x`; output
-    /// `xᵢ + xᵢ₋d`, or `xᵢ` for `i < d`.
-    ScanStep,
-    /// Parameters `[n]`; inputs `a`, `b`; output `aᵢ − bᵢ`.
-    Minus,
+    /// One index per block of `size` elements. Parameters `[n, size, from, or]`; input `x`;
+    /// output the sum of every block of the `n` elements that start at `from`, 2³² − 1 if it
+    /// is at least that, or, if `or` is 1, their bitwise OR.
+    Sums,
+    /// One index per block of `size` elements. Parameters `[n, size]`; inputs `x` and what comes
+    /// before every block; output the exclusive prefix sums.
+    Prefix,
     /// Parameters `[n]`; inputs flags, positions; output: `i` at `positions[i]` for every
     /// set flag.
     Compact,
@@ -36,10 +39,16 @@ pub enum Kernel {
     Gather,
     /// Parameters `[n]`; output `i` at `i`.
     Iota,
-    /// One round of the sorting network over a permutation of `size` entries, a power of
-    /// two. Parameters `[n, cols, size, k, j]`; inputs table, permutation; output the
-    /// permutation after the round.
-    SortStep,
+    /// One index per block of `size` entries of a permutation. Parameters `[n, size, from,
+    /// shift, digits]`; inputs table, permutation; output how often each digit occurs in the
+    /// block: the count of digit `d` in block `g` at `d * blocks + g`. The digit of a row is its
+    /// element in the column that starts at `from`, shifted right by `shift`, modulo `digits`, a
+    /// power of two, 32 at most.
+    Digits,
+    /// The same blocks and parameters; inputs table, permutation, the exclusive prefix sums
+    /// of the counts; output the permutation, sorted by the digit, equal digits in the
+    /// order they had.
+    Deal,
     /// Parameters `[rows, cols]`; input table; output the flags of first rows.
     Unique,
     /// For every row of `a`, where the equal rows of `b` start in the sorted order of `b`,
@@ -52,6 +61,9 @@ pub enum Kernel {
     /// Parameters `[n, m, cols]`; inputs `a`, `b`; output: 1 if the row of `a` is no row
     /// of `b`.
     Difference,
+    /// One index per block of `size` rows of the result. Parameters `[n, m, cols, size]`;
+    /// inputs the ascending tables `a`, `b`; output their rows in one ascending table.
+    Merge,
     /// Parameters `[n, from, to]`; input `src`; output: `src[from + i]` at `to + i`. The
     /// other elements of the output are left as they are.
     Copy,
@@ -73,19 +85,21 @@ pub enum Kernel {
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 17] = [
+    pub const ALL: [Kernel; 19] = [
         Kernel::Match,
-        Kernel::ScanStep,
-        Kernel::Minus,
+        Kernel::Sums,
+        Kernel::Prefix,
         Kernel::Compact,
         Kernel::Project,
         Kernel::Gather,
         Kernel::Iota,
-        Kernel::SortStep,
+        Kernel::Digits,
+        Kernel::Deal,
         Kernel::Unique,
         Kernel::Bounds,
         Kernel::Expand,
         Kernel::Difference,
+        Kernel::Merge,
         Kernel::Copy,
         Kernel::Filter,
         Kernel::Reduce,
@@ -97,17 +111,19 @@ impl Kernel {
     pub fn name(self) -> &'static str {
         match self {
             Kernel::Match => "sl_match",
-            Kernel::ScanStep => "sl_scan_step",
-            Kernel::Minus => "sl_minus",
+            Kernel::Sums => "sl_sums",
+            Kernel::Prefix => "sl_prefix",
             Kernel::Compact => "sl_compact",
             Kernel::Project => "sl_project",
             Kernel::Gather => "sl_gather",
             Kernel::Iota => "sl_iota",
-            Kernel::SortStep => "sl_sort_step",
+            Kernel::Digits => "sl_digits",
+            Kernel::Deal => "sl_deal",
             Kernel::Unique => "sl_unique",
             Kernel::Bounds => "sl_bounds",
             Kernel::Expand => "sl_expand",
             Kernel::Difference => "sl_difference",
+            Kernel::Merge => "sl_merge",
             Kernel::Copy => "sl_copy",
             Kernel::Filter => "sl_filter",
             Kernel::Reduce => "sl_reduce",
@@ -120,17 +136,19 @@ impl Kernel {
     pub fn buffers(self) -> (usize, usize) {
         match self {
             Kernel::Match => (2, 1),
-            Kernel::ScanStep => (1, 1),
-            Kernel::Minus => (2, 1),
+            Kernel::Sums => (1, 1),
+            Kernel::Prefix => (2, 1),
             Kernel::Compact => (2, 1),
             Kernel::Project => (3, 1),
             Kernel::Gather => (2, 1),
             Kernel::Iota => (0, 1),
-            Kernel::SortStep => (2, 1),
+            Kernel::Digits => (2, 1),
+            Kernel::Deal => (3, 1),
             Kernel::Unique => (1, 1),
             Kernel::Bounds => (3, 2),
             Kernel::Expand => (3, 2),
             Kernel::Difference => (2, 1),
+            Kernel::Merge => (2, 1),
             Kernel::Copy => (1, 1),
             Kernel::Filter => (2, 1),
             Kernel::Reduce => (2, 2),
@@ -142,15 +160,16 @@ impl Kernel {
     /// The number of parameters.
     pub fn parameters(self) -> usize {
         match self {
-            Kernel::Match | Kernel::Minus | Kernel::Compact | Kernel::Iota => 1,
-            Kernel::ScanStep
+            Kernel::Match | Kernel::Compact | Kernel::Iota => 1,
+            Kernel::Prefix
             | Kernel::Project
             | Kernel::Unique
             | Kernel::Expand
             | Kernel::Filter
             | Kernel::Product => 2,
             Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
-            Kernel::SortStep | Kernel::Reduce => 5,
+            Kernel::Sums | Kernel::Merge => 4,
+            Kernel::Digits | Kernel::Deal | Kernel::Reduce => 5,
             Kernel::Arith => 6,
         }
     }
@@ -222,16 +241,16 @@ FN u32 sl_compare(RO a, u32 ra, u32 p, RO b, u32 rb, u32 q, u32 cols)
     return 1;
 }
 
-/* Whether entry p of a permutation comes before entry q in the sorted order of the
-   table. An entry at or above n is padding and comes after every row. Equal rows come
-   in the order of their numbers, so the order is total and the sort keeps the order of
-   equal rows. */
-FN u32 sl_before(RO table, u32 n, u32 cols, u32 p, u32 q)
+/* The blocks of size elements that n elements have; n is at least 1. */
+FN u32 sl_blocks(u32 n, u32 size)
 {
-    if (p >= n || q >= n) { return p < q ? 1 : 0; }
-    u32 c = sl_compare(table, n, p, table, n, q, cols);
-    if (c != 1) { return c == 0 ? 1 : 0; }
-    return p < q ? 1 : 0;
+    return (n - 1) / size + 1;
+}
+
+/* Where the block that starts at the element at ends. */
+FN u32 sl_end(u32 n, u32 size, u32 at)
+{
+    return n - at < size ? n : at + size;
 }
 
 KERNEL(sl_match) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RW_ARG(3, dst) END_ARGS
@@ -253,21 +272,34 @@ KERNEL(sl_match) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RW_ARG(3, dst)
     dst[g] = fits;
 }
 
-KERNEL(sl_scan_step) RO_ARG(0, P), RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
+KERNEL(sl_sums) RO_ARG(0, P), RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
-    u32 d = P[1];
-    u32 v = src[g];
-    if (g >= d) { v = v + src[g - d]; }
+    u32 n = P[0];
+    u32 size = P[1];
+    if (g >= sl_blocks(n, size)) { return; }
+    u32 end = sl_end(n, size, g * size);
+    u32 v = 0;
+    for (u32 i = g * size; i < end; i++) {
+        u32 x = src[P[2] + i];
+        u32 sum = v + x;
+        v = P[3] == 1 ? (v | x) : (sum < v ? 0xFFFFFFFF : sum);
+    }
     dst[g] = v;
 }
 
-KERNEL(sl_minus) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_prefix) RO_ARG(0, P), RO_ARG(1, src), RO_ARG(2, starts), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
-    dst[g] = a[g] - b[g];
+    u32 n = P[0];
+    u32 size = P[1];
+    if (g >= sl_blocks(n, size)) { return; }
+    u32 end = sl_end(n, size, g * size);
+    u32 v = starts[g];
+    for (u32 i = g * size; i < end; i++) {
+        dst[i] = v;
+        v = v + src[i];
+    }
 }
 
 KERNEL(sl_compact) RO_ARG(0, P), RO_ARG(1, flags), RO_ARG(2, positions), RW_ARG(3, dst) END_ARGS
@@ -316,21 +348,44 @@ KERNEL(sl_iota) RO_ARG(0, P), RW_ARG(1, dst) END_ARGS
     dst[g] = g;
 }
 
-/* One round of the bitonic network: the element at g and its partner at g ^ j are put
-   in order, ascending in the blocks where bit k of the lower index is clear and
-   descending in the others. */
-KERNEL(sl_sort_step) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, src), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_digits) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[2]) { return; }
-    u32 partner = g ^ P[4];
-    u32 x = src[g];
-    u32 y = src[partner];
-    u32 lower = g < partner ? 1 : 0;
-    u32 ascending = ((lower == 1 ? g : partner) & P[3]) == 0 ? 1 : 0;
-    u32 first = sl_before(table, P[0], P[1], x, y) == 1 ? x : y;
-    u32 second = first == x ? y : x;
-    dst[g] = lower == ascending ? first : second;
+    u32 n = P[0];
+    u32 size = P[1];
+    u32 digits = P[4];
+    u32 blocks = sl_blocks(n, size);
+    if (g >= blocks) { return; }
+    u32 count[32];
+    for (u32 d = 0; d < digits; d++) { count[d] = 0; }
+    u32 end = sl_end(n, size, g * size);
+    for (u32 i = g * size; i < end; i++) {
+        u32 d = (table[P[2] + order[i]] >> P[3]) & (digits - 1);
+        count[d] = count[d] + 1;
+    }
+    for (u32 d = 0; d < digits; d++) { dst[d * blocks + g] = count[d]; }
+}
+
+/* An entry goes behind all entries with smaller digits, and behind those with its own digit
+   that are in earlier blocks or earlier in its block: the prefix sums of the counts say
+   where the first of its block with its digit goes. */
+KERNEL(sl_deal) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RO_ARG(3, starts), RW_ARG(4, dst) END_ARGS
+{
+    u32 g = GID;
+    u32 n = P[0];
+    u32 size = P[1];
+    u32 digits = P[4];
+    u32 blocks = sl_blocks(n, size);
+    if (g >= blocks) { return; }
+    u32 next[32];
+    for (u32 d = 0; d < digits; d++) { next[d] = starts[d * blocks + g]; }
+    u32 end = sl_end(n, size, g * size);
+    for (u32 i = g * size; i < end; i++) {
+        u32 r = order[i];
+        u32 d = (table[P[2] + r] >> P[3]) & (digits - 1);
+        dst[next[d]] = r;
+        next[d] = next[d] + 1;
+    }
 }
 
 KERNEL(sl_unique) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst) END_ARGS
@@ -526,6 +581,38 @@ KERNEL(sl_difference) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) E
     dst[g] = flag;
 }
 
+/* Row k of the result comes from a if, of its first k + 1 rows, more come from a than of its
+   first k. How many of the first k come from a is found by halving: the largest i for which
+   row i - 1 of a is not above row k - i of b. From there on the block is merged row by row; of
+   equal rows the one of a comes first. */
+KERNEL(sl_merge) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+{
+    u32 g = GID;
+    u32 n = P[0];
+    u32 m = P[1];
+    u32 cols = P[2];
+    u32 rows = n + m;
+    if (g >= sl_blocks(rows, P[3])) { return; }
+    u32 k = g * P[3];
+    u32 end = sl_end(rows, P[3], k);
+    u32 low = k > m ? k - m : 0;
+    u32 high = k < n ? k : n;
+    while (low < high) {
+        u32 mid = low + (high - low + 1) / 2;
+        if (sl_compare(a, n, mid - 1, b, m, k - mid, cols) != 2) { low = mid; } else { high = mid - 1; }
+    }
+    u32 i = low;
+    u32 j = k - low;
+    for (; k < end; k++) {
+        u32 first = j >= m ? 1 : 0;
+        if (i < n && j < m && sl_compare(a, n, i, b, m, j, cols) != 2) { first = 1; }
+        for (u32 c = 0; c < cols; c++) {
+            dst[c * rows + k] = first == 1 ? a[c * n + i] : b[c * m + j];
+        }
+        if (first == 1) { i++; } else { j++; }
+    }
+}
+
 KERNEL(sl_copy) RO_ARG(0, P), RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
 {
     u32 g = GID;
@@ -563,14 +650,11 @@ fn compare(a: &[u32], ra: u32, p: u32, b: &[u32], rb: u32, q: u32, cols: u32) ->
     1
 }
 
-fn before(table: &[u32], n: u32, cols: u32, p: u32, q: u32) -> bool {
-    if p >= n || q >= n {
-        return p < q;
-    }
-    match compare(table, n, p, table, n, q, cols) {
-        1 => p < q,
-        c => c == 0,
-    }
+/// The elements of block `g` of `size` elements, if `n` elements have it, and how many
+/// blocks they have.
+fn block(n: u32, size: u32, g: u32) -> Option<(std::ops::Range<u32>, u32)> {
+    let blocks = (n - 1) / size + 1;
+    (g < blocks).then(|| (g * size..(g * size).saturating_add(size).min(n), blocks))
 }
 
 /// The kernel at index `g`: `p` are the parameters, `ins` the inputs and `outs` the
@@ -599,22 +683,18 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
             }
             outs[0][at(g)] = fits;
         }
-        Kernel::ScanStep => {
-            if g >= p[0] {
-                return;
-            }
-            let d = p[1];
-            let mut v = ins[0][at(g)];
-            if g >= d {
-                v = v.wrapping_add(ins[0][at(g - d)]);
-            }
-            outs[0][at(g)] = v;
+        Kernel::Sums => {
+            let Some((block, _)) = block(p[0], p[1], g) else { return };
+            let elements = block.map(|i| ins[0][at(p[2] + i)]);
+            outs[0][at(g)] = elements.fold(0u32, |v, x| if p[3] == 1 { v | x } else { v.saturating_add(x) });
         }
-        Kernel::Minus => {
-            if g >= p[0] {
-                return;
+        Kernel::Prefix => {
+            let Some((block, _)) = block(p[0], p[1], g) else { return };
+            let mut v = ins[1][at(g)];
+            for i in block {
+                outs[0][at(i)] = v;
+                v = v.wrapping_add(ins[0][at(i)]);
             }
-            outs[0][at(g)] = ins[0][at(g)].wrapping_sub(ins[1][at(g)]);
         }
         Kernel::Compact => {
             if g >= p[0] {
@@ -661,17 +741,28 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
             }
             outs[0][at(g)] = g;
         }
-        Kernel::SortStep => {
-            if g >= p[2] {
-                return;
+        Kernel::Digits => {
+            let Some((block, blocks)) = block(p[0], p[1], g) else { return };
+            let mut count = [0; 32];
+            for i in block {
+                count[at((ins[0][at(p[2] + ins[1][at(i)])] >> p[3]) & (p[4] - 1))] += 1;
             }
-            let partner = g ^ p[4];
-            let (x, y) = (ins[1][at(g)], ins[1][at(partner)]);
-            let lower = g < partner;
-            let ascending = (if lower { g } else { partner }) & p[3] == 0;
-            let first = if before(ins[0], p[0], p[1], x, y) { x } else { y };
-            let second = if first == x { y } else { x };
-            outs[0][at(g)] = if lower == ascending { first } else { second };
+            for d in 0..p[4] {
+                outs[0][at(d * blocks + g)] = count[at(d)];
+            }
+        }
+        Kernel::Deal => {
+            let Some((block, blocks)) = block(p[0], p[1], g) else { return };
+            let mut next = [0; 32];
+            for d in 0..p[4] {
+                next[at(d)] = ins[2][at(d * blocks + g)];
+            }
+            for i in block {
+                let r = ins[1][at(i)];
+                let d = at((ins[0][at(p[2] + r)] >> p[3]) & (p[4] - 1));
+                outs[0][at(next[d])] = r;
+                next[d] += 1;
+            }
         }
         Kernel::Unique => {
             let rows = p[0];
@@ -749,6 +840,34 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
                 flag = 0;
             }
             outs[0][at(g)] = flag;
+        }
+        Kernel::Merge => {
+            let (a, b) = (ins[0], ins[1]);
+            let (n, m, cols) = (p[0], p[1], p[2]);
+            let rows = n + m;
+            let Some((block, _)) = block(rows, p[3], g) else { return };
+            let k = block.start;
+            let (mut low, mut high) = (k.saturating_sub(m), k.min(n));
+            while low < high {
+                let mid = low + (high - low).div_ceil(2);
+                if compare(a, n, mid - 1, b, m, k - mid, cols) != 2 {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            let (mut i, mut j) = (low, k - low);
+            for k in block {
+                let first = j >= m || (i < n && compare(a, n, i, b, m, j, cols) != 2);
+                for c in 0..cols {
+                    outs[0][at(c * rows + k)] = if first { a[at(c * n + i)] } else { b[at(c * m + j)] };
+                }
+                if first {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
         }
         Kernel::Copy => {
             if g >= p[0] {

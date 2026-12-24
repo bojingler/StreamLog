@@ -317,30 +317,43 @@ order of a component's own rounds does not depend on the threads, neither do the
 The devices that run on a GPU share one source for their kernels
 (`crates/streamlog-delta/src/kernels.rs`), written in a restricted C dialect: functions
 over arrays of 32-bit unsigned integers, with loops and conditionals and no pointers other
-than the buffers passed in, no recursion, no floating point and no library calls. A short
+than the buffers passed in, short arrays of a fixed length, no recursion, no floating point and no library calls. A short
 prelude per API supplies the qualifiers and the index of the current element. Metal,
 OpenCL and CUDA all accept this subset, and each compiles the same text at run time. An API
 that does not accept C ports the kernels by hand and passes the same tests.
 
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
-the result does not depend on the order of the indices. There are seventeen: `sl_match`,
-`sl_scan_step`, `sl_minus`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
-`sl_sort_step`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_copy`,
+the result does not depend on the order of the indices. An index stands for one element of the
+result, or for a block of consecutive ones. There are nineteen: `sl_match`,
+`sl_sums`, `sl_prefix`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
+`sl_digits`, `sl_deal`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_merge`, `sl_copy`,
 `sl_filter`, `sl_reduce`, `sl_arith`, `sl_product`. The preludes also name a signed 64-bit integer,
 `i64`, in which `sl_reduce` adds up a sum and `sl_arith` computes.
 
 The algorithms built from them are data-parallel and deterministic
-(`crates/streamlog-delta/src/parallel.rs`): `scan` by doubling, `sort` by a bitonic network
-over a permutation that is padded to a power of two, `join` and `difference` by binary
-search in a sorted table, the join followed by `scan` and an expansion step, `reduce` by
-`unique` on the key columns, `scan` and `compact` (the first row of every group) and one
-index per group that reads its rows, `arith` by one index per row and `filter` and `scan`
-on its flags (the rows that overflow, then the rows with a result), `product` by one index
-per element of the result, which reads a row of the first matrix and a column of words of
-the second. They are
-written once, over a small interface that a GPU API implements (`Launcher`: allocate,
-upload, download, read one element, launch a kernel over a grid). A device may replace any
+(`crates/streamlog-delta/src/parallel.rs`). No index waits for another and none needs atomic
+operations, which the APIs do not promise alike:
+
+- `scan` adds up blocks of 256 elements, then blocks of these sums, until one is left, and
+  goes back, every block starting from what comes before it. A total of 2³² − 1 or more is an error.
+- `sort` goes digit by digit (5 bits at most) from the last column to the first, each from its lowest
+  bits to the highest that an element has: every block of 512 rows counts its digits, a `scan` of the
+  counts says where the rows of each digit go, and every block deals its rows out in their order.
+- `merge` cuts the result into blocks of 256 rows; each finds by halving how many of the rows before it
+  come from the first table, and merges from there.
+- `join` and `difference` search a sorted table by halving, the join followed by `scan` and an
+  expansion step.
+
+`reduce` is `unique` on the key columns, `scan` and `compact` (the first row of every group) and one
+index per group that reads its rows; `arith` is one index per row, and `filter` and `scan` on its flags
+(the rows that overflow, then the rows with a result); `product` is one index per element of the
+result, which reads a row of the first matrix and a column of words of the second.
+
+All are written once, over a small interface that a GPU API implements (`Launcher`: allocate,
+upload, download, read one element, run a list of kernels, each over its grid). The launches of a
+primitive are handed over together, run in their order, each reading what the ones before it wrote,
+and are waited for once: to wait for each took longer than most of them do. A device may replace any
 of them, as long as each primitive returns exactly what the table above says.
 
 The `cores` device (`crates/streamlog-delta/src/cores.rs`) replaces all of them with

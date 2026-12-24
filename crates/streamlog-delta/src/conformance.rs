@@ -838,11 +838,62 @@ pub fn check_dense_max<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     }
 }
 
+/// The primitives that work block by block, at the lengths where a block, a block of blocks
+/// or a block of the sort ends, on elements of every width up to 32 bits; and totals that do
+/// not fit in 32 bits, which are errors on every device.
+fn blocks<D: Device>(d: &D, seed: u64) -> Result<(), String> {
+    let cpu = Cpu;
+    let rng = &mut Rng::new(seed ^ 0xb10c_5e5e);
+    let up = |data: &[u32]| d.upload(data);
+    for n in [255, 256, 257, 511, 512, 513, 65_535, 65_536, 65_537, 131_073] {
+        // scan: the greatest elements whose total still fits
+        let most = u32::MAX as usize / n;
+        let x: Vec<u32> = (0..n).map(|_| (most - rng.below(3)) as u32).collect();
+        let (expected, total) = cpu.scan(&x, n)?;
+        let (sums, found) = d.scan(&up(&x)?, n)?;
+        if found != total {
+            return Err(format!("scan of {n} elements: the total is {found}, `cpu` has {total}"));
+        }
+        same(&format!("scan of {n} elements"), seed, &expected, &d.download(&sums, n)?)?;
+        // sort: a column of each width, equal rows among them; then a merge of its halves
+        let widths = [1 + rng.below(32) as u32, 32];
+        let t: Vec<u32> = widths
+            .iter()
+            .flat_map(|w| (0..n).map(|_| rng.draw() as u32 >> (32 - w)).collect::<Vec<_>>())
+            .map(|x| if x % 3 == 0 { x & 0x8000_00ff } else { x })
+            .collect();
+        let expected = cpu.sort(&t, n, 2)?;
+        same(&format!("sort of {n} rows"), seed, &expected, &d.download(&d.sort(&up(&t)?, n, 2)?, n)?)?;
+        let sorted = cpu.gather(&t, n, 2, &expected, n)?;
+        let part = |odd: usize| -> (Vec<u32>, usize) {
+            let rows: Vec<usize> = (0..n).filter(|i| usize::from(i % 7 < 3) == odd).collect();
+            let (sorted, picked) = (&sorted, &rows);
+            let table = [0, n].into_iter().flat_map(|c| picked.iter().map(move |i| sorted[c + i])).collect();
+            (table, rows.len())
+        };
+        let ((a, na), (b, nb)) = (part(0), part(1));
+        let merged = d.merge(&up(&a)?, na, &up(&b)?, nb, 2)?;
+        same(&format!("merge to {n} rows"), seed, &sorted, &d.download(&merged, 2 * n)?)?;
+    }
+    for x in [vec![u32::MAX, 1], vec![1 << 31; 2], vec![1 << 16; 65_536], vec![u32::MAX; 1000]] {
+        if d.scan(&up(&x)?, x.len()).is_ok() {
+            return Err(format!("scan: a total of {} elements that does not fit is no error", x.len()));
+        }
+    }
+    // 70,000 equal rows with 70,000 equal rows: 4.9 billion pairs.
+    let equal = up(&vec![7; 70_000])?;
+    if d.join(&equal, 70_000, &equal, 70_000, 1).is_ok() {
+        return Err("join: a result of 4,900,000,000 pairs is no error".into());
+    }
+    Ok(())
+}
+
 /// Runs `rounds` rounds of every check, with inputs of at most `most` rows. Returns the
 /// number of rounds, or the first difference found.
 pub fn check<D: Device + Clone>(device: &D, seed: u64, rounds: usize, most: usize) -> Result<usize, String> {
     if rounds > 0 {
         product_large(device, seed)?;
+        blocks(device, seed)?;
     }
     for round in 0..rounds as u64 {
         primitives_once(device, seed.wrapping_add(round), most)?;

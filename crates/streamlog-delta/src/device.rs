@@ -753,18 +753,19 @@ impl Device for Cpu {
         for j in 0..m {
             by_key.entry(row_of(b, m, cols, j).collect()).or_default().push(j as u32);
         }
-        let (mut left, mut right) = (Vec::new(), Vec::new());
-        for i in 0..n {
-            let key: Vec<u32> = row_of(a, n, cols, i).collect();
-            for j in by_key.get(&key).into_iter().flatten() {
-                left.push(i as u32);
-                right.push(*j);
-            }
-        }
-        if left.len() as u64 >= u64::from(NONE) {
+        // What each row of `a` finds, counted before any pair is written.
+        let found: Vec<&[u32]> = (0..n)
+            .map(|i| by_key.get(&row_of(a, n, cols, i).collect::<Vec<u32>>()).map_or(&[][..], Vec::as_slice))
+            .collect();
+        let total: usize = found.iter().map(|rows| rows.len()).sum();
+        if total as u64 >= u64::from(NONE) {
             return Err("join: the result does not fit in 32 bits".into());
         }
-        let total = left.len();
+        let (mut left, mut right) = (Vec::with_capacity(total), Vec::with_capacity(total));
+        for (i, rows) in found.into_iter().enumerate() {
+            left.resize(left.len() + rows.len(), i as u32);
+            right.extend_from_slice(rows);
+        }
         Ok((left, right, total))
     }
 

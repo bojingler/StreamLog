@@ -12,7 +12,7 @@ use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
-use streamlog_delta::parallel::Launcher;
+use streamlog_delta::parallel::{Launch, Launcher};
 
 /// A platform, device, context, queue, program, kernel, buffer or event.
 type Handle = *mut c_void;
@@ -368,25 +368,41 @@ impl Launcher for OpenCl {
         Ok(out[0])
     }
 
-    fn launch(
+    /// The queue runs its commands in order, each after the one before it has finished.
+    fn run(&self, launches: &[Launch<'_, ClBuffer>]) -> Result<(), String> {
+        // The parameters of every launch, alive until the queue has finished.
+        let parameters: Vec<ClBuffer> =
+            launches.iter().map(|l| self.upload(&l.parameters)).collect::<Result<_, _>>()?;
+        let _gate = self.gate();
+        let mut queued = Ok(());
+        for (Launch { kernel, n, inputs, outputs, .. }, parameters) in launches.iter().zip(&parameters) {
+            queued = self.queued(*kernel, *n, std::iter::once(&parameters).chain(inputs).chain(outputs));
+            if queued.is_err() {
+                break;
+            }
+        }
+        // SAFETY: the queue is live. What was queued is waited for whatever happened, so no
+        // kernel runs on a buffer that its owner has given up.
+        let finished = ok("clFinish", unsafe { (self.0.api.finish)(self.0.queue) });
+        queued.and(finished)
+    }
+}
+
+impl OpenCl {
+    /// Puts a kernel into the queue; the gate is held.
+    fn queued<'b>(
         &self,
         kernel: Kernel,
         n: usize,
-        parameters: &[u32],
-        inputs: &[&ClBuffer],
-        outputs: &[&ClBuffer],
+        buffers: impl Iterator<Item = &'b &'b ClBuffer>,
     ) -> Result<(), String> {
         let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
-        if n == 0 || parameters.is_empty() {
-            return Ok(());
-        }
-        let parameters = self.upload(parameters)?;
         let object = self.0.kernels[position];
-        let _gate = self.gate();
-        for (i, buffer) in std::iter::once(&&parameters).chain(inputs).chain(outputs).enumerate() {
+        for (i, buffer) in buffers.enumerate() {
             // SAFETY: the argument is a memory object, passed as a pointer to the handle
             // with the size of a handle, as `clSetKernelArg` requires for buffers. The
-            // gate is held, so no other thread sets arguments of this kernel object.
+            // gate is held, so no other thread sets arguments of this kernel object, and
+            // the arguments are read when the kernel is put into the queue.
             ok("clSetKernelArg", unsafe {
                 (self.0.api.set_kernel_arg)(
                     object,
@@ -397,24 +413,19 @@ impl Launcher for OpenCl {
             })?;
         }
         // SAFETY: a grid of one dimension and `n` indices; the local size is left to
-        // OpenCL. The buffers outlive the call, because `clFinish` returns only when the
-        // kernel has run.
-        unsafe {
-            ok(
-                &format!("the kernel `{}`", kernel.name()),
-                (self.0.api.enqueue_nd_range_kernel)(
-                    self.0.queue,
-                    object,
-                    1,
-                    std::ptr::null(),
-                    &n,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null(),
-                    std::ptr::null_mut(),
-                ),
-            )?;
-            ok("clFinish", (self.0.api.finish)(self.0.queue))
-        }
+        // OpenCL. The buffers outlive the run, because the caller waits for the queue.
+        ok(&format!("the kernel `{}`", kernel.name()), unsafe {
+            (self.0.api.enqueue_nd_range_kernel)(
+                self.0.queue,
+                object,
+                1,
+                std::ptr::null(),
+                &n,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        })
     }
 }

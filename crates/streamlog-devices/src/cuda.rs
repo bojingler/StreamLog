@@ -19,7 +19,7 @@ use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
-use streamlog_delta::parallel::Launcher;
+use streamlog_delta::parallel::{Launch, Launcher};
 
 /// A context, module, function, stream or NVRTC program.
 type Handle = *mut c_void;
@@ -372,52 +372,57 @@ impl Launcher for Cuda {
         Ok(out[0])
     }
 
-    fn launch(
-        &self,
-        kernel: Kernel,
-        n: usize,
-        parameters: &[u32],
-        inputs: &[&CudaBuffer],
-        outputs: &[&CudaBuffer],
-    ) -> Result<(), String> {
-        let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
-        if n == 0 || parameters.is_empty() {
-            return Ok(());
+    /// The kernels of one stream, the default one, run in the order of their launches.
+    fn run(&self, launches: &[Launch<'_, CudaBuffer>]) -> Result<(), String> {
+        // The parameters of every launch, alive until the context has finished.
+        let parameters: Vec<CudaBuffer> =
+            launches.iter().map(|l| self.upload(&l.parameters)).collect::<Result<_, _>>()?;
+        let _current = Current::enter(&self.0)?;
+        let mut launched = Ok(());
+        for (Launch { kernel, n, inputs, outputs, .. }, parameters) in launches.iter().zip(&parameters) {
+            // The arguments of the kernel are the addresses of the buffers.
+            let addresses = std::iter::once(&parameters).chain(inputs).chain(outputs).map(|b| b.raw);
+            launched = self.launched(*kernel, *n, addresses.collect());
+            if launched.is_err() {
+                break;
+            }
         }
-        let parameters = self.upload(parameters)?;
+        // SAFETY: the context is current. What was launched is waited for whatever happened,
+        // so no kernel runs on a buffer that its owner has given up.
+        let finished = ok("cuCtxSynchronize", unsafe { (self.0.api.ctx_synchronize)() });
+        launched.and(finished)
+    }
+}
+
+impl Cuda {
+    /// Launches a kernel; the context is current.
+    fn launched(&self, kernel: Kernel, n: usize, mut addresses: Vec<DevicePtr>) -> Result<(), String> {
+        let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
         let blocks =
             c_uint::try_from(n.div_ceil(BLOCK)).map_err(|_| "a grid that large has no size".to_string())?;
-        // The arguments of the kernel are the addresses of the buffers; CUDA takes an
-        // array of pointers to the argument values.
-        let mut addresses: Vec<DevicePtr> =
-            std::iter::once(&&parameters).chain(inputs).chain(outputs).map(|b| b.raw).collect();
+        // CUDA takes an array of pointers to the argument values, and copies the values
+        // before it returns.
         let mut arguments: Vec<*mut c_void> =
             addresses.iter_mut().map(|a| (a as *mut DevicePtr).cast()).collect();
-        let _current = Current::enter(&self.0)?;
         // SAFETY: the context is current. The function takes as many pointer arguments as
         // `arguments` has entries (the parameters, the inputs, the outputs, in the order
         // of the kernel), and each entry points to a live 64-bit address. The grid has
         // whole blocks; the indices at and above `n` do nothing, by the first line of
-        // every kernel. `cuCtxSynchronize` returns when the kernel has finished, so the
-        // buffers outlive its run.
-        unsafe {
-            ok(
-                &format!("the kernel `{}`", kernel.name()),
-                (self.0.api.launch_kernel)(
-                    self.0.functions[position],
-                    blocks,
-                    1,
-                    1,
-                    BLOCK as c_uint,
-                    1,
-                    1,
-                    0,
-                    std::ptr::null_mut(),
-                    arguments.as_mut_ptr(),
-                    std::ptr::null_mut(),
-                ),
-            )?;
-            ok("cuCtxSynchronize", (self.0.api.ctx_synchronize)())
-        }
+        // every kernel. The buffers outlive the run, because the caller waits for it.
+        ok(&format!("the kernel `{}`", kernel.name()), unsafe {
+            (self.0.api.launch_kernel)(
+                self.0.functions[position],
+                blocks,
+                1,
+                1,
+                BLOCK as c_uint,
+                1,
+                1,
+                0,
+                std::ptr::null_mut(),
+                arguments.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        })
     }
 }
