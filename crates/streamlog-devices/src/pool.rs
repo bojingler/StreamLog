@@ -11,6 +11,12 @@
 //! with its lifetime erased, and does not return, nor unwind, before every part that a
 //! thread took has returned. A thread looks at a step only to take a part of it, and takes
 //! none once all are taken, so it does not call the function after `run` has returned.
+//!
+//! To wake a thread takes a call of the system and some microseconds, about as long as a
+//! small part takes. So [`Pool::run`] does not wake a thread for every part: it wakes two,
+//! and a thread that comes wakes two more while parts are left that nobody took. All of a
+//! large pool are at work after a few such rounds, the caller begins its first part at once,
+//! and a step that a few threads finish wakes few.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -30,20 +36,17 @@ unsafe impl Send for Parts {}
 // only while the `run` that lent it waits.
 unsafe impl Sync for Parts {}
 
-/// One step: its parts, the next one to take, and how many have returned.
+/// One step: its parts, the next one to take, and how many have not returned.
 struct Step {
     parts: Parts,
     n: usize,
     next: AtomicUsize,
-    done: Mutex<Done>,
+    left: AtomicUsize,
+    /// The first panic among the parts.
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
+    /// Whether every part has returned.
+    done: Mutex<bool>,
     finished: Condvar,
-}
-
-/// The parts of a step that have returned, and the first panic among them.
-#[derive(Default)]
-struct Done {
-    count: usize,
-    panic: Option<Box<dyn Any + Send>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -51,8 +54,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Step {
-    fn exhausted(&self) -> bool {
-        self.next.load(Ordering::Relaxed) >= self.n
+    /// The parts that nobody took yet.
+    fn untaken(&self) -> usize {
+        self.n.saturating_sub(self.next.load(Ordering::Relaxed))
     }
 
     /// Takes parts and runs them until none is left to take.
@@ -65,15 +69,23 @@ impl Step {
             // SAFETY: part `k` was not yet returned, so the `run` that lent the function
             // still waits for it, and the function is alive.
             let part = unsafe { &*self.parts.0 };
-            let result = catch_unwind(AssertUnwindSafe(|| part(k)));
-            let mut done = lock(&self.done);
-            done.count += 1;
-            if let Err(panic) = result {
-                done.panic.get_or_insert(panic);
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| part(k))) {
+                lock(&self.panic).get_or_insert(panic);
             }
-            if done.count == self.n {
+            // The part that returns last has seen what the others wrote (`AcqRel`), and the
+            // caller sees it through the lock.
+            if self.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                *lock(&self.done) = true;
                 self.finished.notify_all();
             }
+        }
+    }
+
+    /// Returns when every part has.
+    fn wait(&self) {
+        let mut done = lock(&self.done);
+        while !*done {
+            done = self.finished.wait(done).unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -83,6 +95,15 @@ impl Step {
 struct Shared {
     steps: Mutex<VecDeque<Arc<Step>>>,
     work: Condvar,
+}
+
+impl Shared {
+    /// Wakes two threads, or fewer for fewer than two parts.
+    fn call(&self, parts: usize) {
+        for _ in 0..parts.min(2) {
+            self.work.notify_one();
+        }
+    }
 }
 
 /// A fixed number of threads, started once, that run the parts of steps.
@@ -120,21 +141,24 @@ impl Pool {
 }
 
 /// The loop of a thread of the pool: the oldest step with parts left, until none is left,
-/// then the next; waiting while there is none.
+/// then the next; waiting while there is none. Before it begins, it wakes others for the
+/// parts that are left beside its own, of this step and of those behind it.
 fn serve(shared: &Shared) {
     loop {
-        let step = {
+        let (step, others) = {
             let mut steps = lock(&shared.steps);
             loop {
-                while steps.front().is_some_and(|s| s.exhausted()) {
+                while steps.front().is_some_and(|s| s.untaken() == 0) {
                     steps.pop_front();
                 }
                 if let Some(step) = steps.front() {
-                    break step.clone();
+                    let untaken: usize = steps.iter().map(|s| s.untaken()).sum();
+                    break (step.clone(), untaken.saturating_sub(1));
                 }
                 steps = shared.work.wait(steps).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        shared.call(others);
         step.work();
     }
 }
@@ -157,23 +181,20 @@ impl Workers for Pool {
             parts,
             n,
             next: AtomicUsize::new(0),
-            done: Mutex::new(Done::default()),
+            left: AtomicUsize::new(n),
+            panic: Mutex::new(None),
+            done: Mutex::new(false),
             finished: Condvar::new(),
         });
         lock(&self.shared.steps).push_back(step.clone());
-        for _ in 1..n.min(self.threads + 1) {
-            self.shared.work.notify_one();
-        }
+        self.shared.call(n - 1);
         // The caller takes parts too, so the step ends even when every thread of the pool
         // is busy with other steps, or when this is a part of another step.
         step.work();
         lock(&self.shared.steps).retain(|s| !Arc::ptr_eq(s, &step));
-        let mut done = lock(&step.done);
-        while done.count < n {
-            done = step.finished.wait(done).unwrap_or_else(PoisonError::into_inner);
-        }
-        if let Some(panic) = done.panic.take() {
-            drop(done);
+        step.wait();
+        let panic = lock(&step.panic).take();
+        if let Some(panic) = panic {
             resume_unwind(panic);
         }
     }
@@ -230,6 +251,37 @@ mod tests {
             sum.fetch_add(k as u64, Ordering::Relaxed);
         });
         assert_eq!(sum.load(Ordering::Relaxed), 45);
+    }
+
+    /// Every part waits until as many threads are at work as there are parts, so the step ends
+    /// only if each thread that comes wakes others until all have come. Steps of other
+    /// callers, whose parts are gone at once, must not take the calls for it away.
+    #[test]
+    fn all_threads_come_when_there_is_a_part_for_each() {
+        let pool = Arc::new(Pool::new(20));
+        for round in 0..200 {
+            let (come, all) = (Mutex::new(0), Condvar::new());
+            let part = |_| {
+                let mut n = lock(&come);
+                *n += 1;
+                all.notify_all();
+                let limit = std::time::Duration::from_secs(30);
+                let waited = all.wait_timeout_while(n, limit, |n| *n < 21);
+                let (mut n, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+                let came = *n;
+                // The others need not wait as long again.
+                *n = 21;
+                all.notify_all();
+                drop(n);
+                assert!(!waited.timed_out(), "round {round}: {came} of 21 came");
+            };
+            std::thread::scope(|s| {
+                if round % 2 == 1 {
+                    s.spawn(|| (0..50).for_each(|_| pool.run(2, &|_| {})));
+                }
+                pool.run(21, &part);
+            });
+        }
     }
 
     #[test]
