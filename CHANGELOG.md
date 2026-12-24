@@ -16,6 +16,15 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### Faster (after 1.0.0-beta.3)
+
+- **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
+  road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
+  variables. Before, each of these kept the joins. Its pairs are selected once instead of in every round. The answers,
+  the rounds and the inferences are those of the joins. Over 5,000 places and 16,000 roads with a state and a length
+  (20 million pairs) the whole program took 0.2 s instead of 1.1 to 1.45 on `cores` of an M4 Max, and 0.25 instead of 1.0
+  on `metal`.
+
 Version `1.0.0-beta.3` (2026-12-24) changes nothing in the language: every program means what it meant. It is about speed
 and memory, and mends three faults. One thing may be noticed: a program with more than one possible trace may show another one
 as a rule (*A worker takes the newest of its tasks next*, below).

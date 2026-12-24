@@ -133,8 +133,10 @@ How to restructure:
   constants goes over from joins to products of bit matrices as soon as it derives many
   pairs: the plan says `dense, n = …`, after which round, and the device of the products. Keep such a
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, or `p(x, z) :-
-  p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
-  the answers are the same either way, and the columns may be constants of a data type,
+  p(x, y), p(y, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
+  columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`); two atoms
+  there, or a test that compares `x` with `z`, keep the joins, so give two atoms a predicate of their own.
+  The answers are the same either way, and the columns may be constants of a data type,
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
   form: beside other work on an M4 Max, a closure of 82 million pairs over 10,000 constants took 0.2 s with the

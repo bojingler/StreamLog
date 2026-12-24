@@ -271,6 +271,13 @@ rule looks at counts only, so a program always takes the same way. With fewer th
 more than 65,536 it stays with the joins, and also if the matrices would take more than half
 of the memory left.
 
+**The atoms that become a matrix.** In a recursive clause `p(x, z) :- p(x, y), e(…)` or its mirror the other atom
+may have constants, a variable twice, its columns in any order, further columns that nothing else reads, and tests
+on its own variables. Its pairs `(y, z)` are selected once, when the first round is done, by the same steps as in the
+joins, and sorted. A pair is held as often as the atom has rows for it: the joins derive that many rows with it, and so
+many are counted as inferences, while the matrix has one bit. If there is no memory for the pairs, the component stays
+with the joins.
+
 **Products from bits.** Where the first matrix has fewer bits than elements, a product is computed
 on the host: for each bit, a row of the second matrix is added to the result. Rows without bits are
 never looked at, so a round costs what it joins and what it writes, not the size of the matrix.

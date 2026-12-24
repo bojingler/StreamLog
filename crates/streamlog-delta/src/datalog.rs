@@ -867,6 +867,7 @@ pub struct DenseReport {
 }
 
 /// An atom of a rule, ready for the device.
+#[derive(Clone)]
 struct Step {
     pred: Symbol,
     /// Per argument its condition: kind and value (a code, or the column it must equal).
@@ -880,6 +881,7 @@ struct Step {
 }
 
 /// An aggregate of a rule, ready for the device.
+#[derive(Clone)]
 struct AggStep {
     op: u32,
     /// The variable or the code of the value.
@@ -925,12 +927,14 @@ impl Post {
     }
 }
 
+#[derive(Clone)]
 enum HeadSlot {
     Var(usize),
     Code(u32),
 }
 
 /// An operand of a test: a variable of the rule, or a code.
+#[derive(Clone)]
 enum Operand {
     Var(usize),
     Code(u32),
@@ -938,6 +942,7 @@ enum Operand {
 
 /// A test of a rule, applied after the step `at` (the last atom that binds a variable of
 /// it).
+#[derive(Clone)]
 struct Check {
     op: u32,
     left: Operand,
@@ -2515,7 +2520,7 @@ fn component<D: Device>(
     let Job { limit, rules, own, preds, dense: placed, .. } = *job;
     // The relation of the component, and its rules, if they may become products.
     let mut form = match preds {
-        [p] if rules.dense != Dense::Never => recursion(rules, own, p).map(|shapes| (p, shapes)),
+        [p] if rules.dense != Dense::Never => recursion(rules, own, p).map(|form| (p, form)),
         _ => None,
     };
     let mut ahead: Option<Ahead> = None;
@@ -2619,19 +2624,19 @@ fn component<D: Device>(
             inferences: run.inferences - inferences_before,
             time: started.elapsed(),
         });
-        if !added && !(rounds == 1 && rules.dense == Dense::Always) {
+        if !added && !(rounds == 1 && rules.dense == Dense::Always && form.is_some()) {
             break;
         }
         for (p, new) in &next {
             run.add(full.get_mut(p).expect("its relation"), new)?;
         }
         delta = next;
-        if let (1, Some((p, shapes))) = (rounds, &form) {
-            ahead = Ahead::of(device, rules.dense, shapes, known, &full[*p].tables[0])?;
+        if let (1, Some((p, form))) = (rounds, &form) {
+            ahead = Ahead::of(&run, rules.dense, form, known, &full[*p].tables[0])?;
         }
         // Adding the new rows to the relation is work of the round.
         report.last_mut().expect("this round").time = started.elapsed();
-        if let Some((p, shapes)) = &form {
+        if let Some((p, Recursion { shapes, .. })) = &form {
             let (first, held, added) = (report[0].added[0].1, full[*p].rows(), delta[*p].rows);
             if let Some(ahead) = ahead.take_if(|ahead| ahead.pays(rules.dense, shapes, first, held, added)) {
                 let full = run.whole(full.remove(*p).expect("its relation"))?;
@@ -2674,56 +2679,101 @@ fn component<D: Device>(
     Ok(Ended::Whole((relations, rounds, run.inferences, report, None)))
 }
 
-/// A recursive rule of a dense component, by the product it adds each round.
+/// A recursive rule of a dense component, by the product it adds each round. A number is a place in
+/// the list of the relations multiplied.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape<'a> {
+enum Shape {
     /// `p(x, z) :- p(x, y), e(y, z)`: `P · E`.
-    Right(&'a Symbol),
+    Right(usize),
     /// `p(x, z) :- e(x, y), p(y, z)`: `E · P`.
-    Left(&'a Symbol),
+    Left(usize),
     /// `p(x, z) :- p(x, y), p(y, z)`: `P · P`.
     Square,
 }
 
-/// The shape of a compiled rule of `p` that reads `p`, if the dense plan takes it: two
-/// atoms of two distinct variables each, without constants, tests or computations, that
-/// chain the head's first variable to its second, on `p` and a binary relation whose
-/// columns are of the kind of `p`'s.
-fn shape<'a>(rule: &'a Compiled, p: &Symbol, rules: &Rules) -> Option<Shape<'a>> {
-    let plain = |s: &Step| {
-        !s.negated && s.aggregate.is_none() && s.pattern == [(ANY, 0), (ANY, 0)] && s.vars.len() == 2
-    };
-    if !rule.posts.is_empty() || rule.steps.len() != 2 || !rule.steps.iter().all(plain) {
-        return None;
-    }
+/// A relation of pairs that the dense plan multiplies.
+enum Pairs<'a> {
+    /// All rows of a binary relation.
+    All(&'a Symbol),
+    /// Two of the columns of an atom, by a rule that has this atom alone and the tests on its
+    /// variables. A pair is there as often as the atom has rows for it: so often the joins meet it.
+    Of(Compiled),
+}
+
+/// The recursive rules of a component of one binary predicate, as products.
+struct Recursion<'a> {
+    shapes: Vec<Shape>,
+    pairs: Vec<Pairs<'a>>,
+}
+
+/// The two atoms of a compiled rule of `p` that reads `p`, if the dense plan takes it: `p` with two
+/// distinct variables, and either `p` once more or an atom of a relation of another component,
+/// which may have constants, more columns and tests on its own variables. The two share one
+/// variable, and the head's first and second come from one each, in the order of a chain.
+fn shape<'a>(rule: &'a Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs<'a>>) -> Option<Shape> {
+    let read = |s: &Step| !s.negated && s.aggregate.is_none();
+    let plain = |s: &Step| s.pattern == [(ANY, 0), (ANY, 0)] && s.vars.len() == 2;
     let (x, z) = match rule.slots.as_slice() {
         [HeadSlot::Var(x), HeadSlot::Var(z)] if x != z => (*x, *z),
         _ => return None,
     };
+    let [s0, s1] = rule.steps.as_slice() else { return None };
+    if !read(s0) || !read(s1) {
+        return None;
+    }
     let ends = |s: &Step| (s.vars[0].0, s.vars[1].0);
-    let (s0, s1) = (&rule.steps[0], &rule.steps[1]);
-    let (l, r) = if ends(s0).0 == x && ends(s1).1 == z && ends(s0).1 == ends(s1).0 {
-        (s0, s1)
-    } else if ends(s1).0 == x && ends(s0).1 == z && ends(s1).1 == ends(s0).0 {
-        (s1, s0)
-    } else {
+    if s0.pred == *p && s1.pred == *p {
+        let chain = |l: &Step, r: &Step| ends(l).0 == x && ends(r).1 == z && ends(l).1 == ends(r).0;
+        let two = rule.posts.is_empty() && plain(s0) && plain(s1) && (chain(s0, s1) || chain(s1, s0));
+        // `x` and `z` differ, so the variable between them is a third one.
+        return two.then_some(Shape::Square);
+    }
+    let (own, other) = if s0.pred == *p { (s0, s1) } else { (s1, s0) };
+    if !plain(own) {
         return None;
+    }
+    // The chain, and what the pairs of the other atom are.
+    let (from, to) = ends(own);
+    let (right, first, second) = match (from == x, to == z) {
+        (true, false) => (true, to, z),
+        (false, true) => (false, x, from),
+        _ => return None,
     };
-    let y = ends(l).1;
-    if y == x || y == z {
+    let column = |v: usize| other.vars.iter().find(|(w, _)| *w == v).map(|(_, c)| *c);
+    let (Some(i), Some(j)) = (column(first), column(second)) else { return None };
+    let far = if right { x } else { z };
+    let of = kinds(rules, &other.pred);
+    // Column 0 is that of the zeros.
+    if column(far).is_some() || kinds(rules, p) != [of[i - 1], of[j - 1]] {
         return None;
     }
-    let binary = |q: &Symbol| rules.arity.get(q) == Some(&2) && kinds(rules, q) == kinds(rules, p);
-    match (&l.pred == p, &r.pred == p) {
-        (true, true) => Some(Shape::Square),
-        (true, false) if binary(&r.pred) => Some(Shape::Right(&r.pred)),
-        (false, true) if binary(&l.pred) => Some(Shape::Left(&l.pred)),
-        _ => None,
+    let mut posts = Vec::new();
+    for post in &rule.posts {
+        match post {
+            Post::Test(test) if !post.reads(far) => posts.push(Post::Test(Check { at: 0, ..test.clone() })),
+            _ => return None,
+        }
     }
+    let there = if plain(other) && (i, j) == (1, 2) && posts.is_empty() {
+        let known = pairs.iter().position(|q| matches!(q, Pairs::All(e) if **e == other.pred));
+        known.unwrap_or_else(|| {
+            pairs.push(Pairs::All(&other.pred));
+            pairs.len() - 1
+        })
+    } else {
+        pairs.push(Pairs::Of(Compiled {
+            head: other.pred.clone(),
+            slots: vec![HeadSlot::Var(first), HeadSlot::Var(second)],
+            steps: vec![other.clone()],
+            posts,
+        }));
+        pairs.len() - 1
+    };
+    Some(if right { Shape::Right(there) } else { Shape::Left(there) })
 }
 
 /// The recursive rules of the component of `p` alone, if the dense plan takes them all.
-fn recursion<'a>(rules: &Rules, own: &[&'a Compiled], p: &Symbol) -> Option<Vec<Shape<'a>>> {
+fn recursion<'a>(rules: &Rules, own: &[&'a Compiled], p: &Symbol) -> Option<Recursion<'a>> {
     // Both columns of one kind: the rows and the columns of the matrices are one domain of
     // codes, ranks or numbers. Either kind's codes ascend in the canonical order (a number's
     // code is the number offset by 2³¹), so the bits of a row-major matrix, read in order,
@@ -2731,9 +2781,10 @@ fn recursion<'a>(rules: &Rules, own: &[&'a Compiled], p: &Symbol) -> Option<Vec<
     if rules.arity.get(p) != Some(&2) || kinds(rules, p).windows(2).any(|k| k[0] != k[1]) {
         return None;
     }
+    let mut pairs = Vec::new();
     let recursive = own.iter().filter(|rule| rule.steps.iter().any(|s| &s.pred == p));
-    let shapes: Vec<_> = recursive.map(|rule| shape(rule, p, rules)).collect::<Option<_>>()?;
-    if shapes.is_empty() { None } else { Some(shapes) }
+    let shapes: Vec<_> = recursive.map(|rule| shape(rule, p, rules, &mut pairs)).collect::<Option<_>>()?;
+    if shapes.is_empty() { None } else { Some(Recursion { shapes, pairs }) }
 }
 
 /// A table of pairs from the device, its column of zeros first.
@@ -2767,17 +2818,17 @@ struct Ahead {
     /// The constants of the first rows and of the relations multiplied, in the order of their
     /// codes, which is the canonical order; a round adds none.
     domain: Domain,
-    /// The other relations that the recursive rules read.
-    others: BTreeMap<Symbol, Vec<u32>>,
+    /// The rows of [`Recursion::pairs`], ascending, a pair as often as the joins meet it.
+    others: Vec<Vec<u32>>,
 }
 
 impl Ahead {
     /// `rows` are those of the first round. `None` if the component has too few or too many constants
     /// for `plan`. Too many are mostly seen in the first columns, before all is read.
     fn of<D: Device>(
-        device: &D,
+        on: &Evaluator<'_, D>,
         plan: Dense,
-        shapes: &[Shape<'_>],
+        form: &Recursion<'_>,
         known: &BTreeMap<Symbol, Table<D>>,
         rows: &Table<D>,
     ) -> Res<Option<Ahead>> {
@@ -2787,24 +2838,36 @@ impl Ahead {
             Dense::Never => return Ok(None),
         };
         let few = |table: &[u32]| distinct(both(table).0, *constants.end()) <= *constants.end();
-        let rows = columns(device, rows)?;
+        let rows = columns(on.device, rows)?;
         if !few(&rows) {
             return Ok(None);
         }
-        let mut others = BTreeMap::new();
-        for s in shapes {
-            let (Shape::Right(e) | Shape::Left(e)) = s else { continue };
-            if !others.contains_key(*e) {
-                let table = known.get(e).ok_or(format!("`{e}` was read before it was computed"))?;
-                let table = columns(device, table)?;
-                if !few(&table) {
-                    return Ok(None);
+        let read = |e: &Symbol| known.get(e).ok_or(format!("`{e}` was read before it was computed"));
+        let mut others = Vec::with_capacity(form.pairs.len());
+        for pairs in &form.pairs {
+            let table = match pairs {
+                Pairs::All(e) => columns(on.device, read(e)?)?,
+                Pairs::Of(rule) => {
+                    // Its pairs, and their order, are what the joins do not need: without memory
+                    // for them the component stays with the joins.
+                    if on.sized(read(&rule.head)?.rows, 3, 4).is_err() {
+                        return Ok(None);
+                    }
+                    // Its rows are no inferences.
+                    let mut aside = Evaluator { device: on.device, limit: on.limit, inferences: 0 };
+                    match aside.fire(rule, &[read(&rule.head)?])? {
+                        Some(found) => columns(on.device, &aside.sorted(found)?)?,
+                        None => Vec::new(),
+                    }
                 }
-                others.insert((*e).clone(), table);
+            };
+            if !few(&table) {
+                return Ok(None);
             }
+            others.push(table);
         }
         let domain = {
-            let tables = std::iter::once(&rows).chain(others.values()).map(|t| both(t));
+            let tables = std::iter::once(&rows).chain(&others).map(|t| both(t));
             Domain::of(tables.flat_map(|(first, second)| [first, second]))
         };
         Ok(constants.contains(&domain.constants.len()).then_some(Ahead { domain, others }))
@@ -2812,10 +2875,10 @@ impl Ahead {
 
     /// Whether the next rounds are to be products. `first` are the rows of the first round, `held`
     /// all rows of `p`, and `added` those of the last round.
-    fn pays(&self, plan: Dense, shapes: &[Shape<'_>], first: usize, held: usize, added: usize) -> bool {
+    fn pays(&self, plan: Dense, shapes: &[Shape], first: usize, held: usize, added: usize) -> bool {
         let n = self.domain.constants.len();
         let elements = n * n.div_ceil(32);
-        let rows = |e: &Symbol| self.others[e].len() / 3;
+        let rows = |e: &usize| self.others[*e].len() / 3;
         match plan {
             Dense::Always => true,
             Dense::Never => false,
@@ -2838,14 +2901,27 @@ impl Ahead {
     }
 }
 
-/// A relation that the dense plan multiplies, with how many bits its rows and its columns have.
+/// A relation that the dense plan multiplies.
 struct Factor {
+    /// How many pairs it has.
     ones: usize,
+    /// How often the joins meet a pair of each row and of each column.
+    rows: Vec<u64>,
     columns: Vec<u64>,
     /// Its bits, if they are fewer than the elements of its matrix.
     list: Option<List>,
     /// Its matrix, if it has no list or stands second in a product.
     matrix: Option<Sum>,
+}
+
+/// The pairs of two columns, ascending, each once.
+fn once<'t>((first, second): (&'t [u32], &'t [u32])) -> (Cow<'t, [u32]>, Cow<'t, [u32]>) {
+    let again = |i: usize| first[i] == first[i - 1] && second[i] == second[i - 1];
+    if !(1..first.len()).any(again) {
+        return (first.into(), second.into());
+    }
+    let kept = || (0..first.len()).filter(|i| *i == 0 || !again(*i));
+    (kept().map(|i| first[i]).collect(), kept().map(|i| second[i]).collect())
 }
 
 /// The inferences of the join that the product `a · b` replaces: the pairs `(i, k)` of `a`
@@ -2877,7 +2953,7 @@ struct Joined<D: Device> {
 fn dense<D: Device>(
     on: &Evaluator<'_, D>,
     p: &Symbol,
-    shapes: &[Shape<'_>],
+    shapes: &[Shape],
     Ahead { domain, others }: Ahead,
     from: Joined<D>,
     forced: bool,
@@ -2890,34 +2966,35 @@ fn dense<D: Device>(
     let Joined { full, delta, mut rounds, mut inferences, mut report } = from;
     let n = domain.constants.len();
     let exchanged = shapes.iter().all(|s| matches!(s, Shape::Right(_)));
-    // The matrix of a table, whose rows ascend.
-    let matrix = |table: &[u32]| {
-        let m = Bits::of_relation(&domain, both(table));
+    // The matrix of pairs that ascend.
+    let matrix = |pairs: (&[u32], &[u32])| {
+        let m = Bits::of_relation(&domain, pairs);
         if exchanged { m.transposed() } else { m }
     };
 
     let (mut held, mut added) = (full.rows, delta.rows);
-    let mut known = Sum::of(matrix(&columns(device, &full)?));
+    let mut known = Sum::of(matrix(both(&columns(device, &full)?)));
     let mut new = if added == held {
         Sum { bits: Bits { data: known.bits.data.clone(), ..known.bits }, counts: known.counts.clone() }
     } else {
-        Sum::of(matrix(&columns(device, &delta)?))
+        Sum::of(matrix(both(&columns(device, &delta)?)))
     };
     drop((full, delta));
     let elements = known.bits.data.len();
     // The matrix that the next round is written to.
     let mut next = Sum::empty(n);
-    let mut factors: BTreeMap<Symbol, Factor> = BTreeMap::new();
-    for (e, table) in others {
-        let ones = table.len() / 3;
-        let (first, second) = both(&table);
-        let pairs = domain.pairs(if exchanged { (second, first) } else { (first, second) });
-        let mut columns = vec![0; n];
-        pairs.clone().for_each(|(_, j)| columns[j] += 1);
-        let list = (!forced && ones < elements).then(|| List::of(n, pairs));
-        let stands_second = !exchanged && shapes.contains(&Shape::Right(&e));
-        let matrix = (stands_second || list.is_none()).then(|| Sum::of(matrix(&table)));
-        factors.insert(e, Factor { ones, columns, list, matrix });
+    let mut factors = Vec::with_capacity(others.len());
+    for (e, table) in others.into_iter().enumerate() {
+        let places =
+            |(first, second)| domain.pairs(if exchanged { (second, first) } else { (first, second) });
+        let (mut rows, mut columns) = (vec![0; n], vec![0; n]);
+        places(both(&table)).for_each(|(i, j)| (rows[i], columns[j]) = (rows[i] + 1, columns[j] + 1));
+        let (first, second) = once(both(&table));
+        let ones = first.len();
+        let list = (!forced && ones < elements).then(|| List::of(n, places((&first, &second))));
+        let stands_second = !exchanged && shapes.contains(&Shape::Right(e));
+        let matrix = (stands_second || list.is_none()).then(|| Sum::of(matrix((&first, &second))));
+        factors.push(Factor { ones, rows, columns, list, matrix });
     }
 
     // The bits of the columns, where a rule asks for them.
@@ -2956,12 +3033,12 @@ fn dense<D: Device>(
         for s in shapes {
             match s {
                 Shape::Right(e) if !exchanged => {
+                    joined += joined_rows(&new_columns, &factors[*e].rows);
                     let e = factors[*e].matrix.as_ref().expect("it stands second");
-                    joined += joined_rows(&new_columns, &e.counts);
                     multiply(&mut next, &new, added, joining(&new_columns, e), e)?;
                 }
                 Shape::Right(e) | Shape::Left(e) => {
-                    let Factor { ones, columns, list, matrix } = &factors[*e];
+                    let Factor { ones, columns, list, matrix, .. } = &factors[*e];
                     joined += joined_rows(columns, &new.counts);
                     let work = joining(columns, &new);
                     match (list, matrix) {
@@ -3053,6 +3130,17 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
 mod tests {
     use super::*;
     use streamlog_core::Number;
+
+    #[test]
+    fn a_pair_that_comes_several_times_is_kept_once() {
+        let (first, second) = ([1, 1, 1, 1, 2, 2, 3], [4, 5, 5, 5, 5, 5, 5]);
+        let (a, b) = once((&first, &second));
+        assert_eq!((&*a, &*b), (&[1, 1, 2, 3][..], &[4, 5, 5, 5][..]));
+        // Nothing is copied if each comes once.
+        let (a, b) = once((&first[3..5], &second[3..5]));
+        assert!(matches!((&a, &b), (Cow::Borrowed(_), Cow::Borrowed(_))));
+        assert_eq!(once((&[], &[])).0.len(), 0);
+    }
 
     #[test]
     fn values_are_counted_by_leaps() {

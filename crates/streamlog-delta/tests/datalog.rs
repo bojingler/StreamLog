@@ -697,38 +697,97 @@ fn dense_shapes() -> Vec<(&'static str, Vec<Rule>)> {
     ]
 }
 
+/// Recursions whose other atom is no binary relation as it stands: with a constant, a repeated variable,
+/// its columns the other way round, tests, or a third column `w`, for which a pair comes as often as it has rows.
+/// `g` has three columns.
+fn dense_shapes_of_atoms() -> Vec<(&'static str, Vec<Rule>)> {
+    let base = || Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("b", &[v(0), v(1)])] };
+    // `p(x, z) :- p(x, y), …` and `p(x, z) :- …, p(y, z)`, with x, y, z and w as 0, 1, 2 and 3.
+    let right = |rest: Vec<Atom>| Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: [vec![atom("p", &[v(0), v(1)])], rest].concat(),
+    };
+    let left = |rest: Vec<Atom>| Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: [rest, vec![atom("p", &[v(1), v(2)])]].concat(),
+    };
+    let e = |x, y| atom("e", &[v(x), v(y)]);
+    let g = |x, w, y| atom("g", &[x, w, y]);
+    let ne = |a, b| atom("ord::ne", &[a, b]);
+    vec![
+        ("right, a constant", vec![base(), right(vec![g(v(1), c(1), v(2))])]),
+        ("left, a constant", vec![base(), left(vec![g(v(0), c(1), v(1))])]),
+        ("right, repeated", vec![base(), right(vec![g(v(1), v(2), v(2))])]),
+        ("right, turned round", vec![base(), right(vec![e(2, 1)])]),
+        ("left, turned round", vec![base(), left(vec![e(1, 0)])]),
+        ("right, a third column", vec![base(), right(vec![g(v(1), v(3), v(2))])]),
+        ("left, a third column", vec![base(), left(vec![g(v(0), v(3), v(1))])]),
+        ("right, tests", vec![base(), right(vec![e(1, 2), ne(v(1), v(2)), ne(v(1), c(2))])]),
+        ("right, a test of the third", vec![base(), right(vec![g(v(1), v(3), v(2)), ne(v(3), v(2))])]),
+        ("left, a test", vec![base(), left(vec![e(0, 1), ne(v(0), v(1))])]),
+        (
+            "twice the same relation",
+            vec![base(), right(vec![e(1, 2)]), right(vec![e(2, 1)]), left(vec![e(0, 1)])],
+        ),
+        ("no pair", vec![base(), right(vec![e(1, 2), atom("ord::lt", &[v(1), v(1)])])]),
+    ]
+}
+
+/// Rows `(i, w, j)` for the pairs `(i, j)` of a relation, some with several `w`.
+fn widened(rng: &mut Rng, pairs: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for pair in pairs {
+        out.extend((0..3).filter(|_| rng.chance(50)).map(|w| vec![pair[0], w, pair[1]]));
+        if rng.chance(20) {
+            out.push(vec![pair[0], 3 + pair[1], pair[1]]);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 #[test]
 fn the_dense_plan_gives_what_the_joins_give() {
     // A8: a recursion over a binary relation, its rounds products of bit matrices. The rows,
     // the rounds and the inferences are those of the joins, on every device; every shape
     // the plan takes, alone and together, at sizes on both sides of a multiple of 32.
     let rng = &mut Rng::new(8);
-    let shapes = dense_shapes();
+    let shapes = [&dense_shapes()[..4], &dense_shapes_of_atoms()].concat();
+    let plain = 4;
     for n in [1usize, 5, 31, 33, 70] {
         for percent in [3, 20, 60] {
-            for (what, rules) in &shapes[..4] {
+            // An atom's pairs are made before the products, which the first shapes try at all sizes.
+            let few = n <= 33 && percent <= 20;
+            for (what, rules) in &shapes[..if few { shapes.len() } else { plain }] {
                 let (b, e, f) =
                     (random(rng, n, percent / 2 + 1), random(rng, n, percent), random(rng, n, percent));
                 fn as_refs(r: &[Vec<usize>]) -> Vec<&[usize]> {
                     r.iter().map(|x| x.as_slice()).collect()
                 }
-                let (b, e, f) = (as_refs(&b), as_refs(&e), as_refs(&f));
-                let mut ranks =
-                    program(&[("b", 2, &b), ("e", 2, &e), ("f", 2, &f)], &[("p", 2)], rules.clone());
+                let g = widened(rng, &f);
+                let (b, e, f, g) = (as_refs(&b), as_refs(&e), as_refs(&f), as_refs(&g));
+                let tables: [(&str, usize, &[&[usize]]); 4] =
+                    [("b", 2, &b), ("e", 2, &e), ("f", 2, &f), ("g", 3, &g)];
+                let mut ranks = program(&tables, &[("p", 2)], rules.clone());
                 ranks.dense = Dense::Always;
                 // The same relations in columns of type `int`, which hold numbers: the
                 // plan takes either kind, as long as all its columns are of one.
                 let mut numbers = ranks.clone();
+                let number = |t: &mut Term| {
+                    let Term::Ctor(c, _) = t else { unreachable!("a constant k{{i}}") };
+                    *t = Term::Int((3 * i64::from(c.idx) - 40).into());
+                };
                 for rows in numbers.tables.values_mut() {
-                    for row in Arc::make_mut(rows) {
-                        for t in row.iter_mut() {
-                            let Term::Ctor(c, _) = t else { unreachable!("a constant k{{i}}") };
-                            *t = Term::Int((3 * i64::from(c.idx) - 40).into());
-                        }
+                    Arc::make_mut(rows).iter_mut().flatten().for_each(number);
+                }
+                for slot in numbers.rules.iter_mut().flat_map(|r| &mut r.body).flat_map(|a| &mut a.args) {
+                    if let Slot::Const(t) = slot {
+                        number(t);
                     }
                 }
-                for p in ["b", "e", "f", "p"] {
-                    numbers.types.insert(Symbol::new(p), vec![Ty::Int, Ty::Int]);
+                for (p, arity) in [("b", 2), ("e", 2), ("f", 2), ("g", 3), ("p", 2)] {
+                    numbers.types.insert(Symbol::new(p), vec![Ty::Int; arity]);
                 }
                 for (kind, dense) in [("ranks", &ranks), ("numbers", &numbers)] {
                     let what = format!("{what}, {kind}");
@@ -757,18 +816,60 @@ fn the_dense_plan_gives_what_the_joins_give() {
             }
         }
     }
-    // Not the form: a constant, a test, a third atom, a head with one variable twice.
-    let base = dense_shapes()[0].1[0].clone();
-    let constant_in_body = Rule {
-        head: atom("p", &[v(0), v(2)]),
-        body: vec![atom("p", &[v(0), v(1)]), atom("e", &[v(1), c(0)]), atom("e", &[c(0), v(2)])],
-    };
-    let mut other =
-        program(&[("b", 2, &[&[0, 1]]), ("e", 2, &[&[1, 0]])], &[("p", 2)], vec![base, constant_in_body]);
-    other.dense = Dense::Always;
-    let found = evaluate(&Cpu, &other).unwrap();
-    assert_eq!(found.rows(), naive(&other).unwrap());
-    assert!(found.components.iter().all(|c| c.dense.is_none()), "a rule of another form keeps the joins");
+    // Not the form: a third atom, a test on the end that `p` gives, an atom on both ends, a head with one
+    // variable twice, a constant beside `p`.
+    let base = || dense_shapes()[0].1[0].clone();
+    let p = |a, b| atom("p", &[a, b]);
+    let e = |a, b| atom("e", &[a, b]);
+    let ne = |a, b| atom("ord::ne", &[a, b]);
+    for (what, head, body) in [
+        ("a third atom", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(3)), e(v(3), v(2))]),
+        ("a test of both ends", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(2)), ne(v(0), v(2))]),
+        ("both ends", p(v(0), v(2)), vec![p(v(0), v(1)), atom("g", &[v(1), v(0), v(2)])]),
+        ("one variable twice", p(v(0), v(0)), vec![p(v(0), v(1)), e(v(1), v(0))]),
+        ("a constant of `p`", p(v(0), v(2)), vec![p(v(0), v(1)), p(v(1), c(0)), e(v(1), v(2))]),
+        ("a constant beside it", p(v(0), v(2)), vec![p(v(0), c(1)), e(c(1), v(2))]),
+        ("no variable in common", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(3), v(2))]),
+        ("negated", p(v(0), v(1)), vec![p(v(0), v(1)), not("e", &[v(0), v(1)])]),
+    ] {
+        let g: &[&[usize]] = &[&[0, 1, 2], &[1, 0, 2], &[2, 0, 1]];
+        let tables: [(&str, usize, &[&[usize]]); 3] =
+            [("b", 2, &[&[0, 1], &[1, 2]]), ("e", 2, &[&[1, 0], &[1, 2], &[2, 1]]), ("g", 3, g)];
+        let mut other = program(&tables, &[("p", 2)], vec![base(), Rule { head, body }]);
+        other.dense = Dense::Always;
+        let found = evaluate(&Cpu, &other).unwrap();
+        assert_eq!(found.rows(), naive(&other).unwrap(), "{what}");
+        assert!(found.components.iter().all(|c| c.dense.is_none()), "{what}: another form keeps the joins");
+    }
+    // A recursive clause that can never fire is none: nothing goes on after an empty first round.
+    let never = vec![p(v(0), v(1)), e(v(1), v(2)), ne(c(1), c(1))];
+    let mut none = program(
+        &[("b", 2, &[]), ("e", 2, &[&[0, 1]])],
+        &[("p", 2)],
+        vec![base(), Rule { head: p(v(0), v(2)), body: never }],
+    );
+    let joins = evaluate(&Cpu, &Rules { dense: Dense::Never, ..none.clone() }).unwrap();
+    none.dense = Dense::Always;
+    assert_eq!(evaluate(&Cpu, &none).unwrap(), joins);
+    // Columns of two kinds are two domains of codes: `g`'s first is a constant, its last a number.
+    let g_of_numbers = [vec![k(0), k(1), Term::Int(0.into())], vec![k(1), k(1), Term::Int(1.into())]];
+    let mut kinds = program(
+        &[("b", 2, &[&[0, 1]]), ("g", 3, &[])],
+        &[("p", 2)],
+        vec![base(), Rule { head: p(v(0), v(2)), body: vec![p(v(0), v(1)), atom("g", &[v(1), v(2), v(3)])] }],
+    );
+    kinds.tables.insert(Symbol::new("g"), g_of_numbers.to_vec().into());
+    kinds.types.insert(
+        Symbol::new("g"),
+        vec![Ty::Data(Symbol::new("k"), vec![]), Ty::Data(Symbol::new("k"), vec![]), Ty::Int],
+    );
+    kinds.dense = Dense::Always;
+    let found = evaluate(&Cpu, &kinds).unwrap();
+    assert_eq!(found.rows(), naive(&kinds).unwrap());
+    assert!(
+        found.components.iter().any(|c| c.dense.is_some()),
+        "its number is dropped, the others are of one kind"
+    );
 }
 
 /// By itself a component goes over to the dense plan between any two of its rounds, as soon as that pays: with
@@ -812,11 +913,23 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
         (450, 3, 120_000),
     ] {
         let many = e > 100_000;
-        for (what, shape) in dense_shapes().into_iter().filter(|(what, _)| !many || what.contains("ight")) {
-            let mut rules = program(&[("b", 2, &[]), ("e", 2, &[]), ("f", 2, &[])], &[("p", 2)], shape);
+        let of_atoms = dense_shapes_of_atoms().into_iter().filter(|(what, _)| {
+            e < 1_000 && (what.ends_with("a constant") || what.ends_with("a third column"))
+        });
+        let shapes = dense_shapes().into_iter().filter(|(what, _)| !many || what.contains("ight"));
+        for (what, shape) in shapes.chain(of_atoms) {
+            let tables: [(&str, usize, &[&[usize]]); 4] =
+                [("b", 2, &[]), ("e", 2, &[]), ("f", 2, &[]), ("g", 3, &[])];
+            let mut rules = program(&tables, &[("p", 2)], shape);
             for (name, pairs) in [("b", b), ("e", e), ("f", e)] {
                 rules.tables.insert(Symbol::new(name), relation(n, pairs).into());
             }
+            // One to three rows for each of its pairs.
+            let pairs = relation(n, e).into_iter().enumerate();
+            let of_three = pairs.flat_map(|(at, row)| {
+                (0..=at % 3).map(move |w| vec![row[0].clone(), constant(w), row[1].clone()])
+            });
+            rules.tables.insert(Symbol::new("g"), of_three.collect::<Vec<_>>().into());
             let what = format!("{what}, n = {n}");
             let expected = evaluate(&joining, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
             // The first site is the faster one for a few rows only.
@@ -844,11 +957,17 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     let added = |round: usize| expected.components[0].rounds[round].added[0].1 as f64;
                     let (first, last) = (added(0), added(after - 1));
                     let held = (0..after).map(added).sum::<f64>();
-                    let of = |q: &str| rules.tables[&Symbol::new(q)].len() as f64;
+                    // The rows of the table that fit the atom: each is met by the joins.
+                    let of = |atom: &Atom| {
+                        let fits = |row: &&Vec<Term>| {
+                            atom.args.iter().zip(*row).all(|(a, t)| !matches!(a, Slot::Const(c) if c != t))
+                        };
+                        rules.tables[&atom.pred].iter().filter(fits).count() as f64
+                    };
                     // By each recursive rule: what the next joins derive of a row, and the rows multiplied.
                     let atoms = rules.rules[1..].iter().map(|rule| &rule.body);
                     let by_rule = atoms.map(|body| match body.iter().find(|a| a.pred != Symbol::new("p")) {
-                        Some(other) => (of(&other.pred.to_string()), of(&other.pred.to_string())),
+                        Some(other) => (of(other), of(other)),
                         None => (2.0 * held, first),
                     });
                     let (derived, multiplied) = by_rule.fold((0.0, 0.0), |s, r| (s.0 + r.0, s.1 + r.1));
