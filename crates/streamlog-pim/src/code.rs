@@ -14,7 +14,7 @@ use streamlog_core::{
 };
 
 use crate::relations::Relations;
-use streamlog_delta::{ColumnEngine, Cpu, Engine, RowEngine};
+use streamlog_delta::{ColumnEngine, Cpu, Engine, Extensions, RowEngine, Tuples};
 
 pub type TermId = u32;
 pub type GoalId = u32;
@@ -251,7 +251,7 @@ pub struct PredCode {
     pub arity: u32,
     pub body: PredBody,
     /// `ext(p)`, ascending in `≺`, if the predicate is GPU-eligible (§3.6).
-    pub ext: Option<Arc<Vec<Vec<Term>>>>,
+    pub ext: Option<Tuples>,
 }
 
 #[derive(Debug)]
@@ -311,7 +311,7 @@ impl Code {
     }
 
     /// `ext(p)` for every GPU-eligible predicate, by name.
-    pub fn extensions(&self) -> BTreeMap<Symbol, Arc<Vec<Vec<Term>>>> {
+    pub fn extensions(&self) -> Extensions {
         self.preds.iter().filter_map(|p| Some((p.name.clone(), p.ext.clone()?))).collect()
     }
 
@@ -832,7 +832,7 @@ impl Compiler<'_> {
 
 /// Compiles a program. `extensions` gives `ext(p)` for the GPU-eligible predicates
 /// (`tabled.rs`). The program must be well-typed; an ill-formed one may be refused here.
-pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>) -> Result<Code, String> {
+pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, String> {
     let code = Code {
         terms: Vec::new(),
         goals: vec![CGoal::True, CGoal::Answered],
@@ -886,7 +886,7 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
             name: p.clone(),
             arity: sig.params.len() as u32,
             body,
-            ext: extensions.remove(p).map(Arc::new),
+            ext: extensions.remove(p),
         });
     }
 

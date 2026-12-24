@@ -788,7 +788,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                     let evaluation = streamlog_devices::extensions(device, &rules)?;
                     *shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(crate::plan::report(prog, root, &rules, &origins, &evaluation, device));
-                    Ok(evaluation.ext)
+                    Ok(evaluation)
                 })
             });
             if let Some(text) = shown.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
@@ -804,9 +804,8 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
                 out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
                 return EX_UNAVAILABLE;
             }
-            let on_device = streamlog_pim::load_with(prog, &|rules| {
-                streamlog_devices::extensions(device, rules).map(|evaluation| evaluation.ext)
-            });
+            let on_device =
+                streamlog_pim::load_with(prog, &|rules| streamlog_devices::extensions(device, rules));
             on_device.or_else(|why| {
                 out.diagnostic(&format!(
                     "streamlog: the device `{device}` did not compute the extensions ({why}); they were \

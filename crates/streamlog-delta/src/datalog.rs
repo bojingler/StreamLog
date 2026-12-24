@@ -74,7 +74,8 @@ use crate::device::{
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
 };
 use crate::pace::{Journey, Pace, Work, soonest};
-use crate::request::tuple_cmp;
+use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -459,6 +460,7 @@ fn int_of(code: u32) -> Term {
 
 /// Codes and constants of one evaluation, or of one store: the dictionary of the ranks, and
 /// the numbers.
+#[derive(Clone)]
 pub(crate) struct Coding {
     pub(crate) dictionary: Arc<Dictionary>,
 }
@@ -472,11 +474,16 @@ impl Coding {
         }
     }
 
+    /// Whether the codes of the other are the codes of this one.
+    pub(crate) fn same_as(&self, other: &Coding) -> bool {
+        Arc::ptr_eq(&self.dictionary, &other.dictionary)
+    }
+
     /// The constant of a code in a column of the kind, if the code is one.
-    pub(crate) fn constant(&self, kind: Kind, code: u32) -> Option<Term> {
+    pub(crate) fn read(&self, kind: Kind, code: u32) -> Option<Cow<'_, Term>> {
         match kind {
-            Kind::Rank => self.dictionary.constant(code).cloned(),
-            Kind::Int if code != NONE => Some(int_of(code)),
+            Kind::Rank => self.dictionary.constant(code).map(Cow::Borrowed),
+            Kind::Int if code != NONE => Some(Cow::Owned(int_of(code))),
             Kind::Int => None,
         }
     }
@@ -767,8 +774,11 @@ impl<D: Device> Clone for Table<D> {
 /// What an evaluation on a device gives.
 #[derive(Clone, Debug, Default)]
 pub struct Evaluation {
-    /// The derived predicates with their rows, ascending in the canonical order.
-    pub ext: BTreeMap<Symbol, Vec<Vec<Term>>>,
+    /// The derived predicates with their rows, ascending in the canonical order; as the codes
+    /// that the device gave, all of one dictionary.
+    pub ext: Extensions,
+    /// The tables of the rules, by the same codes.
+    pub tables: Extensions,
     /// The rounds, summed over the components; the last round of each added nothing.
     pub rounds: usize,
     /// The head rows that the rules derived, before the ones already known were removed:
@@ -776,6 +786,13 @@ pub struct Evaluation {
     pub inferences: u64,
     /// What each component did, in the order they were evaluated (`streamlog plan`).
     pub components: Vec<ComponentReport>,
+}
+
+impl Evaluation {
+    /// The rows of the derived predicates, as terms.
+    pub fn rows(&self) -> BTreeMap<Symbol, Vec<Vec<Term>>> {
+        self.ext.iter().map(|(p, t)| (p.clone(), t.rows())).collect()
+    }
 }
 
 /// Two evaluations are equal if they computed the same relations in the same rounds with
@@ -1634,19 +1651,27 @@ pub fn evaluate_placed(
         Ok(())
     };
     let on = Setting { sites, dense, limit };
+    let coded = |p: &Symbol, table: &Coded| -> Res<Tuples> {
+        let (stride, coding) = (table.rows, coding.clone());
+        let table = table.data.clone();
+        Tuples::of_codes(Codes { table, stride, from: 0, rows: stride, kinds: kinds(rules, p), coding })
+            .map_err(|wrong| match wrong {
+                Wrong::NoCode(_) => format!("the device returned a number that is no code in `{p}`"),
+                Wrong::Order => format!("the device returned the rows of `{p}` out of order"),
+            })
+    };
+    let given: Extensions =
+        tables.iter().map(|(p, table)| Ok((p.clone(), coded(p, table)?))).collect::<Res<_>>()?;
     let mut evaluation = run(&on, rules, &coding, &mut tables, &wanted, &mut done)?;
+    evaluation.tables = given;
     for (p, site) in owner {
         let table = match tables.remove(&p) {
             Some(table) => table,
             None => Arc::new(sites[site].0.download(&p)?),
         };
-        // Before the rows of terms are made, which take more memory than the table.
-        for site in sites {
-            site.0.release(&p);
-            site.0.rest();
-        }
-        let rows = decode(&table, &coding, &kinds(rules, &p), &p)?;
-        evaluation.ext.insert(p, rows);
+        sites.iter().for_each(|site| site.0.release(&p));
+        let tuples = coded(&p, &table)?;
+        evaluation.ext.insert(p, tuples);
     }
     Ok(evaluation)
 }
@@ -1792,7 +1817,7 @@ fn code_tables(rules: &Rules, coding: &Coding, limit: usize) -> Res<BTreeMap<Sym
                 data[(1 + j) * n + i] = *code;
             }
         }
-        host.insert(p.clone(), Arc::new(Coded { data, rows: n, cols: 1 + arity }));
+        host.insert(p.clone(), Arc::new(Coded { data: Arc::new(data), rows: n, cols: 1 + arity }));
     }
     Ok(host)
 }
@@ -2003,80 +2028,6 @@ fn run(
     Ok(evaluation)
 }
 
-/// The rows of a table as terms, in its order. A large table is decoded in parts on as many
-/// threads as the machine has: on one, turning codes back into terms took a third of the
-/// time of a large evaluation on many cores. Every part writes its rows where they belong. A
-/// number that is no code is reported before a row out of order.
-fn decode(t: &Coded, coding: &Coding, kinds: &[Kind], p: &Symbol) -> Res<Vec<Vec<Term>>> {
-    /// The fewest rows a part of the decoding is given.
-    const PART: usize = 1 << 16;
-    // Whether the codes of row `i` are above those of the row before it. They ascend as the
-    // constants do, so this is the order of the rows themselves.
-    let above = |i: usize| {
-        let mut columns = (1..t.cols).map(|j| (t.data[j * t.rows + i - 1], t.data[j * t.rows + i]));
-        columns.find(|(x, y)| x != y).is_some_and(|(x, y)| x < y)
-    };
-    // Writes the rows from `start` on into `out`, and says whether each is above the one before.
-    let part = |start: usize, out: &mut [Vec<Term>]| -> Res<bool> {
-        let mut ascending = true;
-        for (i, row) in (start..).zip(out) {
-            row.reserve_exact(t.cols.saturating_sub(1));
-            for j in 1..t.cols {
-                let kind = kinds.get(j - 1);
-                let constant = kind.and_then(|kind| coding.constant(*kind, t.data[j * t.rows + i]));
-                row.push(
-                    constant
-                        .ok_or_else(|| format!("the device returned a number that is no code in `{p}`"))?,
-                );
-            }
-            ascending &= i == 0 || above(i);
-        }
-        Ok(ascending)
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(t.rows / PART).max(1);
-    let size = t.rows.div_ceil(threads).max(1);
-    let mut rows: Vec<Vec<Term>> = vec![Vec::new(); t.rows];
-    let parts: Vec<Res<bool>> = if threads == 1 {
-        vec![part(0, &mut rows)]
-    } else {
-        std::thread::scope(|s| {
-            let part = &part;
-            let mut pieces = rows.chunks_mut(size).enumerate();
-            let first = pieces.next();
-            // glibc makes room for a new thread's small blocks 4 KiB at a time, each time by a
-            // call of the system under a lock that all threads share: 155,000 calls for five
-            // million rows, and more time in the system than in the program. A block as large as
-            // all rows of the part, taken and returned first, makes that room at once.
-            let room = move |rows: usize| {
-                const HEAD: usize = 2 * size_of::<usize>();
-                let row = t.cols.saturating_sub(1) * size_of::<Term>() + HEAD;
-                drop(std::hint::black_box(Vec::<u8>::with_capacity(rows * row)));
-            };
-            let others: Vec<_> = pieces
-                .map(|(k, out)| {
-                    s.spawn(move || {
-                        room(out.len());
-                        part(k * size, out)
-                    })
-                })
-                .collect();
-            let mut parts: Vec<Res<bool>> = first.map(|(_, out)| part(0, out)).into_iter().collect();
-            for handle in others {
-                parts.push(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
-            }
-            parts
-        })
-    };
-    let mut ascending = true;
-    for part in parts {
-        ascending &= part?;
-    }
-    if !ascending {
-        return Err(format!("the device returned the rows of `{p}` out of order"));
-    }
-    Ok(rows)
-}
-
 /// Whether a table of `rows` rows and `cols` columns may be put on a device.
 fn fits(rows: usize, cols: usize, limit: usize) -> Res<()> {
     if rows > limit || rows.saturating_mul(cols) as u64 >= u64::from(u32::MAX) {
@@ -2087,7 +2038,7 @@ fn fits(rows: usize, cols: usize, limit: usize) -> Res<()> {
 
 /// A table on the host, laid out as on a device: column by column, the zeros first.
 struct Coded {
-    data: Vec<u32>,
+    data: Arc<Vec<u32>>,
     rows: usize,
     cols: usize,
 }
@@ -2098,8 +2049,6 @@ trait Place: Sync {
     fn holds(&self, p: &Symbol) -> bool;
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()>;
     fn download(&self, p: &Symbol) -> Res<Coded>;
-    /// The components are evaluated ([`Device::rest`]).
-    fn rest(&self);
     /// Gives the relation back, if it is held here.
     fn release(&self, p: &Symbol);
     /// Evaluates a component on the tables held here, from its beginning or from where it was
@@ -2242,10 +2191,6 @@ impl<P: Place> Place for &P {
         (**self).download(p)
     }
 
-    fn rest(&self) {
-        (**self).rest()
-    }
-
     fn release(&self, p: &Symbol) {
         (**self).release(p)
     }
@@ -2269,11 +2214,7 @@ impl<D: Device> Place for Held<'_, D> {
     fn download(&self, p: &Symbol) -> Res<Coded> {
         let t = self.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
         let data = self.device.download(&t.data, t.rows * t.cols)?;
-        Ok(Coded { data, rows: t.rows, cols: t.cols })
-    }
-
-    fn rest(&self) {
-        self.device.rest();
+        Ok(Coded { data: Arc::new(data), rows: t.rows, cols: t.cols })
     }
 
     fn release(&self, p: &Symbol) {
@@ -2508,7 +2449,11 @@ fn component<D: Device>(
         let held = full.values().chain(delta.values()).map(|t| t.rows * t.cols).sum();
         if !stays((run.inferences - inferences_before) as usize, held) {
             let fetched = |t: &Table<D>| -> Res<Coded> {
-                Ok(Coded { data: device.download(&t.data, t.rows * t.cols)?, rows: t.rows, cols: t.cols })
+                Ok(Coded {
+                    data: Arc::new(device.download(&t.data, t.rows * t.cols)?),
+                    rows: t.rows,
+                    cols: t.cols,
+                })
             };
             let relations = preds
                 .iter()
@@ -2824,51 +2769,4 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
     });
     all.sort_unstable_by_key(|(k, _)| *k);
     all.into_iter().map(|(_, r)| r).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decoded_rows_are_in_place_and_faults_are_found_in_every_part() {
-        let int = |n: i64| Term::Int(Integer::from(n));
-        // Enough rows for two parts at least; a rank of ten and a number.
-        let rows = 3 << 16;
-        let constants: Vec<Vec<Term>> = (0..10).map(|n| vec![Term::Str(format!("c{n}").into())]).collect();
-        let coding = Coding { dictionary: Arc::new(Dictionary::of(constants.iter()).unwrap()) };
-        let kinds = [Kind::Rank, Kind::Int];
-        let number = |i: usize| i as i64 * 3 - 100_000;
-        let mut data = vec![0; 3 * rows];
-        for i in 0..rows {
-            data[rows + i] = (i * 10 / rows) as u32;
-            data[2 * rows + i] = int_code(&int(number(i))).unwrap().unwrap();
-        }
-        let p = Symbol::new("p");
-        let decoded =
-            |data: &[u32]| decode(&Coded { data: data.to_vec(), rows, cols: 3 }, &coding, &kinds, &p);
-        let found = decoded(&data).unwrap();
-        assert_eq!(found.len(), rows);
-        for (i, row) in found.iter().enumerate() {
-            assert_eq!(row[..], [constants[i * 10 / rows][0].clone(), int(number(i))], "row {i}");
-        }
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rows >> 16);
-        let part = rows.div_ceil(threads);
-        for at in [1, part - 1, part, part + 1, rows - 1].into_iter().filter(|at| *at < rows) {
-            // A row that is there twice, one below the one before it, and a number that is no code.
-            let mut twice = data.clone();
-            twice[rows + at] = twice[rows + at - 1];
-            twice[2 * rows + at] = twice[2 * rows + at - 1];
-            assert!(decoded(&twice).unwrap_err().contains("out of order"), "row {at} twice");
-            let mut below = data.clone();
-            below[rows + at - 1] = 9;
-            below[rows + at] = 8;
-            assert!(decoded(&below).unwrap_err().contains("out of order"), "row {at} below");
-            below[rows + at] = 10;
-            assert!(decoded(&below).unwrap_err().contains("no code"), "row {at} without a code");
-        }
-        // No column: one row, the empty one.
-        let unit = Coded { data: vec![0], rows: 1, cols: 1 };
-        assert_eq!(decode(&unit, &coding, &[], &p), Ok(vec![vec![]]));
-    }
 }

@@ -206,8 +206,7 @@ impl streamlog_pim::Engine for Misrouting {
             0 => answers.reverse(),
             1 => answers = vec![answers.first().cloned().unwrap_or_default(); answers.len()],
             _ => {
-                let all: Vec<Vec<streamlog_core::Term>> =
-                    answers.iter().flat_map(|a| a.rows.clone()).collect();
+                let all: Vec<Vec<streamlog_core::Term>> = answers.iter().flat_map(|a| a.rows()).collect();
                 answers = vec![streamlog_delta::Answer::from_rows(all); answers.len()];
             }
         }

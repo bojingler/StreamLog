@@ -21,7 +21,8 @@ use streamlog_check::gpu_eligible;
 use streamlog_core::{
     AggKind, Goal, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin, canon_cmp,
 };
-use streamlog_delta::datalog::{Aggregate, Atom, Rule, Rules, Slot, computed_of};
+use streamlog_delta::Extensions;
+use streamlog_delta::datalog::{Aggregate, Atom, Evaluation, Rule, Rules, Slot, computed_of};
 use streamlog_delta::device::{COUNT, GREATEST, LEAST, SUM};
 
 type Rows = BTreeSet<Vec<Term>>;
@@ -492,15 +493,11 @@ pub fn extensions_from(
     Ok(out)
 }
 
-/// `ext(p)` for every GPU-eligible predicate the rules have: their tables (the predicates
-/// computed on the CPU among them) and the derived predicates with the rows given, from
-/// an evaluation of these rules.
-pub fn extensions_of(
-    rules: Rules,
-    derived_rows: BTreeMap<Symbol, Vec<Vec<Term>>>,
-) -> BTreeMap<Symbol, Vec<Vec<Term>>> {
-    let mut out = rules.tables;
-    out.extend(derived_rows);
+/// `ext(p)` for every GPU-eligible predicate that the rules of an evaluation have: their tables
+/// (the predicates computed on the CPU among them) and the derived predicates.
+pub fn extensions_of(evaluation: Evaluation) -> Extensions {
+    let mut out = evaluation.tables;
+    out.extend(evaluation.ext);
     out
 }
 

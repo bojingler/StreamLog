@@ -47,17 +47,14 @@
 //! other. Each
 //! time is the median of the runs. The command measures; it asserts nothing about speed.
 
-use std::collections::BTreeMap;
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use streamlog_check::check_program;
 use streamlog_core::{Label, Outcome, Symbol};
 use streamlog_delta::conformance::{Rng, constant};
 use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
-use streamlog_delta::engine::Rows;
-use streamlog_delta::{Arg, Engine, Request};
+use streamlog_delta::{Answer, Arg, Engine, Request, Tuples};
 use streamlog_pim::{Config, Event};
 use streamlog_syntax::{Syntax, load};
 
@@ -528,7 +525,7 @@ fn bottom_up(options: &Options) -> Result<(), String> {
             let started = Instant::now();
             let found = streamlog_devices::extensions(device, &rules)?;
             times.push(started.elapsed().as_secs_f64());
-            shape = (found.ext.values().map(Vec::len).sum::<usize>(), found.rounds, found.inferences);
+            shape = (found.ext.values().map(Tuples::len).sum::<usize>(), found.rounds, found.inferences);
             // Every device must compute the same relation in the same way.
             match &reference {
                 None => reference = Some(found),
@@ -662,7 +659,7 @@ fn dense(options: &Options) -> Result<(), String> {
                 let products = took.map(|d| format!("   products on {}", d.products)).unwrap_or_default();
                 println!(
                     "  {graph:<7} {n:>6} {plan:<12} {:>12} {:>7} {:>16} {seconds:>9.3} {rounds_seconds:>9.3} {:>11}{products}",
-                    grouped(found.ext.values().map(Vec::len).sum::<usize>() as u64),
+                    grouped(found.ext.values().map(Tuples::len).sum::<usize>() as u64),
                     found.rounds,
                     grouped(found.inferences),
                     rate(found.inferences, seconds),
@@ -680,7 +677,7 @@ fn batches(options: &Options) -> Result<(), String> {
     let found = datalog::evaluate(&streamlog_devices::cores(), &closure(options.nodes, options.edges, 1))?;
     let path = Symbol::new("path");
     let rows = found.ext[&path].len();
-    let ext: BTreeMap<Symbol, Rows> = found.ext.into_iter().map(|(p, rows)| (p, Arc::new(rows))).collect();
+    let ext = found.ext;
     let rng = &mut Rng::new(0xba7c);
     let request = |k: usize| Request {
         pred: path.clone(),
@@ -725,6 +722,16 @@ fn batches(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads an answer as the task that asked for it does; how many rows it has.
+fn read(answer: &Answer) -> usize {
+    for i in 0..answer.len() {
+        for w in 0..answer.width(i) {
+            std::hint::black_box(answer.constant(i, w).into_owned());
+        }
+    }
+    answer.len()
+}
+
 /// The batches a thread evaluated: each by its number, with the rows of each answer.
 type Done = Vec<(usize, Vec<usize>)>;
 
@@ -741,7 +748,7 @@ fn in_flight(engine: &dyn Engine, batches: &[Vec<Request>], n: usize) -> Result<
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(batch) = batches.get(i) else { return Ok(done) };
                         let answers = engine.evaluate(batch)?;
-                        done.push((i, answers.iter().map(|a| a.rows.len()).collect()));
+                        done.push((i, answers.iter().map(read).collect()));
                     }
                 })
             })

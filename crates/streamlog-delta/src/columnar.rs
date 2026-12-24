@@ -36,6 +36,7 @@ use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME};
 use crate::engine::{Cache, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
+use crate::tuples::{Codes, Extensions, Tuples, Wrong};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -181,9 +182,42 @@ struct Store<B> {
 }
 
 impl<B> Store<B> {
-    /// The relations `ext`, coded by one dictionary and uploaded as one buffer.
-    fn new<D: Device<Buffer = B>>(device: &D, ext: &BTreeMap<Symbol, Rows>) -> Result<Store<B>, String> {
-        let dictionary = Dictionary::of(ext.values().flat_map(|rows| rows.iter()))?;
+    /// The relations `ext`, by the codes of one dictionary, uploaded as one buffer: the codes that
+    /// the evaluation at load gave them, or else a dictionary made for them.
+    fn new<D: Device<Buffer = B>>(device: &D, ext: &Extensions) -> Result<Store<B>, String> {
+        let coded: Option<Vec<(&Symbol, &Codes)>> = ext.iter().map(|(p, t)| Some((p, t.codes()?))).collect();
+        match coded.as_deref() {
+            Some([first, others @ ..])
+                if others.iter().all(|(_, codes)| codes.coding.same_as(&first.1.coding)) =>
+            {
+                Store::of_codes(device, coded.as_deref().unwrap_or_default(), &first.1.coding)
+            }
+            _ => Store::of_terms(device, &ext.iter().map(|(p, t)| (p, t.terms())).collect::<Vec<_>>()),
+        }
+    }
+
+    /// The store of relations whose codes are of one dictionary.
+    fn of_codes<D: Device<Buffer = B>>(
+        device: &D,
+        ext: &[(&Symbol, &Codes)],
+        coding: &Coding,
+    ) -> Result<Store<B>, String> {
+        let elements: usize = ext.iter().map(|(_, codes)| codes.rows * codes.kinds.len()).sum();
+        let mut store: Vec<u32> = Vec::with_capacity(elements);
+        let mut relations = BTreeMap::new();
+        for (name, codes) in ext {
+            let at = store.len();
+            (0..codes.kinds.len()).for_each(|w| store.extend_from_slice(codes.column(w)));
+            let first = if codes.kinds.is_empty() { Vec::new() } else { codes.column(0).to_vec() };
+            let relation = Relation { at, rows: codes.rows, kinds: codes.kinds.clone(), first: first.into() };
+            relations.insert((*name).clone(), relation);
+        }
+        Store::uploaded(device, coding.clone(), relations, &store)
+    }
+
+    /// The store of relations given as rows of terms.
+    fn of_terms<D: Device<Buffer = B>>(device: &D, ext: &[(&Symbol, Rows)]) -> Result<Store<B>, String> {
+        let dictionary = Dictionary::of(ext.iter().flat_map(|(_, rows)| rows.iter()))?;
         let mut store: Vec<u32> = Vec::new();
         let mut relations = BTreeMap::new();
         for (name, rows) in ext {
@@ -202,13 +236,22 @@ impl<B> Store<B> {
                 return Err(format!("the rows of `{name}` do not ascend"));
             }
             let kinds = vec![Kind::Rank; arity];
-            relations.insert(name.clone(), Relation { at, rows: rows.len(), kinds, first: first.into() });
+            let relation = Relation { at, rows: rows.len(), kinds, first: first.into() };
+            relations.insert((*name).clone(), relation);
         }
+        Store::uploaded(device, Coding { dictionary: Arc::new(dictionary) }, relations, &store)
+    }
+
+    fn uploaded<D: Device<Buffer = B>>(
+        device: &D,
+        coding: Coding,
+        relations: BTreeMap<Symbol, Relation>,
+        store: &[u32],
+    ) -> Result<Store<B>, String> {
         if store.len() as u64 >= u64::from(NONE) {
             return Err("the relations do not fit in one buffer".into());
         }
-        let buffer = Arc::new(device.upload(&store)?);
-        Ok(Store { coding: Coding { dictionary: Arc::new(dictionary) }, relations, buffer, columns: None })
+        Ok(Store { coding, relations, buffer: Arc::new(device.upload(store)?), columns: None })
     }
 
     /// The store of the relation `p` as an evaluation left it on the device: its columns are
@@ -289,7 +332,7 @@ impl Plan {
 
 impl<D: Device> ColumnEngine<D> {
     /// `ext` maps every GPU-eligible predicate to its extension: distinct rows, ascending.
-    pub fn new(device: D, ext: &BTreeMap<Symbol, Rows>) -> Result<ColumnEngine<D>, String> {
+    pub fn new(device: D, ext: &Extensions) -> Result<ColumnEngine<D>, String> {
         let load = Store::new(&device, ext)?;
         Ok(ColumnEngine {
             device,
@@ -383,7 +426,8 @@ impl<D: Device> ColumnEngine<D> {
             let Some((InstanceRules { rules, made, given: names }, given)) = planned else {
                 self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
                 let rows = instances.rows(p, &inst.1)?;
-                let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
+                let store =
+                    Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), Tuples::from(rows))]))?);
                 claim.keep(inst, store.clone(), None);
                 return Ok(store);
             };
@@ -557,23 +601,31 @@ impl<D: Device> ColumnEngine<D> {
         }
         // The rows arrive sorted by request and then by their columns, which is the
         // canonical order of the projected tuples.
-        for u in 0..distinct {
-            let Some(s) = sent.get(data[u] as usize) else {
-                return Err(format!("the device returned a row for request {}, which was not sent", data[u]));
+        let table = Arc::new(data);
+        let mut from = 0;
+        for of_one in table[..distinct].chunk_by(|a, b| a == b) {
+            let Some(s) = sent.get(of_one[0] as usize) else {
+                return Err(format!(
+                    "the device returned a row for request {}, which was not sent",
+                    of_one[0]
+                ));
             };
-            let mut row = Vec::with_capacity(s.width);
-            for w in 0..s.width {
-                let code = data[(1 + w) * distinct + u];
-                let Some(c) = store.coding.constant(s.kinds[w], code) else {
-                    return Err(format!("the device returned {code}, which is no code"));
-                };
-                row.push(c);
-            }
-            let rows = &mut answers[s.slot].rows;
-            if rows.last().is_some_and(|last| crate::request::tuple_cmp(last, &row) != Ordering::Less) {
+            if !answers[s.slot].is_empty() {
                 return Err("the device returned rows that do not ascend".into());
             }
-            rows.push(row);
+            let codes = Codes {
+                table: table.clone(),
+                stride: distinct,
+                from,
+                rows: of_one.len(),
+                kinds: s.kinds.clone(),
+                coding: store.coding.clone(),
+            };
+            answers[s.slot] = Answer::of_codes(codes).map_err(|wrong| match wrong {
+                Wrong::NoCode(code) => format!("the device returned {code}, which is no code"),
+                Wrong::Order => "the device returned rows that do not ascend".into(),
+            })?;
+            from += of_one.len();
         }
         Ok(())
     }

@@ -553,7 +553,7 @@ fn ext_is_the_relation_the_reference_computes() {
         }
         let by_definition = streamlog_delta::datalog::naive(&rules).unwrap();
         let on_device = streamlog_delta::datalog::evaluate(&streamlog_delta::Cpu, &rules).unwrap();
-        assert_eq!(on_device.ext, by_definition, "seed {seed}\n{src}");
+        assert_eq!(on_device.rows(), by_definition, "seed {seed}\n{src}");
         assert!(!by_definition.is_empty(), "seed {seed}: no derived predicate\n{src}");
         for (p, rows) in &by_definition {
             assert_eq!(rows, &extensions[p], "seed {seed}: ext({p}) of the rules differs\n{src}");

@@ -99,9 +99,9 @@ impl Marks {
             self.term(t);
         }
         if let Some(answer) = &task.delivered {
-            for row in &answer.rows {
-                for t in row {
-                    self.term(t);
+            for i in 0..answer.len() {
+                for w in 0..answer.width(i) {
+                    self.term(&answer.constant(i, w));
                 }
             }
         }

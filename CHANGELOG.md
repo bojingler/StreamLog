@@ -38,7 +38,17 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   an evaluation or a batch ends. Steps are cut by the work they do, so that short ones no longer wake every thread, and
   on Linux the threads that turn a large result into terms ask for their memory at once. On a Threadripper with 128
   threads, in use by others, a closure of 5.1 million rows took 0.50 s instead of 1.07, and one of 20.4 million on 64 threads 1.7
-  instead of 4.3. Batches gained little: most of their time is spent beside the device.
+  instead of 4.3.
+- **What a bulk evaluation computes stays in codes until a task reads it.** The extensions of the load were turned into terms,
+  coded again for the device and once more for the CPU, and every answer of a batch was turned into terms by one
+  thread. Now the engine of the batches takes the codes of the evaluation, and each task reads the constants of its own
+  answer. `tabled all` finds the rows that have the constants of its question by binary search in their codes, where it
+  tried every row of the relation. A program of 2,500 questions about a closure of 5 million rows, on a Threadripper in use by
+  others: under `--device cores` 0.4 s instead of 6.8, `cuda` 0.6 instead of 6.7, `cpu` 5.3 instead of 11.4, and with
+  `tabled all` 0.8 instead of 7.6, with a sixth to a quarter of the memory.
+- **`streamlog_pim::load_with` takes the evaluation as it is** (Rust hosts): `|rules| streamlog_devices::extensions(name, rules)`, without
+  `.map(|e| e.ext)`. `Code::extensions` gives `streamlog_delta::Extensions`, whose relations are `Tuples`: `rows()` makes
+  terms of them.
 - **Relation instances share what they compute on a device.** Under `--device`, a closure that several questions read is
   computed once, stays on the device as codes for as long as its sets are alive, and is read there by the next question. An evaluation
   gives its buffers back as soon as they are read. An instance is computed outside the lock of what is kept, so that a query of

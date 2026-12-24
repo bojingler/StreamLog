@@ -21,7 +21,7 @@ fn rows() -> Vec<Vec<Term>> {
 
 fn engine() -> Arc<dyn Engine> {
     let ext =
-        BTreeMap::from([(Symbol::new("edge"), Arc::new(rows())), (Symbol::new("none"), Arc::new(vec![]))]);
+        BTreeMap::from([(Symbol::new("edge"), rows().into()), (Symbol::new("none"), Default::default())]);
     Arc::new(RowEngine::new(ext))
 }
 
@@ -31,7 +31,7 @@ fn from(i: u32) -> Request {
 }
 
 fn targets(a: &Answer) -> Vec<Term> {
-    a.rows.iter().map(|r| r[0].clone()).collect()
+    a.rows().iter().map(|r| r[0].clone()).collect()
 }
 
 type Inbox = Receiver<(u32, Delivery)>;
@@ -64,9 +64,9 @@ fn the_definition_of_an_answer() {
     let req = |args: Vec<Arg>, project: Vec<usize>| Request { pred: Symbol::new("edge"), args, project };
     // Selection by a constant.
     assert_eq!(targets(&answer(&from(0), &edge)), vec![k(1), k(2)]);
-    assert!(answer(&from(3), &edge).rows.is_empty());
+    assert!(answer(&from(3), &edge).is_empty());
     // A repeated variable selects the rows with equal components: none in `edge`.
-    assert!(answer(&req(vec![Arg::Var(0), Arg::Var(0)], vec![0]), &edge).rows.is_empty());
+    assert!(answer(&req(vec![Arg::Var(0), Arg::Var(0)], vec![0]), &edge).is_empty());
     let looped = vec![vec![k(0), k(0)], vec![k(0), k(1)], vec![k(1), k(1)]];
     assert_eq!(targets(&answer(&req(vec![Arg::Var(0), Arg::Var(0)], vec![0]), &looped)), vec![k(0), k(1)]);
     // Duplicate projections give one row; the rows are in canonical order.
@@ -79,19 +79,19 @@ fn the_definition_of_an_answer() {
         vec![k(1), k(2), k(3)]
     );
     // Nothing projected: one empty row if a row matched, none otherwise.
-    assert_eq!(answer(&req(vec![Arg::Var(0), Arg::Var(1)], vec![]), &edge).rows, vec![Vec::<Term>::new()]);
-    assert!(answer(&req(vec![Arg::Const(k(3)), Arg::Var(1)], vec![]), &edge).rows.is_empty());
+    assert_eq!(answer(&req(vec![Arg::Var(0), Arg::Var(1)], vec![]), &edge).rows(), vec![Vec::<Term>::new()]);
+    assert!(answer(&req(vec![Arg::Const(k(3)), Arg::Var(1)], vec![]), &edge).is_empty());
     // An argument that no constant unifies with.
     let void = req(vec![Arg::Void, Arg::Var(1)], vec![1]);
-    assert!(void.is_void() && answer(&void, &edge).rows.is_empty());
+    assert!(void.is_void() && answer(&void, &edge).is_empty());
     // Both columns, in the order of the columns.
     let all = answer(&req(vec![Arg::Var(0), Arg::Var(1)], vec![0, 1]), &edge);
-    assert_eq!(all.rows, edge);
+    assert_eq!(all.rows(), edge);
     // An answer is a set whatever order the rows come in.
     let mut shuffled = edge.clone();
     shuffled.reverse();
     shuffled.push(edge[1].clone());
-    assert_eq!(Answer::from_rows(shuffled).rows, edge);
+    assert_eq!(Answer::from_rows(shuffled).rows(), edge);
 }
 
 #[test]

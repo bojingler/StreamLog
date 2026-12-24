@@ -31,13 +31,12 @@ pub mod opencl;
 pub mod pool;
 pub mod xpu;
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use streamlog_core::Symbol;
+use streamlog_delta::Extensions;
 use streamlog_delta::conformance::{self, constant};
 use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
-use streamlog_delta::engine::Rows;
 use streamlog_delta::{
     Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
     Request, RowEngine, WithProduct, Work,
@@ -223,13 +222,13 @@ pub fn xpu_batches() -> &'static Fit {
         // Two keys with `m` rows each, for every size a relation.
         let sizes = [4, 128, 2048];
         let of = |m: usize| Symbol::new(&format!("r{m}"));
-        let ext: BTreeMap<Symbol, Rows> = sizes
+        let ext: Extensions = sizes
             .iter()
             .map(|&m| {
                 let mut rows: Vec<_> =
                     (0..2 * m).map(|i| vec![constant(i / m), constant(2 + i % m)]).collect();
                 rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
-                (of(m), Arc::new(rows))
+                (of(m), rows.into())
             })
             .collect();
         let found = |m| -> Vec<Request> {
@@ -277,7 +276,7 @@ pub fn xpu_dense() -> Vec<&'static str> {
 /// beginning; the others are opened and measured when a batch is large enough for them, and
 /// each gets the extensions, as `cores` has coded them, once that pays.
 pub fn xpu_engine(
-    ext: &BTreeMap<Symbol, Rows>,
+    ext: &Extensions,
     instances: Option<Arc<dyn Instances>>,
     route: xpu::Route,
 ) -> Result<xpu::Xpu, String> {
@@ -286,7 +285,7 @@ pub fn xpu_engine(
     }
     let first = ready(ColumnEngine::new(cores(), ext)?, instances.clone());
     let coded = first.clone();
-    let elements: usize = ext.values().map(|rows| rows.len() * rows.first().map_or(0, Vec::len)).sum();
+    let elements: usize = ext.values().map(|t| t.len() * t.columns().unwrap_or(0)).sum();
     let members = move || {
         let fetched = xpu_batches().members.first().map_or(0.0, |m| m.pace.carries(elements));
         let member = |Measured { name, pace, .. }: &Measured| {
@@ -400,7 +399,7 @@ pub fn cores() -> Cores {
 /// are computed on the CPU (`rows` takes them all).
 pub fn engine(
     name: &str,
-    ext: &BTreeMap<Symbol, Rows>,
+    ext: &Extensions,
     instances: Option<Arc<dyn Instances>>,
 ) -> Result<Arc<dyn Engine>, String> {
     let i = instances.clone();
@@ -430,7 +429,11 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
     }
     match name {
         "cpu" => datalog::evaluate(&Cpu, rules),
-        "rows" => datalog::naive(rules).map(|ext| Evaluation { ext, ..Evaluation::default() }),
+        "rows" => datalog::naive(rules).map(|ext| Evaluation {
+            ext: ext.into_iter().map(|(p, rows)| (p, rows.into())).collect(),
+            tables: rules.tables.iter().map(|(p, rows)| (p.clone(), rows.clone().into())).collect(),
+            ..Evaluation::default()
+        }),
         "host" => datalog::evaluate(&Parallel(Host), rules),
         "cores" => datalog::evaluate(&cores(), rules),
         "metal" => datalog::evaluate(&metal()?, rules),

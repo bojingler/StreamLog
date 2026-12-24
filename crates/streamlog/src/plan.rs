@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::time::Duration;
 use streamlog_core::{Printer, Program, Style, Symbol};
+use streamlog_delta::Tuples;
 use streamlog_delta::datalog::{Atom, Evaluation, Rules, Slot, computed_of, test_of};
 use streamlog_syntax::QUERY_FILE;
 
@@ -204,7 +205,7 @@ pub fn report(
     };
     let n = evaluation.components.len();
     if n == 0 {
-        let rows: usize = evaluation.ext.values().map(Vec::len).sum();
+        let rows: usize = evaluation.ext.values().map(Tuples::len).sum();
         if evaluation.ext.is_empty() {
             let _ = writeln!(
                 out,
@@ -298,7 +299,7 @@ pub fn report(
         }
         rounds += component.rounds.len();
     }
-    let rows: usize = evaluation.ext.values().map(Vec::len).sum();
+    let rows: usize = evaluation.ext.values().map(Tuples::len).sum();
     let _ = writeln!(
         out,
         "{device}: {n} component{}, {rounds} rounds, {rows} rows derived, {}, {}",

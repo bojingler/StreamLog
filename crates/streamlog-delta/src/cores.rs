@@ -1212,11 +1212,11 @@ mod tests {
             assert!(shelf.spare <= Stock::KEPT, "limit {limit}: {} bytes are kept", shelf.spare);
         }
         let device = Cores::with(3, 1);
-        let ext = [(Symbol::new("e"), Arc::new(numbers))].into_iter().collect();
+        let ext = [(Symbol::new("e"), numbers.into())].into_iter().collect();
         let engine = ColumnEngine::new(device.clone(), &ext).unwrap();
         let all =
             Request { pred: Symbol::new("e"), args: vec![Arg::Var(0), Arg::Var(1)], project: vec![0, 1] };
-        assert_eq!(engine.evaluate(&[all]).unwrap()[0].rows.len(), ROWS);
+        assert_eq!(engine.evaluate(&[all]).unwrap()[0].len(), ROWS);
         let spare = device.stock.lock().spare;
         assert!(spare <= Stock::KEPT, "{spare} bytes are kept after a batch");
     }

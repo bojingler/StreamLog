@@ -50,7 +50,7 @@ The steps are always the same:
    `streamlog_pim::load` elaborates a program that still has notation; the reference
    machine `streamlog_psi` takes only an elaborated one.
 3. **Compile**: `streamlog_pim::load(&prog)` computes `ext(p)` of the eligible predicates and
-   returns the code. `load_with(&prog, &|rules| streamlog_devices::extensions(name, rules).map(|e| e.ext))`
+   returns the code. `load_with(&prog, &|rules| streamlog_devices::extensions(name, rules))`
    computes them on a device instead.
 4. **Start**: `Machine::start(code, config)` with a `Config` (below). The run starts at once,
    on its own worker threads.

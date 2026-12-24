@@ -2791,7 +2791,7 @@ A Rust host uses the runtime without the line protocol, through `streamlog_pim::
 | `streamlog_syntax::excerpt(src, line, col)` | The line of the source with a mark under the column, as the command line shows a message (*Diagnostics*); `program.sources.spot_at(&e.place, e.at.as_ref())` gives where a checker message stands (`e.at` names the node of a body it is about, if any), `program.sources.spot(place)` where a place begins |
 | `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
 | `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
-| `streamlog_pim::load_with(&program, evaluate)` | The same, with `ext(p)` of the derived predicates computed by `evaluate` from the rules of the program: on a device, with `streamlog_devices::extensions(name, rules)` |
+| `streamlog_pim::load_with(&program, evaluate)` | The same, with the rules of the program evaluated by `evaluate`: on a device, with `streamlog_devices::extensions(name, rules)` |
 | `Machine::start(code, config)` | Starts a run under the machine's own scheduler |
 | `wait_event()` | The next visible label `c!v` or `err(e)`, a notice that the state has become quiescent, the outcome, or a stop. Waits for it without limit; after the outcome or a stop nothing more comes |
 | `next_event(timeout)` | The same, or nothing if no event came within the timeout |

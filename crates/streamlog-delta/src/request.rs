@@ -7,8 +7,8 @@
 //! The template itself, the construction of the set and the comparison with the
 //! destination stay with the task, at its commit.
 
-use std::cmp::Ordering;
-use streamlog_core::{Symbol, Term, canon_cmp};
+use crate::tuples::Tuples;
+use streamlog_core::{Symbol, Term};
 
 /// One argument `uⱼ` of the query, under the bindings of the task.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -95,30 +95,11 @@ impl Request {
 /// The answer to a request: the distinct projections of the matching rows, ascending in
 /// the canonical order on tuples. With an empty projection it is one empty row if some
 /// row matched and nothing otherwise.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Answer {
-    pub rows: Vec<Vec<Term>>,
-}
-
-/// The canonical order `≺` on tuples of one length: lexicographic.
-pub fn tuple_cmp(a: &[Term], b: &[Term]) -> Ordering {
-    for (x, y) in a.iter().zip(b) {
-        match canon_cmp(x, y) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-    }
-    a.len().cmp(&b.len())
-}
-
-impl Answer {
-    /// The answer with the given projected rows, in any order and with repetitions.
-    pub fn from_rows(mut rows: Vec<Vec<Term>>) -> Answer {
-        rows.sort_by(|a, b| tuple_cmp(a, b));
-        rows.dedup();
-        Answer { rows }
-    }
-}
+///
+/// The answers of a batch stay as the device gave them, as codes: the task that asked reads the
+/// constants at its commit, on its own worker. A batch of many requests has more constants in
+/// its answers than one thread should make terms of.
+pub type Answer = Tuples;
 
 /// The answer the definition gives, by one pass over the rows of `ext(p)`: the reference
 /// for every engine.

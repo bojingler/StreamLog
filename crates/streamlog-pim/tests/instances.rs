@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use streamlog_core::{Program, Symbol, Term};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::{
-    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instance, InstanceRules, Instances,
-    Parallel, Request, RowEngine, Rows,
+    Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instance, InstanceRules, Instances, Parallel,
+    Request, RowEngine, Rows,
 };
 use streamlog_pim::relations::Relations;
 
@@ -184,7 +184,7 @@ fn compared<D: Device>(device: D, seed: u64) -> [usize; 4] {
             let alone = RowEngine::new(Default::default()).with_instances(Some(Arc::new(relations(&prog))));
             let expected = alone.evaluate(std::slice::from_ref(request)).unwrap().remove(0);
             assert_eq!(*answer, expected, "seed {seed}, step {step}: {request:?}");
-            nonempty += usize::from(!answer.rows.is_empty());
+            nonempty += usize::from(!answer.is_empty());
         }
         // Two graphs, alone (3) and with two graphs, two sets of names and two of numbers each
         // (2 · (2 + 4 + 2)), and what belongs to a set that went since the last instance was
@@ -229,8 +229,7 @@ fn ask(engine: &dyn Engine, pred: &str, sets: &[&Term], columns: usize) -> Vec<V
     let n = sets.len();
     let args = sets.iter().map(|s| Arg::Const((*s).clone())).chain((n..n + columns).map(Arg::Var)).collect();
     let request = Request { pred: Symbol::new(pred), args, project: (n..n + columns).collect() };
-    let Answer { rows } = engine.evaluate(&[request]).unwrap().remove(0);
-    rows
+    engine.evaluate(&[request]).unwrap()[0].rows()
 }
 
 fn chain(prog: &Program, names: &[&str]) -> Term {

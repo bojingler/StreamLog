@@ -45,9 +45,11 @@ primitive works on them as on codes, and a number needs no rank. The numbers fro
 them is evaluated on the CPU instead, with a diagnostic. Columns of every other type,
 `rat` and type parameters among them, hold codes. A variable of a rule takes the kind of
 the columns it occurs in; rules in which it would take both are evaluated on the CPU. The
-batches of `@gpu all` read the extensions of the load as codes, and a relation instance that
-the device computed (below) as it was computed, its columns of numbers included: a request's
-constant is coded by the kind of its column. This is no change to any primitive.
+batches of `@gpu all` read the extensions of the load, and a relation instance that the device
+computed (below), by the codes that they were computed with, their columns of numbers included:
+a request's constant is coded by the kind of its column. Extensions that the CPU computed, as
+rows of terms, get a dictionary of their own, and all their columns hold its codes. This is no
+change to any primitive.
 
 **Buffers.** A buffer is an array of unsigned 32-bit integers that lives on the device.
 Every input and output of a primitive is a buffer or a small scalar. Lengths are below
@@ -277,8 +279,9 @@ The engine builds everything else from these.
 `project` (their request number and projected columns), `sort`, `gather`, `unique`, `scan`,
 `compact`, `gather` (the distinct rows of every request, ascending, because the request
 number is the leading key). One download brings the rows of all requests back; the CPU
-splits them by request and decodes them. It refuses rows for a request it did not send,
-numbers that are no codes, and rows that do not ascend: such a result is a device failure.
+splits them by request. It refuses rows for a request it did not send, numbers that are no
+codes, and rows that do not ascend: such a result is a device failure. The answers stay codes;
+each task reads the constants of its own when it commits.
 
 **`ext(p)` on the device** (`crates/streamlog-delta/src/datalog.rs`). The equations of a
 clause are solved on the CPU, so a rule has atoms of variables and constants only. Every

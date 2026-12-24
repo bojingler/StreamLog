@@ -54,6 +54,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use streamlog_core::{FutState, Label, Program, Symbol, Term};
+use streamlog_delta::datalog::{Evaluation, Rules};
 use streamlog_harness::{Observation, Uncontrolled};
 use sync::Mutex;
 use task::{Mode, Ran, Task};
@@ -172,33 +173,30 @@ pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
         }
         let on_cores = tabled::rules(prog).and_then(|rules| {
             let evaluation = streamlog_delta::datalog::evaluate(&streamlog_delta::Cores::new(), &rules)?;
-            Ok(tabled::extensions_of(rules, evaluation.ext))
+            Ok(tabled::extensions_of(evaluation))
         });
         let extensions = match on_cores {
             Ok(extensions) => extensions,
-            Err(_) => tabled::extensions(prog)?,
+            Err(_) => tabled::extensions(prog)?.into_iter().map(|(p, rows)| (p, rows.into())).collect(),
         };
         Ok(Arc::new(code::compile(prog, extensions)?))
     })
 }
 
-/// As [`load`], with `ext(p)` of the derived predicates computed by `evaluate` from the
-/// rules of the program (`tabled::rules`): on a device, with `streamlog_delta::datalog`.
+/// As [`load`], with the rules of the program (`tabled::rules`) evaluated by `evaluate`: on a
+/// device, with `streamlog_delta::datalog`. What it computes is read as it is, by the codes that the
+/// evaluation gave the constants.
 /// An error of `evaluate` is the error of the load; nothing is computed here instead.
 /// Unlike [`load`], it runs on the caller's stack: for a deeply nested program, call it
 /// inside `streamlog_core::deep`.
 pub fn load_with(
     prog: &Program,
-    evaluate: &dyn Fn(&streamlog_delta::datalog::Rules) -> Result<ExtRows, String>,
+    evaluate: &dyn Fn(&Rules) -> Result<Evaluation, String>,
 ) -> Result<Arc<Code>, String> {
     let rules = tabled::rules(prog)?;
-    let derived = evaluate(&rules)?;
-    let extensions = tabled::extensions_of(rules, derived);
+    let extensions = tabled::extensions_of(evaluate(&rules)?);
     Ok(Arc::new(code::compile(prog, extensions)?))
 }
-
-/// The rows of predicates by name.
-pub type ExtRows = std::collections::BTreeMap<streamlog_core::Symbol, Vec<Vec<streamlog_core::Term>>>;
 
 /// The initial task: the initial process in a frame of its own.
 fn initial_task(rt: &Shared) -> Box<Task> {

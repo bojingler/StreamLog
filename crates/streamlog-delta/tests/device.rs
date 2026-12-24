@@ -10,7 +10,7 @@ use streamlog_delta::device::{
     ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
 };
 use streamlog_delta::{
-    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Pace, Request, RowEngine, Work,
+    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Extensions, Pace, Request, RowEngine, Tuples, Work,
 };
 
 #[test]
@@ -52,14 +52,14 @@ fn the_primitives_of_the_reference_device() {
 }
 
 /// `edge` and `rel` of the fixture of §5.1, with `a, b, c, d` as the constants 0 to 3.
-fn fixture() -> BTreeMap<Symbol, Arc<Vec<Vec<streamlog_core::Term>>>> {
+fn fixture() -> Extensions {
     let rows = |pairs: &[(usize, usize)]| {
-        Arc::new(pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect())
+        Tuples::from(pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect::<Vec<_>>())
     };
     BTreeMap::from([
         (Symbol::new("edge"), rows(&[(0, 1), (0, 2), (1, 2), (2, 3)])),
         (Symbol::new("rel"), rows(&[(0, 0), (0, 1), (1, 1), (2, 3)])),
-        (Symbol::new("nos"), Arc::new(vec![])),
+        (Symbol::new("nos"), Tuples::default()),
     ])
 }
 
@@ -86,15 +86,15 @@ fn a_batch_on_the_reference_device() {
     ];
     let k = |i: usize| vec![constant(i)];
     let expected = vec![
-        Answer { rows: vec![k(1), k(2)] },
-        Answer { rows: vec![k(0), k(1)] },
-        Answer { rows: vec![k(0), k(1), k(2)] },
-        Answer { rows: vec![vec![]] },
+        Answer::from_rows(vec![k(1), k(2)]),
+        Answer::from_rows(vec![k(0), k(1)]),
+        Answer::from_rows(vec![k(0), k(1), k(2)]),
+        Answer::from_rows(vec![vec![]]),
         Answer::default(),
         Answer::default(),
         Answer::default(),
         Answer::default(),
-        Answer { rows: fixture()[&Symbol::new("edge")].to_vec() },
+        fixture()[&Symbol::new("edge")].clone(),
         Answer::default(),
     ];
     assert_eq!(engine.evaluate(&batch).unwrap(), expected);
@@ -810,7 +810,7 @@ fn device_check_compares_aggregates_with_variables_nothing_else_reads() {
         }
         if here > 0 {
             shapes += here;
-            let found = evaluate(&Cpu, &rules).map(|e| e.ext);
+            let found = evaluate(&Cpu, &rules).map(|e| e.rows());
             assert_eq!(found, naive(&rules), "round {round}: the engine differs from the definition");
         }
     }
@@ -880,7 +880,7 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
     let mut rows: Vec<Vec<_>> =
         (0..10).flat_map(|i| (0..i).map(move |j| vec![constant(i), constant(j)])).collect();
     rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
-    let ext = BTreeMap::from([(r.clone(), Arc::new(rows))]);
+    let ext = BTreeMap::from([(r.clone(), Tuples::from(rows))]);
     let engine = ColumnEngine::new(Cpu, &ext).unwrap();
     let ask = |args: Vec<Arg>| Request { pred: r.clone(), args, project: vec![0, 1] };
     let work = |batch: &[Request]| engine.work(batch);
@@ -903,7 +903,7 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
     assert_eq!(copy.device(), "cores");
     let answers = copy.evaluate(&batch).unwrap();
     assert_eq!(answers, RowEngine::new(ext).evaluate(&batch).unwrap());
-    assert_eq!(answers[1].rows.len(), 7);
+    assert_eq!(answers[1].len(), 7);
     assert_eq!(copy.work(&batch), engine.work(&batch));
 }
 
@@ -958,16 +958,16 @@ fn requests_on_relation_instances_read_stores_of_their_own() {
     let k = |i: usize| vec![constant(i)];
     let pair = |i: usize, j: usize| vec![constant(i), constant(j)];
     let expected = vec![
-        Answer { rows: vec![pair(1, 2), pair(2, 3)] },
-        Answer { rows: vec![pair(5, 6)] },
+        Answer::from_rows(vec![pair(1, 2), pair(2, 3)]),
+        Answer::from_rows(vec![pair(5, 6)]),
         Answer::default(),
-        Answer { rows: vec![k(3)] },
+        Answer::from_rows(vec![k(3)]),
         Answer::default(),
         Answer::default(),
-        Answer { rows: vec![vec![]] },
+        Answer::from_rows(vec![vec![]]),
         Answer::default(),
-        Answer { rows: vec![k(1), k(2)] },
-        Answer { rows: vec![k(6)] },
+        Answer::from_rows(vec![k(1), k(2)]),
+        Answer::from_rows(vec![k(6)]),
     ];
     let hand = Arc::new(HandMade::default());
     let instances = || Some(hand.clone() as Arc<dyn streamlog_delta::Instances>);
@@ -1025,7 +1025,7 @@ fn instances_are_kept_while_their_sets_are_alive() {
     let engine = ColumnEngine::new(Cpu, &fixture()).unwrap().with_instances(Some(hand.clone()));
     let s1 = set(&[1, 2]);
     let answer = engine.evaluate(&ask(&s1)).unwrap();
-    assert_eq!(answer[0].rows, vec![vec![constant(1)], vec![constant(2)]]);
+    assert_eq!(answer[0].rows(), vec![vec![constant(1)], vec![constant(2)]]);
     // Asked again while it is held: read where it is kept.
     engine.evaluate(&ask(&s1)).unwrap();
     assert_eq!((hand.computed.load(Relaxed), engine.instances_kept()), (1, 1));

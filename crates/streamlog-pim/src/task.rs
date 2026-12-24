@@ -17,7 +17,9 @@ use crate::orpar::{self, Kind};
 use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
 use crate::store::{self, Cell, Store, Tm, View};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::ops::Bound;
 use std::sync::Arc;
 use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
 use streamlog_delta::{Answer, Arg, Request};
@@ -231,15 +233,16 @@ impl Task {
         let limit = store.trail_limit;
         store.trail_limit = store.cells.len() as u32;
         let mark = store.trail.len();
-        let mut out = Vec::with_capacity(answer.rows.len());
+        let mut out = Vec::with_capacity(answer.len());
         let mut wrong = None;
-        for row in &answer.rows {
-            if row.len() != request.project.len() {
+        for i in 0..answer.len() {
+            if answer.width(i) != request.project.len() {
                 wrong = Some("an answer row does not have the columns of the projection");
                 break;
             }
-            let bound =
-                request.project.iter().zip(row).all(|(k, v)| store.unify_value(code, args[*k], base, v));
+            let bound = (0..)
+                .zip(&request.project)
+                .all(|(w, k)| store.unify_value(code, args[*k], base, &answer.constant(i, w)));
             match store.resolve(code, &Tm::Code(template, base)) {
                 Some(v) if bound => out.push(v),
                 Some(_) => wrong = Some("an answer row does not fit the query variables"),
@@ -455,8 +458,19 @@ impl Task {
         };
         let pred = code.pred(*p);
         let base = self.base;
-        if let Some(rows) = &pred.ext {
-            return self.answers_from(code, args, rows.iter().map(Vec::as_slice), template);
+        // The arguments that are values select the rows; the rows give values to the others.
+        let of_value = |store: &Store, i: usize| store.resolve(code, &Tm::Code(args[i], base));
+        if let Some(ext) = &pred.ext {
+            let known: Vec<(usize, Term)> =
+                (0..args.len()).filter_map(|i| Some((i, of_value(&self.store, i)?))).collect();
+            let open: Vec<(usize, TermId)> = args
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(i, _)| known.binary_search_by_key(i, |(k, _)| *k).is_err())
+                .collect();
+            let rows = ext.matching(known)?;
+            return self.answers_from(code, &open, rows, |i, w| ext.constant(*i, w), template);
         }
         // A predicate that only v0.12 makes GPU-eligible: `ext(p)(V̄)` at the values of its
         // relation positions, which are ground here (§3.6, R-TAB-ALL), computed or kept.
@@ -468,24 +482,31 @@ impl Task {
         };
         let mut vs = Vec::with_capacity(inputs.len());
         for &i in inputs {
-            match self.store.resolve(code, &Tm::Code(args[i], base)) {
+            match of_value(&self.store, i) {
                 Some(v) => vs.push(v),
                 None => return Err(format!("a relation argument of `{}` is not a value", pred.name)),
             }
         }
         let rows = relations.ext_at(&pred.name, &vs)?;
-        let columns: Vec<TermId> =
-            args.iter().enumerate().filter(|(i, _)| !inputs.contains(i)).map(|(_, a)| *a).collect();
-        self.answers_from(code, &columns, rows.iter().map(Vec::as_slice), template)
+        let columns: Vec<usize> = (0..args.len()).filter(|i| !inputs.contains(i)).collect();
+        // The rows ascend, so those that begin with the values of the first columns are together.
+        let first: Vec<Term> = columns.iter().map_while(|i| of_value(&self.store, *i)).collect();
+        let open: Vec<(usize, TermId)> =
+            columns.iter().map(|i| args[*i]).enumerate().skip(first.len()).collect();
+        let begins = rows.range::<[Term], _>((Bound::Included(first.as_slice()), Bound::Unbounded));
+        let these = begins.take_while(|row| row.starts_with(&first));
+        self.answers_from(code, &open, these, |row, w| Cow::Borrowed(&row[w]), template)
     }
 
-    /// `{ tη | ā ∈ rows, η = mgu(ū, ā) exists }`, where `columns` are the arguments `ū` that
-    /// the rows give values to. The bindings of a row do not outlast it.
-    fn answers_from<'r>(
+    /// `{ tη | ā ∈ rows, η = mgu(ū, ā) exists }`, where `open` are the arguments `ū` that the rows
+    /// give values to, each with its column; `constant` reads it in a row. The bindings of a row do
+    /// not outlast it.
+    fn answers_from<'r, R>(
         &mut self,
         code: &Code,
-        columns: &[TermId],
-        rows: impl Iterator<Item = &'r [Term]>,
+        open: &[(usize, TermId)],
+        rows: impl Iterator<Item = R>,
+        constant: impl Fn(&R, usize) -> Cow<'r, Term>,
         template: TermId,
     ) -> Result<Vec<Term>, String> {
         let base = self.base;
@@ -494,20 +515,18 @@ impl Task {
         store.trail_limit = store.cells.len() as u32;
         let mark = store.trail.len();
         let mut answers = Vec::new();
-        let mut open = false;
+        let mut unbound = false;
         for row in rows {
-            if columns.len() == row.len()
-                && columns.iter().zip(row).all(|(a, v)| store.unify_value(code, *a, base, v))
-            {
+            if open.iter().all(|(w, a)| store.unify_value(code, *a, base, &constant(&row, *w))) {
                 match store.resolve(code, &Tm::Code(template, base)) {
                     Some(v) => answers.push(v),
-                    None => open = true,
+                    None => unbound = true,
                 }
             }
             store.undo_to(mark);
         }
         store.trail_limit = limit;
-        if open { Err("an answer leaves a variable in the template".into()) } else { Ok(answers) }
+        if unbound { Err("an answer leaves a variable in the template".into()) } else { Ok(answers) }
     }
 }
 

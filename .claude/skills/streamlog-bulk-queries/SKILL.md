@@ -109,7 +109,10 @@ How to restructure:
 
 - **Input parameter** → make it `−` and put the constant in the query:
   `tabled all(Y : reach(zurich, Y))`. Constants in the query select rows by unification,
-  and a repeated variable (`p(X, X)`) selects rows with equal components.
+  and a repeated variable (`p(X, X)`) selects rows with equal components. Rows are kept in
+  order, so constants in the *first* arguments find theirs by binary search, while a constant
+  after a variable is compared in every row of the range: put the argument that most questions
+  know first.
 - **Constructor in a clause** → build the term in the *template* instead:
   `tabled all(link(X, Y) : ancestor(X, Y))`. The template is applied to each answer and may
   use any constructor.

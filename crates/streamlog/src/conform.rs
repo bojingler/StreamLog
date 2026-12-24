@@ -193,7 +193,7 @@ impl<'o> Subject<'o> {
             Target::Psi => None,
             Target::Pim if options.device_extensions => Some(
                 streamlog_pim::load_with(&prog, &|rules| {
-                    streamlog_devices::extensions(&options.device, rules).map(|evaluation| evaluation.ext)
+                    streamlog_devices::extensions(&options.device, rules)
                 })
                 .map_err(|why| format!("the extensions on the device `{}`: {why}", options.device))?,
             ),

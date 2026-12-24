@@ -60,7 +60,7 @@ fn load(src: &str, device: &str, what: &str) -> (Program, Arc<Code>) {
         let errors: Vec<String> = e.iter().map(ToString::to_string).collect();
         panic!("{what}: the program is rejected: {}\n{src}", errors.join("; "))
     });
-    let code = streamlog_pim::load_with(&prog, &|rules| extensions(device, rules).map(|e| e.ext))
+    let code = streamlog_pim::load_with(&prog, &|rules| extensions(device, rules))
         .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
     let on_cpu = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
     assert_eq!(code.extensions(), on_cpu.extensions(), "{what}: ext on the device differs\n{src}");

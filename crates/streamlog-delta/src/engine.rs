@@ -6,6 +6,7 @@
 
 use crate::pace::Work;
 use crate::request::{Answer, Request, answer};
+use crate::tuples::Extensions;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use streamlog_core::{Symbol, Term};
@@ -399,8 +400,8 @@ pub struct RowEngine {
 
 impl RowEngine {
     /// `ext` maps every GPU-eligible predicate to its extension.
-    pub fn new(ext: BTreeMap<Symbol, Rows>) -> RowEngine {
-        RowEngine { ext, instances: None }
+    pub fn new(ext: Extensions) -> RowEngine {
+        RowEngine { ext: ext.iter().map(|(p, t)| (p.clone(), t.terms())).collect(), instances: None }
     }
 
     /// The engine that also answers requests on the relation instances of `instances`.

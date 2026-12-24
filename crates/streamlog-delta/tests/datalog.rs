@@ -55,12 +55,12 @@ fn spread(rules: &Rules) -> Result<streamlog_delta::datalog::Evaluation, String>
 /// The extension on `cpu`, checked against the definition and against the kernels.
 fn ext(rules: &Rules) -> (BTreeMap<String, Vec<Vec<Term>>>, usize, u64) {
     let found = evaluate(&Cpu, rules).unwrap();
-    assert_eq!(found.ext, naive(rules).unwrap(), "the device differs from the definition");
+    assert_eq!(found.rows(), naive(rules).unwrap(), "the device differs from the definition");
     assert_eq!(evaluate(&Parallel(Host), rules).unwrap(), found, "the kernels differ from `cpu`");
     // Parts of one row: every boundary between parts is exercised on these small tables.
     assert_eq!(evaluate(&Cores::with(3, 1), rules).unwrap(), found, "`cores` differs from `cpu`");
     assert_eq!(spread(rules).unwrap(), found, "the components spread over three devices differ");
-    (found.ext.iter().map(|(p, r)| (p.to_string(), r.clone())).collect(), found.rounds, found.inferences)
+    (found.ext.iter().map(|(p, r)| (p.to_string(), r.rows())).collect(), found.rounds, found.inferences)
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_long_chain_of_predicates_is_evaluated_without_recursion() {
     let derived: Vec<(&str, usize)> = names.iter().map(|p| (p.as_str(), 1)).collect();
     let rules = program(&[("t", 1, &[&[4]])], &derived, rules);
     let found = evaluate(&Cpu, &rules).unwrap();
-    assert_eq!(found.ext[&Symbol::new(&names[n - 1])], rows(&[&[4]]));
+    assert_eq!(found.ext[&Symbol::new(&names[n - 1])].rows(), rows(&[&[4]]));
     assert_eq!((found.rounds, found.inferences), (2 * n, n as u64));
 }
 
@@ -277,7 +277,7 @@ fn generated_rules_give_the_least_model() {
         negated += rules.rules.iter().flat_map(|r| &r.body).filter(|a| a.negated).count();
         let definition = naive(&rules).unwrap();
         let found = evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}\n{rules:?}"));
-        assert_eq!(found.ext, definition, "seed {seed}\n{rules:?}");
+        assert_eq!(found.rows(), definition, "seed {seed}\n{rules:?}");
         let on_kernels = evaluate(&Parallel(Host), &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         assert_eq!(on_kernels, found, "seed {seed}\n{rules:?}");
         let on_cores =
@@ -471,7 +471,7 @@ fn columns_of_type_int_hold_numbers_in_their_order() {
     // A body atom with such a number matches no row: the rule derives nothing.
     let mut body = rules.clone();
     body.rules.push(rule(atom("big", &[v(0)]), vec![atom("w", &[v(0), huge.clone()])]));
-    assert_eq!(evaluate(&Cpu, &body).unwrap().ext, naive(&body).unwrap());
+    assert_eq!(evaluate(&Cpu, &body).unwrap().rows(), naive(&body).unwrap());
     // A variable in a column of type `int` and in one of another type is refused.
     let mut mixed = rules.clone();
     mixed.rules.push(rule(atom("big", &[v(1)]), vec![atom("w", &[v(0), v(1)])]));
@@ -489,7 +489,7 @@ fn generated_rules_have_typed_columns_too() {
     let typed = (0..200)
         .map(|seed| conformance::rules(&mut Rng::new(seed)))
         .filter(|rules| rules.types.values().flatten().any(|t| *t == Ty::Int))
-        .inspect(|rules| assert_eq!(evaluate(&Cpu, rules).unwrap().ext, naive(rules).unwrap()))
+        .inspect(|rules| assert_eq!(evaluate(&Cpu, rules).unwrap().rows(), naive(rules).unwrap()))
         .count();
     assert!(typed > 20, "{typed}");
 }
@@ -628,8 +628,16 @@ fn generated_rules_compute_values_too() {
     for seed in 0..300 {
         let rules = conformance::rules(&mut Rng::new(seed));
         if rules.arity.contains_key(&Symbol::new("v0")) {
-            assert_eq!(evaluate(&Cpu, &rules).unwrap().ext, naive(&rules).unwrap(), "seed {seed}: {rules:?}");
-            assert_eq!(evaluate(&Parallel(Host), &rules).unwrap().ext, naive(&rules).unwrap(), "seed {seed}");
+            assert_eq!(
+                evaluate(&Cpu, &rules).unwrap().rows(),
+                naive(&rules).unwrap(),
+                "seed {seed}: {rules:?}"
+            );
+            assert_eq!(
+                evaluate(&Parallel(Host), &rules).unwrap().rows(),
+                naive(&rules).unwrap(),
+                "seed {seed}"
+            );
             computing += 1;
         }
     }
@@ -705,7 +713,7 @@ fn the_dense_plan_gives_what_the_joins_give() {
                     let what = format!("{what}, {kind}");
                     let joins = Rules { dense: Dense::Never, ..dense.clone() };
                     let expected = evaluate(&Cpu, &joins).unwrap();
-                    assert_eq!(expected.ext, naive(&joins).unwrap(), "{what}, n = {n}");
+                    assert_eq!(expected.rows(), naive(&joins).unwrap(), "{what}, n = {n}");
                     for (device, found) in [
                         ("cpu", evaluate(&Cpu, dense)),
                         ("cores", evaluate(&Cores::with(3, 1), dense)),
@@ -737,7 +745,7 @@ fn the_dense_plan_gives_what_the_joins_give() {
         program(&[("b", 2, &[&[0, 1]]), ("e", 2, &[&[1, 0]])], &[("p", 2)], vec![base(), constant_in_body]);
     other.dense = Dense::Always;
     let found = evaluate(&Cpu, &other).unwrap();
-    assert_eq!(found.ext, naive(&other).unwrap());
+    assert_eq!(found.rows(), naive(&other).unwrap());
     assert!(found.components.iter().all(|c| c.dense.is_none()), "a rule of another form keeps the joins");
 }
 

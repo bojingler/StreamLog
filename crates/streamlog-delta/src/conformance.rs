@@ -9,10 +9,10 @@
 use crate::columnar::ColumnEngine;
 use crate::datalog::{Aggregate, Atom, DENSE_MAX, Dense, Rule, Rules, Slot, evaluate, naive, strata};
 use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
-use crate::engine::{Engine, RowEngine, Rows};
+use crate::engine::{Engine, RowEngine};
 use crate::request::{Arg, Request};
+use crate::tuples::{Extensions, Tuples};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use streamlog_core::{Ctor, Symbol, Term, Ty};
 
 /// A small deterministic generator (xorshift64*), so that a failure can be repeated from
@@ -335,7 +335,7 @@ pub fn constant(i: usize) -> Term {
 }
 
 /// Random extensions: a few relations of one to four columns over a small domain.
-pub fn extensions(rng: &mut Rng, most: usize) -> BTreeMap<Symbol, Rows> {
+pub fn extensions(rng: &mut Rng, most: usize) -> Extensions {
     let domain = [1, 2, 4, 9][rng.below(4)];
     let mut ext = BTreeMap::new();
     for p in 0..1 + rng.below(4) {
@@ -343,18 +343,18 @@ pub fn extensions(rng: &mut Rng, most: usize) -> BTreeMap<Symbol, Rows> {
         let (t, n) = normal(&table(rng, rows, cols, domain), rows, cols);
         let rows: Vec<Vec<Term>> =
             (0..n).map(|i| (0..cols).map(|j| constant(t[j * n + i] as usize)).collect()).collect();
-        ext.insert(Symbol::new(&format!("p{p}")), Arc::new(rows));
+        ext.insert(Symbol::new(&format!("p{p}")), Tuples::from(rows));
     }
     ext
 }
 
 /// A random request on one of the relations: constants that occur and constants that do
 /// not, variables, repeated variables, arguments that match nothing, and any projection.
-pub fn request(rng: &mut Rng, ext: &BTreeMap<Symbol, Rows>) -> Request {
+pub fn request(rng: &mut Rng, ext: &Extensions) -> Request {
     let names: Vec<&Symbol> = ext.keys().collect();
     let pred = names[rng.below(names.len())].clone();
     // The arity of a relation without rows is not known from its rows; one column then.
-    let arity = ext[&pred].first().map_or(1, Vec::len);
+    let arity = ext[&pred].columns().unwrap_or(1);
     let mut args: Vec<Arg> = Vec::new();
     for j in 0..arity {
         let earlier: Vec<usize> = (0..j).filter(|k| args[*k] == Arg::Var(*k)).collect();
@@ -407,8 +407,8 @@ fn batches_once<D: Device + Clone>(d: &D, seed: u64, most: usize) -> Result<(), 
             "a batch of {} requests (seed {seed}): request {at}, {:?}, is answered {:?}; the definition gives {:?}",
             batch.len(),
             batch.get(at),
-            answers.get(at).map(|a| &a.rows),
-            definition.get(at).map(|a| &a.rows)
+            answers.get(at),
+            definition.get(at)
         ));
     }
     Ok(())
@@ -657,12 +657,13 @@ fn rules_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     let definition = naive(&rules)?;
     let reference = evaluate(&Cpu, &rules)?;
     let found = evaluate(d, &rules).map_err(|why| format!("ext (seed {seed}): {why}\n{rules:?}"))?;
-    if found.ext != definition {
-        let p = definition.keys().find(|p| found.ext.get(*p) != definition.get(*p));
+    let rows = found.rows();
+    if rows != definition {
+        let p = definition.keys().find(|p| rows.get(*p) != definition.get(*p));
         return Err(format!(
             "ext (seed {seed}): `{}` is {:?} on the device; the definition gives {:?}\n{rules:?}",
             p.map_or("?".to_string(), ToString::to_string),
-            p.and_then(|p| found.ext.get(p)),
+            p.and_then(|p| rows.get(p)),
             p.and_then(|p| definition.get(p))
         ));
     }
@@ -713,7 +714,7 @@ fn dense_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     let definition = naive(&rules)?;
     let joins = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() })?;
     let found = evaluate(d, &rules).map_err(|why| format!("dense ext (seed {seed}): {why}"))?;
-    if found.ext != definition {
+    if found.rows() != definition {
         return Err(format!("dense ext (seed {seed}, n = {n}): the rows of `p` differ from the definition"));
     }
     if (found.rounds, found.inferences) != (joins.rounds, joins.inferences) {
@@ -821,7 +822,7 @@ pub fn check_dense_max<D: Device>(d: &D, seed: u64) -> Result<(), String> {
         Term::Ctor(c, _) => c.idx as usize,
         _ => usize::MAX,
     };
-    let p = found.ext.get(&Symbol::new("p")).map_or(&[][..], Vec::as_slice);
+    let p = found.ext.get(&Symbol::new("p")).map_or(vec![], Tuples::rows);
     let expected = n * cycle;
     if p.len() != expected || p.iter().any(|r| number(&r[0]) / cycle != number(&r[1]) / cycle) {
         return Err(format!(
