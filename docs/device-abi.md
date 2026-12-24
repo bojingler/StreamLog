@@ -45,8 +45,9 @@ primitive works on them as on codes, and a number needs no rank. The numbers fro
 them is evaluated on the CPU instead, with a diagnostic. Columns of every other type,
 `rat` and type parameters among them, hold codes. A variable of a rule takes the kind of
 the columns it occurs in; rules in which it would take both are evaluated on the CPU. The
-batches of `@gpu all` read relations as codes, as before: this is no change to any
-primitive.
+batches of `@gpu all` read the extensions of the load as codes, and a relation instance that
+the device computed (below) as it was computed, its columns of numbers included: a request's
+constant is coded by the kind of its column. This is no change to any primitive.
 
 **Buffers.** A buffer is an array of unsigned 32-bit integers that lives on the device.
 Every input and output of a primitive is a buffer or a small scalar. Lengths are below
@@ -65,15 +66,17 @@ ascend lexicographically by code (the order `≺` on tuples), all in one buffer,
 that reaches such a predicate, has no extension at load: its extension depends on the sets
 a query passes. A request on it names an instance `p[V̄]`, the predicate at the values of
 its relation positions. When a batch first names an instance, its rows (the tuples at the
-other positions) are computed, and the engine uploads them as a store of their own,
+other positions) are computed, and are a store of their own,
 with a numbering of their own: a request reads one relation, so codes need to be ranks only
 within the relation it reads, and nothing on the device compares codes of two stores. The
 request is renumbered to the instance's columns (the relation arguments are values, and
 leave the pattern), its constants are coded by the instance's numbering, and the answer is
 decoded by it. The instance's store is kept for later batches (since 0.2.32) while some
-task holds a set that asked for it, and released, before the next instance is uploaded,
+task holds a set that asked for it, and released, before the next instance is computed,
 once none does (since 0.2.39): the key holds copies of the sets, and the store only weak
-references to the tasks' own, so keeping it does not keep them alive.
+references to the tasks' own, so keeping it does not keep them alive. An instance is
+computed once and outside the lock of what is kept: a thread that needs it meanwhile waits
+for it, and one that needs another instance goes on.
 
 **Where an instance is computed** (since 0.3.37). The engine of a device that a run names
 (`--device`, `streamlog_devices::engine`) computes an instance on that device: the machine
@@ -81,8 +84,26 @@ gives it as rules (`Instances::rules`), in which every instance it uses is a pre
 its own, the relation parameters are bound to the instance's sets and left out with their
 positions, and every `member` of a set reads a table of the elements that match its
 pattern; the device evaluates them as it evaluates `ext(p)` at load, joins, anti-joins,
-`reduce`, `arith` and the dense plan included, and only the rows of `p[V̄]` come back
-(`Rules::wanted`). The engine of the CPU that a run uses without `--device`, and that
+`reduce`, `arith` and the dense plan included.
+
+What it computes stays on the device: a relation of an evaluation is a table of columns with
+the zeros before them, which is what a store of one relation is, so nothing is read back but
+the first column, once a request has a constant there. Kept in the same way, and released
+with their sets, are the instances computed on the way that another one may use: those of
+predicates that a query names or that rules use at several places (a closure that three
+reports read, not the arcs that the closure alone reads), and tables and predicates without
+relation positions, which stay. The next instance is given those as they are
+(`InstanceRules::given`, `datalog::evaluate_from`) and its rules end there. Two evaluations
+number their constants differently: where they do, a relation that is given is translated by
+one `gather` for each column of ranks, from the code of a constant in the one to its code in
+the other. Both numberings follow the canonical order, so the rows stay ascending. A
+relation that is kept has a numbering of its own, of the constants of the sets and rules it
+was computed from and of no others, so it keeps no constant of a set that is gone. What no
+request has asked for by name may take 2²⁷ elements (512 MiB) in all; beyond that, the
+instances that were read longest ago are released, and computed again when needed. None of
+this shows in an answer: what is read from a kept instance is what computing it gives.
+
+The engine of the CPU that a run uses without `--device`, and that
 stands in for a device on a batch it fails, takes the rows from the machine, which
 computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
 instance whose rules cannot be given (a value the device does not compute, a `member` of

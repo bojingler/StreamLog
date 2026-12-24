@@ -15,26 +15,31 @@
 //! `p[V̄]`: its rows are computed when a batch first asks for it ([`Instances`]), and
 //! uploaded as a store of its own, numbered by a dictionary of its own. A request reads one
 //! relation, so codes need to be ranks only within the relation it reads; the requests of
-//! a batch on one store form its plans. The instances are kept while their sets are alive.
+//! a batch on one store form its plans. The instances are kept while their sets are alive
+//! ([`Kept`](crate::engine::Kept)).
 //!
 //! Where an instance is computed: on the CPU, by the machine that runs the program
 //! ([`Instances::rows`]), unless the engine computes instances itself
 //! ([`ColumnEngine::computing_instances`], the engine of a device a run names). Then the
 //! machine gives the instance as rules ([`Instances::rules`]), and they are evaluated on
-//! this engine's device (`datalog`), joins, closures by the dense plan and all; only the
-//! rows of `p[V̄]` come back. An instance whose rules the machine cannot give is computed on
-//! the CPU as before, and an evaluation that fails on the device is an error of the batch,
-//! which the engine that stands in for the device computes again.
+//! this engine's device (`datalog`), joins, closures by the dense plan and all. What
+//! they compute stays there: the columns that the evaluation leaves are the store of `p[V̄]`,
+//! and only the rows of an answer become terms. Of the other instances that the rules
+//! compute, those that a further instance may need are kept too, and its rules read them
+//! ([`datalog::evaluate_from`]): two questions about one closure compute it once. An instance
+//! whose rules the machine cannot give is computed on the CPU as before, and an evaluation
+//! that fails on the device is an error of the batch, which the engine that stands in for the
+//! device computes again.
 
-use crate::datalog;
+use crate::datalog::{self, Coding, Columns, Kind};
 use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME};
-use crate::engine::{Computed, Engine, Instances, Kept, Rows, instance_of};
+use crate::engine::{Cache, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, OnceLock};
 use streamlog_core::{Symbol, Term, canon_cmp};
 
 /// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two
@@ -74,33 +79,105 @@ impl Dictionary {
     pub fn constant(&self, code: u32) -> Option<&Term> {
         self.constants.get(code as usize)
     }
+
+    /// A dictionary of the constants of `known` and of `more`: one of `known` itself if it has
+    /// them all, so that what is coded by it stays as it is.
+    pub(crate) fn joined(known: &[Arc<Dictionary>], mut more: Vec<Term>) -> Result<Arc<Dictionary>, String> {
+        let largest = known.iter().max_by_key(|d| d.len()).cloned().unwrap_or_default();
+        for (i, d) in known.iter().enumerate() {
+            let seen = |other: &Arc<Dictionary>| Arc::ptr_eq(other, d);
+            if !seen(&largest) && !known[..i].iter().any(seen) {
+                more.extend(d.constants.iter().cloned());
+            }
+        }
+        more.retain(|c| largest.code(c).is_none());
+        if more.is_empty() {
+            return Ok(largest);
+        }
+        more.sort_by(canon_cmp);
+        more.dedup();
+        if (largest.len() + more.len()) as u64 >= u64::from(NONE) {
+            return Err("more constants than codes".into());
+        }
+        let mut constants = Vec::with_capacity(largest.len() + more.len());
+        let mut old = largest.constants.iter().peekable();
+        for c in more {
+            while let Some(before) = old.next_if(|o| canon_cmp(o, &c) == Ordering::Less) {
+                constants.push(before.clone());
+            }
+            constants.push(c);
+        }
+        constants.extend(old.cloned());
+        Ok(Arc::new(Dictionary { constants }))
+    }
+
+    /// The code in `other` of each constant of this dictionary, by its code here; `other` has
+    /// them all. The codes ascend, as both dictionaries do.
+    pub(crate) fn codes_in(&self, other: &Dictionary) -> Result<Vec<u32>, String> {
+        if std::ptr::eq(self, other) {
+            return Ok((0..self.len() as u32).collect());
+        }
+        let mut at = other.constants.iter().enumerate();
+        let mut code = |c: &Term| at.find(|(_, o)| *o == c).map(|(i, _)| i as u32);
+        self.constants
+            .iter()
+            .map(|c| code(c).ok_or_else(|| format!("`{c}` is missing in a dictionary that should have it")))
+            .collect()
+    }
+
+    /// The dictionary of the constants that are `there`, by their codes here, and the code each
+    /// of them has in it (`NONE` for the others).
+    pub(crate) fn only(&self, there: &[bool]) -> (Dictionary, Vec<u32>) {
+        let mut constants = Vec::new();
+        let mut codes = vec![NONE; self.len()];
+        for ((c, code), _) in self.constants.iter().zip(&mut codes).zip(there).filter(|(_, there)| **there) {
+            *code = constants.len() as u32;
+            constants.push(c.clone());
+        }
+        (Dictionary { constants }, codes)
+    }
 }
 
-/// A relation on the device: `arity` columns of `rows` elements in the store, from `at`.
+/// A relation on the device: a column of `rows` elements for each of `kinds` in the store,
+/// from `at`.
 #[derive(Clone, Debug)]
 struct Relation {
     at: usize,
     rows: usize,
-    arity: usize,
+    /// What each column holds. The columns computed from terms hold ranks, whatever their type.
+    kinds: Vec<Kind>,
     /// The first column, on the host: it ascends, so a constant in the first argument of a
-    /// request selects a range of rows before the device is asked.
-    first: Vec<u32>,
+    /// request selects a range of rows before the device is asked. Of a relation that was
+    /// computed on the device, it is fetched when a request first has such a constant.
+    first: OnceLock<Vec<u32>>,
 }
 
 impl Relation {
     fn column(&self, j: usize) -> u32 {
         (self.at + j * self.rows) as u32
     }
+
+    fn arity(&self) -> usize {
+        self.kinds.len()
+    }
 }
 
 /// The most pairs one plan may have. Lengths on a device are below 2³².
 const MAX_PAIRS: usize = 1 << 28;
 
+/// The most elements of the instances that are kept on the device though no request asked for
+/// them, but only the computation of another one ([`Kept`](crate::engine::Kept), *aside*):
+/// 512 MiB, the closure of a relation of about 6,600 constants in which each reaches each.
+const ASIDE: usize = 1 << 27;
+
 /// Relations on the device, in one buffer, and the dictionary of their codes.
 struct Store<B> {
-    dictionary: Dictionary,
+    coding: Coding,
     relations: BTreeMap<Symbol, Relation>,
-    buffer: B,
+    buffer: Arc<B>,
+    /// The one relation of the store as the evaluation left it that computed it on this device:
+    /// another evaluation can read it. `None` if the store was made from terms.
+    columns: Option<Columns<B>>,
 }
 
 impl<B> Store<B> {
@@ -124,18 +201,42 @@ impl<B> Store<B> {
             if !first.is_sorted() {
                 return Err(format!("the rows of `{name}` do not ascend"));
             }
-            relations.insert(name.clone(), Relation { at, rows: rows.len(), arity, first });
+            let kinds = vec![Kind::Rank; arity];
+            relations.insert(name.clone(), Relation { at, rows: rows.len(), kinds, first: first.into() });
         }
         if store.len() as u64 >= u64::from(NONE) {
             return Err("the relations do not fit in one buffer".into());
         }
-        let buffer = device.upload(&store)?;
-        Ok(Store { dictionary, relations, buffer })
+        let buffer = Arc::new(device.upload(&store)?);
+        Ok(Store { coding: Coding { dictionary: Arc::new(dictionary) }, relations, buffer, columns: None })
+    }
+
+    /// The store of the relation `p` as an evaluation left it on the device: its columns are
+    /// where they are, after the zeros.
+    fn of(p: &Symbol, columns: Columns<B>) -> Store<B> {
+        let Columns { data, rows, kinds, dictionary } = columns.clone();
+        let relation = Relation { at: rows, rows, kinds, first: OnceLock::new() };
+        Store {
+            coding: Coding { dictionary },
+            relations: BTreeMap::from([(p.clone(), relation)]),
+            buffer: data,
+            columns: Some(columns),
+        }
+    }
+
+    /// The first column of a relation of the store, which has one.
+    fn first<'r, D: Device<Buffer = B>>(&self, device: &D, rel: &'r Relation) -> Result<&'r [u32], String> {
+        if rel.first.get().is_none() {
+            let column = device.download(&self.buffer, rel.at + rel.rows)?.split_off(rel.at);
+            if !column.is_sorted() {
+                return Err("the device returned rows that do not ascend".into());
+            }
+            // Another thread may have been faster: with the same column.
+            let _ = rel.first.set(column);
+        }
+        Ok(rel.first.get().map_or(&[], Vec::as_slice))
     }
 }
-
-/// A relation instance `p[V̄]`: the predicate and the values at its relation positions.
-type Instance = (Symbol, Vec<Term>);
 
 pub struct ColumnEngine<D: Device> {
     device: D,
@@ -143,9 +244,9 @@ pub struct ColumnEngine<D: Device> {
     load: Store<D::Buffer>,
     /// Where the rows of relation instances come from.
     instances: Option<Arc<dyn Instances>>,
-    /// The instances that batches asked for, each a store of its own, kept while their sets
-    /// are alive.
-    kept: Mutex<Kept<Arc<Store<D::Buffer>>>>,
+    /// The instances that batches asked for, and those that these were computed from and
+    /// others may need, each a store of its own, kept while their sets are alive.
+    kept: Cache<Arc<Store<D::Buffer>>>,
     /// Whether the instances are computed on this engine's device from the rules the
     /// machine gives, rather than on the CPU.
     computes_instances: bool,
@@ -163,6 +264,8 @@ pub struct Sent {
     pub slot: usize,
     /// The number of its projected columns.
     pub width: usize,
+    /// What they hold.
+    kinds: Vec<Kind>,
 }
 
 /// A batch, or a part of one, as the device sees it.
@@ -192,7 +295,7 @@ impl<D: Device> ColumnEngine<D> {
             device,
             load,
             instances: None,
-            kept: Mutex::new(Kept::default()),
+            kept: Cache::new(ASIDE),
             computes_instances: false,
             computed: [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)],
             max_pairs: MAX_PAIRS,
@@ -202,11 +305,12 @@ impl<D: Device> ColumnEngine<D> {
     /// An engine on another device over the same extensions, as this one has coded them: to
     /// code them again takes far longer than to copy them.
     pub fn on<E: Device>(&self, device: E) -> Result<ColumnEngine<E>, String> {
-        let elements = self.load.relations.values().map(|r| r.rows * r.arity).sum();
-        let buffer = device.upload(&self.device.download(&self.load.buffer, elements)?)?;
-        let (dictionary, relations) = (self.load.dictionary.clone(), self.load.relations.clone());
+        let elements = self.load.relations.values().map(|r| r.rows * r.arity()).sum();
+        let buffer = Arc::new(device.upload(&self.device.download(&self.load.buffer, elements)?)?);
+        let coding = Coding { dictionary: self.load.coding.dictionary.clone() };
+        let relations = self.load.relations.clone();
         Ok(ColumnEngine {
-            load: Store { dictionary, relations, buffer },
+            load: Store { coding, relations, buffer, columns: None },
             ..ColumnEngine::new(device, &BTreeMap::new())?
         })
     }
@@ -225,9 +329,16 @@ impl<D: Device> ColumnEngine<D> {
         self
     }
 
+    /// The engine that keeps at most so many elements of the instances that no request asked
+    /// for, but only the computation of another one (otherwise 2²⁷, 512 MiB).
+    pub fn keeping_aside(mut self, elements: usize) -> ColumnEngine<D> {
+        self.kept = Cache::new(elements);
+        self
+    }
+
     /// The dictionary of the extensions computed at load.
     pub fn dictionary(&self) -> &Dictionary {
-        &self.load.dictionary
+        &self.load.coding.dictionary
     }
 
     /// The extensions computed at load, on the device, as one buffer.
@@ -243,42 +354,66 @@ impl<D: Device> ColumnEngine<D> {
         self.plans_on(&self.load, &requests)
     }
 
-    /// The store of the instance `p[V̄]`, uploaded when a batch first asks for it. Before a
-    /// new one is uploaded, those whose sets no task holds any more are released.
-    fn instance(&self, p: &Symbol, vs: &[Term]) -> Result<Arc<Store<D::Buffer>>, String> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(store) = kept.ask(p, vs) {
-            return Ok(store.clone());
-        }
-        kept.release();
+    /// The store of the instance `p[V̄]`, computed when a batch first asks for it. Before a
+    /// new one is, those whose sets no task holds any more are released. Another thread that
+    /// asks for the same one, or for one that shares with it what is not computed yet, waits.
+    fn instance(&self, inst: &Instance) -> Result<Arc<Store<D::Buffer>>, String> {
+        let p = &inst.0;
         let Some(instances) = &self.instances else {
             return Err(format!("`{p}` has no extension: it is not GPU-eligible"));
         };
-        let rules = if self.computes_instances { instances.rules(p, vs)? } else { None };
-        let rows = match rules {
-            Some((rules, root)) => {
-                let rules = datalog::Rules { wanted: Some([root.clone()].into()), ..rules };
-                let mut evaluation = datalog::evaluate(&self.device, &rules)
-                    .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
-                self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
-                if evaluation.components.iter().any(|c| c.dense.is_some()) {
-                    self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
-                }
-                Arc::new(evaluation.ext.remove(&root).unwrap_or_default())
+        // The rules, with the columns of the instances they read; `None`: on the CPU.
+        let plan = || {
+            let mut given = Vec::new();
+            let mut known = |other: &Instance| {
+                let columns = self.kept.read(other).and_then(|store| store.columns.clone());
+                given.extend(columns.clone());
+                columns.is_some()
+            };
+            if !self.computes_instances {
+                return Ok((None, vec![inst.clone()]));
             }
-            None => {
-                self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
-                instances.rows(p, vs)?
-            }
+            let Some(rules) = instances.rules(inst, &mut known)? else {
+                return Ok((None, vec![inst.clone()]));
+            };
+            let makes = rules.made.iter().map(|(_, i)| i.clone()).collect();
+            Ok((Some((rules, given)), makes))
         };
-        let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
-        kept.insert(p.clone(), vs.to_vec(), store.clone());
-        Ok(store)
+        self.kept.ask(inst, plan, |planned, claim| {
+            let Some((InstanceRules { rules, made, given: names }, given)) = planned else {
+                self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
+                let rows = instances.rows(p, &inst.1)?;
+                let store = Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?);
+                claim.keep(inst, store.clone(), None);
+                return Ok(store);
+            };
+            let given = names.into_iter().map(|(name, _)| name).zip(given).collect();
+            let made: BTreeMap<Symbol, Instance> = made.into_iter().collect();
+            let mut root = None;
+            let mut keep = |name: &Symbol, columns: Columns<D::Buffer>| {
+                let Some(made) = made.get(name) else { return };
+                let asked = made == inst;
+                let size = columns.size();
+                let store = Arc::new(Store::of(&made.0, columns));
+                if asked {
+                    root = Some(store.clone());
+                }
+                claim.keep(made, store, (!asked).then_some(size));
+            };
+            let asked = made.keys().cloned().collect();
+            let evaluation = datalog::evaluate_from(&self.device, &rules, &given, &asked, &mut keep)
+                .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
+            self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
+            if evaluation.components.iter().any(|c| c.dense.is_some()) {
+                self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
+            }
+            root.ok_or_else(|| format!("the instance of `{p}` was not computed on the device"))
+        })
     }
 
     /// The number of relation instances kept on the device.
     pub fn instances_kept(&self) -> usize {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner).len()
+        self.kept.len()
     }
 
     /// How the relation instances this engine asked for so far were computed.
@@ -308,7 +443,9 @@ impl<D: Device> ColumnEngine<D> {
                 (heads, body, pairs) = (Vec::new(), Vec::new(), 0);
                 self.lower(store, request, &mut heads, &mut body, pairs)?;
             }
-            sent.push(Sent { slot, width: request.project.len() });
+            let rel = &store.relations[&request.pred];
+            let kinds = request.project.iter().map(|k| rel.kinds[*k]).collect();
+            sent.push(Sent { slot, width: request.project.len(), kinds });
             pairs += more;
         }
         if pairs > 0 {
@@ -334,22 +471,22 @@ impl<D: Device> ColumnEngine<D> {
         if rel.rows == 0 {
             return Ok(0);
         }
-        if request.args.len() != rel.arity {
+        if request.args.len() != rel.arity() {
             return Err(format!(
                 "`{}` has {} columns, the request has {}",
                 request.pred,
-                rel.arity,
+                rel.arity(),
                 request.args.len()
             ));
         }
-        let mut pattern = Vec::with_capacity(3 * rel.arity);
+        let mut pattern = Vec::with_capacity(3 * rel.arity());
         for (j, arg) in request.args.iter().enumerate() {
             let (kind, value) = match arg {
                 Arg::Var(k) if *k == j => (ANY, 0),
                 Arg::Var(k) if *k < j => (SAME, rel.column(*k)),
                 Arg::Var(k) => return Err(format!("column {j} refers to the later column {k}")),
-                // A constant that occurs in no row has no code: no row can match.
-                Arg::Const(c) => match store.dictionary.code(c) {
+                // A constant that occurs in no row may have no code: no row can match.
+                Arg::Const(c) => match store.coding.code(rel.kinds[j], c)? {
                     Some(code) => (CONST, code),
                     None => return Ok(0),
                 },
@@ -357,15 +494,16 @@ impl<D: Device> ColumnEngine<D> {
             };
             pattern.extend([rel.column(j), kind, value]);
         }
-        if let Some(k) = request.project.iter().find(|k| **k >= rel.arity) {
+        if let Some(k) = request.project.iter().find(|k| **k >= rel.arity()) {
             return Err(format!("the projection names column {k} of `{}`", request.pred));
         }
         // The rows ascend by the first column: a constant there selects a range.
         let (row_start, rows) = match pattern.get(1) {
             Some(&CONST) => {
                 let c = pattern[2];
-                let low = rel.first.partition_point(|x| *x < c);
-                let high = rel.first.partition_point(|x| *x <= c);
+                let first = store.first(&self.device, rel)?;
+                let low = first.partition_point(|x| *x < c);
+                let high = first.partition_point(|x| *x <= c);
                 (low, high - low)
             }
             _ => (0, rel.rows),
@@ -384,7 +522,7 @@ impl<D: Device> ColumnEngine<D> {
             row_start as u32,
             rows as u32,
             pattern_at as u32,
-            rel.arity as u32,
+            rel.arity() as u32,
             projection_at as u32,
             request.project.len() as u32,
         ]);
@@ -426,10 +564,10 @@ impl<D: Device> ColumnEngine<D> {
             let mut row = Vec::with_capacity(s.width);
             for w in 0..s.width {
                 let code = data[(1 + w) * distinct + u];
-                let Some(c) = store.dictionary.constant(code) else {
+                let Some(c) = store.coding.constant(s.kinds[w], code) else {
                     return Err(format!("the device returned {code}, which is no code"));
                 };
-                row.push(c.clone());
+                row.push(c);
             }
             let rows = &mut answers[s.slot].rows;
             if rows.last().is_some_and(|last| crate::request::tuple_cmp(last, &row) != Ordering::Less) {
@@ -478,8 +616,8 @@ impl<D: Device> Engine for ColumnEngine<D> {
         for plan in self.plans_on(&self.load, &at_load)? {
             self.run(&self.load, &plan, &mut answers)?;
         }
-        for ((p, vs), requests) in &at_instances {
-            let store = self.instance(p, vs)?;
+        for (inst, requests) in &at_instances {
+            let store = self.instance(inst)?;
             let requests: Vec<(usize, &Request)> = requests.iter().map(|(slot, r)| (*slot, r)).collect();
             for plan in self.plans_on(&store, &requests)? {
                 self.run(&store, &plan, &mut answers)?;
@@ -501,8 +639,7 @@ impl<D: Device> Engine for ColumnEngine<D> {
                 let looked_at = head[2] as usize;
                 let further = batch[sent.slot].args.iter().enumerate().skip(1);
                 let conditions = further.filter(|(j, arg)| !matches!(arg, Arg::Var(k) if k == j)).count();
-                let rows =
-                    (0..conditions).fold(looked_at, |rows, _| rows / self.load.dictionary.len()).max(1);
+                let rows = (0..conditions).fold(looked_at, |rows, _| rows / self.dictionary().len()).max(1);
                 work.rows += rows;
                 work.looked_at += looked_at - rows;
             }

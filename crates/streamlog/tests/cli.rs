@@ -2116,7 +2116,8 @@ main :- host::start(K), rounds(K, 4), new D : fut(int), host::after(K, 80, D!), 
 }
 
 /// Relation values on the device (0.3.37): under `--device`, a relation instance is
-/// computed on that device, its closure by the dense plan once its domain is large enough;
+/// computed on that device, its closure by the dense plan once its domain is large enough
+/// (each round has one closure, which both of its questions read);
 /// without `--device`, by the machine's own evaluator on the CPU. The exposure service of
 /// the examples at 512 hosts: its trace was established by the joins, with the dense plan
 /// off. At 128 hosts the CPU's evaluator gives what the device gives (at 512 it takes
@@ -2140,7 +2141,7 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         &["--device", "cores", "--counters"],
         large,
         trace,
-        "6 computed on the device `cores` (6 by the dense plan), 0 on the CPU",
+        "6 computed on the device `cores` (3 by the dense plan), 0 on the CPU",
     );
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";

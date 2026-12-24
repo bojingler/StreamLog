@@ -13,7 +13,12 @@
 //! checker's stratification excludes it). The extensions of every instance computed are
 //! kept while the sets of their relation arguments are alive: while some task holds such a
 //! set, a second query of the instance reads them, and an instance that another query used
-//! is not computed again; once none does, they are released (`streamlog_delta::Kept`).
+//! is not computed again; once none does, they are released (`streamlog_delta::Kept`). An
+//! instance is computed by the first task that asks, outside the lock of what is kept; a query
+//! that needs it meanwhile waits for it, and every other one goes on.
+//!
+//! For an engine that computes instances on a device, the same instances are written as rules
+//! ([`Relations::instance_rules`]); the engine keeps what it computed, in the same way.
 //!
 //! The reference machine computes the same sets by naive iteration
 //! (`streamlog_psi::ext::ext_at`); this evaluator is written apart from it, sharing only
@@ -24,16 +29,17 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use streamlog_core::{
-    Goal, MEMBER, Mode, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin,
+    Action, AllKind, Goal, MEMBER, Mode, PredKind, Proc, Program, PureClause, Query, Symbol, Term, Ty, Var,
+    builtin,
 };
-use streamlog_delta::Kept;
 use streamlog_delta::datalog::Rules;
+use streamlog_delta::{Cache, InstanceRules};
 
 /// A relation instance `q[W̄]`: a predicate and the set values at its relation positions,
 /// in order (none for a table or a predicate without them).
-pub type Instance = (Symbol, Vec<Term>);
+pub use streamlog_delta::Instance;
 
 /// `Rel(q[W̄])`: the tuples at the output positions.
 pub type Rows = BTreeSet<Vec<Term>>;
@@ -41,7 +47,10 @@ pub type Rows = BTreeSet<Vec<Term>>;
 /// The predicates whose extensions a run may ask for, and the extensions computed so far.
 pub struct Relations {
     preds: BTreeMap<Symbol, Rel>,
-    kept: Mutex<Kept<Arc<Rows>>>,
+    /// The predicates whose instances several instances may use, or a query and an instance:
+    /// what an engine keeps of them on its device can save it work ([`shared`]).
+    shared: BTreeSet<Symbol>,
+    kept: Cache<Arc<Rows>>,
 }
 
 struct Rel {
@@ -73,8 +82,12 @@ impl streamlog_delta::Instances for Relations {
         Ok(Arc::new(rows))
     }
 
-    fn rules(&self, p: &Symbol, vs: &[Term]) -> Result<Option<(Rules, Symbol)>, String> {
-        Ok(self.instance_rules(p, vs))
+    fn rules(
+        &self,
+        inst: &Instance,
+        known: &mut dyn FnMut(&Instance) -> bool,
+    ) -> Result<Option<InstanceRules>, String> {
+        Ok(self.instance_rules(inst, known))
     }
 }
 
@@ -106,7 +119,9 @@ impl Relations {
                 preds.insert(q, Rel { inputs, outputs, types, body });
             }
         }
-        Relations { preds, kept: Mutex::new(Kept::default()) }
+        let shared = shared(&preds, &queried(prog));
+        // What is computed on the CPU has no bound but the sets that are alive.
+        Relations { preds, shared, kept: Cache::new(usize::MAX) }
     }
 
     /// The relation positions of `p`.
@@ -118,26 +133,40 @@ impl Relations {
     /// values at its relation positions.
     pub fn ext_at(&self, p: &Symbol, vs: &[Term]) -> Result<Arc<Rows>, String> {
         let root: Instance = (p.clone(), vs.to_vec());
-        let mut kept = self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(rows) = kept.ask(p, vs) {
-            return Ok(rows.clone());
-        }
-        // What belongs to sets that no task holds any more goes first.
-        kept.release();
-        let graph = self.instances(&root, &kept)?;
-        for component in components(&graph) {
-            self.compute(&component, &graph, &mut kept)?;
-        }
-        kept.get(p, vs).cloned().ok_or_else(|| format!("no extension was computed for `{p}`"))
+        // The instances to be computed, and the rows of those they use that are there.
+        let plan = || {
+            let mut done: BTreeMap<Instance, Arc<Rows>> = BTreeMap::new();
+            let graph = self.instances(&root, &mut |inst| {
+                let rows = match self.preds.get(&inst.0) {
+                    // A table is there from the start, and nobody has to wait for it.
+                    Some(Rel { body: Body::Rows(rows), .. }) => Some(rows.clone()),
+                    _ => self.kept.read(inst),
+                };
+                let there = rows.is_some();
+                done.extend(rows.map(|rows| (inst.clone(), rows)));
+                there
+            })?;
+            let makes = graph.keys().cloned().collect();
+            Ok(((graph, done), makes))
+        };
+        self.kept.ask(&root, plan, |(graph, mut done), claim| {
+            for component in components(&graph) {
+                for (inst, rows) in self.compute(&component, &graph, &done)? {
+                    claim.keep(&inst, rows.clone(), None);
+                    done.insert(inst, rows);
+                }
+            }
+            done.remove(&root).ok_or_else(|| format!("no extension was computed for `{p}`"))
+        })
     }
 
     /// The number of relation instances whose extensions are kept.
     pub fn kept(&self) -> usize {
-        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
+        self.kept.len()
     }
 
-    /// `p[V̄]` as rules that the bulk engine evaluates on a device, and the predicate of the
-    /// rules that stands for it. Every instance it uses, transitively, is a predicate of
+    /// An instance as rules that the bulk engine evaluates on a device, and which of the
+    /// predicates of the rules are worth keeping. Every instance it uses, transitively, is a predicate of
     /// its own: `q#k` for an instance with relation positions, numbered in the order of the
     /// instances, while a table and a predicate without relation positions keep their
     /// names. Each clause of an instance is a rule, its relation parameters bound to the
@@ -145,20 +174,34 @@ impl Relations {
     /// solved as at load (`tabled`). Every call of `member` of a set, negated or not, reads
     /// a table of its own: the elements that match its pattern, by the pattern's variables.
     ///
+    /// An instance that is `known`, because the engine keeps it, is given: the rules read it and
+    /// say nothing of what it uses.
+    ///
     /// `None` where the rules cannot say what the clauses do: a value that the device does
     /// not compute (the load leaves such predicates to the CPU too), a `member` of what is
     /// no set value or by a pattern without variables, a column whose type is not closed,
     /// or a clause that is not as the bulk engine takes it. [`Relations::ext_at`] computes
     /// the instance then, and reports what is wrong with it.
-    pub fn instance_rules(&self, p: &Symbol, vs: &[Term]) -> Option<(Rules, Symbol)> {
-        let root: Instance = (p.clone(), vs.to_vec());
-        let graph = self.instances(&root, &Kept::default()).ok()?;
-        self.translate(&root, &graph).ok()
+    pub fn instance_rules(
+        &self,
+        root: &Instance,
+        known: &mut dyn FnMut(&Instance) -> bool,
+    ) -> Option<InstanceRules> {
+        let mut given: Vec<Instance> = Vec::new();
+        let graph = self
+            .instances(root, &mut |inst| {
+                let there = self.shared.contains(&inst.0) && known(inst);
+                given.extend(there.then(|| inst.clone()));
+                there
+            })
+            .ok()?;
+        self.translate(root, &graph, &given).ok()
     }
 
-    fn translate(&self, root: &Instance, graph: &Graph) -> Result<(Rules, Symbol), String> {
+    fn translate(&self, root: &Instance, graph: &Graph, given: &[Instance]) -> Result<InstanceRules, String> {
         let names: BTreeMap<&Instance, Symbol> = graph
             .keys()
+            .chain(given)
             .enumerate()
             .map(|(k, inst)| {
                 let name =
@@ -167,6 +210,13 @@ impl Relations {
             })
             .collect();
         let mut rules = Rules::default();
+        for inst in given {
+            let rel = self.rel(&inst.0)?;
+            let types: Vec<Ty> = rel.outputs.iter().map(|&i| rel.types[i].clone()).collect();
+            rules.arity.insert(names[inst].clone(), types.len());
+            rules.types.insert(names[inst].clone(), types);
+            rules.given.insert(names[inst].clone());
+        }
         // The tables of the calls of `member`, made while the clauses are translated.
         let mut sets: Vec<(Symbol, Elements)> = Vec::new();
         for (inst, atoms_of_clauses) in graph {
@@ -231,7 +281,10 @@ impl Relations {
             rules.tables.insert(table, rows);
         }
         rules.check()?;
-        Ok((rules, names[root].clone()))
+        let named = |inst: &Instance| (names[inst].clone(), inst.clone());
+        let others = graph.keys().filter(|inst| *inst != root && self.shared.contains(&inst.0));
+        let made = [root].into_iter().chain(others).map(named).collect();
+        Ok(InstanceRules { rules, made, given: given.iter().map(named).collect() })
     }
 
     fn rel(&self, q: &Symbol) -> Result<&Rel, String> {
@@ -269,14 +322,20 @@ impl Relations {
         Ok(env)
     }
 
-    /// The instances `root` uses, transitively, that are not kept yet: for each, the
-    /// instances of the atoms of each clause in the order of the body, with the sign of
-    /// the atom (a positive call, or a negated call or an aggregate).
-    fn instances(&self, root: &Instance, kept: &Kept<Arc<Rows>>) -> Result<Graph, String> {
+    /// The instances `root` uses, transitively, that are not `known`, itself among them: for
+    /// each, the instances of the atoms of each clause in the order of the body, with the sign
+    /// of the atom (a positive call, or a negated call or an aggregate). `known` is asked once
+    /// about each other instance.
+    fn instances(&self, root: &Instance, known: &mut dyn FnMut(&Instance) -> bool) -> Result<Graph, String> {
         let mut graph = Graph::new();
+        let mut there: BTreeSet<Instance> = BTreeSet::new();
         let mut todo = vec![root.clone()];
         while let Some(inst) = todo.pop() {
-            if graph.contains_key(&inst) || kept.contains(&inst.0, &inst.1) {
+            if graph.contains_key(&inst) || there.contains(&inst) {
+                continue;
+            }
+            if inst != *root && known(&inst) {
+                there.insert(inst);
                 continue;
             }
             let mut clauses = Vec::new();
@@ -299,22 +358,20 @@ impl Relations {
         Ok(graph)
     }
 
-    /// Computes the instances of one component, whose uses outside it are kept, and keeps
-    /// them.
+    /// The rows of the instances of one component, whose uses outside it are `done`.
     fn compute(
         &self,
         component: &[Instance],
         graph: &Graph,
-        kept: &mut Kept<Arc<Rows>>,
-    ) -> Result<(), String> {
+        done: &BTreeMap<Instance, Arc<Rows>>,
+    ) -> Result<Vec<(Instance, Arc<Rows>)>, String> {
         let members: BTreeSet<&Instance> = component.iter().collect();
         // The clauses of the component, each with its atoms.
         let mut clauses = Vec::new();
         for inst in component {
             match &self.rel(&inst.0)?.body {
-                Body::Rows(rows) => {
-                    kept.insert(inst.0.clone(), inst.1.clone(), rows.clone());
-                }
+                // A table is a component of its own.
+                Body::Rows(rows) => return Ok(vec![(inst.clone(), rows.clone())]),
                 Body::Clauses(cs) => {
                     clauses.extend(cs.iter().zip(&graph[inst]).map(|(c, atoms)| (inst, c, atoms)))
                 }
@@ -327,19 +384,17 @@ impl Relations {
                 used.0
             ));
         }
-        let derived: Vec<&Instance> =
-            component.iter().filter(|inst| !kept.contains(&inst.0, &inst.1)).collect();
-        // The relations the clauses read, by number: the component's own first, then the kept
+        // The relations the clauses read, by number: the component's own first, then the other
         // ones. An instance is found by comparing sets, so it is looked up here, once.
         let mut number: BTreeMap<&Instance, usize> =
-            derived.iter().enumerate().map(|(i, inst)| (*inst, i)).collect();
+            component.iter().enumerate().map(|(i, inst)| (inst, i)).collect();
         let mut others: Vec<Arc<Rows>> = Vec::new();
         for (used, _) in uses() {
             if !number.contains_key(used) {
-                let rows = kept
-                    .get(&used.0, &used.1)
+                let rows = done
+                    .get(used)
                     .ok_or_else(|| format!("`{}` is used before its extension is computed", used.0))?;
-                number.insert(used, derived.len() + others.len());
+                number.insert(used, component.len() + others.len());
                 others.push(rows.clone());
             }
         }
@@ -352,7 +407,7 @@ impl Relations {
                 Plan { inst, clause, target: number[inst], tables, inner, calls }
             })
             .collect();
-        let empty = || vec![Rows::new(); derived.len()];
+        let empty = || vec![Rows::new(); component.len()];
         let (mut full, mut delta) = (empty(), empty());
         let indexes = RefCell::new(Indexes::default());
         let mut first = true;
@@ -409,11 +464,71 @@ impl Relations {
             delta = added;
             first = false;
         }
-        for (inst, rows) in derived.into_iter().zip(full) {
-            kept.insert(inst.0.clone(), inst.1.clone(), Arc::new(rows));
-        }
-        Ok(())
+        Ok(component.iter().cloned().zip(full.into_iter().map(Arc::new)).collect())
     }
+}
+
+/// The predicates that a `tabled all` or an `@gpu all` of the program queries.
+fn queried(prog: &Program) -> BTreeSet<Symbol> {
+    let mut found = BTreeSet::new();
+    let mut todo: Vec<&Proc> = vec![&prog.main];
+    todo.extend(prog.proc_clauses.values().flatten().map(|c| &c.body));
+    while let Some(p) = todo.pop() {
+        match p {
+            Proc::Nil => {}
+            Proc::Act(act, rest) => {
+                if let Action::All(AllKind::Tabled | AllKind::Gpu, _, _, q) = act {
+                    found.insert(q.pred.clone());
+                }
+                todo.push(rest);
+            }
+            Proc::If(_, a, b) | Proc::Par(a, b) | Proc::On(_, _, _, a, b) => todo.extend([&**a, &**b]),
+            Proc::NewChan(_, _, _, rest) | Proc::NewFut(_, _, rest) | Proc::Exists(_, _, rest) => {
+                todo.push(rest)
+            }
+        }
+    }
+    found
+}
+
+/// The predicates `q` of which an instance `q[W̄]`, once computed, may be needed again although
+/// everything that used it is kept: those that a query asks, and those that several instances
+/// use. Of the others, whose atoms outside their own clauses all stand in the clauses of one
+/// predicate `r` and pass on all of its relation parameters, in one order, an instance serves
+/// the one instance of `r` that has the same sets. Who asks for that one reads it and does not
+/// come to `q`; so to keep `q[W̄]` beside it would only take room.
+fn shared(preds: &BTreeMap<Symbol, Rel>, queried: &BTreeSet<Symbol>) -> BTreeSet<Symbol> {
+    // Where each predicate is used: in which predicate's clauses, and of the relation parameters
+    // there, by number, the one each of its relation arguments is (`None`: a value).
+    type Use<'r> = (&'r Symbol, Vec<Option<usize>>);
+    let mut uses: BTreeMap<&Symbol, BTreeSet<Use<'_>>> = BTreeMap::new();
+    for (r, user) in preds {
+        let Body::Clauses(clauses) = &user.body else { continue };
+        for clause in clauses {
+            for (q, _) in atoms_of(&clause.body) {
+                let Some(used) = preds.get(&q.pred) else { continue };
+                let parameter = |t: &Term| match t {
+                    Term::Var(x) => user.inputs.iter().position(|i| clause.params.get(*i) == Some(x)),
+                    _ => None,
+                };
+                let passed = used.inputs.iter().map(|i| q.args.get(*i).and_then(parameter)).collect();
+                uses.entry(&q.pred).or_default().insert((r, passed));
+            }
+        }
+    }
+    let serves_one = |q: &Symbol| {
+        // A recursive call on the same sets is a use by the instance itself.
+        let own: Vec<Option<usize>> = (0..preds[q].inputs.len()).map(Some).collect();
+        let mut others = uses.get(q).into_iter().flatten().filter(|(r, passed)| *r != q || *passed != own);
+        match (others.next(), others.next()) {
+            (Some((r, passed)), None) => {
+                *r != q && (0..preds[*r].inputs.len()).all(|k| passed.contains(&Some(k)))
+            }
+            (None, _) => true,
+            _ => false,
+        }
+    };
+    preds.keys().filter(|q| queried.contains(*q) || !serves_one(q)).cloned().collect()
 }
 
 /// For each instance not yet kept: for each clause, the instances of its atoms and whether

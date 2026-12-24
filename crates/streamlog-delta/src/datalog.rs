@@ -54,7 +54,14 @@
 //! complete. Components that do not depend on each other are evaluated at the same time,
 //! on threads of their own, all on the one device. Every component is a least fixpoint of
 //! its own, so the result is the least model whatever the order; only the rounds and the
-//! inferences count per component.
+//! inferences count per component. A table that no component still reads, and that nobody asked
+//! for, is given back before the next ones begin.
+//!
+//! **From where another evaluation left off** ([`evaluate_from`]). The relations that an
+//! evaluation computes can stay on the device as [`Columns`]: the codes, and the dictionary
+//! they are codes of. A later evaluation reads them as they are. Its own dictionary has more
+//! constants, as a rule; then the ranks change, but not their order, so the columns are
+//! translated by one `gather` each, and the rows still ascend.
 //!
 //! **On several devices** ([`evaluate_spread`]). A component begins on the device where its
 //! first round would be finished first, and may go on elsewhere after any round
@@ -181,11 +188,13 @@ pub struct Rules {
     pub types: BTreeMap<Symbol, Vec<Ty>>,
     /// Whether a component may take the dense plan (A8).
     pub dense: Dense,
-    /// The derived predicates whose rows an evaluation gives back; every one if `None`.
-    /// The others are computed on the device as the wanted ones need them and never
-    /// downloaded: a relation value's extension asks for its own predicate only, and the
-    /// closure it reads may be far larger.
+    /// The derived predicates whose rows an evaluation gives back; every one if `None`. The
+    /// others are computed as the wanted ones need them, and never downloaded.
+    /// ([`evaluate_from`] downloads none, and is told which ones stay on the device.)
     pub wanted: Option<BTreeSet<Symbol>>,
+    /// The predicates whose rows an earlier evaluation left on the device
+    /// ([`evaluate_from`]): neither tables nor derived here.
+    pub given: BTreeSet<Symbol>,
 }
 
 /// Whether a component of `ext(p)` may take the dense plan (A8, `plans/0.4-w5-dense.md`): a
@@ -209,9 +218,18 @@ pub enum Dense {
 pub const DENSE_MAX: usize = 16_384;
 
 impl Rules {
-    /// The derived predicates: those that are no tables.
+    /// The derived predicates: those that are no tables and not given.
     pub fn derived(&self) -> impl Iterator<Item = &Symbol> {
-        self.arity.keys().filter(|p| !self.tables.contains_key(*p))
+        self.arity.keys().filter(|p| !self.tables.contains_key(*p) && !self.given.contains(*p))
+    }
+
+    /// An error if the rules read relations that an earlier evaluation left on a device: only
+    /// [`evaluate_from`] is given those.
+    fn complete(&self) -> Res<()> {
+        match self.given.first() {
+            None => Ok(()),
+            Some(p) => Err(format!("the rules read `{p}`, which another evaluation computed")),
+        }
     }
 
     /// Whether the rules are what this module evaluates: known predicates with the right
@@ -229,9 +247,17 @@ impl Rules {
                 return Err(format!("a row of `{p}` is not {arity} constants"));
             }
         }
+        if let Some(p) =
+            self.given.iter().find(|p| self.tables.contains_key(*p) || !self.arity.contains_key(*p))
+        {
+            return Err(format!("`{p}` is given, and is a table too or has no arity"));
+        }
         for rule in &self.rules {
             if self.tables.contains_key(&rule.head.pred) {
                 return Err(format!("a rule for the table `{}`", rule.head.pred));
+            }
+            if self.given.contains(&rule.head.pred) {
+                return Err(format!("a rule for `{}`, which is given", rule.head.pred));
             }
             let mut bound = BTreeSet::new();
             if test_of(&rule.head.pred).is_some() {
@@ -396,7 +422,7 @@ impl Rules {
 
 /// What a column holds on the device.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     /// The rank of the constant in the dictionary.
     Rank,
     /// The number itself, `n + 2³¹` (*typed columns*).
@@ -431,14 +457,15 @@ fn int_of(code: u32) -> Term {
     Term::Int(Integer::from(i64::from(code) - INT_OFFSET))
 }
 
-/// Codes and constants of one evaluation: the dictionary of the ranks, and the numbers.
-struct Coding {
-    dictionary: Dictionary,
+/// Codes and constants of one evaluation, or of one store: the dictionary of the ranks, and
+/// the numbers.
+pub(crate) struct Coding {
+    pub(crate) dictionary: Arc<Dictionary>,
 }
 
 impl Coding {
     /// The code of `c` in a column of the kind, if it has one.
-    fn code(&self, kind: Kind, c: &Term) -> Res<Option<u32>> {
+    pub(crate) fn code(&self, kind: Kind, c: &Term) -> Res<Option<u32>> {
         match kind {
             Kind::Rank => Ok(self.dictionary.code(c)),
             Kind::Int => int_code(c),
@@ -446,12 +473,55 @@ impl Coding {
     }
 
     /// The constant of a code in a column of the kind, if the code is one.
-    fn constant(&self, kind: Kind, code: u32) -> Option<Term> {
+    pub(crate) fn constant(&self, kind: Kind, code: u32) -> Option<Term> {
         match kind {
             Kind::Rank => self.dictionary.constant(code).cloned(),
             Kind::Int if code != NONE => Some(int_of(code)),
             Kind::Int => None,
         }
+    }
+}
+
+/// A relation as an evaluation leaves it on its device: distinct rows, ascending, as columns
+/// of codes after a column of zeros (the layout of every table of this module), and what the
+/// codes are codes of. A copy shares both.
+pub struct Columns<B> {
+    pub(crate) data: Arc<B>,
+    pub(crate) rows: usize,
+    pub(crate) kinds: Vec<Kind>,
+    pub(crate) dictionary: Arc<Dictionary>,
+}
+
+impl<B> Clone for Columns<B> {
+    fn clone(&self) -> Self {
+        Columns {
+            kinds: self.kinds.clone(),
+            data: self.data.clone(),
+            dictionary: self.dictionary.clone(),
+            ..*self
+        }
+    }
+}
+
+impl<B> Columns<B> {
+    /// The number of its rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of elements it has on the device.
+    pub fn size(&self) -> usize {
+        (1 + self.kinds.len()) * self.rows
+    }
+
+    /// The dictionary of its ranks. It has the constants that the relation was computed from,
+    /// also those that are in none of its rows.
+    pub fn dictionary(&self) -> &Arc<Dictionary> {
+        &self.dictionary
+    }
+
+    fn ranked(&self) -> bool {
+        self.kinds.contains(&Kind::Rank)
     }
 }
 
@@ -636,6 +706,7 @@ pub fn strata(rules: &Rules) -> Res<BTreeMap<Symbol, usize>> {
 /// canonical order.
 pub fn naive(rules: &Rules) -> Res<BTreeMap<Symbol, Vec<Vec<Term>>>> {
     rules.check()?;
+    rules.complete()?;
     let strata = strata(rules)?;
     let mut relations: Relations =
         rules.tables.iter().map(|(p, rows)| (p.clone(), rows.iter().cloned().collect())).collect();
@@ -842,6 +913,9 @@ struct Compiled {
 /// The most rows a table may have on the device during an evaluation.
 pub const MAX_ROWS: usize = 1 << 26;
 
+/// The steps of an evaluation. A relation may have many millions of rows, and a step makes
+/// several buffers of its length; so a step takes its tables by value where the caller is done
+/// with them, and gives each back as soon as it has read it.
 struct Evaluator<'d, D: Device> {
     device: &'d D,
     limit: usize,
@@ -857,10 +931,11 @@ impl<D: Device> Evaluator<'_, D> {
         Table { data: Arc::new(data), rows, cols }
     }
 
-    /// The table with these of its columns, after the zeros.
+    /// The table with these of its columns, after the zeros. Its first columns, in their order,
+    /// are the beginning of its buffer: they need no copy.
     fn columns(&self, t: &Table<D>, cols: &[usize]) -> Res<Table<D>> {
-        if cols.iter().copied().eq(1..t.cols) {
-            return Ok(t.clone());
+        if cols.len() < t.cols && cols.iter().copied().eq(1..1 + cols.len()) {
+            return Ok(Table { cols: 1 + cols.len(), ..t.clone() });
         }
         let mut parts = vec![(&*t.data, 0, t.rows)];
         parts.extend(cols.iter().map(|j| (&*t.data, j * t.rows, t.rows)));
@@ -874,7 +949,15 @@ impl<D: Device> Evaluator<'_, D> {
             return Ok(t.clone());
         }
         let index = self.device.compact(flags, &positions, t.rows, found)?;
+        drop(positions);
         Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &index, found)?, found, t.cols))
+    }
+
+    /// The first row of every run of equal rows of a table in lexicographic order: its distinct
+    /// rows.
+    fn distinct(&self, sorted: Table<D>) -> Res<Table<D>> {
+        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
+        self.flagged(&sorted, &first)
     }
 
     /// The rows of the relation that fit the atom, as columns of its distinct variables.
@@ -897,6 +980,7 @@ impl<D: Device> Evaluator<'_, D> {
         let flags = self.device.matches(&t.data, &plan, t.rows)?;
         let (positions, found) = self.device.scan(&flags, t.rows)?;
         let pairs = self.device.compact(&flags, &positions, t.rows, found)?;
+        drop((flags, positions));
         let data = self.device.project(&t.data, &plan, &pairs, found, cols.len())?;
         Ok(self.table(data, found, 1 + cols.len()))
     }
@@ -923,7 +1007,7 @@ impl<D: Device> Evaluator<'_, D> {
                 _ => self.select(source, step)?,
             };
             if let Some(aggregate) = &step.aggregate {
-                if !self.aggregated(&mut acc, &selected, step, aggregate, &needed)?
+                if !self.aggregated(&mut acc, selected, step, aggregate, &needed)?
                     || !self.posted(rule, i, &mut acc)?
                 {
                     return Ok(None);
@@ -931,13 +1015,13 @@ impl<D: Device> Evaluator<'_, D> {
                 continue;
             }
             if step.negated {
-                if !self.without(&mut acc, &selected, step)? || !self.posted(rule, i, &mut acc)? {
+                if !self.without(&mut acc, selected, step)? || !self.posted(rule, i, &mut acc)? {
                     return Ok(None);
                 }
                 continue;
             }
             let vars: Vec<usize> = step.vars.iter().map(|(v, _)| *v).collect();
-            acc = self.joined(acc.take(), &selected, &vars, &needed)?;
+            acc = self.joined(acc.take(), selected, &vars, &needed)?;
             if acc.is_none() || !self.posted(rule, i, &mut acc)? {
                 return Ok(None);
             }
@@ -990,7 +1074,7 @@ impl<D: Device> Evaluator<'_, D> {
     fn joined(
         &self,
         acc: Option<(Table<D>, Vec<usize>)>,
-        right: &Table<D>,
+        right: Table<D>,
         vars: &[usize],
         needed: &dyn Fn(usize) -> bool,
     ) -> Res<Option<(Table<D>, Vec<usize>)>> {
@@ -999,38 +1083,41 @@ impl<D: Device> Evaluator<'_, D> {
         }
         let Some((left, left_vars)) = acc else {
             let keep: Vec<usize> = (0..vars.len()).filter(|k| needed(vars[*k])).collect();
-            let kept = self.columns(right, &keep.iter().map(|k| k + 1).collect::<Vec<_>>())?;
+            let kept = self.columns(&right, &keep.iter().map(|k| k + 1).collect::<Vec<_>>())?;
             return Ok(Some((kept, keep.iter().map(|k| vars[*k]).collect())));
+        };
+        let column = |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
+        let of = |t: &Table<D>, vars: &[usize], chosen: &[usize]| {
+            self.columns(t, &chosen.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())
         };
         // The key: the variables on both sides, as columns in the same order.
         let shared: Vec<usize> = left_vars.iter().copied().filter(|v| vars.contains(v)).collect();
-        let column = |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
-        let key_left =
-            self.columns(&left, &shared.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
-        let key_right = self.columns(right, &shared.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())?;
-        let (rows_left, rows_right, total) =
-            self.device.join(&key_left.data, left.rows, &key_right.data, right.rows, 1 + shared.len())?;
+        let (rows_left, rows_right, total) = {
+            let (a, b) = (of(&left, &left_vars, &shared)?, of(&right, vars, &shared)?);
+            self.device.join(&a.data, a.rows, &b.data, b.rows, a.cols)?
+        };
         if total == 0 {
             return Ok(None);
         }
         let keep_left: Vec<usize> = left_vars.iter().copied().filter(|v| needed(*v)).collect();
         let keep_right: Vec<usize> =
             vars.iter().copied().filter(|v| !left_vars.contains(v) && needed(*v)).collect();
-        self.sized(total, 1 + keep_left.len() + keep_right.len())?;
-        let from_left =
-            self.columns(&left, &keep_left.iter().map(|v| column(&left_vars, *v)).collect::<Vec<_>>())?;
-        let mut data = self.device.gather(&from_left.data, left.rows, from_left.cols, &rows_left, total)?;
+        let cols = 1 + keep_left.len() + keep_right.len();
+        self.sized(total, cols)?;
+        // The rows of one side at the indices, with the columns that stay.
+        let taken = |t: Table<D>, vars: &[usize], keep: &[usize], index: D::Buffer| -> Res<D::Buffer> {
+            let from = of(&t, vars, keep)?;
+            drop(t);
+            self.device.gather(&from.data, from.rows, from.cols, &index, total)
+        };
+        let mut data = taken(left, &left_vars, &keep_left, rows_left)?;
         if !keep_right.is_empty() {
-            let from_right =
-                self.columns(right, &keep_right.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())?;
-            let gathered =
-                self.device.gather(&from_right.data, right.rows, from_right.cols, &rows_right, total)?;
+            let gathered = taken(right, vars, &keep_right, rows_right)?;
             data = self.device.assemble(&[
-                (&data, 0, from_left.cols * total),
+                (&data, 0, (1 + keep_left.len()) * total),
                 (&gathered, total, keep_right.len() * total),
             ])?;
         }
-        let cols = 1 + keep_left.len() + keep_right.len();
         Ok(Some((self.table(data, total, cols), keep_left.into_iter().chain(keep_right).collect())))
     }
 
@@ -1042,7 +1129,7 @@ impl<D: Device> Evaluator<'_, D> {
     fn aggregated(
         &self,
         acc: &mut Option<(Table<D>, Vec<usize>)>,
-        selected: &Table<D>,
+        selected: Table<D>,
         step: &Step,
         aggregate: &AggStep,
         needed: &dyn Fn(usize) -> bool,
@@ -1051,12 +1138,13 @@ impl<D: Device> Evaluator<'_, D> {
         let group: Vec<usize> = vars.iter().copied().filter(|v| !aggregate.tuple.contains(v)).collect();
         let column = |of: &[usize], v: usize| 1 + of.iter().position(|w| *w == v).expect("a variable of it");
         let cols: Vec<usize> = group.iter().chain(&aggregate.tuple).map(|v| column(&vars, *v)).collect();
-        let sorted = self.sorted(&self.columns(selected, &cols)?)?;
-        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
-        let distinct = self.flagged(&sorted, &first)?;
+        let grouped = self.columns(&selected, &cols)?;
+        drop(selected);
+        let distinct = self.distinct(self.sorted(grouped)?)?;
         let keys = 1 + group.len();
         let (data, groups) =
             self.device.reduce(&distinct.data, distinct.rows, distinct.cols, keys, aggregate.op, keys)?;
+        drop(distinct);
         let mut reduced = self.table(data, groups, keys + 1);
         if aggregate.op == COUNT || aggregate.op == SUM {
             let wanted = match acc.as_ref() {
@@ -1065,9 +1153,7 @@ impl<D: Device> Evaluator<'_, D> {
                 }
                 None => self.table(self.device.upload(&[0])?, 1, 1),
             };
-            let sorted = self.sorted(&wanted)?;
-            let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
-            let wanted = self.flagged(&sorted, &first)?;
+            let wanted = self.distinct(self.sorted(wanted)?)?;
             let have = self.columns(&reduced, &(1..keys).collect::<Vec<_>>())?;
             let flags = self.device.difference(&wanted.data, wanted.rows, &have.data, have.rows, keys)?;
             let missing = self.flagged(&wanted, &flags)?;
@@ -1079,7 +1165,7 @@ impl<D: Device> Evaluator<'_, D> {
                     missing.rows,
                     keys + 1,
                 );
-                reduced = self.union(&[&reduced, &padded], keys + 1)?;
+                reduced = self.union(vec![reduced, padded], keys + 1)?;
             }
         }
         // The value as the result: a new variable, or compared with a bound one or a code.
@@ -1096,7 +1182,7 @@ impl<D: Device> Evaluator<'_, D> {
             }
             HeadSlot::Var(v) => (reduced, group.iter().copied().chain([*v]).collect()),
         };
-        *acc = self.joined(acc.take(), &right, &right_vars, needed)?;
+        *acc = self.joined(acc.take(), right, &right_vars, needed)?;
         Ok(acc.is_some())
     }
 
@@ -1150,7 +1236,7 @@ impl<D: Device> Evaluator<'_, D> {
     fn without(
         &self,
         acc: &mut Option<(Table<D>, Vec<usize>)>,
-        selected: &Table<D>,
+        selected: Table<D>,
         step: &Step,
     ) -> Res<bool> {
         let Some((rows, vars)) = acc.as_mut() else { return Ok(selected.rows == 0) };
@@ -1170,10 +1256,9 @@ impl<D: Device> Evaluator<'_, D> {
             })
             .collect::<Result<_, _>>()?;
         let key = self.columns(rows, &cols)?;
-        let sorted = self.sorted(selected)?;
-        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
-        let absent = self.flagged(&sorted, &first)?;
+        let absent = self.distinct(self.sorted(selected)?)?;
         let flags = self.device.difference(&key.data, key.rows, &absent.data, absent.rows, key.cols)?;
+        drop((key, absent));
         *rows = self.flagged(rows, &flags)?;
         Ok(rows.rows > 0)
     }
@@ -1219,9 +1304,9 @@ impl<D: Device> Evaluator<'_, D> {
     }
 
     /// The rows of several tables of the same columns, one table after the other.
-    fn union(&self, tables: &[&Table<D>], cols: usize) -> Res<Table<D>> {
-        if let [one] = tables {
-            return Ok((*one).clone());
+    fn union(&self, mut tables: Vec<Table<D>>, cols: usize) -> Res<Table<D>> {
+        if tables.len() == 1 {
+            return Ok(tables.remove(0));
         }
         let rows = tables.iter().map(|t| t.rows).sum();
         self.sized(rows, cols)?;
@@ -1232,8 +1317,35 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(self.table(self.device.assemble(&parts)?, rows, cols))
     }
 
+    /// The table by other codes: `codes[c]` instead of the rank `c`, in every column of ranks.
+    /// The new codes ascend with the old ones, so the rows do still.
+    fn translated(&self, t: &Table<D>, kinds: &[Kind], codes: &[u32]) -> Res<Table<D>> {
+        if t.rows == 0 {
+            return Ok(t.clone());
+        }
+        let codes_there = self.device.upload(codes)?;
+        let mut columns: Vec<Option<D::Buffer>> = Vec::with_capacity(kinds.len());
+        for (j, kind) in kinds.iter().enumerate() {
+            columns.push(match kind {
+                Kind::Int => None,
+                Kind::Rank => {
+                    let old = self.device.assemble(&[(&*t.data, (1 + j) * t.rows, t.rows)])?;
+                    Some(self.device.gather(&codes_there, codes.len(), 1, &old, t.rows)?)
+                }
+            });
+        }
+        let mut parts = vec![(&*t.data, 0, t.rows)];
+        for (j, column) in columns.iter().enumerate() {
+            parts.push(match column {
+                None => (&*t.data, (1 + j) * t.rows, t.rows),
+                Some(new) => (new, 0, t.rows),
+            });
+        }
+        Ok(self.table(self.device.assemble(&parts)?, t.rows, t.cols))
+    }
+
     /// The rows in lexicographic order.
-    fn sorted(&self, t: &Table<D>) -> Res<Table<D>> {
+    fn sorted(&self, t: Table<D>) -> Res<Table<D>> {
         let order = self.device.sort(&t.data, t.rows, t.cols)?;
         Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &order, t.rows)?, t.rows, t.cols))
     }
@@ -1250,10 +1362,8 @@ impl<D: Device> Evaluator<'_, D> {
 
     /// The distinct rows, ascending, that `known` does not have. `known` is ascending and
     /// distinct.
-    fn fresh(&self, candidates: &Table<D>, known: &Table<D>) -> Res<Table<D>> {
-        let sorted = self.sorted(candidates)?;
-        let first = self.device.unique(&sorted.data, sorted.rows, sorted.cols)?;
-        let distinct = self.flagged(&sorted, &first)?;
+    fn fresh(&self, candidates: Table<D>, known: &Table<D>) -> Res<Table<D>> {
+        let distinct = self.distinct(self.sorted(candidates)?)?;
         if known.rows == 0 || distinct.rows == 0 {
             return Ok(distinct);
         }
@@ -1509,29 +1619,156 @@ pub fn evaluate_placed(
         return Err("there is no device to evaluate on".into());
     }
     rules.check()?;
-    // Every constant of the tables and of the rules has a code: a rank, or in a column of
-    // type `int` the number itself.
-    let mut constants: Vec<Vec<Term>> = Vec::new();
-    for (p, rows) in &rules.tables {
-        let ranked: Vec<usize> =
-            kinds(rules, p).iter().enumerate().filter(|(_, k)| **k == Kind::Rank).map(|(j, _)| j).collect();
-        constants.extend(rows.iter().map(|row| ranked.iter().map(|j| row[*j].clone()).collect()));
+    rules.complete()?;
+    let coding = Coding { dictionary: Dictionary::joined(&[], constants(rules))? };
+    let mut tables = code_tables(rules, &coding, limit)?;
+    let wanted = |p: &Symbol| {
+        !rules.tables.contains_key(p) && rules.wanted.as_ref().is_none_or(|wanted| wanted.contains(p))
+    };
+    // Where each derived predicate that is wanted was computed.
+    let mut owner: BTreeMap<Symbol, usize> = BTreeMap::new();
+    let mut done = |p: &Symbol, site: usize| {
+        if wanted(p) {
+            owner.insert(p.clone(), site);
+        }
+        Ok(())
+    };
+    let on = Setting { sites, dense, limit };
+    let mut evaluation = run(&on, rules, &coding, &mut tables, &wanted, &mut done)?;
+    for (p, site) in owner {
+        let table = match tables.remove(&p) {
+            Some(table) => table,
+            None => Arc::new(sites[site].0.download(&p)?),
+        };
+        // Before the rows of terms are made, which take more memory than the table.
+        for site in sites {
+            site.0.release(&p);
+            site.0.rest();
+        }
+        let rows = decode(&table, &coding, &kinds(rules, &p), &p)?;
+        evaluation.ext.insert(p, rows);
     }
+    Ok(evaluation)
+}
+
+/// As [`evaluate`], from where earlier evaluations on this device left off: `given` has the
+/// relations that they left there, those of [`Rules::given`] at least. The relations `asked`,
+/// tables or derived, stay on the device: `keep` gets each of them as soon as it is complete.
+/// Nothing is decoded: [`Evaluation::ext`] is empty.
+///
+/// The dictionary that `keep` gets with a relation has the constants of what this relation was
+/// computed from, and no others: those of a set that only another relation of these rules reads
+/// are not in it, so whoever keeps the relation does not keep them.
+pub fn evaluate_from<D: Device>(
+    device: &D,
+    rules: &Rules,
+    given: &BTreeMap<Symbol, Columns<D::Buffer>>,
+    asked: &BTreeSet<Symbol>,
+    keep: &mut dyn FnMut(&Symbol, Columns<D::Buffer>),
+) -> Res<Evaluation> {
+    rules.check()?;
+    let mut read: Vec<(&Symbol, &Columns<D::Buffer>)> = Vec::new();
+    for p in &rules.given {
+        let columns = given.get(p).ok_or(format!("`{p}` is on no device"))?;
+        if columns.kinds != kinds(rules, p) {
+            return Err(format!("the columns of `{p}` are of other types than its signature says"));
+        }
+        read.push((p, columns));
+    }
+    let known: Vec<Arc<Dictionary>> =
+        read.iter().filter(|(_, c)| c.ranked()).map(|(_, c)| c.dictionary.clone()).collect();
+    let coding = Coding { dictionary: Dictionary::joined(&known, constants(rules))? };
+    let mut tables = code_tables(rules, &coding, MAX_ROWS)?;
+    let run_on = Evaluator { device, limit: MAX_ROWS, inferences: 0 };
+
+    // What is given, by the codes of this evaluation.
+    let held = Held { device, tables: Mutex::new(BTreeMap::new()) };
+    let mut codes_of: BTreeMap<&Symbol, Vec<u32>> = BTreeMap::new();
+    for (p, columns) in read {
+        let mut table =
+            Table { data: columns.data.clone(), rows: columns.rows, cols: 1 + columns.kinds.len() };
+        if columns.ranked() {
+            let codes = columns.dictionary.codes_in(&coding.dictionary)?;
+            if !Arc::ptr_eq(&columns.dictionary, &coding.dictionary) {
+                table = run_on.translated(&table, &columns.kinds, &codes)?;
+            }
+            codes_of.insert(p, codes);
+        }
+        held.tables().insert(p.clone(), table);
+    }
+
+    // The dictionary of each relation asked for, and the codes by it, if they are others.
+    let mut own: BTreeMap<&Symbol, (Arc<Dictionary>, Option<Vec<u32>>)> = BTreeMap::new();
+    let mut rules_of: BTreeMap<&Symbol, Vec<&Rule>> = BTreeMap::new();
     for rule in &rules.rules {
-        for atom in rule.body.iter().chain([&rule.head]) {
-            constants.extend(atom.args.iter().chain(atom.aggregate.iter().map(|g| &g.result)).filter_map(
-                |s| match s {
-                    Slot::Const(c) => Some(vec![c.clone()]),
-                    Slot::Var(_) => None,
-                },
-            ));
+        rules_of.entry(&rule.head.pred).or_default().push(rule);
+    }
+    for p in asked {
+        let ranked = kinds(rules, p).contains(&Kind::Rank);
+        own.insert(
+            p,
+            if ranked {
+                own_constants(p, rules, &rules_of, &coding, &tables, &codes_of)
+            } else {
+                (Arc::default(), None)
+            },
+        );
+    }
+    let mut give = |p: &Symbol| -> Res<()> {
+        let Some((dictionary, codes)) = own.get(p) else { return Ok(()) };
+        let table = held.tables().get(p).cloned().ok_or(format!("`{p}` is not on the device"))?;
+        let kinds = kinds(rules, p);
+        let table = match codes {
+            Some(codes) => run_on.translated(&table, &kinds, codes)?,
+            None => table,
+        };
+        keep(p, Columns { data: table.data, rows: table.rows, kinds, dictionary: dictionary.clone() });
+        Ok(())
+    };
+    for p in asked {
+        if let Some(table) = tables.get(p) {
+            held.upload(p, table)?;
+            give(p)?;
         }
     }
-    let coding = Coding { dictionary: Dictionary::of(constants.iter())? };
-    let compiled = compile(rules, &coding)?;
+    let sites = [Site(Box::new(&held), Arc::new(Pace::of_speed(1.0)))];
+    let on = Setting { sites: &sites, dense: &[], limit: MAX_ROWS };
+    run(&on, rules, &coding, &mut tables, &|_| false, &mut |p, _| give(p))
+}
 
-    // The tables, coded on the host once: distinct rows, the zeros first. A site uploads
-    // the ones its components read.
+/// Every constant of the tables and of the rules that a dictionary must have: in a column of
+/// type `int` stands the number itself.
+fn constants(rules: &Rules) -> Vec<Term> {
+    let mut constants: Vec<Term> = Vec::new();
+    for (p, rows) in &rules.tables {
+        let kinds = kinds(rules, p);
+        if kinds.contains(&Kind::Rank) {
+            let ranked = |row: &'_ Vec<Term>| -> Vec<Term> {
+                row.iter().zip(&kinds).filter(|(_, k)| **k == Kind::Rank).map(|(c, _)| c.clone()).collect()
+            };
+            constants.extend(rows.iter().flat_map(ranked));
+        }
+    }
+    constants.extend(rules.rules.iter().flat_map(rule_constants).cloned());
+    constants
+}
+
+/// The constants that a rule is written with.
+fn rule_constants(rule: &Rule) -> impl Iterator<Item = &Term> {
+    let slots = rule
+        .body
+        .iter()
+        .chain([&rule.head])
+        .flat_map(|atom| atom.args.iter().chain(atom.aggregate.iter().map(|g| &g.result)));
+    slots.filter_map(|s| match s {
+        Slot::Const(c) => Some(c),
+        Slot::Var(_) => None,
+    })
+}
+
+/// The tables, coded on the host once: distinct rows, the zeros first. A site uploads the ones
+/// its components read.
+fn code_tables(rules: &Rules, coding: &Coding, limit: usize) -> Res<BTreeMap<Symbol, Arc<Coded>>> {
     let mut host: BTreeMap<Symbol, Arc<Coded>> = BTreeMap::new();
     for (p, rows) in &rules.tables {
         let arity = rules.arity[p];
@@ -1557,6 +1794,72 @@ pub fn evaluate_placed(
         }
         host.insert(p.clone(), Arc::new(Coded { data, rows: n, cols: 1 + arity }));
     }
+    Ok(host)
+}
+
+/// The constants that `p` is computed from, of the dictionary of the evaluation: those of the
+/// tables, the rules and the given relations that `p` reads, directly or not. If they are not
+/// all of them, a dictionary of their own, and the code each has there by the code it has here.
+fn own_constants(
+    p: &Symbol,
+    rules: &Rules,
+    rules_of: &BTreeMap<&Symbol, Vec<&Rule>>,
+    coding: &Coding,
+    tables: &BTreeMap<Symbol, Arc<Coded>>,
+    given: &BTreeMap<&Symbol, Vec<u32>>,
+) -> (Arc<Dictionary>, Option<Vec<u32>>) {
+    let mut there = vec![false; coding.dictionary.len()];
+    let mut seen: BTreeSet<&Symbol> = BTreeSet::new();
+    let mut todo = vec![p];
+    // Without ranks there is nothing to look for.
+    while let Some(q) = if there.is_empty() { None } else { todo.pop() } {
+        if !seen.insert(q) {
+            continue;
+        }
+        if let Some(codes) = given.get(q) {
+            codes.iter().for_each(|c| there[*c as usize] = true);
+        }
+        if let Some(t) = tables.get(q) {
+            for (j, _) in kinds(rules, q).iter().enumerate().filter(|(_, kind)| **kind == Kind::Rank) {
+                t.data[(1 + j) * t.rows..(2 + j) * t.rows].iter().for_each(|c| there[*c as usize] = true);
+            }
+        }
+        for rule in rules_of.get(q).into_iter().flatten() {
+            let codes = rule_constants(rule).filter_map(|c| coding.dictionary.code(c));
+            codes.for_each(|c| there[c as usize] = true);
+            todo.extend(rule.body.iter().map(|atom| &atom.pred));
+        }
+    }
+    if there.iter().all(|t| *t) {
+        return (coding.dictionary.clone(), None);
+    }
+    let (dictionary, codes) = coding.dictionary.only(&there);
+    (Arc::new(dictionary), Some(codes))
+}
+
+/// Where rules are evaluated: the sites; the devices of the products of the dense plan
+/// ([`evaluate_placed`]); and the most rows a table may have.
+struct Setting<'a> {
+    sites: &'a [Site<'a>],
+    dense: &'a [&'a dyn Multiplier],
+    limit: usize,
+}
+
+/// Evaluates the components of the derived predicates. The tables are on the host, as `host`, to
+/// which what goes from one site to another is added; what is given is on the one site already. `done` is told of every predicate that is complete,
+/// and on which site. A relation that no component still reads is given back, unless it
+/// `stays`.
+fn run(
+    on: &Setting<'_>,
+    rules: &Rules,
+    coding: &Coding,
+    host: &mut BTreeMap<Symbol, Arc<Coded>>,
+    stays: &dyn Fn(&Symbol) -> bool,
+    done: &mut dyn FnMut(&Symbol, usize) -> Res<()>,
+) -> Res<Evaluation> {
+    let &Setting { sites, dense, limit } = on;
+    let mut evaluation = Evaluation::default();
+    let compiled = compile(rules, coding)?;
     let derived: Vec<Symbol> = rules.derived().cloned().collect();
     let components = components(&derived, &compiled);
     // The rules of each component, and the relations outside it that they read, found once:
@@ -1594,6 +1897,11 @@ pub fn evaluate_placed(
                 .collect()
         })
         .collect();
+    // How many components have still to read each relation.
+    let mut readers: BTreeMap<&Symbol, usize> = BTreeMap::new();
+    for p in reads.iter().flatten() {
+        *readers.entry(p).or_insert(0) += 1;
+    }
     // The site that computed each derived predicate, and the rows of every relation that is
     // complete.
     let mut owner: BTreeMap<Symbol, usize> = BTreeMap::new();
@@ -1602,8 +1910,6 @@ pub fn evaluate_placed(
 
     // Every component whose dependencies are complete, all at the same time; then the ones
     // that this completes, and so on.
-    let (mut rounds, mut inferences) = (0, 0);
-    let mut reports = Vec::new();
     let mut waiting: Vec<usize> = components.iter().map(|c| c.after.len()).collect();
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); components.len()];
     for (c, component) in components.iter().enumerate() {
@@ -1649,7 +1955,7 @@ pub fn evaluate_placed(
             let c = ready[k];
             let job =
                 Job { limit, rules, own: &own[c], reads: &reads[c], preds: &components[c].preds, dense };
-            travel(sites, &begin[k], &job, &host, &owner)
+            travel(sites, &begin[k], &job, host, &owner)
         });
         // The first failure, in the order of the components: the same whatever the threads.
         let mut next = Vec::new();
@@ -1659,10 +1965,11 @@ pub fn evaluate_placed(
                 owner.insert(p.clone(), site);
                 let added = report.iter().flat_map(|r| &r.added).filter(|(q, _)| q == p);
                 rows_of.insert(p, added.map(|(_, rows)| rows).sum());
+                done(p, site)?;
             }
-            rounds += r;
-            inferences += i;
-            reports.push(ComponentReport {
+            evaluation.rounds += r;
+            evaluation.inferences += i;
+            evaluation.components.push(ComponentReport {
                 preds: components[*c].preds.clone(),
                 site,
                 rounds: report,
@@ -1675,22 +1982,25 @@ pub fn evaluate_placed(
                     next.push(*d);
                 }
             }
+            // What this component was the last to read, and what nobody reads.
+            let mut last: Vec<&Symbol> =
+                components[*c].preds.iter().filter(|p| !readers.contains_key(p)).collect();
+            for p in &reads[*c] {
+                let left = readers.get_mut(p).expect("every relation read has its readers");
+                *left -= 1;
+                if *left == 0 {
+                    last.push(p);
+                }
+            }
+            for p in last.into_iter().filter(|p| !stays(p)) {
+                host.remove(p);
+                sites.iter().for_each(|site| site.0.release(p));
+            }
         }
         next.sort_unstable();
         ready = next;
     }
-    // Before the rows of terms are made, which take more memory than the tables.
-    sites.iter().for_each(|site| site.0.rest());
-
-    let mut ext = BTreeMap::new();
-    for p in derived.iter().filter(|p| rules.wanted.as_ref().is_none_or(|w| w.contains(*p))) {
-        let t = match host.get(p) {
-            Some(t) => t.clone(),
-            None => Arc::new(sites[owner[p]].0.download(p)?),
-        };
-        ext.insert(p.clone(), decode(&t, &coding, &kinds(rules, p), p)?);
-    }
-    Ok(Evaluation { ext, rounds, inferences, components: reports })
+    Ok(evaluation)
 }
 
 /// The rows of a table as terms, in its order. A large table is decoded in parts on as many
@@ -1790,6 +2100,8 @@ trait Place: Sync {
     fn download(&self, p: &Symbol) -> Res<Coded>;
     /// The components are evaluated ([`Device::rest`]).
     fn rest(&self);
+    /// Gives the relation back, if it is held here.
+    fn release(&self, p: &Symbol);
     /// Evaluates a component on the tables held here, from its beginning or from where it was
     /// left `between` two rounds, and keeps its relations here if it is finished here.
     fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>>;
@@ -1916,6 +2228,33 @@ impl<D: Device> Drop for Held<'_, D> {
     }
 }
 
+/// The tables of a site that whoever evaluates reads and writes too ([`evaluate_from`]).
+impl<P: Place> Place for &P {
+    fn holds(&self, p: &Symbol) -> bool {
+        (**self).holds(p)
+    }
+
+    fn upload(&self, p: &Symbol, table: &Coded) -> Res<()> {
+        (**self).upload(p, table)
+    }
+
+    fn download(&self, p: &Symbol) -> Res<Coded> {
+        (**self).download(p)
+    }
+
+    fn rest(&self) {
+        (**self).rest()
+    }
+
+    fn release(&self, p: &Symbol) {
+        (**self).release(p)
+    }
+
+    fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>> {
+        (**self).component(job, between, stays)
+    }
+}
+
 impl<D: Device> Place for Held<'_, D> {
     fn holds(&self, p: &Symbol) -> bool {
         self.tables().contains_key(p)
@@ -1935,6 +2274,10 @@ impl<D: Device> Place for Held<'_, D> {
 
     fn rest(&self) {
         self.device.rest();
+    }
+
+    fn release(&self, p: &Symbol) {
+        self.tables().remove(p);
     }
 
     fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>> {
@@ -2131,15 +2474,17 @@ fn component<D: Device>(
             }
         }
         rounds += 1;
+        // The rules have read what the last round added.
+        delta.clear();
 
         // What is new, against the relations as the round found them.
         let mut added = false;
         let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
         for p in preds {
             let cols = 1 + rules.arity[p];
-            let new = match heads.get(p) {
+            let new = match heads.remove(p) {
                 None => empty(p)?,
-                Some(tables) => run.fresh(&run.union(&tables.iter().collect::<Vec<_>>(), cols)?, &full[p])?,
+                Some(tables) => run.fresh(run.union(tables, cols)?, &full[p])?,
             };
             added |= new.rows > 0;
             next.insert(p.clone(), new);
@@ -2260,19 +2605,19 @@ impl Bits {
         (rows, cols)
     }
 
-    /// The set bits, row by row, each row in ascending order.
-    fn pairs(&self) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
+    /// The set bits, row by row, each row in ascending order, with their numbers.
+    fn each(&self, mut f: impl FnMut(usize, (usize, usize))) {
+        let mut number = 0;
         for i in 0..self.n {
             for (k, word) in self.data[i * self.w..(i + 1) * self.w].iter().enumerate() {
                 let mut bits = *word;
                 while bits != 0 {
-                    out.push((i, k * 32 + bits.trailing_zeros() as usize));
+                    f(number, (i, k * 32 + bits.trailing_zeros() as usize));
+                    number += 1;
                     bits &= bits - 1;
                 }
             }
         }
-        out
     }
 }
 
@@ -2336,16 +2681,13 @@ fn dense<D: Device>(
             heads.push(rows);
         }
     }
-    let first = if heads.is_empty() {
-        empty
-    } else {
-        run.fresh(&run.union(&heads.iter().collect::<Vec<_>>(), 3)?, &empty)?
-    };
+    let first = if heads.is_empty() { empty } else { run.fresh(run.union(heads, 3)?, &empty)? };
     let pairs = |t: &Table<D>| -> Res<Vec<(u32, u32)>> {
         let d = device.download(&t.data, t.rows * t.cols)?;
         Ok((0..t.rows).map(|i| (d[t.rows + i], d[2 * t.rows + i])).collect())
     };
     let start = pairs(&first)?;
+    drop(first);
     let mut others: BTreeMap<&Symbol, Vec<(u32, u32)>> = BTreeMap::new();
     for s in &shapes {
         if let Shape::Right(e) | Shape::Left(e) = s
@@ -2380,6 +2722,7 @@ fn dense<D: Device>(
     let index = |c: u32| domain.binary_search(&c).expect("a constant of the domain");
     let matrix = |ps: &[(u32, u32)]| Bits::of(n, ps.iter().map(|&(a, b)| (index(a), index(b))));
     let factors: BTreeMap<&Symbol, Bits> = others.iter().map(|(e, ps)| (*e, matrix(ps))).collect();
+    drop(others);
     // The products go to the first device of the list that takes them at this size, or else
     // to the component's own device.
     let own_products = Products(device);
@@ -2440,12 +2783,15 @@ fn dense<D: Device>(
         fits(full.count(), 3, limit)?;
     }
 
-    // The rows, ascending: codes in the order of the bits.
-    let rows = full.pairs();
-    let mut data = vec![0u32; rows.len()];
-    data.extend(rows.iter().map(|(i, _)| domain[*i]));
-    data.extend(rows.iter().map(|(_, j)| domain[*j]));
-    let table = Table { data: Arc::new(device.upload(&data)?), rows: rows.len(), cols: 3 };
+    // The rows, ascending: codes in the order of the bits. They are written where they stay:
+    // a list of the pairs would be larger than the table.
+    let rows = full.count();
+    drop((delta, factors));
+    let mut data = vec![0u32; 3 * rows];
+    let (first, second) = data[rows..].split_at_mut(rows);
+    full.each(|k, (i, j)| (first[k], second[k]) = (domain[i], domain[j]));
+    drop(full);
+    let table = Table { data: Arc::new(device.upload(&data)?), rows, cols: 3 };
     let placed = DenseReport { n, products: on.name().to_string() };
     Ok(Some((vec![(p.clone(), table)], rounds, inferences, report, Some(placed))))
 }
@@ -2490,7 +2836,7 @@ mod tests {
         // Enough rows for two parts at least; a rank of ten and a number.
         let rows = 3 << 16;
         let constants: Vec<Vec<Term>> = (0..10).map(|n| vec![Term::Str(format!("c{n}").into())]).collect();
-        let coding = Coding { dictionary: Dictionary::of(constants.iter()).unwrap() };
+        let coding = Coding { dictionary: Arc::new(Dictionary::of(constants.iter()).unwrap()) };
         let kinds = [Kind::Rank, Kind::Int];
         let number = |i: usize| i as i64 * 3 - 100_000;
         let mut data = vec![0; 3 * rows];

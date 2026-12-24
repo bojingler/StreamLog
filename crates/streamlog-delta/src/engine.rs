@@ -6,8 +6,8 @@
 
 use crate::pace::Work;
 use crate::request::{Answer, Request, answer};
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use streamlog_core::{Symbol, Term};
 
 /// `ext(p)` as rows of terms, ascending in the canonical order and without repetition.
@@ -64,6 +64,10 @@ impl std::ops::Add for Computed {
     }
 }
 
+/// A relation instance `p[V̄]` (specification v0.12, §3.6): the predicate and the values at
+/// its relation positions, in order.
+pub type Instance = (Symbol, Vec<Term>);
+
 /// The relation instances `p[V̄]` of specification v0.12 (§3.6). A predicate with
 /// relation positions, or one that reaches such a predicate, has no extension at load:
 /// its extension depends on the sets a query passes, and is computed when a request asks.
@@ -78,14 +82,34 @@ pub trait Instances: Send + Sync {
     /// positions, distinct and ascending in the canonical order.
     fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<Rows, String>;
 
-    /// The rules whose evaluation computes `ext(p)(V̄)` on a device, and the predicate of
-    /// the rules that stands for `p[V̄]`: every instance it uses is a predicate of its own,
-    /// and the sets it reads with `member` are tables. `None` if the instance needs what
-    /// the rules cannot say (a value that the device does not compute, say); then
-    /// [`rows`](Instances::rows) computes it.
-    fn rules(&self, _p: &Symbol, _vs: &[Term]) -> Result<Option<(crate::datalog::Rules, Symbol)>, String> {
+    /// The rules whose evaluation computes an instance on a device: every instance it uses is
+    /// a predicate of its own, and the sets it reads with `member` are tables. An instance
+    /// that `known` says is there (another evaluation left its rows on the device) is read and
+    /// not computed; it is asked once about each instance that several others may use. `None`
+    /// if the instance needs what the rules cannot say (a value that the device does not
+    /// compute, say); then [`rows`](Instances::rows) computes it.
+    fn rules(
+        &self,
+        _inst: &Instance,
+        _known: &mut dyn FnMut(&Instance) -> bool,
+    ) -> Result<Option<InstanceRules>, String> {
         Ok(None)
     }
+}
+
+/// A relation instance as rules ([`Instances::rules`]).
+#[derive(Clone, Debug, Default)]
+pub struct InstanceRules {
+    /// The rules; [`Rules::given`](crate::datalog::Rules::given) names the instances that are
+    /// known.
+    pub rules: crate::datalog::Rules,
+    /// The instances that the rules compute and that are worth keeping, each with the
+    /// predicate of the rules that stands for it: first the one asked for, then those that
+    /// other instances may use too.
+    pub made: Vec<(Symbol, Instance)>,
+    /// The known instances, each with the predicate of the rules that stands for it, in the
+    /// order in which `known` was asked about them.
+    pub given: Vec<(Symbol, Instance)>,
 }
 
 /// What is kept for relation instances `p[V̄]` (`ext(p)(V̄)`, a store on a device), for as
@@ -95,36 +119,45 @@ pub trait Instances: Send + Sync {
 /// what is kept is a cache, and no answer depends on it. The key holds copies of the sets,
 /// and the instance the sets of the tasks that asked through weak references only, so that
 /// keeping an instance does not keep its sets alive.
+///
+/// An instance that no request asked for, but the computation of another one, is kept *aside*:
+/// all of these together only up to a size, and beyond it the ones that were not read for
+/// the longest time go first. They may be far larger than what was asked for (a closure, of
+/// which the request wanted one number), and a program that holds many sets has no other
+/// bound on them.
 pub struct Kept<V> {
-    entries: BTreeMap<(Symbol, Vec<Term>), Held<V>>,
+    entries: BTreeMap<Instance, Held<V>>,
+    /// Counts the reads, to tell which instance was read last.
+    clock: u64,
 }
 
 struct Held<V> {
     value: V,
     /// Per argument, the sets that asked for the instance with it.
     askers: Vec<Vec<std::sync::Weak<[Term]>>>,
+    /// Of an instance kept aside, its size.
+    aside: Option<usize>,
+    /// When it was read last, by the clock.
+    read: u64,
 }
 
 impl<V> Default for Kept<V> {
     fn default() -> Kept<V> {
-        Kept { entries: BTreeMap::new() }
+        Kept { entries: BTreeMap::new(), clock: 0 }
     }
 }
 
 impl<V> Kept<V> {
-    /// What is kept for `p[vs]`, if anything.
-    pub fn get(&self, p: &Symbol, vs: &[Term]) -> Option<&V> {
-        self.entries.get(&(p.clone(), vs.to_vec())).map(|h| &h.value)
+    pub fn contains(&self, inst: &Instance) -> bool {
+        self.entries.contains_key(inst)
     }
 
-    pub fn contains(&self, p: &Symbol, vs: &[Term]) -> bool {
-        self.get(p, vs).is_some()
-    }
-
-    /// What is kept for `p[vs]`, asked for with the sets `vs`: they keep it alive too.
-    pub fn ask(&mut self, p: &Symbol, vs: &[Term]) -> Option<&V> {
-        let held = self.entries.get_mut(&(p.clone(), vs.to_vec()))?;
-        for (askers, v) in held.askers.iter_mut().zip(vs) {
+    /// What is kept for the instance, read with the sets of `inst`: they keep it alive too.
+    pub fn read(&mut self, inst: &Instance) -> Option<&V> {
+        let held = self.entries.get_mut(inst)?;
+        self.clock += 1;
+        held.read = self.clock;
+        for (askers, v) in held.askers.iter_mut().zip(&inst.1) {
             if let Term::Set(set) = v {
                 if !askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))) {
                     askers.retain(|w| w.strong_count() > 0);
@@ -135,8 +168,18 @@ impl<V> Kept<V> {
         Some(&held.value)
     }
 
-    /// Keeps `value` for `p[vs]`, alive while the sets `vs` are.
-    pub fn insert(&mut self, p: Symbol, vs: Vec<Term>, value: V) {
+    /// As [`read`](Kept::read), by a request: the instance is not aside any more.
+    pub fn ask(&mut self, inst: &Instance) -> Option<&V> {
+        if let Some(held) = self.entries.get_mut(inst) {
+            held.aside = None;
+        }
+        self.read(inst)
+    }
+
+    /// Keeps `value` for the instance, alive while its sets are; `aside` with a size if no
+    /// request asked for it.
+    pub fn insert(&mut self, inst: &Instance, value: V, aside: Option<usize>) {
+        let (p, vs) = inst;
         let askers = vs
             .iter()
             .map(|v| match v {
@@ -147,19 +190,47 @@ impl<V> Kept<V> {
         let copies = vs
             .iter()
             .map(|v| if let Term::Set(set) = v { Term::Set(Arc::from(&set[..])) } else { v.clone() });
-        self.entries.insert((p, copies.collect()), Held { value, askers });
+        self.clock += 1;
+        let held = Held { value, askers, aside, read: self.clock };
+        self.entries.insert((p.clone(), copies.collect()), held);
     }
 
-    /// Releases every instance one of whose sets no task holds; returns how many.
-    pub fn release(&mut self) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|(_, vs), held| {
+    /// Takes out every instance one of whose sets no task holds.
+    pub fn release(&mut self) -> Vec<V> {
+        self.take(|(_, vs), held| {
             held.askers
                 .iter()
                 .zip(vs)
-                .all(|(askers, v)| !matches!(v, Term::Set(_)) || askers.iter().any(|w| w.strong_count() > 0))
-        });
-        before - self.entries.len()
+                .any(|(askers, v)| matches!(v, Term::Set(_)) && askers.iter().all(|w| w.strong_count() == 0))
+        })
+    }
+
+    /// Takes out instances kept aside, those read the longest time ago first, until the
+    /// others of them have `limit` elements at most.
+    pub fn trim(&mut self, limit: usize) -> Vec<V> {
+        let mut aside: Vec<(u64, usize)> =
+            self.entries.values().filter_map(|held| Some((held.read, held.aside?))).collect();
+        aside.sort_unstable();
+        let mut size: usize = aside.iter().map(|(_, size)| size).sum();
+        let mut before = 0;
+        for (read, of) in aside {
+            if size <= limit {
+                break;
+            }
+            size -= of;
+            before = read;
+        }
+        self.take(|_, held| held.aside.is_some() && held.read <= before)
+    }
+
+    fn take(&mut self, gone: impl Fn(&Instance, &Held<V>) -> bool) -> Vec<V> {
+        let gone: Vec<Instance> = self
+            .entries
+            .iter()
+            .filter(|(inst, held)| gone(inst, held))
+            .map(|(inst, _)| inst.clone())
+            .collect();
+        gone.iter().filter_map(|inst| self.entries.remove(inst)).map(|held| held.value).collect()
     }
 
     /// The number of instances kept.
@@ -169,6 +240,131 @@ impl<V> Kept<V> {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+/// The instances that several threads ask for ([`Kept`]). One is computed outside the lock,
+/// by the first thread that asks; whoever asks for the same one meanwhile, or for one that
+/// needs it, waits for it, and everybody else goes on.
+pub struct Cache<V> {
+    state: Mutex<State<V>>,
+    /// Something was kept, or a computation ended.
+    changed: Condvar,
+    /// The size of the instances kept aside, at most.
+    limit: usize,
+}
+
+struct State<V> {
+    kept: Kept<V>,
+    /// The instances that a thread is computing.
+    computing: BTreeSet<Instance>,
+    /// How many instances were kept so far.
+    made: u64,
+}
+
+impl<V: Clone> Cache<V> {
+    pub fn new(limit: usize) -> Cache<V> {
+        let state = State { kept: Kept::default(), computing: BTreeSet::new(), made: 0 };
+        Cache { state: Mutex::new(state), changed: Condvar::new(), limit }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State<V>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The number of instances kept.
+    pub fn len(&self) -> usize {
+        self.lock().kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What is kept for the instance, for the computation of another one.
+    pub fn read(&self, inst: &Instance) -> Option<V> {
+        self.lock().kept.read(inst).cloned()
+    }
+
+    /// What is kept for the instance, for a request; if nothing is, it is computed now, and
+    /// what belongs to sets that no task holds any more goes first.
+    ///
+    /// `plan` says what is to be done, given what is kept ([`read`](Cache::read)), and which
+    /// instances that makes; it may be asked again if they have changed. `compute` does it, on
+    /// this thread, keeps what it makes through the [`Claim`] and gives back what it made for
+    /// the instance itself. The lock is held during neither. No thread waits while it has a
+    /// claim, so none waits for ever; a computation that fails or panics gives its claim back,
+    /// and those who waited try for themselves.
+    pub fn ask<T>(
+        &self,
+        inst: &Instance,
+        plan: impl Fn() -> Result<(T, Vec<Instance>), String>,
+        compute: impl FnOnce(T, &Claim<'_, V>) -> Result<V, String>,
+    ) -> Result<V, String> {
+        let (planned, claim) = loop {
+            let mut state = self.lock();
+            loop {
+                if let Some(value) = state.kept.ask(inst) {
+                    return Ok(value.clone());
+                }
+                if !state.computing.contains(inst) {
+                    break;
+                }
+                state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+            let made = state.made;
+            drop(state);
+            let (planned, makes) = plan()?;
+            let mut state = self.lock();
+            if state.made != made && makes.iter().any(|i| state.kept.contains(i)) {
+                // Kept since the plan was made: a plan that reads it does less.
+                continue;
+            }
+            let in_work = |state: &State<V>| makes.iter().any(|i| state.computing.contains(i));
+            if in_work(&state) {
+                drop(self.changed.wait_while(state, |state| in_work(state)));
+                continue;
+            }
+            let released = state.kept.release();
+            state.computing.extend(makes.iter().cloned());
+            drop(state);
+            // What is released may be large: not under the lock.
+            drop(released);
+            break (planned, Claim { cache: self, makes });
+        };
+        compute(planned, &claim)
+    }
+}
+
+/// The instances that a thread is computing for a [`Cache`].
+pub struct Claim<'c, V: Clone> {
+    cache: &'c Cache<V>,
+    makes: Vec<Instance>,
+}
+
+impl<V: Clone> Claim<'_, V> {
+    /// Keeps what was computed for an instance; `aside` with a size if no request asked for
+    /// it. Whoever waits for it goes on.
+    pub fn keep(&self, inst: &Instance, value: V, aside: Option<usize>) {
+        let mut state = self.cache.lock();
+        state.kept.insert(inst, value, aside);
+        state.made += 1;
+        state.computing.remove(inst);
+        let trimmed = if aside.is_some() { state.kept.trim(self.cache.limit) } else { Vec::new() };
+        drop(state);
+        self.cache.changed.notify_all();
+        drop(trimmed);
+    }
+}
+
+impl<V: Clone> Drop for Claim<'_, V> {
+    fn drop(&mut self) {
+        let mut state = self.cache.lock();
+        for inst in &self.makes {
+            state.computing.remove(inst);
+        }
+        drop(state);
+        self.cache.changed.notify_all();
     }
 }
 
