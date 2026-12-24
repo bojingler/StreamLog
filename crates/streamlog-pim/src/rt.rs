@@ -74,6 +74,15 @@ fn lock_soon<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     lock(m)
 }
 
+/// The promise of a part of a search to a waiting worker ([`Shared::wants_work`]).
+pub struct Promise<'a>(&'a Shared);
+
+impl Drop for Promise<'_> {
+    fn drop(&mut self) {
+        self.0.promised.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Adds `n` to a count that satisfies `may`, and says whether it did.
 fn raise(count: &AtomicU64, n: u64, may: impl Fn(u64) -> bool) -> bool {
     let mut now = count.load(Ordering::SeqCst);
@@ -308,6 +317,9 @@ pub struct Shared {
     /// lock of the run queue, read without it.
     idle: AtomicU64,
     spare: AtomicU64,
+    /// The parts that searches are splitting off for a waiting worker at the moment
+    /// ([`Shared::wants_work`]).
+    promised: AtomicU64,
     /// The jobs that searches have handed over (`orpar`): a counter for tests and
     /// measurements, no part of the protocol, so a standard atomic also under loom.
     pub splits: std::sync::atomic::AtomicU64,
@@ -398,6 +410,7 @@ impl Shared {
                 queued: AtomicU64::new(0),
                 idle: AtomicU64::new(0),
                 spare: AtomicU64::new(0),
+                promised: AtomicU64::new(0),
                 splits: std::sync::atomic::AtomicU64::new(0),
                 answered: Default::default(),
                 work: Condvar::new(),
@@ -903,15 +916,22 @@ impl Shared {
 
     // -- or-parallel search ------------------------------------------------------------
 
-    /// Whether a worker waits for work that no job yet offered could give it: then a
-    /// search splits off part of its tree (`orpar`).
+    /// Whether a worker waits for work that no job yet offered or promised could give it: then
+    /// a search splits off part of its tree (`orpar`), and holds the promise until the part is
+    /// on the list, or until it turns out that it has none to give.
     /// With a budget (`Config::budget`) no search splits, so that every step it takes is
     /// counted against the budget in the turns of its own task.
-    pub fn wants_work(&self) -> bool {
-        self.config.workers > 1
-            && self.config.budget.is_none()
-            && !self.collect_wanted.load(Ordering::SeqCst)
-            && self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst)
+    pub fn wants_work(&self) -> Option<Promise<'_>> {
+        if self.config.workers == 1
+            || self.config.budget.is_some()
+            || self.collect_wanted.load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        let wanted = |promised| {
+            self.idle.load(Ordering::SeqCst) > self.spare.load(Ordering::SeqCst).saturating_add(promised)
+        };
+        raise(&self.promised, 1, wanted).then(|| Promise(self))
     }
 
     // -- the budget of transitions ------------------------------------------------------
@@ -1028,11 +1048,12 @@ impl Shared {
     }
 
     /// Whether a job under a worker may go on for another turn rather than go back to the
-    /// list of jobs: no task waits, every job on the list has a waiting worker to take it,
-    /// and the run is not stopping. (Its owner may still want a part of it: `orpar::help`.)
-    pub fn job_may_go_on(&self) -> bool {
+    /// list of jobs: no task waits, every job on the list has a waiting worker to take it or
+    /// the job is still `in_round`, and the run is not stopping. (Its owner may still want a
+    /// part of it: `orpar::help`.)
+    pub fn job_may_go_on(&self, in_round: bool) -> bool {
         !self.tasks_waiting()
-            && self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst)
+            && (in_round || self.spare.load(Ordering::SeqCst) <= self.idle.load(Ordering::SeqCst))
             && !self.stopping.load(Ordering::SeqCst)
             && !self.collect_wanted.load(Ordering::SeqCst)
     }

@@ -84,6 +84,33 @@ fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
     }
 }
 
+/// Whoever takes a step of a search, it counts (`Config::counters`); and a worker that has
+/// searched its part gets another one, again and again, not only once.
+#[test]
+fn every_step_counts_and_idle_workers_keep_getting_parts() {
+    let code = load(&words(14));
+    let counted = |workers| {
+        let mut machine =
+            Machine::start(code.clone(), Config { counters: true, workers, ..Config::default() });
+        loop {
+            match machine.next_event(Duration::from_secs(60)).expect("the run ends within a minute") {
+                Event::Label(_) => {}
+                Event::Halt(Outcome::Completed) => break,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let steps = machine.counters().expect("the counters were asked for").transitions;
+        (steps, machine.splits())
+    };
+    let (alone, _) = counted(1);
+    let again = (0..TRIES).any(|_| {
+        let (steps, splits) = counted(4);
+        assert!(steps.abs_diff(alone) < alone / 20, "{steps} steps with four workers, {alone} with one");
+        splits > 12
+    });
+    assert!(again, "in no run of {TRIES} did three idle workers get more than twelve parts");
+}
+
 #[test]
 fn an_infinite_subtree_keeps_the_query_running() {
     // Every answer is found at once, but one subtree is infinite: the reference traversal

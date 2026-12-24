@@ -44,6 +44,13 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   instead of asking the allocator for each. What a task held is released when it ends, as before, and a
   waiting task has room of about the size of its frame. With the integers, in instructions: the queens 0.8 G instead of 5.7, the
   ring 1.4 instead of 3.6, the tree of tasks 2.3 instead of 7.8, and the naive reverse 9.2 instead of 12.7.
+- **A search that many workers share no longer stops at each other's parts.** As soon as one part more was waiting
+  than workers were idle, every worker put its part back on the shared list after each turn and took another, with two
+  locks and a call of the system each time. Now a part keeps its worker for 64 turns, a search promises a part before it
+  splits one off, so that one idle worker no longer gets a part from everybody, and a task that waits for its parts is
+  woken only when it waits. The queens of twelve, compared in turn beside other work: on 128 workers of a Threadripper
+  0.5 s instead of 2.4, on 16 of an M4 Max 1.6 s instead of 2.0, with the CPU time of one worker instead of 1.2 times as
+  much. `run --counters` counts the steps that other workers take for a search; it left them out.
 - **The CPU's evaluation of predicates with relation arguments reads only the rows it needs.** A call that knows the
   values of some columns read every row of the relation; it now reads the range that begins with them, or an index
   that is made at the first such call and grows with the relation. `examples/knowledge/exposure.kl1` with 512 hosts,

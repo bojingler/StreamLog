@@ -27,12 +27,19 @@
 //! A job under a worker runs in turns of one quantum. At the end of a turn it splits again
 //! if a worker waits, and then goes on under the same worker, taking no lock, as long as
 //! nothing else wants that worker (`Shared::job_may_go_on`): no task waits, every job on the
-//! list has a waiting worker to take it, and the run is not stopping. Otherwise it goes to
+//! list has a waiting worker to take it or this one has not had its [`ROUND`] of turns, and the
+//! run is not stopping. Otherwise it goes to
 //! the back of the list and the worker takes what comes next, a task first, under the same
 //! lock (`Shared::requeue_job`), as a task does at the end of its turn. So a job never
 //! delays a task by more than one turn, and jobs take turns when there are more of them
 //! than workers. A job of `all` keeps its answers until it is exhausted, and then hands
 //! them in with the count of open jobs, under one lock.
+//!
+//! What this costs grows with the workers and not with the work, so it is kept small. A search
+//! promises a part before it splits (`Shared::wants_work`), or else every worker that ends a
+//! turn while one other waits would hand over a part for it. Jobs that wait for a worker have
+//! their owner to run them, so the others need not make room for them after every turn. And the
+//! owner is woken only if it waits ([`tell`]).
 //!
 //! **Depth-first order**, for `once` and `if`. A search that hands over its oldest choice
 //! point keeps the tree below its current path, which comes first; the part goes after it,
@@ -66,7 +73,7 @@ use crate::code::{Code, TermId};
 use crate::engine::{Found, Search};
 use crate::rt::{Shared, Work, lock};
 use crate::store::{Cell, Store, Tm};
-use crate::sync::{AtomicBool, Condvar, Mutex, Ordering};
+use crate::sync::{AtomicBool, Condvar, Mutex, MutexGuard, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError};
 use streamlog_core::Term;
@@ -263,6 +270,21 @@ fn register(
     }))
 }
 
+/// How many turns a job takes under one worker before it makes room for the jobs that wait for
+/// one. (One under loom, so that the models go both ways.)
+const ROUND: u32 = if cfg!(loom) { 1 } else { 64 };
+
+/// A change that the owner may be waiting for: counted, and the owner woken if it waits. It
+/// raises its flag under this lock and holds the lock until it waits, so the flag tells.
+fn tell(record: &Record, mut state: MutexGuard<'_, State>) {
+    state.changes += 1;
+    let waits = record.waiting.load(Ordering::SeqCst);
+    drop(state);
+    if waits {
+        record.changed.notify_all();
+    }
+}
+
 /// The jobs the owner's search hands over while workers wait for work. `record` is created
 /// for the first of them.
 pub fn offer_parts(
@@ -273,7 +295,7 @@ pub fn offer_parts(
     kind: Kind,
     base: u32,
 ) {
-    while rt.wants_work() {
+    while let Some(_promise) = rt.wants_work() {
         let cells = search.cells();
         let Some(part) = search.split(store) else { return };
         let record = Arc::clone(record.get_or_insert_with(Owned::default));
@@ -290,7 +312,7 @@ pub fn offer_parts(
 
 /// The parts a job hands over while workers wait for work.
 fn offer_more(rt: &Shared, job: &mut Job) {
-    while rt.wants_work() {
+    while let Some(_promise) = rt.wants_work() {
         let Some(part) = job.search.split(&job.store) else { return };
         let more = {
             let mut state = lock(&job.record.state);
@@ -306,20 +328,29 @@ fn offer_more(rt: &Shared, job: &mut Job) {
 /// goes on, taking no lock, while nothing else wants the worker (see the module). Returns
 /// what the worker runs next; `None` when the run is over.
 pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
+    let mut turns = 0;
     loop {
         if streamlog_memory::exceeded() {
             // The run stops; the job goes back on the list and is dropped with it.
             rt.memory_stop();
         }
         let mut budget = quantum;
-        let Some(mut paused) = turn(rt, job, &mut budget) else { return rt.next_work(true) };
+        let paused = turn(rt, job, &mut budget);
+        if rt.config.counters && budget < quantum {
+            crate::counters::count(|c| {
+                c.turns += 1;
+                c.transitions += u64::from(quantum - budget);
+            });
+        }
+        let Some(mut paused) = paused else { return rt.next_work(true) };
         if paused.record.waiting.load(Ordering::SeqCst) {
             match answer(rt, paused) {
                 Some(rest) => paused = rest,
                 None => return rt.next_work(true),
             }
         }
-        if rt.job_may_go_on() {
+        turns += 1;
+        if rt.job_may_go_on(turns < ROUND) {
             job = paused;
             continue;
         }
@@ -328,8 +359,7 @@ pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
         let record = paused.record.clone();
         let (next, left) = rt.requeue_job(paused);
         if left {
-            lock(&record.state).changes += 1;
-            record.changed.notify_all();
+            tell(&record, lock(&record.state));
         }
         // `None`: the run is over (then `next_work` says so at once) or a collection is
         // wanted, which the worker waits for now that the owner has been told.
@@ -443,9 +473,8 @@ fn hand_in(job: Job, fault: Option<&str>) {
             state.order.remove(&key);
         }
         state.open -= 1;
-        state.changes += 1;
+        tell(&record, state);
     }
-    record.changed.notify_all();
 }
 
 /// A job of `once` or `if` has found an answer: it stops there and keeps its store, and
@@ -456,9 +485,7 @@ fn answered(job: Box<Job>) {
         let mut state = lock(&record.state);
         if !matches!(state.order.get(&job.key), Some(Place::Open(_))) {
             state.open -= 1;
-            state.changes += 1;
-            drop(state);
-            record.changed.notify_all();
+            tell(&record, state);
             return;
         }
         // The keys after this one: the smallest is the key followed by 0.
@@ -471,10 +498,9 @@ fn answered(job: Box<Job>) {
             }
         }
         state.order.insert(job.key.clone(), Place::Answered(job));
-        state.changes += 1;
+        tell(&record, state);
         after
     };
-    record.changed.notify_all();
     // The answers after this one, with their stores, are released outside the lock.
     drop(after);
 }
