@@ -1,0 +1,4 @@
+origin: lib/tests/textkit.kl1
+program: textkit/textkit.kl1
+runs: every
+trace: done!"textkit" ✓

@@ -4,12 +4,12 @@
 % group        programs  every run  some runs   none   traces
 % conformance       263        253          7      3      271
 % examples           32         17         15      0       36
-% library             8          7          1      0       10
-% skills             28         26          2      0       29
+% library             9          8          1      0       11
+% skills             29         27          2      0       30
 % guides             41         38          3      0       48
-% syntax             13         13          0      0       17
+% syntax             14         14          0      0       18
 % edits             200        200          0      0      365
-% all               585        554         28      3      776
+% all               588        557         28      3      779
 c180a0a70874caf8 conformance/B1.sl
 86b033b46626d2cc conformance/B1.traces
 c8dfa07f69f4b99c conformance/B10.sl
@@ -1146,6 +1146,9 @@ b0bf2247905935cd library/numkit/check.kl1
 f564cbcd5c9e0165 library/numkit/numkit.kl1
 88a18400a770ac77 library/tcp.kl1
 229e10a870220b95 library/tcp.traces
+2fb0ef5e9eafdba0 library/textkit.traces
+e41b0043f1e3723b library/textkit/check.kl1
+fc2d1b708dac4534 library/textkit/textkit.kl1
 dd138ad638aa38ed skills/streamlog-bulk-queries-1.kl1
 65ac8413ac890ab7 skills/streamlog-bulk-queries-1.traces
 2a19d32ef2882fa8 skills/streamlog-bulk-queries-2.kl1
@@ -1202,6 +1205,8 @@ d9644b640267f3ef skills/streamlog-programming-references-idioms-9.traces
 168e888401bb6766 skills/streamlog-run-and-test-1.traces
 977974794a5d9ba3 skills/streamlog-run-and-test-2.kl1
 0fd191db4754ac64 skills/streamlog-run-and-test-2.traces
+b66f70271c305ce8 skills/streamlog-run-and-test-3.kl1
+9477a07882ecf8d9 skills/streamlog-run-and-test-3.traces
 6169b3d4113cef4e syntax/syntax-1.sl
 2d8bdced0edba74a syntax/syntax-1.traces
 f3a249acaa7f3873 syntax/syntax-10.kl1
@@ -1212,6 +1217,8 @@ c11cd2d29d14cff3 syntax/syntax-11.traces
 99682cec68f985a1 syntax/syntax-12.traces
 8a453bb38c947caa syntax/syntax-13.kl1
 e24f9984be0ef68d syntax/syntax-13.traces
+98fc4fc0251904c3 syntax/syntax-14.kl1
+418f3f3683b6cc7c syntax/syntax-14.traces
 a5d1513d4d7b9f27 syntax/syntax-2.sl
 d00c554d41d36743 syntax/syntax-2.traces
 0dcb04e1e1119a0e syntax/syntax-3.traces

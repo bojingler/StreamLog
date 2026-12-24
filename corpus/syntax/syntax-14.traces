@@ -1,0 +1,4 @@
+origin: docs/syntax.md, block at line 2679
+program: syntax-14.kl1
+runs: every
+trace: host_out!host::req(0,host::read("notice.txt"))

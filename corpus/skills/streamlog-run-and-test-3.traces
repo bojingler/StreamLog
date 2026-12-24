@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-run-and-test/SKILL.md, block at line 536
+program: streamlog-run-and-test-3.kl1
+runs: every
+trace: host_out!host::req(0,host::arguments)

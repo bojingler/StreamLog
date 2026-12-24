@@ -1,0 +1,14 @@
+% host-file: "notice.txt" "No ferries on Sunday.\n"
+% host-clock: 5000
+% events: says!"No ferries on Sunday.\n" at!5250 ✓
+
+:- include(host).
+:- ext says : ch(string), at : ch(int).
+
+:- proc show(+host::reply).
+show(host::text(T)) :- says ! T.
+show(_) :- says ! "no notice".
+
+main :-
+    host::start(K), host::read_file(K, "notice.txt", Y), show(Y),
+    new T : fut(int), host::after(K, 250, T!), wait(T, At), at ! At.

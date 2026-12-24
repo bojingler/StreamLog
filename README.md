@@ -93,11 +93,11 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.1`, the first beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.2`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
-version to it with the 585 programs of the [compatibility corpus](corpus/README.md). All of v0.13.12
+version to it with the 588 programs of the [compatibility corpus](corpus/README.md). All of v0.13.12
 is implemented, by the checker, the reference machine and the parallel runtime; `explain` covers the pure
 rules, and `@gpu all` those of them that are eligible (§3.6), on every device. Theorems 1 to 5 of the
 specification are proved in Lean for v0.13, under the standing hypotheses of §4 alone;

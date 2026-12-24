@@ -16,6 +16,10 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `1.0.0-beta.2` (2026-12-24) changes nothing in the language: every program means what it meant. It mends
+what the evaluation of the skills and the guide for newcomers had found missing in the tools and in the library, and
+Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.
+
 ### Added
 
 - **A library module for text, `textkit`** (`include textkit`): split, join, find, replace, cut, trim, lines,
@@ -64,6 +68,9 @@ the commit message and in this file as it stood at that commit.
   than the newest open alternative, and read the rest of the list anew at each element. It remembers them
   now and takes the mark back when the search goes back behind it. Found with `textkit::lines` on a million
   characters. No answer changes.
+
+- **The compatibility corpus has 588 programs**: `textkit`'s tests and two programs that talk to the host are new. The
+  585 of the first beta are as they were.
 
 ### Verified
 
