@@ -97,8 +97,9 @@ fn raise(count: &AtomicU64, n: u64, may: impl Fn(u64) -> bool) -> bool {
     false
 }
 
-/// How often [`Shared::watch`] looks: for ten or twenty microseconds. (Once under loom.)
-const LOOKS: u32 = if cfg!(loom) { 1 } else { 1_000 };
+/// How often [`Shared::watch`] looks before the last time: for ten or twenty microseconds. (Under
+/// loom it looks once in all: a loop that waits multiplies the interleavings, and adds none.)
+const LOOKS: u32 = if cfg!(loom) { 0 } else { 1_000 };
 
 /// How often [`lock_soon`] tries.
 #[cfg(not(loom))]
@@ -275,7 +276,8 @@ struct RunQueue {
     /// The workers that are in a turn, or between two turns without having looked here. Only
     /// they and the holder of this lock take tasks from the lanes.
     busy: usize,
-    /// The workers that sleep until there is work, and how many of them have been called.
+    /// The workers that sleep until there is work, those of a run whose budget is spent among
+    /// them, and how many of them have been called.
     asleep: usize,
     called: usize,
     /// The workers that no thread has been started for yet: the last ones by their numbers.
@@ -796,6 +798,16 @@ impl Shared {
         }
     }
 
+    /// The calling worker sleeps until [`Shared::wake`] calls it, or all of them are woken.
+    fn sleep<'q>(&self, mut queue: MutexGuard<'q, RunQueue>) -> MutexGuard<'q, RunQueue> {
+        queue.asleep += 1;
+        queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        queue.asleep -= 1;
+        // Woken by a call, by one for all, or by nobody: calls are only ever for sleepers.
+        queue.called = queue.called.saturating_sub(1).min(queue.asleep);
+        queue
+    }
+
     /// From now on [`Shared::wake`] starts the workers, each with `start`, when there is work for
     /// them: a short run does not wait for the threads of a large machine. Until then they count
     /// as idle.
@@ -804,6 +816,12 @@ impl Shared {
         lock(&self.queue).unstarted = workers;
         self.idle.store(workers as u64, Ordering::SeqCst);
         let _ = self.starter.set(Box::new(start));
+    }
+
+    /// The workers that have nothing to do, those not started yet among them.
+    #[cfg(test)]
+    pub fn idle(&self) -> u64 {
+        self.idle.load(Ordering::SeqCst)
     }
 
     /// A worker that [`Shared::wake`] has started is there, or could not be started.
@@ -944,7 +962,8 @@ impl Shared {
                 if queue.busy == 0 && left && !self.paused.swap(true, Ordering::SeqCst) {
                     self.report(Event::Paused);
                 }
-                queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                // An input may still come: then there is work left, and a pause to report.
+                queue = self.sleep(queue);
                 continue;
             }
             // Whoever called for the tasks in the lanes has an answer now (`call`).
@@ -994,11 +1013,7 @@ impl Shared {
             // is idle (`call`).
             fence(Ordering::SeqCst);
             if self.lanes.iter().all(Lane::is_empty) {
-                queue.asleep += 1;
-                queue = self.work.wait(queue).unwrap_or_else(PoisonError::into_inner);
-                queue.asleep -= 1;
-                // Woken by a call, by one for all, or by nobody: calls are only ever for sleepers.
-                queue.called = queue.called.saturating_sub(1).min(queue.asleep);
+                queue = self.sleep(queue);
             }
             self.idle.fetch_sub(1, Ordering::SeqCst);
         }

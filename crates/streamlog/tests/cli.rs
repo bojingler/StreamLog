@@ -1357,6 +1357,45 @@ fn many_lines_are_answered_one_after_the_other() {
     assert!(ran.stdout == lines("out!").into_bytes(), "{} bytes", ran.stdout.len());
 }
 
+/// A conversation: each line is written once the answer to the one before has come. Whoever waits is
+/// woken at once, on both sides, also while a timer runs. If one looked only now and then (every
+/// 100 ms, for a request to end the run), 150 lines would take 15 seconds.
+#[test]
+fn a_conversation_does_not_wait_between_its_lines() {
+    let echo = "\
+        :- proc echo(+int).\n\
+        echo(_) :- req ? X, if X > 0 then out ! X, echo(X) else true.\n";
+    let plain = format!(":- ext req : ch(int), out : ch(int).\n{echo}main :- echo(1).\n");
+    let timer = format!(
+        ":- include(host).\n:- ext req : ch(int), out : ch(int).\n{echo}\
+         main :- (host::start(K), new F : fut(int), host::after(K, 600000, F!), wait(F, _)) | echo(1).\n"
+    );
+    for (name, src) in [("talk.kl1", plain), ("talk-timer.kl1", timer)] {
+        for inputs in ["quiescent", "eager"] {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+                .args(["run", &program(name, &src), "--inputs", inputs])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+            let started = std::time::Instant::now();
+            for n in 1..=150 {
+                stdin.write_all(format!("req?{n}\n").as_bytes()).and_then(|()| stdin.flush()).unwrap();
+                let mut line = String::new();
+                std::io::BufRead::read_line(&mut stdout, &mut line).unwrap();
+                assert_eq!(line, format!("out!{n}\n"));
+            }
+            let took = started.elapsed();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(took < std::time::Duration::from_secs(8), "{name}, {inputs}: {took:?}");
+        }
+    }
+}
+
 /// Lines that follow each other at once are written together, but none is held back while the run
 /// goes on without showing another one: it computes, or it waits for a timer.
 #[test]

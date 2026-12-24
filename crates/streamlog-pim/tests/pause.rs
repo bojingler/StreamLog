@@ -230,3 +230,42 @@ fn nothing_moves_while_a_run_is_paused() {
     }
     assert!(pauses > 5, "{pauses}");
 }
+
+#[test]
+fn a_run_that_waits_with_its_budget_spent_pauses_when_an_input_comes() {
+    // Whatever the budget is, it may be spent just when the last task waits: no pause then, since
+    // nothing is left to do. The input makes the task runnable, and the run has to say so.
+    let src = "
+        :- ext in : ch(int).
+        :- ext out : ch(int).
+        :- proc echo(+int).
+        echo(N) :- if N > 0 then in ? X, out ! X, echo(N - 1) else true.
+        main :- echo(5).
+    ";
+    for workers in [1, 2, 4] {
+        for budget in 1..40 {
+            let config = Config { workers, budget: Some(budget), batch: None, ..Config::default() };
+            let machine = Machine::start(code(src), config);
+            let (mut labels, mut inputs) = (Vec::new(), 0);
+            loop {
+                let event = machine.next_event(WATCH);
+                match event.unwrap_or_else(|| panic!("no event: {workers} workers, budget {budget}")) {
+                    Event::Label(label) => labels.push(label.to_string()),
+                    Event::Paused => machine.resume(budget),
+                    Event::Quiescent => {
+                        inputs += 1;
+                        let receiving = machine.receiving();
+                        machine.offer(&receiving[0], &streamlog_core::Term::int(inputs)).unwrap();
+                    }
+                    Event::Halt(outcome) => {
+                        assert_eq!(outcome, Outcome::Completed);
+                        break;
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            let shown: Vec<_> = (1..=5).map(|n| format!("out!{n}")).collect();
+            assert_eq!(labels, shown, "{workers} workers, budget {budget}");
+        }
+    }
+}

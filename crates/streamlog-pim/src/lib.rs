@@ -588,6 +588,19 @@ mod tests {
             started
         };
         assert_eq!(run("main :- true."), 1);
+        // Those that work are not counted as idle, or searches would be split for nobody.
+        let spin = "
+            :- proc spin(+int).
+            spin(N) :- spin(N + 1).
+            main :- spin(0) | spin(0) | spin(0).";
+        let prog = streamlog_syntax::load(spin, streamlog_syntax::Syntax::Kl1).unwrap();
+        let machine = Machine::start(load(&prog).unwrap(), Config { workers: 3, ..Config::default() });
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while machine.rt.idle() > 0 {
+            assert!(std::time::Instant::now() < until, "{} workers count as idle", machine.rt.idle());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(machine);
         let tree = "
             :- proc tree(+int).
             tree(N) :- if N > 0 then spawn tree(N - 1), tree(N - 1) else true.

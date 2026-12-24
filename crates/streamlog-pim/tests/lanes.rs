@@ -84,3 +84,30 @@ main = spawn say(9) . out⟨1⟩ . out⟨2⟩ . 0
     seen.sort();
     assert_eq!(seen, [1, 2, 9].map(Term::int));
 }
+
+/// A host that allows no unread output at all: the worker waits after every one until the host has
+/// taken it, and each wakes the other at once. If the worker did not wake the host, the run would
+/// stand still; if the host did not wake the worker, it would look every 20 ms, 40 s in all.
+#[test]
+fn a_host_that_takes_each_output_before_the_next_loses_no_time() {
+    let src = "
+        :- ext out : ch(int).
+        :- proc say(+int).
+        say(N) :- if N > 0 then out ! N, say(N - 1) else true.
+        main :- say(2000).
+    ";
+    let prog = streamlog_syntax::load_kl1(src).unwrap_or_else(|ds| panic!("{ds:?}"));
+    let config = Config { workers: 1, max_pending: Some(0), ..Config::default() };
+    let machine = Machine::start(streamlog_pim::load(&prog).unwrap(), config);
+    let started = Instant::now();
+    let mut count = 0;
+    loop {
+        match machine.next_event(Duration::from_secs(20)) {
+            Some(Event::Label(Label::Out(..))) => count += 1,
+            Some(Event::Halt(_)) => break,
+            other => panic!("after {count} outputs: {other:?}"),
+        }
+    }
+    assert_eq!(count, 2000);
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+}
