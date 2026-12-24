@@ -698,8 +698,8 @@ fn dense_shapes() -> Vec<(&'static str, Vec<Rule>)> {
 }
 
 /// Recursions whose other atom is no binary relation as it stands: with a constant, a repeated variable,
-/// its columns the other way round, tests, or a third column `w`, for which a pair comes as often as it has rows.
-/// `g` has three columns.
+/// its columns the other way round, tests, or a third column `w`, for which a pair comes as often as it has rows;
+/// and rules that ask that the two ends differ. `g` has three columns.
 fn dense_shapes_of_atoms() -> Vec<(&'static str, Vec<Rule>)> {
     let base = || Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("b", &[v(0), v(1)])] };
     // `p(x, z) :- p(x, y), …` and `p(x, z) :- …, p(y, z)`, with x, y, z and w as 0, 1, 2 and 3.
@@ -743,6 +743,35 @@ fn dense_shapes_of_atoms() -> Vec<(&'static str, Vec<Rule>)> {
         ("both and one side", vec![base(), both(vec![e(0, 1), within(), f(4, 2)]), right(vec![f(1, 2)])]),
         ("both, a constant", vec![base(), both(vec![g(v(0), c(1), v(1)), within(), g(v(4), c(0), v(2))])]),
         ("no pair", vec![base(), right(vec![e(1, 2), atom("ord::lt", &[v(1), v(1)])])]),
+        ("right, the ends differ", vec![base(), right(vec![e(1, 2), ne(v(0), v(2))])]),
+        (
+            "left, the ends differ",
+            vec![base(), both(vec![e(0, 1), atom("p", &[v(1), v(2)]), ne(v(2), v(0))])],
+        ),
+        ("square, the ends differ", vec![base(), right(vec![atom("p", &[v(1), v(2)]), ne(v(0), v(2))])]),
+        (
+            "both, the ends differ",
+            vec![base(), both(vec![e(1, 0), within(), e(4, 2), ne(v(0), v(2)), ne(v(2), v(0))])],
+        ),
+        (
+            "the ends differ, a third column",
+            vec![base(), both(vec![g(v(0), v(3), v(1)), within(), g(v(4), v(5), v(2)), ne(v(0), v(2))])],
+        ),
+        (
+            "the ends differ in some rules",
+            vec![
+                base(),
+                right(vec![f(1, 2)]),
+                right(vec![e(1, 2), ne(v(0), v(2))]),
+                left(vec![e(0, 1)]),
+                both(vec![g(v(0), v(3), v(1)), atom("p", &[v(1), v(2)]), ne(v(0), v(2))]),
+                right(vec![atom("p", &[v(1), v(2)]), ne(v(0), v(2))]),
+            ],
+        ),
+        (
+            "right only, the ends differ in one",
+            vec![base(), right(vec![f(1, 2)]), right(vec![g(v(1), v(3), v(2)), ne(v(0), v(2))])],
+        ),
     ]
 }
 
@@ -839,9 +868,11 @@ fn the_dense_plan_gives_what_the_joins_give() {
     let p = |a, b| atom("p", &[a, b]);
     let e = |a, b| atom("e", &[a, b]);
     let ne = |a, b| atom("ord::ne", &[a, b]);
+    let lt = |a, b| atom("ord::lt", &[a, b]);
     for (what, head, body) in [
         ("a third atom", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(3)), e(v(3), v(2))]),
-        ("a test of both ends", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(2)), ne(v(0), v(2))]),
+        ("an order of both ends", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(2)), lt(v(0), v(2))]),
+        ("an end and the middle differ", p(v(0), v(2)), vec![p(v(0), v(1)), e(v(1), v(2)), ne(v(0), v(1))]),
         ("both ends", p(v(0), v(2)), vec![p(v(0), v(1)), atom("g", &[v(1), v(0), v(2)])]),
         ("one variable twice", p(v(0), v(0)), vec![p(v(0), v(1)), e(v(1), v(0))]),
         ("a constant of `p`", p(v(0), v(2)), vec![p(v(0), v(1)), p(v(1), c(0)), e(v(1), v(2))]),
@@ -854,9 +885,9 @@ fn the_dense_plan_gives_what_the_joins_give() {
             vec![e(v(0), v(1)), p(v(1), v(4)), e(v(4), v(2)), ne(v(1), v(4))],
         ),
         (
-            "both, a test of the ends",
+            "both, an order of the ends",
             p(v(0), v(2)),
-            vec![e(v(0), v(1)), p(v(1), v(4)), e(v(4), v(2)), ne(v(0), v(2))],
+            vec![e(v(0), v(1)), p(v(1), v(4)), e(v(4), v(2)), lt(v(0), v(2))],
         ),
         (
             "both, a third in common",

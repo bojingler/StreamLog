@@ -98,6 +98,10 @@ impl Bits {
         m
     }
 
+    pub fn has(&self, i: usize, j: usize) -> bool {
+        self.data[i * self.w + j / 32] >> (j % 32) & 1 == 1
+    }
+
     pub fn row(&self, i: usize) -> &[u32] {
         &self.data[i * self.w..(i + 1) * self.w]
     }
@@ -317,6 +321,12 @@ impl Sum {
         });
     }
 
+    /// Removes the pairs of a constant with itself.
+    pub fn clear_diagonal(&mut self) {
+        let w = self.bits.w;
+        (0..self.bits.n).for_each(|i| self.bits.data[i * w + i / 32] &= !(1 << (i % 32)));
+    }
+
     /// The rows that a join finds which meets the pair `(i, j)` `left[i] · right[j]` times, over all bits.
     pub fn joined(&self, left: &[u64], right: &[u64]) -> u64 {
         let ones = self.counts.iter().sum::<u64>() as usize;
@@ -377,7 +387,7 @@ pub(crate) struct List {
 }
 
 impl List {
-    /// The list of these bits, in any order, but no bit twice.
+    /// The list of these bits, in any order. A sum of products needs each only once.
     pub fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)> + Clone) -> List {
         let mut starts = vec![0; n + 1];
         pairs.clone().for_each(|(i, _)| starts[i + 1] += 1);
@@ -392,8 +402,52 @@ impl List {
     }
 
     /// The places of the bits of row `i`.
-    pub fn row(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+    pub fn row(&self, i: usize) -> impl Iterator<Item = usize> + Clone + '_ {
         self.places[self.starts[i]..self.starts[i + 1]].iter().map(|k| *k as usize)
+    }
+}
+
+/// Where a rule would derive the pair of a constant with itself, which it is not to derive: the joins
+/// don't count these pairs, and a product has them.
+pub(crate) enum Loops {
+    /// Once for each of these pairs that the last round added.
+    Closed(Vec<(usize, usize)>),
+    /// Once for each pair that the last round added from a place in a row of the first list to one in
+    /// the same row of the second.
+    Between(List, List),
+    /// Twice for each pair that the last round added and whose reverse is known: once in each order of
+    /// the two atoms.
+    Reversed,
+}
+
+impl Loops {
+    /// How many there are, if the last round added the bits of `new`, and `known` has all.
+    pub fn count(&self, new: &Sum, known: &Sum) -> u64 {
+        let n = new.bits.n;
+        // `f` of each part of `0..items`, which have about `looked` bits to look at.
+        let sum = |items: usize, looked: usize, f: &(dyn Fn(usize) -> u64 + Sync)| -> u64 {
+            let size = items.div_ceil(parts_for(looked)).max(1);
+            let parts = (0..items).step_by(size).map(|from| from..items.min(from + size));
+            at_once(parts, |part| part.map(f).sum::<u64>()).into_iter().sum()
+        };
+        match self {
+            Loops::Closed(pairs) => sum(pairs.len(), pairs.len(), &|k| {
+                let (i, j) = pairs[k];
+                u64::from(new.bits.has(i, j))
+            }),
+            Loops::Between(first, second) => {
+                let looked = (0..n).map(|x| first.row(x).size_hint().0 * second.row(x).size_hint().0).sum();
+                sum(n, looked, &|x| {
+                    let ends = second.row(x);
+                    let filled = first.row(x).filter(|u| new.counts[*u] > 0);
+                    filled.map(|u| ends.clone().filter(|v| new.bits.has(u, *v)).count() as u64).sum()
+                })
+            }
+            Loops::Reversed => {
+                let ones = new.counts.iter().sum::<u64>() as usize;
+                2 * sum(n, ones, &|i| new.places(i).filter(|j| known.bits.has(*j, i)).count() as u64)
+            }
+        }
     }
 }
 

@@ -74,7 +74,7 @@ use crate::device::{
     NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
 };
 use crate::engine::Rows;
-use crate::matrix::{Bits, Domain, List, Sum};
+use crate::matrix::{Bits, Domain, List, Loops, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
@@ -2636,14 +2636,16 @@ fn component<D: Device>(
         }
         // Adding the new rows to the relation is work of the round.
         report.last_mut().expect("this round").time = started.elapsed();
-        if let Some((p, Recursion { shapes, .. })) = &form {
+        if let Some((p, recursion)) = &form {
             let (first, held, added) = (report[0].added[0].1, full[*p].rows(), delta[*p].rows);
-            if let Some(ahead) = ahead.take_if(|ahead| ahead.pays(rules.dense, shapes, first, held, added)) {
+            if let Some(ahead) =
+                ahead.take_if(|ahead| ahead.pays(rules.dense, &recursion.shapes, first, held, added))
+            {
                 let full = run.whole(full.remove(*p).expect("its relation"))?;
                 let delta = delta.remove(*p).expect("its relation");
                 let from = Joined { full, delta, rounds, inferences: run.inferences, report };
                 let forced = rules.dense == Dense::Always;
-                return Ok(Ended::Whole(dense(&run, p, shapes, ahead, from, forced, placed)?));
+                return Ok(Ended::Whole(dense(&run, p, recursion, ahead, from, forced, placed)?));
             }
             if ahead.is_none() {
                 form = None;
@@ -2704,15 +2706,19 @@ enum Pairs {
 
 /// The recursive rules of a component of one binary predicate, as products.
 struct Recursion {
+    /// Those rules first whose head's constants are to differ.
     shapes: Vec<Shape>,
+    /// How many these are: the diagonal of their products is left out.
+    apart: usize,
     pairs: Vec<Pairs>,
 }
 
 /// The product that a compiled rule of `p` that reads `p` adds, if the dense plan takes it: `p` with two
 /// distinct variables, and either `p` once more or an atom of a relation of another component on one
 /// side or on each, which may have constants, more columns and tests on its own variables. Each has one
-/// variable in common with `p`, and the head's first and second come from the ends of the chain.
-fn shape(rule: &Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs>) -> Option<Shape> {
+/// variable in common with `p`, and the head's first and second come from the ends of the chain. And
+/// whether the rule asks that these two differ.
+fn shape(rule: &Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs>) -> Option<(Shape, bool)> {
     let plain = |s: &Step| s.pattern == [(ANY, 0), (ANY, 0)] && s.vars.len() == 2;
     let ends = |s: &Step| (s.vars[0].0, s.vars[1].0);
     let (x, z) = match rule.slots.as_slice() {
@@ -2726,17 +2732,25 @@ fn shape(rule: &Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs>) -> 
     if !own.iter().all(|s| plain(s)) {
         return None;
     }
+    let differ = |post: &&Post| match post {
+        Post::Test(Check { op: NE, left: Operand::Var(a), right: Operand::Var(b), .. }) => {
+            (*a, *b) == (x, z) || (*a, *b) == (z, x)
+        }
+        _ => false,
+    };
+    let (ends_differ, posts): (Vec<&Post>, Vec<&Post>) = rule.posts.iter().partition(differ);
+    let apart = !ends_differ.is_empty();
     if let ([l, r], []) = (own.as_slice(), others.as_slice()) {
         let chain = |l: &Step, r: &Step| ends(l).0 == x && ends(r).1 == z && ends(l).1 == ends(r).0;
         // `x` and `z` differ, so the variable between them is a third one.
-        return (rule.posts.is_empty() && (chain(l, r) || chain(r, l))).then_some(Shape::Square);
+        return (posts.is_empty() && (chain(l, r) || chain(r, l))).then_some((Shape::Square, apart));
     }
     let [own] = own.as_slice() else { return None };
     let (u, v) = ends(own);
     let has = |s: &Step, v: usize| s.vars.iter().any(|(w, _)| *w == v);
     // Each test goes with the atom that has all its variables.
     let mut tests: Vec<Vec<Post>> = others.iter().map(|_| Vec::new()).collect();
-    for post in &rule.posts {
+    for post in posts {
         let Post::Test(test) = post else { return None };
         let within = |s: &Step| {
             [&test.left, &test.right]
@@ -2747,7 +2761,7 @@ fn shape(rule: &Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs>) -> 
         tests[at].push(Post::Test(Check { at: 0, ..test.clone() }));
     }
     let mut sides = others.iter().copied().zip(tests);
-    match (u == x, v == z, sides.next(), sides.next(), sides.next()) {
+    let shape = match (u == x, v == z, sides.next(), sides.next(), sides.next()) {
         (true, false, Some((f, tests)), None, None) if !has(f, x) => {
             Some(Shape::Right(side(f, (v, z), tests, p, rules, pairs)?))
         }
@@ -2764,7 +2778,8 @@ fn shape(rule: &Compiled, p: &Symbol, rules: &Rules, pairs: &mut Vec<Pairs>) -> 
             Some(Shape::Both(e, side(f, (v, z), of_f, p, rules, pairs)?))
         }
         _ => None,
-    }
+    };
+    Some((shape?, apart))
 }
 
 /// The number of the pairs that an atom beside `p` gives for its variables `first` and `second`,
@@ -2814,8 +2829,12 @@ fn recursion(rules: &Rules, own: &[&Compiled], p: &Symbol) -> Option<Recursion> 
     }
     let mut pairs = Vec::new();
     let recursive = own.iter().filter(|rule| rule.steps.iter().any(|s| &s.pred == p));
-    let shapes: Vec<_> = recursive.map(|rule| shape(rule, p, rules, &mut pairs)).collect::<Option<_>>()?;
-    if shapes.is_empty() { None } else { Some(Recursion { shapes, pairs }) }
+    let mut shapes: Vec<(Shape, bool)> =
+        recursive.map(|rule| shape(rule, p, rules, &mut pairs)).collect::<Option<_>>()?;
+    shapes.sort_by_key(|(_, apart)| !apart);
+    let apart = shapes.iter().filter(|(_, apart)| *apart).count();
+    let shapes: Vec<Shape> = shapes.into_iter().map(|(shape, _)| shape).collect();
+    if shapes.is_empty() { None } else { Some(Recursion { shapes, apart, pairs }) }
 }
 
 /// A table of pairs from the device, its column of zeros first.
@@ -2989,7 +3008,7 @@ struct Joined<D: Device> {
 fn dense<D: Device>(
     on: &Evaluator<'_, D>,
     p: &Symbol,
-    shapes: &[Shape],
+    Recursion { shapes, apart, .. }: &Recursion,
     Ahead { domain, others }: Ahead,
     from: Joined<D>,
     forced: bool,
@@ -3019,6 +3038,20 @@ fn dense<D: Device>(
     let elements = known.bits.data.len();
     // The matrix that the next round is written to.
     let mut next = Sum::empty(n);
+    let loops: Vec<Loops> = shapes[..*apart]
+        .iter()
+        .map(|s| {
+            let pairs = |e: &usize| domain.pairs(both(&others[*e]));
+            let turned = |e: &usize| pairs(e).map(|(i, j)| (j, i));
+            match s {
+                // The pair of `p` that comes back to where that of the relation begins.
+                Shape::Right(e) if exchanged => Loops::Closed(pairs(e).collect()),
+                Shape::Right(e) | Shape::Left(e) => Loops::Closed(turned(e).collect()),
+                Shape::Both(e, f) => Loops::Between(List::of(n, pairs(e)), List::of(n, turned(f))),
+                Shape::Square => Loops::Reversed,
+            }
+        })
+        .collect();
     let mut factors = Vec::with_capacity(others.len());
     for (e, table) in others.into_iter().enumerate() {
         let places =
@@ -3047,6 +3080,7 @@ fn dense<D: Device>(
     // The first of two products in a row.
     let mut middle = Sum::empty(if shapes.iter().any(|s| matches!(s, Shape::Both(..))) { n } else { 0 });
 
+    let loops_end = loops.len();
     let before = rounds;
     let own = Products(device);
     // Which devices computed products.
@@ -3070,7 +3104,7 @@ fn dense<D: Device>(
         let joining = |columns: &[u64], b: &Sum| -> usize {
             columns.iter().zip(&b.counts).filter(|(_, r)| **r > 0).map(|(c, _)| *c as usize).sum()
         };
-        for s in shapes {
+        for (k, s) in shapes.iter().enumerate() {
             match s {
                 Shape::Right(e) if !exchanged => {
                     joined += joined_rows(&new_columns, &factors[*e].rows);
@@ -3111,6 +3145,12 @@ fn dense<D: Device>(
                     joined += joined_rows(&known_columns, &new.counts);
                     multiply(&mut next, &new, added, joining(&new_columns, &known), &known)?;
                     multiply(&mut next, &known, held, joining(&known_columns, &new), &new)?;
+                }
+            }
+            if let Some(loops) = loops.get(k) {
+                joined -= loops.count(&new, &known);
+                if k + 1 == loops_end {
+                    next.clear_diagonal();
                 }
             }
         }
@@ -3161,7 +3201,7 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
     if n <= 1 {
         return (0..n).map(f).collect();
     }
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(n);
+    let threads = streamlog_memory::processors().min(n);
     let taken = AtomicUsize::new(0);
     let work = || {
         let mut mine = Vec::new();
