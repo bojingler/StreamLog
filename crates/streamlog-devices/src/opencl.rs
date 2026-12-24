@@ -10,6 +10,7 @@
 
 use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_void};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
@@ -21,6 +22,8 @@ const SUCCESS: i32 = 0;
 const DEVICE_TYPE_GPU: u64 = 1 << 2;
 const DEVICE_TYPE_ALL: u64 = 0xFFFF_FFFF;
 const DEVICE_NAME: u32 = 0x102B;
+const DEVICE_GLOBAL_MEM_SIZE: u32 = 0x101F;
+const DEVICE_HOST_UNIFIED_MEMORY: u32 = 0x1035;
 const MEM_READ_WRITE: u64 = 1 << 0;
 const MEM_COPY_HOST_PTR: u64 = 1 << 5;
 const PROGRAM_BUILD_LOG: u32 = 0x1183;
@@ -129,6 +132,10 @@ struct Inner {
     kernels: Vec<Handle>,
     /// The name of the OpenCL device.
     name: String,
+    /// The bytes of its memory, if that is the memory of the machine.
+    shared: Option<usize>,
+    /// The bytes of the buffers that are alive.
+    held: AtomicUsize,
     gate: Mutex<()>,
 }
 
@@ -156,10 +163,17 @@ unsafe impl Send for ClBuffer {}
 // SAFETY: as above.
 unsafe impl Sync for ClBuffer {}
 
+/// The bytes of a buffer of so many elements. OpenCL has no buffer of size zero: an empty one gets
+/// one element.
+fn bytes_of(len: usize) -> usize {
+    4 * len.max(1)
+}
+
 impl Drop for ClBuffer {
     fn drop(&mut self) {
         // SAFETY: `raw` is a memory object that this value owns one reference to.
         unsafe { (self.owner.api.release_mem_object)(self.raw) };
+        self.owner.held.fetch_sub(bytes_of(self.len), Ordering::Relaxed);
     }
 }
 
@@ -202,6 +216,19 @@ impl OpenCl {
         } else {
             "an OpenCL device".to_string()
         };
+
+        let (mut unified, mut most) = (0u32, 0u64);
+        // SAFETY: `CL_DEVICE_HOST_UNIFIED_MEMORY` is a `cl_bool` and `CL_DEVICE_GLOBAL_MEM_SIZE` a
+        // `cl_ulong`; each is written to a variable of its type, whose size is passed.
+        let known = unsafe {
+            let info = api.get_device_info;
+            let bool = (&raw mut unified).cast();
+            let ulong = (&raw mut most).cast();
+            info(device, DEVICE_HOST_UNIFIED_MEMORY, size_of::<u32>(), bool, std::ptr::null_mut()) == SUCCESS
+                && info(device, DEVICE_GLOBAL_MEM_SIZE, size_of::<u64>(), ulong, std::ptr::null_mut())
+                    == SUCCESS
+        };
+        let shared = (known && unified != 0).then(|| usize::try_from(most).unwrap_or(usize::MAX));
 
         let mut status = SUCCESS;
         // SAFETY: no properties, one device, no callback; the status is written to
@@ -267,6 +294,8 @@ impl OpenCl {
             queue,
             kernels: kernel_objects,
             name,
+            shared,
+            held: AtomicUsize::new(0),
             gate: Mutex::new(()),
         })))
     }
@@ -282,8 +311,10 @@ impl OpenCl {
 
     /// A buffer of `len` elements; with `data`, a copy of it.
     fn buffer(&self, len: usize, data: Option<&[u32]>) -> Result<ClBuffer, String> {
-        // OpenCL has no buffer of size zero: an empty buffer gets one element.
-        let bytes = len.max(1).checked_mul(4).ok_or("a buffer that large has no size")?;
+        if len > usize::MAX / 4 {
+            return Err("a buffer that large has no size".into());
+        }
+        let bytes = bytes_of(len);
         let mut status = SUCCESS;
         let raw = match data.filter(|d| !d.is_empty()) {
             // SAFETY: the host pointer is valid for `bytes` bytes (the slice has `len`
@@ -309,6 +340,7 @@ impl OpenCl {
             },
         };
         ok("clCreateBuffer", status)?;
+        self.0.held.fetch_add(bytes, Ordering::Relaxed);
         Ok(ClBuffer { raw, len, owner: self.0.clone() })
     }
 
@@ -340,6 +372,12 @@ impl Launcher for OpenCl {
 
     fn name(&self) -> &str {
         "opencl"
+    }
+
+    /// A GPU that shares the machine's memory may hand out more than there is, and its buffers
+    /// do not count against the memory limit of the process.
+    fn room(&self) -> Option<usize> {
+        self.0.shared.map(|most| crate::shared_room(most, self.0.held.load(Ordering::Relaxed)))
     }
 
     fn alloc(&self, len: usize) -> Result<ClBuffer, String> {

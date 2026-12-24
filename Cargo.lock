@@ -212,6 +212,7 @@ dependencies = [
  "streamlog-delta",
  "streamlog-gen",
  "streamlog-harness",
+ "streamlog-memory",
  "streamlog-pim",
  "streamlog-psi",
  "streamlog-syntax",

@@ -2396,8 +2396,12 @@ with status 5 and the report of an interrupted run. A single transition may allo
 the process writes `streamlog: resource stop: the memory limit of N MiB is reached` and
 exits with status 5 at once, without a report. What is counted is what the program asks
 for; the system allocator keeps some memory of its own, so the size of the process seen
-by the system is somewhat larger. With `--max-memory none`, running out of memory ends the
-process with an abort: a Rust program cannot report a failed allocation. A term that holds
+by the system is somewhat larger. The buffers of a GPU are not counted. But a table of more than
+67,108,864 rows (2²⁶) is made for a bulk query only if the limit leaves room for it, on the CPU and
+on a GPU that shares the machine's memory (`metal`, and `opencl` on a Mac with Apple silicon), there
+beside what the GPU holds already. Otherwise the relations are computed without the device, slower
+and with the same result; a run with `--device` says so. With `--max-memory none`, running out of
+memory ends the process with an abort: a Rust program cannot report a failed allocation. A term that holds
 the same part many times counts that part once, and whatever a run does with it (making,
 sending, comparing, unifying, collecting it in a set) goes into that part once: `node(t, t)`
 made two hundred times over is a value of two hundred nodes. Written out it has more leaves

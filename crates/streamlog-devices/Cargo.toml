@@ -18,6 +18,7 @@ undocumented_unsafe_blocks = "deny"
 [dependencies]
 streamlog-core.workspace = true
 streamlog-delta.workspace = true
+streamlog-memory.workspace = true
 
 [dev-dependencies]
 streamlog-check.workspace = true

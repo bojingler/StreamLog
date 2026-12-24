@@ -52,6 +52,8 @@ struct Inner {
     pipelines: Vec<(Object, usize)>,
     /// The name of the GPU, for diagnostics.
     gpu: String,
+    /// The bytes that the GPU can use well, if it shares the memory of the machine.
+    shared: Option<usize>,
     /// Held by every operation that reads or writes the memory of a buffer.
     gate: Mutex<()>,
 }
@@ -78,6 +80,17 @@ impl Metal {
         let device = Object(device);
         // SAFETY: `name` takes no argument and returns an autoreleased NSString.
         let gpu = unsafe { text_of(send!(device.0, c"name"; Id)) };
+
+        // SAFETY: `hasUnifiedMemory` takes no argument and returns a BOOL, and
+        // `recommendedMaxWorkingSetSize` takes none and returns a uint64_t.
+        let (unified, most) = unsafe {
+            (
+                send!(device.0, c"hasUnifiedMemory"; i8) != 0,
+                send!(device.0, c"recommendedMaxWorkingSetSize"; u64),
+            )
+        };
+        // A GPU of an Intel Mac may have memory of its own.
+        let shared = unified.then(|| usize::try_from(most).unwrap_or(usize::MAX));
 
         let source = ns_string(&format!("{}{}", kernels::METAL, kernels::SOURCE))?;
         let mut error: Id = std::ptr::null_mut();
@@ -128,7 +141,14 @@ impl Metal {
         if queue.is_null() {
             return Err("Metal gave no command queue".into());
         }
-        Ok(Metal(Arc::new(Inner { device, queue: Object(queue), pipelines, gpu, gate: Mutex::new(()) })))
+        Ok(Metal(Arc::new(Inner {
+            device,
+            queue: Object(queue),
+            pipelines,
+            gpu,
+            shared,
+            gate: Mutex::new(()),
+        })))
     }
 
     /// The name of the GPU.
@@ -158,6 +178,14 @@ impl Launcher for Metal {
 
     fn name(&self) -> &str {
         "metal"
+    }
+
+    /// Metal hands out more memory than the machine has, and its buffers do not count against
+    /// the memory limit of the process.
+    fn room(&self) -> Option<usize> {
+        // SAFETY: `currentAllocatedSize` takes no argument and returns an NSUInteger.
+        let held = || unsafe { send!(self.0.device.0, c"currentAllocatedSize"; usize) };
+        self.0.shared.map(|most| crate::shared_room(most, held()))
     }
 
     fn alloc(&self, len: usize) -> Result<MetalBuffer, String> {

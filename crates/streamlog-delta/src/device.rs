@@ -79,10 +79,12 @@ const UNASKED: usize = 1 << 26;
 /// Fewer rows are not looked at.
 pub(crate) fn affordable<D: Device>(device: &D, rows: usize, cols: usize, width: usize) -> Res<()> {
     let bytes = rows.saturating_mul(width).saturating_mul(size_of::<u32>());
-    if rows > UNASKED && device.room().is_some_and(|room| bytes > room) {
-        let mib = bytes >> 20;
+    if rows > UNASKED
+        && let Some(room) = device.room().filter(|room| bytes > *room)
+    {
+        let (mib, left) = (bytes >> 20, room >> 20);
         return Err(format!(
-            "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, more than the memory limit leaves"
+            "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, and {left} MiB are left"
         ));
     }
     Ok(())
@@ -96,9 +98,10 @@ pub trait Device: Send + Sync + 'static {
     /// The name that the batch record carries.
     fn name(&self) -> &str;
 
-    /// The bytes that new buffers may take, if the device knows without trying. One whose
-    /// buffers are memory of the process does: an allocation beyond the limit of the process
-    /// ends it. A device with memory of its own refuses a buffer that does not fit.
+    /// The bytes that new buffers may take, if the device has to say so itself. One whose buffers
+    /// are memory of the process does, since an allocation beyond the limit of the process ends
+    /// it, and so does a GPU that shares the machine's memory, which hands out more than there
+    /// is. A device with memory of its own refuses a buffer that does not fit.
     fn room(&self) -> Option<usize> {
         None
     }
@@ -941,7 +944,7 @@ mod tests {
         let why = affordable(&Cpu, UNASKED + 1, 3, 28).expect_err("7 GiB and a row");
         assert_eq!(
             why,
-            "a table of 67108865 rows and 3 columns is too large for the device: a step with it may take 7168 MiB, more than the memory limit leaves"
+            "a table of 67108865 rows and 3 columns is too large for the device: a step with it may take 7168 MiB, and 7168 MiB are left"
         );
         assert!(affordable(&Cpu, usize::MAX, 3, usize::MAX).is_err());
         // What a dropped buffer had is there for the next one.

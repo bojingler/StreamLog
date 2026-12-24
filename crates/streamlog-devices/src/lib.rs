@@ -307,6 +307,15 @@ pub fn xpu_engine(
     Ok(xpu::Xpu::opening(first, Box::new(members), route))
 }
 
+/// The bytes that buffers may still take on a GPU that shares the machine's memory and holds
+/// `held` bytes of it: what is left of the `most` it can use well, and of the memory limit of the
+/// process, which does not count these buffers. Without this such a GPU hands out more than the
+/// machine has.
+#[cfg(any(unix, windows))]
+fn shared_room(most: usize, held: usize) -> usize {
+    streamlog_memory::room().unwrap_or(usize::MAX).min(most).saturating_sub(held)
+}
+
 /// A GPU is opened once in a process, when it is first asked for: opening compiles the
 /// kernels. Clones of a launcher share the device.
 macro_rules! opened_once {

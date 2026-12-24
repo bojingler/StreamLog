@@ -245,28 +245,48 @@ fn decimals_are_read_exactly_in_every_format() {
 /// A rule whose join has 67 million rows, more than are made without a look at the memory that is
 /// left, and whose relation has 8,200. Under a limit that has no room for them the relation is
 /// evaluated without the device, slowly; the limit is not reached, wherever in the evaluation the
-/// memory would have ended.
+/// memory would have ended. A GPU that shares the machine's memory keeps to the limit as well; one
+/// with memory of its own makes the tables whatever the limit is.
 #[test]
-#[ignore = "takes about a minute with an optimized build"]
+#[ignore = "takes some minutes with an optimized build"]
 fn a_join_without_room_is_evaluated_without_the_device() {
     let d = dir("room");
     let n = 8_200;
     let rows = (1..=n).map(|i| format!("{i}\t0\n0\t{}\n", n + i));
     std::fs::write(d.join("e.tsv"), rows.collect::<String>()).unwrap();
-    for (name, body) in [("two sides", "e(X, Y), e(Y, Z), 0 < Z"), ("one side", "e(X, Y), e(Y, _)")] {
+    let program = d.join("room.kl1");
+    // Whether `device` evaluated the relation itself under the limit; its result is right either way.
+    let evaluates = |device: &str, limit: &str| {
+        let args = ["run", program.to_str().unwrap(), "--device", device, "--max-memory", limit];
+        let (status, out, told) = run(&args);
+        assert_eq!((status, out), (Some(0), format!("n!{n}\n")), "{device}, {limit} MiB: {told}");
+        let refused = "did not compute the extensions (a table of 67240000 rows and";
+        assert!(told.is_empty() || told.contains(refused), "{device}, {limit} MiB: {told}");
+        told.is_empty()
+    };
+    let (_, devices, _) = run(&["devices"]);
+    let there =
+        |name: &str| devices.lines().any(|line| line.split_whitespace().take(2).eq([name, "available"]));
+    for body in ["e(X, Y), e(Y, Z), 0 < Z", "e(X, Y), e(Y, _)"] {
         let src = format!(
             ":- table e(-int, -int) from \"e.tsv\".\n:- pred p(-int).\np(X) :- {body}.\n:- ext n : ch(int).\n\
              main :- S = @gpu all(X : p(X)), once set::card(S, N), n ! N.\n"
         );
-        let program = d.join("room.kl1");
         std::fs::write(&program, src).unwrap();
-        for (limit, room) in
-            [("1000", false), ("1500", false), ("2000", false), ("3000", true), ("8192", true)]
-        {
-            let told = run(&["run", program.to_str().unwrap(), "--device", "cores", "--max-memory", limit]);
-            assert_eq!((told.0, told.1), (Some(0), format!("n!{n}\n")), "{name}, {limit} MiB: {}", told.2);
-            let refused = "did not compute the extensions (a table of 67240000 rows and";
-            assert_eq!(told.2.contains(refused), !room, "{name}, {limit} MiB: {}", told.2);
+        for (limit, room) in [
+            ("500", false),
+            ("1000", false),
+            ("1500", false),
+            ("2000", false),
+            ("3000", true),
+            ("8192", true),
+        ] {
+            assert_eq!(evaluates("cores", limit), room, "{body}, {limit} MiB");
+        }
+        for device in ["metal", "opencl"].into_iter().filter(|name| there(name)) {
+            let shares = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+            assert_eq!(evaluates(device, "1000"), !shares, "{device}: {body}");
+            assert!(evaluates(device, "8192"), "{device}: {body}");
         }
     }
 }
