@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 511
+origin: docs/syntax.md, block at line 512
 program: syntax-5.sl
 runs: every
 trace: out!{2,3} out!{2,3} out!{1} say!"b" ✓

@@ -2,7 +2,8 @@
 
 Both syntaxes are read into the same core program, and all checking is done on the
 core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The reference is
-`docs/syntax.md` of the repository, which says what Beta promises.
+`docs/syntax.md` of the repository. The language is closed since `1.0.0-beta.1`: a program that is
+accepted keeps its meaning in every later version, and that document says what else is promised.
 
 ## Contents
 
@@ -343,7 +344,8 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
   once more at the end (the mode rules need it; no answer changes). A variable twice in a
   head is an equation between the two places: between two inputs it tests equality,
   `nation_of(H, H, _, _, _, _, english)`; between an input and an output it binds the
-  output, `qsort([], Acc, Acc)`. Literals compare by value
+  output, `qsort([], Acc, Acc)`. In the formal syntax too, the variables of head patterns
+  are bound by the head and get no `∃`, those of output patterns included. Literals compare by value
   (`2/2` is `1`). A set in a head must be a value, `{1, 2}`; one with a variable is
   rejected. Answer order is the textual order of the clauses, as always.
 - **Clause sets.** A `proc` may have several clauses, standing together. The first whose
@@ -447,8 +449,41 @@ answers, and the options that grant access, are in streamlog-run-and-test.
 | `host::finish(+C, −host::reply)` | nothing more will be sent; receiving goes on |
 
 `L` and `C` have the type `snd(host::order)`. There is no close: a listener or connection is
-closed when no task holds it any more. `ms` is a time limit, 0 for none; `host::late` loses
-nothing. Idiom 16 is a server.
+closed when no task holds it any more. Idiom 16 is a server.
+
+- **`ms` counts from the call**, 0 for no limit. For `receive_line` it is the time for the whole
+  line: a client that sends a character now and then, and never ends its line, is `host::late`
+  too. To end a client only when it is silent, call `host::receive`, whose limit starts again
+  with each piece, and cut the lines yourself (idiom 19). `host::late` loses nothing: what has
+  come is there for the next call.
+- **Lines** end with `\n` or `\r\n`, taken off both. The last one may have no end: it comes as
+  `host::text(s)`, and then `host::ended`. One of more than 65,536 characters is
+  `host::failed("line too long")`, and nothing more can be received there; the same goes for bytes that
+  are not text, `host::failed("not UTF-8")`. `host::receive` never cuts a character in two.
+- **Why there is no link**: `host::failed("not allowed")` without the grant,
+  `host::failed("address in use")`, `host::failed("refused")`, `host::late`. A run that ends for
+  such a reason ends with status 0, so show it. `host::accept` with no limit waits for the next connection
+  and gives no link only if the system reports an error, so a server may ask again at once.
+
+A test writes the requests as they stand in the trace, numbered from 0,
+`host_out!host::req(0,host::read("note.txt"))`:
+
+| Procedure | Request in the trace |
+| --- | --- |
+| `now` | `host::time_now` |
+| `after(K, ms, F!)`, `alarm(K, ms, name, F!)`, `cancel(K, name)` | `host::timer(ms)`, `host::named_timer(ms, name)`, `host::stop_timer(name)` |
+| `random(K, n, X)`, `args`, `env(K, name, Y)` | `host::draw(n)`, `host::arguments`, `host::variable(name)` |
+| `read_file(K, path, Y)`, `list_dir(K, path, Y)` | `host::read(path)`, `host::list(path)` |
+| `write_file(K, path, text, Y)`, `append_file` | `host::write(path, text)`, `host::append(path, text)` |
+| `listen(K, address, X)`, `connect(K, address, ms, X)` | `host::open_listener(address)`, `host::open_connection(address, ms)` |
+| `accept(L, ms, X)` | `host::of_link(l, host::next_peer, ms)`, `l` the number of the request that opened the link |
+| `receive(C, ms, Y)`, `receive_line` | `host::of_link(c, host::some_text, ms)`, `host::of_link(c, host::one_line, ms)` |
+| `send(C, text, ms, Y)`, `send_line` | `host::of_link(c, host::put_text(text), ms)`, for `send_line` with `\n` at the end of the text |
+| `finish(C, Y)` | `host::of_link(c, host::end_output, 0)` |
+
+The replies are the values of `host::reply` above, with `host::time(t)` for `now`,
+`host::fired(t)` for a timer, `host::number(x)` for `random`, `host::strings(l)` for `args`, and
+`host::opened(address)` for a link.
 
 A clock that ticks without drift asks for the time left until the next tick is due, not for a
 fixed pause after the last one.
@@ -586,7 +621,8 @@ before.
   declare, and `nil cons none some pair` and the `std::` constructors are not constants,
   constructors, predicates or procedures you declare.
 - A spelling is at most one of: constructor, environment channel, pure predicate,
-  procedure. Binders cannot reuse those spellings.
+  procedure. Binders cannot reuse those spellings. The name of a data type may be used for
+  one of them too: `:- data tree = leaf.` with `:- ext tree : ch(tree).`
 - Predicates and procedures have at least one parameter. Constants are written without
   parentheses.
 - Base types: `int` (no size limit), `rat` (exact rationals; the integers are among its

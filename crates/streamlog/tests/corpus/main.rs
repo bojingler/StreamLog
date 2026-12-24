@@ -2,7 +2,8 @@
 //! the traces it may show, and this version held to them. `corpus/README.md` says what is recorded,
 //! why, and what these tests cannot find.
 //!
-//! - The files of the corpus are those of its index, unchanged.
+//! - The files of the corpus are those of its index, unchanged, and those that `1.0.0-beta.1` was made
+//!   with are all there.
 //! - Every program is accepted, by the checker and by both machines.
 //! - The reference machine shows, of a program whose runs were all recorded, those traces and no
 //!   others; of any other program it still admits each recorded trace.
@@ -11,21 +12,23 @@
 //! - The same for the command `streamlog run <file> --trace`, with the exit status that goes with the
 //!   trace: the way of running a program that `docs/syntax.md` promises.
 //!
-//! The corpus is recorded anew with
+//! Programs that are new are added with
 //!
 //! ```text
-//! cargo test --release -p streamlog --test corpus -- --ignored record_the_corpus_anew --nocapture
+//! cargo test --release -p streamlog --test corpus -- --ignored record_what_is_new --nocapture
 //! ```
 
 mod format;
 mod machines;
 mod recorder;
 
-use format::{GROUPS, INDEX, Record, Traces, checksum, corpus, indexed, labels, record_file, records};
+use format::{
+    GROUPS, INDEX, Record, SEAL, Traces, broken, corpus, indexed, labels, listed, record_file, records,
+};
 use machines::{
     Subject, TESTING, WATCHDOG, configurations, ending, judge_reference, judge_run, most_events, status,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::process::{Child, Command, Output, Stdio};
@@ -230,24 +233,10 @@ fn every_group_is_held_in_every_way() {
 fn the_corpus_is_as_it_was_recorded() {
     let corpus = corpus();
     let index = fs::read_to_string(corpus.join(INDEX)).expect("the index of the corpus");
-    let listed: BTreeMap<&str, &str> = index
-        .lines()
-        .filter(|l| !l.starts_with('%'))
-        .map(|l| l.split_once(' ').unwrap_or_else(|| panic!("the index has the line `{l}`")))
-        .map(|(sum, file)| (file, sum))
-        .collect();
-    let mut wrong = Vec::new();
-    let present: BTreeSet<String> = indexed(&corpus).into_iter().collect();
-    wrong.extend(listed.keys().filter(|f| !present.contains(**f)).map(|f| format!("{f} is gone")));
-    for file in &present {
-        match listed.get(file.as_str()) {
-            None => wrong.push(format!("{file} is not in the index")),
-            Some(sum) if checksum(&fs::read(corpus.join(file)).unwrap()) != *sum => {
-                wrong.push(format!("{file} has changed"));
-            }
-            Some(_) => {}
-        }
-    }
+    let listed = listed(&index);
+    let mut wrong = broken(&corpus, &listed);
+    let new = indexed(&corpus).into_iter().filter(|f| !listed.contains_key(f.as_str()));
+    wrong.extend(new.map(|f| format!("{f} is not in the index")));
     assert!(
         wrong.is_empty(),
         "the corpus is not what was recorded:\n{}\n\nIf only line ends differ, the checkout has changed \
@@ -264,10 +253,65 @@ fn the_corpus_is_as_it_was_recorded() {
     }
 }
 
-/// Records `corpus/` anew, from the programs that the repository has now (corpus/README.md,
-/// *Recording*). It overwrites the records: what they promised is then forgotten.
+/// What Beta was made with is there and unchanged, whatever was added since. The index alone would not
+/// tell: whoever changes a record can write the index anew.
 #[test]
-#[ignore = "writes corpus/ anew"]
-fn record_the_corpus_anew() {
-    recorder::record_all(&corpus());
+fn the_records_of_beta_are_kept() {
+    let corpus = corpus();
+    let seal = fs::read_to_string(corpus.join(SEAL)).expect("the seal of the corpus");
+    let sealed = listed(&seal);
+    assert!(sealed.len() > 1000, "the seal lists {} files", sealed.len());
+    let wrong = broken(&corpus, &sealed);
+    assert!(wrong.is_empty(), "records that Beta promised:\n{}\n\n{WHAT_NOW}", wrong.join("\n"));
+}
+
+/// The recorder adds and never replaces: a program that has changed keeps its record, a new one comes
+/// with all its files, and the sample of edits stays as it is.
+#[test]
+fn the_recorder_only_adds() {
+    let dir = std::env::temp_dir().join(format!("streamlog-only-adds-{}", std::process::id()));
+    let write = |file: &str, text: &str| {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let record = |origin: &str, program: &str, trace: &str| {
+        format!("origin: {origin}\nprogram: {program}\nruns: every\ntrace: {trace}\n")
+    };
+    write("old/examples/a.kl1", "one");
+    write("old/examples/a.traces", &record("line 1", "a.kl1", "out!1 ✓"));
+    write("old/examples/b.kl1", "same");
+    write("old/examples/b.traces", &record("line 2", "b.kl1", "out!2 ✓"));
+    write("old/edits/e1.kl1", "edit");
+    write("old/edits/e1.traces", &record("seed 1", "e1.kl1", "out!3 ✓"));
+    write("new/examples/a.kl1", "another");
+    write("new/examples/a.traces", &record("line 1", "a.kl1", "out!9 ✓"));
+    write("new/examples/b.kl1", "same");
+    write("new/examples/b.traces", &record("line 7", "b.kl1", "out!2 ✓"));
+    write("new/examples/c/c.kl1", "with a file");
+    write("new/examples/c/part/rows.tsv", "1");
+    write("new/examples/c.traces", &record("line 3", "c/c.kl1", "out!4 ✓"));
+    write("new/edits/e2.kl1", "edit");
+    write("new/edits/e2.traces", &record("seed 2", "e2.kl1", "out!5 ✓"));
+    let before: BTreeMap<String, Vec<u8>> = format::files_below(&dir.join("old"))
+        .into_iter()
+        .map(|f| (f.clone(), fs::read(dir.join("old").join(f)).unwrap()))
+        .collect();
+    let (added, kept) = recorder::add(&dir.join("new"), &dir.join("old"));
+    assert_eq!((added, kept), (vec!["examples/c".to_string()], vec!["examples/a".to_string()]));
+    let after = format::files_below(&dir.join("old"));
+    for (file, bytes) in &before {
+        assert_eq!(&fs::read(dir.join("old").join(file)).unwrap(), bytes, "{file}");
+    }
+    let new: Vec<&String> = after.iter().filter(|f| !before.contains_key(*f)).collect();
+    assert_eq!(new, ["examples/c.traces", "examples/c/c.kl1", "examples/c/part/rows.tsv"]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Adds to `corpus/` the programs of the repository that it does not have yet (corpus/README.md,
+/// *Recording*). What is recorded there stays as it is.
+#[test]
+#[ignore = "adds to corpus/"]
+fn record_what_is_new() {
+    recorder::record_new(&corpus());
 }

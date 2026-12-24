@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 107
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 110
 program: streamlog-programming-references-idioms-4.kl1
 runs: every
 trace: first!bern out!{bern,basel,geneva} ✓

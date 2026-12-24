@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 760
+program: streamlog-programming-references-idioms-23.sl
+runs: every
+trace: tree!node(node(node(leaf,1,leaf),2,node(leaf,3,leaf)),5,node(leaf,8,node(leaf,9,leaf))) elements!cons(1,cons(2,cons(3,cons(5,cons(8,cons(9,nil)))))) depth!3 ✓

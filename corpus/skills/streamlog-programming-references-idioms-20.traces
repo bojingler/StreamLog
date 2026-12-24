@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 604
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 607
 program: streamlog-programming-references-idioms-20.kl1
 input: answer?"yes"
 input: host_in?host::rep(0,host::cancelled)

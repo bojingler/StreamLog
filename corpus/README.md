@@ -4,13 +4,13 @@ A recorded set of accepted programs, each with the traces it may show. Every lat
 accept each of them and run it only to traces that its record admits. This is the promise of
 [`docs/syntax.md`](../docs/syntax.md) (*What is normative, and what is promised*), held by a test.
 
-**State: recorded for specification v0.13.12** (version 0.4.23, 2026-12-24), on which the language is to
-close. This is the recording that counts once Beta is declared, unless the language or a recorded program
-changes on purpose before that; then it is recorded anew.
+**State: the recording that counts.** It was made for specification v0.13.12, at which the language is
+closed, and every version from `1.0.0-beta.1` on is held to it. It is not made anew: programs may be added, and
+a record changes only if it is itself wrong (*When a test fails*).
 
 ```sh
 cargo test -p streamlog --test corpus                                    # hold this version to it
-cargo test --release -p streamlog --test corpus -- --ignored --nocapture # record it anew
+cargo test --release -p streamlog --test corpus -- --ignored --nocapture # add programs that are new
 ```
 
 ## What is in it
@@ -90,6 +90,9 @@ wait for the first reply. The promised command answers such requests itself, so 
 directory. The index has a checksum of each file, so that a record that was edited, lost or added by
 hand is found: without it, a trace taken out of a record of `some` would go unnoticed.
 
+**What Beta promised is sealed.** [`beta.txt`](beta.txt) lists the files that `1.0.0-beta.1` was made with, and a
+test holds every line of it. The index alone would not do: whoever changes a record can write the index anew.
+
 ## What it cannot find
 
 - In a program of `some`, a **new** trace that both machines of a later version show: the runtime's trace is
@@ -104,19 +107,19 @@ hand is found: without it, a trace taken out of a record of `some` would go unno
 
 ## When a test fails
 
-Mend the version, not the record. A record may change only
+Mend the version, not the record. A record may change only when it is itself wrong, that is, contradicts the
+specification it was made under. Such a change is an erratum, and the changelog names the program.
 
-- before Beta, when the language changes on purpose: record the corpus anew, and read the difference in
-  the traces before it is committed;
-- after Beta, when the record itself is wrong, that is, contradicts the specification it was made under. Such
-  a change is an erratum, and the changelog names the program.
-
-After Beta, programs may be added, and none is taken away.
+Programs may be added, and none is taken away.
 
 ## Recording
 
-The recorder is the ignored test `record_the_corpus_anew` in `crates/streamlog/tests/corpus/`. It
-replaces all groups and the index and leaves this document. It is deterministic: the same sources give the
-same bytes. It validates every state of the programs it explores, and runs each on the parallel runtime
-before it writes the record. If a program cannot be recorded, it says which, and writes no new index, so that
-the test fails until it is done.
+The recorder is the ignored test `record_what_is_new` in `crates/streamlog/tests/corpus/`. It records the
+programs that the repository has now, adds those that the corpus does not have, and writes the index. **It
+replaces nothing.** If a program of the repository has changed since it was recorded, the corpus keeps the
+program and the record as they are, and the recorder names it; to have the changed one too, give it a name of
+its own. The sample of edits was taken once, for Beta, and is not added to.
+
+It is deterministic: the same sources give the same bytes. It validates every state of the programs it
+explores, and runs each on the parallel runtime before it writes the record. If a program cannot be recorded,
+it says which, and adds nothing.

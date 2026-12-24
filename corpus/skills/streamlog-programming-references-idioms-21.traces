@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 662
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 665
 program: streamlog-programming-references-idioms-21.kl1
 runs: every
 trace: host_out!host::req(0,host::open_listener("127.0.0.1:7000"))

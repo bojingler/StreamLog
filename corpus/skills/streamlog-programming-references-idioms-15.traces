@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 399
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 402
 program: streamlog-programming-references-idioms-15.kl1
 runs: every
 trace: out!add(add(mul(add(x,x),x),mul(x,x)),num(2)) ✓

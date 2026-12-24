@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 368
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 371
 program: streamlog-programming-references-idioms-14.kl1
 runs: some
 because: it has more than 30000 states

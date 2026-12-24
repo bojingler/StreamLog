@@ -22,7 +22,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
 | `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines and its comments (`% events:` and `% input:` lines too), each before the item it preceded; a comment inside a clause moves to before the next item. `--expand` prints no comments |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
-| `streamlog --version` | the version (alpha while it is 0.x), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
+| `streamlog --version` | the version and its stage (`beta`; `alpha` before `1.0.0-beta.1`), the commit it was built from, the specification it implements, the devices built in: quote it in a bug report |
 
 Options of `run`: `--trace`, `--workers <n>` (default: number of cores), `--quantum <n>`
 (transitions per turn, default 256), `--max-tasks <n>` (default 1,000,000: the tasks that
@@ -97,7 +97,7 @@ command runs in.
 TCP needs grants too: `--allow-listen 127.0.0.1:7000` for `host::listen`, `--allow-connect
 example.org:7000` for `host::connect`, each repeatable, `*` for any port; an address is
 compared as it is written, so `localhost` does not grant `127.0.0.1`. `--max-connections n`
-(256) limits how many are open. Run a server with `--inputs eager`, or a long computation for
+(256) limits how many are open: further clients wait, unanswered, until one closes. Run a server with `--inputs eager`, or a long computation for
 one connection holds up the others; it goes on when standard input has ended, and SIGTERM or
 Ctrl-C ends it with status 4. For a test let the program listen on port 0 and print the
 address it got. Nothing is encrypted: keep a server on the loopback interface, behind a proxy
@@ -117,7 +117,11 @@ the task waited for is cancelled.
 `host_in?host::rep(0, host::time(1000))`, numbered from 0 in the order of the requests. The
 requests are in the trace, `host_out!host::req(0,host::time_now)`, so `% events:` needs them
 too: take the line from a `run --trace`. Tasks that ask at the same time get their numbers in
-either order; then give one `% events:` line for each.
+either order; then give one `% events:` line for each. The request that each procedure sends
+stands in the table of the module (**streamlog-programming**, `references/syntax.md`), so the
+expectation can be written before the first run. Such a test checks what the program does
+with a reply, not that the file has that text: run it once with the grant too, and write a
+second test for `host::failed(…)`.
 
 If `streamlog` is not on the PATH, build it in a checkout of the StreamLog repository:
 `cargo install --path crates/streamlog` puts it on the PATH, and `cargo build --release`
@@ -356,8 +360,10 @@ streamlog: deadlock: 1 task remains, and none can move
 
 Tasks are named by how they came to exist: `0` is the initial task, `0.L` and `0.R` the
 two sides of a `|`, `0.s0` the first task that task `0` spawned, `0.s0.s1` the second
-that `0.s0` spawned. Both machines name them alike, whatever the schedule, so a report of
-`run` and one of `ref run` can be compared line by line.
+that `0.s0` spawned. Both machines name them alike, whatever the schedule, so a task can be
+found again in a report of the other machine. Channels and futures carry different numbers
+there (`Bank#1` in `run`, `Bank@0#27` in `ref run`), and `ref run` shows the rest of the
+task's body in place of the procedure's name.
 
 `waitc(c)`: receiving on an empty mailbox. `blk(c)`: sending to a full one.
 `waitf(φ)`: waiting for an unresolved future, and the report says which task owns `φ!`.
@@ -444,6 +450,10 @@ procedure loop of small `once` queries than as one deep search.
   cycle of tasks, as in Hamming's problem, give the channels capacities such that no
   sender waits on a mailbox whose reader is itself waiting to send, or the run deadlocks
   (status 2).
+- Yours to ensure, for receives too: a task that has taken a value out of one channel and
+  waits for another deadlocks with a task that takes them in the other order, in some runs
+  only. Let every task take them in one fixed order (idiom 17 of **streamlog-programming**),
+  or put each back before taking the next, or let one task own the state and serve requests.
 
 ## Testing programs
 
@@ -508,6 +518,11 @@ must be one of the allowed ones, and every run must end with status 0–4. It pr
 or `FAIL` per file, a failing file with its first wrong trace, the allowed ones and the
 diagnostics, and a count of the files tested at the end. Exit status: 0 all passed, 1 something failed, 64
 usage, 66 a path that does not exist, 69 a device this machine does not have.
+
+**`ok` says that none of these runs went wrong, not that none can**: a deadlock that needs a
+rare order of steps passes. For a program with several tasks, also run
+`streamlog ref explore <file>` on a small version of it: status 0 covers every schedule, for
+the inputs given.
 
 Keep test programs small. A program whose behaviour depends on input is best tested with
 several files that differ only in their `% input:` lines.

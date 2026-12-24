@@ -20,6 +20,7 @@ parentheses is the typing rule of the specification that failed (`send`, `bind`,
 - Patterns, clause sets and `_`
 - Included files and the library
 - Declarations and syntax
+- A program written for a version before Beta
 - Examples the test suite keeps honest
 
 ## Groundness and modes
@@ -141,7 +142,7 @@ shows it.
 | `an expression has no place for its calls in a set value / a table row / the template / the destination of an all form` | `{x + 1}`, `rows (1 + 1)`, `all(x + 1 : p(x))`, `x + 1 = all(…)` | compute the value first into a variable; in a template, compute it in the query (`all(y : p(x) . y = x + 1)`) |
 | `` the condition `x = y` binds neither `x` nor `y` to a value; … `` | `if x = y` with both unbound: a condition leaves ground what it binds | link them with `x = y` as an action before the `if` |
 | `` the condition `…` mentions the type parameter `α` only in an ascription … `` | `if p(([] : list(α)))` inside a generic clause, in a condition that becomes a generated predicate | bind a variable of that type before the `if` and use it there |
-| `` p_all1 is not GPU-eligible … p_all1 is the predicate generated for the query … `` | a `tabled all` or `@gpu all` query with `/`, `div` or `mod` in it, or with an input the predicate needs | keep only `+ - *` on values bound before the form and comparisons in such a query; compute the rest after |
+| `` p_all1 is not GPU-eligible … p_all1 is the predicate generated for the query … `` | the query of a `tabled all` or `@gpu all` builds a constructor, or uses a value of the task other than as an argument that selects rows (`X > N`, `Y = X mod N`, with `N` received before): the value would be an input. Operators on the rows themselves are fine, `div` and `mod` too | build constructors in the template; hand the value over as a relation of one row, `once set::insert(N, {}, S), A = @gpu all(X : above(S, X))` with `:- pred above(+set(int), -int).` and `above(S, X) :- member(N, S), t(X), X > N.`; or compute the rest after the form |
 
 ## Patterns, clause sets and `_`
 
@@ -202,6 +203,19 @@ A message about an included file starts with its name: `shapes.kl1:4:1: …`, or
 | `the program nests more than 10000 levels deep here (terms in terms, or actions in one sequence)` | a term literal, a type or one sequence of actions nested that deep, such as a list of 10,000 elements written as `cons(…)` | build long data at run time (a recursive predicate, or input), and split long sequences into procedures |
 | `the clause has more than 10000 implicit variables` | a KL1 clause with that many variables | split the clause |
 | `constructor c belongs to a data declaration that has an error` | the declaration of `c`'s data type was itself rejected, for instance for an unknown argument type | fix the error reported for the `data` declaration |
+
+## A program written for a version before Beta
+
+What `0.4.0` to `0.4.10` accepted and Beta does not, and `streamlog test` with it:
+
+| Before | Now |
+| --- | --- |
+| `007`, `1/02` | no leading zero: `7`, `1/2`, in input lines too |
+| `X > 1then` | a blank after the number: `X > 1 then` |
+| `listkit::reverse_onto(Xs, Acc, L)` and other helpers of a module | only the names in *The standard library*: `listkit::reverse(Xs, R)`, then `listkit::append(R, Acc, L)` |
+| a library name without its `include` | `:- include(listkit).` |
+| a clause set over `host::reply` that lists its cases | a last clause that takes every further case, `tell(_) :- …`: a later version may add one |
+| `% event:`, an empty or indented `% events:` line | an error of the test; a run that shows nothing is `% events: none` |
 
 ## Examples the test suite keeps honest
 

@@ -1,5 +1,6 @@
 //! The records of the corpus as text, and its index. `corpus/README.md` describes both.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,10 @@ pub const GROUPS: [&str; 7] = ["conformance", "examples", "library", "skills", "
 
 /// The name of the index, which lists every other file of the corpus but the document.
 pub const INDEX: &str = "index.txt";
+
+/// The name of the seal: the files of the corpus with their checksums as `1.0.0-beta.1` was made with
+/// them. Beta promised these programs and traces, so no line of it is ever untrue.
+pub const SEAL: &str = "beta.txt";
 
 /// The extension of a record.
 const EXTENSION: &str = "traces";
@@ -58,6 +63,11 @@ pub enum Traces {
 impl Record {
     pub fn group(&self) -> &str {
         self.name.split('/').next().expect("the part before the slash")
+    }
+
+    /// The program in the corpus: its file, or its directory if other files belong to it.
+    pub fn program_entry(&self) -> String {
+        format!("{}/{}", self.group(), self.program.split('/').next().expect("the part before the slash"))
     }
 
     /// The file of the program.
@@ -232,9 +242,31 @@ pub fn files_below(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The files that the index lists: all but itself and the document.
+/// The files that the index lists: all but itself, the seal and the document.
 pub fn indexed(corpus: &Path) -> Vec<String> {
-    files_below(corpus).into_iter().filter(|f| f != INDEX && f != "README.md").collect()
+    files_below(corpus).into_iter().filter(|f| f != INDEX && f != SEAL && f != "README.md").collect()
+}
+
+/// The files that the index or the seal lists, with their checksums.
+pub fn listed(text: &str) -> BTreeMap<&str, &str> {
+    text.lines()
+        .filter(|l| !l.starts_with('%'))
+        .map(|l| l.split_once(' ').unwrap_or_else(|| panic!("a list of files has the line `{l}`")))
+        .map(|(sum, file)| (file, sum))
+        .collect()
+}
+
+/// What of the files in `list` is gone from the corpus or has changed.
+pub fn broken(corpus: &Path, list: &BTreeMap<&str, &str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (file, sum) in list {
+        match fs::read(corpus.join(file)) {
+            Err(_) => out.push(format!("{file} is gone")),
+            Ok(bytes) if checksum(&bytes) != *sum => out.push(format!("{file} has changed")),
+            Ok(_) => {}
+        }
+    }
+    out
 }
 
 /// The checksum of a file in the index: FNV-1a with 64 bits. It finds what changed by mistake;

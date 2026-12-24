@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-bulk-queries/SKILL.md, block at line 157
+origin: .claude/skills/streamlog-bulk-queries/SKILL.md, block at line 159
 program: streamlog-bulk-queries-1.kl1
 input: req?add(a,b)
 input: req?add(b,c)

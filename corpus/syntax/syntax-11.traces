@@ -1,4 +1,4 @@
-origin: docs/syntax.md, block at line 1146
+origin: docs/syntax.md, block at line 1147
 program: syntax-11.kl1
 runs: every
 trace: out!paid(20) out!refused(20) ✓

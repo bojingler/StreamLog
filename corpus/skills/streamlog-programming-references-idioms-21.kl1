@@ -1,5 +1,6 @@
 :- include(host).
-:- ext log : ch(string).
+:- data event = listening(string) | cannot_listen(host::reply).
+:- ext log : ch(event).
 :- data ask = next(snd(int)).
 
 % The state: outside the workers' groups, and read to its end in a group of its own, since a
@@ -17,8 +18,8 @@ serve(L, S) :- host::accept(L, 0, X), take(X, L, S).
 take(host::link(C, _), L, S) :- new W : fut(std::outcome), group W! worker(C, S), serve(L, S).
 take(host::no_link(_), L, S) :- serve(L, S).
 
-% One connection: a line, its answer, and again. It ends when the other side has finished, is
-% silent for a minute, or is gone.
+% One connection: a line, its answer, and again. It ends when the other side has finished, has
+% sent no whole line for a minute, or is gone.
 :- proc worker(+snd(host::order), +snd(ask)).
 worker(C, S) :- host::receive_line(C, 60000, Y), heard(Y, C, S).
 :- proc heard(+host::reply, +snd(host::order), +snd(ask)).
@@ -32,6 +33,6 @@ line(N, T, A) :- string::of_int(N, D), string::concat(D, " ", P), string::concat
 
 main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
 :- proc begin(+host::link).
-begin(host::no_link(_)) :- log ! "cannot listen".
+begin(host::no_link(Why)) :- log ! cannot_listen(Why).
 begin(host::link(L, A)) :-
-    log ! A, new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).
+    log ! listening(A), new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).

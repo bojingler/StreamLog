@@ -1,0 +1,5 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 725
+program: streamlog-programming-references-idioms-22.kl1
+runs: every
+trace: done!"ann" done!"bea" balance!pair("shop",140) balance!pair("bank",460) ✓
+trace: done!"bea" done!"ann" balance!pair("shop",140) balance!pair("bank",460) ✓

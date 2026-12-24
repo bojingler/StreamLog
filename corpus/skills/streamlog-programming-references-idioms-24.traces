@@ -1,0 +1,4 @@
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 807
+program: streamlog-programming-references-idioms-24.kl1
+runs: every
+trace: words!3 words!0 words!2 first!pair("one two","three") ✓

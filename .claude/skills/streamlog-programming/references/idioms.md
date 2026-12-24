@@ -23,6 +23,9 @@ correct as the implementation changes.
 14. Negation and aggregates
 15. Ends, groups and deadlines: a stream that ends, a failure contained
 16. A server on TCP: a worker for each connection
+17. Shared state in channels, taken in one order
+18. A recursive type in the formal syntax: a binary search tree
+19. Taking text apart: words and lines
 
 ## 1. A result through a future
 
@@ -661,7 +664,8 @@ the state is a counter, and every line a client sends is answered with its numbe
 
 ```kl1
 :- include(host).
-:- ext log : ch(string).
+:- data event = listening(string) | cannot_listen(host::reply).
+:- ext log : ch(event).
 :- data ask = next(snd(int)).
 
 % The state: outside the workers' groups, and read to its end in a group of its own, since a
@@ -679,8 +683,8 @@ serve(L, S) :- host::accept(L, 0, X), take(X, L, S).
 take(host::link(C, _), L, S) :- new W : fut(std::outcome), group W! worker(C, S), serve(L, S).
 take(host::no_link(_), L, S) :- serve(L, S).
 
-% One connection: a line, its answer, and again. It ends when the other side has finished, is
-% silent for a minute, or is gone.
+% One connection: a line, its answer, and again. It ends when the other side has finished, has
+% sent no whole line for a minute, or is gone.
 :- proc worker(+snd(host::order), +snd(ask)).
 worker(C, S) :- host::receive_line(C, 60000, Y), heard(Y, C, S).
 :- proc heard(+host::reply, +snd(host::order), +snd(ask)).
@@ -694,14 +698,144 @@ line(N, T, A) :- string::of_int(N, D), string::concat(D, " ", P), string::concat
 
 main :- host::start(K), host::listen(K, "127.0.0.1:7000", X), begin(X).
 :- proc begin(+host::link).
-begin(host::no_link(_)) :- log ! "cannot listen".
+begin(host::no_link(Why)) :- log ! cannot_listen(Why).
 begin(host::link(L, A)) :-
-    log ! A, new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).
+    log ! listening(A), new S : ch(ask, 16), new W : fut(std::outcome), group W! counter(S⁻, 1), serve(L, S⁺).
 ```
 
 Run it with `streamlog run server.kl1 --allow-listen 127.0.0.1:7000 --inputs eager`, and try
-it with `nc 127.0.0.1 7000`.
+it with `nc 127.0.0.1 7000`. Without the grant it shows
+`log!cannot_listen(host::failed("not allowed"))`, and if another program has the port
+`host::failed("address in use")`; so show the reason, or a server that never started looks like one that ended well.
 
 The state's task answers each worker in a group of its own: a worker may be gone when its
 answer comes, and that send then fails (R-SEND-GONE). Without the group it would take the
 state with it.
+
+## 17. Shared state in channels, taken in one order
+
+A channel of capacity 1 that always holds one value, except while a task works with it, is a
+cell: who receives the value has the cell to itself until it sends a new one. A task that
+needs two cells holds the first while it waits for the second. If another task takes them in
+the other order, each can hold what the other needs, and the run ends in a deadlock, but only
+in the runs where their steps meet that way. So give the cells numbers and let every task take
+the lower one first, whichever way the money goes: a task that holds a cell then waits only
+for a higher one, and no circle of waiting tasks can form.
+
+```kl1
+% events: done!"ann" done!"bea" balance!pair("shop",140) balance!pair("bank",460) ✓
+% events: done!"bea" done!"ann" balance!pair("shop",140) balance!pair("bank",460) ✓
+:- data box = box(int, ch(int)).
+:- ext done : ch(string), balance : ch(pair(string, int)).
+
+% Moves an amount from the first box to the second.
+:- proc clerk(+string, +box, +box, +int, prom(string)).
+clerk(Name, box(I, _), box(I, _), _, Ready) :- done ! Name, Ready := Name.
+clerk(Name, box(I, From), box(J, To), Amount, Ready) :- I < J |
+    From ? X, To ? Y, put_back(Name, From, X - Amount, To, Y + Amount, Ready).
+clerk(Name, box(_, From), box(_, To), Amount, Ready) :-
+    To ? Y, From ? X, put_back(Name, From, X - Amount, To, Y + Amount, Ready).
+
+:- proc put_back(+string, +ch(int), +int, +ch(int), +int, prom(string)).
+put_back(Name, From, X, To, Y, Ready) :- From ! X, To ! Y, done ! Name, Ready := Name.
+
+main :-
+    new Shop : ch(int, 1), new Bank : ch(int, 1), Shop ! 100, Bank ! 500,
+    new Ann : fut(string), new Bea : fut(string),
+    spawn clerk("ann", box(1, Shop), box(2, Bank), 30, Ann!),
+    spawn clerk("bea", box(2, Bank), box(1, Shop), 70, Bea!),
+    wait(Ann, _), wait(Bea, _),
+    Shop ? S, balance ! pair("shop", S), Bank ? B, balance ! pair("bank", B).
+```
+
+`streamlog ref explore` runs it under every schedule and reports `deadlocks: none`. With the
+two receives of the last clause of `clerk` exchanged, `streamlog test` may still say `ok`, and
+`ref explore` shows the deadlock with the steps that lead to it.
+
+## 18. A recursive type in the formal syntax: a binary search tree
+
+Patterns in the clause heads take the tree apart and build the new one. Their variables need
+no `∃`, those of the output included; only what the body introduces does.
+
+```sl
+% A binary search tree of integers: 5, 2, 8, 1, 9, 3 inserted in this order, then the tree, its
+% elements in ascending order, and its depth (a tree of one element has depth 1).
+%
+%         5
+%       /   \
+%      2     8
+%     / \     \
+%    1   3     9
+%
+% events: tree!node(node(node(leaf,1,leaf),2,node(leaf,3,leaf)),5,node(leaf,8,node(leaf,9,leaf))) elements!cons(1,cons(2,cons(3,cons(5,cons(8,cons(9,nil)))))) depth!3 ✓
+
+include listkit
+include numkit
+
+data bst = leaf | node(bst, int, bst)
+Ext: tree : ch(bst), elements : ch(list(int)), depth : ch(int)
+
+% The tree with x in it; a number that is there already changes nothing.
+pred insert : +int × +bst × −bst
+insert(x, leaf, node(leaf, x, leaf)) :- 0
+insert(x, node(l, y, r), node(m, y, r)) :- x < y . insert(x, l, m) . 0
+insert(x, node(l, y, r), node(l, y, m)) :- x > y . insert(x, r, m) . 0
+insert(x, node(l, x, r), node(l, x, r)) :- 0
+
+pred insert_all : +list(int) × +bst × −bst
+insert_all([], t, t) :- 0
+insert_all([x | xs], t, u) :- (∃m:bst) insert(x, t, m) . insert_all(xs, m, u) . 0
+
+pred in_order : +bst × −list(int)
+in_order(leaf, []) :- 0
+in_order(node(l, x, r), e) :- (∃a:list(int)) (∃b:list(int)) in_order(l, a) . in_order(r, b) . listkit::append(a, [x | b], e) . 0
+
+pred depth_of : +bst × −int
+depth_of(leaf, 0) :- 0
+depth_of(node(l, _, r), d) :- (∃a:int) (∃b:int) (∃m:int) depth_of(l, a) . depth_of(r, b) . numkit::max(a, b, m) . (d = m + 1) . 0
+
+P₀ = (∃t:bst) once insert_all([5, 2, 8, 1, 9, 3], leaf, t) . tree⟨t⟩ . (∃e:list(int)) once in_order(t, e) . elements⟨e⟩ . (∃d:int) once depth_of(t, d) . depth⟨d⟩ . 0
+```
+
+## 19. Taking text apart: words and lines
+
+The library has nothing that splits or searches a string. `string::code(T, I, N)` gives the
+number of the character at position `I`, and counts from the front each time, so a walk over a
+long text takes time with its square. Halve the text with `string::slice` and put the two
+answers together: that takes little more time than the text is long, and the recursion stays shallow.
+
+```kl1
+% events: words!3 words!0 words!2 first!pair("one two","three") ✓
+:- ext words : ch(int), first : ch(pair(string, string)).
+
+main :- once count_words("one two  three", A), words ! A,
+        once count_words("  ", B), words ! B, once count_words(" a bc ", C), words ! C,
+        once cut("one two\nthree", H, T), first ! pair(H, T).
+
+% The words of a text, by halves: a word that both halves have a part of counts once.
+:- pred count_words(+string, -int).
+count_words("", 0).
+count_words(T, N) :- string::length(T, L), L > 0, words_of(T, L, N).
+:- pred words_of(+string, +int, -int).
+words_of(T, 1, N) :- letter(T, 0, N).
+words_of(T, L, N) :- L > 1, H = L div 2, R = L - H,
+    string::slice(T, 0, H, A), string::slice(T, H, R, B), words_of(A, H, NA), words_of(B, R, NB),
+    letter(A, H - 1, X), letter(B, 0, Y), N = NA + NB - X * Y.
+% 1 if the character at position I belongs to a word, 0 if it is a space (code 32).
+:- pred letter(+string, +int, -int).
+letter(T, I, 0) :- string::code(T, I, 32).
+letter(T, I, 1) :- string::code(T, I, X), X \== 32.
+
+% The text before the first line feed (code 10), and the text after it.
+:- pred cut(+string, -string, -string).
+cut(T, Head, Rest) :- string::length(T, L), L > 0, feed(T, L, I), string::slice(T, 0, I, Head),
+    J = I + 1, string::slice(T, J, L - J, Rest).
+% The positions of the line feeds in a text of L > 0 characters, in order, by halves.
+:- pred feed(+string, +int, -int).
+feed(T, 1, 0) :- string::code(T, 0, 10).
+feed(T, L, I) :- L > 1, H = L div 2, string::slice(T, 0, H, A), feed(A, H, I).
+feed(T, L, I) :- L > 1, H = L div 2, R = L - H, string::slice(T, H, R, B), feed(B, R, J), I = H + J.
+```
+
+A line that comes over TCP in pieces is cut in the same way: keep the text without a line feed,
+put what comes next behind it, and take off what `cut` gives.

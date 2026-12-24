@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 304
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 307
 program: streamlog-programming-references-idioms-12.kl1
 runs: every
 trace: sorted!cons("a",cons("a",cons("b",nil))) counts!cons(2,cons(1,nil)) total!3 first!"b" range!{2,3,4} ✓

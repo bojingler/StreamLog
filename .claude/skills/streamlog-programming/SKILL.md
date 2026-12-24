@@ -1,6 +1,6 @@
 ---
 name: streamlog-programming
-description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels that close, groups of tasks that contain failures, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit, and host for the clock, timers, random numbers, arguments and environment). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
+description: Write, extend, review or fix StreamLog programs, in the formal syntax (.sl) or the KL1-flavoured syntax (.kl1). StreamLog is a concurrent logic language with pure predicates and backtracking (pred), effectful procedures (proc), groundness modes, linear futures, bounded channels that close, groups of tasks that contain failures, spawn, the query forms once, if, all, tabled all and @gpu all, operator and list notation over the built-ins, patterns in clause heads with clause sets and guards for procedures, included files, and the standard library (listkit, mapkit, numkit, and host for the clock, timers, files, TCP, random numbers and arguments). Use this skill whenever a .sl or .kl1 file is written or edited, when someone asks how to express something in StreamLog, or when `streamlog check` rejects a program, even if they don't say "StreamLog".
 ---
 
 # Writing StreamLog programs
@@ -125,8 +125,8 @@ before you go on.
     read once. Every name is declared in one file, its clauses with it, and `main` stands
     in the file you run. `:- include(listkit).` brings in a module of the library, built
     into the binary: `listkit` (lists), `mapkit` (maps as `set(pair(k, v))`), `numkit`
-    (numbers), and `host` (the clock, timers, TCP, random numbers, arguments and environment
-    variables of a run; see streamlog-run-and-test). Their names are qualified, `listkit::append`, so yours never clash. Before
+    (numbers), and `host` (the clock, timers, files, TCP, random numbers, arguments and
+    environment variables of a run; see streamlog-run-and-test). Their names are qualified, `listkit::append`, so yours never clash. Before
     writing `append`, `reverse`, `nth`, `msort`, `sum`, `max`, `gcd`, `pow`, `between` or a
     map lookup, use the library's.
 18. **Negation and aggregates (specification v0.12).** In a pure
@@ -174,7 +174,8 @@ see how the checker reads it: KL1 implicit variables come out as explicit `exist
 2. Write pure predicates for decisions and searches, procedures for effects and tasks.
 3. Run `streamlog check <file>` after each change. A rejection names the clause, the
    construct and the rule, and points at the action or atom it is about (or at the
-   start of the clause, when the problem is at its end).
+   start of the clause, when the problem is at its end). It stops at the first error of
+   syntax or of a name, and reports one type error per clause: check again after a fix.
    [references/rejections.md](references/rejections.md) gives the usual causes and fixes.
    Try a pure predicate on its own before building on it:
    `streamlog query <file> 'path(a, Y)'` prints its answers in search order, `no` if there
@@ -206,7 +207,11 @@ checker and give the stated traces on both machines:
   derivative);
 - negated calls and aggregates, and why a sum ranges over tuples, not values;
 - a stream that ends when its writers are gone, a failure that a group contains, and a
-  deadline that races the work.
+  deadline that races the work;
+- a server on TCP with a worker for each connection;
+- shared state in channels, taken in one order so that no two tasks wait for each other;
+- a binary search tree in the formal syntax: a recursive type and patterns in clause heads;
+- taking text apart: counting words, and cutting at a line feed.
 
 Branching on the shape of a value is done with a clause set (rule 16): one clause per
 form of the value, each with its own pattern. Within one body, an equation is not a test:
@@ -219,6 +224,7 @@ Don't invent these. Each has a usual workaround:
 | Missing | Instead |
 | --- | --- |
 | operators on strings or sets, powers | the built-ins: `string::concat`, `set::union`, a recursive predicate |
+| splitting, trimming or searching a string | a recursion by halves over `string::slice` and `string::code` (idioms 19) |
 | a fold over a set (sum, product) | for a sum, a least or a greatest element, an aggregate over `member` (rule 18): `(t = sum{w:int \| member(w, s)})`; otherwise `set::to_list`, then `listkit::sum` or a recursion over the list |
 | closing a channel by hand | hand out its ends: `spawn producer(C⁺)`, and the reader's `on C⁻ ? X then … else …` sees the end once nobody can send any more (rule 6, idioms 15); or a stop message in the data type (`item(int) \| stop`) |
 | select over several channels | one channel carrying a data type with one constructor per source |

@@ -405,7 +405,7 @@ way: `kv-server.kl1` shows how to take a line apart.
 - [The reference](../syntax.md): both syntaxes, the built-in predicates, the library, every
   option and exit status. Its section
   [What is normative, and what is promised](../syntax.md#what-is-normative-and-what-is-promised)
-  says what will stay as it is from Beta on. Until then all of it may still change.
+  says what stays as it is in every later version, and what may still change.
 - [What the language has](../features.md), and [`examples/`](../../examples/README.md).
 - The [other guides](README.md), if you know Prolog, KL1, Datalog or an actor language, and
   your friends do not.

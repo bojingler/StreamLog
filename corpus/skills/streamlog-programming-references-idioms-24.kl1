@@ -1,0 +1,30 @@
+% events: words!3 words!0 words!2 first!pair("one two","three") ✓
+:- ext words : ch(int), first : ch(pair(string, string)).
+
+main :- once count_words("one two  three", A), words ! A,
+        once count_words("  ", B), words ! B, once count_words(" a bc ", C), words ! C,
+        once cut("one two\nthree", H, T), first ! pair(H, T).
+
+% The words of a text, by halves: a word that both halves have a part of counts once.
+:- pred count_words(+string, -int).
+count_words("", 0).
+count_words(T, N) :- string::length(T, L), L > 0, words_of(T, L, N).
+:- pred words_of(+string, +int, -int).
+words_of(T, 1, N) :- letter(T, 0, N).
+words_of(T, L, N) :- L > 1, H = L div 2, R = L - H,
+    string::slice(T, 0, H, A), string::slice(T, H, R, B), words_of(A, H, NA), words_of(B, R, NB),
+    letter(A, H - 1, X), letter(B, 0, Y), N = NA + NB - X * Y.
+% 1 if the character at position I belongs to a word, 0 if it is a space (code 32).
+:- pred letter(+string, +int, -int).
+letter(T, I, 0) :- string::code(T, I, 32).
+letter(T, I, 1) :- string::code(T, I, X), X \== 32.
+
+% The text before the first line feed (code 10), and the text after it.
+:- pred cut(+string, -string, -string).
+cut(T, Head, Rest) :- string::length(T, L), L > 0, feed(T, L, I), string::slice(T, 0, I, Head),
+    J = I + 1, string::slice(T, J, L - J, Rest).
+% The positions of the line feeds in a text of L > 0 characters, in order, by halves.
+:- pred feed(+string, +int, -int).
+feed(T, 1, 0) :- string::code(T, 0, 10).
+feed(T, L, I) :- L > 1, H = L div 2, string::slice(T, 0, H, A), feed(A, H, I).
+feed(T, L, I) :- L > 1, H = L div 2, R = L - H, string::slice(T, H, R, B), feed(B, R, J), I = H + J.

@@ -1,0 +1,23 @@
+% events: done!"ann" done!"bea" balance!pair("shop",140) balance!pair("bank",460) ✓
+% events: done!"bea" done!"ann" balance!pair("shop",140) balance!pair("bank",460) ✓
+:- data box = box(int, ch(int)).
+:- ext done : ch(string), balance : ch(pair(string, int)).
+
+% Moves an amount from the first box to the second.
+:- proc clerk(+string, +box, +box, +int, prom(string)).
+clerk(Name, box(I, _), box(I, _), _, Ready) :- done ! Name, Ready := Name.
+clerk(Name, box(I, From), box(J, To), Amount, Ready) :- I < J |
+    From ? X, To ? Y, put_back(Name, From, X - Amount, To, Y + Amount, Ready).
+clerk(Name, box(_, From), box(_, To), Amount, Ready) :-
+    To ? Y, From ? X, put_back(Name, From, X - Amount, To, Y + Amount, Ready).
+
+:- proc put_back(+string, +ch(int), +int, +ch(int), +int, prom(string)).
+put_back(Name, From, X, To, Y, Ready) :- From ! X, To ! Y, done ! Name, Ready := Name.
+
+main :-
+    new Shop : ch(int, 1), new Bank : ch(int, 1), Shop ! 100, Bank ! 500,
+    new Ann : fut(string), new Bea : fut(string),
+    spawn clerk("ann", box(1, Shop), box(2, Bank), 30, Ann!),
+    spawn clerk("bea", box(2, Bank), box(1, Shop), 70, Bea!),
+    wait(Ann, _), wait(Bea, _),
+    Shop ? S, balance ! pair("shop", S), Bank ? B, balance ! pair("bank", B).

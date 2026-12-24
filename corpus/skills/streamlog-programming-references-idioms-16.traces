@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 443
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 446
 program: streamlog-programming-references-idioms-16.sl
 runs: every
 trace: stuck!{dot,eve} out!2 out!11 out!6 ✓

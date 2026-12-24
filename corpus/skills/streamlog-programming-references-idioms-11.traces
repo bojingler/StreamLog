@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 266
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 269
 program: streamlog-programming-references-idioms-11.kl1
 runs: every
 trace: out!paid(20) out!refused(20) out!paid(0) ✓

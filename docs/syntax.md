@@ -4,7 +4,7 @@ The specification defines the abstract syntax of StreamLog (§1) and leaves two 
 how a program is written in a file, and how the environment channels of a program are
 connected to the outside. This document settles both for this implementation. It adds
 nothing to the language: every construct below stands for a construct of §1, and the
-specification remains the authority on what it means. From Beta on this document is
+specification remains the authority on what it means. Since Beta (`1.0.0-beta.1`) this document is
 normative (*What is normative, and what is promised*, below).
 
 There are two concrete syntaxes. Both are read into the same core program, and all
@@ -35,9 +35,10 @@ query` asks a program pure queries and prints their answers (*Queries*).
   the boundary, the services of the module `host`, the files that `--write` writes, and the
   exit statuses.
 
-**Normative from Beta on.** Until Beta (the version says `alpha`) this document describes the
-implementation, and both may change. From Beta on it is normative: where the implementation
-does something else than this document says, the implementation is wrong and is repaired.
+**Normative since Beta**, that is since `1.0.0-beta.1`, for which the specification was closed at
+v0.13.12. Where the implementation does something else than this document says, the implementation is
+wrong and is repaired. In an alpha version (`0.x`) this document described the implementation, and both
+could change.
 
 **This document and the specification.** The specification decides which programs are
 well-formed and well-typed, what they mean, and which traces a run may show. It leaves to
@@ -46,7 +47,7 @@ spelling reserves besides those of §1.1 (*Restrictions of the concrete syntax*)
 notation (§6, item 15). Where both speak of the same thing, the specification decides. A sign
 such as §1.6 refers to a section of the specification.
 
-**What Beta promises.** Two sentences say it, for every version after Beta:
+**What Beta promises.** Two sentences say it, for every version from `1.0.0-beta.1` on:
 
 1. *Promised* are which programs are accepted and what they mean, the written form of values (§1.2),
    the traces, the exit status with the diagnostic that §5 requires with it, and one way of running a program
@@ -81,7 +82,7 @@ answers of every module of the library are. The parts of the first sentence, and
 - the helpers of the library: a name of a module that [The standard library](#the-standard-library)
   does not list.
 
-So a program that is accepted at Beta is accepted by every later version and may show the
+So a program that `1.0.0-beta.1` accepts is accepted by every later version and may show the
 same traces. Every version is tested for it against the programs and traces in `corpus/`. There is
 one exception: where the checker accepts a program that the specification refuses, the repair may
 refuse it, and the CHANGELOG says so. That a program is refused is not promised: a later version may give a meaning to
@@ -2029,7 +2030,22 @@ when the run waits, as every input is, or as soon as they exist with `--inputs e
 timer's reply exists from its time on; a run that waits only for timers sleeps until the
 first is due, and a run that waits for nothing else ends with its last timer. With
 `--trace`, requests and replies appear in the trace as the lines `host_out!…` and
-`host_in?…`.
+`host_in?…`. The replies are the values of `host::reply` in the table of *The standard library*, with
+`host::time(t)` for `now`, `host::fired(t)` for a timer, `host::number(x)` for `random`, `host::strings(l)`
+for `args`, and `host::opened(address)` for a link. The requests:
+
+| Procedure | Request in the trace |
+| --- | --- |
+| `now` | `host::time_now` |
+| `after(K, ms, F!)`, `alarm(K, ms, name, F!)`, `cancel(K, name)` | `host::timer(ms)`, `host::named_timer(ms, name)`, `host::stop_timer(name)` |
+| `random(K, n, X)`, `args`, `env(K, name, Y)` | `host::draw(n)`, `host::arguments`, `host::variable(name)` |
+| `read_file(K, path, Y)`, `list_dir(K, path, Y)` | `host::read(path)`, `host::list(path)` |
+| `write_file(K, path, text, Y)`, `append_file` | `host::write(path, text)`, `host::append(path, text)` |
+| `listen(K, address, X)`, `connect(K, address, ms, X)` | `host::open_listener(address)`, `host::open_connection(address, ms)` |
+| `accept(L, ms, X)` | `host::of_link(l, host::next_peer, ms)`, `l` the number of the request that opened the link |
+| `receive(C, ms, Y)`, `receive_line` | `host::of_link(c, host::some_text, ms)`, `host::of_link(c, host::one_line, ms)` |
+| `send(C, text, ms, Y)`, `send_line` | `host::of_link(c, host::put_text(text), ms)`, for `send_line` with `\n` at the end of the text |
+| `finish(C, Y)` | `host::of_link(c, host::end_output, 0)` |
 
 ```kl1
 :- include(host).
@@ -2125,8 +2141,10 @@ log!"127.0.0.1:7000"
   program: a `connect` to the address of a listener that was let go of a moment ago may still
   give a link, on which nothing comes. What was sent before still arrives. A task that waits for a reply holds the link until it has it.
 - **Time limits.** The number in every request that can wait is a limit in milliseconds; 0
-  means none. After it the reply is `host::late`, and nothing is lost: a connection or a
-  text that comes later is there for the next request, and a text being sent goes on.
+  means none. It counts from the request on: for `receive_line` it is the time for the whole line,
+  however often a piece of it comes. After it the reply is `host::late`, and nothing is lost: a
+  connection or a text that comes later is there for the next request, what has come of a line stays,
+  and a text being sent goes on.
 - **Text** is UTF-8. A character that comes in pieces is held back until it is whole. Lines
   end with `\n` or `\r\n`; the last one may have no end; one may have 65,536 characters.
   After `host::failed("not UTF-8")` and `host::failed("line too long")` nothing more can be
@@ -2587,12 +2605,12 @@ prints `ok` or `FAIL` per file, with the first wrong trace, the allowed ones and
 diagnostics, and a count of the files tested at the end. Status: 0 every file passed, 1 some did
 not, 64 usage, 66 a path that does not exist, 69 a device this machine does not have.
 
-`streamlog --version` prints the version of the build, its stage (alpha while the major
-version is 0), the commit it was built from, the specification it implements, and the
+`streamlog --version` prints the version of the build, its stage (`beta` now,
+`alpha` while the version began with 0), the commit it was built from, the specification it implements, and the
 devices built in, for example:
 
 ```text
-streamlog 0.4.23 (alpha), commit 0c2d1fb, specification v0.13.12
+streamlog 1.0.0-beta.1 (beta), commit 3e815c2, specification v0.13.12
 devices built in: cpu, rows, host, cores, metal, opencl, cuda, ane, xpu
 ```
 

@@ -757,7 +757,7 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
 }
 
 /// The version line: the version of this build, its stage (alpha while the major version is
-/// 0), the commit it was built from, the specification it implements, and the devices
+/// 0, beta from `1.0.0-beta.1` on), the commit it was built from, the specification it implements, and the devices
 /// built in.
 fn version() -> String {
     let version = env!("CARGO_PKG_VERSION");

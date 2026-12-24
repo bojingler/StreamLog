@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 131
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 134
 program: streamlog-programming-references-idioms-5.kl1
 runs: every
 trace: out!{bob,cy,dee} links!{link(ann,bob),link(ann,cy),link(ann,dee),link(bob,cy),link(bob,dee),link(cy,dee)} ✓

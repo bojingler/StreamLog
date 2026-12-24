@@ -24,8 +24,10 @@ deliberately:
   `all`, left recursion or a cycle in the data makes the search infinite and the task
   never returns. Nothing is ever delivered in part.
 - Many tasks issuing the same kind of query, or large relations → `@gpu all`.
-- Predicates that need constructors, sets, arithmetic or another built-in with an output,
-  or input parameters → `all`, `once` or `if`. Keep their search trees finite. `streamlog run` lets workers that have no task
+- Predicates that build or match constructors, compute values inside a recursion, or have
+  inputs other than relations (`+set(ρ)`) → `all`, `once` or `if`. Negated calls, aggregates
+  and arithmetic outside recursion are fine under `tabled all` and `@gpu all` (*GPU
+  eligibility*, below). Keep the search trees of `all` finite. `streamlog run` lets workers that have no task
   of their own search parts of a large `all` at the same time; the set is the same, so a
   program needs no change for it. `once` and `if` stay on one worker.
 
@@ -36,14 +38,14 @@ A predicate `p` is GPU-eligible when
 1. `p` is a table, or is declared all-output: `pred p : −τ₁ × … × −τₙ`; and
 2. every clause of `p`, and of every predicate reachable from it, is function-free (only
    variables and constants: no constructors, no set values), calls no built-in except the
-   tests `ord::lt`, `ord::le`, `ord::eq` and `ord::ne` (no `member`, no arithmetic), and
+   tests `ord::lt`, `ord::le`, `ord::eq` and `ord::ne`, and
    every reachable predicate is a table or all-output too; and
 3. `p` and every reachable predicate have closed signatures: no type parameter `α`
    (tables never have one). Constants of every base type work, `rat` included: a column
    `−rat` with rows `(1/2), (1/3)` is ordered numerically.
 
-That is the core, plain Datalog. Specification v0.12 widens it, and both machines and every
-device run all of the wider fragment. *Flat* predicates may also have
+That is the core, plain Datalog. What follows is eligible too, and both machines and every
+device run all of it. *Flat* predicates may also have
 
 - **relation parameters**: inputs of type `+set(ρ)` for a row type `ρ`, which is a base type or
   a data type whose constructors take nothing but base types and plain constants, such as

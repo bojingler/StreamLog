@@ -19,8 +19,9 @@ before you publish anything about it.
 
 ## Versions
 
-StreamLog is in **alpha**: version 0.x. An alpha version is not meant for production use.
-Fixes go into the next version and into the main branch; earlier versions are not patched.
+StreamLog is in **beta**: version `1.0.0-beta.N`. The language no longer changes under a program, but a
+beta is not meant for production use. Fixes go into the next version and into the main branch;
+earlier versions, the alpha versions `0.x` among them, are not patched.
 
 ## What we treat as a security problem
 

@@ -1,7 +1,10 @@
 //! The recorder: it takes the accepted programs of the repository as they are now, explores or
-//! runs each on the reference machine, and writes `corpus/` anew (`corpus/README.md`, *Recording*).
+//! runs each on the reference machine, and adds to `corpus/` those that are new (`corpus/README.md`,
+//! *Recording*). What is recorded there was promised, and is never replaced.
 
-use crate::format::{GROUPS, INDEX, Record, Traces, checksum, events, indexed, record_file, show};
+use crate::format::{
+    GROUPS, INDEX, Record, Traces, checksum, events, files_below, indexed, record_file, records, show,
+};
 use crate::machines::{Bounds, RECORDING, Subject, accepted, configurations, input, judge_run};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -480,8 +483,70 @@ fn index(corpus: &Path, records: &[Record]) -> String {
     out
 }
 
-/// Writes the corpus anew and says what is in it.
-pub fn record_all(corpus: &Path) {
+/// Records the programs that the repository has now, adds to the corpus those that are new, and says
+/// what it did.
+pub fn record_new(corpus: &Path) {
+    let fresh = std::env::temp_dir().join(format!("streamlog-corpus-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&fresh);
+    record_all(&fresh);
+    let (added, kept) = add(&fresh, corpus);
+    fs::remove_dir_all(&fresh).unwrap();
+    let index = index(corpus, &records(corpus, None).unwrap_or_else(|why| panic!("{why}")));
+    for line in index.lines().filter(|l| l.starts_with("% ")) {
+        println!("{line}");
+    }
+    fs::write(corpus.join(INDEX), index).unwrap();
+    println!("added {}: {}", added.len(), added.join(", "));
+    println!(
+        "kept as they were recorded, though the repository has them otherwise now, {}: {}",
+        kept.len(),
+        kept.join(", ")
+    );
+}
+
+/// Copies into the corpus the programs of `fresh` that it does not have, each with its record and its
+/// files. The names of those it has are returned second if they differ now in more than their origin:
+/// they stay as they are. The sample of edits is taken once: it depends on all other programs.
+pub fn add(fresh: &Path, corpus: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut added, mut kept) = (Vec::new(), Vec::new());
+    let has_edits = corpus.join("edits").is_dir();
+    // Some file systems take `S1` and `s1` for one name.
+    let there: Vec<String> = files_below(corpus).iter().map(|f| f.to_lowercase()).collect();
+    let within = |file: &str, entry: &str| {
+        file.strip_prefix(entry).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    };
+    for record in records(fresh, None).unwrap_or_else(|why| panic!("{why}")) {
+        if record.group() == "edits" && has_edits {
+            continue;
+        }
+        let own = [record_file(&record.name), record.program_entry()];
+        let files: Vec<String> =
+            files_below(fresh).into_iter().filter(|f| own.iter().any(|entry| within(f, entry))).collect();
+        if own.iter().any(|entry| there.iter().any(|f| within(f, &entry.to_lowercase()))) {
+            let same = |file: &String| {
+                let (new, old) = (fs::read(fresh.join(file)).unwrap(), fs::read(corpus.join(file)));
+                let old = old.unwrap_or_default();
+                let body = |b: &[u8]| b.iter().skip_while(|c| **c != b'\n').copied().collect::<Vec<u8>>();
+                // The first line of a record says where the program came from.
+                if *file == own[0] { body(&new) == body(&old) } else { new == old }
+            };
+            if !files.iter().all(same) {
+                kept.push(record.name.clone());
+            }
+            continue;
+        }
+        for file in &files {
+            let to = corpus.join(file);
+            fs::create_dir_all(to.parent().expect("a file of the corpus is in a group")).unwrap();
+            fs::copy(fresh.join(file), to).unwrap();
+        }
+        added.push(record.name.clone());
+    }
+    (added, kept)
+}
+
+/// Records the programs that the repository has now into a directory that has no records yet.
+fn record_all(corpus: &Path) {
     let mut all = candidates();
     let unused = unused(&all);
     assert!(unused.is_empty(), "no program uses {}: add one to lib/tests", unused.join(", "));
@@ -492,31 +557,20 @@ pub fn record_all(corpus: &Path) {
     // Some file systems take `S1` and `s1` for one name.
     let names: BTreeSet<(&str, String)> = all.iter().map(|c| (c.group, c.name.to_lowercase())).collect();
     assert_eq!(names.len(), all.len(), "two programs have one name");
-    for group in GROUPS {
-        let _ = fs::remove_dir_all(corpus.join(group));
-    }
+    fs::create_dir_all(corpus).unwrap();
     let results = on_every_core(&all, |candidate| {
         let started = std::time::Instant::now();
         let result = record(candidate, corpus);
         (result, started.elapsed())
     });
-    let mut records = Vec::new();
     let mut failures = Vec::new();
     for (candidate, (result, took)) in all.iter().zip(results) {
         if took.as_secs() >= 2 {
             println!("{}/{} took {took:.1?}", candidate.group, candidate.name);
         }
-        match result {
-            Ok(record) => records.push(record),
-            Err(why) => {
-                failures.push(format!("{}/{} ({}): {why}", candidate.group, candidate.name, candidate.origin))
-            }
+        if let Err(why) = result {
+            failures.push(format!("{}/{} ({}): {why}", candidate.group, candidate.name, candidate.origin));
         }
     }
     assert!(failures.is_empty(), "{} programs cannot be recorded:\n{}", failures.len(), failures.join("\n"));
-    let index = index(corpus, &records);
-    for line in index.lines().filter(|l| l.starts_with("% ")) {
-        println!("{line}");
-    }
-    fs::write(corpus.join(INDEX), index).unwrap();
 }

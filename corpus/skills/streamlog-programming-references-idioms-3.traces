@@ -1,4 +1,4 @@
-origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 77
+origin: .claude/skills/streamlog-programming/references/idioms.md, block at line 80
 program: streamlog-programming-references-idioms-3.kl1
 runs: every
 trace: out!7 out!7 ✓
