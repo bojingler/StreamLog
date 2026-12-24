@@ -35,6 +35,7 @@
 use crate::code::{CGoal, CTerm, ClauseCode, Code, GoalId, PredBody, TRUE, TermId};
 use crate::lanes;
 use crate::store::{Store, Tm, View};
+use std::cell::Cell;
 use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -101,12 +102,24 @@ pub enum Found {
 /// The calls that the searches of this process have made so far.
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
+std::thread_local! {
+    /// Those of a worker that are not in the total yet. A program may ask millions of short
+    /// queries, and if every one were added at its end, the workers would wait for each other
+    /// there more than anywhere else.
+    static OWN_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
 /// The number of calls of pure predicates (and of built-ins) that the searches of this
 /// process have made: the logical inferences of the top-down engine, as a benchmark
-/// counts them. It is a counter for measurements, added to once per turn of a search, and
-/// nothing in a run depends on it.
+/// counts them. It is a counter for measurements, and nothing in a run depends on it. A worker
+/// adds its calls when it ends, so those of a run are in it once its machine is dropped.
 pub fn calls() -> u64 {
     CALLS.load(Ordering::Relaxed)
+}
+
+/// The calling worker ends: its calls go to the total.
+pub fn add_calls() {
+    CALLS.fetch_add(OWN_CALLS.take(), Ordering::Relaxed);
 }
 
 /// A search in progress: the status `srch` of a task.
@@ -410,7 +423,10 @@ impl Search {
         let before = *budget;
         let found = self.steps(code, store, budget, &mut calls);
         self.credit += u64::from(before - *budget);
-        CALLS.fetch_add(calls, Ordering::Relaxed);
+        OWN_CALLS.set(OWN_CALLS.get() + calls);
+        if lanes::mine().is_none() {
+            add_calls();
+        }
         found
     }
 

@@ -38,6 +38,19 @@ impl<T> Latch<T> {
     }
 }
 
+/// On a cache line of its own (two on x86, which fetches them in pairs), for what one worker
+/// writes while others read or write what would lie beside it.
+#[repr(align(128))]
+#[derive(Default)]
+pub struct Apart<T>(pub T);
+
+impl<T> std::ops::Deref for Apart<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 /// What can be locked for one holder. A panic of another holder does not make the data unusable
 /// here.
 pub trait Lock {
@@ -45,6 +58,16 @@ pub trait Lock {
     where
         Self: 'a;
     fn guard(&self) -> Self::Guard<'_>;
+}
+
+impl<L: Lock> Lock for Apart<L> {
+    type Guard<'a>
+        = L::Guard<'a>
+    where
+        L: 'a;
+    fn guard(&self) -> L::Guard<'_> {
+        self.0.guard()
+    }
 }
 
 impl<T> Lock for Mutex<T> {

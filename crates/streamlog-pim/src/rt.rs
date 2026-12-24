@@ -25,7 +25,9 @@
 //! environment supplies an input. The counts are atomic, since tasks come, wait and go all the
 //! time and a lock around each step would hold up every worker. The census's lock is taken by the
 //! task that brings the number of active tasks to zero, which then looks at the state, and
-//! by whoever raises it from zero: so nothing moves while the state is looked at.
+//! by whoever raises it from zero: so nothing moves while the state is looked at. A worker
+//! counts some tasks in advance and settles before it waits for work ([`Credit`]): until
+//! then the number of active tasks does not reach zero.
 //!
 //! **Bulk queries** (§5, *GPU phases*). A task at a `@gpu all` query hands its request,
 //! and itself, to the batcher; it is still in status `run` and still counted as active,
@@ -42,9 +44,9 @@
 
 use crate::Config;
 use crate::code::{CProc, Code, NodeId};
-use crate::lanes::{self, Elsewhere, Lane};
+use crate::lanes::{self, Credit, Elsewhere, Lane};
 use crate::orpar::{Job, Record};
-use crate::sync::{AtomicBool, AtomicU64, Condvar, Latch, Lock, Mutex, MutexGuard, Ordering, fence};
+use crate::sync::{Apart, AtomicBool, AtomicU64, Condvar, Latch, Lock, Mutex, MutexGuard, Ordering, fence};
 use crate::table::Table;
 use crate::task::{Status, Task};
 use std::collections::{BTreeMap, VecDeque};
@@ -152,12 +154,17 @@ pub struct ExtChan {
     pub parked: VecDeque<Box<Task>>,
 }
 
-/// The counts of the census (`Census`), as the workers keep them.
+/// The counts of the census (`Census`), as the workers keep them: never too low, and exact when
+/// no worker is in a turn ([`Credit`]).
 struct Counts {
-    live: AtomicU64,
-    active: AtomicU64,
+    live: Apart<AtomicU64>,
+    active: Apart<AtomicU64>,
     parked: AtomicU64,
 }
+
+/// How many tasks a worker counts in advance ([`Credit`]); it keeps at most twice as many. (One
+/// under loom.)
+const CREDIT: u64 = if cfg!(loom) { 1 } else { 32 };
 
 /// What the lock of the census guards: how the run ended, and whether its present standstill
 /// has been reported.
@@ -307,15 +314,15 @@ pub struct Shared {
     events_taken: Condvar,
     /// The run queues of the workers, by their numbers.
     lanes: Vec<Lane>,
-    queue: Mutex<RunQueue>,
+    queue: Apart<Mutex<RunQueue>>,
     /// A sleeping worker has been called for the tasks in the lanes and has not looked yet: no
     /// other need be called ([`Shared::call`]).
-    called: AtomicBool,
+    called: Apart<AtomicBool>,
     /// The number of tasks on the shared run queue: written under its lock, read without it.
     queued: AtomicU64,
     /// The workers waiting for work, and the jobs waiting for a worker: written under the
     /// lock of the run queue, read without it.
-    idle: AtomicU64,
+    idle: Apart<AtomicU64>,
     spare: AtomicU64,
     /// The parts that searches are splitting off for a waiting worker at the moment
     /// ([`Shared::wants_work`]).
@@ -338,7 +345,10 @@ pub struct Shared {
     held: AtomicBool,
     /// The futures that the initial task allocated before it split, by name (`inspect`).
     prefix: Mutex<BTreeMap<Symbol, u32>>,
-    task_ids: AtomicU64,
+    task_ids: Apart<AtomicU64>,
+    /// How many tasks a worker counts in advance. None if the limit on tasks is small, which
+    /// such a count would make inexact.
+    credit: u64,
     /// `None`: there are no batches, and `@gpu all` is evaluated at its own transition.
     pub bulk: Option<Bulk>,
     /// The books of who holds which names, for programs that use ends or capabilities in
@@ -360,7 +370,10 @@ impl Shared {
             Some(min) if !config.recording && config.workers > 0 => min.max(1),
             _ => usize::MAX,
         };
-        let resources = Table::new(config.workers, collect_at);
+        // One by one where the numbers show.
+        let in_order = config.recording || config.workers <= 1;
+        let resources = Table::new(config.workers, collect_at, in_order);
+        let credit = if config.workers > 1 && config.max_tasks >= 1 << 16 { CREDIT } else { 0 };
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
                 let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
@@ -396,8 +409,8 @@ impl Shared {
                 busy: watching.then(|| Mutex::new(std::collections::HashSet::new())),
                 ext,
                 counts: Counts {
-                    live: AtomicU64::new(0),
-                    active: AtomicU64::new(0),
+                    live: Apart(AtomicU64::new(0)),
+                    active: Apart(AtomicU64::new(0)),
                     parked: AtomicU64::new(0),
                 },
                 census: Mutex::new(Verdict::default()),
@@ -405,10 +418,10 @@ impl Shared {
                 events_ready: Condvar::new(),
                 events_taken: Condvar::new(),
                 lanes,
-                called: AtomicBool::new(false),
-                queue: Mutex::new(RunQueue::default()),
+                called: Apart(AtomicBool::new(false)),
+                queue: Apart(Mutex::new(RunQueue::default())),
                 queued: AtomicU64::new(0),
-                idle: AtomicU64::new(0),
+                idle: Apart(AtomicU64::new(0)),
                 spare: AtomicU64::new(0),
                 promised: AtomicU64::new(0),
                 splits: std::sync::atomic::AtomicU64::new(0),
@@ -419,7 +432,8 @@ impl Shared {
                 paused: AtomicBool::new(false),
                 held: AtomicBool::new(false),
                 prefix: Mutex::new(BTreeMap::new()),
-                task_ids: AtomicU64::new(0),
+                task_ids: Apart(AtomicU64::new(0)),
+                credit,
                 holders: tracking.then(|| crate::holders::Registry::new(recording)),
                 bulk,
             }
@@ -427,7 +441,7 @@ impl Shared {
     }
 
     pub fn next_task_id(&self) -> u64 {
-        self.task_ids.fetch_add(1, Ordering::Relaxed)
+        lanes::number(|n| self.task_ids.fetch_add(n, Ordering::Relaxed))
     }
 
     // -- resources ---------------------------------------------------------------------
@@ -750,7 +764,7 @@ impl Shared {
     /// ([`lanes::elsewhere`]).
     fn take_elsewhere(&self) -> Option<Box<Task>> {
         match lanes::elsewhere(lanes::mine()?, self.lanes.len())? {
-            Elsewhere::Lane(other) => self.lanes[other].pop(),
+            Elsewhere::Lane(other) => self.lanes[other].oldest(),
             Elsewhere::Shared if self.queued.load(Ordering::SeqCst) == 0 => None,
             Elsewhere::Shared => self.take_shared(&mut lock(&self.queue)),
         }
@@ -771,13 +785,12 @@ impl Shared {
             return Some(task);
         }
         let me = lanes::mine().filter(|&me| me < self.lanes.len())?;
-        if let Some(task) = self.lanes[me].pop() {
+        if let Some(task) = self.lanes[me].next() {
             return Some(task);
         }
         for k in 1..self.lanes.len() {
-            let mut tasks = self.lanes[(me + k) % self.lanes.len()].half(64);
-            if let Some(task) = tasks.pop_front() {
-                self.lanes[me].append(tasks);
+            let tasks = self.lanes[(me + k) % self.lanes.len()].half(64);
+            if let Some(task) = self.lanes[me].next_of(tasks) {
                 return Some(task);
             }
         }
@@ -789,8 +802,8 @@ impl Shared {
     ///
     /// If no task is waiting in the worker's lane or on the shared queue, it goes on with `task`
     /// and takes no lock: running it again passes over no task that it has to serve, so F2 holds
-    /// as with the queue. Otherwise `task` goes to the back of the lane and the worker takes the
-    /// head, under one lock.
+    /// as with the queue. Otherwise `task` goes to the back of those in the lane that have used up
+    /// their quantum, and the worker takes the next one, under one lock.
     pub fn requeue(&self, task: Box<Task>) -> Option<Work> {
         let Some(lane) = self.my_lane() else {
             // Only a worker has turns.
@@ -799,11 +812,11 @@ impl Shared {
         };
         if self.is_interrupted() {
             // The task stays on the queue, where the report of the run finds it.
-            lane.push(task);
+            lane.push_spent(task);
             return self.next_work(true);
         }
         if let Some(other) = self.take_elsewhere() {
-            lane.push(task);
+            lane.push_spent(task);
             self.call();
             return Some(Work::Task(other));
         }
@@ -813,7 +826,7 @@ impl Shared {
             }
             let other = self.take_shared(&mut lock(&self.queue));
             let Some(other) = other else { return Some(Work::Task(task)) };
-            lane.push(task);
+            lane.push_spent(task);
             return Some(Work::Task(other));
         }
         let (next, left) = lane.exchange(task);
@@ -830,7 +843,7 @@ impl Shared {
         if after_turn && !self.is_interrupted() {
             // The way of a worker that has work, which takes only the lock of its own lane: it
             // stays counted as busy.
-            let task = self.take_elsewhere().or_else(|| self.my_lane()?.pop());
+            let task = self.take_elsewhere().or_else(|| self.my_lane()?.next());
             if let Some(task) = task {
                 if self.my_lane().is_some_and(|lane| !lane.is_empty()) {
                     self.call();
@@ -838,6 +851,7 @@ impl Shared {
                 return Some(Work::Task(task));
             }
         }
+        self.settle();
         let mut queue = lock_soon(&self.queue);
         if after_turn {
             queue.busy -= 1;
@@ -1350,7 +1364,7 @@ impl Shared {
         }
         out.extend(lock(&self.queue).tasks.iter().map(|t| Remaining::of(t)));
         for lane in &self.lanes {
-            lane.with(|tasks| out.extend(tasks.iter().map(|t| Remaining::of(t))));
+            lane.with(|tasks| out.extend(tasks.iter().map(Remaining::of)));
         }
         if let Some(bulk) = &self.bulk {
             bulk.batcher.for_each_pending(|waiter| {
@@ -1390,10 +1404,58 @@ impl Shared {
         self.events_ready.notify_all();
     }
 
-    /// One active task fewer. The one that was the last looks at the state, which nothing can
-    /// change meanwhile: no task is active, and the lock keeps the environment out.
+    /// One fewer of a count: it goes to the credit of the worker. Of more than twice what it
+    /// takes in advance, it gives back all but that. How many to take off the count now.
+    fn give(&self, of: Credit) -> u64 {
+        if self.credit == 0 || lanes::mine().is_none() {
+            return 1;
+        }
+        lanes::credit(of, |have| match have + 1 {
+            much if much > 2 * self.credit => (self.credit, much - self.credit),
+            now => (now, 0),
+        })
+    }
+
+    /// `n` more of a count, if the credit of the worker has them.
+    fn take(of: Credit, n: u64) -> bool {
+        lanes::credit(of, |have| if have >= n { (have - n, true) } else { (have, false) })
+    }
+
+    /// How many to add to a count of which a worker needs `n` more than its credit has. After that
+    /// it has what it takes in advance.
+    fn advance(&self, of: Credit, n: u64) -> u64 {
+        match lanes::mine() {
+            Some(_) => n + self.credit - lanes::credit(of, |have| (have, have)),
+            None => n,
+        }
+    }
+
+    /// The worker has added that many.
+    fn advanced(&self, of: Credit) {
+        if lanes::mine().is_some() {
+            lanes::credit(of, |_| (self.credit, ()));
+        }
+    }
+
+    /// Takes the credit of the worker off the counts, which are exact then as far as it is
+    /// concerned. The tasks that exist first: once none is active, that count is looked at.
+    fn settle(&self) {
+        let [live, active] = [Credit::Live, Credit::Active].map(|of| lanes::credit(of, |have| (0, have)));
+        if live > 0 {
+            self.counts.live.fetch_sub(live, Ordering::SeqCst);
+        }
+        self.fewer(active);
+    }
+
+    /// One active task fewer.
     fn rest(&self) {
-        if self.counts.active.fetch_sub(1, Ordering::SeqCst) > 1 {
+        self.fewer(self.give(Credit::Active));
+    }
+
+    /// `n` active tasks fewer. Who takes off the last one looks at the state, which nothing can
+    /// change meanwhile: no task is active, and the lock keeps the environment out.
+    fn fewer(&self, n: u64) {
+        if n == 0 || self.counts.active.fetch_sub(n, Ordering::SeqCst) > n {
             return;
         }
         let mut census = lock(&self.census);
@@ -1422,7 +1484,12 @@ impl Shared {
     /// `n` more active tasks. From zero, which only the environment and the start of the run
     /// do, under the lock of the census.
     fn rouse(&self, n: u64) {
-        if n > 0 && !raise(&self.counts.active, n, |active| active > 0) {
+        if n == 0 || Self::take(Credit::Active, n) {
+            return;
+        }
+        if raise(&self.counts.active, self.advance(Credit::Active, n), |active| active > 0) {
+            self.advanced(Credit::Active);
+        } else {
             let mut census = lock(&self.census);
             census.quiet = false;
             self.counts.active.fetch_add(n, Ordering::SeqCst);
@@ -1432,12 +1499,16 @@ impl Shared {
     /// A task came to exist (the initial task, R-SPAWN, the second task of R-PAR). `false`
     /// if the limit on live tasks is reached; the task must then not be started.
     pub fn born(&self) -> bool {
-        let most = self.config.max_tasks as u64;
-        let room = raise(&self.counts.live, 1, |live| live < most);
-        if room {
-            self.rouse(1);
+        if !Self::take(Credit::Live, 1) {
+            // What the workers count in advance does not count against the limit.
+            let most = self.config.max_tasks as u64 + 2 * self.credit * self.config.workers as u64;
+            if !raise(&self.counts.live, self.advance(Credit::Live, 1), |live| live < most) {
+                return false;
+            }
+            self.advanced(Credit::Live);
         }
-        room
+        self.rouse(1);
+        true
     }
 
     /// R-WAKE for `n` tasks. Called under the lock of the resource.
@@ -1453,7 +1524,10 @@ impl Shared {
 
     /// A task ended or failed (R-END, R-ERROR).
     pub fn gone(&self) {
-        self.counts.live.fetch_sub(1, Ordering::SeqCst);
+        let ended = self.give(Credit::Live);
+        if ended > 0 {
+            self.counts.live.fetch_sub(ended, Ordering::SeqCst);
+        }
         self.rest();
     }
 

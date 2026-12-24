@@ -310,9 +310,8 @@ thousand elements 1.051, 2.087 and 2.047 s (4.8 M and 2.4 M LIPS, 501,501 calls 
   2.2 times under Linux and 3.7 times under Windows, and loses beyond: on 128 workers under
   Linux its CPU time was 355 s against 3.0 s on one. Each task is short, and every spawn,
   wait and resolved future went through one shared run queue. Each worker has had its own since
-  (CHANGELOG, *Unreleased*); the new times will follow with the next timed runs.
-  The tree is one of the benchmarks of the engine work ahead ([ROADMAP](ROADMAP.md),
-  *The beta period*, *Engines that scale*). A million tasks took about 1 GB at their peak.
+  and works a tree off branch by branch (CHANGELOG, *Unreleased*); the new times will follow with the
+  next timed runs. A million tasks took about 1 GB at their peak, and take about 40 MB now.
 - **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its
   clauses take their lists apart with patterns, whose output equations are repeated at the
   end of each body (`docs/syntax.md`), and each list comes in and goes out through the

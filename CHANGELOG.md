@@ -29,13 +29,23 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   digit by digit in place of a sorting network (which took some 280 passes for ten million rows), prefix sums over
   blocks in place of 23 rounds of doubling, and a merge of their own. The kernels of a primitive are handed
   to the GPU together and waited for once. Their results are what they were, bit for bit.
-- **Every worker has a run queue of its own**, first-in first-out like the one queue that all shared before, and takes
-  from the others when its own is empty. So that the scheduler stays fair, a worker also serves another queue first
-  now and then. A task that sends and then waits hands the processor to the one it woke, without waking a thread. The
+- **Every worker has a run queue of its own**, and takes from the others when its own is empty. So that the scheduler
+  stays fair, a worker also serves another queue first now and then. A task that sends and then waits hands the processor to the one it woke, without waking a thread. The
   table of futures and channels has a lock for each entry instead of one for all, and the count of tasks, from which
   halting is detected, has none. In the examples on 16 workers of an M4 Max, compared in turn while the machine was in
   normal use: the ring 0.18 s instead of 0.70, no longer slower than on one worker, and the tree of 100,000 leaves
   0.16 s instead of 0.51, no longer slower than on four.
+- **A worker takes the newest of its tasks next, not the oldest**, and so works a tree of tasks off branch by branch,
+  where before all the tasks of one level lived at the same time: a tree of a million tasks takes 35 to 70 MB, which was
+  0.5 to 1 GB. The specification asks only that every runnable task has its turn at some time (§5, F2), and it does: the
+  oldest comes every 64 turns, those that have used up their quantum take turns among themselves and come every 8 turns
+  at least, and inputs every 16. **What you may notice:** a program with more than one possible trace may show another
+  one than before as a rule, and a task that has waited long may wait longer while its worker is given new ones all the time.
+- **Workers no longer write to the same places in memory for every task**: they take the numbers of tasks, futures and
+  channels in blocks, count the tasks that exist and those that can move a few in advance, and keep the count of
+  inferences for themselves. With the order above, the tree of a million tasks takes 2.5 G cycles on 16 workers of an
+  M4 Max, almost as many as on one (2.0), where it took 15; and on a Threadripper 1.7 s of CPU time on 128 workers
+  instead of 34, both machines in use by others.
 - **Integers that fit in 64 bits need no memory of their own, and arithmetic and comparisons on them none at all.**
   Each stood in an allocation, and a call of `int::add` or `ord::lt` made up to five more. Unification looks at terms
   where they are instead of counting a holder at each step, and two names are compared by their place, not letter by

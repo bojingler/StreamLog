@@ -278,6 +278,7 @@ fn worker(rt: &Shared, index: u64) {
     if let Some(mine) = counters::take() {
         lock(&rt.counters).add(&mine);
     }
+    engine::add_calls();
 }
 
 /// A run of a program under the machine's own scheduler.

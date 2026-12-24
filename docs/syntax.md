@@ -2408,8 +2408,9 @@ has none without `--max-steps`. A reader that closes standard output early (`str
 broken pipe ended (since 0.2.30).
 
 Options of `run`: `--workers <n>`, the number of worker threads (default: the number of
-cores); `--quantum <n>`, the transitions a task may take before it goes to the back of the
-run queue (default 256); `--max-tasks <n>`, the limit on tasks that exist at one time
+cores); `--quantum <n>`, the transitions a task may take before it goes to the back of those that
+have used up theirs (default 256; a worker runs the newest of its tasks first, and every other one in
+its turn); `--max-tasks <n>`, the limit on tasks that exist at one time
 (default 1,000,000); `--bulk-report`, the report of the evaluation of `ext(p)` at load on
 standard error (*Plans*).
 

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use streamlog_core::Outcome;
-use streamlog_pim::{Config, Event, Machine};
+use streamlog_pim::{Config, Event, Machine, Stop};
 
 const WATCH: Duration = Duration::from_secs(60);
 
@@ -55,7 +55,38 @@ fn a_loop_that_makes_futures_and_channels_runs_in_a_bounded_table() {
 #[test]
 fn without_collection_the_table_grows_with_every_round() {
     let [live, size, collections, _] = churn(2, None, 400_000);
-    assert!(live > 10_000 && size == live && collections == 0, "{live} live, table of {size}");
+    // Each worker takes the numbers for up to 64 at a time.
+    assert!(live > 10_000 && collections == 0, "{live} live, {collections} collections");
+    assert!((live..live + 2 * 64).contains(&size), "{live} live, table of {size}");
+}
+
+/// The workers count some tasks in advance (`lanes::Credit`). The limit does not suffer from it:
+/// a run with just as many live tasks as it allows completes, and one with some more is stopped.
+#[test]
+fn a_run_reaches_the_limit_on_tasks_and_does_not_pass_it_by_much() {
+    let limit = 1 << 16;
+    for (tasks, completes) in [(limit, true), (limit + 2_000, false)] {
+        // All of them live until the last one is there; the one that makes them is one, too.
+        let src = format!(
+            "
+    :- proc hold(+fut(int)).
+    hold(F) :- wait(F, _).
+    :- proc make(+int, +fut(int), prom(int)).
+    make(N, F, P) :- if N > 0 then spawn hold(F), make(N - 1, F, P) else P := 0.
+    main :- new F : fut(int), make({}, F, F!).
+",
+            tasks - 1
+        );
+        for workers in [1, 4, 16] {
+            let config = Config { workers, max_tasks: limit, batch: None, ..Config::default() };
+            let machine = Machine::start(code(&src), config);
+            match machine.next_event(WATCH).expect("an event within a minute") {
+                Event::Halt(outcome) => assert!(completes && outcome == Outcome::Completed, "{workers}"),
+                Event::Stopped(Stop::Resource(_)) => assert!(!completes, "{workers}: stopped too early"),
+                other => panic!("{workers}: {other:?}"),
+            }
+        }
+    }
 }
 
 /// Every round a group whose end is waited for, and a request with an end for its answer,

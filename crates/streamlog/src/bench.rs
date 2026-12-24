@@ -276,7 +276,10 @@ fn pim_run(src: &str, outputs: usize, config: Config) -> Result<(u64, u64, f64),
     if sent != outputs {
         return Err(format!("{sent} of {outputs} values were sent"));
     }
-    Ok((streamlog_pim::engine::calls() - before, machine.splits(), seconds))
+    let splits = machine.splits();
+    // The workers add their calls when they end.
+    drop(machine);
+    Ok((streamlog_pim::engine::calls() - before, splits, seconds))
 }
 
 /// The numbers of workers to measure: those asked for, or one and one per core.
