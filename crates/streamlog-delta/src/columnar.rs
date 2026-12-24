@@ -41,6 +41,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
+use streamlog_core::ranks::{Cells, Ranks, in_parts, ranks};
 use streamlog_core::{Symbol, Term, canon_cmp};
 
 /// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two
@@ -52,16 +53,34 @@ pub struct Dictionary {
     constants: Vec<Term>,
 }
 
+/// Why there is no dictionary.
+const TOO_MANY: &str = "more constants than codes";
+
+/// The terms themselves, copied on several threads if they are many: each copy writes to the
+/// count of what it shares.
+fn copied(terms: &[&Term]) -> Vec<Term> {
+    let mut parts = in_parts(terms, |_, terms| terms.iter().copied().cloned().collect::<Vec<_>>());
+    if parts.len() == 1 { parts.remove(0) } else { parts.into_iter().flatten().collect() }
+}
+
+/// The first place from `at` on that is not `before`; the places before it are first, all of them.
+/// Searched in steps that double, so that a place nearby is found at once.
+fn first_from<T>(items: &[T], at: usize, before: impl Fn(&T) -> bool) -> usize {
+    let mut step = 1;
+    let mut from = at;
+    while from + step <= items.len() && before(&items[from + step - 1]) {
+        from += step;
+        step *= 2;
+    }
+    from + items[from..items.len().min(from + step)].partition_point(before)
+}
+
 impl Dictionary {
     /// The dictionary of the constants that occur in the given rows.
     pub fn of<'a>(rows: impl Iterator<Item = &'a Vec<Term>>) -> Result<Dictionary, String> {
-        let mut constants: Vec<Term> = rows.flat_map(|row| row.iter().cloned()).collect();
-        constants.sort_by(canon_cmp);
-        constants.dedup();
-        if constants.len() as u64 >= u64::from(NONE) {
-            return Err("more constants than codes".into());
-        }
-        Ok(Dictionary { constants })
+        let cells: Vec<&Term> = rows.flatten().collect();
+        let ranks = ranks(&[Cells::Refs(&cells)]).ok_or(TOO_MANY)?;
+        Ok(Dictionary { constants: copied(&ranks.distinct) })
     }
 
     pub fn len(&self) -> usize {
@@ -81,35 +100,61 @@ impl Dictionary {
         self.constants.get(code as usize)
     }
 
-    /// A dictionary of the constants of `known` and of `more`: one of `known` itself if it has
-    /// them all, so that what is coded by it stays as it is.
-    pub(crate) fn joined(known: &[Arc<Dictionary>], mut more: Vec<Term>) -> Result<Arc<Dictionary>, String> {
+    /// A dictionary of the constants of `known` and of the cells, and the code of every cell by
+    /// it, one list of cells after the other. It is one of `known` itself if that has them all,
+    /// so that what is coded by it stays as it is.
+    ///
+    /// The cells are numbered first ([`ranks`]), which finds each constant once however often it
+    /// occurs. Only the distinct ones are looked up among the known ones: both ascend, so each is
+    /// searched from where the one before it was found.
+    pub(crate) fn joined(
+        known: &[Arc<Dictionary>],
+        cells: &[Cells<'_>],
+    ) -> Result<(Arc<Dictionary>, Vec<u32>), String> {
         let largest = known.iter().max_by_key(|d| d.len()).cloned().unwrap_or_default();
+        let count: usize = cells.iter().map(Cells::len).sum();
+        let mut cells = cells.to_vec();
         for (i, d) in known.iter().enumerate() {
             let seen = |other: &Arc<Dictionary>| Arc::ptr_eq(other, d);
             if !seen(&largest) && !known[..i].iter().any(seen) {
-                more.extend(d.constants.iter().cloned());
+                cells.push(Cells::Terms(&d.constants));
             }
         }
-        more.retain(|c| largest.code(c).is_none());
-        if more.is_empty() {
-            return Ok(largest);
+        let Ranks { distinct, mut codes } = ranks(&cells).ok_or(TOO_MANY)?;
+        codes.truncate(count);
+        if largest.is_empty() {
+            return Ok((Arc::new(Dictionary { constants: copied(&distinct) }), codes));
         }
-        more.sort_by(canon_cmp);
-        more.dedup();
-        if (largest.len() + more.len()) as u64 >= u64::from(NONE) {
-            return Err("more constants than codes".into());
-        }
-        let mut constants = Vec::with_capacity(largest.len() + more.len());
-        let mut old = largest.constants.iter().peekable();
-        for c in more {
-            while let Some(before) = old.next_if(|o| canon_cmp(o, &c) == Ordering::Less) {
-                constants.push(before.clone());
+
+        // Where each distinct constant stands among those of the largest, or belongs.
+        let mut at = 0;
+        let mut new = 0;
+        let mut code_of = Vec::with_capacity(distinct.len());
+        let mut added: Vec<(usize, &Term)> = Vec::new();
+        for c in distinct {
+            at = first_from(&largest.constants, at, |known| canon_cmp(known, c) == Ordering::Less);
+            code_of.push((at + new) as u32);
+            if largest.constants.get(at).is_none_or(|known| canon_cmp(known, c) != Ordering::Equal) {
+                added.push((at, c));
+                new += 1;
             }
-            constants.push(c);
         }
-        constants.extend(old.cloned());
-        Ok(Arc::new(Dictionary { constants }))
+        if (largest.len() + new) as u64 >= u64::from(NONE) {
+            return Err(TOO_MANY.into());
+        }
+        codes.iter_mut().for_each(|code| *code = code_of[*code as usize]);
+        if added.is_empty() {
+            return Ok((largest, codes));
+        }
+        let mut constants = Vec::with_capacity(largest.len() + new);
+        let mut from = 0;
+        for (at, c) in added {
+            constants.extend_from_slice(&largest.constants[from..at]);
+            constants.push(c.clone());
+            from = at;
+        }
+        constants.extend_from_slice(&largest.constants[from..]);
+        Ok((Arc::new(Dictionary { constants }), codes))
     }
 
     /// The code in `other` of each constant of this dictionary, by its code here; `other` has

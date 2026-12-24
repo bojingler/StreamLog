@@ -69,6 +69,7 @@
 //! the same rows on every device.
 
 use crate::columnar::Dictionary;
+use crate::cores::Cores;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
@@ -79,6 +80,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use streamlog_core::ranks::{Cells, fill_parts, in_parts};
 use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
 
 /// The operation of an atom on an integer built-in with an output (§1.8): `ADD`, `SUB`,
@@ -244,7 +246,8 @@ impl Rules {
         }
         for (p, rows) in &self.tables {
             let arity = *self.arity.get(p).ok_or(format!("the table `{p}` has no arity"))?;
-            if rows.iter().any(|row| row.len() != arity || !row.iter().all(Term::is_ground)) {
+            let constants = |row: &Vec<Term>| row.len() == arity && row.iter().all(Term::is_ground);
+            if in_parts(rows, |_, rows| rows.iter().all(constants)).contains(&false) {
                 return Err(format!("a row of `{p}` is not {arity} constants"));
             }
         }
@@ -1680,8 +1683,8 @@ pub fn evaluate_placed(
     }
     rules.check()?;
     rules.complete()?;
-    let coding = Coding { dictionary: Dictionary::joined(&[], constants(rules))? };
-    let mut tables = code_tables(rules, &coding, limit)?;
+    let (coding, codes) = numbered(rules, &[])?;
+    let mut tables = code_tables(rules, codes, limit)?;
     let wanted = |p: &Symbol| {
         !rules.tables.contains_key(p) && rules.wanted.as_ref().is_none_or(|wanted| wanted.contains(p))
     };
@@ -1745,8 +1748,8 @@ pub fn evaluate_from<D: Device>(
     }
     let known: Vec<Arc<Dictionary>> =
         read.iter().filter(|(_, c)| c.ranked()).map(|(_, c)| c.dictionary.clone()).collect();
-    let coding = Coding { dictionary: Dictionary::joined(&known, constants(rules))? };
-    let mut tables = code_tables(rules, &coding, MAX_ROWS)?;
+    let (coding, codes) = numbered(rules, &known)?;
+    let mut tables = code_tables(rules, codes, MAX_ROWS)?;
     let run_on = Evaluator { device, limit: MAX_ROWS, inferences: 0 };
 
     // What is given, by the codes of this evaluation.
@@ -1804,21 +1807,21 @@ pub fn evaluate_from<D: Device>(
     run(&on, rules, &coding, &mut tables, &|_| false, &mut |p, _| give(p))
 }
 
-/// Every constant of the tables and of the rules that a dictionary must have: in a column of
-/// type `int` stands the number itself.
-fn constants(rules: &Rules) -> Vec<Term> {
-    let mut constants: Vec<Term> = Vec::new();
+/// The codes of an evaluation: a dictionary with every constant of the tables and of the rules,
+/// and the codes of the tables' cells by it, for each table its columns of ranks one after the
+/// other. (In a column of type `int` stands the number itself, which needs no dictionary.)
+fn numbered(rules: &Rules, known: &[Arc<Dictionary>]) -> Res<(Coding, Vec<u32>)> {
+    let mut cells = Vec::new();
     for (p, rows) in &rules.tables {
-        let kinds = kinds(rules, p);
-        if kinds.contains(&Kind::Rank) {
-            let ranked = |row: &'_ Vec<Term>| -> Vec<Term> {
-                row.iter().zip(&kinds).filter(|(_, k)| **k == Kind::Rank).map(|(c, _)| c.clone()).collect()
-            };
-            constants.extend(rows.iter().flat_map(ranked));
-        }
+        let ranked = kinds(rules, p).into_iter().enumerate().filter(|(_, kind)| *kind == Kind::Rank);
+        cells.extend(ranked.map(|(j, _)| Cells::Column(rows, j)));
     }
-    constants.extend(rules.rules.iter().flat_map(rule_constants).cloned());
-    constants
+    let of_tables: usize = cells.iter().map(Cells::len).sum();
+    let written: Vec<&Term> = rules.rules.iter().flat_map(rule_constants).collect();
+    cells.push(Cells::Refs(&written));
+    let (dictionary, mut codes) = Dictionary::joined(known, &cells)?;
+    codes.truncate(of_tables);
+    Ok((Coding { dictionary }, codes))
 }
 
 /// The constants that a rule is written with.
@@ -1835,34 +1838,76 @@ fn rule_constants(rule: &Rule) -> impl Iterator<Item = &Term> {
 }
 
 /// The tables, coded on the host once: distinct rows, the zeros first. A site uploads the ones
-/// its components read.
-fn code_tables(rules: &Rules, coding: &Coding, limit: usize) -> Res<BTreeMap<Symbol, Arc<Coded>>> {
+/// its components read. `codes` are those of the columns of ranks ([`numbered`]).
+fn code_tables(rules: &Rules, codes: Vec<u32>, limit: usize) -> Res<BTreeMap<Symbol, Arc<Coded>>> {
     let mut host: BTreeMap<Symbol, Arc<Coded>> = BTreeMap::new();
+    let mut codes = codes.as_slice();
     for (p, rows) in &rules.tables {
-        let arity = rules.arity[p];
+        let n = rows.len();
         let kinds = kinds(rules, p);
-        let mut coded: BTreeSet<Vec<u32>> = BTreeSet::new();
-        for row in rows {
-            let mut codes = Vec::with_capacity(arity);
-            for (c, kind) in row.iter().zip(&kinds) {
-                codes.push(coding.code(*kind, c)?.ok_or_else(|| match kind {
-                    Kind::Int => format!("`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"),
-                    Kind::Rank => "a constant without a code".to_string(),
-                })?);
+        let cols = 1 + kinds.len();
+        let mut data = vec![0; cols * n];
+        // The first row with a number that has no code, and its column there.
+        let mut wrong: Option<(usize, usize)> = None;
+        for (j, kind) in kinds.iter().enumerate() {
+            let column = &mut data[(1 + j) * n..(2 + j) * n];
+            match kind {
+                Kind::Rank => {
+                    let (here, others) = codes.split_at(n);
+                    column.copy_from_slice(here);
+                    codes = others;
+                }
+                Kind::Int => {
+                    let first = fill_parts(column, |start, out| {
+                        out.iter_mut()
+                            .zip(&rows[start..])
+                            .position(|(code, row)| match int_code(&row[j]) {
+                                Ok(Some(c)) => {
+                                    *code = c;
+                                    false
+                                }
+                                _ => true,
+                            })
+                            .map(|i| (start + i, j))
+                    });
+                    wrong = first.into_iter().flatten().chain(wrong).min();
+                }
             }
-            coded.insert(codes);
         }
-        let n = coded.len();
-        fits(n, 1 + arity, limit)?;
-        let mut data = vec![0; (1 + arity) * n];
-        for (i, row) in coded.iter().enumerate() {
-            for (j, code) in row.iter().enumerate() {
-                data[(1 + j) * n + i] = *code;
-            }
+        if let Some((i, j)) = wrong {
+            let c = &rows[i][j];
+            int_code(c)?;
+            return Err(format!(
+                "`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"
+            ));
         }
-        host.insert(p.clone(), Arc::new(Coded { data: Arc::new(data), rows: n, cols: 1 + arity }));
+        let table = distinct_rows(Coded { data: Arc::new(data), rows: n, cols })?;
+        fits(table.rows, cols, limit)?;
+        host.insert(p.clone(), Arc::new(table));
     }
     Ok(host)
+}
+
+/// The table with each of its rows once, ascending. The tables of a program are so already;
+/// others are sorted here.
+fn distinct_rows(table: Coded) -> Res<Coded> {
+    // Whether row `i` is above the row before it.
+    let above = |i: usize| {
+        let mut columns = table.data.chunks_exact(table.rows).skip(1).map(|c| (c[i - 1], c[i]));
+        columns.find(|(x, y)| x != y).is_some_and(|(x, y)| x < y)
+    };
+    let ascending =
+        in_parts(&table.data[..table.rows], |start, part| (start.max(1)..start + part.len()).all(above));
+    if !ascending.contains(&false) {
+        return Ok(table);
+    }
+    let (rows, cols) = (table.rows, table.cols);
+    let cores = Cores::new();
+    let run = Evaluator { device: &cores, limit: rows, inferences: 0 };
+    let sorted = run.sorted(run.table(cores.upload(&table.data)?, rows, cols))?;
+    let distinct = run.distinct(sorted)?;
+    let data = Arc::new(cores.download(&distinct.data, distinct.rows * cols)?);
+    Ok(Coded { data, rows: distinct.rows, cols })
 }
 
 /// The constants that `p` is computed from, of the dictionary of the evaluation: those of the

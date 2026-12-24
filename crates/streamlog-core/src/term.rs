@@ -1071,7 +1071,7 @@ impl std::fmt::Debug for Term {
     }
 }
 
-fn rank(t: &Term) -> u8 {
+pub(crate) fn rank(t: &Term) -> u8 {
     match t {
         Term::Int(_) | Term::Rat(_) => 0,
         Term::Str(_) => 1,

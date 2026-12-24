@@ -14,6 +14,7 @@ pub mod notation;
 mod print;
 mod proc;
 mod program;
+pub mod ranks;
 mod rat;
 mod semantics;
 mod subst;

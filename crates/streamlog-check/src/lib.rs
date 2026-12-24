@@ -13,8 +13,9 @@ pub use typing::{
 };
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use streamlog_core::ranks::in_parts;
 use streamlog_core::{
     Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty, Var,
     is_builtin_symbol, notation,
@@ -645,6 +646,34 @@ fn types_in_conds(prog: &Program, p: &Proc, out: &mut Vec<Ty>) {
     }
 }
 
+/// The constants of the data types without type parameters, each with its type: of two
+/// declarations with the same constant the first, which is the one a term means.
+fn constants(prog: &Program) -> HashMap<&Symbol, &Symbol> {
+    let mut first: HashMap<&Symbol, Option<&Symbol>> = HashMap::new();
+    for decl in &prog.datas {
+        for (alt, tys) in &decl.alts {
+            first.entry(alt).or_insert((decl.params.is_empty() && tys.is_empty()).then_some(&decl.name));
+        }
+    }
+    first.into_iter().filter_map(|(alt, ty)| Some((alt, ty?))).collect()
+}
+
+/// Whether a row consists of constants of these types, for the cases that need no inference: a
+/// literal at its base type, and a constant at its data type. A table may have millions of
+/// rows, and setting up the inference for each cell took most of the time of checking. `false`
+/// says nothing: the rules of §2.2 decide, and make the message.
+fn plain_row(row: &[Term], types: &[&Ty], constants: &HashMap<&Symbol, &Symbol>) -> bool {
+    let plain = |cell: &Term, ty: &Ty| match (cell, ty) {
+        (Term::Int(_), Ty::Int | Ty::Rat) | (Term::Rat(_), Ty::Rat) | (Term::Str(_), Ty::Str) => true,
+        (Term::Ctor(c, args), Ty::Data(d, of)) => {
+            args.is_empty() && of.is_empty() && constants.get(&c.name) == Some(&d)
+        }
+        (Term::Asc(b), Ty::Rat) => matches!(&**b, (Term::Int(_), Ty::Rat)),
+        _ => false,
+    };
+    row.len() == types.len() && row.iter().zip(types).all(|(cell, ty)| plain(cell, ty))
+}
+
 /// Checks a program; with `notation`, a program as written with operator notation, and
 /// returns what its elaboration needs.
 fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
@@ -723,8 +752,16 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
     }
 
     // Tables: rows of constants of the declared column types (§1.6).
+    let constants = constants(prog);
     for (p, rows) in &prog.tables {
         let Some(sig) = prog.preds.get(p) else { continue };
+        let types: Vec<&Ty> = sig.params.iter().map(|(_, ty)| ty).collect();
+        if in_parts(rows, |_, rows| rows.iter().all(|row| plain_row(row, &types, &constants)))
+            .iter()
+            .all(|plain| *plain)
+        {
+            continue;
+        }
         for row in rows {
             let place = format!("table {p}");
             if row.len() != sig.params.len() {

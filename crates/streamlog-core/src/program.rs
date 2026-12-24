@@ -2,7 +2,7 @@
 
 use crate::ids::{Name, Symbol, Var};
 use crate::proc::{Goal, Mapper, Proc, Query, Strip};
-use crate::term::{Ctor, Mode, ParamTy, Term, Ty, canon_cmp};
+use crate::term::{Ctor, Mode, ParamTy, Term, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
@@ -594,10 +594,8 @@ impl Program {
     }
 
     /// Inserts the rows of a table as a set in canonical order.
-    pub fn set_table_rows(&mut self, p: Symbol, mut rows: Vec<Vec<Term>>) {
-        rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
-        rows.dedup();
-        self.tables.insert(p, rows);
+    pub fn set_table_rows(&mut self, p: Symbol, rows: Vec<Vec<Term>>) {
+        self.tables.insert(p, crate::ranks::ascending(rows));
     }
 }
 
