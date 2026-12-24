@@ -133,18 +133,23 @@ theorem Good.tsubst {G : Goal} (h : Good P cls root G) (s : Inst) :
 
 /-! ### Signatures, contexts, constants -/
 
-theorem Term.ConstLike.eq_const : ∀ {t : Term}, t.ConstLike → ∃ a, t = .const a
-  | .const a, _ => ⟨a, rfl⟩
+theorem Term.ConstLike.cases : ∀ {t : Term}, t.ConstLike →
+    (∃ a, t = .const a) ∨ ∃ g, t = .con g []
+  | .const a, _ => .inl ⟨a, rfl⟩
+  | .con g [], _ => .inr ⟨g, rfl⟩
   | .var _, h => absurd h (by simp [Term.ConstLike])
-  | .con _ _, h => absurd h (by simp [Term.ConstLike])
+  | .con _ (_ :: _), h => absurd h (by simp [Term.ConstLike])
   | .name _, h => absurd h (by simp [Term.ConstLike])
   | .setv _, h => absurd h (by simp [Term.ConstLike])
 
 /-- A constant has its types in every world and every context. -/
-theorem HasTy.const_ctx {D : Decls} {Δ Δ' : NCtx} {Γ Γ' : Ctx} {a : Const} {τ : Ty}
-    (h : HasTy D Δ Γ (.const a) τ) : HasTy D Δ' Γ' (.const a) τ := by
-  cases h with
-  | const h => exact .const h
+theorem HasTy.const_ctx {D : Decls} {Δ Δ' : NCtx} {Γ Γ' : Ctx} {t : Term} {τ : Ty}
+    (hc : t.ConstLike) (h : HasTy D Δ Γ t τ) : HasTy D Δ' Γ' t τ := by
+  rcases hc.cases with ⟨a, rfl⟩ | ⟨g, rfl⟩
+  · cases h with
+    | const h => exact .const h
+  · cases h with
+    | con h hl _ => exact .con h hl (fun p hp => by simp at hp)
 
 theorem HasTy.var_inv {D : Decls} {Δ : NCtx} {Γ : Ctx} {x : Var} {τ : Ty}
     (h : HasTy D Δ Γ (.var x) τ) : ∃ m, Γ x = some (τ, m) := by
@@ -154,8 +159,7 @@ theorem HasTy.var_inv {D : Decls} {Δ : NCtx} {Γ : Ctx} {x : Var} {τ : Ty}
 /-- The witnesses of `T_root` in one world are those of every world. -/
 theorem WAdom.world {Δ Δ' : NCtx} {τ : Ty} {v : Term} (h : WAdom P cls root Δ τ v) :
     WAdom P cls root Δ' τ v := by
-  obtain ⟨a, rfl⟩ := h.1.1.eq_const
-  exact ⟨h.1, h.2.const_ctx⟩
+  exact ⟨h.1, h.2.const_ctx h.1.1⟩
 
 theorem Ctx.mark_some {Γ : Ctx} {xs : List Var} {x : Var} {τ : Ty} {m : Mode}
     (h : Γ x = some (τ, m)) : ∃ m', Γ.mark xs x = some (τ, m') :=
@@ -403,8 +407,8 @@ theorem value_wadom {Δ : NCtx} {Γ : Ctx} {σ : Subst} {t : Term} {τ : Ty}
     simp only [Option.some.injEq, Prod.mk.injEq] at hτ'
     obtain ⟨rfl, rfl⟩ := hτ'
     simpa [Term.subst] using hσ x τ hm
-  · obtain ⟨a, rfl⟩ := ha.1.eq_const
-    exact ⟨ha, hty.const_ctx⟩
+  · rw [ha.1.subst σ]
+    exact ⟨ha, hty.const_ctx ha.1⟩
 
 /-- **The mode argument of Lemma 7.** A derivation in the model of a goal of a reachable
 clause is a derivation in `lfp(T_root)`, and is the body of an instance of `T_root` in

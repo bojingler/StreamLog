@@ -94,5 +94,16 @@ import StreamLog.Alpha13
 import StreamLog.Theorems13
 import StreamLog.RegressionWF13
 import StreamLog.Extension
+import StreamLog.Flat13
 import StreamLog.Standing13
+import StreamLog.Constants13
+import StreamLog.InstInv13
+import StreamLog.Consumers13
+import StreamLog.Theorems45v13
 import StreamLog.RegressionExt
+import StreamLog.RegressionRel13
+import StreamLog.Rounds13
+import StreamLog.Evaluation13
+import StreamLog.RegressionRounds13
+import StreamLog.RegressionConst13
+import StreamLog.RegressionFlat13

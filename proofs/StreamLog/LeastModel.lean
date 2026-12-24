@@ -152,16 +152,20 @@ inductive PReach (cls : Sym → List (List Var × Goal)) (root : Sym) : Sym → 
   | step {q q' : Sym} {c : List Var × Goal} :
       PReach cls root q → c ∈ cls q → c.2.Calls q' → PReach cls root q'
 
-/-- A constant (§1.3): a literal of a base type or a constant of a data type. GPU
-eligibility allows variables and constants only, no constructor (§3.6). -/
+/-- A constant (§1.3): a literal of a base type or a nullary constructor of a data type. A
+nullary constructor is a `Const.sym`, or a constructor declared with no arguments and applied to
+none, as those of the prelude types `std::error` and `std::outcome` are (`Decls.HasOutcome`). GPU
+eligibility allows variables and constants only, no constructor with arguments (§3.6). -/
 def Term.ConstLike : Term → Prop
   | .const _ => True
+  | .con _ [] => True
   | _ => False
 
 theorem Term.ConstLike.vars_nil : ∀ {t : Term}, t.ConstLike → t.vars = []
   | .const _, _ => rfl
+  | .con _ [], _ => rfl
   | .var _, h => absurd h (by simp [Term.ConstLike])
-  | .con _ _, h => absurd h (by simp [Term.ConstLike])
+  | .con _ (_ :: _), h => absurd h (by simp [Term.ConstLike])
   | .name _, h => absurd h (by simp [Term.ConstLike])
   | .setv _, h => absurd h (by simp [Term.ConstLike])
 

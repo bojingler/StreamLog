@@ -16,12 +16,18 @@ pred  total(+set(int), -int)    total(s, n) :- (∃k:int) (k = count{x:int | rea
 `reach` has a relation position and is recursive; `total` creates values, with an aggregate
 over `reach` and a computing built-in, outside recursion.
 
-* `standing`: the program satisfies `Program.Standing13`; so Theorems 1 to 3 apply to it.
+* `flat36`: the three predicates are flat by the definition of §3.6: the seven forms, with a row
+  pattern of a base type, a relation position of the row type `int`, and the forms that create
+  values outside recursion.
+* **`standing`: the program satisfies `Program.Standing13`**; so Theorems 1 to 5, Corollary 1.1 and
+  the rounds of Lemma 7(a) apply to it, and the hypotheses can be met together.
+* `aggSet_not_derivable`: the same program with a `count` that returns the length of the list
+  satisfies everything in `Program.Standing13` but `Program.AggSet`.
 * `reach_finite`, `total_finite`: Lemma 7(a) for the two predicates.
 * `reach_two`: the row `2` is in `ext(reach)({1})`, by the recursive clause; the extension is
   not empty.
 -/
-import StreamLog.Standing13
+import StreamLog.Theorems45v13
 import StreamLog.RegressionWF13
 import StreamLog.RegressionTP
 
@@ -72,12 +78,27 @@ def gMemberInterp (tup : List Term) : Prop := memberInterp tup ∧ Term.varsL tu
 def gMemberCompletions (vin : List Term) : List (List Term) :=
   if Term.varsL vin = [] then memberCompletions vin else []
 
-/-- `count` (§3.4); the other aggregates are not used. -/
-def agg : AggKind → List (List Term) → Option Term
-  | .count, S => some (lit S.length)
+open Classical in
+/-- The number of elements of a finite set. -/
+noncomputable def card (X : List Term → Prop) : Nat :=
+  if h : ∃ l : List (List Term), l.Nodup ∧ ∀ w, w ∈ l ↔ X w then (Classical.choose h).length else 0
+
+/-- The number of elements of the set that a list without repetition lists is its length. -/
+theorem card_of_nodup {S : List (List Term)} (h : S.Nodup) : card (· ∈ S) = S.length := by
+  have hex : ∃ l : List (List Term), l.Nodup ∧ ∀ w, w ∈ l ↔ w ∈ S := ⟨S, h, fun _ => Iff.rfl⟩
+  unfold card
+  simp only [hex, dite_true]
+  have hc := Classical.choose_spec hex
+  exact ((List.perm_ext_iff_of_nodup hc.1 h).2 hc.2).length_eq
+
+/-- `count` (§3.4), the number of elements of the *set* of tuples; the other aggregates are not
+used. -/
+noncomputable def agg : AggKind → List (List Term) → Option Term
+  | .count, S => some (lit (card (· ∈ S)))
   | _, _ => none
 
-def W : Program where
+/-- The program with a given reading of the aggregates. -/
+def prog (ag : AggKind → List (List Term) → Option Term) : Program where
   D := D
   predVariants := clauseVariants D cls
   procVariant := procVariants D
@@ -87,7 +108,12 @@ def W : Program where
     else if b = "int::add" then addInterp else fun _ => False
   completions := fun b => if b = "member" then gMemberCompletions
     else if b = "int::add" then addCompletions else fun _ => []
-  aggregate := agg
+  aggregate := ag
+
+/-- The program. -/
+noncomputable def W : Program := prog agg
+
+variable {ag : AggKind → List (List Term) → Option Term}
 
 /-! ### The built-ins -/
 
@@ -159,13 +185,13 @@ theorem bsig_some {b : Sym} {sch : Schema} (h : D.builtinSig b = some sch) :
     · rename_i e; exact .inr ⟨e, (Option.some.inj h').symm⟩
     · cases h'
 
-theorem builtins : BuiltinsOk W := by
+theorem builtins : BuiltinsOk (prog ag) := by
   intro b sch hb
   rcases bsig_some hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact gMember_ok rfl rfl
   · exact add_ok rfl rfl
 
-theorem interp : W.InterpGround := by
+theorem interp : (prog ag).InterpGround := by
   intro b tup h
   have h' : (if b = "member" then gMemberInterp
     else if b = "int::add" then addInterp else fun _ => False) tup := h
@@ -273,7 +299,7 @@ theorem total₁_ok : PureClauseOk D reachSig [0, 1] total₁ where
       · exact hz.elim
       · rfl
 
-theorem clauses : W.ClausesOk cls where
+theorem clauses : (prog ag).ClausesOk cls where
   pred := fun q sig₀ hq c hc => by
     rcases psig_some hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · have hc' : c ∈ [([0, 1], edge₁), ([0, 1], edge₂)] := hc
@@ -293,7 +319,7 @@ theorem clauses : W.ClausesOk cls where
     obtain ⟨rfl, rfl, rfl⟩ := RWF.procClause_some h
     refine ⟨[.val .inp int], rfl, ⟨rfl, List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩,
       trivial, ?_⟩⟩
-    refine .newc (by decide) ?_
+    refine .newc (show D.ext 1 = none by decide) ?_
     refine .send (τ := int) (.chan rfl) ?_ (.var (m := .g) rfl) ?_ ?_
     · intro x hx; cases hx
     · intro x hx
@@ -411,11 +437,89 @@ theorem flat {root : Sym} (hroot : D.gpuEligible root) : FlatFor D cls grp root 
         · exact absurd e (by decide)
         · decide)
 
+/-- `int` is a row type (§3.6). -/
+theorem int_row : int.IsRow D := ⟨rfl, Ty.NameFree.base D .int, .inl ⟨.int, rfl⟩⟩
+
+theorem addSchema_base : ∀ e, e ∈ addSchema → e.2.IsBase := by
+  intro e he
+  simp only [addSchema, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with rfl | rfl | rfl <;> exact ⟨.int, rfl⟩
+
+/-- **The predicates are flat by the definition of §3.6.** -/
+theorem flat36 {root : Sym} (hroot : D.gpuEligible root) : Flat36 D cls grp root where
+  sig := fun q hq => by
+    have h₁ : ∀ e, e ∈ edgeSig → e.2.Closed ∧ (e.1 = .inp → ∃ τ, e.2 = .set τ ∧ τ.IsRow D) := by
+      intro e he
+      refine ⟨closedSigs.1 e he, fun hio => ?_⟩
+      simp only [edgeSig, List.mem_cons, List.not_mem_nil, or_false] at he
+      rcases he with rfl | rfl <;> cases hio
+    have h₂ : ∀ e, e ∈ reachSig → e.2.Closed ∧ (e.1 = .inp → ∃ τ, e.2 = .set τ ∧ τ.IsRow D) := by
+      intro e he
+      refine ⟨closedSigs.2 e he, fun hio => ?_⟩
+      simp only [reachSig, List.mem_cons, List.not_mem_nil, or_false] at he
+      rcases he with rfl | rfl
+      · exact ⟨int, rfl, int_row⟩
+      · cases hio
+    rcases reachable hroot hq with rfl | rfl | rfl
+    · exact ⟨edgeSig, rfl, h₁⟩
+    · exact ⟨reachSig, rfl, h₂⟩
+    · exact ⟨reachSig, rfl, h₂⟩
+  plain := (flat hroot).plain
+  rank := (flat hroot).rank
+  forms := fun q sig _ hs c hc => by
+    have v : ∀ x : Var, x ≠ 0 → (Term.var x).Simple (relParams reachSig [0, 1]) := fun x hx =>
+      .inl ⟨x, rfl, fun h => hx (List.mem_singleton.1 h)⟩
+    have hreach : ∀ x : Var, x ≠ 0 →
+        D.FlatCall (relParams reachSig [0, 1]) (.plain "reach") [.var 0, .var x] := fun x hx =>
+      ⟨reachSig, rfl, fun u hu => ⟨0, by decide, List.mem_singleton.1 hu⟩, fun u hu => by
+        rw [List.mem_singleton.1 hu]; exact v x hx⟩
+    rcases cls_mem hc with ⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl⟩
+    · cases (hs : some edgeSig = some sig)
+      exact ⟨.inl ⟨0, rfl, List.not_mem_nil⟩, .inr trivial, .inl ⟨1, rfl, List.not_mem_nil⟩,
+        .inr trivial, trivial⟩
+    · cases (hs : some edgeSig = some sig)
+      exact ⟨.inl ⟨0, rfl, List.not_mem_nil⟩, .inr trivial, .inl ⟨1, rfl, List.not_mem_nil⟩,
+        .inr trivial, trivial⟩
+    · cases (hs : some reachSig = some sig)
+      exact ⟨.inr (.inl ⟨rfl, rfl, .var 1, 0, int, rfl, List.mem_cons_self,
+        .inl ⟨.inl ⟨.int, rfl⟩, v 1 (by decide)⟩⟩), trivial⟩
+    · cases (hs : some reachSig = some sig)
+      refine ⟨hreach 2 (by decide), ⟨edgeSig, rfl, fun u hu => absurd hu List.not_mem_nil,
+        fun u hu => ?_⟩, trivial⟩
+      have hu' : u ∈ ([.var 2, .var 1] : List Term) := hu
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hu'
+      rcases hu' with rfl | rfl
+      · exact v 2 (by decide)
+      · exact v 1 (by decide)
+    · cases (hs : some reachSig = some sig)
+      refine ⟨hreach 3 (by decide), v 2 (by decide), .inr (.inr ⟨⟨by decide, addSchema, rfl,
+        ⟨(.out, int), by simp [addSchema], rfl⟩, addSchema_base⟩, fun u hu => ?_⟩), trivial⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+      rcases hu with rfl | rfl | rfl
+      · exact v 2 (by decide)
+      · exact .inr trivial
+      · exact v 1 (by decide)
+  values := fun q hq => by
+    rcases reachable hroot hq with rfl | rfl | rfl
+    · exact .inl (fun c hc q' hq' => by
+        rcases calls_mem hc hq' with ⟨e, _⟩ | ⟨e, _⟩ <;> exact absurd e (by decide))
+    · refine .inr (fun q' hq' he c hc => ?_)
+      rcases reachable hroot hq' with rfl | rfl | rfl
+      · exact absurd he (by decide)
+      · rcases cls_mem hc with ⟨e, _⟩ | ⟨_, rfl | rfl⟩ | ⟨e, _⟩
+        · exact absurd e (by decide)
+        · exact ⟨fun h => h.1 rfl, trivial⟩
+        · trivial
+        · exact absurd e (by decide)
+      · exact absurd he (by decide)
+    · exact .inl (fun c hc q' hq' => by
+        rcases calls_mem hc hq' with ⟨e, _⟩ | ⟨_, rfl⟩
+        · exact absurd e (by decide)
+        · decide)
+
 /-! ### The standing hypotheses -/
 
-/-- **The standing hypotheses of §4 hold** of a program with recursion over a relation
-position, an aggregate and a computing built-in. -/
-theorem standing : W.Standing13 cls lev where
+theorem core_of (hag : (prog ag).AggValues) : (prog ag).Core13 cls lev where
   extCh := RWF.okC.extCh
   extFin := RWF.okC.extFin
   extClosed := RWF.okC.extClosed
@@ -440,9 +544,52 @@ theorem standing : W.Standing13 cls lev where
     ⟨RWF.rankOk.consts, RWF.rankOk.cons, RWF.rankOk.mixed⟩ (fun _ _ => Iff.rfl)
   builtins := builtins
   interp := interp
-  aggregates := aggregates
+  aggregates := hag
 
-/-- Theorems 1 to 3 apply to it. -/
+/-- `count` is a function of the set. -/
+theorem aggSet : W.AggSet := by
+  intro k S S' h
+  have e : (fun w => w ∈ S) = fun w => w ∈ S' := funext fun w => propext (h w)
+  show agg k S = agg k S'
+  cases k <;> simp only [agg]
+  rw [e]
+
+/-- `min` and `max` have no value here; the program does not use them. -/
+theorem aggPicks : W.AggPicks := by
+  intro k S v hk h
+  have h' : agg k S = some v := h
+  rcases hk with rfl | rfl <;> cases h'
+
+/-- **The standing hypotheses of §4 hold** of a program with recursion over a relation
+position, an aggregate and a computing built-in. -/
+theorem standing : W.Standing13 cls lev where
+  toCore13 := core_of aggregates
+  eligible := fun _ h => ⟨grp, flat36 h⟩
+  aggSet := aggSet
+  aggPicks := aggPicks
+
+/-- **`Program.AggSet` does not follow from the other standing hypotheses**: a `count` that returns
+the length of the list has typed values, and counts a repeated tuple twice. -/
+theorem aggSet_not_derivable :
+    ∃ P : Program, P.Core13 cls lev ∧ (∀ p, P.D.gpuEligible p → ∃ ρ, Flat36 P.D cls ρ p) ∧
+      P.AggPicks ∧ ¬ P.AggSet := by
+  let ag : AggKind → List (List Term) → Option Term := fun
+    | .count, S => some (lit S.length)
+    | _, _ => none
+  refine ⟨prog ag, core_of ?_, fun _ h => ⟨grp, flat36 h⟩, ?_, fun h => ?_⟩
+  · intro Δ k τs τ S v hr _ h
+    have h' : ag k S = some v := h
+    cases hr <;> simp only [ag, Option.some.injEq, reduceCtorEq] at h'
+    subst h'
+    exact ⟨fun z hz => by simp [lit, Term.vars] at hz, .const .int⟩
+  · intro k S v hk h
+    have h' : ag k S = some v := h
+    rcases hk with rfl | rfl <;> simp only [ag, reduceCtorEq] at h'
+  · have := h .count [[]] [[], []] (by simp)
+    have h' : some (lit (1 : Nat)) = some (lit (2 : Nat)) := this
+    simp [lit] at h'
+
+/-- Theorems 1 to 3 apply to it, through `Program.WF13`. -/
 theorem wf : (W.spec cls lev).WF13 cls := standing.wf
 
 /-- **Lemma 7(a) for `reach`**: recursion over a relation argument. -/

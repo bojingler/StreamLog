@@ -274,7 +274,8 @@ def Goal.NoCreate (D : Decls) (rel : List Var) : Goal → Prop
 /-- The relation parameters of a clause head: those at the `+` positions. -/
 def relParams (sig : List (IO × Ty)) (ys : List Var) : List Var := pick .inp (sig.map Prod.fst) ys
 
-/-- **GPU eligibility of `root`** (§3.6), as far as finiteness needs it. `ρ` numbers the groups
+/-- **GPU eligibility of `root`** (§3.6), as far as finiteness needs it; the definition of the
+specification is `Flat36` (`Flat13.lean`), and it implies this one. `ρ` numbers the groups
 of the program (§1.9) in an order in which each comes after those it uses.
 
 * `sig`: the reachable predicates are declared, at closed signatures;

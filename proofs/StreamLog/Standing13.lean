@@ -10,14 +10,22 @@ specification and not hypotheses of §4: the rows of `ext(p)` are typed and fini
 * `Program.spec`: the program of the specification. Its bulk queries read `ext(p)`, and its
   negated calls and aggregates have the outcomes of the traversals of the levels below (§3.4),
   whatever a given `P` had in these places.
-* `Program.Standing13`: the standing hypotheses of §4 on the declarations, the clauses as
-  written, the built-ins, the order and the levels. No field speaks of an extension, of an
-  outcome, of a reachable state, or of a traversal.
-* `Program.Standing13.wf`: the program of the specification satisfies `Program.WF13`.
+* `Program.Core13`: the standing hypotheses of §4 on the declarations, the clauses as written, the
+  built-ins, the order and the levels, with eligibility as far as finiteness needs it (`FlatFor`)
+  and of `agg(S)` only that its values are typed. No field speaks of an extension, of an outcome,
+  of a reachable state, or of a traversal.
+* **`Program.Standing13`: the standing hypotheses of §4**: `Program.Core13`, the definition of
+  *flat* of §3.6 as it is written (`Flat36`, `Flat13.lean`), and two facts of the definition of
+  `agg(S)` (§3.4): it is a function of the set `S` (`Program.AggSet`), and `min(S)` and `max(S)`
+  are first components of tuples of `S` (`Program.AggPicks`). The proofs of Theorem 4(b), of
+  Theorem 5(a), (b) and of the rounds of Lemma 7(a) use the first two of these three, the proof
+  that the rows of `ext(p)` hold constants (`Constants13.lean`) the first and the third.
+* `Program.Core13.wf`: the program of the specification satisfies `Program.WF13`.
 * `theorem1_v13`, `theorem2_v13`, `theorem2_dead_v13`, `theorem3_a_v13`, `theorem3_b_v13`,
-  `theorem3_c_v13`; `initial_v13` and `reachable_v13` give the typed states they start from.
+  `theorem3_c_v13`; `initial_v13` and `reachable_v13` give the typed states they start from. They
+  need `Program.Core13` only, so they hold under `Program.Standing13` (`Standing13.toCore13`).
 -/
-import StreamLog.Extension
+import StreamLog.Flat13
 import StreamLog.Theorem4v12
 
 namespace StreamLog
@@ -151,9 +159,9 @@ noncomputable def Program.spec (P : Program) (cls : Sym → List (List Var × Go
     (ℓ : Sym → Nat) : Program :=
   (P.withExt (P.ExtOf cls ℓ)).reference ℓ
 
-/-- **The standing hypotheses of §4**, on the clauses as written. `ℓ` numbers the levels of the
-stratification (§1.6). -/
-structure Program.Standing13 (P : Program) (cls : Sym → List (List Var × Goal))
+/-- **The core of the standing hypotheses of §4**, on the clauses as written: what Theorems 1 to 3
+need. `ℓ` numbers the levels of the stratification (§1.6). -/
+structure Program.Core13 (P : Program) (cls : Sym → List (List Var × Goal))
     (ℓ : Sym → Nat) : Prop where
   /-- `Ext` is a finite set of channels (§1.6), -/
   extCh : ∀ c σ, P.D.ext c = some σ → ∃ τ, σ = .ch τ
@@ -175,7 +183,8 @@ structure Program.Standing13 (P : Program) (cls : Sym → List (List Var × Goal
   instances : ∀ q ys B, P.D.procClause q = some (ys, B) → B.ValInst
   /-- Negated calls and aggregates are stratified (§1.6). -/
   strat : Stratified cls ℓ
-  /-- What is declared eligible is flat, and creates values outside recursion only (§3.6). -/
+  /-- What is declared eligible creates values outside recursion only (§3.6), which is what the
+  finiteness of its extension needs. -/
   flat : ∀ p, P.D.gpuEligible p → ∃ ρ, FlatFor P.D cls ρ p
   /-- S-CALL and R-PROC take the variants of §1.7. -/
   preds : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs
@@ -188,11 +197,27 @@ structure Program.Standing13 (P : Program) (cls : Sym → List (List Var × Goal
   /-- and `agg(S)` is a value of the result type (§2.4, §3.4). -/
   aggregates : P.AggValues
 
+/-- `min(S)` and `max(S)` are first components of tuples of `S` (§3.4: "the `≺`-least first
+component", "the `≺`-greatest first component"). -/
+def Program.AggPicks (P : Program) : Prop :=
+  ∀ k S v, k = .min ∨ k = .max → P.aggregate k S = some v → ∃ w ws, w :: ws ∈ S ∧ w = v
+
+/-- **The standing hypotheses of §4**, on the clauses as written. `ℓ` numbers the levels of the
+stratification (§1.6). (`flat` of `Program.Core13` follows from `eligible`: `Flat36.flatFor`.) -/
+structure Program.Standing13 (P : Program) (cls : Sym → List (List Var × Goal))
+    (ℓ : Sym → Nat) : Prop extends Program.Core13 P cls ℓ where
+  /-- What is declared eligible is flat, with everything that is reachable from it (§3.6). -/
+  eligible : ∀ p, P.D.gpuEligible p → ∃ ρ, Flat36 P.D cls ρ p
+  /-- `agg(S)` is a function of the *set* `S` (§3.4), -/
+  aggSet : P.AggSet
+  /-- and `min(S)` and `max(S)` are first components of tuples of `S` (§3.4). -/
+  aggPicks : P.AggPicks
+
 section Standing
 
 variable {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat}
 
-theorem Program.Standing13.okD (h : P.Standing13 cls ℓ) :
+theorem Program.Core13.okD (h : P.Core13 cls ℓ) :
     (P.withExt (P.ExtOf cls ℓ)).OkD cls where
   extCh := h.extCh
   extFin := h.extFin
@@ -210,7 +235,7 @@ theorem Program.Standing13.okD (h : P.Standing13 cls ℓ) :
 /-- **The program of the specification satisfies the hypotheses of `Theorems13`**: that the
 rows of `ext(p)` are typed and finitely many is Lemma 7, and that the outcomes of aggregates
 are typed is Theorem 5(a) for the levels below. -/
-theorem Program.Standing13.wf (h : P.Standing13 cls ℓ) : (P.spec cls ℓ).WF13 cls where
+theorem Program.Core13.wf (h : P.Core13 cls ℓ) : (P.spec cls ℓ).WF13 cls where
   ok := Program.reference_okC h.okD h.interp h.preds h.aggregates h.strat
   preds := h.preds
   procs := h.procs
@@ -237,21 +262,21 @@ theorem Program.spec_ext {p : Sym} {ā : List Term} :
 variable {Δ : NCtx} {S S' : State13}
 
 /-- **Theorem 1 (preservation)** of v0.13. -/
-theorem theorem1_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S) {l : Label13}
+theorem theorem1_v13 (hP : P.Core13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S) {l : Label13}
     {i : Ident} (hs : TStep13 (P.spec cls ℓ) S l i S') :
     ∃ Δ', Δ.Le Δ' ∧ WTS13 (P.spec cls ℓ) Δ' S' :=
   theorem1_13_spec hP.wf h hs
 
 /-- The initial configuration of a program whose main process is well-typed under `Δ₀ = Ext`,
 with value types written in it (§1.2, §1.9), is well-typed (§4.1). -/
-theorem initial_v13 (hP : P.Standing13 cls ℓ) {P₀ : Proc}
+theorem initial_v13 (hP : P.Core13 cls ℓ) {P₀ : Proc}
     (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed)
     (hv : P₀.ValInst) (i₀ : Ident) :
     WTS13 (P.spec cls ℓ) P.D.ext (State13.initial P₀ i₀) :=
   initial_13_spec hP.wf ht hc hv i₀
 
 /-- **Every state that an execution of a well-typed program reaches is well-typed.** -/
-theorem reachable_v13 (hP : P.Standing13 cls ℓ) {P₀ : Proc}
+theorem reachable_v13 (hP : P.Core13 cls ℓ) {P₀ : Proc}
     (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed)
     (hv : P₀.ValInst) (i₀ : Ident)
     (hs : Star (fun A B => ∃ l i, TStep13 (P.spec cls ℓ) A l i B) (State13.initial P₀ i₀) S) :
@@ -260,21 +285,21 @@ theorem reachable_v13 (hP : P.Standing13 cls ℓ) {P₀ : Proc}
 
 /-- **Theorem 2 (progress)** of v0.13, for states up to α-conversion (§1.4): a task in status
 `run` or `srch` of a well-typed state has a step, with a label of the program. -/
-theorem theorem2_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}
+theorem theorem2_v13 (hP : P.Core13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}
     {t : Task} (hi : S.T i = some t) (hst : t.st = .run ∨ ∃ Ξ A, t.st = .srch Ξ A) :
     ∃ S₁, S.Alpha S₁ ∧ WTS13 (P.spec cls ℓ) Δ S₁ ∧
       ∃ l S', TStep13 (P.spec cls ℓ) S₁ l i S' ∧ l ≠ .ok ∧ l ≠ .dead :=
   theorem2_13_spec hP.wf h hi hst
 
 /-- R-HALT-δ applies only when every task is suspended. -/
-theorem theorem2_dead_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
+theorem theorem2_dead_v13 (hP : P.Core13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
     (hno : ¬ ∃ S₁, S.Alpha S₁ ∧ ∃ l i S', TStep13 (P.spec cls ℓ) S₁ l i S') {i : Ident} {t : Task}
     (hi : S.T i = some t) : t.st.Suspended :=
   theorem2_13_spec_dead hP.wf h hno hi
 
 /-- **Theorem 3(a)** of v0.13: in every reachable state a bind at the head of a task binds a
 concrete, unbound future. -/
-theorem theorem3_a_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
+theorem theorem3_a_v13 (hP : P.Core13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
     (hst : Star (fun A B => ∃ l i, TStep13 (P.spec cls ℓ) A l i B) S S') {i : Ident} {w : Cap}
     {t : Term} {Q : Proc} {s : Status} (hi : S'.T i = some ⟨.act (.bind w t) Q, s⟩) :
     ∃ φ, w = .fut φ ∧ S'.Φ φ = some .unbound :=
@@ -282,7 +307,7 @@ theorem theorem3_a_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) �
 
 /-- **Theorem 3(b)** of v0.13: in every reachable state an unbound future has exactly one
 owner. -/
-theorem theorem3_b_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
+theorem theorem3_b_v13 (hP : P.Core13 cls ℓ) (h : WTS13 (P.spec cls ℓ) Δ S)
     (hst : Star (fun A B => ∃ l i, TStep13 (P.spec cls ℓ) A l i B) S S') {φ : Name}
     (hφ : S'.Φ φ = some .unbound) :
     ∃ Δ' Pis', WTW13 (P.spec cls ℓ) Δ' S' Pis' ∧ OneOwner13 S' Pis' φ :=
@@ -290,7 +315,7 @@ theorem theorem3_b_v13 (hP : P.Standing13 cls ℓ) (h : WTS13 (P.spec cls ℓ) �
 
 /-- **Theorem 3(c)** of v0.13: in a fair maximal execution, a task that waits for `φ` for ever
 sees `φ` unbound, with exactly one owner, for ever. -/
-theorem theorem3_c_v13 (hP : P.Standing13 cls ℓ) (E : AExec13 (P.spec cls ℓ))
+theorem theorem3_c_v13 (hP : P.Core13 cls ℓ) (E : AExec13 (P.spec cls ℓ))
     (h0 : WTS13 (P.spec cls ℓ) Δ (E.S 0)) (hmax : E.Maximal) (hfair : E.Fair) {i : Ident}
     {k : Nat} {φ : Name}
     (hstay : ∀ n, k ≤ n → E.InRange n → ∃ Q, (E.S n).T i = some ⟨Q, .waitf φ⟩) :
