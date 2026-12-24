@@ -1733,7 +1733,23 @@ fn decode(t: &Coded, coding: &Coding, kinds: &[Kind], p: &Symbol) -> Res<Vec<Vec
             let part = &part;
             let mut pieces = rows.chunks_mut(size).enumerate();
             let first = pieces.next();
-            let others: Vec<_> = pieces.map(|(k, out)| s.spawn(move || part(k * size, out))).collect();
+            // glibc makes room for a new thread's small blocks 4 KiB at a time, each time by a
+            // call of the system under a lock that all threads share: 155,000 calls for five
+            // million rows, and more time in the system than in the program. A block as large as
+            // all rows of the part, taken and returned first, makes that room at once.
+            let room = move |rows: usize| {
+                const HEAD: usize = 2 * size_of::<usize>();
+                let row = t.cols.saturating_sub(1) * size_of::<Term>() + HEAD;
+                drop(std::hint::black_box(Vec::<u8>::with_capacity(rows * row)));
+            };
+            let others: Vec<_> = pieces
+                .map(|(k, out)| {
+                    s.spawn(move || {
+                        room(out.len());
+                        part(k * size, out)
+                    })
+                })
+                .collect();
             let mut parts: Vec<Res<bool>> = first.map(|(_, out)| part(0, out)).into_iter().collect();
             for handle in others {
                 parts.push(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
