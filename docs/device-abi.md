@@ -262,16 +262,21 @@ Neural Engine is among Core ML's compute devices. The private interfaces below C
 not used.
 
 **Placement of the products.** On a single device a component's products run on that
-device. `xpu` gives them, by a fixed order, to the first of: its GPU members (in their
-order), `ane` if `takes` is true at that size, `cores`
-(`datalog::evaluate_placed`). The report of the component names the device
-(`DenseReport`, shown by `streamlog plan`). The costs that `xpu` measures of its members (see
-*`xpu`* below) do not change this order.
-The first timed runs (2026-12-18, CHANGELOG 0.3.27 and 0.3.28) support the order where
-the time is seconds: the GPU was the fastest from 4096 constants on, on the M4 Max and with
-CUDA on an RTX 4090. Below, it depends on the machine: on the M4 Max `cores` was faster up
-to 2048 constants (by at most about 30 ms), on the Linux machine the GPU from 1024 on. The
-Neural Engine beat `cores` on a random relation and lost on a sparser one.
+device. `xpu` gives each product to one of its members or to `ane`, if `takes` is true at that
+size (`datalog::evaluate_placed` with `Multipliers`): to the one that was the fastest so far.
+Nothing is measured beforehand, for the matrices are on the host between two products, and every
+round needs one, so a device can be tried with a product that is needed anyway (`pace::Trials`).
+`cores` begins. Another device is tried when the others have worked 32 times as long at that size as
+its first product may cost (`Multiplier::opening`: 0.06 ms for a GPU, 0.08 s for `ane`, whose
+model has to be compiled), and tried again when they have worked 32 times as long as a product is
+expected to take there. So a program with a few small products never asks a GPU, and the trials
+on a slower device cost about 3 parts in 100. What a product takes is expected from the last three on
+that device at about that size (four classes for each doubling of `n`), the least of them by its work;
+each device says how its work grows with `n` and with the bits of the first matrix
+(`Device::product_work`). The report of the component names the devices that computed products
+(`DenseReport`, shown by `streamlog plan`).
+Until `1.0.0-beta.2` the order was fixed, the GPUs first. Where a GPU begins to pay depends on the
+machine and on the relation, and it moves with every improvement of either side.
 
 The engine builds everything else from these.
 
@@ -342,7 +347,8 @@ The devices that run on a GPU share one source for their kernels
 (`crates/streamlog-delta/src/kernels.rs`), written in a restricted C dialect: functions
 over arrays of 32-bit unsigned integers, with loops and conditionals and no pointers other
 than the buffers passed in, short arrays of a fixed length, no recursion, no floating point and no library calls. A short
-prelude per API supplies the qualifiers and the index of the current element. Metal,
+prelude per API supplies the qualifiers, the index of the current element and the place of the lowest bit of an
+element that is not zero. Metal,
 OpenCL and CUDA all accept this subset, and each compiles the same text at run time. An API
 that does not accept C ports the kernels by hand and passes the same tests.
 
@@ -485,7 +491,7 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 | `opencl` | The kernels through the OpenCL library of the system, loaded at run time (`OpenCL.dll` on Windows) | **Conforming** on the development machine (Apple M4 Max, Darwin 27.2): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with the kernel `sl_filter`. On an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04): items 1 to 5 passed on 2026-12-09, again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On an NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01): items 1 to 5 passed on 2026-12-13, and again on 2026-12-16 with `sl_reduce` and `sl_arith`. macOS has deprecated OpenCL. With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on the RTX 5090, and again on both on 2026-12-24 with 1.0.0-beta.1 |
 | `cuda`, `cuda:1`, … | The kernels through the CUDA driver API and NVRTC, loaded at run time (`nvcuda.dll` and the toolkit's `nvrtc64_*.dll` on Windows); one device per GPU, `cuda` the first | **Conforming** on an NVIDIA GeForce RTX 4090 under Linux (Ubuntu 26.04, driver 620.73.04, NVRTC 13.5): items 1 to 5 passed on 2026-12-09, the first time it ran (it was written without the hardware, and nothing in it had to change), again on 2026-12-13 with `sl_filter`, and on 2026-12-16 with `sl_reduce` and `sl_arith`. On two NVIDIA GeForce RTX 5090 under Windows 11 (driver 621.01, NVRTC 13.0), as `cuda` and `cuda:1`: items 1 to 5 passed on 2026-12-13 on each, and again on 2026-12-16 with `sl_reduce` and `sl_arith`. With `sl_product` (0.3.25): items 1 to 5 passed on 2026-12-18 on the RTX 4090 and on both RTX 5090, as `cuda` and `cuda:1`. With relation instances computed on the device (0.3.37): items 1 to 5 passed on 2026-12-18 on the RTX 4090, and on 2026-12-24 with 1.0.0-beta.1 on it and on both RTX 5090 |
 | `ane` | `cores`, with the products of the dense plan on the Apple Neural Engine through Core ML (*Products elsewhere*); macOS 14.4 or later | **Conforming** on the development machine (Apple M4 Max, 16-core Neural Engine, macOS 27.3): items 1 to 5 passed on 2026-12-18 (0.3.26), with the product at 1100 constants that Core ML plans on the Neural Engine, the case at 16,384 constants (`--dense-max`) and C14. Core ML's plan there: 512 on the CPU, 1024 to 16,384 on the Neural Engine. At 16,384 a product took about 88 s on the Neural Engine (untimed; 22 ms at 4096), so `device check ane --dense-max` takes some 20 minutes. On an Apple M3 Ultra (32-core Neural Engine, macOS 27.0), items 1 to 5 passed on 2026-12-18 with 0.3.37; Core ML's plan there: 512 on the CPU, 1536 and 4096 on the Neural Engine. **Where the products run** is not only Core ML's plan: the Neural Engine driver's debug log (`ANEProgramProcessRequestDirect` of the process) shows the requests, about 20 a second with one in flight 40 to 48 % of the time for `exposure.kl1` at 4096 constants on the M3 Ultra, and on the M4 Max `powermetrics` shows the Neural Engine drawing 0.45 to 1.04 W during the same program. On that M3 Ultra under macOS 27.0, `powermetrics` reads 0 mW for the Neural Engine even while Apple's own models run there |
-| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them; the products of the dense plan on the first GPU, then `ane`, then `cores` | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. On both machines again on 2026-12-24 with 1.0.0-beta.1. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
+| `xpu` | A composite: `cores` and every conforming GPU of the machine, each batch, whole, on one of them; each product of the dense plan on the member, or on `ane`, that was the fastest at its size | **Conforming** on the development machine (members `cores`, `metal`, `opencl`): items 1 to 5 passed on 2026-12-08, and again on 2026-12-10 with `filter`, item 5 also with the members in turn and with a failing member. On the Linux machine (members `cores`, `opencl`, `cuda`) on 2026-12-09; on Windows with the member `cores` the same day, and with the members `cores`, `opencl`, `cuda` and `cuda:1` on 2026-12-13. On both machines again on 2026-12-24 with 1.0.0-beta.1. Timed on 2026-12-08: exactly as fast as `cores` (README, *Speed*); not the default |
 
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.

@@ -27,7 +27,7 @@
 
 use crate::device::{
     ANY, CONST, Device, HEAD, Head, NONE, Res, aggregate, arith_of, check_arith, check_reduce, check_tests,
-    need, operand_of, passes, product_rows, request_of,
+    last_mask, need, operand_of, passes, request_of,
 };
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -1102,12 +1102,60 @@ impl Device for Cores {
         }
         // A row of the result ORs a row of `b` for every bit of its own: `w` elements each.
         let per = self.size(n, n * w);
-        self.each(out.chunks_mut(per * w).collect(), |k, piece| product_rows(a, b, n, k * per, piece));
+        self.each(out.chunks_mut(per * w).collect(), |k, piece| products_of(a, b, n, k * per, piece));
         Ok(Block(out))
+    }
+
+    /// The elements of the first matrix are looked at, and for every bit a row of the second is
+    /// joined, some eight elements at once.
+    fn product_work(&self, n: usize, ones: usize) -> f64 {
+        let w = n.div_ceil(32) as f64;
+        n as f64 * w + ones as f64 * (4.0 + w / 8.0)
     }
 
     fn rest(&self) {
         self.stock.rest();
+    }
+}
+
+/// As [`product_rows`](crate::device::product_rows), from bit to bit instead of over every column,
+/// four rows of `b` at a time, and no further once every bit is set.
+fn products_of(a: &[u32], b: &[u32], n: usize, first: usize, out: &mut [u32]) {
+    let w = n.div_ceil(32);
+    let row_of = |k: usize| &b[k * w..(k + 1) * w];
+    'rows: for (r, row) in out.chunks_exact_mut(w).enumerate() {
+        row.fill(0);
+        let (mut some, mut waiting) = ([0; 4], 0);
+        // How many rows of `b` are in it, and how many there will be when it is looked at again.
+        let (mut joined, mut look) = (0, 32);
+        let bits = &a[(first + r) * w..(first + r + 1) * w];
+        for (e, word) in bits.iter().enumerate() {
+            let mut bits = if e + 1 == w { word & last_mask(n) } else { *word };
+            while bits != 0 {
+                some[waiting] = e * 32 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                waiting += 1;
+                if waiting == some.len() {
+                    waiting = 0;
+                    let [p, q, s, t] = some.map(row_of);
+                    for ((((x, p), q), s), t) in row.iter_mut().zip(p).zip(q).zip(s).zip(t) {
+                        *x |= p | q | s | t;
+                    }
+                    joined += 4;
+                    if joined == look {
+                        look *= 2;
+                        row[w - 1] &= last_mask(n);
+                        if row[w - 1] == last_mask(n) && row[..w - 1].iter().all(|x| *x == u32::MAX) {
+                            continue 'rows;
+                        }
+                    }
+                }
+            }
+        }
+        for k in &some[..waiting] {
+            row.iter_mut().zip(row_of(*k)).for_each(|(x, y)| *x |= y);
+        }
+        row[w - 1] &= last_mask(n);
     }
 }
 

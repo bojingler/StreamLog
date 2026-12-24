@@ -73,7 +73,7 @@ use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
 };
-use crate::pace::{Journey, Pace, Work, soonest};
+use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -836,8 +836,8 @@ pub struct ComponentReport {
 pub struct DenseReport {
     /// The size of the domain: the matrices are `n × n`.
     pub n: usize,
-    /// The device of its products: the component's own, or the first of the list of
-    /// [`evaluate_placed`] that takes products of this size.
+    /// The devices of its products: the component's own, or those of the [`Multipliers`] that
+    /// computed some of them, separated by commas.
     pub products: String,
 }
 
@@ -1619,16 +1619,59 @@ pub fn evaluate_spread(sites: &[Site<'_>], rules: &Rules) -> Res<Evaluation> {
 
 /// As [`evaluate_spread`], with a limit on the rows of a table on a device.
 pub fn evaluate_spread_within(sites: &[Site<'_>], rules: &Rules, limit: usize) -> Res<Evaluation> {
-    evaluate_placed(sites, &[], rules, limit)
+    evaluate_placed(sites, Multipliers::default(), rules, limit)
 }
 
-/// As [`evaluate_spread_within`], the products of the dense plan (A8) placed by a fixed
-/// order: each component that takes the plan has them computed by the first of `dense` that
-/// takes products of its size ([`Multiplier::takes`]), or by its own site's device if none
-/// does or the list is empty. Every multiplier must be exact, as every device must.
+/// Where the products of the dense plan (A8) are computed: by one of a list of devices that takes
+/// products of the size ([`Multiplier::takes`]), or by the component's own device if none does or the list
+/// is empty. Every one of them must be exact, as every device must.
+#[derive(Clone, Copy, Default)]
+pub struct Multipliers<'a> {
+    pub list: &'a [&'a dyn Multiplier],
+    /// What products took on each of the list: every product goes to the one expected to be the
+    /// fastest. Without it, each goes to the first of the list that takes it.
+    pub trials: Option<&'a Trials>,
+}
+
+impl Multipliers<'_> {
+    /// The product of `a`, which has `ones` bits, and `b`, and which of the list computed it, if one did.
+    fn product(
+        &self,
+        a: &Bits,
+        ones: usize,
+        b: &Bits,
+        own: &dyn Multiplier,
+    ) -> Res<(Vec<u32>, Option<usize>)> {
+        let n = a.n;
+        // Four classes for each doubling of `n`.
+        let class = ((n.max(1) as f64).log2() * 4.0) as u32;
+        let offer = |m: &&dyn Multiplier| Offer { work: m.work(n, ones), opening: m.opening() };
+        let chosen = match self.trials {
+            None => self.list.iter().position(|m| m.takes(n)),
+            Some(trials) => {
+                let offers: Vec<Offer> = self.list.iter().map(offer).collect();
+                trials.choose(class, &offers, |i| self.list[i].takes(n))
+            }
+        };
+        let on = chosen.map_or(own, |i| self.list[i]);
+        let started = std::time::Instant::now();
+        let c = on.product(&a.data, &b.data, n)?;
+        if let (Some(trials), Some(i)) = (self.trials, chosen) {
+            let seconds = started.elapsed().as_secs_f64();
+            trials.took(class, self.list.len(), i, self.list[i].work(n, ones), seconds);
+        }
+        if c.len() == a.data.len() {
+            Ok((c, chosen))
+        } else {
+            Err(format!("product: {} gave {} elements, not {}", on.name(), c.len(), a.data.len()))
+        }
+    }
+}
+
+/// As [`evaluate_spread_within`], the products of the dense plan (A8) computed where `dense` says.
 pub fn evaluate_placed(
     sites: &[Site<'_>],
-    dense: &[&dyn Multiplier],
+    dense: Multipliers<'_>,
     rules: &Rules,
     limit: usize,
 ) -> Res<Evaluation> {
@@ -1757,7 +1800,7 @@ pub fn evaluate_from<D: Device>(
         }
     }
     let sites = [Site(Box::new(&held), Arc::new(Pace::of_speed(1.0)))];
-    let on = Setting { sites: &sites, dense: &[], limit: MAX_ROWS };
+    let on = Setting { sites: &sites, dense: Multipliers::default(), limit: MAX_ROWS };
     run(&on, rules, &coding, &mut tables, &|_| false, &mut |p, _| give(p))
 }
 
@@ -1866,7 +1909,7 @@ fn own_constants(
 /// ([`evaluate_placed`]); and the most rows a table may have.
 struct Setting<'a> {
     sites: &'a [Site<'a>],
-    dense: &'a [&'a dyn Multiplier],
+    dense: Multipliers<'a>,
     limit: usize,
 }
 
@@ -2064,7 +2107,7 @@ struct Job<'a> {
     own: &'a [&'a Compiled],
     reads: &'a BTreeSet<&'a Symbol>,
     preds: &'a [Symbol],
-    dense: &'a [&'a dyn Multiplier],
+    dense: Multipliers<'a>,
 }
 
 /// Asked after each round that added rows, with the rows its rules derived and the elements
@@ -2622,6 +2665,14 @@ fn joined_rows(columns: &[u64], rows: &[u64]) -> u64 {
     columns.iter().zip(rows).map(|(c, r)| c * r).sum()
 }
 
+/// The matrix of a relation that is multiplied, and how many bits it, its rows and its columns have.
+struct Factor {
+    m: Bits,
+    ones: usize,
+    rows: Vec<u64>,
+    columns: Vec<u64>,
+}
+
 /// The constants of a dense component, ascending, and where each of them stands.
 struct Domain {
     constants: Vec<u32>,
@@ -2677,7 +2728,7 @@ fn dense<D: Device>(
     own: &[&Compiled],
     known: &BTreeMap<Symbol, Table<D>>,
     p: &Symbol,
-    placed: &[&dyn Multiplier],
+    placed: Multipliers<'_>,
 ) -> Res<Option<Evaluated<D>>> {
     // Both columns of one kind: the rows and the columns of the matrices are one domain of
     // codes, ranks or numbers. Either kind's codes ascend in the canonical order (a number's
@@ -2751,17 +2802,12 @@ fn dense<D: Device>(
     if !take {
         return Ok(None);
     }
-    // The matrix of each relation multiplied, and how many bits its rows and its columns have.
-    let mut factors: BTreeMap<&Symbol, (Bits, Vec<u64>, Vec<u64>)> = BTreeMap::new();
+    let mut factors: BTreeMap<&Symbol, Factor> = BTreeMap::new();
     for (e, pairs) in others {
         let m = domain.matrix(&pairs);
-        let (rows, columns) = (m.rows(), m.columns(pairs.len()));
-        factors.insert(e, (m, rows, columns));
+        let (ones, rows, columns) = (pairs.len(), m.rows(), m.columns(pairs.len()));
+        factors.insert(e, Factor { m, ones, rows, columns });
     }
-    // The products go to the first device of the list that takes them at this size, or else
-    // to the component's own device.
-    let own_products = Products(device);
-    let on: &dyn Multiplier = placed.iter().copied().find(|m| m.takes(n)).unwrap_or(&own_products);
 
     let mut full = domain.matrix(&start);
     let mut delta = Bits { n, w: full.w, data: full.data.clone() };
@@ -2774,13 +2820,13 @@ fn dense<D: Device>(
         inferences: run.inferences,
         time: started.elapsed(),
     }];
-    let product = |a: &Bits, b: &Bits| -> Res<Vec<u32>> {
-        let c = on.product(&a.data, &b.data, n)?;
-        if c.len() == a.data.len() {
-            Ok(c)
-        } else {
-            Err(format!("product: {} gave {} elements, not {}", on.name(), c.len(), a.data.len()))
-        }
+    let own_products = Products(device);
+    // Which devices computed products.
+    let mut used: BTreeSet<Option<usize>> = BTreeSet::new();
+    let mut product = |a: &Bits, ones: usize, b: &Bits| -> Res<Vec<u32>> {
+        let (c, on) = placed.product(a, ones, b, &own_products)?;
+        used.insert(on);
+        Ok(c)
     };
     while added > 0 {
         let started = std::time::Instant::now();
@@ -2790,20 +2836,20 @@ fn dense<D: Device>(
         for s in &shapes {
             match s {
                 Shape::Right(e) => {
-                    let (m, rows, _) = &factors[e];
+                    let Factor { m, rows, .. } = &factors[e];
                     joined += joined_rows(&delta.columns(added), rows);
-                    add(product(&delta, m)?);
+                    add(product(&delta, added, m)?);
                 }
                 Shape::Left(e) => {
-                    let (m, _, columns) = &factors[e];
+                    let Factor { m, ones, columns, .. } = &factors[e];
                     joined += joined_rows(columns, &delta.rows());
-                    add(product(m, &delta)?);
+                    add(product(m, *ones, &delta)?);
                 }
                 Shape::Square => {
                     joined += joined_rows(&delta.columns(added), &full.rows());
                     joined += joined_rows(&full.columns(held), &delta.rows());
-                    add(product(&delta, &full)?);
-                    add(product(&full, &delta)?);
+                    add(product(&delta, added, &full)?);
+                    add(product(&full, held, &delta)?);
                 }
             }
         }
@@ -2831,7 +2877,8 @@ fn dense<D: Device>(
     full.pairs(&domain.constants, first, second);
     drop(full);
     let table = Table { data: Arc::new(device.upload(&data)?), rows, cols: 3 };
-    let placed = DenseReport { n, products: on.name().to_string() };
+    let name = |on: &Option<usize>| on.map_or(own_products.name(), |i| placed.list[i].name());
+    let placed = DenseReport { n, products: used.iter().map(name).collect::<Vec<_>>().join(", ") };
     Ok(Some((vec![(p.clone(), table)], rounds, inferences, report, Some(placed))))
 }
 

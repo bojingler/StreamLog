@@ -229,6 +229,15 @@ pub trait Device: Send + Sync + 'static {
     /// those of the result are zero (`product_rows`).
     fn product(&self, a: &Self::Buffer, b: &Self::Buffer, n: usize) -> Res<Self::Buffer>;
 
+    /// How much work a product is here, if the first matrix has `ones` bits, in a measure of the
+    /// device's own: to expect from the time of one product what another will take. For every
+    /// element of the result the kernel looks at the elements of a row of the first matrix and, for
+    /// each of its bits, at one of the second.
+    fn product_work(&self, n: usize, ones: usize) -> f64 {
+        let w = n.div_ceil(32) as f64;
+        w * (n as f64 * w + 4.0 * ones as f64)
+    }
+
     /// An evaluation or a batch on the device is done: a device that keeps the memory of
     /// buffers that were dropped, to use it again, gives it back now, but for a little. It
     /// says nothing about buffers that are held, and other work may be going on.
@@ -457,6 +466,18 @@ pub trait Multiplier: Send + Sync {
         true
     }
 
+    /// As [`Device::product_work`].
+    fn work(&self, n: usize, _ones: usize) -> f64 {
+        n as f64 * n as f64 * n.div_ceil(32) as f64
+    }
+
+    /// The seconds that the first product of a size may cost, beside what later ones take: other
+    /// devices must have worked for a good deal longer before this one is tried
+    /// ([`Trials`](crate::pace::Trials)).
+    fn opening(&self) -> f64 {
+        6e-5
+    }
+
     /// [`Device::product`] of `a` and `b`, each `n` rows of `⌈n/32⌉` elements.
     fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>>;
 }
@@ -468,6 +489,10 @@ pub struct Products<'d, D>(pub &'d D);
 impl<D: Device> Multiplier for Products<'_, D> {
     fn name(&self) -> &str {
         self.0.name()
+    }
+
+    fn work(&self, n: usize, ones: usize) -> f64 {
+        self.0.product_work(n, ones)
     }
 
     fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>> {

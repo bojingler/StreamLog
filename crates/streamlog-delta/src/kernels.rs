@@ -187,6 +187,7 @@ typedef long i64;
 #define KERNEL(name) kernel void name(
 #define END_ARGS , uint sl_gid [[thread_position_in_grid]])
 #define GID sl_gid
+#define LOWEST(x) (31u - clz((x) & (0u - (x))))
 ";
 
 /// The prelude for OpenCL C.
@@ -199,6 +200,7 @@ typedef long i64;
 #define KERNEL(name) __kernel void name(
 #define END_ARGS )
 #define GID ((u32)get_global_id(0))
+#define LOWEST(x) (31u - clz((x) & (0u - (x))))
 ";
 
 /// The prelude for CUDA C++.
@@ -211,6 +213,7 @@ typedef long long i64;
 #define KERNEL(name) extern "C" __global__ void name(
 #define END_ARGS )
 #define GID (blockIdx.x * blockDim.x + threadIdx.x)
+#define LOWEST(x) (31u - (u32)__clz((x) & (0u - (x))))
 "#;
 
 /// The kernels, for all devices.
@@ -506,7 +509,7 @@ KERNEL(sl_arith) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags
 /* product: one index per element of the result, n rows of w = ceil(n / 32) elements. The
    parameters are n and w. Element j of row i is the OR of element j of every row k of b
    whose bit k is set in row i of a; the bits of the last element at n or beyond are
-   cleared. */
+   cleared. Once every bit it can have is set, no further row changes it. */
 KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
@@ -515,11 +518,20 @@ KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_
     if (g >= n * w) { return; }
     u32 i = g / w;
     u32 j = g - i * w;
+    u32 last = 0xFFFFFFFFu;
+    if ((n % 32u) != 0u) { last = (1u << (n % 32u)) - 1u; }
+    u32 full = 0xFFFFFFFFu;
+    if (j == w - 1u) { full = last; }
     u32 c = 0u;
-    for (u32 k = 0u; k < n; k++) {
-        if (((a[i * w + k / 32u] >> (k % 32u)) & 1u) != 0u) { c = c | b[k * w + j]; }
+    for (u32 e = 0u; e < w && c != full; e++) {
+        u32 bits = a[i * w + e];
+        if (e == w - 1u) { bits = bits & last; }
+        while (bits != 0u) {
+            u32 k = e * 32u + LOWEST(bits);
+            bits = bits & (bits - 1u);
+            c = c | (b[k * w + j] & full);
+        }
     }
-    if (j == w - 1u && (n % 32u) != 0u) { c = c & ((1u << (n % 32u)) - 1u); }
     dst[g] = c;
 }
 
@@ -981,14 +993,20 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
                 return;
             }
             let (i, j) = (g / w, g % w);
-            let mut c = 0;
-            for k in 0..n {
-                if a[at(i * w + k / 32)] >> (k % 32) & 1 == 1 {
-                    c |= b[at(k * w + j)];
+            let last = if n % 32 == 0 { u32::MAX } else { (1 << (n % 32)) - 1 };
+            let full = if j == w - 1 { last } else { u32::MAX };
+            let (mut c, mut e) = (0, 0);
+            while e < w && c != full {
+                let mut bits = a[at(i * w + e)];
+                if e == w - 1 {
+                    bits &= last;
                 }
-            }
-            if j == w - 1 && n % 32 != 0 {
-                c &= (1 << (n % 32)) - 1;
+                while bits != 0 {
+                    let k = e * 32 + bits.trailing_zeros();
+                    bits &= bits - 1;
+                    c |= b[at(k * w + j)] & full;
+                }
+                e += 1;
             }
             outs[0][at(g)] = c;
         }

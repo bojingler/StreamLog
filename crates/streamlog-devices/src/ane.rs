@@ -243,6 +243,11 @@ impl Multiplier for Ane {
         n > 0 && self.size(n).is_ok_and(|s| s.on_engine)
     }
 
+    /// The model of the size is written, compiled and loaded: 0.06 to 0.1 s on an M4 Max.
+    fn opening(&self) -> f64 {
+        0.08
+    }
+
     fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>> {
         let w = n.div_ceil(32);
         for (name, x) in [("a", a), ("b", b)] {

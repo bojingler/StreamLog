@@ -58,8 +58,8 @@ annotation and never changes a result (Theorem 4). Requests that wait at the sam
 evaluated as one batch. A recursion over a dense binary relation of 256 to 16,384
 constants runs its rounds as products of bit matrices (since 0.3.25); its rows, rounds and
 inferences are those of the joins. On a Mac with Apple silicon the products can run on
-the Neural Engine, through Core ML (the device `ane`, since 0.3.26); `xpu` gives them to a
-GPU first, then to the Neural Engine where Core ML plans them there, then to `cores`.
+the Neural Engine, through Core ML (the device `ane`, since 0.3.26); `xpu` gives each product
+to the device that was the fastest at its size so far, and tries the others now and then.
 
 ## Negation, aggregates and relations as values
 

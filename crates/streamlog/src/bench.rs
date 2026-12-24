@@ -631,7 +631,10 @@ fn dense(options: &Options) -> Result<(), String> {
                             found = Some(e);
                         }
                         // The joins of a dense relation may exceed the rows a table may have.
-                        Err(why) if plan == "joins" && why.contains("too large") => {
+                        Err(why)
+                            if plan == "joins"
+                                && (why.contains("too large") || why.contains("does not fit")) =>
+                        {
                             found = None;
                             println!(
                                 "  {graph:<7} {n:>6} {plan:<12} the joins exceed the engine's limit on rows: {why}"

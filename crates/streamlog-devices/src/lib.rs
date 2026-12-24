@@ -39,7 +39,7 @@ use streamlog_delta::conformance::{self, constant};
 use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::{
     Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
-    Request, RowEngine, WithProduct, Work,
+    Request, RowEngine, Trials, WithProduct, Work,
 };
 
 /// The names of the devices, in the order in which they are listed.
@@ -260,17 +260,15 @@ pub fn xpu_batches() -> &'static Fit {
     })
 }
 
-/// Where `xpu` computes the products of the dense plan (A8), in this order, each taking a
-/// product only if [`Multiplier::takes`] its size: the GPU members of `xpu`, then `ane`,
-/// then `cores`, which takes every size. A fixed order, whatever was measured of the members.
+/// Where `xpu` computes the products of the dense plan (A8): on its members and on `ane`, if it is
+/// there and [`Multiplier::takes`] the size. `cores` begins, and each product goes to the one that
+/// was the fastest at about that size in this process ([`Trials`]).
 pub fn xpu_dense() -> Vec<&'static str> {
-    let mut order: Vec<&'static str> = xpu_members().into_iter().filter(|m| *m != "cores").collect();
-    if probe("ane").is_ok() {
-        order.push("ane");
-    }
-    order.push("cores");
-    order
+    xpu_members().into_iter().chain(probe("ane").is_ok().then_some("ane")).collect()
 }
+
+/// What products of the dense plan took so far on the devices of [`xpu_dense`].
+static PRODUCTS: Trials = Trials::new();
 
 /// `xpu` with the given route over its members on this machine. Only `cores` is there from the
 /// beginning; the others are opened and measured when a batch is large enough for them, and
@@ -466,8 +464,8 @@ fn small(rules: &Rules) -> Option<Evaluation> {
 }
 
 /// `ext(p)` over the members named, each with its pace: every component begins where it would
-/// be finished first, and goes on elsewhere when that pays; the products of the dense plan by
-/// the order of [`xpu_dense`].
+/// be finished first, and goes on elsewhere when that pays; the products of the dense plan on the
+/// devices of [`xpu_dense`].
 pub fn xpu_extensions(members: &[(&str, Arc<Pace>)], rules: &Rules) -> Result<Evaluation, String> {
     let (cores, metal, opencl) = (cores(), metal(), opencl());
     let cudas: Vec<_> = xpu_members()
@@ -499,7 +497,8 @@ pub fn xpu_extensions(members: &[(&str, Arc<Pace>)], rules: &Rules) -> Result<Ev
         }
     }
     let dense: Vec<&dyn Multiplier> = dense.iter().map(|m| m.as_ref()).collect();
-    datalog::evaluate_placed(&sites, &dense, rules, datalog::MAX_ROWS)
+    let products = datalog::Multipliers { list: &dense, trials: Some(&PRODUCTS) };
+    datalog::evaluate_placed(&sites, products, rules, datalog::MAX_ROWS)
 }
 
 /// What a launcher says about its hardware.
@@ -573,7 +572,7 @@ pub fn probe(name: &str) -> Result<String, String> {
         "opencl" => opencl().map(|d| describe(&d.0)),
         "ane" => ane().map(|d| neural(&d.products)),
         "xpu" => Ok(format!(
-            "every batch, whole, on one of {}; the products of the dense plan on the first of {} that takes them",
+            "every batch, whole, on one of {}; each product of the dense plan on the fastest of {} at its size",
             xpu_members().join(", "),
             xpu_dense().join(", ")
         )),

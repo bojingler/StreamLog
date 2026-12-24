@@ -138,9 +138,8 @@ How to restructure:
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. Measured on
   an M4 Max: the dense plan's rounds run 20 to 30 times faster than the joins at 1,000 to
-  2,000 constants, and the joins cannot hold such a closure beyond that; for under about
-  2,000 constants `cores` is the fastest device there, from about 4,000 on a GPU, while on a
-  Linux machine with an RTX 4090 the GPU is faster from about 1,000 constants on
+  2,000 constants, and the joins cannot hold such a closure beyond that. Where a GPU pays
+  depends on the machine and the relation; `xpu` finds out by itself, product by product
   (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or

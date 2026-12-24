@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
-    Atom, Dense, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread, evaluate_within, naive,
+    Atom, Dense, Multipliers, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread,
+    evaluate_within, naive,
 };
-use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Parallel};
+use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Parallel, Trials};
 
 fn k(i: usize) -> Term {
     constant(i)
@@ -753,7 +754,15 @@ fn the_dense_plan_gives_what_the_joins_give() {
 struct Taking {
     name: &'static str,
     from: usize,
+    /// How long a product takes at least.
+    pause: std::time::Duration,
     calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Taking {
+    fn new(name: &'static str, from: usize, milliseconds: u64) -> Taking {
+        Taking { name, from, pause: std::time::Duration::from_millis(milliseconds), calls: 0.into() }
+    }
 }
 
 impl Multiplier for Taking {
@@ -767,14 +776,54 @@ impl Multiplier for Taking {
 
     fn product(&self, a: &[u32], b: &[u32], n: usize) -> Result<Vec<u32>, String> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(self.pause);
         Cpu.product(&a.to_vec(), &b.to_vec(), n)
     }
+}
+
+#[test]
+fn with_trials_the_products_of_the_dense_plan_go_to_the_fastest_multiplier() {
+    // A path of 40 constants: 40 products, one a round.
+    let steps: Vec<Vec<usize>> = (0..39).map(|i| vec![i, i + 1]).collect();
+    let steps: Vec<&[usize]> = steps.iter().map(Vec::as_slice).collect();
+    let base = Rule { head: atom("p", &[v(0), v(1)]), body: vec![atom("e", &[v(0), v(1)])] };
+    let right = Rule {
+        head: atom("p", &[v(0), v(2)]),
+        body: vec![atom("p", &[v(0), v(1)]), atom("e", &[v(1), v(2)])],
+    };
+    let mut rules = program(&[("e", 2, &steps)], &[("p", 2)], vec![base, right]);
+    rules.dense = Dense::Always;
+    let expected = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
+    let (slow, large, fast) =
+        (Taking::new("slow", 0, 5), Taking::new("large", 64, 0), Taking::new("fast", 0, 0));
+    let (list, trials): ([&dyn Multiplier; 3], _) = ([&slow, &large, &fast], Trials::new());
+    let sites = [Site::on(&Cpu)];
+    let calls = |t: &Taking| t.calls.load(std::sync::atomic::Ordering::Relaxed);
+    // The first of the list begins, one that does not take the size is passed over, and the fast one has
+    // all but a few products as soon as it has been tried.
+    for on in ["slow, fast", "fast"] {
+        let found =
+            evaluate_placed(&sites, Multipliers { list: &list, trials: Some(&trials) }, &rules, 1 << 26);
+        let found = found.unwrap();
+        assert_eq!(found, expected);
+        let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan");
+        assert!(dense.products == on || dense.products == "slow, fast", "{}", dense.products);
+    }
+    assert_eq!(calls(&large), 0);
+    assert!(
+        (1..=8).contains(&calls(&slow)) && calls(&slow) + calls(&fast) == 78,
+        "{} slow ones",
+        calls(&slow)
+    );
 }
 
 #[test]
 fn the_products_of_the_dense_plan_go_to_the_first_multiplier_that_takes_them() {
     // A8, placement: in the order of the list, the first that takes products of the size;
     // without one, the component's own device. The result is the joins' either way.
+    fn first<'a>(list: &'a [&'a dyn Multiplier]) -> Multipliers<'a> {
+        Multipliers { list, trials: None }
+    }
     let rng = &mut Rng::new(80);
     for n in [40usize, 70] {
         let (b, e) = (random(rng, n, 10), random(rng, n, 30));
@@ -788,20 +837,20 @@ fn the_products_of_the_dense_plan_go_to_the_first_multiplier_that_takes_them() {
         let mut rules = program(&[("b", 2, &b), ("e", 2, &e)], &[("p", 2)], vec![base, right]);
         rules.dense = Dense::Always;
         let expected = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
-        let large = Taking { name: "large", from: 64, calls: 0.into() };
-        let every = Taking { name: "every", from: 0, calls: 0.into() };
+        let large = Taking::new("large", 64, 0);
+        let every = Taking::new("every", 0, 0);
         let sites = [Site::on(&Cpu)];
         let products = |found: &streamlog_delta::datalog::Evaluation| {
             found.components.iter().find_map(|c| c.dense.as_ref()).map(|d| (d.n, d.products.clone()))
         };
-        let found = evaluate_placed(&sites, &[&large, &every], &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[&large, &every]), &rules, 1 << 26).unwrap();
         assert_eq!(found, expected, "n = {n}");
         let (domain, on) = products(&found).expect("the dense plan");
         assert_eq!(on, if domain >= 64 { "large" } else { "every" }, "n = {n}, domain {domain}");
-        let found = evaluate_placed(&sites, &[&large], &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[&large]), &rules, 1 << 26).unwrap();
         assert_eq!(found, expected, "n = {n}");
         assert_eq!(products(&found).unwrap().1, if domain >= 64 { "large" } else { "cpu" }, "n = {n}");
-        let found = evaluate_placed(&sites, &[], &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[]), &rules, 1 << 26).unwrap();
         assert_eq!(products(&found).unwrap().1, "cpu", "n = {n}: without a list, the own device");
         use std::sync::atomic::Ordering::Relaxed;
         assert_eq!(large.calls.load(Relaxed) > 0, domain >= 64, "n = {n}");

@@ -38,7 +38,7 @@ pub use columnar::{ColumnEngine, Dictionary};
 pub use cores::{Cores, Scoped, Workers};
 pub use device::{Cpu, Device, Multiplier, Products, WithProduct};
 pub use engine::{Cache, Claim, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows};
-pub use pace::{Pace, Work};
+pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};
 pub use request::{Answer, Arg, Request, answer};
 pub use tuples::{Extensions, Tuples, tuple_cmp};

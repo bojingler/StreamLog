@@ -129,8 +129,8 @@ fn xpu_conforms_and_spreads_ext_over_its_members() {
         assert_eq!(members.contains(&"opencl"), !again, "{opencl}");
     }
     let dense = xpu_dense();
-    eprintln!("`xpu`: dense rounds on the first of {dense:?}");
-    assert_eq!(dense.last(), Some(&"cores"));
+    eprintln!("`xpu`: dense rounds on the fastest of {dense:?}");
+    assert_eq!(dense[0], "cores");
     let checked = members.len() + usize::from(dense.contains(&"ane"));
     match check("xpu", 2026, 50, 1000) {
         Ok(n) => assert_eq!(n, 50 * checked),
@@ -213,7 +213,7 @@ fn xpu_measures_its_members_and_computes_a_large_closure() {
 }
 
 #[test]
-fn xpu_puts_the_products_of_the_dense_plan_on_the_first_device_of_its_order() {
+fn xpu_gives_the_products_of_the_dense_plan_to_its_devices() {
     // A closure over 300 constants, dense enough that `Dense::Auto` takes the plan.
     let rng = &mut Rng::new(300);
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
@@ -229,9 +229,7 @@ fn xpu_puts_the_products_of_the_dense_plan_on_the_first_device_of_its_order() {
     let found = extensions("xpu", &rules).unwrap();
     assert_eq!(found, expected);
     let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan is taken");
-    let first = xpu_dense()[0];
     eprintln!("`xpu`: the products at n = {} on {}", dense.n, dense.products);
-    if first != "ane" {
-        assert_eq!(dense.products, first);
-    }
+    let devices = xpu_dense();
+    assert!(dense.products.split(", ").all(|d| devices.contains(&d)), "{} of {devices:?}", dense.products);
 }

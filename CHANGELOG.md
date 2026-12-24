@@ -53,6 +53,11 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   gave without a branch. The rounds of a closure over 4,096 constants (16.8 million pairs) take 0.05 s instead of
   0.16, and the whole of it, with the loading of the relation, 0.62 to 0.64 s instead of 0.76 to 0.77, on the
   `cores` of the same Threadripper.
+- **The products of dense relations go from bit to bit and end when a row is full**, on `cores` and in the kernel of the
+  GPUs, which tested every bit of a row for each element. **`xpu` gives each product to the device that was the fastest at
+  its size**, and tries the others with a product now and then; it gave all of them to the first GPU before. On an M4 Max
+  in use by others, the rounds of the closure over 4,096 constants take 0.04 s on `cores` instead of 0.10, 0.08 on
+  `metal` instead of 0.18 to 0.25, and 0.05 on `xpu`, which stays on `cores` there, instead of 0.18.
 - **`streamlog_pim::load_with` takes the evaluation as it is** (Rust hosts): `|rules| streamlog_devices::extensions(name, rules)`, without
   `.map(|e| e.ext)`. `Code::extensions` gives `streamlog_delta::Extensions`, whose relations are `Tuples`: `rows()` makes
   terms of them.

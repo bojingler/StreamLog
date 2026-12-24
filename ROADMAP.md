@@ -616,8 +616,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   Linux, and steps cut by their work, on as many threads as they are worth.
 - *Batches.* Built, and to be timed on each machine: the extensions of the load and the answers of a batch stay
   in codes until the task that asked reads them.
-- *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by
-  measured cost.
+- *Dense relations as bit matrices.* Built, and to be timed on each machine: products that go from bit to bit and
+  end when a row is full, and that `xpu` places by what they took so far. Still to do: beyond the largest
+  matrix an engine takes.
 - *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
@@ -878,8 +879,9 @@ user and, where it reached the language, by specification v0.11:
 37. **A tune-in at startup for the scheduler's routing**, decided by the owner on
     2026-12-18 after the timed runs of the dense plan (`0.3.27`, `0.3.28`): where a GPU
     starts to pay depends on the machine (from about 4,096 constants on the M4 Max, from
-    about 1,024 on the Linux machine with an RTX 4090), so no fixed size limit is set. For
-    now `xpu` keeps its fixed order for dense rounds, the GPU first. The number of
+    about 1,024 on the Linux machine with an RTX 4090), so no fixed size limit is set. `xpu`
+    kept its fixed order for dense rounds, the GPU first, until the optimizations of the beta period; now it
+    learns the place from the products themselves. The number of
     CPUs, GPUs and NPUs (the Neural Engine) varies from machine to machine, so the runtime
     will tune in at startup: it measures the engines it finds and decides the basic routing
     parameters of the scheduler from that, such as the size from which dense rounds go to a

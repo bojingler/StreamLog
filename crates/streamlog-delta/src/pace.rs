@@ -19,9 +19,13 @@
 //! for some of it. How much, the pace learns in the same way: nothing at first (batches spend
 //! most of their time on the threads that asked), up to all of it.
 //!
+//! **Trials.** The products of dense matrices need no measuring beforehand: they come in many pieces of
+//! about one size, and each device can be tried with one of them ([`Trials`]).
+//!
 //! Placement never changes a result: every device computes the same rows. What depends on
 //! times here is where work is done, and nothing else.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -352,9 +356,173 @@ impl<'a> Journey<'a> {
     }
 }
 
+/// How much of the time goes into trials at most: a device is tried again when others have worked this
+/// many times as long as it is expected to take.
+const TRY: f64 = 32.0;
+/// The last times of a device that count. The least of them does, so one that the machine disturbed
+/// does not.
+const KEPT: usize = 3;
+
+/// What is known of one device for pieces of one class.
+#[derive(Clone, Debug, Default)]
+struct Trial {
+    /// The last seconds by the work they took.
+    last: [f64; KEPT],
+    count: usize,
+    /// How long others worked on this class since the device last did.
+    elsewhere: f64,
+    /// The device does not take pieces of this class.
+    refused: bool,
+}
+
+impl Trial {
+    fn expected(&self, offer: Offer) -> f64 {
+        let last = &self.last[..self.count.min(KEPT)];
+        if last.is_empty() {
+            return offer.opening;
+        }
+        last.iter().fold(f64::INFINITY, |least, rate| least.min(*rate)) * offer.work
+    }
+}
+
+/// What a piece of work would be to a device.
+#[derive(Clone, Copy, Debug)]
+pub struct Offer {
+    /// How much work it is there, in a measure of the device's own.
+    pub work: f64,
+    /// The seconds that the first piece is expected to cost, before anything is known.
+    pub opening: f64,
+}
+
+/// Which of several devices takes a piece of work that comes in many pieces of about one size: the one
+/// on which such pieces took the least time. Nothing is measured beforehand: the first device of the
+/// list begins, and each other one is tried with a piece when the time spent so far is worth it, and
+/// again from time to time. So a wrong guess costs one piece, and trials cost about one part in
+/// [`TRY`] for each device that is slower.
+#[derive(Debug, Default)]
+pub struct Trials {
+    classes: Mutex<BTreeMap<u32, Vec<Trial>>>,
+}
+
+impl Trials {
+    pub const fn new() -> Trials {
+        Trials { classes: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Calls `f` with what is known of `devices` devices for a class.
+    fn with<R>(&self, class: u32, devices: usize, f: impl FnOnce(&mut [Trial]) -> R) -> R {
+        let mut classes = self.classes.lock().unwrap_or_else(PoisonError::into_inner);
+        let trials = classes.entry(class).or_default();
+        trials.resize(devices.max(trials.len()), Trial::default());
+        f(trials)
+    }
+
+    /// The device for the next piece of a class, by what the piece would be to each; `takes` is asked
+    /// before a device is tried for the first time. `None` if no device takes it.
+    pub fn choose(&self, class: u32, offers: &[Offer], takes: impl Fn(usize) -> bool) -> Option<usize> {
+        loop {
+            let (chosen, tried) = self.with(class, offers.len(), |trials| Trials::next(trials, offers))?;
+            // Outside the lock: to answer may take long.
+            if tried || takes(chosen) {
+                return Some(chosen);
+            }
+            self.with(class, offers.len(), |trials| trials[chosen].refused = true);
+        }
+    }
+
+    /// The device that is due for a trial, or else the best one known, or else the first to begin
+    /// with; and whether it has been tried.
+    fn next(trials: &[Trial], offers: &[Offer]) -> Option<(usize, bool)> {
+        let least = |of: &dyn Fn(&Trial, f64) -> bool| {
+            let open = trials.iter().zip(offers).enumerate().filter(|(_, (t, _))| !t.refused);
+            let expected = open.map(|(i, (t, offer))| (i, t, t.expected(*offer)));
+            let fold = |a: Option<(usize, f64)>, (i, _, s): (usize, &Trial, f64)| match a {
+                Some((_, least)) if least <= s => a,
+                _ => Some((i, s)),
+            };
+            expected.filter(|(_, t, s)| of(t, *s)).fold(None, fold).map(|(i, _)| i)
+        };
+        let best = least(&|t, _| t.count > 0);
+        let due = least(&|t, s| best.is_some() && t.elsewhere > TRY * s);
+        let chosen = due.or(best).or_else(|| least(&|_, _| true))?;
+        Some((chosen, trials[chosen].count > 0))
+    }
+
+    /// Notes that a piece took `seconds` on the device `chosen`, for which it was `work`.
+    pub fn took(&self, class: u32, devices: usize, chosen: usize, work: f64, seconds: f64) {
+        self.with(class, devices, |trials| {
+            for trial in trials.iter_mut() {
+                trial.elsewhere += seconds;
+            }
+            let trial = &mut trials[chosen];
+            trial.last[trial.count % KEPT] = seconds / work.max(1.0);
+            trial.count += 1;
+            trial.elsewhere = 0.0;
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `rounds` pieces of a class on devices that take these seconds, each a piece of one unit; how
+    /// many each device got.
+    fn pieces(trials: &Trials, rounds: usize, seconds: &[f64], opening: f64) -> Vec<usize> {
+        let mut got = vec![0; seconds.len()];
+        for _ in 0..rounds {
+            let offers = vec![Offer { work: 1.0, opening }; seconds.len()];
+            let chosen = trials.choose(7, &offers, |_| true).unwrap();
+            trials.took(7, seconds.len(), chosen, 1.0, seconds[chosen]);
+            got[chosen] += 1;
+        }
+        got
+    }
+
+    #[test]
+    fn the_fastest_device_gets_the_work_and_the_others_a_trial_now_and_then() {
+        // The second one is found after the first has worked for 32 openings.
+        let trials = Trials::new();
+        assert_eq!(pieces(&trials, 4, &[1.0, 0.5, 4.0], 0.125), [4, 0, 0]);
+        assert_eq!(pieces(&trials, 1, &[1.0, 0.5, 4.0], 0.125), [1, 0, 0]);
+        assert_eq!(
+            pieces(&trials, 3, &[1.0, 0.5, 4.0], 0.125),
+            [0, 2, 1],
+            "both are tried, and the best goes on"
+        );
+        let got = pieces(&trials, 1000, &[1.0, 0.5, 4.0], 0.125);
+        // 500 s of work are worth 15 trials of a second and 3 of four seconds.
+        assert!((12..=16).contains(&got[0]) && (3..=4).contains(&got[2]), "{got:?}");
+        // The best one becomes slow: the first is the best then.
+        let got = pieces(&trials, 1000, &[1.0, 9.0, 4.0], 0.125);
+        assert!(got[1] <= 10 && got[0] > 950, "{got:?}");
+        // Another class knows nothing of this one.
+        let offers = [Offer { work: 1.0, opening: 0.0 }; 3];
+        assert_eq!(trials.choose(8, &offers, |_| true), Some(0));
+    }
+
+    #[test]
+    fn a_device_is_asked_once_whether_it_takes_a_class_and_one_time_far_off_does_not_count() {
+        let trials = Trials::new();
+        let asked = std::cell::Cell::new([0; 3]);
+        let takes = |i: usize| {
+            let mut a = asked.get();
+            a[i] += 1;
+            asked.set(a);
+            i == 1
+        };
+        let offers = [Offer { work: 2.0, opening: 0.0 }; 3];
+        for seconds in [1.0, 1.0, 1.0, 50.0, 1.0] {
+            assert_eq!(trials.choose(1, &offers, takes), Some(1));
+            trials.took(1, 3, 1, 2.0, seconds);
+        }
+        assert_eq!(asked.get(), [1, 1, 1]);
+        // Twice the work is expected to take twice as long: a second a unit was the least of the last.
+        let double = Offer { work: 4.0, opening: 0.0 };
+        assert_eq!(trials.with(1, 3, |t| t[1].expected(double)), 2.0);
+        assert_eq!(Trials::new().choose(1, &offers, |_| false), None);
+        assert_eq!(Trials::new().choose(1, &[], |_| true), None);
+    }
 
     /// Work alone on the device that took `seconds`.
     fn took(pace: &Pace, work: Work, seconds: f64) {

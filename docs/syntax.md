@@ -1813,8 +1813,9 @@ cores: 2 components, 6 rounds, 10 rows derived, 12 inferences, 98 µs
 A recursive component that takes the **dense plan** (since 0.3.25, A8) says so under its
 first line: `dense, n = 4096: after the first round, each round is a product of bit
 matrices of 4096 constants (`product` on metal)`, naming the device of the products: the
-component's own, and on `xpu` (since 0.3.26) the first of its GPUs, then `ane` if Core
-ML's plan puts products of that size on the Neural Engine, then `cores`. It is a component of one binary predicate whose recursive
+component's own, and on `xpu` those of its devices that computed some of them, such as
+`cores, metal` (`ane` among them, where Core ML's plan puts products of that size on the Neural
+Engine). It is a component of one binary predicate whose recursive
 clauses are `p(x, z) :- p(x, y), e(y, z)`, the mirror `p(x, z) :- e(x, y), p(y, z)`, or
 `p(x, z) :- p(x, y), p(y, z)`, with between 256 and 16,384 constants, and with at least one
 pair in 32 among the rows it multiplies. Its rows, its rounds and its inferences are those
@@ -2480,7 +2481,7 @@ The other commands that concern devices: `streamlog device check <name>` runs th
 conformance tests of [`device-abi.md`](device-abi.md) on one device (status 0 passed, 1
 differs, 69 not on this machine), and with `--dense-max` also the case at the size limit
 of the dense plan, 16,384 constants, a product and a closure whose results are known
-(since 0.3.26; it takes long on `host`, whose kernel scans a whole row for every element,
+(since 0.3.26; it takes long on `host`, whose kernel goes through a row for every element,
 and on `ane`); after a check of `ane` or `xpu` it prints where Core ML's plan put the
 products of each size it was given; `streamlog conform --device <name>` runs the cases of the
 specification with the batches and `ext(p)` on that device; `streamlog bench` measures
