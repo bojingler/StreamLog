@@ -606,9 +606,9 @@ None of this changes the language. In this order:
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
 from 0.2, 0.3 and 0.4 by the owner's decisions:
 
-- *The extension of a predicate.* Merging the new rows into the sorted relation instead of sorting
-  it again every round; relations beyond 2²⁶ rows; the codes of millions of constants built faster at
-  load.
+- *The extension of a predicate.* Built, and to be timed on each machine: new rows are merged into the sorted
+  relation, a relation may have as many rows as 32-bit numbers can place, and large tables are read, sorted and
+  coded on several threads.
 - *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
   without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Two GPUs on one closure.

@@ -58,6 +58,16 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   its size**, and tries the others with a product now and then; it gave all of them to the first GPU before. On an M4 Max
   in use by others, the rounds of the closure over 4,096 constants take 0.04 s on `cores` instead of 0.10, 0.08 on
   `metal` instead of 0.18 to 0.25, and 0.05 on `xpu`, which stays on `cores` there, instead of 0.18.
+- **Large tables are loaded faster.** Files of tables are read, sorted, checked and coded on several threads, and each
+  constant is compared once, not once for every cell it stands in. On a Threadripper in use by others, a program with
+  three million rows is loaded and evaluated in 1.7 s instead of 37 if they are strings, and in 0.8 s instead of 13 if
+  they are integers, with about two thirds of the memory.
+- **A relation may have more than 67 million rows on a device**, up to 1.4 billion with two columns: rows times columns, a
+  column of zeros among them, is a 32-bit number. Above 67 million a table is made only if the memory limit leaves room
+  for it, also on a GPU that shares the machine's memory. Otherwise the relations are computed without the device,
+  as before. A request over more rows than a plan takes has a plan of its own instead of ending in an error.
+- **The rows of a program's tables are shared** (Rust hosts): `Program::tables` and `Rules::tables` hold
+  `streamlog_core::Rows`, an `Arc`. A device may say how much memory it has left (`Device::room`).
 - **`streamlog_pim::load_with` takes the evaluation as it is** (Rust hosts): `|rules| streamlog_devices::extensions(name, rules)`, without
   `.map(|e| e.ext)`. `Code::extensions` gives `streamlog_delta::Extensions`, whose relations are `Tuples`: `rows()` makes
   terms of them.
