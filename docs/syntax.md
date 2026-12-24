@@ -2492,8 +2492,9 @@ sums of a thousand consecutive integers, once adding the numbers and once their 
 `ext(p)` on each device (`--closures <n>`: the closures of `n` independent graphs, which
 `xpu` spreads over its members), and batches
 of bulk requests on each device, several at a time (`--batches <n>`, default 64;
-`--in-flight <n>`, default 4). With `--device xpu` it first measures the speeds of `xpu`'s
-members and prints them, so that the measurement is not counted in the first timed run.
+`--in-flight <n>`, default 4). With `--device xpu` it first measures what rounds and batches
+take on `xpu`'s members and prints it, so that the measurement is not counted in the first
+timed run.
 With `--dense <n,…>` (since 0.3.26) it measures only the dense plan of `ext(p)` against the
 joins, for each size: the linear closure of a ring of `--parts <k>` parts (default 16, each
 node with an edge to every node of the next part, a round per part) and of a random

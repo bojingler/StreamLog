@@ -336,7 +336,7 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         return ExitCode::from(EX_USAGE);
     };
     let device = options.device.as_deref().unwrap_or("cores");
-    if let Err(why) = streamlog_devices::probe(device) {
+    if let Err(why) = streamlog_devices::usable(device) {
         eprintln!("streamlog: the device `{device}` cannot be used: {why}");
         return ExitCode::from(EX_UNAVAILABLE);
     }

@@ -29,6 +29,12 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   digit by digit in place of a sorting network (which took some 280 passes for ten million rows), prefix sums over
   blocks in place of 23 rounds of doubling, and a merge of their own. The kernels of a primitive are handed
   to the GPU together and waited for once. Their results are what they were, bit for bit.
+- **`xpu` knows what work costs on each device by its size**, measured when there is enough work for a GPU and corrected by
+  the times of the program's own work. A large closure moves to the GPU, and back, between its rounds when that pays: on
+  a Threadripper with an RTX 4090, both in use by others, a closure of 5.1 million rows took 0.4 s instead of 0.9 to 1.0. A
+  small program no longer waits until the GPUs are opened and measured. OpenCL is a member only for a GPU that no
+  other member has.
+- **The conversions of `ane` run on the pool of `cores`** instead of starting threads of their own three times a product.
 - **Every worker has a run queue of its own**, and takes from the others when its own is empty. So that the scheduler
   stays fair, a worker also serves another queue first now and then. A task that sends and then waits hands the processor to the one it woke, without waking a thread. The
   table of futures and channels has a lock for each entry instead of one for all, and the count of tasks, from which

@@ -35,11 +35,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use streamlog_core::Symbol;
-use streamlog_delta::conformance::{self, Rng, constant};
+use streamlog_delta::conformance::{self, constant};
 use streamlog_delta::datalog::{self, Atom, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::engine::Rows;
 use streamlog_delta::{
-    ColumnEngine, Cores, Cpu, Engine, Host, Instances, Multiplier, Parallel, Products, RowEngine, WithProduct,
+    Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
+    Request, RowEngine, WithProduct, Work,
 };
 
 /// The names of the devices, in the order in which they are listed.
@@ -95,82 +96,174 @@ pub fn built_in() -> Vec<&'static str> {
 }
 
 /// The members of `xpu` on this machine, in the order of preference: `cores`, then each GPU
-/// device that opens here, every CUDA GPU among them. Every member must be a conforming
-/// device, so that no answer depends on the route.
+/// device that opens here, every CUDA GPU among them, and OpenCL's GPU if it is none of
+/// those: two members on one GPU would only wait for each other. Every member must be a
+/// conforming device, so that no answer depends on the route. To know them opens them; what
+/// runs on `xpu` asks for them once it has enough work ([`xpu_engine`], [`extensions`]).
 pub fn xpu_members() -> Vec<&'static str> {
-    let mut members = vec!["cores"];
-    members.extend(["metal", "opencl"].into_iter().filter(|name| probe(name).is_ok()));
-    members.extend(cuda_devices().into_iter().filter(|name| probe(name).is_ok()));
-    members
+    static MEMBERS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let find = || {
+        let gpus = ["metal"].into_iter().chain(cuda_devices());
+        let gpus: Vec<_> = gpus.filter_map(|name| Some((name, probe(name).ok()?))).collect();
+        let other = probe("opencl").ok().filter(|gpu| gpus.iter().all(|(_, g)| g != gpu));
+        let names = gpus.iter().map(|(name, _)| *name).chain(other.map(|_| "opencl"));
+        ["cores"].into_iter().chain(names).collect()
+    };
+    MEMBERS.get_or_init(find).clone()
 }
 
-/// The members of `xpu` with their speeds relative to `cores`, measured once per process
-/// (see [`xpu_calibration`]).
-pub fn xpu_speeds() -> &'static [(&'static str, f64)] {
-    &xpu_calibration().0
+/// A member of `xpu` that was measured: the seconds at each number of rows, and the pace made of
+/// them, which the work of the process corrects from then on.
+pub struct Measured {
+    pub name: &'static str,
+    pub points: Vec<(usize, f64)>,
+    pub pace: Arc<Pace>,
 }
 
-/// The speeds of the members of `xpu` relative to `cores`, and the seconds it took to
-/// measure them, once per process: the time `ext(path)` of a small fixed random graph takes
-/// on `cores` (the better of two runs), divided by the time it takes on the member (one
-/// run). An estimate: it measures the evaluation of `ext(p)` on a small relation, and
-/// batches are a different kind of work. A member on which the measurement fails gets the
-/// smallest speed, so that it is given work only when no other member could finish it
-/// sooner.
-pub fn xpu_calibration() -> &'static (Vec<(&'static str, f64)>, f64) {
-    static SPEEDS: OnceLock<(Vec<(&'static str, f64)>, f64)> = OnceLock::new();
-    SPEEDS.get_or_init(|| {
+/// What one kind of work takes on the members of `xpu`, measured once per process.
+pub struct Fit {
+    /// The members that could be measured, `cores` first.
+    pub members: Vec<Measured>,
+    /// How long it took to measure them, once their devices were open.
+    pub seconds: f64,
+}
+
+impl Fit {
+    /// Measures every member with `points`, which gives the seconds at some numbers of rows and
+    /// the seconds per row that is only looked at. A member that fails is left out: it gets no
+    /// work.
+    fn of(points: impl Fn(&'static str) -> Result<(Vec<(usize, f64)>, f64), String>) -> Fit {
+        let names = xpu_members();
         let started = Instant::now();
-        let rules = calibration();
-        let time = |name: &str, runs: usize| -> Option<f64> {
-            let mut best = f64::INFINITY;
-            for _ in 0..runs {
-                let started = Instant::now();
-                extensions(name, &rules).ok()?;
-                best = best.min(started.elapsed().as_secs_f64());
-            }
-            Some(best.max(1e-6))
+        let measured = |name| {
+            let ((points, look), carry) = (points(name).ok()?, carrying(name).ok()?);
+            let pace = Pace::measured(&points).looking(look).carrying(carry).learning();
+            Some(Measured { name, points, pace: Arc::new(pace) })
         };
-        let members = xpu_members();
-        let times: Vec<Option<f64>> =
-            members.iter().enumerate().map(|(i, m)| time(m, if i == 0 { 2 } else { 1 })).collect();
-        let base = times[0].unwrap_or(1.0);
-        let speeds = members
-            .into_iter()
-            .zip(times)
-            .map(|(m, t)| (m, t.map_or(f64::MIN_POSITIVE, |t| base / t)))
-            .collect();
-        (speeds, started.elapsed().as_secs_f64())
+        let members = names.into_iter().filter_map(measured).collect();
+        Fit { members, seconds: started.elapsed().as_secs_f64() }
+    }
+}
+
+/// How often each size is measured. The least time counts, so one that the machine disturbed
+/// does not.
+const RUNS: usize = 2;
+
+/// The least seconds of [`RUNS`] runs, by the seconds that `run` returns.
+fn least(mut run: impl FnMut() -> Result<f64, String>) -> Result<f64, String> {
+    (0..RUNS).try_fold(f64::INFINITY, |least, _| Ok(least.min(run()?)))
+}
+
+/// The seconds an element takes to a member's device or from it.
+fn carrying(name: &str) -> Result<f64, String> {
+    fn on<D: Device>(device: &D) -> Result<f64, String> {
+        let data = vec![1u32; 1 << 20];
+        let both = least(|| {
+            let started = Instant::now();
+            let there = device.upload(&data)?;
+            device.download(&there, data.len())?;
+            Ok(started.elapsed().as_secs_f64())
+        })?;
+        Ok(both / (2 * data.len()) as f64)
+    }
+    match (name, cuda_ordinal(name)) {
+        (_, Some(ordinal)) => on(&cuda_at(ordinal)?),
+        ("metal", _) => on(&metal()?),
+        ("opencl", _) => on(&opencl()?),
+        _ => on(&cores()),
+    }
+}
+
+/// What a round of `ext(p)` takes on the members of `xpu`, by the rows its rules derive.
+pub fn xpu_rounds() -> &'static Fit {
+    static FIT: OnceLock<Fit> = OnceLock::new();
+    FIT.get_or_init(|| {
+        let sizes = [(16, 32), (128, 128), (512, 512)].map(|(k, m)| (3 * k * m, layers(k, m)));
+        Fit::of(|name| {
+            let seconds = |rules: &Rules| {
+                let found = extensions(name, rules)?;
+                let round = found.components.first().and_then(|c| c.rounds.get(2));
+                round.map(|r| r.time.as_secs_f64()).ok_or("the closure has no third round".to_string())
+            };
+            let points = sizes.iter().map(|(rows, rules)| Ok((*rows, least(|| seconds(rules))?)));
+            Ok((points.collect::<Result<_, String>>()?, 0.0))
+        })
     })
 }
 
-/// The work that [`xpu_calibration`] times: the transitive closure of a random graph of 100
-/// nodes and 250 edges.
-fn calibration() -> Rules {
-    let rng = &mut Rng::new(0xca1b);
+/// A closure whose third round is like the large ones of real closures, from few rows: `m`
+/// nodes after one node, `k` before it, and `k` more, each before three of those. The second
+/// round finds `k · m` pairs; the third joins them with the edges to `3 · k · m` rows, of which
+/// a third are new. Its relation is not wanted, so nothing is decoded.
+fn layers(k: usize, m: usize) -> Rules {
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
-    let mut rules = Rules::default();
-    rules.tables.insert(
-        edge.clone(),
-        (0..250).map(|_| vec![constant(rng.below(100)), constant(rng.below(100))]).collect(),
-    );
-    rules.arity.insert(edge.clone(), 2);
-    rules.arity.insert(path.clone(), 2);
-    let atom = |pred: &Symbol, a: usize, b: usize| Atom {
-        pred: pred.clone(),
-        args: vec![Slot::Var(a), Slot::Var(b)],
-        negated: false,
-        aggregate: None,
-    };
-    rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
-    rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] });
-    rules
+    let (near, far, after) = (1, 1 + k, 1 + 2 * k);
+    let pair = |x, y| vec![constant(x), constant(y)];
+    let edges = (0..m).map(|i| pair(0, after + i)).chain((0..k).map(|i| pair(near + i, 0)));
+    let edges = edges.chain((0..3 * k).map(|i| pair(far + i / 3, near + (i / 3 + i % 3) % k)));
+    let atom = |pred: &Symbol, a, b| Atom::new(pred, vec![Slot::Var(a), Slot::Var(b)]);
+    Rules {
+        tables: [(edge.clone(), edges.collect())].into(),
+        arity: [(edge.clone(), 2), (path.clone(), 2)].into(),
+        rules: vec![
+            Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] },
+            Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] },
+        ],
+        dense: datalog::Dense::Never,
+        wanted: Some(Default::default()),
+        ..Rules::default()
+    }
+}
+
+/// What a batch takes on the members of `xpu`, by the rows it finds and those it looks at: 256
+/// requests that each find all the rows they look at, and 1,024 that find two among 4,096.
+pub fn xpu_batches() -> &'static Fit {
+    static FIT: OnceLock<Fit> = OnceLock::new();
+    FIT.get_or_init(|| {
+        // Two keys with `m` rows each, for every size a relation.
+        let sizes = [4, 128, 2048];
+        let of = |m: usize| Symbol::new(&format!("r{m}"));
+        let ext: BTreeMap<Symbol, Rows> = sizes
+            .iter()
+            .map(|&m| {
+                let mut rows: Vec<_> =
+                    (0..2 * m).map(|i| vec![constant(i / m), constant(2 + i % m)]).collect();
+                rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
+                (of(m), Arc::new(rows))
+            })
+            .collect();
+        let found = |m| -> Vec<Request> {
+            let args = |r: usize| vec![Arg::Const(constant(r % 2)), Arg::Var(1)];
+            (0..256).map(|r| Request { pred: of(m), args: args(r), project: vec![1] }).collect()
+        };
+        let looked_at: Vec<Request> = (0..1024)
+            .map(|r| Request {
+                pred: of(2048),
+                args: vec![Arg::Var(0), Arg::Const(constant(2 + r))],
+                project: vec![0],
+            })
+            .collect();
+        Fit::of(|name| {
+            let engine = engine(name, &ext, None)?;
+            let seconds = |batch: &[Request]| {
+                least(|| {
+                    let started = Instant::now();
+                    engine.evaluate(batch)?;
+                    Ok(started.elapsed().as_secs_f64())
+                })
+            };
+            let points = sizes.iter().map(|&m| Ok((256 * m, seconds(&found(m))?)));
+            let points = points.collect::<Result<Vec<_>, String>>()?;
+            let alone = Pace::measured(&points).alone(Work::rows(2 * looked_at.len()));
+            let rows = looked_at.len() * 2 * 2048;
+            Ok((points, (seconds(&looked_at)? - alone).max(0.0) / rows as f64))
+        })
+    })
 }
 
 /// Where `xpu` computes the products of the dense plan (A8), in this order, each taking a
 /// product only if [`Multiplier::takes`] its size: the GPU members of `xpu`, then `ane`,
-/// then `cores`, which takes every size. A fixed order: placement by measured cost
-/// comes with the optimizations of the beta period.
+/// then `cores`, which takes every size. A fixed order, whatever was measured of the members.
 pub fn xpu_dense() -> Vec<&'static str> {
     let mut order: Vec<&'static str> = xpu_members().into_iter().filter(|m| *m != "cores").collect();
     if probe("ane").is_ok() {
@@ -180,17 +273,41 @@ pub fn xpu_dense() -> Vec<&'static str> {
     order
 }
 
-/// `xpu` with the given route over its members on this machine, with their speeds.
+/// `xpu` with the given route over its members on this machine. Only `cores` is there from the
+/// beginning; the others are opened and measured when a batch is large enough for them, and
+/// each gets the extensions, as `cores` has coded them, once that pays.
 pub fn xpu_engine(
     ext: &BTreeMap<Symbol, Rows>,
     instances: Option<Arc<dyn Instances>>,
     route: xpu::Route,
 ) -> Result<xpu::Xpu, String> {
-    let members = xpu_speeds()
-        .iter()
-        .map(|(name, speed)| engine(name, ext, instances.clone()).map(|e| (e, *speed)))
-        .collect::<Result<Vec<_>, _>>()?;
-    xpu::Xpu::new(members, route)
+    fn ready<D: Device>(e: ColumnEngine<D>, instances: Option<Arc<dyn Instances>>) -> Arc<ColumnEngine<D>> {
+        Arc::new(e.with_instances(instances).computing_instances())
+    }
+    let first = ready(ColumnEngine::new(cores(), ext)?, instances.clone());
+    let coded = first.clone();
+    let elements: usize = ext.values().map(|rows| rows.len() * rows.first().map_or(0, Vec::len)).sum();
+    let members = move || {
+        let fetched = xpu_batches().members.first().map_or(0.0, |m| m.pace.carries(elements));
+        let member = |Measured { name, pace, .. }: &Measured| {
+            if *name == "cores" {
+                return xpu::Member::new(coded.clone(), pace.clone());
+            }
+            let (name, coded, instances) = (*name, coded.clone(), instances.clone());
+            let make = move || -> Result<Arc<dyn Engine>, String> {
+                let i = instances.clone();
+                Ok(match (name, cuda_ordinal(name)) {
+                    (_, Some(ordinal)) => ready(coded.on(cuda_at(ordinal)?)?, i),
+                    ("metal", _) => ready(coded.on(metal()?)?, i),
+                    ("opencl", _) => ready(coded.on(opencl()?)?, i),
+                    _ => return Err(format!("`{name}` is no member")),
+                })
+            };
+            xpu::Member::later(name, pace.clone(), fetched + pace.carries(elements), Box::new(make))
+        };
+        xpu_batches().members.iter().map(member).collect()
+    };
+    Ok(xpu::Xpu::opening(first, Box::new(members), route))
 }
 
 /// A GPU is opened once in a process, when it is first asked for: opening compiles the
@@ -319,45 +436,67 @@ pub fn extensions(name: &str, rules: &Rules) -> Result<Evaluation, String> {
         "metal" => datalog::evaluate(&metal()?, rules),
         "opencl" => datalog::evaluate(&opencl()?, rules),
         "ane" => datalog::evaluate(&ane()?, rules),
-        // The components that can run at the same time, each on the member where it would
-        // be finished first; the products of the dense plan by the order of `xpu_dense`.
-        "xpu" => {
-            let speed = |name: &str| xpu_speeds().iter().find(|(m, _)| *m == name).map_or(1.0, |(_, s)| *s);
-            let (cores, metal, opencl) = (cores(), metal(), opencl());
-            let cudas: Vec<_> = xpu_members()
-                .into_iter()
-                .filter_map(|name| Some((name, cuda_at(cuda_ordinal(name)?).ok()?)))
-                .collect();
-            let mut sites = vec![datalog::Site::on(&cores).speed(speed("cores"))];
-            if let Ok(metal) = &metal {
-                sites.push(datalog::Site::on(metal).speed(speed("metal")));
+        "xpu" => match small(rules) {
+            Some(found) => Ok(found),
+            None => {
+                let measured = xpu_rounds().members.iter().map(|m| (m.name, m.pace.clone()));
+                xpu_extensions(&measured.collect::<Vec<_>>(), rules)
             }
-            if let Ok(opencl) = &opencl {
-                sites.push(datalog::Site::on(opencl).speed(speed("opencl")));
-            }
-            for (name, cuda) in &cudas {
-                sites.push(datalog::Site::on(cuda).speed(speed(name)));
-            }
-            let neural = ane().ok();
-            fn boxed<'a, M: Multiplier + 'a>(m: M) -> Box<dyn Multiplier + 'a> {
-                Box::new(m)
-            }
-            let mut dense: Vec<Box<dyn Multiplier + '_>> = Vec::new();
-            for name in xpu_dense() {
-                match name {
-                    "metal" => dense.extend(metal.as_ref().ok().map(|d| boxed(Products(d)))),
-                    "opencl" => dense.extend(opencl.as_ref().ok().map(|d| boxed(Products(d)))),
-                    "ane" => dense.extend(neural.as_ref().map(|d| boxed(d.products.clone()))),
-                    "cores" => dense.push(boxed(Products(&cores))),
-                    cuda => dense
-                        .extend(cudas.iter().filter(|(n, _)| *n == cuda).map(|(_, d)| boxed(Products(d)))),
-                }
-            }
-            let dense: Vec<&dyn Multiplier> = dense.iter().map(|m| m.as_ref()).collect();
-            datalog::evaluate_placed(&sites, &dense, rules, datalog::MAX_ROWS)
-        }
+        },
         other => Err(format!("there is no device `{other}`")),
     }
+}
+
+/// The rows of a table up to which `xpu` leaves an evaluation to `cores` without asking for its
+/// other members: a round of this many rows takes `cores` less time than a GPU takes for any
+/// (about 1 ms, against 2 ms on an RTX 4090 and 8 ms on an M4 Max).
+const SMALL: usize = 1 << 14;
+
+/// The evaluation on `cores`, if no table of it is larger than [`SMALL`] and no component takes
+/// the dense plan, whose products have a place of their own ([`xpu_dense`]).
+fn small(rules: &Rules) -> Option<Evaluation> {
+    if rules.tables.values().any(|rows| rows.len() > SMALL) {
+        return None;
+    }
+    let found = datalog::evaluate_within(&cores(), rules, SMALL).ok()?;
+    found.components.iter().all(|c| c.dense.is_none()).then_some(found)
+}
+
+/// `ext(p)` over the members named, each with its pace: every component begins where it would
+/// be finished first, and goes on elsewhere when that pays; the products of the dense plan by
+/// the order of [`xpu_dense`].
+pub fn xpu_extensions(members: &[(&str, Arc<Pace>)], rules: &Rules) -> Result<Evaluation, String> {
+    let (cores, metal, opencl) = (cores(), metal(), opencl());
+    let cudas: Vec<_> = xpu_members()
+        .into_iter()
+        .filter_map(|name| Some((name, cuda_at(cuda_ordinal(name)?).ok()?)))
+        .collect();
+    let mut sites = Vec::new();
+    for (name, pace) in members {
+        let site = match *name {
+            "cores" => Some(datalog::Site::on(&cores)),
+            "metal" => metal.as_ref().ok().map(datalog::Site::on),
+            "opencl" => opencl.as_ref().ok().map(datalog::Site::on),
+            _ => cudas.iter().find(|(n, _)| n == name).map(|(_, d)| datalog::Site::on(d)),
+        };
+        sites.push(site.ok_or_else(|| format!("`{name}` is no member of `xpu`"))?.pace(pace.clone()));
+    }
+    let neural = ane().ok();
+    fn boxed<'a, M: Multiplier + 'a>(m: M) -> Box<dyn Multiplier + 'a> {
+        Box::new(m)
+    }
+    let mut dense: Vec<Box<dyn Multiplier + '_>> = Vec::new();
+    for name in xpu_dense() {
+        match name {
+            "metal" => dense.extend(metal.as_ref().ok().map(|d| boxed(Products(d)))),
+            "opencl" => dense.extend(opencl.as_ref().ok().map(|d| boxed(Products(d)))),
+            "ane" => dense.extend(neural.as_ref().map(|d| boxed(d.products.clone()))),
+            "cores" => dense.push(boxed(Products(&cores))),
+            cuda => dense.extend(cudas.iter().filter(|(n, _)| *n == cuda).map(|(_, d)| boxed(Products(d)))),
+        }
+    }
+    let dense: Vec<&dyn Multiplier> = dense.iter().map(|m| m.as_ref()).collect();
+    datalog::evaluate_placed(&sites, &dense, rules, datalog::MAX_ROWS)
 }
 
 /// What a launcher says about its hardware.
@@ -407,6 +546,13 @@ fn neural(engine: &ane::Ane) -> String {
 #[cfg(not(target_os = "macos"))]
 fn neural(_engine: &Absent) -> String {
     String::new()
+}
+
+/// Whether a run may name the device: an error with the reason if this machine does not have
+/// it. `xpu` always has `cores`; its other members are opened when there is work for them,
+/// so that a small program does not wait for a GPU it does not need.
+pub fn usable(name: &str) -> Result<(), String> {
+    if name == "xpu" { Ok(()) } else { probe(name).map(drop) }
 }
 
 /// Whether the device can be opened on this machine: a description of it, or the reason
@@ -493,5 +639,37 @@ pub fn check_dense_max(name: &str, seed: u64) -> Result<(), String> {
             check_dense_max(member, seed).map_err(|why| format!("member `{member}`: {why}"))
         }),
         other => Err(format!("there is no device `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_third_round_of_the_measured_closure_has_as_many_rows_as_it_says() {
+        for (k, m) in [(3, 1), (16, 32), (128, 128)] {
+            let mut rules = layers(k, m);
+            let found = datalog::evaluate(&Cpu, &rules).unwrap();
+            assert!(found.ext.is_empty(), "nothing is decoded");
+            let rounds: Vec<u64> = found.components[0].rounds.iter().map(|r| r.inferences).collect();
+            assert_eq!(
+                rounds,
+                [m + 4 * k, k * m + 3 * k, 3 * k * m, 0].map(|n| n as u64),
+                "k = {k}, m = {m}"
+            );
+            rules.wanted = None;
+            let closure = &datalog::evaluate(&Cpu, &rules).unwrap().ext[&Symbol::new("path")];
+            assert_eq!(closure.len(), (m + 4 * k) + (k * m + k) + k * m);
+        }
+    }
+
+    #[test]
+    fn only_small_evaluations_stay_on_cores_without_a_question() {
+        assert!(small(&layers(16, 32)).is_some());
+        assert!(small(&layers(128, 128)).is_none(), "a round of more than 2¹⁴ rows");
+        assert!(small(&layers(3, SMALL)).is_none(), "a table of more than 2¹⁴ rows");
+        let dense = Rules { dense: datalog::Dense::Always, ..layers(16, 32) };
+        assert!(small(&dense).is_none(), "the dense plan");
     }
 }

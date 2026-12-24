@@ -609,9 +609,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *The extension of a predicate.* Merging the new rows into the sorted relation instead of sorting
   it again every round; relations beyond 2²⁶ rows; the codes of millions of constants built faster at
   load.
-- *`xpu`.* A cost model per member fitted at two sizes: today it times its members on one small
-  batch, where a GPU's fixed costs decide, and so loses to CUDA alone on the Linux machine. Buffers
-  shared without copies where CPU and GPU share memory. Two GPUs on one closure.
+- *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
+  rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
+  without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Two GPUs on one closure.
 - *`cores`.* Faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its
   results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows.
 - *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by

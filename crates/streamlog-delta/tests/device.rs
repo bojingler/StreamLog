@@ -9,7 +9,9 @@ use streamlog_delta::datalog::{Site, Slot, evaluate, evaluate_spread, naive};
 use streamlog_delta::device::{
     ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
 };
-use streamlog_delta::{Answer, Arg, ColumnEngine, Cpu, Device, Engine, Request, RowEngine};
+use streamlog_delta::{
+    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Pace, Request, RowEngine, Work,
+};
 
 #[test]
 fn the_primitives_of_the_reference_device() {
@@ -800,12 +802,78 @@ fn spread_components_are_computed_on_every_site() {
         let faulty = Faulty(13);
         caught +=
             usize::from(evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty)], &rules) != Ok(alone.clone()));
-        // A hundred times slower, the second site gets no component of these small waves.
-        let slow = evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty).speed(0.01)], &rules);
+        // Ten thousand times slower, the second site gets no component of these small waves.
+        let slow = evaluate_spread(&[Site::on(&Cpu), Site::on(&faulty).speed(0.0001)], &rules);
         assert_eq!(slow, Ok(alone), "seed {seed}: a component went to the slow site");
     }
     eprintln!("{same} spread evaluations equal to `cpu`; a faulty second site showed in {caught}");
     assert!(caught > 0, "no component was computed on the second site");
+}
+
+/// A component may go on at another site after any round: with a first site that is cheap for
+/// few rows and a second one that is cheap for many, components move there and back between
+/// their rounds, and the relations, the rounds and the inferences are those of one device. A
+/// second site whose downloads come back reversed shows that it computes, and that what it
+/// computed goes back.
+#[test]
+fn components_that_move_between_their_rounds_are_those_of_one_device() {
+    let few = || Arc::new(Pace::measured(&[(0, 0.0), (10, 10.0)]));
+    let many = || Arc::new(Pace::measured(&[(0, 2.5), (10, 2.5)]));
+    let (mut there, mut back, mut caught) = (0, 0, 0);
+    for seed in 0..1200 {
+        let rules = conformance::rules(&mut Rng::new(seed));
+        let alone = evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+        let cores = Cores::with(3, 1);
+        let found = evaluate_spread(&[Site::on(&Cpu).pace(few()), Site::on(&cores).pace(many())], &rules);
+        assert_eq!(found.as_ref(), Ok(&alone), "seed {seed}: components that move differ");
+        for c in &found.unwrap().components {
+            assert!(c.moves.last().is_none_or(|(_, to)| *to == c.site), "seed {seed}: {:?}", c.moves);
+            assert!(c.moves.iter().all(|(round, _)| (1..c.rounds.len()).contains(round)), "seed {seed}");
+            there += c.moves.iter().filter(|(_, to)| *to == 1).count();
+            back += c.moves.iter().filter(|(_, to)| *to == 0).count();
+        }
+        let faulty = Faulty(13);
+        let sites = [Site::on(&Cpu).pace(few()), Site::on(&faulty).pace(many())];
+        caught += usize::from(evaluate_spread(&sites, &rules) != Ok(alone));
+    }
+    eprintln!("{there} moves to the second site and {back} back; a faulty one showed in {caught}");
+    assert!(there > 20 && back > 20 && caught > 20, "{there}, {back}, {caught}");
+}
+
+/// What an engine says about the work of a batch, by which `xpu` chooses a member; and an
+/// engine on another device over the same extensions, which gives the same answers.
+#[test]
+fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
+    // `r`: the pairs (i, j) with i < 10 and j < i, 45 rows over ten constants.
+    let r = Symbol::new("r");
+    let mut rows: Vec<Vec<_>> =
+        (0..10).flat_map(|i| (0..i).map(move |j| vec![constant(i), constant(j)])).collect();
+    rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
+    let ext = BTreeMap::from([(r.clone(), Arc::new(rows))]);
+    let engine = ColumnEngine::new(Cpu, &ext).unwrap();
+    let ask = |args: Vec<Arg>| Request { pred: r.clone(), args, project: vec![0, 1] };
+    let work = |batch: &[Request]| engine.work(batch);
+    let (first, second) = (Arg::Const(constant(7)), Arg::Const(constant(3)));
+    // A constant in the first argument selects a range; one in the second leaves a tenth.
+    assert_eq!(work(&[ask(vec![first.clone(), Arg::Var(1)])]), Some(Work::rows(7)));
+    assert_eq!(work(&[ask(vec![Arg::Var(0), Arg::Var(1)])]), Some(Work::rows(45)));
+    assert_eq!(work(&[ask(vec![Arg::Var(0), second.clone()])]), Some(Work { rows: 4, looked_at: 41 }));
+    assert_eq!(work(&[ask(vec![Arg::Var(0), Arg::Var(0)])]), Some(Work { rows: 4, looked_at: 41 }));
+    assert_eq!(work(&[ask(vec![first.clone(), second.clone()])]), Some(Work { rows: 1, looked_at: 6 }));
+    // A constant that no row has is no work; a batch is the sum of its requests.
+    let none = ask(vec![Arg::Const(constant(99)), Arg::Var(1)]);
+    assert_eq!(work(std::slice::from_ref(&none)), Some(Work::default()));
+    let batch = [none, ask(vec![first, Arg::Var(1)]), ask(vec![Arg::Var(0), second])];
+    assert_eq!(work(&batch), Some(Work { rows: 11, looked_at: 41 }));
+    let elsewhere = Request { pred: Symbol::new("q"), args: vec![], project: vec![] };
+    assert_eq!(work(&[elsewhere]), None);
+
+    let copy = engine.on(Cores::with(3, 1)).unwrap();
+    assert_eq!(copy.device(), "cores");
+    let answers = copy.evaluate(&batch).unwrap();
+    assert_eq!(answers, RowEngine::new(ext).evaluate(&batch).unwrap());
+    assert_eq!(answers[1].rows.len(), 7);
+    assert_eq!(copy.work(&batch), engine.work(&batch));
 }
 
 /// Relation instances made by hand: `hop[V]` holds the pairs that the value `V` stands for

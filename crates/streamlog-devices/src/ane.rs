@@ -38,9 +38,9 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-use streamlog_delta::Multiplier;
 use streamlog_delta::datalog::DENSE_MAX;
 use streamlog_delta::device::Res;
+use streamlog_delta::{Multiplier, Workers};
 
 /// The sizes of the matrices are rounded up to a multiple of this.
 pub const CLASS: usize = 512;
@@ -405,23 +405,24 @@ fn halves(bits: &[u32], n: usize, m: usize) -> Vec<u16> {
     out
 }
 
-/// `f(i, row)` for every row of `data`, rows of `len` elements, on as many threads as the
-/// machine has.
+/// `f(i, row)` for every row of `data`, rows of `len` elements, on the threads of `cores`: a
+/// product converts three matrices, and to start threads for each took longer than to convert
+/// small ones.
 fn rows<T: Send>(data: &mut [T], len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     if len == 0 || data.is_empty() {
         return;
     }
     let count = data.len() / len;
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(count.div_ceil(64)).max(1);
-    let per = count.div_ceil(threads);
-    std::thread::scope(|s| {
-        for (part, chunk) in data.chunks_mut(per * len).enumerate() {
-            let f = &f;
-            s.spawn(move || {
-                for (r, row) in chunk.chunks_mut(len).enumerate() {
-                    f(part * per + r, row);
-                }
-            });
+    let pool = crate::pool::pool();
+    let per = count.div_ceil((pool.threads() + 1).min(count.div_ceil(64)));
+    // Every part takes the next chunk, whichever it is: a chunk knows its rows.
+    let chunks = Mutex::new(data.chunks_mut(per * len).enumerate());
+    pool.run(count.div_ceil(per), &|_| {
+        let next = chunks.lock().unwrap_or_else(PoisonError::into_inner).next();
+        if let Some((part, chunk)) = next {
+            for (r, row) in chunk.chunks_mut(len).enumerate() {
+                f(part * per + r, row);
+            }
         }
     });
 }
@@ -651,6 +652,21 @@ mod tests {
         assert_eq!(&spec[..3], &[0x08, 0x08, 0x12]);
         assert!(spec.windows(7).any(|w| w == b"CoreML7"));
         assert!(spec.windows(6).any(|w| w == b"matmul"));
+    }
+
+    #[test]
+    fn every_row_is_converted_once_with_its_number() {
+        // Counts around the bounds between parts, and rows of one element and of several.
+        for (count, len) in [(0, 3), (1, 3), (63, 1), (64, 2), (65, 2), (129, 3), (1000, 1), (4097, 2)] {
+            let mut data = vec![7usize; count * len];
+            rows(&mut data, len, |i, row| {
+                assert_eq!(row.len(), len);
+                row.iter_mut().for_each(|x| *x = *x * 10_000 + i);
+            });
+            let right = (0..count * len).map(|at| 70_000 + at / len);
+            assert!(data.into_iter().eq(right), "{count} rows of {len}");
+        }
+        rows(&mut [0u8; 0], 0, |_, _| panic!("there is no row"));
     }
 
     #[test]

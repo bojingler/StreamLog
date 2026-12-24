@@ -777,7 +777,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         // as the load does without one.
         (device, Some(root)) => {
             let device = device.as_deref().unwrap_or("cores");
-            if let Err(why) = streamlog_devices::probe(device) {
+            if let Err(why) = streamlog_devices::usable(device) {
                 out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
                 return EX_UNAVAILABLE;
             }
@@ -800,7 +800,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         }
         (None, None) => streamlog_pim::load(prog),
         (Some(device), None) => {
-            if let Err(why) = streamlog_devices::probe(device) {
+            if let Err(why) = streamlog_devices::usable(device) {
                 out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
                 return EX_UNAVAILABLE;
             }

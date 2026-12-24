@@ -55,12 +55,18 @@
 //! on threads of their own, all on the one device. Every component is a least fixpoint of
 //! its own, so the result is the least model whatever the order; only the rounds and the
 //! inferences count per component.
+//!
+//! **On several devices** ([`evaluate_spread`]). A component begins on the device where its
+//! first round would be finished first, and may go on elsewhere after any round
+//! ([`Journey`]): between two rounds it is its relations and their last deltas, which are
+//! the same rows on every device.
 
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
 };
+use crate::pace::{Journey, Pace, Work, soonest};
 use crate::request::tuple_cmp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -730,6 +736,9 @@ pub struct ComponentReport {
     pub preds: Vec<Symbol>,
     pub site: usize,
     pub rounds: Vec<RoundReport>,
+    /// Its moves between sites: after how many rounds, and to which one. `site` is where the
+    /// last round was computed.
+    pub moves: Vec<(usize, usize)>,
     /// The dense plan, if the component took it (A8).
     pub dense: Option<DenseReport>,
 }
@@ -1470,13 +1479,13 @@ pub fn evaluate_within<D: Device>(device: &D, rules: &Rules, limit: usize) -> Re
 }
 
 /// `ext(p)` of the derived predicates, the components spread over several devices (the
-/// composite device `xpu`): of the components that can run at the same time, each goes to
-/// the site where it would be finished first, by the speeds of the sites
-/// ([`Site::speed`]), counting the components already placed there; with equal speeds,
-/// to the sites in turn. A component reads the tables it needs on
-/// its own site; a relation computed on another site is downloaded once and uploaded
-/// there. Every site must be a conforming device: the result is then the same as on any
-/// one of them, rounds and inferences included.
+/// composite device `xpu`): of the components that can run at the same time, each begins on
+/// the site where the rows it reads would be worked through first, by the paces of the sites
+/// ([`Site::pace`]), counting the components already placed there. After each round it stays
+/// or goes on at another site, by the rows of the rounds so far ([`Journey`]). A component
+/// reads the tables it needs on its own site; a relation computed on another site is
+/// downloaded and uploaded there. Every site must be a conforming device: the result is then
+/// the same as on any one of them, rounds and inferences included.
 pub fn evaluate_spread(sites: &[Site<'_>], rules: &Rules) -> Res<Evaluation> {
     evaluate_spread_within(sites, rules, MAX_ROWS)
 }
@@ -1585,8 +1594,11 @@ pub fn evaluate_placed(
                 .collect()
         })
         .collect();
-    // The site that computed each derived predicate.
+    // The site that computed each derived predicate, and the rows of every relation that is
+    // complete.
     let mut owner: BTreeMap<Symbol, usize> = BTreeMap::new();
+    let mut rows_of: BTreeMap<&Symbol, usize> =
+        rules.tables.keys().filter_map(|p| Some((p, host.get(p)?.rows))).collect();
 
     // Every component whose dependencies are complete, all at the same time; then the ones
     // that this completes, and so on.
@@ -1601,53 +1613,60 @@ pub fn evaluate_placed(
     }
     let mut ready: Vec<usize> = (0..components.len()).filter(|c| waiting[*c] == 0).collect();
     while !ready.is_empty() {
-        // Each component's site, and on it the tables it reads.
-        let speeds: Vec<f64> = sites.iter().map(|s| s.1).collect();
-        let mut loads = vec![0; sites.len()];
-        let placed: Vec<usize> = ready
+        // Where each component begins, by the rows it reads, and on that site the tables it
+        // reads.
+        let mut ahead = vec![0.0; sites.len()];
+        let begin: Vec<Begin> = ready
             .iter()
-            .map(|_| {
-                let s = crate::engine::earliest(&loads, &speeds, 1);
-                loads[s] += 1;
-                s
+            .map(|c| {
+                let rows = |p: &Symbol| rows_of.get(p).copied().unwrap_or(0);
+                let elements = |p: &Symbol| rows(p) * (1 + rules.arity[p]);
+                let work = Work::rows(reads[*c].iter().map(|p| rows(p)).sum::<usize>().max(1));
+                let site = soonest(sites.iter().zip(&ahead).map(|(site, ahead)| {
+                    let missing = reads[*c].iter().filter(|p| !site.0.holds(p)).map(|p| elements(p)).sum();
+                    site.1.finish(work, *ahead) + site.1.carries(missing)
+                }));
+                ahead[site] += sites[site].1.alone(work);
+                Begin { site, rows: work.rows, read: reads[*c].iter().map(|p| elements(p)).sum() }
             })
             .collect();
-        let site = |k: usize| &sites[placed[k]].0;
-        for (k, c) in ready.iter().enumerate() {
+        for (c, Begin { site: s, .. }) in ready.iter().zip(&begin) {
             for &p in &reads[*c] {
-                if site(k).holds(p) {
-                    continue;
+                if let Some(o) = owner.get(p)
+                    && s != o
+                    && !host.contains_key(p)
+                {
+                    host.insert(p.clone(), Arc::new(sites[*o].0.download(p)?));
                 }
-                let table = match (host.get(p), owner.get(p)) {
-                    (Some(table), _) => table.clone(),
-                    (None, Some(o)) => {
-                        let table = Arc::new(sites[*o].0.download(p)?);
-                        host.insert(p.clone(), table.clone());
-                        table
-                    }
-                    // Neither a table nor computed: the component reports it.
-                    (None, None) => continue,
-                };
-                site(k).upload(p, &table)?;
+                if let Some(table) = host.get(p)
+                    && !sites[*s].0.holds(p)
+                {
+                    sites[*s].0.upload(p, table)?;
+                }
             }
         }
         let results = concurrently(ready.len(), |k| {
             let c = ready[k];
-            site(k).component(limit, rules, &own[c], &reads[c], &components[c].preds, dense)
+            let job =
+                Job { limit, rules, own: &own[c], reads: &reads[c], preds: &components[c].preds, dense };
+            travel(sites, &begin[k], &job, &host, &owner)
         });
         // The first failure, in the order of the components: the same whatever the threads.
         let mut next = Vec::new();
-        for (k, (c, result)) in ready.iter().zip(results).enumerate() {
-            let (r, i, report, dense) = result?;
+        for (c, result) in ready.iter().zip(results) {
+            let (site, moves, (r, i, report, dense)) = result?;
             for p in &components[*c].preds {
-                owner.insert(p.clone(), placed[k]);
+                owner.insert(p.clone(), site);
+                let added = report.iter().flat_map(|r| &r.added).filter(|(q, _)| q == p);
+                rows_of.insert(p, added.map(|(_, rows)| rows).sum());
             }
             rounds += r;
             inferences += i;
             reports.push(ComponentReport {
                 preds: components[*c].preds.clone(),
-                site: placed[k],
+                site,
                 rounds: report,
+                moves,
                 dense,
             });
             for d in &dependents[*c] {
@@ -1751,33 +1770,109 @@ trait Place: Sync {
     fn holds(&self, p: &Symbol) -> bool;
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()>;
     fn download(&self, p: &Symbol) -> Res<Coded>;
-    /// Evaluates a component, given its rules and the relations outside it that they read,
-    /// on the tables held here, and keeps its relations here.
-    fn component(
-        &self,
-        limit: usize,
-        rules: &Rules,
-        own: &[&Compiled],
-        reads: &BTreeSet<&Symbol>,
-        preds: &[Symbol],
-        dense: &[&dyn Multiplier],
-    ) -> Res<(usize, u64, Vec<RoundReport>, Option<DenseReport>)>;
+    /// Evaluates a component on the tables held here, from its beginning or from where it was
+    /// left `between` two rounds, and keeps its relations here if it is finished here.
+    fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>>;
 }
 
-/// A device for [`evaluate_spread`], with the tables that are put on it, and its speed.
-pub struct Site<'d>(Box<dyn Place + 'd>, f64);
+/// A component to evaluate: its rules, the relations outside it that they read, and its
+/// predicates.
+struct Job<'a> {
+    limit: usize,
+    rules: &'a Rules,
+    own: &'a [&'a Compiled],
+    reads: &'a BTreeSet<&'a Symbol>,
+    preds: &'a [Symbol],
+    dense: &'a [&'a dyn Multiplier],
+}
+
+/// Asked after each round that added rows, with the rows its rules derived and the elements
+/// that the component now holds: whether the next round is computed on the same device.
+type Stays<'a> = &'a mut dyn FnMut(usize, usize) -> bool;
+
+/// The moves of a component: after how many rounds, and to which site.
+type Moves = Vec<(usize, usize)>;
+
+/// The rounds and the inferences of a component, what each round did, and its dense plan.
+type Ran = (usize, u64, Vec<RoundReport>, Option<DenseReport>);
+
+/// How an evaluation of a component on one device ended: with its result, or between two
+/// rounds, to go on elsewhere.
+enum Ended<T> {
+    Whole(T),
+    Between(Between),
+}
+
+/// A component between two rounds, on the host.
+struct Between {
+    /// Each predicate with its rows and those that the last round added.
+    relations: Vec<(Symbol, Coded, Coded)>,
+    rounds: usize,
+    inferences: u64,
+    report: Vec<RoundReport>,
+}
+
+/// Where a component begins, and the rows and the elements of the relations it reads.
+struct Begin {
+    site: usize,
+    rows: usize,
+    read: usize,
+}
+
+/// Evaluates a component on one site after the other, as its [`Journey`] leads: the site where
+/// it was finished, its moves, and what it did. The relations it reads come from the host, or
+/// from the site that computed them.
+fn travel(
+    sites: &[Site<'_>],
+    begin: &Begin,
+    job: &Job<'_>,
+    host: &BTreeMap<Symbol, Arc<Coded>>,
+    owner: &BTreeMap<Symbol, usize>,
+) -> Res<(usize, Moves, Ran)> {
+    let mut journey = Journey::new(sites.iter().map(|s| &*s.1).collect(), begin.site, begin.rows);
+    let mut between: Option<Between> = None;
+    let mut moves = Moves::new();
+    loop {
+        let at = journey.at();
+        let place = &sites[at].0;
+        for &p in job.reads.iter().filter(|p| !place.holds(p)) {
+            match (host.get(p), owner.get(p)) {
+                (Some(table), _) => place.upload(p, table)?,
+                (None, Some(o)) => place.upload(p, &sites[*o].0.download(p)?)?,
+                // Neither a table nor computed: the component reports it.
+                (None, None) => {}
+            }
+        }
+        // What it reads has to be on the other site too.
+        let mut stays = |rows, held| journey.next(rows, held + begin.read) == at;
+        match place.component(job, between.take(), &mut stays)? {
+            Ended::Whole(ran) => return Ok((at, moves, ran)),
+            Ended::Between(left) => {
+                moves.push((left.rounds, journey.at()));
+                between = Some(left);
+            }
+        }
+    }
+}
+
+/// A device for [`evaluate_spread`], with the tables that are put on it, and its pace.
+pub struct Site<'d>(Box<dyn Place + 'd>, Arc<Pace>);
 
 impl<'d> Site<'d> {
     /// The device, of speed 1.
     pub fn on<D: Device>(device: &'d D) -> Site<'d> {
-        Site(Box::new(Held { device, tables: Mutex::new(BTreeMap::new()) }), 1.0)
+        Site(Box::new(Held { device, tables: Mutex::new(BTreeMap::new()) }), Arc::new(Pace::of_speed(1.0)))
+    }
+
+    /// The same site, whose rounds take what `pace` says.
+    pub fn pace(self, pace: Arc<Pace>) -> Site<'d> {
+        Site(self.0, pace)
     }
 
     /// The same site, doing `speed` units of work in the time a site of speed 1 does one.
     /// A speed that is not a positive number counts as the smallest positive one.
     pub fn speed(self, speed: f64) -> Site<'d> {
-        let speed = if speed.is_finite() && speed > 0.0 { speed } else { f64::MIN_POSITIVE };
-        Site(self.0, speed)
+        self.pace(Arc::new(Pace::of_speed(speed)))
     }
 }
 
@@ -1809,25 +1904,20 @@ impl<D: Device> Place for Held<'_, D> {
         Ok(Coded { data, rows: t.rows, cols: t.cols })
     }
 
-    fn component(
-        &self,
-        limit: usize,
-        rules: &Rules,
-        own: &[&Compiled],
-        reads: &BTreeSet<&Symbol>,
-        preds: &[Symbol],
-        dense: &[&dyn Multiplier],
-    ) -> Res<(usize, u64, Vec<RoundReport>, Option<DenseReport>)> {
+    fn component(&self, job: &Job<'_>, between: Option<Between>, stays: Stays<'_>) -> Res<Ended<Ran>> {
         // The relations it reads are complete, and the lock is not held while it runs. Only
         // those are taken: all the tables held here would make a chain quadratic.
         let known: BTreeMap<Symbol, Table<D>> = {
             let tables = self.tables();
-            reads.iter().filter_map(|&p| Some((p.clone(), tables.get(p)?.clone()))).collect()
+            job.reads.iter().filter_map(|&p| Some((p.clone(), tables.get(p)?.clone()))).collect()
         };
-        let (relations, rounds, inferences, report, dense) =
-            component(self.device, limit, rules, own, &known, preds, dense)?;
-        self.tables().extend(relations);
-        Ok((rounds, inferences, report, dense))
+        Ok(match component(self.device, job, &known, between, stays)? {
+            Ended::Whole((relations, rounds, inferences, report, dense)) => {
+                self.tables().extend(relations);
+                Ended::Whole((rounds, inferences, report, dense))
+            }
+            Ended::Between(left) => Ended::Between(left),
+        })
     }
 }
 
@@ -1922,21 +2012,22 @@ fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
 type Evaluated<D> = (Vec<(Symbol, Table<D>)>, usize, u64, Vec<RoundReport>, Option<DenseReport>);
 
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
-/// `known` has the tables and the relations of every component it depends on, complete.
+/// `known` has the tables and the relations of every component it depends on, complete. It
+/// goes on from `between`, if that is given, until it is finished or not to stay here.
 fn component<D: Device>(
     device: &D,
-    limit: usize,
-    rules: &Rules,
-    own: &[&Compiled],
+    job: &Job<'_>,
     known: &BTreeMap<Symbol, Table<D>>,
-    preds: &[Symbol],
-    placed: &[&dyn Multiplier],
-) -> Res<Evaluated<D>> {
+    between: Option<Between>,
+    stays: Stays<'_>,
+) -> Res<Ended<Evaluated<D>>> {
+    let Job { limit, rules, own, preds, dense: placed, .. } = *job;
     if rules.dense != Dense::Never
+        && between.is_none()
         && let [p] = preds
         && let Some(done) = dense(device, limit, rules, own, known, p, placed)?
     {
-        return Ok(done);
+        return Ok(Ended::Whole(done));
     }
     let mut run = Evaluator { device, limit, inferences: 0 };
     let empty = |p: &Symbol| -> Res<Table<D>> {
@@ -1951,6 +2042,16 @@ fn component<D: Device>(
 
     let mut rounds = 0;
     let mut report = Vec::new();
+    if let Some(left) = between {
+        let here = |t: Coded| -> Res<Table<D>> {
+            Ok(Table { data: Arc::new(device.upload(&t.data)?), rows: t.rows, cols: t.cols })
+        };
+        for (p, rows, added) in left.relations {
+            full.insert(p.clone(), here(rows)?);
+            delta.insert(p, here(added)?);
+        }
+        (rounds, report, run.inferences) = (left.rounds, left.report, left.inferences);
+    }
     loop {
         let started = std::time::Instant::now();
         let inferences_before = run.inferences;
@@ -2026,8 +2127,19 @@ fn component<D: Device>(
             }
         }
         delta = next;
+        let held = full.values().chain(delta.values()).map(|t| t.rows * t.cols).sum();
+        if !stays((run.inferences - inferences_before) as usize, held) {
+            let fetched = |t: &Table<D>| -> Res<Coded> {
+                Ok(Coded { data: device.download(&t.data, t.rows * t.cols)?, rows: t.rows, cols: t.cols })
+            };
+            let relations = preds
+                .iter()
+                .map(|p| Ok((p.clone(), fetched(&full[p])?, fetched(&delta[p])?)))
+                .collect::<Res<_>>()?;
+            return Ok(Ended::Between(Between { relations, rounds, inferences: run.inferences, report }));
+        }
     }
-    Ok((full.into_iter().collect(), rounds, run.inferences, report, None))
+    Ok(Ended::Whole((full.into_iter().collect(), rounds, run.inferences, report, None)))
 }
 
 /// A recursive rule of a dense component, by the product it adds each round.

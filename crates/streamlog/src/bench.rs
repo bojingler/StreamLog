@@ -756,16 +756,31 @@ fn in_flight(engine: &dyn Engine, batches: &[Vec<Request>], n: usize) -> Result<
     Ok(all.into_iter().flat_map(|(_, counts)| counts).collect())
 }
 
-/// The speeds of the members of `xpu`, measured now if `xpu` is to be measured, so that
-/// their measurement is not in the time of its first run.
-fn xpu_speeds(options: &Options) {
-    if devices(options).iter().any(|d| d == "xpu") {
-        let (speeds, seconds) = streamlog_devices::xpu_calibration();
-        let shown: Vec<String> = speeds.iter().map(|(m, s)| format!("{m} {s:.3}")).collect();
+/// What rounds and batches take on the members of `xpu`, measured now if `xpu` is to be
+/// measured, so that their measurement is not in the time of its first run.
+fn xpu_fits(options: &Options) {
+    if !devices(options).iter().any(|d| d == "xpu") {
+        return;
+    }
+    for (what, fit) in
+        [("a round", streamlog_devices::xpu_rounds()), ("a batch", streamlog_devices::xpu_batches())]
+    {
+        let sizes: Vec<String> = fit
+            .members
+            .first()
+            .map_or(&[][..], |m| &m.points)
+            .iter()
+            .map(|(rows, _)| grouped(*rows as u64))
+            .collect();
         println!(
-            "xpu: the speeds of its members, relative to cores: {}; measured in {seconds:.3} s",
-            shown.join(", ")
+            "xpu: milliseconds of {what} of {} rows on its members; measured in {:.3} s",
+            sizes.join(", "),
+            fit.seconds
         );
+        for member in &fit.members {
+            let took: Vec<String> = member.points.iter().map(|(_, s)| format!("{:>9.3}", s * 1e3)).collect();
+            println!("  {:<8} {}", member.name, took.join(" "));
+        }
     }
 }
 
@@ -786,7 +801,7 @@ pub fn bench(options: &Options) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    xpu_speeds(options);
+    xpu_fits(options);
     for part in [top_down, or_parallel, arithmetic, bottom_up, batches] {
         if let Err(why) = part(options) {
             eprintln!("streamlog: bench: {why}");

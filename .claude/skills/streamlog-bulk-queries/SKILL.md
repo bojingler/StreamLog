@@ -250,7 +250,7 @@ the batches.
 | `opencl` | OpenCL GPUs |
 | `cuda`, `cuda:1`, … | NVIDIA GPUs, through the driver and its run-time compiler NVRTC, one device per GPU (`cuda` is the first); conforming on an RTX 4090 under Linux and on two RTX 5090 under Windows 11. On Windows it needs the CUDA toolkit for NVRTC (found through `CUDA_PATH`), and `opencl` needs only the driver |
 | `ane` | on a Mac with Apple silicon (macOS 14.4 or later): `cores`, with the products of a dense closure on the Neural Engine through Core ML |
-| `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, by speeds it measures when it starts (about a second); the batch record names that device. Where the GPUs are much slower than the CPU's cores, it behaves like `cores`: on the development machine (Apple M4 Max) it was timed exactly as fast as `cores`, so choose `cores` there; `xpu` can help only on a machine whose GPU is near the CPU's cores in speed |
+| `xpu` | every conforming device at once: each batch goes, whole, to the device that would finish it first, and a large `ext(p)` moves to a GPU, and back, between its rounds when that pays; the batch record names the device. It measures its devices once, in under a second, and only when there is enough work for a GPU; a small program runs on `cores` and starts as fast as there. On a machine whose best device you do not know, `xpu` is a good choice; the best single device can still be somewhat faster |
 
 A device that this machine does not have ends the command with status 69 before the run
 starts. A device that fails during the run is made up for on the CPU, with a diagnostic
@@ -277,8 +277,9 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   5090 under Windows, `cuda` was the fastest from 5.1 million rows on (0.69 s against 1.17
   s on `cores`), and no faster than `cores` at 0.8 million. A second GPU does not speed up
   one closure: `cuda:1` helps only where there are independent batches or components.
-  `xpu` does not see where a GPU pays yet (it measures its members on one small batch and
-  sends most batches to `cores`), so on such machines name `--device cuda` yourself. Measure your own program:
+  `xpu` finds out where a GPU pays, by itself, for closures and batches; queries on sets that
+  tasks hold (relation instances) it leaves to `cores`, so if those are large and there is an
+  NVIDIA GPU, name `--device cuda` yourself. Measure your own program:
   `time streamlog run prog.kl1 --device metal` against `--device cores` and
   `--device cpu`. `streamlog bench` measures the engines on synthetic programs only.
 - Many small `@gpu all` queries gain from larger batches; a single query gains nothing

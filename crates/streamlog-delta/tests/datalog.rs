@@ -357,22 +357,6 @@ fn negated_atoms_are_anti_joins_on_complete_strata() {
 }
 
 #[test]
-fn work_goes_where_it_would_be_finished_first() {
-    use streamlog_delta::engine::earliest;
-    // Equal speeds and loads: the devices in turn.
-    assert_eq!(earliest(&[0, 0, 0], &[1.0, 1.0, 1.0], 1), 0);
-    assert_eq!(earliest(&[1, 0, 0], &[1.0, 1.0, 1.0], 1), 1);
-    assert_eq!(earliest(&[1, 1, 0], &[1.0, 1.0, 1.0], 1), 2);
-    // A device ten times slower gets work only once the fast one has ten units more.
-    assert_eq!(earliest(&[8, 0], &[1.0, 0.1], 1), 0, "9 against 10");
-    assert_eq!(earliest(&[9, 0], &[1.0, 0.1], 1), 0, "10 against 10: the first of equals");
-    assert_eq!(earliest(&[10, 0], &[1.0, 0.1], 1), 1, "11 against 10");
-    assert_eq!(earliest(&[0, 0], &[1.0, 0.1], 256), 0);
-    // A faster second device takes the work at once.
-    assert_eq!(earliest(&[0, 0], &[1.0, 2.0], 1), 1);
-}
-
-#[test]
 fn tests_select_by_the_canonical_order_and_bind_nothing() {
     // edge: 0 → 1, 1 → 0, 1 → 2, 2 → 2.
     let lt = |a, b| atom("ord::lt", &[a, b]);

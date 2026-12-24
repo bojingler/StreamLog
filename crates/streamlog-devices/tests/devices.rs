@@ -2,11 +2,14 @@
 //! be opened is reported and skipped: whether a machine has a GPU is not a property of
 //! the code. A device that opens must pass.
 
-use streamlog_delta::conformance::{self, Rng};
-use streamlog_delta::datalog;
-use streamlog_delta::{Cores, Cpu};
+use std::sync::Arc;
+use streamlog_core::Symbol;
+use streamlog_delta::conformance::{self, Rng, constant};
+use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
+use streamlog_delta::{Cores, Cpu, Pace, Work};
 use streamlog_devices::{
-    NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, xpu_dense, xpu_members,
+    Measured, NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, usable, xpu_batches,
+    xpu_dense, xpu_extensions, xpu_members, xpu_rounds,
 };
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
@@ -112,13 +115,19 @@ fn every_cuda_gpu_is_a_device_of_its_own() {
 }
 
 /// `xpu`: the check runs on each member, and `ext(p)` with its components spread over the
-/// members (the GPUs of this machine included) is the result of `cpu` on generated rules,
-/// rounds and inferences included.
+/// members (the GPUs of this machine included), and moving between them after their rounds, is
+/// the result of `cpu` on generated rules, rounds and inferences included.
 #[test]
 fn xpu_conforms_and_spreads_ext_over_its_members() {
     let members = xpu_members();
     assert_eq!(members[0], "cores");
     eprintln!("`xpu`: members {members:?}");
+    // OpenCL is a member only for a GPU that no other member has.
+    if let Ok(opencl) = probe("opencl") {
+        let others = ["metal"].into_iter().chain(cuda_devices());
+        let again = others.filter_map(|name| probe(name).ok()).any(|gpu| gpu == opencl);
+        assert_eq!(members.contains(&"opencl"), !again, "{opencl}");
+    }
     let dense = xpu_dense();
     eprintln!("`xpu`: dense rounds on the first of {dense:?}");
     assert_eq!(dense.last(), Some(&"cores"));
@@ -127,33 +136,94 @@ fn xpu_conforms_and_spreads_ext_over_its_members() {
         Ok(n) => assert_eq!(n, 50 * checked),
         Err(difference) => panic!("`xpu` does not conform: {difference}"),
     }
+    // Each member has a larger fixed part than the one before it and takes less for a row: the
+    // first is the cheapest for a row or two, the last for many.
+    let paces: Vec<(&str, Arc<Pace>)> = members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            (*m, Arc::new(Pace::measured(&[(0, 2.0 * i as f64), (8, 2.0 * i as f64 + 8.0 / (1 + i) as f64)])))
+        })
+        .collect();
+    let mut ended = vec![0; members.len()];
+    let mut moves = 0;
     for seed in 0..300 {
         let rules = conformance::rules(&mut Rng::new(seed));
         let alone = datalog::evaluate(&Cpu, &rules).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
-        assert_eq!(extensions("xpu", &rules), Ok(alone), "seed {seed}: `xpu` differs from `cpu`\n{rules:?}");
+        assert_eq!(extensions("xpu", &rules).as_ref(), Ok(&alone), "seed {seed}: `xpu` differs from `cpu`");
+        let spread = xpu_extensions(&paces, &rules);
+        assert_eq!(
+            spread,
+            Ok(alone),
+            "seed {seed}: spread over the members it differs from `cpu`\n{rules:?}"
+        );
+        for c in &spread.unwrap().components {
+            ended[c.site] += 1;
+            moves += c.moves.len();
+        }
     }
+    eprintln!("`xpu`: components that ended on each member {ended:?}; {moves} moves");
+    if members.len() > 1 {
+        assert!(ended.iter().all(|n| *n > 0) && moves > 20, "{ended:?}, {moves} moves");
+    }
+}
+
+/// The closure of a random graph.
+fn closure(nodes: usize, edges: usize) -> Rules {
+    let rng = &mut Rng::new(nodes as u64);
+    let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
+    let atom = |p: &Symbol, a, b| Atom::new(p, vec![Slot::Var(a), Slot::Var(b)]);
+    let rows = (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]);
+    Rules {
+        tables: [(edge.clone(), rows.collect())].into(),
+        arity: [(edge.clone(), 2), (path.clone(), 2)].into(),
+        rules: vec![
+            Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] },
+            Rule { head: atom(&path, 0, 2), body: vec![atom(&edge, 0, 1), atom(&path, 1, 2)] },
+        ],
+        ..Rules::default()
+    }
+}
+
+/// What `xpu` measured of its members: a time for every size, and a closure that is too large
+/// to be left to `cores` without a question is the one of `cpu`, wherever its rounds ran.
+#[test]
+fn xpu_measures_its_members_and_computes_a_large_closure() {
+    assert_eq!(usable("xpu"), Ok(()));
+    assert!(usable("abacus").is_err());
+    for (what, fit) in [("rounds", xpu_rounds()), ("batches", xpu_batches())] {
+        let names: Vec<&str> = fit.members.iter().map(|m| m.name).collect();
+        assert_eq!(names, xpu_members(), "{what}: a member could not be measured");
+        for Measured { name, points, pace } in &fit.members {
+            eprintln!("`{name}`, {what}: {points:?}; {:.3} s for all", fit.seconds);
+            assert!(points.len() >= 2 && points.iter().all(|(_, s)| s.is_finite() && *s > 0.0));
+            assert!(points.windows(2).all(|p| p[0].0 < p[1].0));
+            assert!(pace.alone(Work::rows(1 << 24)) > pace.alone(Work::rows(1)));
+            assert!(pace.carries(1 << 20) > 0.0);
+        }
+    }
+    let rules = closure(300, 750);
+    let alone = datalog::evaluate(&Cpu, &rules).unwrap();
+    assert!(alone.ext.values().any(|rows| rows.len() > 1 << 15));
+    let found = extensions("xpu", &rules).unwrap();
+    assert_eq!(found, alone);
+    eprintln!("`xpu`: the closure of 750 edges moved {:?}", found.components[0].moves);
 }
 
 #[test]
 fn xpu_puts_the_products_of_the_dense_plan_on_the_first_device_of_its_order() {
     // A closure over 300 constants, dense enough that `Dense::Auto` takes the plan.
     let rng = &mut Rng::new(300);
-    let (edge, path) = (streamlog_core::Symbol::new("edge"), streamlog_core::Symbol::new("path"));
-    let mut rules = datalog::Rules::default();
-    let rows = (0..300 * 40)
-        .map(|_| vec![conformance::constant(rng.below(300)), conformance::constant(rng.below(300))]);
+    let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
+    let mut rules = Rules::default();
+    let rows = (0..300 * 40).map(|_| vec![constant(rng.below(300)), constant(rng.below(300))]);
     rules.tables.insert(edge.clone(), rows.collect());
     rules.arity.insert(edge.clone(), 2);
     rules.arity.insert(path.clone(), 2);
-    let atom = |p: &streamlog_core::Symbol, a: usize, b: usize| {
-        datalog::Atom::new(p, vec![datalog::Slot::Var(a), datalog::Slot::Var(b)])
-    };
-    rules.rules.push(datalog::Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
-    rules
-        .rules
-        .push(datalog::Rule { head: atom(&path, 0, 2), body: vec![atom(&path, 0, 1), atom(&edge, 1, 2)] });
-    let expected =
-        datalog::evaluate(&Cpu, &datalog::Rules { dense: datalog::Dense::Never, ..rules.clone() }).unwrap();
+    let atom = |p: &Symbol, a, b| Atom::new(p, vec![Slot::Var(a), Slot::Var(b)]);
+    rules.rules.push(Rule { head: atom(&path, 0, 1), body: vec![atom(&edge, 0, 1)] });
+    rules.rules.push(Rule { head: atom(&path, 0, 2), body: vec![atom(&path, 0, 1), atom(&edge, 1, 2)] });
+    let expected = datalog::evaluate(&Cpu, &Rules { dense: datalog::Dense::Never, ..rules.clone() }).unwrap();
     let found = extensions("xpu", &rules).unwrap();
     assert_eq!(found, expected);
     let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan is taken");

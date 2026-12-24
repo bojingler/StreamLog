@@ -242,8 +242,8 @@ not used.
 device. `xpu` gives them, by a fixed order, to the first of: its GPU members (in their
 order), `ane` if `takes` is true at that size, `cores`
 (`datalog::evaluate_placed`). The report of the component names the device
-(`DenseReport`, shown by `streamlog plan`). Placement by measured cost comes with the
-optimizations of the beta period.
+(`DenseReport`, shown by `streamlog plan`). The costs that `xpu` measures of its members (see
+*`xpu`* below) do not change this order.
 The first timed runs (2026-12-18, CHANGELOG 0.3.27 and 0.3.28) support the order where
 the time is seconds: the GPU was the fastest from 4096 constants on, on the M4 Max and with
 CUDA on an RTX 4090. Below, it depends on the machine: on the M4 Max `cores` was faster up
@@ -445,35 +445,49 @@ column-wise outputs, a misplaced odd run in the merge, a run of equal rows one s
 `rows` is no device: it is the definition of an answer over rows of terms, and can be
 named wherever a device can, as a reference.
 
-**`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. It holds
-an engine on each member and gives every batch, whole, to one of them: the member, of
-`cores`, `metal`, `opencl` and each CUDA GPU (those this machine has), on which it would be
-finished first,
-by the member's speed and the requests already in flight there
-(`streamlog_delta::engine::earliest`). The speeds are measured once per process, when
-`xpu` is first used: `ext(p)` of a closure of 100 nodes and 250 edges, timed on each member
-against `cores` (`xpu_calibration`; about 1 s on the development machine, where it gave
-Metal 0.006 and OpenCL 0.005 of the speed of `cores`). That size understates a GPU on large
-relations, where Metal reached a quarter of `cores`; on this machine `xpu` therefore sends
-its work to `cores` unless `cores` is far behind. A batch is never split, since the batch record names one
-device per physical evaluation (§5.1), and the record names the member, never `xpu`
-(`Engine::evaluate_on`). Every member is a conforming device, so no answer depends on the
-route. A member that fails is made up for like any
-device: the batch is evaluated again on `cpu`, with a diagnostic. How it is tested: `device
-check xpu` runs item 1 on every member; `conform --device xpu` accepts any member in the
-record; and the generated programs run with the members in turn (each member evaluated
-batches: 181, 165 and 154 of them in the first run) and with a member that fails on every
-batch. At load, `xpu` computes `ext(p)` with the components spread over its members
-(`datalog::evaluate_spread`): each of the components that can run at the same time goes
-to the member where it would be finished first, by the same speeds, counting each
-component as one unit of work (with equal speeds: the members in turn). Tables are per device, so each member keeps the
-tables its components read: a base table is uploaded from the host, and a relation
-computed on another member is downloaded from there once and uploaded. With one member
-this is exactly the evaluation on that device. Tested against `cpu` on generated rules,
-spread over `cpu`, `cores` and `host` and over the members of `xpu`; with a second site that
-reverses every download, the result differs in 16 of 300 generated rule sets (those with
-components that run at the same time), so the second site does compute; given a speed of
-0.01, the same faulty site gets no component and every result is right.
+**`xpu`** (`crates/streamlog-devices/src/xpu.rs`) has no primitives of its own. Its members are
+`cores`, `metal`, each CUDA GPU, and `opencl` if its GPU is none of those (two members on one
+GPU would only wait for each other). It gives every batch, whole, to one of them, and the
+components of `ext(p)`, round by round, to several.
+
+*What work costs* (`streamlog_delta::pace`). A GPU asks a fixed price for every launch and then
+takes little for each row; the cores ask nothing and take more for each row. So every member
+has two curves of seconds by rows, one for the rounds of `ext(p)` and one for batches, each
+measured at three sizes with straight lines between them (`xpu_rounds`, `xpu_batches`; a row
+that a batch only looks at has a price of its own). They are measured once per process, and
+only when there is work that could pay on a GPU: on the machines measured a curve of all
+members took 0.2 to 0.5 s, and `streamlog bench --device xpu` prints it. From then on the times of
+the program's own work correct the curves: per class of sizes, by the median of the last five
+ratios of the time taken to the time expected. One time that is far off changes nothing, and a
+member that is passed over 64 times in a row is judged as at the beginning.
+
+*Batches.* `cores` says how much work a batch is (`Engine::work`), and up to 4,096 rows it is
+its own; so is every batch that names a relation instance, which is kept where it was
+computed. A larger batch goes to the member where it would be finished first. A member gets the
+extensions, copied as `cores` has coded them, once the batches that it did not get would have
+saved as much time there as the copy takes. A batch is never split, since the batch record names
+one device per physical evaluation (§5.1), and the record names the member, never `xpu`
+(`Engine::evaluate_on`). A member that fails is made up for like any device: the batch is
+evaluated again on `cpu`, with a diagnostic; `xpu` gives that member no more batches.
+
+*`ext(p)`* (`datalog::evaluate_spread`). An evaluation whose tables and rounds stay within
+16,384 rows is done by `cores` alone. Otherwise each of the components that can run at the
+same time begins on the member where the rows it reads would be worked through first. How large
+its rounds become is not known before they are computed, so after each round it stays or goes on
+at another member (`Journey`): it moves once what the other member would have saved is more than
+the move costs. Between two rounds a component is its relations and their last deltas, the same
+rows on every device, so rounds and inferences do not depend on the moves. The report of a
+component names them (`ComponentReport::moves`). A base table is uploaded from the host, and a
+relation computed on another member is downloaded from there and uploaded.
+
+Every member is a conforming device, so no answer depends on the route; what depends on times is
+where work is done. How it is tested: `device check xpu` runs item 1 on every member; `conform
+--device xpu` accepts any member in the record; the generated programs run with the members in
+turn and with a member that fails on every batch. `ext(p)` is compared with `cpu` on generated
+rules, with fixed curves under which components move there and back between `cpu` and `cores`
+and between the members of `xpu`. With a second site that reverses every download the result is
+wrong in more than a quarter of 1,200 generated rule sets, so the second site does compute; given
+a speed of 0.0001, the same faulty site gets no component and every result is right.
 
 `xpu` is a device chosen when a program is run (`--device xpu`), and not a keyword such as
 `@xpu all`. `@gpu` changes no result (Theorem 4(a)): it marks a query as a bulk query, and

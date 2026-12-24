@@ -29,6 +29,7 @@
 use crate::datalog;
 use crate::device::{ANY, CONST, Device, HEAD, NONE, SAME};
 use crate::engine::{Computed, Engine, Instances, Kept, Rows, instance_of};
+use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -195,6 +196,18 @@ impl<D: Device> ColumnEngine<D> {
             computes_instances: false,
             computed: [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)],
             max_pairs: MAX_PAIRS,
+        })
+    }
+
+    /// An engine on another device over the same extensions, as this one has coded them: to
+    /// code them again takes far longer than to copy them.
+    pub fn on<E: Device>(&self, device: E) -> Result<ColumnEngine<E>, String> {
+        let elements = self.load.relations.values().map(|r| r.rows * r.arity).sum();
+        let buffer = device.upload(&self.device.download(&self.load.buffer, elements)?)?;
+        let (dictionary, relations) = (self.load.dictionary.clone(), self.load.relations.clone());
+        Ok(ColumnEngine {
+            load: Store { dictionary, relations, buffer },
+            ..ColumnEngine::new(device, &BTreeMap::new())?
         })
     }
 
@@ -472,6 +485,28 @@ impl<D: Device> Engine for ColumnEngine<D> {
             }
         }
         Ok(answers)
+    }
+
+    /// The rows that the requests look at, those of a range if the first argument is a
+    /// constant; of them, each further condition is expected to leave one in as many as there
+    /// are constants.
+    fn work(&self, batch: &[Request]) -> Option<Work> {
+        if !batch.iter().all(|request| self.load.relations.contains_key(&request.pred)) {
+            return None;
+        }
+        let mut work = Work::default();
+        for plan in self.plans(batch).ok()? {
+            for (head, sent) in plan.data[1..].chunks(HEAD).zip(&plan.sent) {
+                let looked_at = head[2] as usize;
+                let further = batch[sent.slot].args.iter().enumerate().skip(1);
+                let conditions = further.filter(|(j, arg)| !matches!(arg, Arg::Var(k) if k == j)).count();
+                let rows =
+                    (0..conditions).fold(looked_at, |rows, _| rows / self.load.dictionary.len()).max(1);
+                work.rows += rows;
+                work.looked_at += looked_at - rows;
+            }
+        }
+        Some(work)
     }
 
     fn instances_computed(&self) -> Computed {

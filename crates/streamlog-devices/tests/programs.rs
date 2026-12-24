@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Program};
-use streamlog_delta::{Answer, Computed, Engine, Request};
-use streamlog_devices::xpu::{Route, Xpu};
+use streamlog_delta::{Answer, Computed, Engine, Pace, Request};
+use streamlog_devices::xpu::{Member, Route, Xpu};
 use streamlog_devices::{engine, extensions, probe, xpu_engine, xpu_members};
 use streamlog_gen::{Eligible, Rng, eligible, eligible_v012};
 use streamlog_harness::{Shape, SharedLog, check_record, run_default};
@@ -341,8 +341,9 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
         // A failing member first, then `cores`.
         let cores =
             engine("cores", &code.extensions(), code.instances()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let member = |engine: Arc<dyn Engine>| Member::new(engine, Arc::new(Pace::of_speed(1.0)));
         let broken =
-            Xpu::new(vec![(Arc::new(Failing), 1.0), (cores, 1.0)], Route::Each).expect("two members");
+            Xpu::new(vec![member(Arc::new(Failing)), member(cores)], Route::Each).expect("two members");
         let machine = Pim::start(code.clone(), config(Arc::new(broken)));
         loop {
             match machine.next_event(WATCHDOG) {

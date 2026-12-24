@@ -244,10 +244,11 @@ derive).
   CUDA is the fastest device under Linux (0.136 s) and no faster than `cores` under Windows.
 - On the M4 Max the GPU loses to the cores at every size, Metal by 6 to 15 times.
 - A second GPU does not help a single closure: one relation is one component of the rules,
-  evaluated on one device. `xpu` measures its members on a small relation and rates CUDA
-  at 0.06 to 0.13 of `cores`, so it sends its work to `cores` even where CUDA would be
-  faster: 1.20 s at five million rows under Windows against 0.69 s on CUDA alone. Where
-  `cores` is the fastest, as on the M4 Max, `xpu` is as fast as it.
+  evaluated on one device at a time. `xpu` rated its members on a small relation then and
+  sent its work to `cores` even where CUDA would be faster: 1.20 s at five million rows
+  under Windows against 0.69 s on CUDA alone. It now knows what work costs by its size, and
+  a closure moves between its rounds to the device that pays (CHANGELOG, *Unreleased*; to be
+  timed).
 - `cpu` is the reference device, sequential and plain: "faster than `cpu`" is a low bar.
 
 **Batches**: 64 batches of 256 requests `path(k, y)` against `ext(path)`, four at a time. In
@@ -490,7 +491,7 @@ same.
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC); `cuda:1`, `cuda:2`, … on further GPUs |
 | `ane` | On a Mac with Apple silicon: the products of the dense plan on the Neural Engine, through Core ML; everything else as on `cores` |
-| `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, by speeds measured when it starts (about 1 s). On the development machine that is almost always `cores`, and timed exactly as fast as `cores` (see *Speed*), so not the default |
+| `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, and a large `ext(p)` on a GPU for the rounds where that pays; what work costs on each member is measured once there is enough of it for a GPU. Not the default: the best single device can still be somewhat faster |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
 

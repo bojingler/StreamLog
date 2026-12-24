@@ -282,7 +282,7 @@ pub fn test_files(
         collect(Path::new(path), &mut files).map_err(|why| (EX_NOINPUT, why))?;
     }
     if let Some(device) = &options.device {
-        if let Err(why) = streamlog_devices::probe(device) {
+        if let Err(why) = streamlog_devices::usable(device) {
             return Err((EX_UNAVAILABLE, format!("the device `{device}` cannot be used: {why}")));
         }
     }

@@ -4,6 +4,7 @@
 //! Evaluation is not a transition: it produces no event and changes nothing a program can
 //! observe (§5.1, *Staging and commitment*, rule 2).
 
+use crate::pace::Work;
 use crate::request::{Answer, Request, answer};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -26,6 +27,12 @@ pub trait Engine: Send + Sync {
     /// that chooses among several devices per batch names the one it chose.
     fn evaluate_on(&self, batch: &[Request]) -> (String, Result<Vec<Answer>, String>) {
         (self.device().to_string(), self.evaluate(batch))
+    }
+
+    /// How much work the batch is on this engine, if it can say so without evaluating it: not
+    /// for a batch that names a relation instance, whose rows may have to be computed first.
+    fn work(&self, _batch: &[Request]) -> Option<Work> {
+        None
     }
 
     /// How the relation instances (specification v0.12, §3.6) that the engine asked for so
@@ -179,15 +186,6 @@ pub(crate) fn instance_of(
         Some(inputs) => request.at_instance(&inputs).map(Some),
         None => Err(format!("`{}` has no extension: it is not GPU-eligible", request.pred)),
     }
-}
-
-/// Of several devices, the one on which `work` more units would be finished first:
-/// `loads[i]` units are in flight on device `i`, which does `speeds[i]` units in the time
-/// the first does one. The first of equals; with equal speeds and loads, the devices in
-/// turn. Used by `xpu` for batches and by `datalog::evaluate_spread` for components.
-pub fn earliest(loads: &[usize], speeds: &[f64], work: usize) -> usize {
-    let finish = |i: usize| (loads[i] + work) as f64 / speeds[i];
-    (1..loads.len().min(speeds.len())).fold(0, |best, i| if finish(i) < finish(best) { i } else { best })
 }
 
 impl std::fmt::Debug for dyn Engine {
