@@ -494,12 +494,19 @@ impl<L: Launcher> Device for Parallel<L> {
 
     /// One index per element of the result (`sl_product`).
     fn product(&self, a: &L::Buffer, b: &L::Buffer, n: usize) -> Res<L::Buffer> {
+        self.product_of_rows(a, n, b, n)
+    }
+
+    /// An element of the result takes the bits of its own row of `a`, so the grid has as many rows.
+    fn product_of_rows(&self, a: &L::Buffer, rows: usize, b: &L::Buffer, n: usize) -> Res<L::Buffer> {
         let w = n.div_ceil(32);
-        let out = self.0.alloc(n * w)?;
-        if w == 0 {
-            return Ok(out);
+        if rows > n {
+            return Err(format!("product: {rows} rows of a matrix that has {n}"));
         }
-        self.launch(Kernel::Product, n * w, &[n, w], &[a, b], &[&out])?;
+        let out = self.0.alloc(rows * w)?;
+        if rows * w > 0 {
+            self.launch(Kernel::Product, rows * w, &[n, w, rows], &[a, b], &[&out])?;
+        }
         Ok(out)
     }
 }
@@ -507,11 +514,15 @@ impl<L: Launcher> Device for Parallel<L> {
 /// The launcher that runs the kernels in Rust. A fresh buffer is filled with a value that
 /// is no code, no flag and no index, so that a kernel which reads what was never written
 /// does not go unnoticed; and the indices of a grid are visited from the last to the
-/// first, so that no kernel can come to depend on the order.
+/// first, so that no kernel can come to depend on the order. A GPU may run a kernel in whole blocks,
+/// so there are indices above the grid here as well: every kernel must do nothing for them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Host;
 
 const UNWRITTEN: u32 = 0xDEAD_BEEF;
+
+/// The indices that [`Host`] runs together, as a GPU does.
+const RUN_TOGETHER: usize = 64;
 
 impl Launcher for Host {
     type Buffer = RwLock<Vec<u32>>;
@@ -559,7 +570,7 @@ impl Launcher for Host {
                 outputs.iter().map(|b| b.write()).collect::<Result<Vec<_>, _>>().map_err(|_| abandoned())?;
             let ins: Vec<&[u32]> = ins.iter().map(|g| g.as_slice()).collect();
             let mut outs: Vec<&mut [u32]> = outs.iter_mut().map(|g| g.as_mut_slice()).collect();
-            for g in (0..*n as u32).rev() {
+            for g in (0..(n + 1).next_multiple_of(RUN_TOGETHER) as u32).rev() {
                 kernels::host(*kernel, g, parameters, &ins, &mut outs);
             }
         }

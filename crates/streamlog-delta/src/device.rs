@@ -257,6 +257,21 @@ pub trait Device: Send + Sync + 'static {
     /// those of the result are zero (`product_rows`).
     fn product(&self, a: &Self::Buffer, b: &Self::Buffer, n: usize) -> Res<Self::Buffer>;
 
+    /// Some rows of a product: `a` has `rows ≤ n` rows, and so has the result, else as
+    /// [`Device::product`]. A device that has no way of its own adds rows without bits.
+    fn product_of_rows(
+        &self,
+        a: &Self::Buffer,
+        rows: usize,
+        b: &Self::Buffer,
+        n: usize,
+    ) -> Res<Self::Buffer> {
+        let w = n.div_ceil(32);
+        let without = self.upload(&vec![0; n.saturating_sub(rows) * w])?;
+        let whole = self.assemble(&[(a, 0, rows * w), (&without, 0, n.saturating_sub(rows) * w)])?;
+        self.assemble(&[(&self.product(&whole, b, n)?, 0, rows * w)])
+    }
+
     /// How much work a product is here, if the first matrix has `ones` bits, in a measure of the
     /// device's own: to expect from the time of one product what another will take. For every
     /// element of the result the kernel looks at the elements of a row of the first matrix and, for
@@ -513,6 +528,49 @@ pub trait Multiplier: Send + Sync {
 /// The products of a device as a [`Multiplier`]: the matrices uploaded, multiplied there,
 /// the result downloaded.
 pub struct Products<'d, D>(pub &'d D);
+
+/// Several devices of one kind on one product: each computes some of its rows, at the same time as the
+/// others, from the same rows of the first matrix and the whole second one.
+pub struct Together<'d, D> {
+    name: String,
+    devices: Vec<&'d D>,
+}
+
+impl<'d, D: Device> Together<'d, D> {
+    /// These devices, at least one, in this order.
+    pub fn of(devices: Vec<&'d D>) -> Together<'d, D> {
+        assert!(!devices.is_empty(), "a product needs a device");
+        let name = devices.iter().map(|d| d.name()).collect::<Vec<_>>().join(" and ");
+        Together { name, devices }
+    }
+}
+
+impl<D: Device> Multiplier for Together<'_, D> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn work(&self, n: usize, ones: usize) -> f64 {
+        self.devices[0].product_work(n, ones)
+    }
+
+    fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>> {
+        let w = n.div_ceil(32);
+        need("product", a, n * w)?;
+        need("product", b, n * w)?;
+        // Whole rows for each: `n = 0` has none, and few rows not one for every device.
+        let size = n.div_ceil(self.devices.len()).max(1) * w.max(1);
+        let parts = streamlog_core::threads::at_once(
+            a[..n * w].chunks(size).zip(&self.devices),
+            |(a, device)| -> Res<Vec<u32>> {
+                let rows = a.len() / w;
+                let c = device.product_of_rows(&device.upload(a)?, rows, &device.upload(&b[..n * w])?, n)?;
+                device.download(&c, a.len())
+            },
+        );
+        Ok(parts.into_iter().collect::<Res<Vec<_>>>()?.concat())
+    }
+}
 
 impl<D: Device> Multiplier for Products<'_, D> {
     fn name(&self) -> &str {

@@ -39,7 +39,7 @@ use streamlog_delta::conformance::{self, constant};
 use streamlog_delta::datalog::{self, Atom, ComponentReport, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::{
     Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
-    Request, RowEngine, Trials, WithProduct, Work,
+    Request, RowEngine, Together, Trials, WithProduct, Work,
 };
 
 /// The names of the devices, in the order in which they are listed.
@@ -505,6 +505,10 @@ pub fn xpu_extensions(members: &[(&str, Arc<Pace>)], rules: &Rules) -> Result<Ev
             "cores" => dense.push(boxed(Products(&cores))),
             cuda => dense.extend(cudas.iter().filter(|(n, _)| *n == cuda).map(|(_, d)| boxed(Products(d)))),
         }
+    }
+    // Two GPUs of one kind may share a product: one more way, tried like the others.
+    if cudas.len() > 1 {
+        dense.push(boxed(Together::of(cudas.iter().map(|(_, d)| d).collect())));
     }
     let dense: Vec<&dyn Multiplier> = dense.iter().map(|m| m.as_ref()).collect();
     let products = datalog::Multipliers { list: &dense, trials: Some(&PRODUCTS) };

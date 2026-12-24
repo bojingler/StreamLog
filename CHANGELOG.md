@@ -16,7 +16,7 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### Faster (after 1.0.0-beta.3)
+### Faster
 
 - **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
   road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
@@ -28,12 +28,57 @@ the commit message and in this file as it stood at that commit.
   `sg(X, Y) :- up(X, U), sg(U, V), down(V, Y)`, is two products in a row. Over 10,000 constants and 20,000 random pairs (63
   million rows, 255 million inferences) the whole program took 0.8 to 1.0 s instead of 3.8 to 4.0 on `cores` of an M4 Max, and
   5 GiB of memory instead of 13.
+- **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
+  than on one of them.
 
-Version `1.0.0-beta.3` (2026-12-24) changes nothing in the language: every program means what it meant. It is about speed
-and memory, and mends three faults. One thing may be noticed: a program with more than one possible trace may show another one
-as a rule (*A worker takes the newest of its tasks next*, below).
+## [1.0.0-beta.3] - 2026-12-25
 
-### Faster (1.0.0-beta.3)
+The second published beta, with the pushes `1.0.0-beta.2` and `1.0.0-beta.3`. **Nothing changes in the language**: every
+program means what it meant. It is about speed and memory, mends faults, one of which cut off what a program had sent, and
+brings what the evaluation of the skills and the guide for newcomers had found missing in the tools and in the library. One
+thing may be noticed: a program with more than one possible trace may show another one as a rule (*A worker takes the
+newest of its tasks next*, below).
+
+Implements StreamLog Formal Specification v0.13.12, as every beta does.
+
+### Added
+
+- **A library module for text, `textkit`** (`include textkit`): split, join, find, replace, cut, trim, lines,
+  words, and the numbers of the characters as a list, 14 predicates, each held to its answers in
+  `lib/tests/textkit.kl1` and compared with Python on 4,000 random cases. They halve a text before they walk it,
+  because `string::code` and `string::slice` count from its front at each call: a walk of one's own along a
+  text of a million characters took time with the square of its length. New names only: no program changes.
+- **`check` tells every error of the text and of names at once**, in all files of the program, where it
+  stopped at the first one before (`docs/syntax.md`, *Diagnostics*). After an error the reading goes on with
+  the next item. What may only follow from another error is not told: a declaration that could not be read
+  silences what uses it. The command line prints the first 20 errors and says how many more there are; the
+  tools of `streamlog mcp` return all. Tested by breaking the accepted programs of this repository at random:
+  in 125,441 broken items and 39,435 misspelt words every error stood in a broken place, and every item broken
+  by a stray token had one. The programs accepted are the same.
+- **`streamlog test` looks for rare deadlocks itself.** When the runs of a file pass, the reference machine
+  explores its other runs, up to 5,000 states (`--explore <n>`, 0 for none), and the file fails if one of them
+  shows a trace that is not allowed, a deadlock among them, or never ends; a deadlock comes with a shortest way
+  to it. The line of a file that passes says whether every run was explored. No file of this repository
+  fails by it; most take less than a second longer.
+- **`streamlog explain` answers queries with relation arguments**: `explain agent.kl1 'refusal({pair("alice",
+  "ops")}, "alice", "db", R)'` was refused, because a derivation could not name the set. Each relation
+  instance (§3.6) is now derived as a predicate of its own, and shown with its sets.
+- **A grant for a single file**: `--allow-read notes.txt` and `--allow-write out.txt` grant that file and nothing
+  beside it. They were refused, since a grant was a directory. A file to write need not exist yet.
+- **Tests for programs that use the clock, files or the network.** Lines `% host-…:` in a program file say
+  what its host is in `streamlog test`: the clock, arguments, variables, the seed, files before and after the
+  run, clients of its listeners and servers it connects to (`docs/syntax.md`, *The host of a test*). The clock
+  goes to the next timer when everything waits, so a limit of an hour is tested at once. The exploration
+  follows the host too. Before, the replies had to be written out as input lines, and a server could not be
+  tested this way at all. A test holds the described host to what real files and a real client answer.
+  `examples/workflow.kl1`, `examples/kv-server.kl1` and the analysis server have such lines now. A file without
+  them behaves as before.
+- **Proofs: Theorems 4 and 5 and Corollary 1.1 on the hypotheses of §4 alone**, and the extension of a
+  predicate is reached after finitely many rounds. The hypotheses that stood in for these steps are gone. The Lean
+  build has 222 jobs and 9,109 constants (4,501 theorems), on the three standard axioms only. What remains
+  open is named in `proofs/README.md`.
+
+### Faster
 
 Most of the optimizations of the beta period (ROADMAP, *The beta period*). The times are from runs beside other work, old
 and new in turn: hints, until the timed runs on each machine. Counts are instructions on one worker of an M4 Max, the
@@ -169,60 +214,6 @@ same input and output; they are no times.
 - **The memory limit costs less.** Since `0.3.38` every allocation and release looked at two values of its thread; it
   is one now. The queens need 8 % fewer instructions, the ring 6 %, and the tree of tasks 11 % with both changes.
 
-### Fixed (1.0.0-beta.3)
-
-- **`streamlog plan` and `run --bulk-report` count the whole time of a round.** They left out the time for adding the new
-  rows to the relation, which with many rounds is half of the evaluation or more.
-- **Rust 1.85 is enough to build StreamLog, as the README says.** Since `0.1.0` the sources used conditions that only Rust 1.88
-  has, so that with 1.85 to 1.87, which some Linux distributions ship, no version up to `1.0.0-beta.2` can be built.
-  CI builds with the oldest promised version from now on.
-- **What a program sent still arrives when it lets go of a connection, also to a slow reader.** `docs/syntax.md` says so, but
-  the rest was cut off a second after the connection was let go of, and half a second after the end of the program, while the
-  other side was still reading. That happened after a `send` that had come back with `host::late`, or that nobody waited for. Now it
-  goes on as long as the other side takes something within five seconds, and the program ends when all is sent. A
-  run that is told to end (SIGTERM, Ctrl-C) still ends within half a second. The fault is in every version since `0.4.4`.
-
-Version `1.0.0-beta.2` (2026-12-24) changes nothing in the language: every program means what it meant. It mends
-what the evaluation of the skills and the guide for newcomers had found missing in the tools and in the library, and
-Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.
-
-### Added
-
-- **A library module for text, `textkit`** (`include textkit`): split, join, find, replace, cut, trim, lines,
-  words, and the numbers of the characters as a list, 14 predicates, each held to its answers in
-  `lib/tests/textkit.kl1` and compared with Python on 4,000 random cases. They halve a text before they walk it,
-  because `string::code` and `string::slice` count from its front at each call: a walk of one's own along a
-  text of a million characters took time with the square of its length. New names only: no program changes.
-- **`check` tells every error of the text and of names at once**, in all files of the program, where it
-  stopped at the first one before (`docs/syntax.md`, *Diagnostics*). After an error the reading goes on with
-  the next item. What may only follow from another error is not told: a declaration that could not be read
-  silences what uses it. The command line prints the first 20 errors and says how many more there are; the
-  tools of `streamlog mcp` return all. Tested by breaking the accepted programs of this repository at random:
-  in 125,441 broken items and 39,435 misspelt words every error stood in a broken place, and every item broken
-  by a stray token had one. The programs accepted are the same.
-- **`streamlog test` looks for rare deadlocks itself.** When the runs of a file pass, the reference machine
-  explores its other runs, up to 5,000 states (`--explore <n>`, 0 for none), and the file fails if one of them
-  shows a trace that is not allowed, a deadlock among them, or never ends; a deadlock comes with a shortest way
-  to it. The line of a file that passes says whether every run was explored. No file of this repository
-  fails by it; most take less than a second longer.
-- **`streamlog explain` answers queries with relation arguments**: `explain agent.kl1 'refusal({pair("alice",
-  "ops")}, "alice", "db", R)'` was refused, because a derivation could not name the set. Each relation
-  instance (§3.6) is now derived as a predicate of its own, and shown with its sets.
-- **A grant for a single file**: `--allow-read notes.txt` and `--allow-write out.txt` grant that file and nothing
-  beside it. They were refused, since a grant was a directory. A file to write need not exist yet.
-- **Tests for programs that use the clock, files or the network.** Lines `% host-…:` in a program file say
-  what its host is in `streamlog test`: the clock, arguments, variables, the seed, files before and after the
-  run, clients of its listeners and servers it connects to (`docs/syntax.md`, *The host of a test*). The clock
-  goes to the next timer when everything waits, so a limit of an hour is tested at once. The exploration
-  follows the host too. Before, the replies had to be written out as input lines, and a server could not be
-  tested this way at all. A test holds the described host to what real files and a real client answer.
-  `examples/workflow.kl1`, `examples/kv-server.kl1` and the analysis server have such lines now. A file without
-  them behaves as before.
-- **Proofs: Theorems 4 and 5 and Corollary 1.1 on the hypotheses of §4 alone**, and the extension of a
-  predicate is reached after finitely many rounds. The hypotheses that stood in for these steps are gone. The Lean
-  build has 222 jobs and 9,109 constants (4,501 theorems), on the three standard axioms only. What remains
-  open is named in `proofs/README.md`.
-
 ### Changed
 
 - **A second `host::finish` on a connection is `host::done`**, and a send after a finish always fails with `"connection
@@ -237,22 +228,31 @@ Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.
   than the newest open alternative, and read the rest of the list anew at each element. It remembers them
   now and takes the mark back when the search goes back behind it. Found with `textkit::lines` on a million
   characters. No answer changes.
-
 - **The compatibility corpus has 588 programs**: `textkit`'s tests and two programs that talk to the host are new. The
   585 of the first beta are as they were.
 
+### Fixed
+
+- **`streamlog plan` and `run --bulk-report` count the whole time of a round.** They left out the time for adding the new
+  rows to the relation, which with many rounds is half of the evaluation or more.
+- **Rust 1.85 is enough to build StreamLog, as the README says.** Since `0.1.0` the sources used conditions that only Rust 1.88
+  has, so that with 1.85 to 1.87, which some Linux distributions ship, no version up to `1.0.0-beta.2` can be built.
+  CI builds with the oldest promised version from now on.
+- **What a program sent still arrives when it lets go of a connection, also to a slow reader.** `docs/syntax.md` says so, but
+  the rest was cut off a second after the connection was let go of, and half a second after the end of the program, while the
+  other side was still reading. That happened after a `send` that had come back with `host::late`, or that nobody waited for. Now it
+  goes on as long as the other side takes something within five seconds, and the program ends when all is sent. A
+  run that is told to end (SIGTERM, Ctrl-C) still ends within half a second. The fault is in every version since `0.4.4`.
+
 ### Verified
 
-- `1.0.0-beta.2` on fresh clones. On the M3 Ultra: 567 tests, also with 2,000 random programs per property; 385
-  conformance cases on the runtime and on `cpu`, `cores`, `host`, `rows`, `ane`, `metal`, `opencl` and `xpu`, 375 on
-  the reference machine; every device check; the Lean build and loom. On Linux with an RTX 4090: 565 tests, the
-  cases and the device checks, `cuda` and `opencl` included, and loom. After these runs only the words of file errors
-  changed (above); for them all tests ran again on the M3 Ultra. Windows was tested by continuous integration
-  alone, so without its GPUs.
-- The release commit of `1.0.0-beta.1` on fresh clones: on the M3 Ultra 544 tests, 385 conformance cases on the
-  runtime and every device, the Lean build and loom; on Linux with an RTX 4090 542 tests and the cases, `cuda` and
-  `opencl` included; under Windows, on the same code, 533 tests and the cases. The packages of the release start and
-  run on macOS, Linux and Windows on x86-64; the one for Linux on ARM is built and not tried.
+- The release commit on fresh clones. On an Apple M4 Max: 684 tests, 385 conformance cases on the runtime and on `cpu`,
+  `rows`, `host`, `cores`, `metal`, `opencl`, `ane` and `xpu`, 375 on the reference machine, and every device check. On Linux
+  with an RTX 4090: 682 tests, the cases and the device checks, `cuda` and `opencl` included, loom, and all tests with 2,000
+  random programs per property. Under Windows with two RTX 5090: 671 tests, the cases and the device checks, `opencl`, `cuda`
+  and `cuda:1` included. The Lean build in continuous integration.
+- The packages of the release start and run on macOS, on Linux and Windows on x86-64, and in the browser; the one for Linux
+  on ARM is built and has not been tried.
 
 ## [1.0.0-beta.1] - 2026-12-24
 
@@ -305,48 +305,14 @@ names each place that has to change and says what to write; `streamlog test` doe
 **If a program has groups that can fail, leave `0.4.0`, `0.4.7` and `0.4.10`**: they can end a run with a
 deadlock that the program does not have.
 
-### Changed since 0.4.22
+### In short
 
-- **Every value has one written form** (`0.4.23`, specification v0.13.12, §1.2): a value of a data type is its
-  constructor term, lists included. Traces had it already. `explain`, `plan` and the workspace server write
-  `cons(1,cons(2,nil))` now and no longer `[1, 2]`; in the data of the server's `query` the member
-  `canonical` is gone. Programs, queries and input lines may use `[1, 2]` as before, and JSON has arrays.
-- **`docs/syntax.md` is normative**: where the implementation does something else, the implementation is
-  repaired.
-- **The compatibility corpus counts from here on, and is sealed.** 585 programs with 776 traces. `corpus/beta.txt`
-  lists the files, and a test holds every line. The recorder only adds programs; before, it replaced every record.
-- **`docs/syntax.md` says which request each procedure of `host` sends**, since these lines are part of a trace and
-  a test has to write them, and that the time limit of `receive_line` is for the whole line, however often a piece
-  of it comes.
-- **The skills were evaluated on five new tasks** (`docs/evaluations/1.0-beta.md`): all five programs were right. Two
-  statements of the skills were wrong and are corrected, `div` and `mod` in bulk queries among them. New are three
-  idioms (shared state without a deadlock, a recursive type in the formal syntax, taking text apart), a section for
-  programs of alpha versions, and the warning that a passing `streamlog test` does not exclude a deadlock:
-  `streamlog ref explore` does.
-- `streamlog --version` says `beta`.
-
-### Proved
-
-- **Theorems 1, 2 and 3 of v0.13 under the standing hypotheses of §4 alone** (`proofs/StreamLog/Standing13.lean`):
-  a step keeps a state well-typed, a task that runs has a next step, a future is bound at most once and by
-  its one owner. Every state that a well-typed program reaches is well-typed. Before, the theorems named premises of
-  their own beside those of §4. Lemma 7(a) is proved with them: the extension of an eligible predicate is finite.
-- **A correction to what was claimed.** One of these premises in Theorem 2 for v0.13, `ProcVariantsExist`, contradicts
-  the rule that a call takes a variant of the clause as written (§1.7, §1.9), in every program that has a procedure. So
-  the theorem as released since `0.4.0` did not cover such programs, although we said it did. The fault was in our
-  formalization and not in the specification. The new theorem does not have the premise, and an example program shows
-  that its hypotheses can be met.
-- Left for later: that the extension is reached in finitely many rounds and so is computable, and Theorems 4 and 5 and
-  Corollary 1.1 on the same hypotheses. These three are proved, under hypotheses that `proofs/README.md` names.
-- 8,612 constants, 4,209 theorems; the audit finds only the three standard axioms.
-
-### Verified
-
-- The code of this version, on an Apple M3 Ultra (macOS), on Linux with an RTX 4090 and under Windows 11 with two RTX
-  5090: all tests, and the conformance cases and device checks on every device of each machine, `ane`, `opencl`, `cuda`
-  and `cuda:1` included; loom on the first two, and on the M3 Ultra 2,000 random programs per property. Continuous
-  integration on Linux, macOS and Windows, which also builds the Lean proofs.
-- The verification of this release itself is in its release notes on GitHub.
+Every value has one written form, its constructor term, also in `explain`, `plan` and the workspace server; `docs/syntax.md`
+is normative; the compatibility corpus is sealed, and later versions are held to it; the skills were evaluated on five
+new tasks. In Lean, Theorems 1, 2 and 3 of v0.13 are proved under the standing hypotheses of §4 alone, and with them we
+corrected a claim: the theorem as released since `0.4.0` did not cover programs that have a procedure, although we said it
+did. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.1`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.1/CHANGELOG.md).
 
 ## [0.4.22] - 2026-12-23
 

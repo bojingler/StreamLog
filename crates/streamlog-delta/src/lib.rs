@@ -37,7 +37,7 @@ pub mod tuples;
 pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
 pub use cores::{Cores, Scoped, Workers};
-pub use device::{Cpu, Device, Multiplier, Products, WithProduct};
+pub use device::{Cpu, Device, Multiplier, Products, Together, WithProduct};
 pub use engine::{Cache, Claim, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows};
 pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};

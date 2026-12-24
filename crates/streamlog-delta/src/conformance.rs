@@ -288,6 +288,11 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     let (a, b) = (bits(rng), bits(rng));
     let expected = cpu.product(&a, &b, n)?;
     same("product", seed, &expected, &d.download(&d.product(&up(&a)?, &up(&b)?, n)?, n * w)?)?;
+    // some rows of it, none and all among them, as several devices share a product
+    let from = rng.below(n + 1);
+    let to = from + rng.below(n - from + 1);
+    let found = d.product_of_rows(&up(&a[from * w..to * w])?, to - from, &up(&b)?, n)?;
+    same("product of some rows", seed, &expected[from * w..to * w], &d.download(&found, (to - from) * w)?)?;
 
     // arith: columns of numbers, small (zeros among them, so that some rows divide by
     // zero, negative ones for the rounding of a division) or large (so that some results

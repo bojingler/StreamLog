@@ -161,13 +161,8 @@ impl Kernel {
     pub fn parameters(self) -> usize {
         match self {
             Kernel::Match | Kernel::Compact | Kernel::Iota => 1,
-            Kernel::Prefix
-            | Kernel::Project
-            | Kernel::Unique
-            | Kernel::Expand
-            | Kernel::Filter
-            | Kernel::Product => 2,
-            Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy => 3,
+            Kernel::Prefix | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
+            Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy | Kernel::Product => 3,
             Kernel::Sums | Kernel::Merge => 4,
             Kernel::Digits | Kernel::Deal | Kernel::Reduce => 5,
             Kernel::Arith => 6,
@@ -515,7 +510,7 @@ KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_
     u32 g = GID;
     u32 n = P[0];
     u32 w = P[1];
-    if (g >= n * w) { return; }
+    if (g >= P[2] * w) { return; }
     u32 i = g / w;
     u32 j = g - i * w;
     u32 last = 0xFFFFFFFFu;
@@ -989,7 +984,7 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
         Kernel::Product => {
             let (a, b) = (ins[0], ins[1]);
             let (n, w) = (p[0], p[1]);
-            if g >= n * w {
+            if g >= p[2] * w {
                 return;
             }
             let (i, j) = (g / w, g % w);

@@ -212,7 +212,7 @@ fn a_buffer_that_a_device_refuses_is_an_error_and_no_answer() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 31] = [
+const FAULTS: [&str; 32] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -244,6 +244,7 @@ const FAULTS: [&str; 31] = [
     "product leaves the bits of the result at n or beyond",
     "merge puts the rows of b after those of a",
     "merge writes the last row but one for the last",
+    "a product of some rows leaves out the last one",
 ];
 
 impl Device for Faulty {
@@ -499,6 +500,14 @@ impl Device for Faulty {
         }
         Ok(out)
     }
+    fn product_of_rows(&self, a: &Vec<u32>, rows: usize, b: &Vec<u32>, n: usize) -> Result<Vec<u32>, String> {
+        let mut out = Cpu.product_of_rows(a, rows, b, n)?;
+        if self.0 == 31 && rows > 0 {
+            let w = n.div_ceil(32);
+            out[(rows - 1) * w..].fill(0);
+        }
+        Ok(out)
+    }
 }
 
 /// The product of bit matrices given as sets of pairs, by its definition.
@@ -557,6 +566,30 @@ fn product_is_the_composition_of_relations() {
         let found = host.product(&host.upload(&ma).unwrap(), &host.upload(&mb).unwrap(), n).unwrap();
         assert_eq!(host.download(&found, n * n.div_ceil(32)).unwrap(), expected, "host, n = {n}");
     }
+}
+
+#[test]
+fn several_devices_compute_a_product_together() {
+    use streamlog_delta::{Cores, Multiplier, Products, Together};
+    let devices = [Cores::with(1, 1), Cores::with(2, 1), Cores::with(3, 1)];
+    let rng = &mut Rng::new(31);
+    // Also fewer rows than devices, and none.
+    for n in [0usize, 1, 2, 3, 4, 31, 32, 33, 70, 200] {
+        let w = n.div_ceil(32);
+        let mut bits =
+            || (0..n * w).map(|_| (rng.below(1 << 32) & rng.below(1 << 32)) as u32).collect::<Vec<u32>>();
+        let (a, b) = (bits(), bits());
+        let expected = Products(&Cpu).product(&a, &b, n).unwrap();
+        for some in 1..=devices.len() {
+            let found = Together::of(devices[..some].iter().collect()).product(&a, &b, n);
+            assert_eq!(found.unwrap(), expected, "{some} devices, n = {n}");
+        }
+        if n > 0 {
+            let short = Together::of(devices.iter().collect()).product(&a[1..], &b, n);
+            assert!(short.is_err(), "a matrix too short");
+        }
+    }
+    assert_eq!(Together::of(devices.iter().take(2).collect()).name(), "cores and cores");
 }
 
 #[test]

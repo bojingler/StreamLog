@@ -243,6 +243,8 @@ is the OR of the rows `k < n` of the second matrix whose bit is set in row `i` o
 The bits at `n` or beyond (the padding of the last element of a row) are ignored in the
 first matrix and zero in the result, whatever the second matrix holds there. `n = 0` gives
 an empty result; a matrix shorter than `n · w` elements is an error.
+`Device::product_of_rows` is the same with some rows of the first matrix, `rows ≤ n` of them, and
+gives the same rows of the product. A device that has no way of its own adds rows without bits.
 
 **Products elsewhere** (since 0.3.26). A *multiplier* (`streamlog_delta::Multiplier`) is a
 device for `product` alone, its matrices on the host; every device is one
@@ -305,6 +307,9 @@ that device at about that size (four classes for each doubling of `n`), the leas
 each device says how its work grows with `n` and with the bits of the first matrix
 (`Device::product_work`). The report of the component names the devices that computed products
 (`DenseReport`, shown by `streamlog plan`).
+Where there are several GPUs with CUDA, one more entry of the list is all of them at once (`Together`): each
+computes its share of the rows from the whole second matrix. It is tried like the others, for the second
+matrix has to go to every GPU, and small products don't pay for that.
 Until `1.0.0-beta.2` the order was fixed, the GPUs first. Where a GPU begins to pay depends on the
 machine and on the relation, and it moves with every improvement of either side.
 
@@ -400,7 +405,9 @@ that does not accept C ports the kernels by hand and passes the same tests.
 A kernel is run once for every index of a grid. It reads a short array of parameters and
 some buffers and writes one or two buffers; every element is written by one index only, so
 the result does not depend on the order of the indices. An index stands for one element of the
-result, or for a block of consecutive ones. There are nineteen: `sl_match`,
+result, or for a block of consecutive ones. An API may run whole blocks of indices, and so some above the
+grid: the parameters tell every kernel where its grid ends, and it does nothing from there on. The device
+`host` runs such indices as well, so that a kernel which forgets this is found without a GPU. There are nineteen: `sl_match`,
 `sl_sums`, `sl_prefix`, `sl_compact`, `sl_project`, `sl_gather`, `sl_iota`,
 `sl_digits`, `sl_deal`, `sl_unique`, `sl_bounds`, `sl_expand`, `sl_difference`, `sl_merge`, `sl_copy`,
 `sl_filter`, `sl_reduce`, `sl_arith`, `sl_product`. The preludes also name a signed 64-bit integer,
