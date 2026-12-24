@@ -38,7 +38,9 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   an evaluation or a batch ends. Steps are cut by the work they do, so that short ones no longer wake every thread, and
   on Linux the threads that turn a large result into terms ask for their memory at once. On a Threadripper with 128
   threads, in use by others, a closure of 5.1 million rows took 0.50 s instead of 1.07, and one of 20.4 million on 64 threads 1.7
-  instead of 4.3.
+  instead of 4.3. With the codes (next entry) and large pages for large buffers, for which Linux is asked now, the same
+  closures take 0.27 and 0.6 s, the second 0.8 on 16 threads. And as many threads work at a step as it is worth
+  waking: on 128, half the CPU time for the same result in the same time.
 - **What a bulk evaluation computes stays in codes until a task reads it.** The extensions of the load were turned into terms,
   coded again for the device and once more for the CPU, and every answer of a batch was turned into terms by one
   thread. Now the engine of the batches takes the codes of the evaluation, and each task reads the constants of its own

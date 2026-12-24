@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use streamlog_core::Symbol;
 use streamlog_delta::conformance::{self, Rng, check, constant};
-use streamlog_delta::datalog::{Site, Slot, evaluate, evaluate_spread, naive};
+use streamlog_delta::datalog::{Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, naive};
 use streamlog_delta::device::{
     ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
 };
@@ -905,6 +905,34 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
     assert_eq!(answers, RowEngine::new(ext).evaluate(&batch).unwrap());
     assert_eq!(answers[1].len(), 7);
     assert_eq!(copy.work(&batch), engine.work(&batch));
+}
+
+/// A host may put relations of two evaluations into one engine. Their codes are of two dictionaries,
+/// in which one number is two constants, so the engine makes one of its own for both.
+#[test]
+fn relations_of_two_evaluations_are_not_taken_for_codes_of_one_dictionary() {
+    let evaluated = |name: &str, first: usize| {
+        let (table, copy) = (Symbol::new(&format!("{name}0")), Symbol::new(name));
+        let rows = (first..first + 5).map(|i| vec![constant(i), constant(first + 4)]).collect();
+        let atom = |p: &Symbol| Atom::new(p, vec![Slot::Var(0), Slot::Var(1)]);
+        let rules = Rules {
+            tables: [(table.clone(), rows)].into(),
+            arity: [(table.clone(), 2), (copy.clone(), 2)].into(),
+            rules: vec![Rule { head: atom(&copy), body: vec![atom(&table)] }],
+            ..Rules::default()
+        };
+        evaluate(&Cpu, &rules).unwrap().ext
+    };
+    let mut ext = evaluated("p", 0);
+    ext.extend(evaluated("q", 3));
+    let batch: Vec<Request> = (0..10)
+        .flat_map(|i| ["p", "q"].map(|p| req(p, vec![Arg::Const(constant(i)), Arg::Var(1)], vec![1])))
+        .chain(["p", "q"].map(|p| req(p, vec![Arg::Var(0), Arg::Var(1)], vec![0, 1])))
+        .collect();
+    let answers = ColumnEngine::new(Cpu, &ext).unwrap().evaluate(&batch).unwrap();
+    assert_eq!(answers, RowEngine::new(ext).evaluate(&batch).unwrap());
+    assert_eq!(answers.iter().map(Answer::len).sum::<usize>(), 20);
+    assert_eq!(answers[21].rows()[0], [constant(3), constant(7)]);
 }
 
 /// Relation instances made by hand: `hop[V]` holds the pairs that the value `V` stands for

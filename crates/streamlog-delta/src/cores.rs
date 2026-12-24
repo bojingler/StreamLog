@@ -45,6 +45,14 @@ pub trait Workers: Send + Sync + std::fmt::Debug {
     /// threads, and returns when every call has returned; then a panic of a part is passed
     /// on. Part 0 may run on the calling thread.
     fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync));
+
+    /// Says that the `bytes` bytes from `start` on were just taken from the system's allocator
+    /// for a buffer, which the parts of a step will write from one end to the other. Workers
+    /// that know how to ask the system for such memory in large pages do so here. Nothing is
+    /// read or written.
+    fn new_memory(&self, start: *const u8, bytes: usize) {
+        let _ = (start, bytes);
+    }
 }
 
 /// Threads of the standard library, started for a step and ended with it, part 0 on the
@@ -126,8 +134,12 @@ impl Spare {
 /// back, the oldest first, what would bring the memory of all buffers and of the shelf above
 /// the most that the buffers ever needed at one time, and an eighth of that. When an
 /// evaluation or a batch is done ([`Device::rest`]), all but [`Stock::KEPT`] goes back.
-#[derive(Debug, Default)]
-struct Stock(Mutex<Shelf>);
+#[derive(Debug)]
+struct Stock {
+    shelf: Mutex<Shelf>,
+    /// Who is told of new memory.
+    workers: Arc<dyn Workers>,
+}
 
 #[derive(Debug, Default)]
 struct Shelf {
@@ -162,7 +174,7 @@ impl Stock {
     const KEPT: usize = 4 << 20;
 
     fn lock(&self) -> MutexGuard<'_, Shelf> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.shelf.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The elements to ask the system for when `n` are needed: an eighth more at most. A
@@ -177,7 +189,11 @@ impl Stock {
         let mut data = if n * size_of::<T>() < Stock::SMALL {
             vec![T::default(); n]
         } else {
-            self.shelved(n).unwrap_or_else(|size| vec![T::default(); size])
+            self.shelved(n).unwrap_or_else(|size| {
+                let new = vec![T::default(); size];
+                self.workers.new_memory(new.as_ptr().cast(), size_of_val(&new[..]));
+                new
+            })
         };
         if cfg!(debug_assertions) {
             data[..n].fill(T::UNWRITTEN);
@@ -300,7 +316,8 @@ impl Cores {
 
     /// As [`Cores::with`], with the parts of every step run by `workers`.
     pub fn with_workers(threads: usize, grain: usize, workers: Arc<dyn Workers>) -> Cores {
-        Cores { threads: threads.max(1), grain: grain.max(1), workers, stock: Arc::default() }
+        let stock = Arc::new(Stock { shelf: Mutex::default(), workers: workers.clone() });
+        Cores { threads: threads.max(1), grain: grain.max(1), workers, stock }
     }
 
     pub fn threads(&self) -> usize {
@@ -316,9 +333,17 @@ impl Cores {
     /// The length of a part of `n` elements, each of them `cost` times the work of copying
     /// one; every part has it but the last. With less work than [`Cores::WORTH`] grains there
     /// is one part: to wake others and to wait for them would take about as long.
+    ///
+    /// Every thread more makes the parts shorter and the start and end of the step longer, for it is
+    /// woken and it sleeps again under locks that all share. The sum is least when the parts are as
+    /// many as the square root of the work over what one thread more costs, about a third of a grain.
+    /// So 16 threads work at 85 grains and more, and 128 at 5,500. With as many parts as grains,
+    /// a closure on 128 threads took the same time and twice the time of the processors.
     fn size(&self, n: usize, cost: usize) -> usize {
-        let grains = n.saturating_mul(cost) / self.grain;
-        let parts = if grains < Cores::WORTH { 1 } else { grains.min(self.threads) };
+        let work = n.saturating_mul(cost);
+        let grains = work / self.grain;
+        let useful = work.checked_div(self.grain / 3).map_or(usize::MAX, usize::isqrt);
+        let parts = if grains < Cores::WORTH { 1 } else { grains.min(useful).min(self.threads) };
         n.div_ceil(parts).max(1)
     }
 
@@ -1092,7 +1117,38 @@ mod tests {
     use crate::conformance::Rng;
 
     fn stock() -> Arc<Stock> {
-        Arc::default()
+        Arc::new(Stock { shelf: Mutex::default(), workers: Arc::new(Scoped) })
+    }
+
+    /// Runs nothing and writes down the new memory it is told of.
+    #[derive(Debug, Default)]
+    struct Told(Mutex<Vec<(usize, usize)>>);
+
+    impl Workers for Told {
+        fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
+            (0..n).for_each(part);
+        }
+
+        fn new_memory(&self, start: *const u8, bytes: usize) {
+            self.0.lock().unwrap().push((start.addr(), bytes));
+        }
+    }
+
+    #[test]
+    fn the_workers_are_told_of_new_memory_and_not_of_what_is_used_again() {
+        let told = Arc::new(Told::default());
+        let device = Cores::with_workers(2, 1, told.clone());
+        let first = device.take::<u64>(100_000);
+        let (at, bytes) = told.0.lock().unwrap()[0];
+        assert_eq!(at, first.as_ptr().addr());
+        assert_eq!(bytes, Stock::rounded(100_000) * 8);
+        drop(first);
+        drop(device.take::<u64>(99_000));
+        // Too small for the shelf, and so for large pages.
+        drop(device.take::<u32>(100));
+        assert_eq!(told.0.lock().unwrap().len(), 1);
+        drop(device.take::<u32>(100_000));
+        assert_eq!(told.0.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -1219,6 +1275,27 @@ mod tests {
         assert_eq!(engine.evaluate(&[all]).unwrap()[0].len(), ROWS);
         let spare = device.stock.lock().spare;
         assert!(spare <= Stock::KEPT, "{spare} bytes are kept after a batch");
+    }
+
+    #[test]
+    fn more_threads_take_part_the_more_work_there_is() {
+        let parts = |threads: usize, grain: usize, n: usize, cost: usize| {
+            let device = Cores::with(threads, grain);
+            let ranges = device.ranges(n, cost);
+            assert_eq!(ranges.iter().map(ExactSizeIterator::len).sum::<usize>(), n);
+            ranges.len()
+        };
+        let grain = Cores::GRAIN;
+        assert_eq!(parts(128, grain, 3 * grain, 1), 1);
+        assert_eq!(parts(128, grain, 4 * grain, 1), 3);
+        assert_eq!(parts(128, grain, 2 * grain, 2), 3);
+        assert_eq!(parts(16, grain, 86 * grain, 1), 16);
+        assert_eq!(parts(128, grain, 86 * grain, 1), 16);
+        assert_eq!(parts(128, grain, 1000 * grain, 1), 54);
+        assert_eq!(parts(128, grain, 60 * grain, 100), 128);
+        // With a small grain, as the tests use it, a short input is cut for every thread.
+        assert_eq!(parts(16, 1, 23, 1), 12);
+        assert_eq!(parts(5, 2, 23, 1), 5);
     }
 
     #[test]
