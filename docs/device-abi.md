@@ -241,7 +241,8 @@ not used.
 device. `xpu` gives them, by a fixed order, to the first of: its GPU members (in their
 order), `ane` if `takes` is true at that size, `cores`
 (`datalog::evaluate_placed`). The report of the component names the device
-(`DenseReport`, shown by `streamlog plan`). Placement by measured cost comes after 1.0.
+(`DenseReport`, shown by `streamlog plan`). Placement by measured cost comes with the
+optimizations of the beta period.
 The first timed runs (2026-12-18, CHANGELOG 0.3.27 and 0.3.28) support the order where
 the time is seconds: the GPU was the fastest from 4096 constants on, on the M4 Max and with
 CUDA on an RTX 4090. Below, it depends on the machine: on the M4 Max `cores` was faster up

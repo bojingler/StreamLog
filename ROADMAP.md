@@ -630,7 +630,7 @@ beside the numbers of the engines people know, and the gigalips.
 
 **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
 and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
-measure 94 M top-down and 23 M bottom-up, and a machine of 128 threads 347 M top-down, each
+measure 102 M top-down and 38 M bottom-up, and a machine of 128 threads 347 M top-down, each
 task alone on a worker (README, *Speed*). Whether one machine reaches 1 G bottom-up is a
 named measurement: `ext(p)` of recursive predicates over public graphs, on the largest
 NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
@@ -879,11 +879,12 @@ user and, where it reached the language, by specification v0.11:
     2026-12-18 after the timed runs of the dense plan (`0.3.27`, `0.3.28`): where a GPU
     starts to pay depends on the machine (from about 4,096 constants on the M4 Max, from
     about 1,024 on the Linux machine with an RTX 4090), so no fixed size limit is set. For
-    now `xpu` keeps its fixed order for dense rounds, the GPU first. As the last of the
-    optimizations of the beta period (item 44; first placed after 1.0), the number of CPUs, GPUs and NPUs (the Neural Engine) varies from machine
-    to machine, so the runtime tunes in at startup: it measures the engines it finds and
-    decides the basic routing parameters of the scheduler from that, such as the size from
-    which dense rounds go to a GPU and which members of `xpu` take which batches.
+    now `xpu` keeps its fixed order for dense rounds, the GPU first. The number of
+    CPUs, GPUs and NPUs (the Neural Engine) varies from machine to machine, so the runtime
+    will tune in at startup: it measures the engines it finds and decides the basic routing
+    parameters of the scheduler from that, such as the size from which dense rounds go to a
+    GPU and which members of `xpu` take which batches. This is the last of the optimizations
+    of the beta period (item 44); it was first placed after 1.0.
 38. **All proofs before 0.4.0**, decided by the owner on 2026-12-18: the release `0.4.0`
     waits until the process layer is proved for v0.13 as well. First Corollary 1.1 for
     every execution (the lifting, `0.3.29`); then Lemma 11 and Theorems 1 to 3 with ends,

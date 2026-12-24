@@ -145,13 +145,13 @@ size. They measure an untuned implementation and are not claims. Only the latest
 of each machine are here; those of earlier builds, and how each change moved them, are in
 the changelog at the tags and in the commits.
 
-**Optimizations come after 1.0.** By the owner's decision (2026-12-16 and 2026-12-17), the
-engines are made correct and complete first, and fast after 1.0 (ROADMAP, *After 1.0*,
-*Engines that scale*). That covers merging new rows instead of sorting a relation again,
+**The optimizations are still to come.** The engines were made correct and complete first. They
+are made fast within the beta period, after timed runs on each machine (the owner's decision
+of 2026-12-24; ROADMAP, *The beta period*, *Engines that scale*). That covers merging new rows instead of sorting a relation again,
 `xpu`'s cost model, `cores` on large machines, the hand-over of parts beyond 32 workers,
 and fair work stealing. It also covers the measurements that need them: where a GPU
 pays, and the gigalips. The numbers below are where that work will start, and the tree
-of tasks is one of its benchmarks. One piece comes earlier, as a first take in 0.4:
+of tasks is one of its benchmarks. One piece came earlier, as a first take in 0.4:
 dense relations as bit matrices. Since `0.3.25` a recursion over a binary relation of
 256 to 16,384 constants that is dense enough runs its rounds as products of bit matrices
 on the device (`streamlog plan` says `dense, n = …`). Timed on the M4 Max (2026-12-18,
@@ -235,8 +235,8 @@ derive).
 - The 16 cores of the M4 Max are the fastest device of the three machines at every size:
   20.4 M rows in 1.39 s, against 3.42 s on the RTX 5090 and 4.08 s on the RTX 4090. The
   64 cores of the Threadripper take 3.97 s under Windows and 6.45 s under Linux, where
-  `cores` runs no faster on 128 threads than on 16 ([ROADMAP](ROADMAP.md), *After 1.0*,
-  *Engines that scale*).
+  `cores` runs no faster on 128 threads than on 16 ([ROADMAP](ROADMAP.md), *The beta
+  period*, *Engines that scale*).
 - On the Threadripper CUDA is the fastest device from five million rows on: the RTX 5090
   took 0.69 s against 1.17 s on `cores`, the RTX 4090 0.77 s against 1.50 s. The RTX 5090 is
   only 10 to 19 % faster than the RTX 4090: the GPU's own work is not most of the time,
@@ -310,8 +310,8 @@ thousand elements 1.051, 2.087 and 2.047 s (4.8 M and 2.4 M LIPS, 501,501 calls 
   2.2 times under Linux and 3.7 times under Windows, and loses beyond: on 128 workers under
   Linux its CPU time was 355 s against 3.0 s on one. Each task is short, and every spawn,
   wait and resolved future goes through the one shared run queue, which is the suspect.
-  The tree is one of the benchmarks of the engine work after 1.0 ([ROADMAP](ROADMAP.md),
-  *After 1.0*, *Engines that scale*). A million tasks took about 1 GB at their peak.
+  The tree is one of the benchmarks of the engine work ahead ([ROADMAP](ROADMAP.md),
+  *The beta period*, *Engines that scale*). A million tasks took about 1 GB at their peak.
 - **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its
   clauses take their lists apart with patterns, whose output equations are repeated at the
   end of each body (`docs/syntax.md`), and each list comes in and goes out through the

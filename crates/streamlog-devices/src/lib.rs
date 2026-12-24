@@ -169,8 +169,8 @@ fn calibration() -> Rules {
 
 /// Where `xpu` computes the products of the dense plan (A8), in this order, each taking a
 /// product only if [`Multiplier::takes`] its size: the GPU members of `xpu`, then `ane`,
-/// then `cores`, which takes every size. A fixed order (`plans`: placement by measured cost
-/// comes after 1.0).
+/// then `cores`, which takes every size. A fixed order: placement by measured cost
+/// comes with the optimizations of the beta period.
 pub fn xpu_dense() -> Vec<&'static str> {
     let mut order: Vec<&'static str> = xpu_members().into_iter().filter(|m| *m != "cores").collect();
     if probe("ane").is_ok() {
