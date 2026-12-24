@@ -441,8 +441,7 @@ What 0.2 leaves:
   with the CPU time growing 4.6
   times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
   of a million tasks gains up to eight workers and loses beyond; it is one of the benchmarks
-  of the engines. A search
-  keeps every frame until it ends: the reversal of 4,000 elements holds 1.7 GB. Reading the
+  of the engines. (Both since changed: CHANGELOG, *Unreleased*.) Reading the
   store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
   as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
   `0.2.1`), though the naive reverse runs as fast, and batches of requests take two to six
@@ -617,9 +616,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows.
 - *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by
   measured cost.
-- *The parallel runtime.* The hand-over of parts beyond 32 workers; a search that does not keep every
-  frame until it ends. The tree of tasks of `examples/` stays one of the benchmarks: its workers no longer wait
-  for each other's locks nor count the holders of the same names; what each task allocates is the next suspect.
+- *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
+  search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
+  shared counts. What is left is the speed of one worker: reading and unifying terms.
 - *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
   what each machine has and measures.
 

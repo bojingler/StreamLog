@@ -37,10 +37,16 @@ fn asked(src: &str, syntax: Syntax, query: &str) -> (Program, Vec<String>) {
     (prog, vars)
 }
 
-/// The answers of the pure engine, at most `limit` of them.
+/// The answers of the pure engine, at most `limit` of them, which are the same when it gives back
+/// the frames it cannot reach before every step.
 fn engine(prog: &Program, limit: usize) -> Vec<Vec<Term>> {
     let code = streamlog_pim::load(prog).unwrap();
-    let mut answers = Answers::new(Arc::clone(&code)).unwrap();
+    let answers = up_to(limit, Answers::new(Arc::clone(&code)).unwrap());
+    assert_eq!(answers, up_to(limit, Answers::collecting(code, Some(0)).unwrap()));
+    answers
+}
+
+fn up_to(limit: usize, mut answers: Answers) -> Vec<Vec<Term>> {
     let mut out = Vec::new();
     while out.len() < limit {
         match answers.next(1 << 20) {

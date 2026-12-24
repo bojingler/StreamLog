@@ -57,7 +57,7 @@ fn asked(src: &str, query: &str) -> Program {
 /// The answers of the pure engine, given at most `steps` steps at a time.
 fn engine(prog: &Program, steps: u32) -> Vec<Vec<Term>> {
     let code = streamlog_pim::load(prog).unwrap_or_else(|e| panic!("{e}"));
-    let mut answers = Answers::new(Arc::clone(&code)).unwrap();
+    let mut answers = Answers::collecting(Arc::clone(&code), Some(0)).unwrap();
     let mut out = Vec::new();
     loop {
         match answers.next(steps) {
@@ -141,11 +141,12 @@ fn run(code: &Arc<Code>, config: Config) -> (Vec<Term>, Outcome, u64) {
     }
 }
 
-/// Configurations with turns of one step, of a few, and of many.
+/// Configurations with turns of one step, of a few, and of many. Each search gives back the frames
+/// it cannot reach before every step (`collect: Some(0)`).
 const CONFIGS: [(usize, u32); 5] = [(1, 1), (1, 4096), (4, 1), (16, 7), (16, 256)];
 
 fn config(workers: usize, quantum: u32) -> Config {
-    Config { collect: Some(1), workers, quantum, ..Config::default() }
+    Config { collect: Some(0), workers, quantum, ..Config::default() }
 }
 
 const COUNTDOWN: &str = "Ext: out : ch(int)

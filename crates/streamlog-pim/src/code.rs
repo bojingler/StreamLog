@@ -45,6 +45,35 @@ pub enum CTerm {
     Closed(Ctor, Vec<TermId>),
 }
 
+/// The slots that a term of the code reads, or a goal with what follows it in its body: the least
+/// and the greatest. The collection of a search (`frames`) keeps the cells between them together.
+#[derive(Clone, Copy, Debug)]
+pub struct Slots {
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Slots {
+    const NONE: Slots = Slots { first: u32::MAX, last: 0 };
+
+    pub fn is_empty(self) -> bool {
+        self.first > self.last
+    }
+
+    /// The cells of these slots in the frame at `base`, those from `from` on.
+    pub fn cells(self, base: u32, from: u32) -> std::ops::Range<u32> {
+        if self.is_empty() {
+            return from..from;
+        }
+        let first = base.wrapping_add(self.first);
+        first.max(from)..first + (self.last - self.first) + 1
+    }
+
+    fn and(self, other: Slots) -> Slots {
+        Slots { first: self.first.min(other.first), last: self.last.max(other.last) }
+    }
+}
+
 /// A pure goal. `∃` binders have no node: their variables are slots, unbound at first.
 #[derive(Debug)]
 pub enum CGoal {
@@ -233,6 +262,9 @@ pub struct Code {
     /// slot of one of its frames holds it, so the runtime knows which ends a task holds
     /// (`Task::holdings`). Ascending, without repetitions.
     pub live: Vec<Vec<u32>>,
+    /// The slots that each term and each goal reads.
+    pub term_slots: Vec<Slots>,
+    pub goal_slots: Vec<Slots>,
     /// Whether runs keep the books of who holds which names (`crate::holders`): the program
     /// uses ends or capabilities in messages (`Program::v013_channel_feature`).
     pub tracking: bool,
@@ -731,6 +763,8 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
         root: TaskId::root(),
         engine: OnceLock::new(),
         live: Vec::new(),
+        term_slots: Vec::new(),
+        goal_slots: Vec::new(),
         tracking: prog.v013_channel_feature().is_some(),
         relations: streamlog_check::bulk_query_needs_v012(prog).map(|_| {
             let roots = prog.preds.keys().filter(|p| {
@@ -801,7 +835,41 @@ pub fn compile(prog: &Program, mut extensions: BTreeMap<Symbol, Vec<Vec<Term>>>)
     c.code.main = c.node(&prog.main)?;
     c.code.main_slots = c.scope.slots;
     c.code.live = liveness(&c.code);
+    (c.code.term_slots, c.code.goal_slots) = slots_read(&c.code);
     Ok(c.code)
+}
+
+/// The slots of every term and every goal ([`Code::term_slots`], [`Code::goal_slots`]). A term
+/// comes after its arguments, and a goal after those it continues with, since the compiler builds
+/// them so: one pass in order suffices.
+fn slots_read(code: &Code) -> (Vec<Slots>, Vec<Slots>) {
+    let mut terms: Vec<Slots> = Vec::with_capacity(code.terms.len());
+    for t in &code.terms {
+        terms.push(match t {
+            CTerm::Slot(s) => Slots { first: *s, last: *s },
+            CTerm::Ctor(_, args) => args.iter().fold(Slots::NONE, |all, a| all.and(terms[*a as usize])),
+            CTerm::Ground(_) | CTerm::Closed(..) => Slots::NONE,
+        });
+    }
+    let term = |t: &TermId| terms[*t as usize];
+    let mut goals: Vec<Slots> = Vec::with_capacity(code.goals.len());
+    for g in &code.goals {
+        let goal = |g: &GoalId| goals[*g as usize];
+        goals.push(match g {
+            CGoal::True | CGoal::Answered => Slots::NONE,
+            CGoal::Unify(a, b, next) => term(a).and(term(b)).and(goal(next)),
+            CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
+                args.iter().fold(goal(next), |all, a| all.and(term(a)))
+            }
+            CGoal::Not(atom, next) => goal(atom).and(goal(next)),
+            CGoal::Agg(ix, next) => {
+                let agg = &code.aggs[*ix as usize];
+                let tuple = agg.tuple.iter().map(|s| Slots { first: *s, last: *s });
+                tuple.fold(term(&agg.dest).and(goal(&agg.atom)).and(goal(next)), Slots::and)
+            }
+        });
+    }
+    (terms, goals)
 }
 
 /// The live slots of every node ([`Code::live`]). A node comes after the nodes it continues

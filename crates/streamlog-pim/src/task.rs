@@ -260,10 +260,10 @@ impl Task {
     }
 
     /// One run of the search for the query form at the head; R-QUERY starts it.
-    fn seek(&mut self, code: &Code, query: GoalId, budget: &mut u32) -> Found {
-        let base = self.base;
+    fn seek(&mut self, rt: &Shared, query: GoalId, budget: &mut u32) -> Found {
+        let (code, base): (&Code, u32) = (&rt.code, self.base);
         let store = &mut self.store;
-        let search = self.search.get_or_insert_with(|| Search::start(store, query, base));
+        let search = self.search.get_or_insert_with(|| Search::start(store, query, base, rt.config.collect));
         // The search takes at least one step in every turn of the task, however short the
         // turn is: a task that is scheduled makes progress.
         let mut steps = (*budget).max(1);
@@ -296,7 +296,7 @@ impl Task {
             }
             return decided;
         }
-        match self.seek(code, query, budget) {
+        match self.seek(rt, query, budget) {
             Found::Paused => {
                 if matches!(mode, Mode::Quantum(_))
                     && let Some(search) = self.search.as_mut()
@@ -406,7 +406,7 @@ impl Task {
                     }
                 }
                 Tm::Code(id, b) => match code.term(id) {
-                    CTerm::Slot(s) => todo.push(Tm::Cell(b + s)),
+                    CTerm::Slot(s) => todo.push(Tm::Cell(b.wrapping_add(*s))),
                     CTerm::Ctor(_, args) => todo.extend(args.iter().map(|a| Tm::Code(*a, b))),
                     // Closed terms hold no allocated name.
                     CTerm::Ground(_) | CTerm::Closed(..) => {}
@@ -1383,7 +1383,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         }
                     }
                     // R-QUERY, R-SEARCH and R-ALL-ANS until the search is exhausted
-                    AllKind::Dfs => match task.seek(code, *query, budget) {
+                    AllKind::Dfs => match task.seek(rt, *query, budget) {
                         Found::Paused => {
                             // Workers that wait take over parts of the tree, on a turn of
                             // the machine's own scheduler.

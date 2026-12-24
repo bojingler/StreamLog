@@ -2847,7 +2847,13 @@ task, queued message or future value reaches; the number of a freed resource goe
 next one allocated. `None` never collects, `Some(0)` collects at every allocation (for
 tests); recorded runs and the controlled harness never collect. A task keeps every cell of
 its store until a call in tail position at the bottom of the task starts it afresh, so a
-name it no longer uses can stay reachable until then. `max_pending` bounds the outputs the
+name it no longer uses can stay reachable until then. By the same field a pure search gives
+back, while it runs, the frames of its clauses that nothing can reach any more: when it has
+grown to four times `collect` cells, and again when it has grown by three times what was left, or
+later where most of it is needed (a recursion that has still to go on at every level, a choice
+point at every step). This happens in every kind of run and changes neither an answer nor
+their order nor the count of transitions; with `None` a search keeps its frames until it
+backtracks or ends. `max_pending` bounds the outputs the
 host has not yet taken with `next_event` or `wait_event`: a task at an output waits while
 more are pending. `None` (the default) sets no bound; `streamlog run` sets 65,536, so a
 program that writes faster than its output is printed waits instead of filling memory.

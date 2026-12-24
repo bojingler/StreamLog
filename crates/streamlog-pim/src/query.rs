@@ -37,6 +37,12 @@ impl Answers {
     /// The search of the query that the initial process of `code` asks. `Err` if the
     /// initial process is not of the form that `load_query` gives.
     pub fn new(code: Arc<Code>) -> Result<Answers, String> {
+        Answers::collecting(code, crate::Config::default().collect)
+    }
+
+    /// The same, giving back what the search cannot reach as [`Config::collect`](crate::Config::collect)
+    /// says.
+    pub fn collecting(code: Arc<Code>, collect: Option<usize>) -> Result<Answers, String> {
         let mut node = code.main;
         let mut vars = 0;
         let goal: GoalId = loop {
@@ -56,7 +62,7 @@ impl Answers {
         let mut store = Store::default();
         // The variables of the query are the first slots of the initial process.
         store.alloc(code.main_slots);
-        let search = Search::start(&mut store, goal, 0);
+        let search = Search::start(&mut store, goal, 0, collect);
         Ok(Answers { code, store, search: Some(search), vars, steps: 0 })
     }
 
@@ -89,6 +95,11 @@ impl Answers {
     /// point is left, so that the next call would find the search exhausted.
     pub fn more(&self) -> bool {
         self.search.as_ref().is_some_and(Search::has_alternatives)
+    }
+
+    /// How much the search holds now: its cells, trail entries, continuations and choice points.
+    pub fn size(&self) -> usize {
+        self.search.as_ref().map_or(0, |search| search.size(&self.store))
     }
 
     /// The steps of the engine taken so far.

@@ -69,10 +69,11 @@ fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
     assert_eq!((outcome, splits), (Outcome::Completed, 0), "one worker hands nothing over");
     let Term::Set(answers) = &alone else { panic!("not a set: {alone}") };
     assert_eq!(answers.len(), 1 << 12);
+    // Turns of one step also with a collection of each part before every step.
     for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
+        let collect = Some(usize::from(quantum > 1));
         let handed = some_run_hands_over(TRIES, || {
-            let (set, outcome, splits) =
-                run(&code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
+            let (set, outcome, splits) = run(&code, Config { collect, workers, quantum, ..Config::traced() });
             assert_eq!(
                 (set == alone, outcome),
                 (true, Outcome::Completed),
@@ -246,9 +247,10 @@ fn once_and_if_take_the_first_answer_of_the_traversal_with_every_number_of_worke
         // The first leaf answers before there is a part to hand over, so one run suffices.
         let tries = if what == "once word" { 1 } else { TRIES };
         for (workers, quantum) in [(2, 256), (4, 1), (8, 7), (16, 256), (16, 1), (16, 4096)] {
+            let collect = Some(usize::from(quantum > 1));
             let handed = some_run_hands_over(tries, || {
                 let (first, outcome, splits) =
-                    run(&code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
+                    run(&code, Config { collect, workers, quantum, ..Config::traced() });
                 assert_eq!(
                     (&first, outcome),
                     (&alone, Outcome::Completed),

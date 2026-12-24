@@ -47,9 +47,12 @@ P₀ = (∃r:list(bit)) if {query}(r) then out⟨cons(a, nil)⟩ . 0 else out⟨
 /// worker and with several that split the search.
 fn fails_at_once(src: &str, what: &str) {
     let code = load(src);
-    for (workers, quantum) in [(1, 256), (4, 1), (16, 7)] {
-        let machine =
-            Machine::start(code.clone(), Config { collect: Some(1), workers, quantum, ..Config::default() });
+    // Without giving frames back, and with a collection before every step (`Some(0)`), which moves
+    // the cells the marks are on.
+    for (workers, quantum, collect) in
+        [(1, 256, None), (1, 256, Some(0)), (4, 1, Some(0)), (4, 1, None), (16, 7, Some(1))]
+    {
+        let machine = Machine::start(code.clone(), Config { collect, workers, quantum, ..Config::default() });
         let mut sent = None;
         loop {
             let Some(event) = machine.next_event(Duration::from_secs(5)) else {

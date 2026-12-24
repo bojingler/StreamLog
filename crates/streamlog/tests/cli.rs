@@ -1334,6 +1334,29 @@ fn a_run_shows_its_outputs_before_it_waits_for_the_next_line() {
     }
 }
 
+/// Far more lines than are read ahead, each answered before the next is taken.
+#[test]
+fn many_lines_are_answered_one_after_the_other() {
+    let file = program(
+        "many-lines.kl1",
+        ":- ext req : ch(int), out : ch(int).\n\
+         :- proc echo(+int).\n\
+         echo(_) :- req ? X, if X > 0 then out ! X, echo(X) else true.\n\
+         main :- echo(0).\n",
+    );
+    let lines = |channel: &str| (1..=20_000).map(|n| format!("{channel}{n}\n")).collect::<String>();
+    // From a file: neither side waits for the other at a full pipe.
+    let input = PathBuf::from(&file).with_extension("in");
+    std::fs::write(&input, lines("req?") + "req?0\n").unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_streamlog"))
+        .args(["run", &file])
+        .stdin(std::fs::File::open(&input).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.stdout == lines("out!").into_bytes(), "{} bytes", ran.stdout.len());
+}
+
 /// Lines that follow each other at once are written together, but none is held back while the run
 /// goes on without showing another one: it computes, or it waits for a timer.
 #[test]

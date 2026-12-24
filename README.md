@@ -315,8 +315,8 @@ thousand elements 1.051, 2.087 and 2.047 s (4.8 M and 2.4 M LIPS, 501,501 calls 
 - **The naive reverse** of `nrev.kl1` runs at about half the rate of `streamlog bench`: its
   clauses take their lists apart with patterns, whose output equations are repeated at the
   end of each body (`docs/syntax.md`), and each list comes in and goes out through the
-  channels. A search keeps every frame until it ends: the reversal of 4,000 elements (8 M
-  calls) held 1.7 GB in an untimed run.
+  channels. A search gives back the frames it can no longer reach: the reversal of 4,000
+  elements (8 M calls) holds 18 MiB, and held 1.7 GB in `0.2.2` (untimed runs).
 
 ## Building and testing
 

@@ -98,7 +98,7 @@ Other calls on `Machine`:
 | `engine` | `Some(streamlog_devices::engine(name, &code.extensions(), code.instances())?)` evaluates batches on a device (`instances` are the relation instances that requests may name, computed at the request on that device; the default engine computes them on the CPU) | `cpu` |
 | `record` | test mode only | `None` |
 | `trace` | keep every visible label for `trace()` (a long run should not) | `false` |
-| `collect` | reclaim unreachable futures and channels when their table has doubled and grown by at least this many; `None` never | 65,536 |
+| `collect` | reclaim unreachable futures and channels when their table has doubled and grown by at least this many; a pure search gives back unreachable frames once it holds four times as many cells; `None` never | 65,536 |
 | `max_pending` | outputs the host may leave unread before a task at an output waits; `None` no bound | `None` |
 
 A complete host, which compiles against the crates and runs on `cpu` and `metal`, is in

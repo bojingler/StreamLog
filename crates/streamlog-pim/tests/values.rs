@@ -21,7 +21,7 @@ fn load(src: &str) -> Result<Program, String> {
 
 fn on_pim(prog: &Program, workers: usize) -> Vec<Label> {
     let code = streamlog_pim::load(prog).unwrap_or_else(|e| panic!("{e}"));
-    let machine = Machine::start(code, Config { workers, ..Config::default() });
+    let machine = Machine::start(code, Config { workers, collect: Some(0), ..Config::default() });
     let mut trace = Vec::new();
     loop {
         match machine.next_event(Duration::from_secs(60)) {

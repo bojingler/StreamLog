@@ -9,6 +9,10 @@
 //! sharing), or to a ground value that arrived at run time. Search undoes bindings through
 //! the trail.
 //!
+//! The base of a frame is a number modulo 2³²: a cell is the sum of base and slot, and a frame
+//! that a search has moved to the beginning of the store, without the slots that nothing reads any
+//! more, may have a base below zero (`frames`).
+//!
 //! The occurs check of unification (§1.7) is exact, but it does not look inside a term that
 //! is known to be ground: a cell bound to such a term is marked (`Cell::Ground`). Without
 //! the marks, a list built one cell at a time, as `app` builds its result, is walked to its
@@ -27,7 +31,7 @@ use streamlog_core::Term;
 
 /// On the trail, the bit above every cell's number that tells the mark of a bound cell
 /// ([`Cell::Ground`]) from a binding.
-const MARK: u64 = 1 << 32;
+pub const MARK: u64 = 1 << 32;
 
 #[derive(Clone, Debug)]
 pub enum Cell {
@@ -141,19 +145,19 @@ pub struct Store {
 /// Without sharing a walk meets each term of each frame at most once, so it takes few steps for
 /// every cell of the store. Only a walk that takes more begins to remember; all others pay for
 /// a counter.
-struct Met<K> {
+pub struct Met<K> {
     /// The steps left before it begins.
     free: usize,
     seen: Option<HashSet<K>>,
 }
 
 impl<K: Hash + Eq> Met<K> {
-    fn new(free: usize) -> Met<K> {
+    pub fn new(free: usize) -> Met<K> {
         Met { free, seen: None }
     }
 
     /// Whether the walk has been here, as far as it remembers.
-    fn again(&mut self, key: impl FnOnce() -> K) -> bool {
+    pub fn again(&mut self, key: impl FnOnce() -> K) -> bool {
         if self.free > 0 {
             self.free -= 1;
             return false;
@@ -265,7 +269,7 @@ impl Store {
                 Cell::Unbound => return Seen::Var(cell),
                 Cell::Ref(next) => cell = *next,
                 Cell::Code(id, base) | Cell::Ground(id, base) => match code.term(*id) {
-                    CTerm::Slot(slot) => cell = base + slot,
+                    CTerm::Slot(slot) => cell = base.wrapping_add(*slot),
                     t => return Seen::Code(*id, *base, t),
                 },
                 Cell::Int(n) => return Seen::Int(*n),
@@ -279,7 +283,7 @@ impl Store {
     #[inline]
     fn look<'s, 'c>(&'s self, code: &'c Code, id: TermId, base: u32) -> Seen<'s, 'c> {
         match code.term(id) {
-            CTerm::Slot(slot) => self.chase(code, base + slot),
+            CTerm::Slot(slot) => self.chase(code, base.wrapping_add(*slot)),
             t => Seen::Code(id, base, t),
         }
     }
@@ -360,7 +364,7 @@ impl Store {
                 CTerm::Ground(_) | CTerm::Closed(..) => {}
                 CTerm::Ctor(_, args) => steps.extend(args.iter().rev().map(|a| ScanStep::Term(*a, base))),
                 CTerm::Slot(slot) => {
-                    let mut cell = base + slot;
+                    let mut cell = base.wrapping_add(*slot);
                     loop {
                         match &self.cells[cell as usize] {
                             Cell::Unbound if cell == var => return Scan::Occurs,
@@ -427,7 +431,7 @@ impl Store {
                         return false;
                     }
                 }
-                CTerm::Slot(slot) => match self.chase(code, base + slot) {
+                CTerm::Slot(slot) => match self.chase(code, base.wrapping_add(*slot)) {
                     Seen::Var(cell) => {
                         self.bind(cell, small(v).map_or_else(|| Cell::Val(Arc::new(v.clone())), Cell::Int))
                     }

@@ -86,7 +86,8 @@ fn configs() -> Vec<Config> {
     let mut out = Vec::new();
     for workers in [1, 2, 3, 4, 8, 16] {
         out.push(Config { collect: Some(1), workers, ..Config::traced() });
-        out.push(Config { collect: Some(1), workers, quantum: 1, ..Config::traced() });
+        // Every search gives back the frames it cannot reach before every step.
+        out.push(Config { collect: Some(0), workers, quantum: 1, ..Config::traced() });
         for seed in 0..repeats() {
             out.push(Config {
                 collect: Some(1),

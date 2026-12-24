@@ -23,6 +23,7 @@ pub mod collect;
 pub mod controlled;
 pub mod counters;
 pub mod engine;
+pub mod frames;
 pub mod groups;
 pub mod holders;
 mod lanes;
@@ -107,6 +108,11 @@ pub struct Config {
     /// least this many, the workers stop at their next safe points and the table is
     /// collected (`collect`). `Some(0)` collects at every allocation, for tests. `None`:
     /// never. Recorded runs and the controlled harness (no workers) never collect.
+    ///
+    /// A pure search gives back the frames that it cannot reach any more by the same setting
+    /// (`frames`), in every kind of run: when it has grown to four times this many cells and by
+    /// three times what the last collection left, or later if that promises little. `Some(0)`: before
+    /// every step. `None`: only on backtracking and at its end.
     pub collect: Option<usize>,
     /// The outputs the host may leave unread: a task at an output step waits while more are
     /// pending (backpressure; the step itself is unchanged). `None`: no limit, for a host

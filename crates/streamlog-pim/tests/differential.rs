@@ -78,7 +78,7 @@ fn pim_run_replayed(
     inputs: usize,
     what: &str,
 ) -> (Vec<Label>, Ending) {
-    let mut machine = Pim::start(code.clone(), Config { collect: Some(1), recording: true, ..config });
+    let mut machine = Pim::start(code.clone(), Config { recording: true, ..config });
     let (trace, ending) = pim_events(&machine, inputs, what);
     let errors = trace.iter().any(|l| matches!(l, Label::Err(_)));
     let status = match ending {
@@ -122,7 +122,7 @@ fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) 
 /// One recorded run that is ended after `budget` transitions if it has not ended before, as
 /// a signal ends one: its record, and whether it was cut off.
 fn pim_cut(code: &Arc<Code>, config: Config, inputs: usize, budget: u64, what: &str) -> (String, bool) {
-    let config = Config { collect: Some(1), recording: true, budget: Some(budget), ..config };
+    let config = Config { recording: true, budget: Some(budget), ..config };
     let mut machine = Pim::start(code.clone(), config);
     let (mut left, mut value) = (inputs, 40);
     let status = loop {
@@ -220,9 +220,10 @@ fn show(trace: &[Label], ending: Ending) -> String {
 fn configs(seed: u64) -> Vec<Config> {
     vec![
         Config { collect: Some(1), workers: 1, ..Config::traced() },
-        Config { collect: Some(1), workers: 2, quantum: 1, ..Config::traced() },
+        // `Some(0)`: every search gives back the frames it cannot reach before every step.
+        Config { collect: Some(0), workers: 2, quantum: 1, ..Config::traced() },
         Config {
-            collect: Some(1),
+            collect: Some(0),
             workers: 4,
             quantum: 1 + (seed % 7) as u32,
             jitter: Some(seed),
@@ -380,7 +381,7 @@ fn generated_queries_give_the_events_of_the_reference_under_each_operator() {
 
                 // Under the machine's own scheduler.
                 let config =
-                    Config { collect: Some(1), workers: 1 + (seed % 4) as usize, ..Config::traced() };
+                    Config { collect: Some(0), workers: 1 + (seed % 4) as usize, ..Config::traced() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
                     show(&trace, ending),
@@ -514,7 +515,7 @@ const TRIES: usize = 20;
 /// One run with turns of one step on four workers, which must give the events of the
 /// reference; returns the parts that idle workers took over.
 fn or_parallel(code: &Arc<Code>, expected: &str, what: &str, src: &str) -> u64 {
-    let config = Config { collect: Some(1), workers: 4, quantum: 1, ..Config::traced() };
+    let config = Config { collect: Some(0), workers: 4, quantum: 1, ..Config::traced() };
     let ((trace, ending), split) = pim_run_counted(code, config, 0, what);
     assert_eq!(show(&trace, ending), expected, "{what}: the or-parallel run differs\n{src}");
     split
@@ -599,7 +600,7 @@ fn generated_v012_queries_give_the_events_of_the_reference() {
                 relational += (op == "tabled all" && q.call.starts_with("r0(")) as usize;
                 gpu_relational += (op == "@gpu all" && q.call.starts_with("r0(")) as usize;
                 let config =
-                    Config { collect: Some(1), workers: 1 + (seed % 4) as usize, ..Config::traced() };
+                    Config { collect: Some(0), workers: 1 + (seed % 4) as usize, ..Config::traced() };
                 let (trace, ending) = pim_run(&code, config, 0, &what);
                 assert_eq!(
                     show(&trace, ending),

@@ -46,6 +46,10 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   inferences for themselves. With the order above, the tree of a million tasks takes 2.5 G cycles on 16 workers of an
   M4 Max, almost as many as on one (2.0), where it took 15; and on a Threadripper 1.7 s of CPU time on 128 workers
   instead of 34, both machines in use by others.
+- **A search gives back the clause bodies it can no longer reach while it runs**, not only when it backtracks or ends: the
+  naive reversal of a list of 4,000 elements holds 18 MiB, which was 791. Answers and their order are the same. A search that
+  leaves a choice point at every step still keeps its frames, since it may return to them, and one whose lists are long
+  and live takes up to a tenth longer. `Config::collect` governs this as well; `None` turns it off.
 - **A program that answers many short inputs no longer waits for threads to wake.** The host and the last worker look for
   some microseconds whether something comes before they sleep, only those that sleep are woken, and lines of output that
   follow each other at once are written together. A line is held back for a millisecond at most, and not at all once
