@@ -596,8 +596,9 @@ None of this changes the language. In this order:
    file at once, rare deadlocks found by `streamlog test`, tests for programs that use the clock, files or
    the network, and the proofs of Theorems 4 and 5 without extra hypotheses.
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
-   work. They say what the optimizations gain, and which of them are worth doing.
-3. **Engines that scale**, the optimizations for each platform, below.
+   work. They say what the optimizations gain, and which of them are worth doing. The M4 Max was measured
+   before the optimizations; all three are to be measured with them.
+3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.3`.
 4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every

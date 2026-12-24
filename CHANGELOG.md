@@ -16,10 +16,15 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### Faster (after 1.0.0-beta.2)
+Version `1.0.0-beta.3` (2026-12-24) changes nothing in the language: every program means what it meant. It is about speed
+and memory, and mends three faults. One thing may be noticed: a program with more than one possible trace may show another one
+as a rule (*A worker takes the newest of its tasks next*, below).
 
-The optimizations of the beta period have begun (ROADMAP, *The beta period*), with what had become dearer since the
-timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the same input and output; they are no times.
+### Faster (1.0.0-beta.3)
+
+Most of the optimizations of the beta period (ROADMAP, *The beta period*). The times are from runs beside other work, old
+and new in turn: hints, until the timed runs on each machine. Counts are instructions on one worker of an M4 Max, the
+same input and output; they are no times.
 
 - **What a round of a bulk evaluation derives is merged into the relation**, which was sorted anew after every round
   before. `merge` is a primitive of the device contract now (`docs/device-abi.md`); `cores` has one of its own, and
@@ -151,7 +156,7 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
 - **The memory limit costs less.** Since `0.3.38` every allocation and release looked at two values of its thread; it
   is one now. The queens need 8 % fewer instructions, the ring 6 %, and the tree of tasks 11 % with both changes.
 
-### Fixed (after 1.0.0-beta.2)
+### Fixed (1.0.0-beta.3)
 
 - **`streamlog plan` and `run --bulk-report` count the whole time of a round.** They left out the time for adding the new
   rows to the relation, which with many rounds is half of the evaluation or more.

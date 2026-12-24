@@ -93,7 +93,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.2`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.3`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
@@ -145,23 +145,20 @@ size. They measure an untuned implementation and are not claims. Only the latest
 of each machine are here; those of earlier builds, and how each change moved them, are in
 the changelog at the tags and in the commits.
 
-**The optimizations are still to come.** The engines were made correct and complete first. They
-are made fast within the beta period, after timed runs on each machine (the owner's decision
-of 2026-12-24; ROADMAP, *The beta period*, *Engines that scale*). That covers merging new rows instead of sorting a relation again,
-`xpu`'s cost model, `cores` on large machines, the hand-over of parts beyond 32 workers,
-and fair work stealing. It also covers the measurements that need them: where a GPU
-pays, and the gigalips. The numbers below are where that work will start, and the tree
-of tasks is one of its benchmarks. One piece came earlier, as a first take in 0.4:
-dense relations as bit matrices. Since `0.3.25` a recursion over a binary relation that is dense
-enough runs its rounds as products of bit matrices
-(`streamlog plan` says `dense, n = …`), since `1.0.0-beta.3` from the round on where that is less
-work than joins. Timed on the M4 Max (2026-12-18,
-`streamlog bench --dense`): on `cores` its rounds are 22 to 31 times faster than the joins
-at 1,024 and 2,048 constants, and from 2,048 (random) or 4,096 (ring) constants on the joins
-no longer fit under the engine's row limit while the dense plan finishes in seconds; the
-GPU is the fastest device from 4,096 constants on, `cores` below; on the Linux machine (RTX
-4090, CUDA) the GPU is level with `cores` up to 512 constants and faster from 1,024 on (3 to
-4 times at 4,096 and 8,192). Details in the CHANGELOG (0.3.27, 0.3.28).
+**The tables below are older than the optimizations.** The engines were made correct and complete
+first, and what the tables show are those builds of December 2026, `0.2.x`. With `1.0.0-beta.3` most of the
+optimizations are in: merged rounds and better sorting on every device, a cost model for `xpu`, results that stay on
+the device, closures that go over to bit matrices, large tables read on several threads, a run queue
+for each worker, and a search that takes the only clause that can match. The changelog names what each one gained in runs beside
+other work, which are hints. Timed runs on each machine alone come next and will replace these tables (ROADMAP,
+*The beta period*); where a GPU pays, and the gigalips, after them.
+
+**Closures as bit matrices.** A recursion over a binary relation of 64 to 65,536 constants, such as a closure,
+goes over from joins to products of bit matrices as soon as that is less work (`streamlog plan` says `dense, n = …`,
+and after which round). Which device computes a product depends on its size; `xpu` finds out from the products
+themselves. So the closures in the table *Bottom-up* are no longer computed by joins. A product counts the inferences
+of the joins it replaces and does not make them one by one: such a rate is no LIPS to compare with, and `streamlog bench`
+says so.
 
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |
@@ -236,8 +233,7 @@ derive).
 - The 16 cores of the M4 Max are the fastest device of the three machines at every size:
   20.4 M rows in 1.39 s, against 3.42 s on the RTX 5090 and 4.08 s on the RTX 4090. The
   64 cores of the Threadripper take 3.97 s under Windows and 6.45 s under Linux, where
-  `cores` runs no faster on 128 threads than on 16 ([ROADMAP](ROADMAP.md), *The beta
-  period*, *Engines that scale*).
+  `cores` of that build ran no faster on 128 threads than on 16.
 - On the Threadripper CUDA is the fastest device from five million rows on: the RTX 5090
   took 0.69 s against 1.17 s on `cores`, the RTX 4090 0.77 s against 1.50 s. The RTX 5090 is
   only 10 to 19 % faster than the RTX 4090: the GPU's own work is not most of the time,

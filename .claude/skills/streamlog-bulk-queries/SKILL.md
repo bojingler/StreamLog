@@ -136,9 +136,9 @@ How to restructure:
   p(x, y), p(y, z)`, no constants or tests in those clauses) if you want it to qualify;
   the answers are the same either way, and the columns may be constants of a data type,
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
-  those products on the Neural Engine (Core ML), everything else on `cores`. Measured on
-  an M4 Max: the dense plan's rounds run 20 to 30 times faster than the joins at 1,000 to
-  2,000 constants, and the joins cannot hold such a closure beyond that. Where a GPU pays
+  those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
+  form: beside other work on an M4 Max, a closure of 82 million pairs over 10,000 constants took 0.2 s with the
+  products and 2.5 s with joins. Where a GPU pays
   depends on the machine and the relation; `xpu` finds out by itself, product by product
   (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
@@ -270,14 +270,9 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
 - Predicates whose rules do not depend on each other (different strongly connected
   components of the dependency graph) are computed at the same time at load. Relations
   that need not depend on each other load faster when their rules keep them apart.
-- Devices pay a fixed cost per launch. On the machine where StreamLog is developed (Apple
-  M4 Max, 16 cores), `cores` computed a 5.1-million-row closure 10.6 times faster than
-  `cpu` and 6.9 times faster than `metal`; `metal` beat `cpu` there (1.5 times) but lost
-  on a 0.8-million-row closure. On a Threadripper with an NVIDIA GeForce RTX 4090 under
-  Linux, `cuda` was the fastest device at 0.8, 5.1 and 20 million rows: 1.4 to 1.8 times
-  as fast as `cores` and 6 to 7 times as fast as `cpu`. On the same processor with two RTX
-  5090 under Windows, `cuda` was the fastest from 5.1 million rows on (0.69 s against 1.17
-  s on `cores`), and no faster than `cores` at 0.8 million. A second GPU does not speed up
+- Devices pay a fixed cost per launch, so a small relation is computed fastest on `cores`. On a Mac `cores` is mostly
+  the best device at any size; with an NVIDIA GPU, `cuda` pays from some million rows of joins on. A
+  second GPU does not speed up
   one closure: `cuda:1` helps only where there are independent batches or components.
   `xpu` finds out where a GPU pays, by itself, for closures and batches; queries on sets that
   tasks hold (relation instances) it leaves to `cores`, so if those are large and there is an
