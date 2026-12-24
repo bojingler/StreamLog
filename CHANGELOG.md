@@ -104,9 +104,10 @@ deadlock that the program does not have.
 
 ### Verified
 
-- On fresh clones, on an Apple M3 Ultra (macOS) and on Linux with an RTX 4090: all tests, the conformance cases and
-  the device checks on every device of either machine, `ane` and `cuda` included, and loom. Continuous integration on
-  Linux, macOS and Windows.
+- The code of this version, on an Apple M3 Ultra (macOS), on Linux with an RTX 4090 and under Windows 11 with two RTX
+  5090: all tests, and the conformance cases and device checks on every device of each machine, `ane`, `opencl`, `cuda`
+  and `cuda:1` included; loom on the first two, and on the M3 Ultra 2,000 random programs per property. Continuous
+  integration on Linux, macOS and Windows, which also builds the Lean proofs.
 - The verification of this release itself is in its release notes on GitHub.
 
 ## [0.4.22] - 2026-12-23
