@@ -317,8 +317,11 @@ atoms that bind its variables are joined (`filter`, then `scan`, `compact`, `gat
 test of two constants is decided on the CPU, and a rule whose test fails is left out. The
 head rows of all rules of a predicate are put
 together, sorted and made distinct (`sort`, `gather`, `unique`), and the rows the relation
-already has are removed (`difference`): what is left is the delta of the round. It is
-merged into the relation (`merge`), which stays ascending. From the
+already has are removed (`difference`): what is left is the delta of the round. The relation is
+held in ascending tables that share no row, each at least 8 times as long as the next one; the delta
+becomes the last of them and is merged (`merge`) with those that are not that much longer. So what is held is
+not copied in every round, and the rows known are looked for in every table. At the end, or where a rule
+reads the whole relation beside a delta, it is one table. From the
 second round on, a rule is evaluated once for each of its atoms on a derived predicate,
 with that atom reading the delta and the others the full relations. The iteration ends
 when a round adds nothing. A table whose rows times columns, the zeros among them, would be

@@ -25,6 +25,9 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   before. `merge` is a primitive of the device contract now (`docs/device-abi.md`); `cores` has one of its own, and
   finds the rows a relation already has by walking along it. The largest closure of the benchmark on `cores`
   (5,000 nodes, 13,000 edges, 20.4 million rows) needs 153 G instructions instead of 247 G on 16 threads.
+  And the relation is held in a few tables, each at least eight times as long as the next, so that
+  what is held is not copied in every round: a closure of 101 million rows in 284 rounds peaks at 12 GiB instead of 26
+  and takes a quarter less CPU time, on the `cores` of an M4 Max.
 - **`metal`, `opencl` and `cuda` sort, add up and merge by better algorithms**, from the same one source: a stable sort
   digit by digit in place of a sorting network (which took some 280 passes for ten million rows), prefix sums over
   blocks in place of 23 rounds of doubling, and a merge of their own. The kernels of a primitive are handed

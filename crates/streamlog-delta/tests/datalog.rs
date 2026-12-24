@@ -777,9 +777,13 @@ fn the_dense_plan_gives_what_the_joins_give() {
 #[test]
 fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
     let rng = &mut Rng::new(9);
-    // `pairs` random pairs of `n` constants.
+    // `pairs` random pairs of `n` constants, or paths of 40 constants each.
+    const PATHS: usize = 0;
     let mut relation = |n: usize, pairs: usize| -> Vec<Vec<Term>> {
         let mut rows: Vec<_> = (0..pairs).map(|_| vec![rng.below(n), rng.below(n)]).collect();
+        if pairs == PATHS {
+            rows = (0..n - 1).filter(|i| i % 40 != 39).map(|i| vec![i, i + 1]).collect();
+        }
         rows.sort_unstable();
         rows.dedup();
         rows.into_iter().map(|row| row.into_iter().map(constant).collect()).collect()
@@ -797,6 +801,10 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
         (300, 300, 400),
         (400, 400, 380),
         (260, 40, 60),
+        // Little is new in a round: what is held decides, in more than one table then.
+        (3000, PATHS, PATHS),
+        // One pair to begin with, and the relation multiplied decides.
+        (450, 1, 9_000),
         // So few pairs that the first rounds are work for the other site.
         (400, 2, 700),
         (500, 1, 900),
@@ -830,13 +838,32 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     continue;
                 };
                 assert!((1..component.rounds.len()).contains(&dense.from), "{what}, {device}: {dense:?}");
+                // The rule of docs/device-abi.md, on the counts of the joins: after this round and
+                // after none before it.
+                let pays = |after: usize| {
+                    let added = |round: usize| expected.components[0].rounds[round].added[0].1 as f64;
+                    let (first, last) = (added(0), added(after - 1));
+                    let held = (0..after).map(added).sum::<f64>();
+                    let of = |q: &str| rules.tables[&Symbol::new(q)].len() as f64;
+                    // By each recursive rule: what the next joins derive of a row, and the rows multiplied.
+                    let atoms = rules.rules[1..].iter().map(|rule| &rule.body);
+                    let by_rule = atoms.map(|body| match body.iter().find(|a| a.pred != Symbol::new("p")) {
+                        Some(other) => (of(&other.pred.to_string()), of(&other.pred.to_string())),
+                        None => (2.0 * held, first),
+                    });
+                    let (derived, multiplied) = by_rule.fold((0.0, 0.0), |s, r| (s.0 + r.0, s.1 + r.1));
+                    let elements = (dense.n * dense.n.div_ceil(32)) as f64;
+                    8.0 * held + 32.0 * last * derived / dense.n as f64 >= elements || multiplied >= elements
+                };
+                let from = (1..=dense.from).find(|after| pays(*after));
+                assert_eq!(from, Some(dense.from), "{what}, {device}: {dense:?}");
                 joins_first += usize::from(dense.from > 1);
                 at_once += usize::from(dense.from == 1);
                 moved += usize::from(!component.moves.is_empty());
                 // Of a relation with so few pairs every product is computed on the host. `p` itself
                 // may become dense.
                 let itself = what.starts_with("square") || what.starts_with("all three");
-                assert!(dense.products.is_empty() || many || itself, "{what}, {device}: {dense:?}");
+                assert!(dense.products.is_empty() || e >= 9_000 || itself, "{what}, {device}: {dense:?}");
                 on_a_device += usize::from(!dense.products.is_empty());
             }
         }

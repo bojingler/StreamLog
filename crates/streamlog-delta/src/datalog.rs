@@ -1416,16 +1416,68 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(self.table(self.device.merge(&a.data, a.rows, &b.data, b.rows, a.cols)?, rows, a.cols))
     }
 
-    /// The distinct rows, ascending, that `known` does not have. `known` is ascending and
-    /// distinct.
-    fn fresh(&self, candidates: Table<D>, known: &Table<D>) -> Res<Table<D>> {
-        let distinct = self.distinct(self.sorted(candidates)?)?;
-        if known.rows == 0 || distinct.rows == 0 {
-            return Ok(distinct);
+    /// The distinct rows, ascending, that `held` does not have.
+    fn fresh(&self, candidates: Table<D>, held: &Layers<D>) -> Res<Table<D>> {
+        let mut new = self.distinct(self.sorted(candidates)?)?;
+        for known in held.tables.iter().filter(|t| t.rows > 0) {
+            if new.rows == 0 {
+                break;
+            }
+            let flags = self.device.difference(&new.data, new.rows, &known.data, known.rows, new.cols)?;
+            new = self.flagged(&new, &flags)?;
         }
-        let new =
-            self.device.difference(&distinct.data, distinct.rows, &known.data, known.rows, distinct.cols)?;
-        self.flagged(&distinct, &new)
+        Ok(new)
+    }
+
+    /// Adds rows that `held` does not have, ascending.
+    fn add(&self, held: &mut Layers<D>, new: &Table<D>) -> Res<()> {
+        if new.rows == 0 {
+            return Ok(());
+        }
+        // The rows of all tables must fit into one in the end.
+        self.sized(held.rows() + new.rows, new.cols, 0)?;
+        held.tables.retain(|t| t.rows > 0);
+        held.tables.push(new.clone());
+        self.join_up(held, if held.whole { usize::MAX } else { SHORTER })
+    }
+
+    /// All rows in one table, ascending.
+    fn whole(&self, mut held: Layers<D>) -> Res<Table<D>> {
+        self.join_up(&mut held, usize::MAX)?;
+        Ok(held.tables.remove(0))
+    }
+
+    /// Merges the last tables until each is at least `shorter` times as long as the next one.
+    fn join_up(&self, held: &mut Layers<D>, shorter: usize) -> Res<()> {
+        while let [.., a, b] = held.tables.as_slice() {
+            if a.rows / shorter >= b.rows {
+                break;
+            }
+            let merged = self.merged(a, b)?;
+            held.tables.truncate(held.tables.len() - 2);
+            held.tables.push(merged);
+        }
+        Ok(())
+    }
+}
+
+/// How many times as long as the next one a table of [`Layers`] is at least.
+const SHORTER: usize = 8;
+
+/// The rows of a predicate while its component is evaluated: one or more tables of the same columns,
+/// each ascending, that share no row. Merging what a round adds into one table copies all that is
+/// held, in every round. So the tables become shorter by [`SHORTER`] or more from one to the next, and
+/// a new one is merged only with those that are not much longer: that copies each row a few
+/// times, however many rounds there are.
+struct Layers<D: Device> {
+    tables: Vec<Table<D>>,
+    /// The rules read all rows, so they are always one table.
+    whole: bool,
+}
+
+impl<D: Device> Layers<D> {
+    fn rows(&self) -> usize {
+        self.tables.iter().map(|t| t.rows).sum()
     }
 }
 
@@ -2471,10 +2523,23 @@ fn component<D: Device>(
     let empty = |p: &Symbol| -> Res<Table<D>> {
         Ok(Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 1 + rules.arity[p] })
     };
-    let mut full: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    // The atoms of a rule on predicates of the component. A negated atom reads a component below,
+    // complete (`evaluate_spread_within` refuses one inside its own).
+    let inside = |rule: &Compiled| -> Vec<usize> {
+        let reads = |s: &Step| !s.negated && s.aggregate.is_none() && preds.contains(&s.pred);
+        (0..rule.steps.len()).filter(|i| reads(&rule.steps[*i])).collect()
+    };
+    // Beside the delta of one such atom, a rule reads all rows of the others.
+    let read_whole: BTreeSet<&Symbol> = own
+        .iter()
+        .map(|rule| (rule, inside(rule)))
+        .filter(|(_, atoms)| atoms.len() > 1)
+        .flat_map(|(rule, atoms)| atoms.into_iter().map(|i| &rule.steps[i].pred))
+        .collect();
+    let mut full: BTreeMap<Symbol, Layers<D>> = BTreeMap::new();
     let mut delta: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
     for p in preds {
-        full.insert(p.clone(), empty(p)?);
+        full.insert(p.clone(), Layers { tables: vec![empty(p)?], whole: read_whole.contains(p) });
         delta.insert(p.clone(), empty(p)?);
     }
 
@@ -2485,7 +2550,7 @@ fn component<D: Device>(
             Ok(Table { data: Arc::new(device.upload(&t.data)?), rows: t.rows, cols: t.cols })
         };
         for (p, rows, added) in left.relations {
-            full.insert(p.clone(), here(rows)?);
+            full.get_mut(&p).expect("its relation").tables = vec![here(rows)?];
             delta.insert(p, here(added)?);
         }
         (rounds, report, run.inferences) = (left.rounds, left.report, left.inferences);
@@ -2500,14 +2565,7 @@ fn component<D: Device>(
         // The head rows of the round, per predicate.
         let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
         for &rule in own {
-            // A negated atom reads a component below, complete (`evaluate_spread_within`
-            // refuses one inside its own).
-            let inside: Vec<usize> = (0..rule.steps.len())
-                .filter(|i| {
-                    let step = &rule.steps[*i];
-                    !step.negated && step.aggregate.is_none() && full.contains_key(&step.pred)
-                })
-                .collect();
+            let inside = inside(rule);
             // In the first round a rule is evaluated once; the relations of the component
             // are empty then. Later, once for each atom on a predicate of the component,
             // which reads the delta; atoms on other predicates read complete relations.
@@ -2516,8 +2574,9 @@ fn component<D: Device>(
             for restricted in variants {
                 let mut sources: Vec<&Table<D>> = Vec::with_capacity(rule.steps.len());
                 for (i, step) in rule.steps.iter().enumerate() {
-                    let source =
-                        if restricted == Some(i) { delta.get(&step.pred) } else { full.get(&step.pred) };
+                    // In the first round the one table that there is, an empty one.
+                    let all = || full.get(&step.pred).map(|held| &held.tables[0]);
+                    let source = if restricted == Some(i) { delta.get(&step.pred) } else { all() };
                     sources.push(
                         source
                             .or_else(|| known.get(&step.pred))
@@ -2564,23 +2623,19 @@ fn component<D: Device>(
             break;
         }
         for (p, new) in &next {
-            if new.rows > 0 {
-                // Both are ascending and distinct, and they share no row.
-                let merged = run.merged(&full[p], new)?;
-                full.insert(p.clone(), merged);
-            }
+            run.add(full.get_mut(p).expect("its relation"), new)?;
         }
         delta = next;
         if let (1, Some((p, shapes))) = (rounds, &form) {
-            ahead = Ahead::of(device, rules.dense, shapes, known, &full[*p])?;
+            ahead = Ahead::of(device, rules.dense, shapes, known, &full[*p].tables[0])?;
         }
         // Adding the new rows to the relation is work of the round.
         report.last_mut().expect("this round").time = started.elapsed();
         if let Some((p, shapes)) = &form {
-            let (first, held, added) = (report[0].added[0].1, full[*p].rows, delta[*p].rows);
+            let (first, held, added) = (report[0].added[0].1, full[*p].rows(), delta[*p].rows);
             if let Some(ahead) = ahead.take_if(|ahead| ahead.pays(rules.dense, shapes, first, held, added)) {
-                let take = |of: &mut BTreeMap<Symbol, Table<D>>| of.remove(*p).expect("its relation");
-                let (full, delta) = (take(&mut full), take(&mut delta));
+                let full = run.whole(full.remove(*p).expect("its relation"))?;
+                let delta = delta.remove(*p).expect("its relation");
                 let from = Joined { full, delta, rounds, inferences: run.inferences, report };
                 let forced = rules.dense == Dense::Always;
                 return Ok(Ended::Whole(dense(&run, p, shapes, ahead, from, forced, placed)?));
@@ -2589,7 +2644,8 @@ fn component<D: Device>(
                 form = None;
             }
         }
-        let held = full.values().chain(delta.values()).map(|t| t.rows * t.cols).sum();
+        let tables = full.values().flat_map(|held| &held.tables);
+        let held = tables.chain(delta.values()).map(|t| t.rows * t.cols).sum();
         if !stays((run.inferences - inferences_before) as usize, held) {
             let fetched = |t: &Table<D>| -> Res<Coded> {
                 Ok(Coded {
@@ -2598,9 +2654,12 @@ fn component<D: Device>(
                     cols: t.cols,
                 })
             };
-            let relations = preds
-                .iter()
-                .map(|p| Ok((p.clone(), fetched(&full[p])?, fetched(&delta[p])?)))
+            let relations = full
+                .into_iter()
+                .map(|(p, held)| {
+                    let added = fetched(&delta[&p])?;
+                    Ok((p, fetched(&run.whole(held)?)?, added))
+                })
                 .collect::<Res<_>>()?;
             return Ok(Ended::Between(Between {
                 relations,
@@ -2611,7 +2670,8 @@ fn component<D: Device>(
             }));
         }
     }
-    Ok(Ended::Whole((full.into_iter().collect(), rounds, run.inferences, report, None)))
+    let relations = full.into_iter().map(|(p, held)| Ok((p, run.whole(held)?))).collect::<Res<_>>()?;
+    Ok(Ended::Whole((relations, rounds, run.inferences, report, None)))
 }
 
 /// A recursive rule of a dense component, by the product it adds each round.
