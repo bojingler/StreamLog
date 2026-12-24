@@ -20,10 +20,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2026-12-23, specification v0.13.8): `lake build` succeeds (180 jobs)
+State of the build (2026-12-24, specification v0.13.12): `lake build` succeeds (200 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (7826 constants, among them 3766 theorems and 3038
+with `Lean.collectAxioms` (8612 constants, among them 4209 theorems and 3321
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`, `Classical.choice` and `Quot.sound`, no
 `sorryAx`, and no declared axiom. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
@@ -125,6 +125,16 @@ statement at present (see "Open").
 | `Lifting13` | Corollary 1.1 of v0.13 for every execution, as `Lifting`: a step of the represented process is a step of the body (`lstep13_body`) and so of the call, or removes the task (`tstep13_own`); executions without the freshness convention (`UOwnStep13`, `UExec13`) and tracked ones with re-representation of the tuple (`RExec13`, `RExec13.good`); `UExec13.lift`; `corollary1_1_13_every` |
 | `Outcomes` | the outcomes of the sub-searches exist, level by level: the outcome of a traversal (`negOfTrav`, `collOfTrav`); the search of a query of level `L` reads outcomes only below `L` (`SStep.strat`, `SStep.outcomes`, `Trav.outcomes`), that of a built-in none (`SStep.basic`, `Trav.basic`); the programs of the levels (`Program.outLev`) and the program with the outcomes of the sub-searches (`Program.leveled`), whose outcomes are those of its traversals (`Program.leveled_negates`, `Program.leveled_collects`); the canonical atom of an aggregate is the atom renamed (`canon_ren` by `Ren.extend`, `canonAtom_eq_ren`), and the tuples of a typed aggregate are ground and typed (`QArgs.vw_vars`, `agg_tuples`, `collOfTrav_canon`, `collOfTrav_canon_infinite`, `aggTyped_of_trav`); every level satisfies the standing hypotheses (`Program.outLev_okC`, `Program.leveled_okC`); `Program.leveled_subSearchOk`; the perfect model ignores the outcomes (`PerfectModel.withOutcomes`); `theorem5_a_leveled`, `theorem5_b_leveled` |
 | `Theorem5` | Theorem 5(a), soundness (`theorem5_a`, `theorem5_a_model`): proof trees over variants are derivations over the clauses as written (`Holds.derives`, through `Derives.pull` for the renaming of variables, `PTyped.names_nil` for names, `Goal.ArityOk` for arities) |
+| `Closed13` | Theorem 1 of v0.13 with closed types, item 1 of `Δ ⊢ S` (`WTC13`, `theorem1_closed_13`, `theorem1_closed_13_star`), Lemma 10(b) for v0.13 (`lemma10b_13`), the initial state (`initial_wtc_13`) |
+| `ProcVariants` | Fresh variants of procedure clauses exist for the variants of §1.7 (`procVariantsAt_of_clauses`), at instances of value types, which the steps keep (`State13.ValInst`, `step13_valInst`); the older premise `ProcVariantsExist` contradicts `Program.VariantsOf` in a program with a procedure (`procVariantsExist_not_okC`) |
+| `Order` | §1.2: `≺` as a strict total order (`Program.OrderOk`), canonical listings exist (`canonical_exists`, `setOf_exists`), the order of §1.2 is one (`Term.Prec`, `orderOk_of_prec`) |
+| `ProgressClauses13` | Theorem 2 of v0.13 from the order and the finiteness of `ext(p)` (`theorem2_13C`) |
+| `Alpha13` | States up to the names of `ν`-binders (`State13.Alpha`); every well-typed state has a well-typed representative whose binders are apart (`exists_apart13`) |
+| `Theorems13` | `Program.WF13`, `WTS13`; Theorems 1 to 3 of v0.13 for them (`theorem1_13_spec`, `theorem2_13_spec`, `theorem3_a_13_spec` to `theorem3_c_13_spec`); `OutcomesTyped` from the prelude, `ExtInhabited` from external types, `AggTyped` for the program of its own traversals (`Program.reference_okC`) |
+| `RegressionWF13` | a program with `WF13`; a well-typed state with two equal pending binders has no step (`twin_stuck`), and Theorem 2 up to α-conversion applies to it (`twin_progress`) |
+| `Extension` | Lemma 7(a), finiteness, for the eligible fragment of v0.13 (`FlatFor`, `flat_finite`): relation positions, `member`, computing built-ins, negation and aggregates; the fragment of v0.11 is part of it (`Eligible.flat`) |
+| `Standing13` | **the standing hypotheses of §4** (`Program.Standing13`), `ext(p)` (`Program.ExtOf`, `extOf_typed`, `extOf_finite`), the program of the specification (`Program.spec`: bulk queries read `ext(p)`, negated calls and aggregates the traversals of the levels below), and Theorems 1 to 3 on these hypotheses alone (`theorem1_v13` to `theorem3_c_v13`, `initial_v13`, `reachable_v13`) |
+| `RegressionExt` | `Program.Standing13` can be met: a program with recursion over a relation position, an aggregate, a computing built-in, a procedure and a channel satisfies it (`standing`), and its extension is not empty (`reach_two`) |
 | `Open` | formulated, not proved (not imported by the root); no statement at present |
 
 ## Map of §4
@@ -217,9 +227,11 @@ for them: each induction over the typing has their cases. Lemma 2(i) is proved i
 | Theorem 1 | `theorem1'`; per rule `lstep_preserves'`, `tstep_preserves'`; `theorem1_identified'`, `theorem1_star'` (unprimed: with the premise `MguTyped`). `WT` does not ask for closed types | `Preservation` | P\* (`Program.Ok`) |
 | Theorem 1 for `Δ ⊢ S` of v0.10.1 (§4.1 with E1: closed types in the world, in the contexts of the tasks and in the types written in their processes) | `theorem1_closed`, `theorem1_closed_star`; initial state `initial_wtc` | `Closed` | P\* (`Program.Ok`, `DataWF`, `ExtClosed`, `VariantsClosed`) |
 | Theorem 1 on the clauses as written: a variant of a well-typed clause is well-typed (§1.7, §2.1) | `theorem1_clauses`, `theorem1_closed_clauses`; `Program.OkC.ok` (`Program.OkC` gives `Program.Ok`), `PureClauseOk.ren`, `ProcClauseOk.ren`, `Typed.ren`; `VariantsClosed` from `Program.VariantsOf.closed` | `Rename` | P\* (`Program.OkC`: the clauses as written are well-typed, the variants the rules take are variants of them, `DataWF`, `ExtClosed`, (B1)–(B4)) |
+| **Theorems 1, 2 and 3 of v0.13 on the standing hypotheses of §4** | `theorem1_v13`: a step keeps `Δ ⊢ S`, closed types included. `theorem2_v13`: a task in status `run` or `srch` of a well-typed state has a step with a program label, for states up to α-conversion of their `ν`-binders (§1.4; without it progress fails, `twin_stuck`); `theorem2_dead_v13`: R-HALT-δ applies only when every task is suspended. `theorem3_a_v13`, `theorem3_b_v13`, `theorem3_c_v13`: single assignment, one owner, and no wait for an orphan, in every reachable state. `initial_v13`, `reachable_v13`: the initial state of a well-typed `P₀`, and every state that an execution of it reaches, is well-typed. The hypotheses are the fields of `Program.Standing13`: `Ext` finite, with external payload types; well-formed declarations, the prelude, one clause for each procedure, finitely many clauses; the clauses as written are well-typed, with value types for the type parameters at calls; stratification; what is declared eligible is flat (§3.6); S-CALL and R-PROC take the variants of §1.7; `≺` is a strict total order (§1.2); (B1)–(B4), and built-ins and `agg` give values (§1.8, §3.4). None speaks of an extension, an outcome, a traversal or a reachable state | `Standing13` | P\* (`Program.Standing13`) |
+| Lemma 7(a) for the fragment of v0.13 | `flat_finite`, `extOf_finite`: `ext(p)(V̄)` is finite; `extOf_typed`: its rows are constants of their types, so they hold no names. Not stated: that it is computable, and reached after finitely many rounds | `Extension`, `Standing13` | P\* (`ClausesOk`, `BuiltinsOk`, `Stratified`, finitely many clauses, `FlatFor`; for typed rows `DataWF` and `AggValues` in place of the finiteness) |
 | Theorem 3 of v0.13 (a), (b) | `theorem3_a_13`: a head bind `w := t` has `w = φ!` owned by the task and `Φ(φ) = None`; `theorem3_no_second_bind_13`: no task, message or group holds a resolved future. `theorem3_b_13`: in a well-typed state every `φ` with `Φ(φ) = None` has exactly one owner, a task of the state, a message (at one position of one queue) of a channel that is not abandoned, or a group that has a member (`OneOwner13`): the ownership invariant with the two conditions of a settled state, which are part of `Δ ⊢ S` (v0.13.8). `theorem3_a_13_reach`, `theorem3_b_13_reach`: in every state reachable from a well-typed one, by Theorem 1 | `Theorem3v13` | P for well-typed states; P\* in reachable states (`Program.Ok`, `Program.OutcomesTyped`) |
 | Theorem 3(c) of v0.13 | `theorem3_c_13`: in a fair maximal execution (`AExec13`, `Maximal`, `Fair` with the clauses (i), (ii) and (iii) of §3.7) from a well-typed state, if task `i` stays in `waitf(φ)` from `k` on, then at every later point `Φ(φ) = None` and `φ!` has exactly one owner of the three kinds. As for v0.12: resolution is stable (`tstep13_store_stable`; R-ERROR and R-KILL poison only owned futures, settling resolves only unbound ones), so R-WAKE stays enabled (`wake_enabled13`, also for a doomed waiter), and clause (ii) or maximality contradicts the waiter staying. The stable conditions of §3.7: closed and abandoned (Lemma 11), doomed (`doomed_stable`); `stable13` | `Theorem3v13` | P\* (`Program.Ok`, `Program.OutcomesTyped`; `stable13` also `Program.BulkNames`) |
-| Theorem 2 of v0.13 (progress) | `theorem2_13`: in a well-typed state of v0.13 whose tasks have their `ν`-binders apart, a task in status `run` or `srch` has a step (`TStep13`: a rule followed by settling) with a program label; a doomed one has R-KILL. The cases of §4.3 for v0.13: a send on `c` or `c⁺` (R-SEND, R-SEND-BLK, R-SEND-GONE; at an abandoned channel that is not plainly so, R-SEND-GONE is taken), a receive on `c` or `c⁻` (R-RECV, R-RECV-EMPTY, R-RECV-END with or without a mark), `on` (R-ON-RECV, R-ON-EMPTY, R-ON-END, R-ON-ERR), `group` (R-GROUP), failures as R-ERROR with `err` or `caught`; R-OUT and R-IN on `Ext`, which carries no promises. `theorem2_13_dead`: R-HALT-δ leaves no task running or searching | `Progress13` | P\* (`Program.Ok`, `VariantsExist`, `ProcVariantsExist`, `SetValuesExist`, `BulkSetsExist`, `ExtInhabited`, `State13.BindersApart`: the readings of v0.12; no fragment) |
+| Theorem 2 of v0.13 (progress) | `theorem2_13`: in a well-typed state of v0.13 whose tasks have their `ν`-binders apart, a task in status `run` or `srch` has a step (`TStep13`: a rule followed by settling) with a program label; a doomed one has R-KILL. The cases of §4.3 for v0.13: a send on `c` or `c⁺` (R-SEND, R-SEND-BLK, R-SEND-GONE; at an abandoned channel that is not plainly so, R-SEND-GONE is taken), a receive on `c` or `c⁻` (R-RECV, R-RECV-EMPTY, R-RECV-END with or without a mark), `on` (R-ON-RECV, R-ON-EMPTY, R-ON-END, R-ON-ERR), `group` (R-GROUP), failures as R-ERROR with `err` or `caught`; R-OUT and R-IN on `Ext`, which carries no promises. `theorem2_13_dead`: R-HALT-δ leaves no task running or searching | `Progress13` | P\* (`Program.Ok`, `VariantsExist`, `ProcVariantsExist`, `SetValuesExist`, `BulkSetsExist`, `ExtInhabited`, `State13.BindersApart`: the readings of v0.12; no fragment). **`ProcVariantsExist` cannot hold together with `Program.OkC`**, the hypotheses on the clauses as written, in a program with a procedure, so for such a program use `theorem2_v13` (first row of v0.13 above) |
 | Theorem 1 of v0.13 (§4.3 with §3.1–§3.3 of v0.13): if `Δ ⊢ S` and `S —ℓ→ S'` (a rule followed by settling), then `Δ' ⊢ S'` for some `Δ' ⊇ Δ`, where `⊢` has three kinds of owner and, since v0.13.8, asks for a settled state | `theorem1_13`, `theorem1_13_star`, and the initial state `initial_wt_13`, `initial_reach_wt_13`; before settling `rule13_preserves`, `lstep13_preserves`; settling `settle_wt`, so the state before the step need not be settled (`tstep13_wt`) | `Preservation13`, `Pres13Aux`, `Settle13`, `ConfigTyping13` | P\* (`Program.Ok`, `Program.OutcomesTyped`). Closed types (E1, `WTC`) are not part of `WTW13`; they follow as for v0.12 |
 | Theorem 1 for tasks identified up to renaming (§3.1): a renamed task, its search status included, is typed when the task is | `theorem1_ren`; `WT.ren_task`, `TaskTyped.ren`; `Trav.ren`, `SStep.ren`, `IsMgu.ren` | `RenameTask` | P\* (`Program.Ok`, `VariantsRen`, `InterpGround`; both hold for the variants of §1.7, `clauseVariants_ren`, and for interpretations that are sets of values) |
 | `bulkTyped` of `Program.OkC` (the rows of `ext(p)` are typed tuples of constants), from `ext(p)` as defined | `bulkTyped_of_ext`: where every row of `bulkExt` is a row of `lfp(T_p)` of an eligible `p` | `Bulk` | P\* (`Program.ClausesOk`, `DataWF`) |
@@ -322,7 +334,7 @@ any context); and without the closedness of `Δ` the successor's task is
 typed in the world `c : ch(⋄α)`. That dropping every closedness condition
 restores preservation is, in general, Theorem 1 for `WT` (`theorem1'`).
 
-## Specification v0.12 (register D4, in progress)
+## Specification v0.12 (register D4)
 
 What holds of negated calls and aggregates so far (0.2.40 to 0.2.44), in the order of the
 plan (`plans/0.3-w5-d4-proofs.md` in the project, outside the repository):
@@ -395,8 +407,8 @@ plan (`plans/0.3-w5-d4-proofs.md` in the project, outside the repository):
   those of its traversals (`Program.leveled_subSearchOk`); with it Theorem 5(a)(b) of v0.12
   hold without the hypothesis on the outcomes (`theorem5_a_leveled`, `theorem5_b_leveled`).
 
-With this, register D4 is done in Lean. Lemma 7(a), finiteness and computability, stays
-outside Lean as it did for v0.11.
+With this, register D4 is done in Lean. Lemma 7(a), finiteness, is in `Extension` since
+2026-12-24; computability stays outside Lean.
 
 - **Theorem 4(b) of v0.12** (`Theorem4v12`, 0.2.46): a terminating `all` collects what
   `tabled all` and `@gpu all` read from the perfect model of the empty world, and the two
@@ -614,3 +626,12 @@ Since 2026-12-23 Theorem 4 and Corollary 1.1 are proved for the calculus of v0.1
 messages, groups and settling. Not mechanized there: (L2) of Corollary 1.1, two tracked calls
 of one task differ by a renaming, as for v0.12. The register of deferred
 items of the project lists what the mechanization still leaves out.
+
+Since 2026-12-24 Theorems 1 to 3 of v0.13 stand on one structure, `Program.Standing13`, which
+holds the standing hypotheses of §4 and the definitions they refer to. Before, each theorem named
+premises of its own, and some of these were results of the specification (that `ext(p)` is finite and
+typed) or readings of the mechanization. One of them was wrong: `ProcVariantsExist` asked for a
+variant of a clause at message types too, which §1.9 excludes, and so no program with a procedure
+met it together with the hypotheses on its clauses. The specification is not concerned: it states
+no such premise. Theorems 4 and 5 and Corollary 1.1 name their hypotheses in their rows; they have
+not been restated on `Program.Standing13`.

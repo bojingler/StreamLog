@@ -9,8 +9,10 @@ that may run on a GPU. It is a modern take on the KL1 line, with a formal specif
 and an implementation that is checked against it.
 
 The language is defined by [`spec/foundation_specification.md`](spec/foundation_specification.md)
-(StreamLog Formal Specification v0.13.12). That document is normative. Everything else in
-this repository implements it, tests it, or proves things about it. What v0.12 added
+(StreamLog Formal Specification v0.13.12), which is normative, and closed since 2026-12-24. For what it
+leaves open, how a program is written in a file, the library and the command line's host interface,
+[`docs/syntax.md`](docs/syntax.md) is normative. Everything else in this repository implements them,
+tests them, or proves things about them. What v0.12 added
 (negation, aggregates, a wider bulk fragment with relations as arguments) is checked and
 run by both machines, and by the bulk engine on every device. What v0.13 adds (channels
 that close, promises carried by messages, groups of tasks that report one outcome) is read,
@@ -89,15 +91,19 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `0.4.23`. The last release is `0.4.22`, a correction release within the fourth alpha series `0.4`:
-without the false deadlock that `0.4.0`, `0.4.7` and `0.4.10` can report, with the forms refused that a
-closed language should not have, and with a guide for newcomers (CHANGELOG). It implements specification v0.13.12: its
-checker, the reference machine and the parallel runtime run all of it, `explain` and `@gpu all`
-cover the rules of v0.12 on every device, and the process layer is proved: Lemma 11, Theorems
-1 to 4 and Corollary 1.1 hold for v0.13 as for v0.12 (`streamlog --version` names the build). An alpha release
-promises that what the tools accept is sound as far as we know and that the build can be named;
-Beta, `1.0.0-beta.1` or similar, will mean that the language is closed and a program that is
-accepted keeps its meaning.
+Version `1.0.0-beta.1`, the first beta. **The language is closed**: the specification was closed at
+v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
+keeps its meaning. What is promised, and what is not, is written down
+([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
+version to it with the 585 programs of the [compatibility corpus](corpus/README.md). All of v0.13.12
+is implemented, by the checker, the reference machine and the parallel runtime; `explain` covers the pure
+rules, and `@gpu all` those of them that are eligible (§3.6), on every device. Theorems 1 to 5 of the
+specification are proved in Lean, 1 to 3 for v0.13 under the standing hypotheses of §4 alone;
+[`proofs/README.md`](proofs/README.md) says what each proof assumes.
+
+A beta is not tuned and not meant for production use. `1.0.0` follows when a beta has gone through
+its period without an erratum and without a change of meaning ([`ROADMAP.md`](ROADMAP.md)). If you
+come from an alpha version, [`CHANGELOG.md`](CHANGELOG.md) lists what a program may have to change.
 
 | Part | State |
 | --- | --- |
@@ -110,7 +116,7 @@ accepted keeps its meaning.
 | The fourteen programs of 0.2 (`examples/`) | show their traces on both machines |
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
 | The programs of 0.4: a pipeline, a workflow with a deadline, a publish and subscribe hub, a logic circuit, an authorization service whose memberships change, the agent of the *Outlook* with a stand-in model, a key-value server and a program analysis for an editor, both on TCP, the hub round after round for a run of days, and a network exposure service that keeps a GPU or the Neural Engine at work | show their traces on both machines; the workflow and the two servers run with the host, the key-value server with workers killed at random moments and no answered `put` lost, the analysis against an editor that changes a project at random; the recorded runs of the hub, the workflow and the agent replay on the reference machine; the rounds of the hub ran for 72 hours, the exposure service for 69 hours on a GPU and 33 on the Neural Engine |
-| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step), Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it) and Corollary 1.1 (a procedure that returns normally has made its outputs values of their types, in every execution); for specification v0.13 the typing of ends, capabilities in messages and groups, with every static lemma, their dynamics, Lemma 11 (closed and abandoned channels stay so), Theorem 1 (a step keeps the state well typed, with tasks, messages and groups as the owners of futures), Theorem 2 (a task that runs or searches has a step, a doomed one R-KILL) and Theorem 3 (an unresolved future has exactly one owner, a task, a queued message or a group with a member, a waiter in a fair execution never waits on an orphan), Theorem 4 (a divergent `all` never answers, and ends only with its group) and Corollary 1.1; all under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
+| Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step), Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it) and Corollary 1.1 (a procedure that returns normally has made its outputs values of their types, in every execution); for specification v0.13 the typing of ends, capabilities in messages and groups, with every static lemma, their dynamics, Lemma 11 (closed and abandoned channels stay so), Theorem 1 (a step keeps the state well typed, with tasks, messages and groups as the owners of futures), Theorem 2 (a task that runs or searches has a step, a doomed one R-KILL) and Theorem 3 (an unresolved future has exactly one owner, a task, a queued message or a group with a member, a waiter in a fair execution never waits on an orphan), Theorem 4 (a divergent `all` never answers, and ends only with its group) and Corollary 1.1. Theorems 1 to 3 of v0.13 need only the standing hypotheses of §4, and Lemma 7(a), that an extension is finite, is proved; the others hold under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
 | Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has; the GPU devices ran last with `0.4.20`, on all three machines (2026-12-23), and CI runs the rest at every push |
 
 No case disagrees with a verdict that the specification derives by hand. Nine errata have
@@ -125,7 +131,7 @@ v0.13.2; E7, a gap in the wording of Lemma 11 that its proof found, in v0.13.3; 
 E9, found by the proof of Theorem 4 for v0.13 (a well-typed state was not asked to be settled, and
 a divergent `all` in a group was said never to end), in v0.13.8. PSI is built
 to be obviously right, PIM and Delta to be right under every
-schedule and on every device; none is tuned, and nothing here is ready for production use.
+schedule and on every device; none is tuned.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and
 when, in [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -538,7 +544,10 @@ which they had to guess, are in the skills now
 ([`docs/evaluations/0.3.md`](docs/evaluations/0.3.md)). For 0.4.0 they wrote nine programs of
 streams, failures, time and JSON, all right; one of them showed that a run lost input lines
 while a timer was pending, which is fixed
-([`docs/evaluations/0.4.md`](docs/evaluations/0.4.md)).
+([`docs/evaluations/0.4.md`](docs/evaluations/0.4.md)). For Beta they repaired a program of an alpha
+version, found and cured a deadlock, and wrote a search tree, a query on a GPU and a server on TCP, all right; the
+skills now also say what a passing test does not show
+([`docs/evaluations/1.0-beta.md`](docs/evaluations/1.0-beta.md)).
 
 Claude Code finds them by itself in a clone of this repository. To use them in a project of
 your own, add the repository as a plugin marketplace and install the plugin `streamlog`:
@@ -572,7 +581,7 @@ the same commit as what they describe.
 | `crates/streamlog` | The command line |
 | `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
-| `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every later version is held; recorded for specification v0.13.12; see its README |
+| `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every version from Beta on is held; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/` | The standard library, `listkit`, `mapkit`, `numkit` and `host`, built into the binary; `lib/tests` holds it to its answers |

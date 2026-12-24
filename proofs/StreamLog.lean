@@ -86,3 +86,13 @@ import StreamLog.Track13
 import StreamLog.RegressionC11v13
 import StreamLog.Corollary11v13
 import StreamLog.Lifting13
+import StreamLog.Closed13
+import StreamLog.ProcVariants
+import StreamLog.Order
+import StreamLog.ProgressClauses13
+import StreamLog.Alpha13
+import StreamLog.Theorems13
+import StreamLog.RegressionWF13
+import StreamLog.Extension
+import StreamLog.Standing13
+import StreamLog.RegressionExt

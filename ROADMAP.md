@@ -1,16 +1,15 @@
 # Roadmap
 
-This page says where StreamLog is going: the releases that lead from the first alpha
-release to the first beta, and what comes after it. What exists today is in the
+This page says where StreamLog is going: from the first beta to `1.0.0`, and what comes after
+it. It also says what the alpha releases opened and what they leave. What exists today is in the
 status table of [`README.md`](README.md); what has been done, with its results and
 measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
 done.
 
 The versions, the order of the releases and the decisions listed under *Decided* are
-agreed (2026-12-09 and 2026-12-10). What each release contains is the plan as proposed. The language is
-defined by the specification, and the implementation does not edit it: each release names
-what a next version of the specification would have to take up, and its text is for its
-author to write. Where the implementation disagrees with a verdict of the specification,
+agreed. The language is defined by the specification, which its author closed at v0.13.12 on
+2026-12-24. The implementation does not edit it: what comes after 1.0 names what a later version of
+the specification would have to take up, and its text is for its author to write. Where the implementation disagrees with a verdict of the specification,
 the finding goes to `spec/ERRATA.md`.
 
 ## Where StreamLog comes from
@@ -122,8 +121,8 @@ suites.
   command line (`ref explore`). Since 0.4 a failure reaches the receivers of a dead task and
   the group it belongs to, a promise travels in a message, programs have time, files, random
   numbers and JSON at the boundary, a run is recorded, replayed, inspected and stopped with
-  its reports, and its memory stays bounded.
-- **Missing.** Sockets (0.4.x); a group of tasks with a budget or a deadline.
+  its reports, and its memory stays bounded; since `0.4.4` programs serve and call over TCP.
+- **Missing.** A group of tasks with a budget or a deadline of its own; today a deadline is a timer.
 
 ### Knowing
 
@@ -209,8 +208,8 @@ of its own.
   its proposals are decided by a bulk query, refused with their reasons, run as groups,
   rolled back when the tool fails, learned from when they succeed, and its recorded run
   replays on the reference machine. **Missing:** a deadline per call in the same program
-  (the workflow shows it with the host's timers), a budget for a group (not in v0.13), and
-  sockets (0.4.x); the proof of Theorem 3 for v0.13's process layer is done (`0.3.35`). With a host
+  (the workflow shows it with the host's timers), a budget for a group (not in the language), and
+  an encrypted connection (TCP is there since `0.4.4`). With a host
   that reaches a real model it is the same program, and through a bridge to the Model
   Context Protocol the tools that assistants already have become its channels.
 - **What it asks of speed.** Every call of every agent asks what it reaches, over all the
@@ -341,48 +340,42 @@ more.
   with a budget.
 - **Not here.** A proof assistant; SAT at the size of the large computer proofs.
 
-Mathematicians are nearest: the first release after Alpha serves them, and the heritage is
-theirs. Biologists and economists follow with 0.3. Physicists and chemists come with 0.4,
+Mathematicians were nearest: the first release after `0.1.0` served them, and the heritage is
+theirs. Biologists and economists followed with 0.3, physicists and chemists with 0.4,
 through the control room and the laboratory.
 
 ### What is missing, by what it blocks
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Sockets | Servers that others connect to | 0.4.x |
-| A language that no longer changes under a program | Everyone who must keep what they wrote | Beta |
 | `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | After 1.0 (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
 
-- **Alpha, `0.x.y`.** An alpha release is `0.x.0`; the first is `0.1.0`. Between two
-  releases, `y` counts the pushes to the main branch: it names a state of the repository,
-  and it is not released. An alpha release promises that what the tools accept is sound as
-  far as we know, and that a build can be named. It does not promise that the language
-  stays as it is.
-- **Beta, `1.0.0-beta.1` or similar.** The language is closed and sound: a program that is
+- **Beta, `1.0.0-beta.N`**, since 2026-12-24. The language is closed and sound: a program that is
   accepted keeps its meaning from then on. Its meaning is the set of its visible traces,
   outcomes included (§3.7, §4): a later version may produce fewer of them, with a stricter
-  scheduler say, but never another one.
+  scheduler say, but never another one. `docs/syntax.md` (*What is normative, and what is
+  promised*) says what else stays. `N` counts the pushes to the main branch; those that are
+  released say so.
 - **`1.0.0`**, proposed: a beta that has gone through a stated period, six months say,
   without an erratum and without a change of meaning.
+- **Alpha, `0.x.y`**, until then. An alpha release was `0.x.0`, and between two releases `y` counted
+  the pushes. It promised that what the tools accept is sound as far as we know and that a build
+  can be named, and not that the language stays as it is.
 
-The first alpha release was `0.1.0` (tag `v0.1.0`), then came `0.2.0`, `0.3.0` and `0.4.0`;
-each push after it raises the last number until `0.5.0`. Three of them are releases too: `0.4.7`, 0.4
-with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. The specification has versions of
-its own and is at v0.13.12 (2026-12-24, v0.13 of 2026-12-17 with errata E5 to E9 corrected,
-depth-first search fixed as the meaning of the forms that search, a rule for what a later
-version may take from a program, one for library modules and their open types, and one written
-form for every value):
-channels that close, promises carried by messages, and groups of tasks that report one
-outcome. v0.12.1 (2026-12-16, v0.12 of 2026-12-15 with
-three errata corrected) brought negated calls and aggregates in pure clauses,
-stratification, and a wider fragment for `tabled all` and `@gpu all`, with relations as
-arguments and values computed outside recursion. `0.3.0` implements all of v0.12.1, on both
-machines and every device; `0.3.7` reads and checks v0.13, and 0.4 runs it. The path below
-would take the specification through more versions to a closed one; how they are cut is its
-author's decision. No release has a date, and Beta takes the time that its claim takes.
+The alpha releases were `0.1.0`, `0.2.0`, `0.3.0` and `0.4.0`, and within the last series `0.4.7`, 0.4
+with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. A `0.5.0` was
+planned for closing the language; its work went into the pushes `0.4.11` to `0.4.23`.
+
+The specification has versions of its own and is closed at v0.13.12 (2026-12-24, v0.13 of 2026-12-17
+with errata E5 to E9 corrected, depth-first search fixed as the meaning of the forms that search, a
+rule for what a later version may take from a program, one for library modules and their open types,
+and one written form for every value). v0.13 brought channels that close, promises carried by
+messages, and groups of tasks that report one outcome; v0.12 and v0.12.1 negated calls and aggregates
+in pure clauses, stratification, and a wider fragment for `tabled all` and `@gpu all`; v0.10 and
+v0.11 type parameters, rationals and qualified names; v0.9 the built-in predicates.
 
 ## How a feature lands
 
@@ -390,7 +383,9 @@ The specification puts two things before any further language feature: an execut
 semantics, and checked proofs of the static substitution layer (§6, *Priority*). Both
 exist: the reference machine checks configuration typing after every transition, and the
 static layer is proved in Lean (README, *Status*). So by the specification's own rule the
-language may now grow. It grows under the rules that made the foundation trustworthy:
+language may grow. Since Beta it grows by **conservative extensions** only: every program accepted
+before is still accepted and keeps its meaning, and a new form begins where the text is no program
+today (§1.1, *What a later version may take*). The rules that made the foundation trustworthy stay:
 
 1. **The specification first.** A feature has its syntax, its typing and its rules there,
    and conformance cases with verdicts and traces derived by hand, as §2.6 and §5 have for
@@ -410,9 +405,8 @@ language may now grow. It grows under the rules that made the foundation trustwo
    every device where they have bulk queries.
 6. **Documents and skills in the same change** (*Standing work*).
 
-In each release below, only the part headed *For the specification* waits for a new version
-of it. The notation, the tools, the engines and the proofs of a layer as it is can start at
-once.
+Only what changes the language waits for a new version of the specification. Tools, engines and
+proofs of a layer as it is do not.
 
 ## 0.2 — First programs, released as `0.2.0`
 
@@ -431,16 +425,15 @@ first evaluation of the skills is in `docs/evaluations/0.2.md`.
 
 What 0.2 leaves:
 
-- **In the specification** (§6 of v0.11), not yet placed in a release: what type parameters
+- **In the specification** (§6): what type parameters
   leave out (item 13: nested data types and polymorphic recursion, parameters on tables and
   GPU-eligible predicates, further prelude types in reserved namespaces, namespaces as
   scopes, a way from a list to a set other than a fold with `set::insert`) and what
   rationals leave out (item 14: conversion between `rat` and `string`, other rounding modes
-  and powers, decimal literals). Before Beta each is in the language or declared a
-  conservative extension (0.5). Arithmetic in GPU-eligible predicates (item 12) came with
-  0.3.
-- **Notation and tools.** Modules that hide their helpers (export lists) need scopes; a
-  library of the host side (files, a clock) is 0.4's; a grammar for tree-sitter. Listing
+  and powers, decimal literals). Each can come after 1.0 as a conservative extension (*Decided*,
+  item 42). Arithmetic in GPU-eligible predicates (item 12) came with 0.3.
+- **Notation and tools.** Modules that hide their helpers by an export list, after 1.0; a grammar for
+  tree-sitter. Listing
   the editor extension in a marketplace is a publication, still to decide; the browser
   page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
 - **Engines** (README, *Speed*), moved after 1.0 with those of 0.3 by the owner's decision
@@ -486,8 +479,8 @@ What 0.3 leaves:
 - **In the specification.** Recursion through an aggregate (shortest paths, company control)
   comes after 1.0 (*A wider bulk engine*). A finer criterion for arithmetic in recursive
   eligible rules, a well-founded semantics for negation that is not stratified, and the
-  variables of an aggregated atom projected away are each to be in the language or declared
-  a conservative extension before Beta (0.5). Row types beyond flat records come with GPU
+  variables of an aggregated atom projected away can each come after 1.0 as a conservative extension
+  (*Decided*, item 42). Row types beyond flat records come with GPU
   unification of constructed terms (*After 1.0*).
 - **Tools.** XML for tables and written values, the RDF formats, CSV, and standard streams
   in an encoding other than UTF-8 (`--io-encoding`): none is placed in a release.
@@ -555,68 +548,50 @@ What 0.4 leaves:
   evaluator of relation instances has no index, so without `--device` a closure over a few
   hundred constants takes minutes. Which device computes a dense round is a fixed order.
 
-## 0.5 — Closing the language
+## Beta — The language is closed, `1.0.0-beta.1`
 
-No new form. What cannot be changed after Beta is decided and written down.
+*Opens:* the language to everyone who must keep what they wrote.
 
-- **Every open issue of §6 is in the language, or is declared a later *conservative*
-  extension**: one under which every program accepted before is still accepted and keeps
-  its meaning.
+The owner closed the specification at v0.13.12 on 2026-12-24 (*Decided*, items 42 and 43). What
+could not be changed afterwards was decided and written down before. Beta rests on five things:
 
-  | Issue (§6) | Would it change programs accepted before? | Proposal |
-  | --- | --- | --- |
-  | 2. Channel failure semantics | No, as v0.13 has it: only channels whose ends are handed out close | In v0.13, implemented in 0.4; links and monitors later, as an extension |
-  | 7. Capability transfer over channels | No: new forms; with item 2, Theorem 3(c) keeps its strength | In v0.13, implemented in 0.4 |
-  | 5. Negation and aggregation | No: new forms | 0.3, for the applications |
-  | 6. A fair, complete search strategy | Yes, if `all`, `once` or `if` changed: programs that diverge would answer | Decided (*Decided*, item 42), in v0.13.4: depth-first is the meaning of `all`, `once`, `if`, negated calls and aggregates for good; a complete strategy comes after 1.0 as a new form |
-  | 1a. Deadlock-freedom by typing | Yes, if it became a condition of acceptance | Decided (item 42): after 1.0, as a check one asks for; designed before Beta, and nothing in the syntax has to be fixed for it |
-  | 1b. Starvation-freedom | No: it removes executions and adds none | After 1.0 |
-  | 3. Richer modes | No, if the extension is conservative | After 1.0 |
-  | 4. Mutable fact store | No: bulk queries accept more predicates | 0.3, as relations passed as values and not as a store |
-  | 9. Names across the environment boundary; 11. a streaming query form | No: new forms | After 1.0, in places where no program can be today; no word is reserved for them (*Decided*, item 42) |
-  | 10. Cost model, GPU unification for constructed terms, distribution | Not questions of the meaning of a program | After 1.0 |
-
-- **The concrete syntax and the host contract frozen.** The specification has no concrete
-  syntax, so `docs/syntax.md` becomes normative: both grammars, the operators and their
-  precedence, patterns and clause sets, type parameters, included files, the implicit
-  variables of KL1 and their inferred types, the namespace of built-ins, the reserved
-  words, to which none is added later; the line protocol, the exit statuses, the limits;
-  and the interface of the standard library. The document is written and checked against the
-  implementation (*What is normative, and what is promised*); the forms that the parsers read by
-  accident are refused since 0.4.17.
-- **A compatibility corpus**: the conformance suite, the programs of the three releases above,
-  those of the skills and the guides, and a fixed sample of accepted fuzz edits, each with its
-  verdict and its traces. The recorder and the test are there since 0.4.20 (`corpus/README.md`), and the
-  recording for specification v0.13.12 since 0.4.23. It counts from Beta on, and is made anew only if
-  the language or a recorded program changes on purpose before.
-- **A guide** that leads from the first program to the programs of each release. It is
-  written: `docs/guides/first-steps.md`, in four parts, and the test suite runs its programs
-  and commands (0.4.19).
-
-## Beta 1.0.0-beta.1
-
-Beta is declared when all of this holds:
-
-1. **The specification is closed** (0.5), and no erratum is open: every disagreement
-   between the implementation and the specification is resolved in the specification.
-2. **The programs of 0.2, 0.3 and 0.4 run.** Beta promises that a program keeps its
-   meaning. That is worth most when the programs people want to keep can be written.
-3. **Sound, by proof.** Theorems 1 to 3 are proved for the closed language on the standing
-   assumptions of §4 alone; Theorems 4 and 5 are proved, or listed as tested with the
-   reason why not. The proofs are about the rules of the specification. That the checker
-   and the machines implement those rules stays a matter of tests: the conformance suite,
+1. **The specification is closed.** No erratum is open: E1 to E9 are corrected in it
+   (`spec/ERRATA.md`). `docs/syntax.md` is normative for what the specification leaves open: both
+   grammars, the notation, the library, the host interface, the exit statuses and the limits.
+2. **The programs of 0.2, 0.3 and 0.4 run.** The promise that a program keeps its meaning is worth
+   most when the programs people want to keep can be written.
+3. **Sound, by proof.** For the calculus of v0.13, Theorems 1, 2 and 3 are proved in Lean under the
+   standing hypotheses of §4 and the definitions these refer to, and nothing else: a step keeps a state
+   well-typed, a task that runs has a next step, and a future is bound at most once, by its one owner
+   (`proofs/README.md`, `Program.Standing13`). Lemma 7(a), that the extension of an eligible predicate is
+   finite, is among them. Theorems 4 and 5 and Corollary 1.1 are proved under hypotheses that their rows
+   in that document name one by one. Not mechanized: that `ext(p)` is computable. The proofs are about the rules of the specification. That the
+   checker and the machines implement those rules is a matter of tests: the conformance suite,
    validation after every transition, runs compared with the reference machine, fuzzing.
-4. **Meaning kept, by test.** Every later version must accept each program of the corpus
-   and run it only to traces that its record admits (`cargo test -p streamlog --test corpus`);
-   programs may be added to the corpus, and none is taken away. With it, a written policy: after Beta
-   only conservative extensions; a fix that refuses a program accepted before is made only
-   for soundness, and is announced as such.
-5. **Platforms.** macOS on Apple silicon, Linux and Windows verified. Each GPU device is
-   either conforming on named hardware or called unverified.
+4. **Meaning kept, by test.** Every later version must accept each program of the corpus and run it
+   only to traces that its record admits (`corpus/README.md`); programs may be added to the corpus,
+   and none is taken away. A fix that refuses a program accepted before is made only for soundness,
+   and is announced as such.
+5. **Platforms.** macOS on Apple silicon, Linux and Windows are verified. Each GPU device is either
+   conforming on named hardware or called unverified (`docs/device-abi.md`).
 
-**1.0.0** follows when a beta has gone through its stated period without an erratum and
-without a change of meaning. The interface for hosts in Rust is frozen then, and not
-before.
+**What can still come**, since it changes no program that is accepted today:
+
+| Issue (§6) | Why it can wait |
+| --- | --- |
+| 1a. Freedom from deadlock | A check one asks for, not a condition of acceptance. Its annotations are designed, and nothing in the syntax has to be reserved for them |
+| 1b. Freedom from starvation | It removes executions and adds none |
+| 2. A send that does not fail, reading past a failure, closing by hand; links and monitors | New forms |
+| 3. Richer modes | More programs are accepted |
+| 4, 5, 12, 13. More bulk predicates, recursion through aggregates, negation that is not stratified, nested data types | More programs are accepted |
+| 6. A complete search strategy | A new form; `all`, `once`, `if`, negated calls and aggregates stay depth-first for good |
+| 7. A budget or a deadline for a group, stopping it from outside | New forms |
+| 9. Names across the environment boundary; 11. a stream of answers | New forms |
+| 10. A cost model, constructed terms on the GPU, distribution | Not about the meaning of a program |
+| 13, 14. More of the library, export lists, conversions, decimal literals | New names in reserved places, and texts that are refused today |
+
+**`1.0.0`** follows when a beta has gone through its stated period without an erratum and without a
+change of meaning. The interface for hosts in Rust is frozen then, and not before.
 
 ## After 1.0
 
@@ -913,7 +888,7 @@ user and, where it reached the language, by specification v0.11:
     speaks plain lines of its own: the Language Server Protocol would be a project of its
     own.
 
-42. **What Beta closes, the first part**, decided by the owner on 2026-12-23. After Beta the
+42. **What Beta closes**, decided by the owner on 2026-12-23. After Beta the
     language does not change, so whatever could not be added later without changing the
     meaning of an accepted program is fixed before it. *Search*: `all`, `once`, `if`, negated
     calls and aggregates mean the depth-first traversal of §3.4 for good (v0.13.4, §0); a
@@ -950,6 +925,9 @@ user and, where it reached the language, by specification v0.11:
     promise that it checks; it trusts the module `host` and says so in its answer), a deadline as a way to
     stop a group from outside with an outcome type of its own (7(c)), a receive form that hands over the
     failure as a value, and the rest of §6.
+
+43. **The specification is closed at v0.13.12**, declared by the owner on 2026-12-24, and Beta stands on
+    it.
 
 ## Standing work
 
