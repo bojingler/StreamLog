@@ -441,7 +441,7 @@ What 0.2 leaves:
   with the CPU time growing 4.6
   times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
   of a million tasks gains up to eight workers and loses beyond; it is one of the benchmarks
-  of the engines. (Both since changed: CHANGELOG, *Unreleased*.) Reading the
+  of the engines. (Both since changed: CHANGELOG, `1.0.0-beta.3`.) Reading the
   store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
   as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
   `0.2.1`), though the naive reverse runs as fast, and batches of requests take two to six
@@ -610,15 +610,17 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   coded on several threads.
 - *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
-  without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Two GPUs on one closure.
+  without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Several GPUs
+  on one closure: they share the products of bit matrices, and to be timed; joins stay on one GPU.
 - *`cores`.* Built, and to be timed on each machine: buffers whose memory is used again, large pages on
   Linux, and steps cut by their work, on as many threads as they are worth.
 - *Batches.* Built, and to be timed on each machine: the extensions of the load and the answers of a batch stay
   in codes until the task that asked reads them.
 - *Dense relations as bit matrices.* Built, and to be timed on each machine: products that go from bit to bit and
   end when a row is full, and that `xpu` places by what they took so far; and a closure that begins with
-  joins and goes over to matrices of up to 65,536 constants between two rounds. Still to do: rules
-  whose atoms have constants, tests or more columns, made binary first.
+  joins and goes over to matrices of up to 65,536 constants between two rounds, also where the atoms of its
+  rules have constants, tests or more columns, and for the same generation. Still to do: predicates that call
+  each other, as in a component of two binary predicates.
 - *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
