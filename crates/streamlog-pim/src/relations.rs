@@ -7,7 +7,8 @@
 //! algorithm), which are computed in an order in which each comes after those it uses.
 //! A component is computed semi-naively: in the first round every clause is evaluated once,
 //! then once for each of its positive calls into the component, that call reading only the
-//! rows the previous round added, until a round adds none. A negated call and an aggregate
+//! rows the previous round added, until a round adds none. A call that knows the values of
+//! some columns reads only the rows that have them ([`Indexes`]). A negated call and an aggregate
 //! read completed components only; one that reads its own component is an error (the
 //! checker's stratification excludes it). The extensions of every instance computed are
 //! kept while the sets of their relation arguments are alive: while some task holds such a
@@ -19,7 +20,10 @@
 //! the built-ins and the aggregate functions of `streamlog-core`, so the tests can compare
 //! the two.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use streamlog_core::{
     Goal, MEMBER, Mode, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin,
@@ -304,62 +308,77 @@ impl Relations {
         kept: &mut Kept<Arc<Rows>>,
     ) -> Result<(), String> {
         let members: BTreeSet<&Instance> = component.iter().collect();
-        // The clauses of the component, each with its atoms and the number of its positive
-        // calls into the component.
-        let mut plans: Vec<Plan<'_>> = Vec::new();
+        // The clauses of the component, each with its atoms.
+        let mut clauses = Vec::new();
         for inst in component {
             match &self.rel(&inst.0)?.body {
                 Body::Rows(rows) => {
                     kept.insert(inst.0.clone(), inst.1.clone(), rows.clone());
                 }
                 Body::Clauses(cs) => {
-                    for (clause, atoms) in cs.iter().zip(&graph[inst]) {
-                        let mut inner = Vec::with_capacity(atoms.len());
-                        for (used, positive) in atoms {
-                            let within = members.contains(used);
-                            if within && !positive {
-                                return Err(format!(
-                                    "`{}` is used negatively or aggregated over within its own component: the program is not stratified",
-                                    used.0
-                                ));
-                            }
-                            inner.push(within);
-                        }
-                        let calls = inner.iter().filter(|within| **within).count();
-                        plans.push(Plan { inst, clause, atoms: atoms.as_slice(), inner, calls });
-                    }
+                    clauses.extend(cs.iter().zip(&graph[inst]).map(|(c, atoms)| (inst, c, atoms)))
                 }
             }
         }
+        let uses = || clauses.iter().flat_map(|(_, _, atoms)| atoms.iter());
+        if let Some((used, _)) = uses().find(|(used, positive)| !positive && members.contains(used)) {
+            return Err(format!(
+                "`{}` is used negatively or aggregated over within its own component: the program is not stratified",
+                used.0
+            ));
+        }
         let derived: Vec<&Instance> =
             component.iter().filter(|inst| !kept.contains(&inst.0, &inst.1)).collect();
-        let mut full: BTreeMap<Instance, Rows> =
-            derived.iter().map(|inst| ((*inst).clone(), Rows::new())).collect();
-        let mut delta = full.clone();
+        // The relations the clauses read, by number: the component's own first, then the kept
+        // ones. An instance is found by comparing sets, so it is looked up here, once.
+        let mut number: BTreeMap<&Instance, usize> =
+            derived.iter().enumerate().map(|(i, inst)| (*inst, i)).collect();
+        let mut others: Vec<Arc<Rows>> = Vec::new();
+        for (used, _) in uses() {
+            if !number.contains_key(used) {
+                let rows = kept
+                    .get(&used.0, &used.1)
+                    .ok_or_else(|| format!("`{}` is used before its extension is computed", used.0))?;
+                number.insert(used, derived.len() + others.len());
+                others.push(rows.clone());
+            }
+        }
+        let plans: Vec<Plan<'_>> = clauses
+            .iter()
+            .map(|&(inst, clause, atoms)| {
+                let inner: Vec<bool> = atoms.iter().map(|(used, _)| members.contains(used)).collect();
+                let calls = inner.iter().filter(|within| **within).count();
+                let tables = atoms.iter().map(|(used, _)| number[used]).collect();
+                Plan { inst, clause, target: number[inst], tables, inner, calls }
+            })
+            .collect();
+        let empty = || vec![Rows::new(); derived.len()];
+        let (mut full, mut delta) = (empty(), empty());
+        let indexes = RefCell::new(Indexes::default());
         let mut first = true;
         loop {
-            let mut added: BTreeMap<Instance, Rows> =
-                derived.iter().map(|inst| ((*inst).clone(), Rows::new())).collect();
+            let mut added = empty();
             for plan in &plans {
                 // In the first round every clause is evaluated once; later, a clause is
                 // evaluated once for each of its calls into the component, which reads the
                 // rows the last round added. A clause without such calls is done.
                 let variants: Vec<Option<usize>> =
                     if first { vec![None] } else { (0..plan.calls).map(Some).collect() };
+                let outputs = &self.rel(&plan.inst.0)?.outputs;
                 for restricted in variants {
                     let reading = Reading {
                         relations: self,
                         plan,
-                        kept: &*kept,
                         full: &full,
+                        others: &others,
                         delta: &delta,
+                        indexes: &indexes,
                         restricted,
                     };
                     let mut env = self.clause_env(plan.clause, plan.inst)?;
                     if env.is_failed() {
                         continue;
                     }
-                    let outputs = &self.rel(&plan.inst.0)?.outputs;
                     let mut found = |env: &Env| -> Result<(), String> {
                         let mut row = Vec::with_capacity(outputs.len());
                         for &i in outputs {
@@ -372,25 +391,26 @@ impl Relations {
                             }
                             row.push(v);
                         }
-                        if !full[plan.inst].contains(&row) {
-                            added.get_mut(plan.inst).expect("an instance of the component").insert(row);
+                        if !full[plan.target].contains(&row) {
+                            added[plan.target].insert(row);
                         }
                         Ok(())
                     };
                     reading.solve(&plan.clause.body, &mut env, 0, 0, &mut found)?;
                 }
             }
-            if added.values().all(Rows::is_empty) {
+            if added.iter().all(Rows::is_empty) {
                 break;
             }
-            for (inst, rows) in &added {
-                full.get_mut(inst).expect("an instance of the component").extend(rows.iter().cloned());
+            indexes.borrow_mut().grow(&added);
+            for (rows, new) in full.iter_mut().zip(&added) {
+                rows.extend(new.iter().cloned());
             }
             delta = added;
             first = false;
         }
-        for ((p, vs), rows) in full {
-            kept.insert(p, vs, Arc::new(rows));
+        for (inst, rows) in derived.into_iter().zip(full) {
+            kept.insert(inst.0.clone(), inst.1.clone(), Arc::new(rows));
         }
         Ok(())
     }
@@ -404,8 +424,10 @@ type Graph = BTreeMap<Instance, Vec<Vec<(Instance, bool)>>>;
 struct Plan<'a> {
     inst: &'a Instance,
     clause: &'a PureClause,
-    /// The instances of its atoms, in the order of the body.
-    atoms: &'a [(Instance, bool)],
+    /// The number of the instance's own relation.
+    target: usize,
+    /// The numbers of the relations its atoms read, in the order of the body.
+    tables: Vec<usize>,
     /// Whether each atom reads the component itself.
     inner: Vec<bool>,
     /// The number of atoms that do.
@@ -631,6 +653,40 @@ impl Env {
         }
     }
 
+    /// The value of a term whose variables all have one.
+    fn known(&self, t: &Term) -> Option<Term> {
+        match t {
+            Term::Var(x) => self.known(self.lookup(x)?),
+            _ if t.is_ground() => Some(t.clone()),
+            Term::Ctor(c, args) => {
+                Some(Term::Ctor(c.clone(), args.iter().map(|a| self.known(a)).collect::<Option<_>>()?))
+            }
+            Term::Tup(args) => Some(Term::Tup(args.iter().map(|a| self.known(a)).collect::<Option<_>>()?)),
+            _ => Some(t.clone()),
+        }
+    }
+
+    /// Unifies a term with a ground value, without writing the term out.
+    fn matches(&mut self, a: &Term, v: &Term) -> bool {
+        match (a, v) {
+            (Term::Var(x), _) => match self.lookup(x).cloned() {
+                Some(bound) => self.matches(&bound, v),
+                None => {
+                    self.bindings.push((x.clone(), Some(v.clone())));
+                    true
+                }
+            },
+            _ if a.is_ground() => a == v,
+            (Term::Ctor(c, xs), Term::Ctor(d, ys)) => {
+                c == d && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.matches(x, y))
+            }
+            (Term::Tup(xs), Term::Tup(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.matches(x, y))
+            }
+            _ => false,
+        }
+    }
+
     fn unify(&mut self, a: &Term, b: &Term) -> bool {
         let (a, b) = (self.value(a), self.value(b));
         self.unify_values(&a, &b)
@@ -673,30 +729,80 @@ fn occurs(x: &Var, t: &Term) -> bool {
     }
 }
 
+/// The rows of a relation by the values in some of their columns.
+type Index = BTreeMap<Vec<Term>, Vec<Vec<Term>>>;
+
+/// The indexes made so far, by the number of the relation and the columns, ascending. Each is
+/// made when a call first reads its relation with values in these columns and none in the
+/// first; the rows with given values in the first columns are next to each other in the
+/// relation itself.
+#[derive(Default)]
+struct Indexes {
+    whole: BTreeMap<(usize, Vec<usize>), Rc<Index>>,
+    /// Those of the rows the last round added.
+    delta: BTreeMap<(usize, Vec<usize>), Rc<Index>>,
+}
+
+fn enter<'a>(index: &mut Index, columns: &[usize], rows: impl IntoIterator<Item = &'a Vec<Term>>) {
+    for row in rows {
+        let key = columns.iter().map(|c| row[*c].clone()).collect();
+        index.entry(key).or_default().push(row.clone());
+    }
+}
+
+impl Indexes {
+    /// The round is over, and has added these rows to the component's own relations.
+    fn grow(&mut self, added: &[Rows]) {
+        self.delta.clear();
+        for ((table, columns), index) in &mut self.whole {
+            if let Some(rows) = added.get(*table) {
+                enter(Rc::make_mut(index), columns, rows);
+            }
+        }
+    }
+}
+
 /// Where the atoms of one clause read their rows.
 struct Reading<'a> {
     relations: &'a Relations,
     plan: &'a Plan<'a>,
-    kept: &'a Kept<Arc<Rows>>,
-    full: &'a BTreeMap<Instance, Rows>,
-    delta: &'a BTreeMap<Instance, Rows>,
+    /// The component's own relations, which have the first numbers, as the round found them.
+    full: &'a [Rows],
+    /// The complete relations, which have the numbers after them.
+    others: &'a [Arc<Rows>],
+    /// The rows that the last round added to the component's own.
+    delta: &'a [Rows],
+    indexes: &'a RefCell<Indexes>,
     /// Which of the clause's calls into the component reads `delta`; the others read
     /// `full`. `None`: all of them read `full`.
     restricted: Option<usize>,
 }
 
 impl Reading<'_> {
-    /// The rows of the instance of the atom with the index `atom`; `inner` counts the
-    /// calls into the component before it.
-    fn rows(&self, atom: usize, inner: usize) -> Result<&Rows, String> {
-        let (inst, _) = &self.plan.atoms[atom];
-        let rows = if self.plan.inner[atom] {
-            let source = if self.restricted == Some(inner) { self.delta } else { self.full };
-            source.get(inst)
-        } else {
-            self.kept.get(&inst.0, &inst.1).map(Arc::as_ref)
-        };
-        rows.ok_or_else(|| format!("`{}` is used before its extension is computed", inst.0))
+    /// The rows that the atom with the index `atom` reads, the number of their relation, and
+    /// whether they are those of the last round; `inner` counts the calls into the
+    /// component before it.
+    fn rows(&self, atom: usize, inner: usize) -> (&Rows, usize, bool) {
+        let table = self.plan.tables[atom];
+        if self.plan.inner[atom] && self.restricted == Some(inner) {
+            return (&self.delta[table], table, true);
+        }
+        match table.checked_sub(self.full.len()) {
+            None => (&self.full[table], table, false),
+            Some(other) => (&self.others[other], table, false),
+        }
+    }
+
+    /// The index of the relation `table` on the columns, made if it is not there.
+    fn index(&self, rows: &Rows, table: usize, new: bool, columns: &[usize]) -> Rc<Index> {
+        let mut indexes = self.indexes.borrow_mut();
+        let of = if new { &mut indexes.delta } else { &mut indexes.whole };
+        let index = of.entry((table, columns.to_vec())).or_insert_with(|| {
+            let mut index = Index::new();
+            enter(&mut index, columns, rows);
+            Rc::new(index)
+        });
+        index.clone()
     }
 
     /// Every answer of the atom `q(ū)` under `env`, given to `each` with its bindings.
@@ -726,22 +832,42 @@ impl Reading<'_> {
             }
             for w in b.completions(&ins)? {
                 let mark = env.mark();
-                if outs.len() == w.len() && outs.iter().zip(&w).all(|(a, v)| env.unify(a, v)) {
+                if outs.len() == w.len() && outs.iter().zip(&w).all(|(a, v)| env.matches(a, v)) {
                     each(env)?;
                 }
                 env.undo(mark);
             }
             return Ok(());
         }
+        // The columns whose values are known, and the values; the others are unified row by row.
         let outputs = &self.relations.rel(&q.pred)?.outputs;
-        for row in self.rows(atom, inner)? {
+        let (mut columns, mut key, mut open) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, &i) in outputs.iter().enumerate() {
+            match env.known(&q.args[i]) {
+                Some(v) => {
+                    columns.push(k);
+                    key.push(v);
+                }
+                None => open.push((k, &q.args[i])),
+            }
+        }
+        let (rows, table, new) = self.rows(atom, inner);
+        let mut matched = |row: &Vec<Term>| -> Result<(), String> {
             let mark = env.mark();
-            if outputs.len() == row.len() && outputs.iter().zip(row).all(|(&i, v)| env.unify(&q.args[i], v)) {
+            if open.iter().all(|(k, a)| env.matches(a, &row[*k])) {
                 each(env)?;
             }
             env.undo(mark);
+            Ok(())
+        };
+        if columns.iter().enumerate().all(|(k, c)| k == *c) {
+            // Values in the first columns, or in none: the rows that begin with them.
+            let from = (Bound::Included(&key[..]), Bound::Unbounded);
+            rows.range::<[Term], _>(from).take_while(|row| row.starts_with(&key)).try_for_each(&mut matched)
+        } else {
+            let index = self.index(rows, table, new, &columns);
+            index.get(&key).into_iter().flatten().try_for_each(&mut matched)
         }
-        Ok(())
     }
 
     /// Whether the atom `q(ū)`, whose arguments are values under `env`, holds.
@@ -759,7 +885,7 @@ impl Reading<'_> {
         }
         let outputs = &self.relations.rel(&q.pred)?.outputs;
         let row: Vec<Term> = outputs.iter().map(|&i| args[i].clone()).collect();
-        Ok(self.rows(atom, 0)?.contains(&row))
+        Ok(self.rows(atom, 0).0.contains(&row))
     }
 
     /// The solutions of a clause body from `goal` on, each given to `found`. `atom`

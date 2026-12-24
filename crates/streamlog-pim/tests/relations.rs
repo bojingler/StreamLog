@@ -129,3 +129,101 @@ fn kept_instances_serve_later_queries() {
     }
     assert_eq!(hops.len(), 6);
 }
+
+/// Predicates that read a relation by values in its last column, in the middle and last of
+/// three, in all of them, twice in one atom, and inside a term of which one part is known:
+/// every way a call can narrow the rows it reads, on relations that are complete and on ones
+/// that grow with the rounds.
+const NARROWED: &str = "pred left : +set(pair(node, node)) × −node × −node
+left(e, x, y) :- member(pair(x, y), e) . 0
+left(e, x, y) :- (∃z:node) member(pair(z, y), e) . left(e, x, z) . 0
+pred square : +set(pair(node, node)) × −node × −node
+square(e, x, y) :- member(pair(x, y), e) . 0
+square(e, x, y) :- (∃z:node) square(e, z, y) . square(e, x, z) . 0
+pred loop : +set(pair(node, node)) × −node
+loop(e, x) :- square(e, x, x) . 0
+pred both : +set(pair(node, node)) × −node × −node
+both(e, x, y) :- square(e, x, y) . square(e, y, x) . 0
+pred path3 : +set(pair(node, node)) × −node × −node × −node
+path3(e, x, y, z) :- member(pair(x, y), e) . member(pair(y, z), e) . 0
+pred over : +set(pair(node, node)) × −node × −node
+over(e, x, z) :- (∃y:node) member(pair(y, z), e) . path3(e, x, y, z) . 0
+pred ends : +set(pair(node, node)) × −node × −node
+ends(e, x, z) :- (∃y:node) member(pair(x, z), e) . path3(e, x, y, z) . 0
+pred arc : +set(pair(node, node)) × −pair(node, node)
+arc(e, t) :- member(t, e) . 0
+pred next : +set(pair(node, node)) × −node × −node
+next(e, x, y) :- (∃z:node) arc(e, pair(x, z)) . arc(e, pair(z, y)) . 0
+pred before : +set(pair(node, node)) × −node × −int
+before(e, y, n) :- (∃z:node) member(pair(y, z), e) . (n = count{x:node | left(e, x, y)}) . 0
+";
+
+#[test]
+fn every_way_to_narrow_the_rows_gives_what_reading_all_of_them_gives() {
+    let src = format!("{}\n{NARROWED}", source());
+    let nodes = ["a", "b", "c", "d"];
+    let mut rows = std::collections::BTreeMap::new();
+    let mut state = 7u32;
+    for _ in 0..24 {
+        // A graph of about a third of the sixteen pairs.
+        let mut graph = Vec::new();
+        for x in nodes {
+            for y in nodes {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if (state >> 16) % 3 == 0 {
+                    graph.push(format!("pair({x}, {y})"));
+                }
+            }
+        }
+        let graph = graph.join(", ");
+        for (pred, outputs) in [
+            ("left", "x, y"),
+            ("square", "x, y"),
+            ("loop", "x"),
+            ("both", "x, y"),
+            ("path3", "x, y, z"),
+            ("over", "x, z"),
+            ("ends", "x, z"),
+            ("next", "x, y"),
+            ("before", "x, n"),
+        ] {
+            let query = format!("{pred}({{{graph}}}, {outputs})");
+            let (prog, q, vs) = asked(&src, &query);
+            let theirs: BTreeSet<Vec<Term>> = streamlog_psi::ext::ext_at(&prog, &q.pred, &vs)
+                .unwrap_or_else(|e| panic!("{query}: the reference machine: {e}"))
+                .into_iter()
+                .collect();
+            let ours = Relations::new(&prog, [&q.pred]).ext_at(&q.pred, &vs);
+            assert_eq!(*ours.unwrap_or_else(|e| panic!("{query}: {e}")), theirs, "{query}");
+            *rows.entry(pred).or_insert(0) += theirs.len();
+        }
+    }
+    for (pred, found) in rows {
+        assert!(found >= 24, "`{pred}` has {found} rows in all: the graphs show little");
+    }
+}
+
+/// The balanced stretches of `(())((()))`, a line of ten steps, the opening ones in `e` and the
+/// closing ones in `f`. The whole line is two stretches put together that are found in
+/// different rounds, both after the relation is first read by its last column: the index
+/// must have grown with it. (In a transitive closure the first rows are enough, and an
+/// index that never grows is not noticed.)
+#[test]
+fn an_index_grows_with_its_relation() {
+    let src = "pred bal : +set(pair(int, int)) × +set(pair(int, int)) × −int × −int
+bal(e, f, x, y) :- (∃z:int) member(pair(x, z), e) . member(pair(z, y), f) . 0
+bal(e, f, x, y) :- (∃z:int)(∃w:int) member(pair(x, z), e) . bal(e, f, z, w) . member(pair(w, y), f) . 0
+bal(e, f, x, y) :- (∃z:int) bal(e, f, z, y) . bal(e, f, x, z) . 0
+";
+    let steps = |of: char| -> String {
+        let line = "(())((()))".chars().enumerate().filter(|(_, c)| *c == of);
+        line.map(|(i, _)| format!("pair({i}, {})", i + 1)).collect::<Vec<_>>().join(", ")
+    };
+    let (prog, q, vs) = asked(src, &format!("bal({{{}}}, {{{}}}, x, y)", steps('('), steps(')')));
+    let theirs: BTreeSet<Vec<Term>> =
+        streamlog_psi::ext::ext_at(&prog, &q.pred, &vs).unwrap().into_iter().collect();
+    let ours = Relations::new(&prog, [&q.pred]).ext_at(&q.pred, &vs).unwrap();
+    assert_eq!(*ours, theirs);
+    let found: Vec<String> = theirs.iter().map(|row| format!("{},{}", row[0], row[1])).collect();
+    assert_eq!(found, ["0,4", "0,10", "1,3", "4,10", "5,9", "6,8"]);
+}

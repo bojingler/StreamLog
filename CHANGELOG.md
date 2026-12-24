@@ -29,6 +29,10 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   digit by digit in place of a sorting network (which took some 280 passes for ten million rows), prefix sums over
   blocks in place of 23 rounds of doubling, and a merge of their own. The kernels of a primitive are handed
   to the GPU together and waited for once. Their results are what they were, bit for bit.
+- **The CPU's evaluation of predicates with relation arguments reads only the rows it needs.** A call that knows the
+  values of some columns read every row of the relation; it now reads the range that begins with them, or an index
+  that is made at the first such call and grows with the relation. `examples/knowledge/exposure.kl1` with 512 hosts,
+  one change, without `--device`: 7 s on an M4 Max, where it had not ended after ten minutes.
 - **The rows of a bulk result are made in place**, each with the room it needs; before, every row reserved twice
   that, and one thread put the parts together. With the merge, the closure of 5.1 million rows takes 1.5 GiB at its peak,
   instead of 3.0 GiB on `cores` and 2.5 GiB on `metal` and `opencl`. `cores` packs the columns it sorts into as few bits as their codes need, 64 in most cases.
