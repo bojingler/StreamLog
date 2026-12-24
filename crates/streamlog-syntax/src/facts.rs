@@ -44,24 +44,26 @@ pub struct Named {
 
 /// The rows of a text in this format, each cell read at the kind of its column.
 pub(crate) fn read(format: Format, text: &str, columns: &[Column], file: u32) -> Result<FileRows, Diag> {
-    match format {
-        Format::Tsv => read_lines(&pieces(text, parts_for(text.len() / ROW)), columns, |text, reader| {
-            tsv_lines(text, columns, file, |cells, pos| {
-                let mut row = Vec::with_capacity(cells.len());
-                for (j, cell) in cells.iter().enumerate() {
-                    row.push(reader.cell(j, cell, || pos(j))?);
-                }
-                reader.piece.rows.push(row);
-                Ok(())
-            })
+    // A row may stand on several lines only in JSON.
+    let parts = if format == Format::Json { 1 } else { parts_for(text.len() / ROW) };
+    read_in(format, &pieces(text, parts), columns, file)
+}
+
+/// The rows of a text that was cut into these pieces.
+fn read_in(format: Format, pieces: &[&str], columns: &[Column], file: u32) -> Result<FileRows, Diag> {
+    let taken = |rows: Vec<Vec<STerm>>, reader: &mut Reader| rows.into_iter().for_each(|row| reader.row(row));
+    read_lines(pieces, columns, |text, reader| match format {
+        Format::Tsv => tsv_lines(text, columns, file, |cells, pos| {
+            let mut row = Vec::with_capacity(cells.len());
+            for (j, cell) in cells.iter().enumerate() {
+                row.push(reader.cell(j, cell, || pos(j))?);
+            }
+            reader.piece.rows.push(row);
+            Ok(())
         }),
-        Format::Jsonl => read_lines(&pieces(text, parts_for(text.len() / ROW)), columns, |text, reader| {
-            jsonl_rows(text, columns, file).map(|rows| rows.into_iter().for_each(|row| reader.row(row)))
-        }),
-        Format::Json => read_lines(&[text], columns, |text, reader| {
-            json_rows(text, columns, file).map(|rows| rows.into_iter().for_each(|row| reader.row(row)))
-        }),
-    }
+        Format::Jsonl => jsonl_rows(text, columns, file).map(|rows| taken(rows, reader)),
+        Format::Json => json_rows(text, columns, file).map(|rows| taken(rows, reader)),
+    })
 }
 
 /// About how many bytes a row has, or more: a file is cut into pieces as if it had so many.
@@ -200,4 +202,149 @@ impl<'c> Reader<'c> {
 /// What a cell holds that will be the constant whose name is there in the list.
 fn place(at: usize) -> Term {
     Term::int(at as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLUMNS: [Column; 4] = [Column::Int, Column::Str, Column::Rat, Column::Constant];
+
+    /// The rows as [`crate::data`] reads them, with a name in place of each constant.
+    fn plainly(format: Format, text: &str) -> Result<Vec<Vec<Result<Term, String>>>, Diag> {
+        let rows = format.rows(text, &COLUMNS, 3)?;
+        let term = |t| match t {
+            STerm::Int(n, _) => Ok(Term::Int(n)),
+            STerm::Rat(n, d, _) => Ok(rational(&n, &d)),
+            STerm::Str(s, _) => Ok(Term::Str(s.as_str().into())),
+            STerm::Ident(name, _) => Err(name),
+            other => panic!("{other:?} is no cell"),
+        };
+        Ok(rows.into_iter().map(|row| row.into_iter().map(term).collect()).collect())
+    }
+
+    fn named(rows: FileRows) -> Vec<Vec<Result<Term, String>>> {
+        let mut out = Vec::new();
+        for Piece { rows, names } in rows.pieces {
+            out.extend(rows.into_iter().map(|row| {
+                let cells = row.into_iter().enumerate().map(|(j, t)| match (COLUMNS[j], &t) {
+                    (Column::Constant, Term::Int(at)) => {
+                        let named = &names[at.small().expect("a place") as usize];
+                        assert_eq!(named.column, j);
+                        Err(named.name.clone())
+                    }
+                    _ => Ok(t),
+                });
+                cells.collect()
+            }));
+        }
+        out
+    }
+
+    /// Texts of this format read in every number of pieces, against the rows and the messages of
+    /// [`crate::data`]; how many were taken and how many refused.
+    fn compared(format: Format, lines: &[&str], wrong: &[&str]) -> (usize, usize) {
+        let mut state = 11u64;
+        let mut below = |n: usize| {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            (state >> 33) as usize % n
+        };
+        let (mut taken, mut refused) = (0, 0);
+        for _ in 0..600 {
+            let mut text = String::new();
+            for _ in 0..below(12) {
+                let line = if below(20) == 0 { wrong[below(wrong.len())] } else { lines[below(lines.len())] };
+                text.push_str(line);
+                text.push_str(["\n", "\n", "\r\n"][below(3)]);
+            }
+            if below(3) == 0 {
+                text.truncate(text.trim_end().len());
+            }
+            let expected = plainly(format, &text);
+            taken += usize::from(expected.is_ok());
+            refused += usize::from(expected.is_err());
+            for parts in 1..9 {
+                let cut = pieces(&text, parts);
+                assert_eq!(cut.concat(), text);
+                assert!(cut.len() <= parts);
+                let read = read_in(format, &cut, &COLUMNS, 3);
+                if let Ok(rows) = &read {
+                    let first = |j, name: &str| {
+                        let all = format.rows(&text, &COLUMNS, 3).expect("read above");
+                        all.into_iter().find_map(|row| match &row[j] {
+                            STerm::Ident(n, pos) if n == name => Some(*pos),
+                            _ => None,
+                        })
+                    };
+                    if let Some(named) = rows.pieces.iter().find_map(|piece| piece.names.first()) {
+                        assert_eq!(Some(named.pos), first(named.column, &named.name), "{text:?}");
+                    }
+                }
+                assert_eq!(read.map(named), expected, "{parts} pieces of {text:?}");
+            }
+        }
+        (taken, refused)
+    }
+
+    #[test]
+    fn lines_with_tabs_are_read_as_by_the_plain_reader_in_every_number_of_pieces() {
+        let lines = [
+            "1\ta\t1/2\tred",
+            "-9223372036854775809\t\t3\tblue",
+            "0\tx\\ty\\\\\t0.25\tred",
+            "12\té😀\t-1/3\tgreen",
+            "",
+            "# no row",
+        ];
+        let wrong = [
+            "007\ta\t1\tred",
+            "+1\ta\t1\tred",
+            " 1\ta\t1\tred",
+            "1\té\\q\t1\tred",
+            "1\ta\tx\tred",
+            "1\ta\t1\t9red",
+            "1\ta\t1",
+            "\t\t\t",
+        ];
+        let (taken, refused) = compared(Format::Tsv, &lines, &wrong);
+        assert!(taken > 100 && refused > 100, "{taken} taken, {refused} refused");
+    }
+
+    #[test]
+    fn json_is_read_as_by_the_plain_reader_in_every_number_of_pieces() {
+        let lines = [
+            r#"[1, "a", 0.5, "red"]"#,
+            r#"[-9223372036854775809, "é\u0041\n", {"rat": "1/3"}, "blue"]"#,
+            r#"  [0, "", 3, "red"] "#,
+            "",
+            " \t",
+        ];
+        let wrong = [r#"[1, "a", 0.5]"#, r#"[1, 2, 3, "red"]"#, r#"{"é": 1}"#, "[1, ", r#"[1, "a", 1, "9"]"#];
+        let (taken, refused) = compared(Format::Jsonl, &lines, &wrong);
+        assert!(taken > 100 && refused > 100, "{taken} taken, {refused} refused");
+        let text = r#"[[1, "a", 0.5, "red"],
+            [2, "a", {"rat": "1/3"}, "blue"], [2, "b", 1, "red"]]"#;
+        let rows = read(Format::Json, text, &COLUMNS, 3).map(named);
+        assert_eq!(rows, plainly(Format::Json, text));
+        assert_eq!(rows.map(|rows| rows.len()), Ok(3));
+    }
+
+    /// A column whose strings are nearly all different, and one with few: neither what is
+    /// remembered nor that it stops being remembered changes a row.
+    #[test]
+    fn strings_are_the_same_whether_remembered_or_not() {
+        let text: String = (0..40_000).map(|i| format!("name {i}\tgroup {}\n", i % 7)).collect();
+        let columns = [Column::Str; 2];
+        let mut reader = Reader::new(&columns);
+        for (i, line) in text.lines().enumerate() {
+            for (j, cell) in line.split('\t').enumerate() {
+                let term = reader.string(j, cell);
+                assert_eq!(term, Term::Str(cell.into()), "row {i}");
+            }
+        }
+        assert!(reader.met[0].1 < 20_000 && reader.met[1] == (39_993, 7), "{:?}", reader.met);
+        let rows = read_in(Format::Tsv, &pieces(&text, 5), &columns, 0).expect("strings");
+        assert_eq!(rows.pieces.len(), 5);
+        assert_eq!(rows.pieces.iter().map(|piece| piece.rows.len()).sum::<usize>(), 40_000);
+    }
 }
