@@ -393,6 +393,10 @@ impl TestHost {
                 if self.names_in(&path).is_some() {
                     return Some(failed("a directory"));
                 }
+                // Behind a file there is no place for another.
+                if path.match_indices('/').any(|(i, _)| self.files.contains_key(&path[..i])) {
+                    return Some(failed("not found"));
+                }
                 match self.files.entry(path).or_insert_with(|| Ok(String::new())) {
                     Err(why) => failed(why),
                     Ok(there) => {

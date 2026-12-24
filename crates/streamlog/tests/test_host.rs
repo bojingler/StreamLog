@@ -41,7 +41,8 @@ one(K, names(P)) :- host::list_dir(K, P, Y), r ! Y.
 one(K, env(N)) :- host::env(K, N, Y), r ! Y.
 main :- host::start(K), host::args(K, L), all_of(K, [
     read("one.txt"), read("./in/../one.txt"), read("in/bad.txt"), read("none"), read("in"), read("none/x"),
-    names("."), names("in"), names("none"),
+    names("."), names("in"), names("none"), names("one.txt"),
+    read("one.txt/x"), names("one.txt/x"), write("one.txt/x", "x"), append("in", "x"),
     write("new.txt", "a"), append("new.txt", "b\n"), read("new.txt"), append("fresh.txt", "c"), read("fresh.txt"),
     write("one.txt", ""), read("one.txt"), write("in", "x"), names("in/"), names("."), env("NOT_GIVEN"),
     env("STREAMLOG_TEST_VARIABLE")]),
@@ -77,7 +78,7 @@ fn files_arguments_and_random_numbers_are_as_on_a_machine() {
 % host-file-after: "one.txt" ""
 "#;
     assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "ab\n");
-    assert_eq!(shown.lines().count(), 24, "{shown}");
+    assert_eq!(shown.lines().count(), 29, "{shown}");
     holds(&dir, host, &format!("{} ✓", shown.lines().collect::<Vec<_>>().join(" ")), FILES);
 }
 

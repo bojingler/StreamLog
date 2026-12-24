@@ -61,6 +61,9 @@ Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.
 
 - **A second `host::finish` on a connection is `host::done`**, and a send after a finish always fails with `"connection
   lost"`. Both depended on the system and on whether the other side had finished meanwhile.
+- **A file error has the same words on every system.** Writing to a directory was `"permission denied"` under
+  Windows and is `"a directory"` everywhere now; `host::list_dir` of a file is `"not a directory"`, and a path
+  that goes on behind a file `"not found"`. Those two showed the system's own message.
 - **`streamlog test` stops after a first run that takes all its steps** and says so. It went on to the parallel
   runtime, where a program that never ends hung the test.
 - **A search that goes along a long list while an older alternative is open is no longer quadratic** (parallel
@@ -74,6 +77,12 @@ Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.
 
 ### Verified
 
+- `1.0.0-beta.2` on fresh clones. On the M3 Ultra: 567 tests, also with 2,000 random programs per property; 385
+  conformance cases on the runtime and on `cpu`, `cores`, `host`, `rows`, `ane`, `metal`, `opencl` and `xpu`, 375 on
+  the reference machine; every device check; the Lean build and loom. On Linux with an RTX 4090: 565 tests, the
+  cases and the device checks, `cuda` and `opencl` included, and loom. After these runs only the words of file errors
+  changed (above); for them all tests ran again on the M3 Ultra. Windows was tested by continuous integration
+  alone, so without its GPUs.
 - The release commit of `1.0.0-beta.1` on fresh clones: on the M3 Ultra 544 tests, 385 conformance cases on the
   runtime and every device, the Lean build and loom; on Linux with an RTX 4090 542 tests and the cases, `cuda` and
   `opencl` included; under Windows, on the same code, 533 tests and the cases. The packages of the release start and

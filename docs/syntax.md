@@ -2119,8 +2119,8 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
   exists. The grant of a path that does not exist, but for a new file to write, is a usage error
   (status 64).
 - **Files are text in UTF-8, whole.** A failure is `host::failed(why)`, data again:
-  `"not allowed"`, `"not found"`, `"not UTF-8"`, `"a directory"`, `"permission denied"`,
-  or the system's message.
+  `"not allowed"`, `"not found"`, `"not UTF-8"`, `"a directory"`, `"not a directory"` (`list_dir` of a
+  file), `"permission denied"`, or the system's message. The words in quotation marks are the same on every system.
 - **A deadline races the work it bounds** (`examples/workflow.kl1`): the work and an
   alarm send on one channel, and whoever receives takes every message that will come; on
   success it cancels the alarm, so the deadline's message comes at once and nobody waits
@@ -2703,8 +2703,8 @@ main :-
   before a limit on a real machine. A program that sets one timer after the other for ever needs
   an end, `% host-clock: 0 to 5000`: it then waits when the next timer is later.
 - **Files are in memory**, and the program may write everywhere but to a file that `failed`. A directory
-  is there if a file lies in it. The answers are those of a real host in the same words, except where a
-  system speaks for itself (`list_dir` of a file).
+  is there if a file lies in it, so a program may write to a directory that a real host would have to have. The
+  answers are otherwise those of a real host, in the same words.
 - **Connections.** Clients at one address are accepted in the order of their lines. A listener on port 0
   gets the port 49152, the next one 49153, and the client lines give the address as the program
   does, `127.0.0.1:0`. Clients show as `127.0.0.1:50001` and so on, in the order of all

@@ -185,10 +185,13 @@ pub fn strings(items: &[String]) -> String {
     format!("host::strings([{}])", items.join(", "))
 }
 
-/// Why an operation on a file failed, as the program sees it.
+/// Why an operation on a file failed, as the program sees it; the usual reasons in the same
+/// words on every system. Whether the path names a directory or a file is looked at before,
+/// since Windows calls writing to a directory a lack of permission. What is left of
+/// `NotADirectory` is a path that goes on behind a file, where there is nothing.
 fn why(e: &std::io::Error) -> String {
     match e.kind() {
-        std::io::ErrorKind::NotFound => "not found".into(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => "not found".into(),
         std::io::ErrorKind::PermissionDenied => "permission denied".into(),
         std::io::ErrorKind::IsADirectory => "a directory".into(),
         _ => e.to_string(),
@@ -392,6 +395,9 @@ impl Host {
                 let append = kind.name.as_str() == "host::append";
                 let done = granted(path, &self.config.write, true).and_then(|file| {
                     use std::io::Write;
+                    if file.is_dir() {
+                        return Err("a directory".into());
+                    }
                     let mut f = std::fs::OpenOptions::new()
                         .write(true)
                         .create(true)
@@ -408,6 +414,9 @@ impl Host {
             }
             ("host::list", [Term::Str(path)]) => {
                 let listed = granted(path, &self.config.read, false).and_then(|dir| {
+                    if dir.is_file() {
+                        return Err("not a directory".into());
+                    }
                     let mut names: Vec<String> = std::fs::read_dir(&dir)
                         .map_err(|e| why(&e))?
                         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
