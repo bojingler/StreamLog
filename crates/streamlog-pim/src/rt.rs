@@ -165,7 +165,7 @@ pub struct Remaining {
 
 impl Remaining {
     fn of(task: &Task) -> Remaining {
-        Remaining { id: task.path.clone(), status: task.status, node: task.node, owned: task.owned.clone() }
+        Remaining { id: task.path.id(), status: task.status, node: task.node, owned: task.owned.clone() }
     }
 }
 
@@ -1335,7 +1335,7 @@ impl Shared {
     /// A visible label of a task. Inputs are recorded in the trace and not reported back
     /// to the host that supplied them.
     /// `who` is the task whose step it is (`Task::path`), for record and replay.
-    pub fn emit(&self, who: &streamlog_core::TaskId, label: Label) {
+    pub fn emit(&self, who: &crate::path::Path, label: Label) {
         if matches!(label, Label::Err(_)) {
             lock(&self.census).errors = true;
         }
@@ -1344,7 +1344,7 @@ impl Shared {
             events.pending.push_back(Event::Label(label.clone()));
         }
         if self.config.recording {
-            events.by.push(who.clone());
+            events.by.push(who.id());
         }
         let output = matches!(label, Label::Out(..));
         // Kept only when asked (`Config::trace`) or recorded: a long run keeps no labels.
@@ -1374,7 +1374,7 @@ impl Shared {
     /// group's lock that the step holds.
     pub fn did(&self, task: &Task) {
         if self.config.recording && task.group.is_some() {
-            *lock(&self.effects).entry(task.path.clone()).or_default() += 1;
+            *lock(&self.effects).entry(task.path.id()).or_default() += 1;
         }
     }
 

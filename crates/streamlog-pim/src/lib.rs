@@ -25,6 +25,7 @@ pub mod engine;
 pub mod groups;
 pub mod holders;
 pub mod orpar;
+pub mod path;
 pub mod query;
 pub mod relations;
 pub mod report;

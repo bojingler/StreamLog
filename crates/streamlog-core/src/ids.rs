@@ -84,22 +84,36 @@ impl fmt::Debug for Var {
 pub struct TaskId(Arc<[u32]>);
 
 impl TaskId {
+    /// The step to the left component of R-PAR, in the list of steps an identity is made from.
+    pub const LEFT: u32 = 0;
+    /// The step to the right component.
+    pub const RIGHT: u32 = 1;
+    /// The step to the `k`-th task spawned, from 0.
+    pub fn spawn(k: u32) -> u32 {
+        k + 2
+    }
+
     pub fn root() -> Self {
-        TaskId(Arc::from(Vec::new()))
+        TaskId(Arc::from([]))
     }
     fn child(&self, step: u32) -> Self {
-        let mut v = self.0.to_vec();
-        v.push(step);
-        TaskId(Arc::from(v))
+        self.0.iter().copied().chain([step]).collect()
     }
     pub fn left(&self) -> Self {
-        self.child(0)
+        self.child(Self::LEFT)
     }
     pub fn right(&self) -> Self {
-        self.child(1)
+        self.child(Self::RIGHT)
     }
     pub fn spawned(&self, k: u32) -> Self {
-        self.child(k + 2)
+        self.child(Self::spawn(k))
+    }
+}
+
+/// The task that these steps lead to from the initial one.
+impl FromIterator<u32> for TaskId {
+    fn from_iter<I: IntoIterator<Item = u32>>(steps: I) -> Self {
+        TaskId(steps.into_iter().collect())
     }
 }
 

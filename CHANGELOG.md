@@ -16,6 +16,18 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### Faster (after 1.0.0-beta.2)
+
+The optimizations of the beta period have begun (ROADMAP, *The beta period*), with what had become dearer since the
+timed runs of `0.2.2`. The counts are instructions on one worker of an M4 Max, the same input and output; they are no times.
+
+- **A long chain of tasks, each of which spawns the next, takes linear time again.** Since `0.3.18` a task carried a
+  copy of its whole path, one step longer at each spawn: 40,000 tasks took 1.90 G instructions, now 0.49 G,
+  and the more tasks the greater the difference. A task shares the path of the one that made it now, equal
+  steps are counted, and the name is written out for a report or a record only.
+- **The memory limit costs less.** Since `0.3.38` every allocation and release looked at two values of its thread; it
+  is one now. The queens need 8 % fewer instructions, the ring 6 %, and the tree of tasks 11 % with both changes.
+
 Version `1.0.0-beta.2` (2026-12-24) changes nothing in the language: every program means what it meant. It mends
 what the evaluation of the skills and the guide for newcomers had found missing in the tools and in the library, and
 Theorems 1 to 5 are now all proved under the standing hypotheses of §4 alone.

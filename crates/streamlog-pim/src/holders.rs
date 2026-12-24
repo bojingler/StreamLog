@@ -39,6 +39,7 @@
 //! while a task waits on it and never abandoned while one sends on it, and dropping the
 //! queue of such a channel cannot be observed.
 
+use crate::path::Path;
 use crate::sync::Mutex;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use streamlog_core::{Name, Pole, TaskId, Term};
@@ -128,7 +129,7 @@ impl Books {
     }
 
     /// The names a task holds now. Returns whether it holds fewer than before.
-    pub fn set_task(&mut self, task: u64, who: &TaskId, now: BTreeSet<Occ>) -> bool {
+    pub fn set_task(&mut self, task: u64, who: &Path, now: BTreeSet<Occ>) -> bool {
         let before = self.tasks.remove(&task).unwrap_or_default();
         for occ in now.difference(&before) {
             *self.held.entry(*occ).or_insert(0) += 1;
@@ -138,10 +139,12 @@ impl Books {
             lost = true;
             if let Some(log) = &mut self.log {
                 match log.last_mut() {
-                    Some(Entry::Drop(w, occs)) if w == who && !occs.is_empty() && occs.last() < Some(occ) => {
+                    Some(Entry::Drop(w, occs))
+                        if *w == who.id() && !occs.is_empty() && occs.last() < Some(occ) =>
+                    {
                         occs.push(*occ)
                     }
-                    _ => log.push(Entry::Drop(who.clone(), vec![*occ])),
+                    _ => log.push(Entry::Drop(who.id(), vec![*occ])),
                 }
             }
             if let Some(n) = self.held.get_mut(occ) {
@@ -158,25 +161,25 @@ impl Books {
     }
 
     /// The task has gone: it holds nothing any more.
-    pub fn remove_task(&mut self, task: u64, who: &TaskId) -> bool {
+    pub fn remove_task(&mut self, task: u64, who: &Path) -> bool {
         self.set_task(task, who, BTreeSet::new())
     }
 
     /// Decision (a) of C39: a send on the end `c⁺` reads whether the channel is abandoned.
-    pub fn decide_send(&mut self, who: &TaskId, c: u32) -> bool {
+    pub fn decide_send(&mut self, who: &Path, c: u32) -> bool {
         let gone = self.abandoned(c);
         if let Some(log) = &mut self.log {
-            log.push(if gone { Entry::Gone(who.clone(), c) } else { Entry::Held(who.clone(), c) });
+            log.push(if gone { Entry::Gone(who.id(), c) } else { Entry::Held(who.id(), c) });
         }
         gone
     }
 
     /// Decision (b) of C39: a receive or `on` on the end `c⁻` that finds the queue empty
     /// reads whether the channel is closed.
-    pub fn decide_receive(&mut self, who: &TaskId, c: u32) -> bool {
+    pub fn decide_receive(&mut self, who: &Path, c: u32) -> bool {
         let closed = self.closed(c);
         if closed && let Some(log) = &mut self.log {
-            log.push(Entry::End(who.clone(), c));
+            log.push(Entry::End(who.id(), c));
         }
         closed
     }

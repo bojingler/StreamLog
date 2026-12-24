@@ -13,11 +13,12 @@ use crate::engine::{Found, Search};
 use crate::groups::{self, Group};
 use crate::holders::{Occ, names_in};
 use crate::orpar::{self, Kind};
+use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
 use crate::store::{Cell, Store, Tm, View};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
-use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, TaskId, Term};
+use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
 use streamlog_delta::{Answer, Arg, Request};
 
 /// The status of a task (§3.1). `srch` is `Run` with a search in progress.
@@ -46,10 +47,11 @@ pub struct Frame {
 pub struct Task {
     /// For diagnostics only; identities are not observable (§3.1).
     pub id: u64,
-    /// The identity the reference machine gives the same task: the path by which it came
-    /// to exist (`TaskId`; R-PAR gives `L` and `R`, the k-th R-SPAWN or R-GROUP `s<k>`),
-    /// independent of the schedule. Record and replay name tasks by it (W4).
-    pub path: TaskId,
+    /// The path by which the task came to exist (R-PAR gives `L` and `R`, the k-th R-SPAWN or
+    /// R-GROUP `s<k>`), independent of the schedule: written out, the identity the reference
+    /// machine gives the same task (`Path::id`). Reports, and record and replay, name tasks by
+    /// it (W4).
+    pub path: Path,
     /// The tasks this one has spawned so far, for the path of the next.
     pub spawned: u32,
     /// The component of the initial process, under the controlled harness.
@@ -126,7 +128,7 @@ impl Task {
     pub fn new(id: u64, node: NodeId) -> Task {
         Task {
             id,
-            path: TaskId::root(),
+            path: Path::root(),
             spawned: 0,
             label: None,
             root: false,
@@ -620,7 +622,7 @@ fn book_transfer(task: &Task, rt: &Shared, chan: u32, queue: &VecDeque<Message>)
 /// Whether the channel is closed, by the books (v0.13); never for a run that keeps none.
 /// Called under the lock of the channel, by a receive or `on` on an end that finds the
 /// queue empty (decision (b) of C39, in the books log of a recorded run).
-fn closed(rt: &Shared, who: &streamlog_core::TaskId, chan: u32) -> bool {
+fn closed(rt: &Shared, who: &Path, chan: u32) -> bool {
     rt.holders.as_ref().is_some_and(|holders| lock(&holders.books).decide_receive(who, chan))
 }
 
@@ -683,7 +685,7 @@ pub fn split(mut task: Box<Task>, rt: &Shared) -> Result<(Box<Task>, Box<Task>),
     let mut other = task.clone();
     other.id = rt.next_task_id();
     // R-PAR: the components are `L` and `R` of the task, each with spawns of its own.
-    (task.path, other.path) = (task.path.left(), task.path.right());
+    (task.path, other.path) = task.path.split();
     (task.spawned, other.spawned) = (0, 0);
     other.owned.retain(|f| !left_owned.contains(f));
     task.owned.retain(|f| left_owned.contains(f));
@@ -762,7 +764,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::NewChan { slot, capacity, base: name, next } => {
                 let id = rt.new_channel(name, *capacity);
                 if rt.config.recording {
-                    lock(&rt.allocations).push((task.path.clone(), id, false));
+                    lock(&rt.allocations).push((task.path.id(), id, false));
                 }
                 let c = Name::Alloc(name.clone(), code.root.clone(), id);
                 // `c⁺` and `c⁻` (v0.13) are the next two slots.
@@ -776,7 +778,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let id = rt.new_future(name);
                 // A drop may name a future (C39): runs that keep books list them too.
                 if rt.config.recording && rt.holders.is_some() {
-                    lock(&rt.allocations).push((task.path.clone(), id, true));
+                    lock(&rt.allocations).push((task.path.id(), id, true));
                 }
                 task.set_slot(*slot, Term::Name(Name::Alloc(name.clone(), code.root.clone(), id)));
                 task.owned.push(id);
@@ -842,7 +844,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             task.owned.retain(|f| !caps.contains(f));
                             inner.queue.push_back(Message { value: v, caps });
                             if rt.config.recording {
-                                inner.log.push((task.path.clone(), true));
+                                inner.log.push((task.path.id(), true));
                             }
                             if rt.config.counters {
                                 crate::counters::count(|n| {
@@ -920,7 +922,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         task.chosen = false;
                         let popped = inner.queue.pop_front();
                         if popped.is_some() && rt.config.recording {
-                            inner.log.push((task.path.clone(), false));
+                            inner.log.push((task.path.id(), false));
                         }
                         if popped.is_none() {
                             // The receiver may wait (`Shared::note_busy`), noted before the
@@ -1213,7 +1215,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                         task.chosen = false;
                         let popped = inner.queue.pop_front();
                         if popped.is_some() && rt.config.recording {
-                            inner.log.push((task.path.clone(), false));
+                            inner.log.push((task.path.id(), false));
                         }
                         if popped.is_none() {
                             // The receiver may wait (`Shared::note_busy`), noted before the
