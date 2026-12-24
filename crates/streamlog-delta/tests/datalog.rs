@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{
-    Atom, Dense, Multipliers, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread,
+    Atom, Dense, MAX_ROWS, Multipliers, Rule, Rules, Site, Slot, evaluate, evaluate_placed, evaluate_spread,
     evaluate_within, naive,
 };
 use streamlog_delta::{Cores, Cpu, Device, Host, Multiplier, Parallel, Trials};
@@ -254,6 +254,17 @@ fn rules_that_are_not_evaluated_are_refused() {
     );
     assert!(evaluate_within(&Cpu, &product, 15).unwrap_err().contains("too large for the device"));
     assert_eq!(evaluate_within(&Cpu, &product, 16).unwrap().ext[&Symbol::new("p")].len(), 16);
+    // Rows times columns have to be a 32-bit number too. The head of this rule has more columns
+    // than the rows it is made from: 65,536 rows of 65,537 columns, one too many for a buffer.
+    let rows: Vec<Vec<Term>> = (0..1 << 16).map(|i| vec![Term::int(i)]).collect();
+    let mut wide = program(
+        &[("u", 1, &[])],
+        &[("p", 1 << 16)],
+        vec![Rule { head: atom("p", &vec![v(0); 1 << 16]), body: vec![atom("u", &[v(0)])] }],
+    );
+    wide.tables.insert(Symbol::new("u"), rows);
+    let why = evaluate(&Cpu, &wide).unwrap_err();
+    assert!(why.contains("a table of 65536 rows and 65537 columns is too large for the device"), "{why}");
     // Two components fail at the same time, `p` with 16 rows and `q` with 20: the error is
     // the one of the first component, whichever thread finished first.
     let two = program(
@@ -803,7 +814,7 @@ fn with_trials_the_products_of_the_dense_plan_go_to_the_fastest_multiplier() {
     // all but a few products as soon as it has been tried.
     for on in ["slow, fast", "fast"] {
         let found =
-            evaluate_placed(&sites, Multipliers { list: &list, trials: Some(&trials) }, &rules, 1 << 26);
+            evaluate_placed(&sites, Multipliers { list: &list, trials: Some(&trials) }, &rules, MAX_ROWS);
         let found = found.unwrap();
         assert_eq!(found, expected);
         let dense = found.components.iter().find_map(|c| c.dense.clone()).expect("the dense plan");
@@ -843,14 +854,14 @@ fn the_products_of_the_dense_plan_go_to_the_first_multiplier_that_takes_them() {
         let products = |found: &streamlog_delta::datalog::Evaluation| {
             found.components.iter().find_map(|c| c.dense.as_ref()).map(|d| (d.n, d.products.clone()))
         };
-        let found = evaluate_placed(&sites, first(&[&large, &every]), &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[&large, &every]), &rules, MAX_ROWS).unwrap();
         assert_eq!(found, expected, "n = {n}");
         let (domain, on) = products(&found).expect("the dense plan");
         assert_eq!(on, if domain >= 64 { "large" } else { "every" }, "n = {n}, domain {domain}");
-        let found = evaluate_placed(&sites, first(&[&large]), &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[&large]), &rules, MAX_ROWS).unwrap();
         assert_eq!(found, expected, "n = {n}");
         assert_eq!(products(&found).unwrap().1, if domain >= 64 { "large" } else { "cpu" }, "n = {n}");
-        let found = evaluate_placed(&sites, first(&[]), &rules, 1 << 26).unwrap();
+        let found = evaluate_placed(&sites, first(&[]), &rules, MAX_ROWS).unwrap();
         assert_eq!(products(&found).unwrap().1, "cpu", "n = {n}: without a list, the own device");
         use std::sync::atomic::Ordering::Relaxed;
         assert_eq!(large.calls.load(Relaxed) > 0, domain >= 64, "n = {n}");

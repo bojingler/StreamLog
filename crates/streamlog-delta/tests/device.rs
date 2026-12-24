@@ -124,8 +124,10 @@ fn a_batch_that_exceeds_one_plan_is_cut_and_answered_alike() {
     engine.max_pairs = 9;
     assert_eq!(engine.plans(&batch).unwrap().iter().map(|p| p.sent.len()).collect::<Vec<_>>(), vec![2; 5]);
     assert_eq!(engine.evaluate(&batch).unwrap(), whole);
+    // A request that looks at more rows than a plan is to have gets a plan of its own.
     engine.max_pairs = 3;
-    assert!(engine.evaluate(&batch).is_err(), "one request that fits no plan is an error");
+    assert_eq!(engine.plans(&batch).unwrap().iter().map(|p| p.sent.len()).collect::<Vec<_>>(), vec![1; 10]);
+    assert_eq!(engine.evaluate(&batch).unwrap(), whole);
 }
 
 #[test]

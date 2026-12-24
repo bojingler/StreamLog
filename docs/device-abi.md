@@ -172,7 +172,8 @@ projection              per projected column its offset in the store
 
 The pairs of a plan are numbered request after request, and within a request row after
 row. Every request of a plan looks at one row at least. A batch with more pairs than the
-engine's limit (2²⁸ by default) is evaluated as several plans.
+engine's limit (2²⁸ by default) is evaluated as several plans; a request that looks at more
+rows than that has a plan of its own.
 
 ## Primitives
 
@@ -304,8 +305,10 @@ already has are removed (`difference`): what is left is the delta of the round. 
 merged into the relation (`merge`), which stays ascending. From the
 second round on, a rule is evaluated once for each of its atoms on a derived predicate,
 with that atom reading the delta and the others the full relations. The iteration ends
-when a round adds nothing. A table that would exceed 2²⁶ rows is an error, never a wrong
-relation.
+when a round adds nothing. A table whose rows times columns, the zeros among them, would be
+2³² − 1 or more is an error, never a wrong relation: a relation of two columns has at most
+1,431,655,764 rows. A device without the memory for a table reports that its allocation
+failed.
 
 A negated atom (specification v0.12, since 0.2.28) is an anti-join, made of the primitives
 above, so no device needs a kernel of its own for it: the rows of its relation that fit it

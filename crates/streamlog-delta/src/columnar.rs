@@ -209,7 +209,7 @@ impl Relation {
     }
 }
 
-/// The most pairs one plan may have. Lengths on a device are below 2³².
+/// The most pairs of a plan with several requests. Lengths on a device are below 2³².
 const MAX_PAIRS: usize = 1 << 28;
 
 /// The most elements of the instances that are kept on the device though no request asked for
@@ -342,7 +342,8 @@ pub struct ColumnEngine<D: Device> {
     /// How many instances were computed on the device, how many of those took the dense
     /// plan, and how many were computed on the CPU.
     computed: [AtomicUsize; 3],
-    /// The most pairs of one plan; a larger batch is evaluated as several plans.
+    /// The most pairs of a plan with several requests; a larger batch is evaluated as several
+    /// plans.
     pub max_pairs: usize,
 }
 
@@ -522,10 +523,9 @@ impl<D: Device> ColumnEngine<D> {
             if more == 0 {
                 continue;
             }
-            if more > self.max_pairs {
-                return Err(format!("a request looks at {more} rows, more than one plan may hold"));
-            }
-            if pairs + more > self.max_pairs {
+            // A request that looks at more rows than a plan is to have gets a plan of its own: it
+            // looks at one relation, whose rows a 32-bit number counts.
+            if pairs > 0 && pairs + more > self.max_pairs {
                 // The plan is full, and the request opens the next one.
                 heads.truncate(heads_before);
                 body.truncate(body_before);

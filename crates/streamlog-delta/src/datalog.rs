@@ -69,7 +69,6 @@
 //! the same rows on every device.
 
 use crate::columnar::Dictionary;
-use crate::cores::Cores;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO,
@@ -931,8 +930,12 @@ struct Compiled {
     posts: Vec<Post>,
 }
 
-/// The most rows a table may have on the device during an evaluation.
-pub const MAX_ROWS: usize = 1 << 26;
+/// The most rows a table may have on the device during an evaluation. What bounds a table is
+/// its elements, those of the column of zeros among them: a buffer, a grid and every offset in
+/// the kernels are 32-bit numbers, and [`fits`] sees to it that rows times columns is one. So a
+/// relation of two columns may have 1,431,655,764 rows, and where a device has no memory for
+/// what a step makes of them, its allocation fails and says so.
+pub const MAX_ROWS: usize = u32::MAX as usize - 1;
 
 /// The steps of an evaluation. A relation may have many millions of rows, and a step makes
 /// several buffers of its length; so a step takes its tables by value where the caller is done
@@ -1061,6 +1064,8 @@ impl<D: Device> Evaluator<'_, D> {
                 self.table(self.device.upload(&row)?, 1, row.len())
             }
             Some((rows, vars)) => {
+                // A head may have more columns than the rows it is made from.
+                self.sized(rows.rows, 1 + rule.slots.len())?;
                 // A column of the rows for a variable, a new column for a constant.
                 let constants: Vec<Option<D::Buffer>> = rule
                     .slots
@@ -1166,6 +1171,7 @@ impl<D: Device> Evaluator<'_, D> {
         let (data, groups) =
             self.device.reduce(&distinct.data, distinct.rows, distinct.cols, keys, aggregate.op, keys)?;
         drop(distinct);
+        self.sized(groups, keys + 1)?;
         let mut reduced = self.table(data, groups, keys + 1);
         if aggregate.op == COUNT || aggregate.op == SUM {
             let wanted = match acc.as_ref() {
@@ -1224,6 +1230,7 @@ impl<D: Device> Evaluator<'_, D> {
             })
         };
         let operands = [operand(&c.left)?, operand(&c.right)?].concat();
+        self.sized(rows.rows, rows.cols + 1)?;
         let (results, flags) = self.device.arith(&rows.data, rows.rows, rows.cols, c.op, &operands)?;
         let widened = self.table(
             self.device.assemble(&[(&rows.data, 0, rows.cols * rows.rows), (&results, 0, rows.rows)])?,
@@ -1882,7 +1889,7 @@ fn code_tables(rules: &Rules, codes: Vec<u32>, limit: usize) -> Res<BTreeMap<Sym
                 "`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"
             ));
         }
-        let table = distinct_rows(Coded { data: Arc::new(data), rows: n, cols })?;
+        let table = distinct_rows(Coded { data: Arc::new(data), rows: n, cols });
         fits(table.rows, cols, limit)?;
         host.insert(p.clone(), Arc::new(table));
     }
@@ -1891,24 +1898,20 @@ fn code_tables(rules: &Rules, codes: Vec<u32>, limit: usize) -> Res<BTreeMap<Sym
 
 /// The table with each of its rows once, ascending. The tables of a program are so already;
 /// others are sorted here.
-fn distinct_rows(table: Coded) -> Res<Coded> {
-    // Whether row `i` is above the row before it.
-    let above = |i: usize| {
-        let mut columns = table.data.chunks_exact(table.rows).skip(1).map(|c| (c[i - 1], c[i]));
-        columns.find(|(x, y)| x != y).is_some_and(|(x, y)| x < y)
-    };
-    let ascending =
-        in_parts(&table.data[..table.rows], |start, part| (start.max(1)..start + part.len()).all(above));
+fn distinct_rows(table: Coded) -> Coded {
+    let row = |i: usize| table.data.chunks_exact(table.rows).map(move |column| column[i]);
+    let ascending = in_parts(&table.data[..table.rows], |start, part| {
+        (start.max(1)..start + part.len()).all(|i| row(i - 1).lt(row(i)))
+    });
     if !ascending.contains(&false) {
-        return Ok(table);
+        return table;
     }
-    let (rows, cols) = (table.rows, table.cols);
-    let cores = Cores::new();
-    let run = Evaluator { device: &cores, limit: rows, inferences: 0 };
-    let sorted = run.sorted(run.table(cores.upload(&table.data)?, rows, cols))?;
-    let distinct = run.distinct(sorted)?;
-    let data = Arc::new(cores.download(&distinct.data, distinct.rows * cols)?);
-    Ok(Coded { data, rows: distinct.rows, cols })
+    let mut order: Vec<usize> = (0..table.rows).collect();
+    order.sort_unstable_by(|i, j| row(*i).cmp(row(*j)));
+    order.dedup_by(|i, j| row(*i).eq(row(*j)));
+    let columns = table.data.chunks_exact(table.rows);
+    let data = columns.flat_map(|column| order.iter().map(|i| column[*i])).collect();
+    Coded { data: Arc::new(data), rows: order.len(), cols: table.cols }
 }
 
 /// The constants that `p` is computed from, of the dictionary of the evaluation: those of the
@@ -2117,7 +2120,8 @@ fn run(
     Ok(evaluation)
 }
 
-/// Whether a table of `rows` rows and `cols` columns may be put on a device.
+/// Whether a table of `rows` rows and `cols` columns, the zeros among them, may be put on a
+/// device: its elements are numbered with 32 bits, and 2³² − 1 is no index (`NONE`).
 fn fits(rows: usize, cols: usize, limit: usize) -> Res<()> {
     if rows > limit || rows.saturating_mul(cols) as u64 >= u64::from(u32::MAX) {
         return Err(format!("a table of {rows} rows and {cols} columns is too large for the device"));
@@ -2962,6 +2966,7 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
 mod tests {
     use super::*;
     use crate::conformance::Rng;
+    use streamlog_core::Number;
 
     /// Random matrices of every density, with sizes on both sides of a word and of the number of
     /// rows whose bits are added up before the sums overflow.
@@ -3016,5 +3021,111 @@ mod tests {
             }
         }
         assert!(Domain::of(std::iter::once(&[][..])).constants.is_empty());
+    }
+
+    /// The tables as they were coded before: a search for each cell, and a set of the rows.
+    fn plainly(rules: &Rules, coding: &Coding, limit: usize) -> Res<BTreeMap<Symbol, (Vec<u32>, usize)>> {
+        let mut host = BTreeMap::new();
+        for (p, rows) in &rules.tables {
+            let kinds = kinds(rules, p);
+            let mut coded: BTreeSet<Vec<u32>> = BTreeSet::new();
+            for row in rows {
+                let mut codes = Vec::new();
+                for (c, kind) in row.iter().zip(&kinds) {
+                    codes.push(coding.code(*kind, c)?.ok_or_else(|| match kind {
+                        Kind::Int => format!("`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"),
+                        Kind::Rank => "a constant without a code".to_string(),
+                    })?);
+                }
+                coded.insert(codes);
+            }
+            fits(coded.len(), 1 + kinds.len(), limit)?;
+            let mut data = vec![0; coded.len()];
+            (0..kinds.len()).for_each(|j| data.extend(coded.iter().map(|row| row[j])));
+            host.insert(p.clone(), (data, coded.len()));
+        }
+        Ok(host)
+    }
+
+    /// Tables of numbers, strings and rationals, in any order, with rows that come twice and
+    /// numbers that have no code: the dictionary holds what it must, and the codes, or the first
+    /// thing wrong, are those of a search for each cell.
+    #[test]
+    fn tables_are_coded_as_by_a_search_for_each_cell() {
+        let mut state = 7u64;
+        let mut below = |n: u64| {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            (state >> 33) % n
+        };
+        let (mut taken, mut refused) = (0, 0);
+        for round in 0..400 {
+            let mut rules = Rules::default();
+            for p in ["a", "b", "c"].into_iter().take(1 + below(3) as usize).map(Symbol::new) {
+                let types: Vec<Ty> =
+                    (0..below(4)).map(|_| [Ty::Int, Ty::Str, Ty::Rat][below(3) as usize].clone()).collect();
+                // Now and then more rows than one thread takes.
+                let rows = if round % 100 == 0 { 70_000 } else { below(40) };
+                let wrong = below(3) == 0;
+                let cell = |ty: &Ty, below: &mut dyn FnMut(u64) -> u64| match ty {
+                    Ty::Int if wrong && below(30) == 0 => {
+                        Term::int([1 << 31, -(1 << 31) - 1, (1 << 31) - 1, i64::MAX][below(4) as usize])
+                    }
+                    Ty::Int => Term::int(below(9) as i64 - 4 - ((below(2) as i64) << 30)),
+                    Ty::Str => Term::Str(format!("s{}", below(50)).as_str().into()),
+                    _ => {
+                        let (n, d) = (below(20) as i64 - 10, 1 + below(3) as i64);
+                        Term::number(Number::make(&Integer::from(n), &Integer::from(d)).expect("not by zero"))
+                    }
+                };
+                let rows: Vec<Vec<Term>> =
+                    (0..rows).map(|_| types.iter().map(|ty| cell(ty, &mut below)).collect()).collect();
+                rules.arity.insert(p.clone(), types.len());
+                rules.tables.insert(p.clone(), rows);
+                if below(4) > 0 {
+                    rules.types.insert(p, types);
+                }
+            }
+            let given = [["s3", "s7", "t"].map(|s| Term::Str(s.into())).to_vec()];
+            let known = if below(2) == 0 {
+                vec![]
+            } else {
+                vec![Arc::new(Dictionary::of(given.iter()).expect("few"))]
+            };
+            let (coding, codes) = numbered(&rules, &known).expect("few constants");
+            let limit = if below(4) == 0 { 12 } else { MAX_ROWS };
+            let expected = plainly(&rules, &coding, limit);
+            let coded = code_tables(&rules, codes, limit);
+            taken += usize::from(expected.is_ok());
+            refused += usize::from(expected.is_err());
+            assert_eq!(
+                coded.map(|tables| {
+                    tables.iter().map(|(p, t)| (p.clone(), (t.data.to_vec(), t.rows))).collect()
+                }),
+                expected,
+                "round {round}"
+            );
+        }
+        assert!(taken > 100 && refused > 50, "{taken} taken, {refused} refused");
+    }
+
+    /// The largest tables of each width, and one row more: what [`MAX_ROWS`] allows is bounded by
+    /// the elements alone, and neither the product nor a comparison wraps on the way.
+    #[test]
+    fn a_table_is_bounded_by_its_elements() {
+        assert!(fits(MAX_ROWS, 1, MAX_ROWS).is_ok());
+        assert!(fits(MAX_ROWS + 1, 1, usize::MAX).is_err());
+        for cols in [2, 3, 4, 7, 64, 65_535, 65_537, 1 << 20] {
+            let most = MAX_ROWS / cols;
+            assert!(((most * cols) as u64) < u64::from(NONE) && most * cols + cols > MAX_ROWS);
+            assert!(fits(most, cols, MAX_ROWS).is_ok(), "{most} rows of {cols} columns");
+            let why = fits(most + 1, cols, MAX_ROWS).expect_err("one row too many");
+            let rows = most + 1;
+            assert_eq!(why, format!("a table of {rows} rows and {cols} columns is too large for the device"));
+        }
+        assert!(MAX_ROWS / 3 == 1_431_655_764);
+        for (rows, cols) in [(usize::MAX, 2), (1 << 16, 1 << 16), (usize::MAX / 2 + 1, 2)] {
+            assert!(fits(rows, cols, MAX_ROWS).is_err(), "{rows} rows of {cols} columns");
+        }
+        assert!(fits(11, 3, 10).is_err() && fits(10, 3, 10).is_ok());
     }
 }
