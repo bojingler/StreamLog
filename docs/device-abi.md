@@ -351,11 +351,11 @@ scoped threads started for the step, unless others are given. The device that
 `streamlog-devices` opens by the name `cores` gives the pool of the process, threads
 started once at its first use (`crates/streamlog-devices/src/pool.rs`): started anew for
 every step, threads cost more than many steps on a machine of 128 threads. Every element of
-a result is written by the part that owns it. `sort` packs the columns of a row of up to
-three columns and its index into one integer and sorts those by a merge sort (parts sorted
+a result is written by the part that owns it. `sort` packs the columns of a row and its index into one integer, each column in as many bits as its
+greatest element needs, 64 bits or 128 in all, and sorts those by a merge sort (parts sorted
 side by side, then merged in pairs, each round cut among all threads by binary search in
-both runs, so that every thread writes its own piece of the merged result); wider tables
-are sorted by comparing rows. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
+both runs, so that every thread writes its own piece of the merged result); rows that do not fit
+into 128 bits are sorted by comparing them. `join` sorts `b` once and finds the equal rows of `b` for each row of `a` by binary
 search. `difference` and `merge` use that their tables ascend: `difference` looks for each
 row of `a` in `b` from where the row before it belongs, in steps of growing width, and
 `merge` cuts the result among the threads as a round of `sort` does and copies the rows of

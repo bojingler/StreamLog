@@ -26,6 +26,9 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   finds the rows a relation already has by walking along it. The largest closure of the benchmark on `cores`
   (5,000 nodes, 13,000 edges, 20.4 million rows) needs 153 G instructions instead of 247 G on 16 threads. The
   devices made of kernels still put the tables together and sort.
+- **The rows of a bulk result are made in place**, each with the room it needs; before, every row reserved twice
+  that, and one thread put the parts together. With the merge, the closure of 5.1 million rows takes 1.5 GiB at its peak,
+  instead of 3.0 GiB on `cores` and 2.5 GiB on `metal` and `opencl`. `cores` packs the columns it sorts into as few bits as their codes need, 64 in most cases.
 - **A long chain of tasks, each of which spawns the next, takes linear time again.** Since `0.3.18` a task carried a
   copy of its whole path, one step longer at each spawn: 40,000 tasks took 1.90 G instructions, now 0.49 G,
   and the more tasks the greater the difference. A task shares the path of the one that made it now, equal

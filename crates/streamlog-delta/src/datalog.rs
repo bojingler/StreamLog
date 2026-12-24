@@ -1674,51 +1674,56 @@ pub fn evaluate_placed(
 
 /// The rows of a table as terms, in its order. A large table is decoded in parts on as many
 /// threads as the machine has: on one, turning codes back into terms took a third of the
-/// time of a large evaluation on many cores. A number that is no code is reported first,
-/// at its first row, then a row out of order, as when the rows are decoded one by one.
+/// time of a large evaluation on many cores. Every part writes its rows where they belong. A
+/// number that is no code is reported before a row out of order.
 fn decode(t: &Coded, coding: &Coding, kinds: &[Kind], p: &Symbol) -> Res<Vec<Vec<Term>>> {
     /// The fewest rows a part of the decoding is given.
     const PART: usize = 1 << 16;
-    // The rows of one part, and whether they ascend.
-    let part = |range: std::ops::Range<usize>| -> Res<(Vec<Vec<Term>>, bool)> {
-        let mut rows = Vec::with_capacity(range.len());
-        for i in range {
-            let row: Option<Vec<Term>> =
-                (1..t.cols).map(|j| coding.constant(*kinds.get(j - 1)?, t.data[j * t.rows + i])).collect();
-            rows.push(row.ok_or_else(|| format!("the device returned a number that is no code in `{p}`"))?);
+    // Whether the codes of row `i` are above those of the row before it. They ascend as the
+    // constants do, so this is the order of the rows themselves.
+    let above = |i: usize| {
+        let mut columns = (1..t.cols).map(|j| (t.data[j * t.rows + i - 1], t.data[j * t.rows + i]));
+        columns.find(|(x, y)| x != y).is_some_and(|(x, y)| x < y)
+    };
+    // Writes the rows from `start` on into `out`, and says whether each is above the one before.
+    let part = |start: usize, out: &mut [Vec<Term>]| -> Res<bool> {
+        let mut ascending = true;
+        for (i, row) in (start..).zip(out) {
+            row.reserve_exact(t.cols.saturating_sub(1));
+            for j in 1..t.cols {
+                let kind = kinds.get(j - 1);
+                let constant = kind.and_then(|kind| coding.constant(*kind, t.data[j * t.rows + i]));
+                row.push(
+                    constant
+                        .ok_or_else(|| format!("the device returned a number that is no code in `{p}`"))?,
+                );
+            }
+            ascending &= i == 0 || above(i);
         }
-        let ascending = rows.windows(2).all(|w| tuple_cmp(&w[0], &w[1]) == std::cmp::Ordering::Less);
-        Ok((rows, ascending))
+        Ok(ascending)
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(t.rows / PART).max(1);
     let size = t.rows.div_ceil(threads).max(1);
-    let ranges: Vec<std::ops::Range<usize>> =
-        (0..t.rows).step_by(size).map(|s| s..(s + size).min(t.rows)).collect();
-    let parts: Vec<Res<(Vec<Vec<Term>>, bool)>> = if ranges.len() <= 1 {
-        vec![part(0..t.rows)]
+    let mut rows: Vec<Vec<Term>> = vec![Vec::new(); t.rows];
+    let parts: Vec<Res<bool>> = if threads == 1 {
+        vec![part(0, &mut rows)]
     } else {
         std::thread::scope(|s| {
             let part = &part;
-            let others: Vec<_> = ranges[1..].iter().map(|r| s.spawn(move || part(r.clone()))).collect();
-            let mut parts = vec![part(ranges[0].clone())];
+            let mut pieces = rows.chunks_mut(size).enumerate();
+            let first = pieces.next();
+            let others: Vec<_> = pieces.map(|(k, out)| s.spawn(move || part(k * size, out))).collect();
+            let mut parts: Vec<Res<bool>> = first.map(|(_, out)| part(0, out)).into_iter().collect();
             for handle in others {
                 parts.push(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
             }
             parts
         })
     };
-    let mut rows: Vec<Vec<Term>> = Vec::with_capacity(t.rows);
     let mut ascending = true;
     for part in parts {
-        let (part, within) = part?;
-        ascending &= within;
-        if let (Some(last), Some(first)) = (rows.last(), part.first()) {
-            ascending &= tuple_cmp(last, first) == std::cmp::Ordering::Less;
-        }
-        rows.extend(part);
+        ascending &= part?;
     }
-    // The codes ascend with the canonical order, so the rows do; a device that returns them
-    // otherwise has failed.
     if !ascending {
         return Err(format!("the device returned the rows of `{p}` out of order"));
     }
@@ -2328,4 +2333,51 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
     });
     all.sort_unstable_by_key(|(k, _)| *k);
     all.into_iter().map(|(_, r)| r).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoded_rows_are_in_place_and_faults_are_found_in_every_part() {
+        let int = |n: i64| Term::Int(Integer::from(n));
+        // Enough rows for two parts at least; a rank of ten and a number.
+        let rows = 3 << 16;
+        let constants: Vec<Vec<Term>> = (0..10).map(|n| vec![Term::Str(format!("c{n}").into())]).collect();
+        let coding = Coding { dictionary: Dictionary::of(constants.iter()).unwrap() };
+        let kinds = [Kind::Rank, Kind::Int];
+        let number = |i: usize| i as i64 * 3 - 100_000;
+        let mut data = vec![0; 3 * rows];
+        for i in 0..rows {
+            data[rows + i] = (i * 10 / rows) as u32;
+            data[2 * rows + i] = int_code(&int(number(i))).unwrap().unwrap();
+        }
+        let p = Symbol::new("p");
+        let decoded =
+            |data: &[u32]| decode(&Coded { data: data.to_vec(), rows, cols: 3 }, &coding, &kinds, &p);
+        let found = decoded(&data).unwrap();
+        assert_eq!(found.len(), rows);
+        for (i, row) in found.iter().enumerate() {
+            assert_eq!(row[..], [constants[i * 10 / rows][0].clone(), int(number(i))], "row {i}");
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rows >> 16);
+        let part = rows.div_ceil(threads);
+        for at in [1, part - 1, part, part + 1, rows - 1].into_iter().filter(|at| *at < rows) {
+            // A row that is there twice, one below the one before it, and a number that is no code.
+            let mut twice = data.clone();
+            twice[rows + at] = twice[rows + at - 1];
+            twice[2 * rows + at] = twice[2 * rows + at - 1];
+            assert!(decoded(&twice).unwrap_err().contains("out of order"), "row {at} twice");
+            let mut below = data.clone();
+            below[rows + at - 1] = 9;
+            below[rows + at] = 8;
+            assert!(decoded(&below).unwrap_err().contains("out of order"), "row {at} below");
+            below[rows + at] = 10;
+            assert!(decoded(&below).unwrap_err().contains("no code"), "row {at} without a code");
+        }
+        // No column: one row, the empty one.
+        let unit = Coded { data: vec![0], rows: 1, cols: 1 };
+        assert_eq!(decode(&unit, &coding, &[], &p), Ok(vec![vec![]]));
+    }
 }

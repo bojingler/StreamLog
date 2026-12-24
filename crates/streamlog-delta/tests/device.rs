@@ -666,8 +666,34 @@ fn the_primitives_on_every_core_agree_with_the_reference_device() {
     }
     // The default grain, on inputs long enough to be cut by it.
     assert_eq!(check(&Cores::with(16, Cores::GRAIN), 29, 40, 70_000), Ok(40));
-    // Tables of four columns or more are sorted and searched by comparing rows.
+    // Rows are packed into 64 bits or 128 where they fit, and compared column by column where
+    // they do not: columns of every width, with elements on both sides of a power of two.
     let device = Cores::with(4, 1);
+    let mut mixed = 1u32;
+    for (cols, bits) in [(1, 32), (2, 11), (2, 28), (2, 29), (3, 32), (4, 13), (4, 30), (4, 32), (5, 32)] {
+        let (n, m) = (200, 150);
+        let mut table = |rows: usize| -> Vec<u32> {
+            let next = |_| {
+                mixed = mixed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let near = (mixed >> 24) % 4;
+                // Few distinct elements, so that rows are equal often; one in four has all its bits.
+                if near == 3 { u32::MAX >> (32 - bits) } else { (1u32 << (bits - 1)) - 1 + near }
+            };
+            (0..cols * rows).map(next).collect()
+        };
+        let (a, b) = (table(n), table(m));
+        assert_eq!(device.sort(&a, n, cols), Cpu.sort(&a, n, cols), "{cols} columns of {bits} bits");
+        // Every element of the second table is shifted out of the range of the first, or not.
+        let low: Vec<u32> = b.iter().map(|x| x >> 1).collect();
+        for b in [&b, &low] {
+            assert_eq!(device.join(&a, n, b, m, cols), Cpu.join(&a, n, b, m, cols), "{cols} of {bits}");
+            assert_eq!(device.join(b, m, &a, n, cols), Cpu.join(b, m, &a, n, cols), "{cols} of {bits}");
+        }
+    }
+    // The empty key: every row is equal to every other.
+    assert_eq!(device.sort(&vec![], 7, 0), Cpu.sort(&vec![], 7, 0));
+    assert_eq!(device.join(&vec![], 7, &vec![], 5, 0), Cpu.join(&vec![], 7, &vec![], 5, 0));
+    // Five columns.
     let rows = 300;
     let wide: Vec<u32> = (0..5 * rows as u32).map(|v| (v * 7919) % 4 + u32::from(v % 3 == 0)).collect();
     assert_eq!(device.sort(&wide, rows, 5), Cpu.sort(&wide, rows, 5));

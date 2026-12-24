@@ -241,9 +241,10 @@ impl Cores {
 
     /// The rows of a table in sorted order.
     fn order(&self, table: &[u32], rows: usize, cols: usize) -> Sorted {
-        match cols {
-            0 | 1 => Sorted::Narrow(self.packed(table, rows, cols)),
-            2 | 3 => Sorted::Wide(self.packed(table, rows, cols)),
+        let packing = self.packing(table, rows, cols);
+        match packing.key + packing.index {
+            0..=64 => Sorted::Narrow(self.packed(table, rows, &packing), packing),
+            65..=128 => Sorted::Wide(self.packed(table, rows, &packing), packing),
             _ => {
                 let indices = (0..rows as u32).collect();
                 Sorted::Rows(self.sort_by(indices, |a, b| {
@@ -253,13 +254,28 @@ impl Cores {
         }
     }
 
+    /// The bits that the columns of a table need.
+    fn packing(&self, table: &[u32], rows: usize, cols: usize) -> Packing {
+        let bits = |x: u32| u32::BITS - x.leading_zeros();
+        let columns: Vec<u32> = (0..cols)
+            .map(|c| {
+                let column = &table[c * rows..(c + 1) * rows];
+                let all = self.map(rows, |r| column[r].iter().fold(0, |all, x| all | x));
+                bits(all.into_iter().fold(0, |all, x| all | x))
+            })
+            .collect();
+        Packing { key: columns.iter().sum(), index: bits(rows.saturating_sub(1) as u32), columns }
+    }
+
     /// The packed keys of the rows, sorted. The index in the low bits breaks ties, so
     /// equal rows keep their order.
-    fn packed<P: Packed>(&self, table: &[u32], rows: usize, cols: usize) -> Vec<P> {
+    fn packed<P: Packed>(&self, table: &[u32], rows: usize, packing: &Packing) -> Vec<P> {
         let mut keys = vec![P::default(); rows];
         self.fill(&mut keys, |start, piece| {
             for (k, p) in piece.iter_mut().enumerate() {
-                *p = P::pack(key(table, rows, cols, start + k), start + k);
+                let key = packing.columns.iter().enumerate();
+                let key = key.fold(P::default(), |p, (c, bits)| p.push(*bits, table[c * rows + start + k]));
+                *p = key.push(packing.index, (start + k) as u32);
             }
         });
         self.sort_by(keys, P::cmp)
@@ -347,50 +363,57 @@ fn compare(x: &[u32], xr: usize, i: usize, y: &[u32], yr: usize, j: usize, cols:
     Ordering::Equal
 }
 
-/// The columns of a row of at most three columns as one number, the first column highest:
-/// numeric order on keys is lexicographic order on rows.
-fn key(table: &[u32], rows: usize, cols: usize, i: usize) -> u128 {
-    (0..cols).fold(0, |key, j| (key << 32) | u128::from(table[j * rows + i]))
+/// How a row of a table and its index are put into one integer: each column in as many bits
+/// as its greatest element needs, the first highest, and the index lowest. Numeric order is then
+/// the lexicographic order of the rows, equal rows by index. Codes are numbered from zero
+/// without gaps, so a few columns fit into 64 bits unless there are very many constants.
+struct Packing {
+    columns: Vec<u32>,
+    /// The sum of the bits of the columns.
+    key: u32,
+    index: u32,
 }
 
-/// A key and a row index in one integer, the index in the low 32 bits.
+/// An integer that holds a packed row.
 trait Packed: Copy + Ord + Default + Send + Sync {
-    fn pack(key: u128, index: usize) -> Self;
-    fn key(self) -> u128;
-    fn index(self) -> u32;
+    /// The number with `x` put behind it in `bits` bits, which are at least those of `x` and
+    /// at most 32.
+    fn push(self, bits: u32, x: u32) -> Self;
+    /// The number without its lowest `bits` bits, which are at most 32.
+    fn above(self, bits: u32) -> Self;
+    /// The lowest `bits` bits, which are at most 32.
+    fn below(self, bits: u32) -> u32;
 }
 
-/// For tables of no column or one.
 impl Packed for u64 {
-    fn pack(key: u128, index: usize) -> u64 {
-        ((key as u64) << 32) | index as u64
+    fn push(self, bits: u32, x: u32) -> u64 {
+        (self << bits) | u64::from(x)
     }
-    fn key(self) -> u128 {
-        u128::from(self >> 32)
+    fn above(self, bits: u32) -> u64 {
+        self >> bits
     }
-    fn index(self) -> u32 {
-        self as u32
+    fn below(self, bits: u32) -> u32 {
+        (self & ((1 << bits) - 1)) as u32
     }
 }
 
-/// For tables of two or three columns.
 impl Packed for u128 {
-    fn pack(key: u128, index: usize) -> u128 {
-        (key << 32) | index as u128
+    fn push(self, bits: u32, x: u32) -> u128 {
+        (self << bits) | u128::from(x)
     }
-    fn key(self) -> u128 {
-        self >> 32
+    fn above(self, bits: u32) -> u128 {
+        self >> bits
     }
-    fn index(self) -> u32 {
-        self as u32
+    fn below(self, bits: u32) -> u32 {
+        (self & ((1 << bits) - 1)) as u32
     }
 }
 
 /// The rows of a table in sorted order.
 enum Sorted {
-    Narrow(Vec<u64>),
-    Wide(Vec<u128>),
-    /// Four columns or more: the row indices.
+    Narrow(Vec<u64>, Packing),
+    Wide(Vec<u128>, Packing),
+    /// Rows that do not fit into 128 bits with their index: the row indices.
     Rows(Vec<u32>),
 }
 
@@ -398,30 +421,31 @@ impl Sorted {
     /// The index of the `k`-th row in sorted order.
     fn index(&self, k: usize) -> u32 {
         match self {
-            Sorted::Narrow(v) => v[k].index(),
-            Sorted::Wide(v) => v[k].index(),
+            Sorted::Narrow(v, p) => v[k].below(p.index),
+            Sorted::Wide(v, p) => v[k].below(p.index),
             Sorted::Rows(v) => v[k],
-        }
-    }
-
-    fn indices(self) -> Vec<u32> {
-        match self {
-            Sorted::Narrow(v) => v.into_iter().map(Packed::index).collect(),
-            Sorted::Wide(v) => v.into_iter().map(Packed::index).collect(),
-            Sorted::Rows(v) => v,
         }
     }
 
     /// Where the rows equal to row `i` of `a` (`n` rows) are, in sorted order: the first
     /// position and how many. `b` (`m` rows) is the table that was sorted.
     fn equal(&self, b: &[u32], m: usize, a: &[u32], n: usize, i: usize, cols: usize) -> (usize, usize) {
-        fn run<P: Packed>(v: &[P], key: u128) -> (usize, usize) {
-            let low = v.partition_point(|p| p.key() < key);
-            (low, v[low..].partition_point(|p| p.key() == key))
+        fn run<P: Packed>(v: &[P], packing: &Packing, a: &[u32], n: usize, i: usize) -> (usize, usize) {
+            let mut key = P::default();
+            for (c, bits) in packing.columns.iter().enumerate() {
+                let x = a[c * n + i];
+                // No element of the column of `b` needs as many bits.
+                if u32::BITS - x.leading_zeros() > *bits {
+                    return (0, 0);
+                }
+                key = key.push(*bits, x);
+            }
+            let low = v.partition_point(|p| p.above(packing.index) < key);
+            (low, v[low..].partition_point(|p| p.above(packing.index) == key))
         }
         match self {
-            Sorted::Narrow(v) => run(v, key(a, n, cols, i)),
-            Sorted::Wide(v) => run(v, key(a, n, cols, i)),
+            Sorted::Narrow(v, packing) => run(v, packing, a, n, i),
+            Sorted::Wide(v, packing) => run(v, packing, a, n, i),
             Sorted::Rows(v) => {
                 let low = v.partition_point(|j| compare(b, m, *j as usize, a, n, i, cols) == Ordering::Less);
                 let len = v[low..]
@@ -604,7 +628,14 @@ impl Device for Cores {
 
     fn sort(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
         need("sort", table, rows * cols)?;
-        Ok(self.order(table, rows, cols).indices())
+        let sorted = self.order(table, rows, cols);
+        let mut out = vec![0; rows];
+        self.fill(&mut out, |start, piece| {
+            for (k, slot) in piece.iter_mut().enumerate() {
+                *slot = sorted.index(start + k);
+            }
+        });
+        Ok(out)
     }
 
     fn unique(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Res<Vec<u32>> {
