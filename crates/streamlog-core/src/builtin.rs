@@ -175,7 +175,65 @@ pub fn is_builtin_symbol(name: &str) -> bool {
     name == MEMBER || in_reserved_namespace(name)
 }
 
+/// The completions of a built-in at given inputs, as few as they mostly are.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Completions {
+    /// None: a test that fails, or a partial built-in without a value here.
+    None,
+    /// The empty one: a test that holds.
+    Holds,
+    /// One, for a single `−` position.
+    One(Term),
+    /// Those of `member`: the elements of its set, one completion each.
+    Elements(Arc<[Term]>),
+}
+
+/// What an arithmetic built-in or a comparison gives for two small integers ([`Builtin::small`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Small {
+    None,
+    Holds,
+    One(i64),
+}
+
 impl Builtin {
+    /// The completions at two integers in the range of `i64`, for `int::add`, `sub`, `mul`,
+    /// `div` and `mod` and the comparisons: what [`Builtin::complete`] gives, without a term. `None`
+    /// if the value is not in that range, or for any other built-in: then `complete` tells.
+    pub fn small(&self, x: i64, y: i64) -> Option<Small> {
+        let test = |holds: bool| Some(if holds { Small::Holds } else { Small::None });
+        // Floored division (§1.8): the remainder is zero or has the sign of the divisor.
+        let off = |r: i64| r != 0 && (r < 0) != (y < 0);
+        match self.op {
+            Op::Add => x.checked_add(y).map(Small::One),
+            Op::Sub => x.checked_sub(y).map(Small::One),
+            Op::Mul => x.checked_mul(y).map(Small::One),
+            Op::Div | Op::Mod if y == 0 => Some(Small::None),
+            Op::Div => x.checked_div(y).map(|q| Small::One(q - i64::from(off(x % y)))),
+            // Only the quotient of −2^63 by −1 is out of the range, not its remainder, which is 0.
+            Op::Mod => Some(Small::One(match x.wrapping_rem(y) {
+                r if off(r) => r + y,
+                r => r,
+            })),
+            Op::Lt => test(x < y),
+            Op::Le => test(x <= y),
+            Op::Eq => test(x == y),
+            Op::Ne => test(x != y),
+            _ => None,
+        }
+    }
+
+    /// Whether a comparison holds between two values; `None` for any other built-in.
+    pub fn compare(&self, x: &Term, y: &Term) -> Option<bool> {
+        match self.op {
+            Op::Lt => Some(canon_cmp(x, y) == Ordering::Less),
+            Op::Le => Some(canon_cmp(x, y) != Ordering::Greater),
+            Op::Eq => Some(x == y),
+            Op::Ne => Some(x != y),
+            _ => None,
+        }
+    }
+
     pub fn arity(&self) -> usize {
         self.params.len()
     }
@@ -213,12 +271,22 @@ impl Builtin {
     /// built-in gives none where it has no completion. An error means that the inputs do not
     /// have the shape of any instance, which a well-typed realized query never produces.
     pub fn completions(&self, inputs: &[Term]) -> Result<Vec<Vec<Term>>, String> {
+        Ok(match self.complete(inputs)? {
+            Completions::None => Vec::new(),
+            Completions::Holds => vec![Vec::new()],
+            Completions::One(v) => vec![vec![v]],
+            Completions::Elements(elems) => elems.iter().map(|v| vec![v.clone()]).collect(),
+        })
+    }
+
+    /// The same without a list of lists.
+    pub fn complete(&self, inputs: &[Term]) -> Result<Completions, String> {
         let shape = || format!("`{}` was called with inputs it has no instance for: {inputs:?}", self.name);
-        let one = |t: Term| Ok(vec![vec![t]]);
-        let test = |holds: bool| Ok(if holds { vec![Vec::new()] } else { Vec::new() });
-        let none = || Ok(Vec::new());
+        let one = |t: Term| Ok(Completions::One(t));
+        let test = |holds: bool| Ok(if holds { Completions::Holds } else { Completions::None });
+        let none = || Ok(Completions::None);
         match (self.op, inputs) {
-            (Op::Member, [Term::Set(s)]) => Ok(s.iter().map(|v| vec![v.clone()]).collect()),
+            (Op::Member, [Term::Set(s)]) => Ok(Completions::Elements(s.clone())),
             (Op::Add, [Term::Int(x), Term::Int(y)]) => one(Term::Int(x.add(y))),
             (Op::Sub, [Term::Int(x), Term::Int(y)]) => one(Term::Int(x.sub(y))),
             (Op::Mul, [Term::Int(x), Term::Int(y)]) => one(Term::Int(x.mul(y))),
@@ -230,10 +298,7 @@ impl Builtin {
                 Some(r) => one(Term::Int(r)),
                 None => none(),
             },
-            (Op::Lt, [x, y]) => test(canon_cmp(x, y) == Ordering::Less),
-            (Op::Le, [x, y]) => test(canon_cmp(x, y) != Ordering::Greater),
-            (Op::Eq, [x, y]) => test(x == y),
-            (Op::Ne, [x, y]) => test(x != y),
+            (Op::Lt | Op::Le | Op::Eq | Op::Ne, [x, y]) => test(self.compare(x, y) == Some(true)),
             (Op::Length, [Term::Str(s)]) => one(Term::Int(count(s.chars().count()))),
             (Op::Concat, [Term::Str(x), Term::Str(y)]) => one(Term::Str(format!("{x}{y}").into())),
             (Op::Slice, [Term::Str(s), Term::Int(i), Term::Int(n)]) => {
@@ -382,6 +447,41 @@ fn merge(x: &[Term], y: &[Term], left: bool, both: bool, right: bool) -> Term {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The short ways of the runtime give what `complete` gives, at every edge of the range.
+    #[test]
+    fn the_short_ways_give_the_same() {
+        let edges = [i64::MIN, i64::MIN + 1, -(1 << 32), -7, -3, -2, -1, 0, 1, 2, 3, 7, 1 << 32];
+        let edges: Vec<i64> = edges.into_iter().chain([i64::MAX - 1, i64::MAX]).collect();
+        let mut short = std::collections::BTreeMap::new();
+        for b in BUILTINS.iter().filter(|b| b.params.iter().filter(|(m, _)| *m == In).count() == 2) {
+            for x in &edges {
+                for y in &edges {
+                    let long = b.complete(&[int(*x), int(*y)]);
+                    let same = match b.small(*x, *y) {
+                        None => match &long {
+                            // Only what the runtime need not know: a value beyond the range.
+                            Ok(Completions::One(Term::Int(v))) => {
+                                b.name.starts_with("rat") || v.small().is_none()
+                            }
+                            _ => !b.name.starts_with("int") && !b.name.starts_with("ord"),
+                        },
+                        Some(Small::None) => long == Ok(Completions::None),
+                        Some(Small::Holds) => long == Ok(Completions::Holds),
+                        Some(Small::One(v)) => long == Ok(Completions::One(int(v))),
+                    };
+                    assert!(same, "{} at {x}, {y}: {:?} and {long:?}", b.name, b.small(*x, *y));
+                    *short.entry(b.name).or_insert(0) += usize::from(b.small(*x, *y).is_some());
+                }
+            }
+        }
+        short.retain(|_, n| *n > 0);
+        let all = [
+            "int::add", "int::div", "int::mod", "int::mul", "int::sub", "ord::eq", "ord::le", "ord::lt",
+            "ord::ne",
+        ];
+        assert_eq!(short.into_keys().collect::<Vec<_>>(), all);
+    }
 
     fn int(n: i64) -> Term {
         Term::Int(Integer::from(n))

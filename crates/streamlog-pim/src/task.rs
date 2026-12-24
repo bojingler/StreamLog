@@ -317,7 +317,7 @@ impl Task {
                 CTerm::Ground(t) => name(t),
                 _ => None,
             },
-            View::Var(_) | View::Cap(_) => None,
+            View::Var(_) | View::Int(_) | View::Cap(_) => None,
         }
     }
 
@@ -390,7 +390,7 @@ impl Task {
                         Some(Cell::Cap(f)) => {
                             out.insert((*f, None));
                         }
-                        Some(Cell::Unbound) | None => {}
+                        Some(Cell::Unbound | Cell::Int(_)) | None => {}
                     }
                 }
                 Tm::Code(id, b) => match code.term(id) {
@@ -433,7 +433,7 @@ impl Task {
 
     fn set_slot(&mut self, slot: u32, v: Term) {
         let cell = (self.base + slot) as usize;
-        self.store.cells[cell] = Cell::Val(Arc::new(v));
+        self.store.cells[cell] = Cell::of(v);
     }
 
     /// `A = { tη | ā ∈ ext(p), η = mgu(ū, ā) exists }` of R-TAB-ALL and R-GPU-ALL.

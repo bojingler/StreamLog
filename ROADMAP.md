@@ -619,7 +619,7 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   measured cost.
 - *The parallel runtime.* The hand-over of parts beyond 32 workers; a search that does not keep every
   frame until it ends. The tree of tasks of `examples/` stays one of the benchmarks: its workers no longer wait
-  for each other's locks, but all of them count the holders of the same names, which is the next suspect.
+  for each other's locks nor count the holders of the same names; what each task allocates is the next suspect.
 - *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
   what each machine has and measures.
 

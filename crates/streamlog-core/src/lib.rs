@@ -20,8 +20,8 @@ mod subst;
 mod term;
 
 pub use builtin::{
-    BUILTINS, Builtin, Kind, MEMBER, RESERVED_NAMESPACES, Slot, builtin, cons, in_reserved_namespace,
-    is_builtin_symbol, list, namespace, nil, no_such_builtin,
+    BUILTINS, Builtin, Completions, Kind, MEMBER, RESERVED_NAMESPACES, Slot, Small, builtin, cons,
+    in_reserved_namespace, is_builtin_symbol, list, namespace, nil, no_such_builtin,
 };
 pub use deep::{DEEP_STACK, deep};
 pub use ids::{Name, Supply, Symbol, TaskId, Var};

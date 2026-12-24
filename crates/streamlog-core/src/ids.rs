@@ -13,9 +13,22 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 /// constructors would otherwise all write to one reference count. The spellings of a
 /// process are those of the programs it loads, so what is kept is small and bounded.
 ///
-/// Symbols compare by spelling, as strings do.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Symbols are ordered by spelling, as strings are. Two of the same spelling are the same string,
+/// so whether they are equal is told by its place alone.
+#[derive(Clone, Eq, PartialOrd, Ord)]
 pub struct Symbol(&'static str);
+
+impl PartialEq for Symbol {
+    fn eq(&self, other: &Symbol) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl std::hash::Hash for Symbol {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.as_ptr().hash(state);
+    }
+}
 
 /// Every spelling that has been made a symbol.
 static SPELLINGS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();

@@ -36,6 +36,11 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   halting is detected, has none. In the examples on 16 workers of an M4 Max, compared in turn while the machine was in
   normal use: the ring 0.18 s instead of 0.70, no longer slower than on one worker, and the tree of 100,000 leaves
   0.16 s instead of 0.51, no longer slower than on four.
+- **Integers that fit in 64 bits need no memory of their own, and arithmetic and comparisons on them none at all.**
+  Each stood in an allocation, and a call of `int::add` or `ord::lt` made up to five more. Unification looks at terms
+  where they are instead of counting a holder at each step, and two names are compared by their place, not letter by
+  letter. The queens need 0.8 G instructions instead of 5.7, the tree of tasks 2.9 instead of 7.9, the ring 2.3 instead of 3.6
+  and the naive reverse 9.2 instead of 12.8. Larger integers take the general way, as before.
 - **The CPU's evaluation of predicates with relation arguments reads only the rows it needs.** A call that knows the
   values of some columns read every row of the relation; it now reads the range that begins with them, or an index
   that is made at the first such call and grows with the relation. `examples/knowledge/exposure.kl1` with 512 hosts,

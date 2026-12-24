@@ -39,6 +39,9 @@ pub enum Cell {
     /// Bound to a term of the code, read in the frame at this base, in which no variable is
     /// unbound: the occurs check does not look inside it.
     Ground(TermId, u32),
+    /// Bound to an integer in the range of `i64`: a value like those below, which most counters and
+    /// indices of a program are, without an allocation.
+    Int(i64),
     /// Bound to a ground value.
     Val(Arc<Term>),
     /// A promise variable: the write capability of this future.
@@ -71,8 +74,37 @@ enum Scan {
 pub enum View {
     Var(u32),
     Code(TermId, u32),
+    Int(i64),
     Val(Arc<Term>),
     Cap(u32),
+}
+
+/// The same as it stands in the store (`'s`) or the code (`'c`): nothing is copied or counted.
+#[derive(Clone, Copy)]
+enum Seen<'s, 'c> {
+    Var(u32),
+    Code(TermId, u32, &'c CTerm),
+    Int(i64),
+    Val(&'s Arc<Term>),
+    Cap(u32),
+}
+
+/// The integer, if the term is one in the range of `i64`.
+fn small(t: &Term) -> Option<i64> {
+    match t {
+        Term::Int(n) => n.small(),
+        _ => None,
+    }
+}
+
+impl Cell {
+    /// The content of a cell bound to this value.
+    pub fn of(v: Term) -> Cell {
+        match small(&v) {
+            Some(n) => Cell::Int(n),
+            None => Cell::Val(Arc::new(v)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -187,33 +219,49 @@ impl Store {
         since.filter(|e| **e < u64::from(cells)).map(|e| *e as u32).collect()
     }
 
-    fn chase(&self, mut cell: u32) -> View {
+    /// Follows the bindings of a cell until it is an unbound variable or has a shape.
+    #[inline]
+    fn chase<'s, 'c>(&'s self, code: &'c Code, mut cell: u32) -> Seen<'s, 'c> {
         loop {
             match &self.cells[cell as usize] {
-                Cell::Unbound => return View::Var(cell),
+                Cell::Unbound => return Seen::Var(cell),
                 Cell::Ref(next) => cell = *next,
-                Cell::Code(id, base) | Cell::Ground(id, base) => return View::Code(*id, *base),
-                Cell::Val(v) => return View::Val(v.clone()),
-                Cell::Cap(f) => return View::Cap(*f),
+                Cell::Code(id, base) | Cell::Ground(id, base) => match code.term(*id) {
+                    CTerm::Slot(slot) => cell = base + slot,
+                    t => return Seen::Code(*id, *base, t),
+                },
+                Cell::Int(n) => return Seen::Int(*n),
+                Cell::Val(v) => return Seen::Val(v),
+                Cell::Cap(f) => return Seen::Cap(*f),
             }
+        }
+    }
+
+    /// The same for a term of the code.
+    #[inline]
+    fn look<'s, 'c>(&'s self, code: &'c Code, id: TermId, base: u32) -> Seen<'s, 'c> {
+        match code.term(id) {
+            CTerm::Slot(slot) => self.chase(code, base + slot),
+            t => Seen::Code(id, base, t),
+        }
+    }
+
+    fn see<'s, 'c>(&'s self, code: &'c Code, t: &'s Tm) -> Seen<'s, 'c> {
+        match t {
+            Tm::Val(v) => Seen::Val(v),
+            Tm::Cell(cell) => self.chase(code, *cell),
+            Tm::Code(id, base) => self.look(code, *id, *base),
         }
     }
 
     /// Follows the bindings of a term until it is an unbound variable or has a shape.
     pub fn view(&self, code: &Code, t: &Tm) -> View {
-        let mut at = match t {
-            Tm::Val(v) => return View::Val(v.clone()),
-            Tm::Cell(cell) => self.chase(*cell),
-            Tm::Code(id, base) => View::Code(*id, *base),
-        };
-        loop {
-            match at {
-                View::Code(id, base) => match code.term(id) {
-                    CTerm::Slot(slot) => at = self.chase(base + slot),
-                    _ => return View::Code(id, base),
-                },
-                other => return other,
-            }
+        match self.see(code, t) {
+            Seen::Var(cell) => View::Var(cell),
+            Seen::Code(id, base, _) => View::Code(id, base),
+            Seen::Int(n) => View::Int(n),
+            Seen::Val(v) => View::Val(v.clone()),
+            Seen::Cap(f) => View::Cap(f),
         }
     }
 
@@ -222,6 +270,7 @@ impl Store {
         match self.view(code, t) {
             View::Var(cell) => Cell::Ref(cell),
             View::Code(id, base) => Cell::Code(id, base),
+            View::Int(n) => Cell::Int(n),
             View::Val(v) => Cell::Val(v),
             View::Cap(f) => Cell::Cap(f),
         }
@@ -282,7 +331,7 @@ impl Store {
                                 break;
                             }
                             Cell::Ref(next) => cell = *next,
-                            Cell::Ground(..) | Cell::Val(_) => break,
+                            Cell::Ground(..) | Cell::Int(_) | Cell::Val(_) => break,
                             Cell::Code(id, base) => {
                                 let (id, base) = (*id, *base);
                                 free = free.saturating_sub(1);
@@ -340,15 +389,22 @@ impl Store {
                         return false;
                     }
                 }
-                CTerm::Slot(slot) => match self.chase(base + slot) {
-                    View::Var(cell) => self.bind(cell, Cell::Val(Arc::new(v.clone()))),
-                    View::Code(id, base) => stack.push((id, base, v)),
-                    View::Val(w) => {
-                        if *w != *v {
+                CTerm::Slot(slot) => match self.chase(code, base + slot) {
+                    Seen::Var(cell) => {
+                        self.bind(cell, small(v).map_or_else(|| Cell::Val(Arc::new(v.clone())), Cell::Int))
+                    }
+                    Seen::Code(id, base, _) => stack.push((id, base, v)),
+                    Seen::Int(n) => {
+                        if small(v) != Some(n) {
                             return false;
                         }
                     }
-                    View::Cap(_) => return false,
+                    Seen::Val(w) => {
+                        if **w != *v {
+                            return false;
+                        }
+                    }
+                    Seen::Cap(_) => return false,
                 },
                 CTerm::Ctor(c, args) | CTerm::Closed(c, args) => match v {
                     Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
@@ -362,6 +418,40 @@ impl Store {
             }
         }
         true
+    }
+
+    /// Unifies a term of the code with an integer.
+    pub fn unify_int(&mut self, code: &Code, id: TermId, base: u32, n: i64) -> bool {
+        match self.look(code, id, base) {
+            Seen::Var(cell) => {
+                self.bind(cell, Cell::Int(n));
+                true
+            }
+            Seen::Int(m) => m == n,
+            Seen::Val(v) => small(v) == Some(n),
+            Seen::Code(_, _, CTerm::Ground(t)) => small(t) == Some(n),
+            Seen::Code(..) | Seen::Cap(_) => false,
+        }
+    }
+
+    /// The integer that the term is, if it is one in the range of `i64`.
+    #[inline]
+    pub fn int(&self, code: &Code, id: TermId, base: u32) -> Option<i64> {
+        match self.look(code, id, base) {
+            Seen::Int(n) => Some(n),
+            Seen::Val(v) => small(v),
+            Seen::Code(_, _, CTerm::Ground(t)) => small(t),
+            _ => None,
+        }
+    }
+
+    /// The value that the term is, if it stands somewhere as a whole.
+    pub fn whole<'a>(&'a self, code: &'a Code, id: TermId, base: u32) -> Option<&'a Term> {
+        match self.look(code, id, base) {
+            Seen::Val(v) => Some(v),
+            Seen::Code(_, _, CTerm::Ground(t)) => Some(t),
+            _ => None,
+        }
     }
 
     /// Most general unifier with occurs check (§1.7), recorded in the cells. The pairs of
@@ -400,8 +490,8 @@ impl Store {
         stack: &mut Vec<(Tm, Tm)>,
         met: &mut Met<(TermId, u32, TermId, u32)>,
     ) -> bool {
-        match (self.view(code, a), self.view(code, b)) {
-            (View::Var(x), View::Var(y)) => {
+        match (self.see(code, a), self.see(code, b)) {
+            (Seen::Var(x), Seen::Var(y)) => {
                 // The younger variable points to the older one, so that discarding the
                 // younger frames never leaves a dangling reference.
                 if x < y {
@@ -411,22 +501,36 @@ impl Store {
                 }
                 true
             }
-            (View::Var(x), View::Code(id, base)) | (View::Code(id, base), View::Var(x)) => {
+            (Seen::Var(x), Seen::Code(id, base, t)) | (Seen::Code(id, base, t), Seen::Var(x)) => {
                 // A mark set with the binding is undone with it.
-                let to = match self.scan(code, x, id, base) {
-                    Scan::Occurs => return false,
-                    Scan::Open => Cell::Code(id, base),
-                    Scan::Ground => Cell::Ground(id, base),
+                let to = match t {
+                    CTerm::Ground(_) | CTerm::Closed(..) => Cell::Ground(id, base),
+                    _ => match self.scan(code, x, id, base) {
+                        Scan::Occurs => return false,
+                        Scan::Open => Cell::Code(id, base),
+                        Scan::Ground => Cell::Ground(id, base),
+                    },
                 };
                 self.bind(x, to);
                 true
             }
-            (View::Var(x), View::Val(v)) | (View::Val(v), View::Var(x)) => {
+            (Seen::Var(x), Seen::Int(n)) | (Seen::Int(n), Seen::Var(x)) => {
+                self.bind(x, Cell::Int(n));
+                true
+            }
+            (Seen::Var(x), Seen::Val(v)) | (Seen::Val(v), Seen::Var(x)) => {
+                let v = v.clone();
                 self.bind(x, Cell::Val(v));
                 true
             }
-            (View::Val(v), View::Val(w)) => Arc::ptr_eq(&v, &w) || *v == *w,
-            (View::Code(id, base), View::Val(v)) | (View::Val(v), View::Code(id, base)) => {
+            (Seen::Int(n), Seen::Int(m)) => n == m,
+            (Seen::Int(n), Seen::Val(v)) | (Seen::Val(v), Seen::Int(n)) => small(v) == Some(n),
+            (Seen::Code(_, _, t), Seen::Int(n)) | (Seen::Int(n), Seen::Code(_, _, t)) => {
+                matches!(t, CTerm::Ground(t) if small(t) == Some(n))
+            }
+            (Seen::Val(v), Seen::Val(w)) => Arc::ptr_eq(v, w) || **v == **w,
+            (Seen::Code(id, base, _), Seen::Val(v)) | (Seen::Val(v), Seen::Code(id, base, _)) => {
+                let v = v.clone();
                 self.unify_value(code, id, base, &v)
             }
             // The same term of the code read in the same frame: the same term, which unifies
@@ -434,8 +538,8 @@ impl Store {
             // pattern at the end of a body (`docs/syntax.md`, *Patterns and clause sets*)
             // walked the whole output built so far, and a list built by a recursive clause
             // cost a square of its length (the naive reverse a cube).
-            (View::Code(i1, b1), View::Code(i2, b2)) if i1 == i2 && b1 == b2 => true,
-            (View::Code(i1, b1), View::Code(i2, b2)) => match (code.term(i1), code.term(i2)) {
+            (Seen::Code(i1, b1, _), Seen::Code(i2, b2, _)) if i1 == i2 && b1 == b2 => true,
+            (Seen::Code(i1, b1, t), Seen::Code(i2, b2, u)) => match (t, u) {
                 (CTerm::Ground(t), CTerm::Ground(u)) => t == u,
                 (CTerm::Ground(t), _) => self.unify_value(code, i2, b2, t),
                 (_, CTerm::Ground(u)) => self.unify_value(code, i1, b1, u),
@@ -451,11 +555,11 @@ impl Store {
                     stack.extend(xs.iter().zip(ys).rev().map(|(x, y)| (Tm::Code(*x, b1), Tm::Code(*y, b2))));
                     true
                 }
-                // `view` never returns a slot.
+                // `look` never returns a slot.
                 (CTerm::Slot(_), _) | (_, CTerm::Slot(_)) => false,
             },
             // A write capability is not a term (§1.3).
-            (View::Cap(_), _) | (_, View::Cap(_)) => false,
+            (Seen::Cap(_), _) | (_, Seen::Cap(_)) => false,
         }
     }
 
@@ -465,6 +569,17 @@ impl Store {
         enum Step<'a> {
             Visit(Tm),
             Build(&'a streamlog_core::Ctor, usize, (TermId, u32)),
+        }
+        // Most terms asked for are one value, which needs no walk.
+        match self.view(code, t) {
+            View::Var(_) | View::Cap(_) => return None,
+            View::Int(n) => return Some(Term::int(n)),
+            View::Val(v) => return Some((*v).clone()),
+            View::Code(id, _) => {
+                if let CTerm::Ground(t) = code.term(id) {
+                    return Some(t.clone());
+                }
+            }
         }
         // The values built of terms of the code, once the walk is long (see `Met`; here the
         // value is needed again).
@@ -476,6 +591,7 @@ impl Store {
             match step {
                 Step::Visit(t) => match self.view(code, &t) {
                     View::Var(_) | View::Cap(_) => return None,
+                    View::Int(n) => built.push(Term::int(n)),
                     View::Val(v) => built.push((*v).clone()),
                     View::Code(id, base) => match code.term(id) {
                         CTerm::Ground(t) => built.push(t.clone()),
@@ -515,7 +631,7 @@ impl Store {
                         out.push(cell);
                     }
                 }
-                View::Val(_) | View::Cap(_) => {}
+                View::Int(_) | View::Val(_) | View::Cap(_) => {}
                 View::Code(id, base) => {
                     if let CTerm::Ctor(_, args) = code.term(id)
                         && !met.again(|| (id, base))
@@ -533,10 +649,11 @@ impl Store {
         match self.view(code, t) {
             View::Var(_) => None,
             View::Cap(f) => Some(Cell::Cap(f)),
+            View::Int(n) => Some(Cell::Int(n)),
             View::Val(v) => Some(Cell::Val(v)),
             View::Code(id, base) => match code.term(id) {
                 CTerm::Ground(_) | CTerm::Closed(..) => Some(Cell::Code(id, 0)),
-                _ => self.resolve(code, &Tm::Code(id, base)).map(|v| Cell::Val(Arc::new(v))),
+                _ => self.resolve(code, &Tm::Code(id, base)).map(Cell::of),
             },
         }
     }

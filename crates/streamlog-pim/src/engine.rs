@@ -40,7 +40,7 @@ use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
 use std::sync::atomic::{AtomicU64, Ordering};
-use streamlog_core::{Builtin, Kind, MEMBER, Mode, Term, canon_cmp};
+use streamlog_core::{Builtin, Completions, Integer, Kind, MEMBER, Mode, Small, Term, canon_cmp};
 
 const NO_KONT: u32 = u32::MAX;
 
@@ -143,49 +143,45 @@ fn may_match(code: &Code, store: &Store, clause: &ClauseCode, args: &[TermId], b
             Term::Ctor(c, _) => same(c),
             _ => true,
         },
-        View::Var(_) | View::Cap(_) => true,
+        // An argument of another type than the guard cannot be, so an integer never comes here.
+        View::Var(_) | View::Int(_) | View::Cap(_) => true,
     }
 }
 
-/// The values at the `+` positions of a built-in call, or `None` if one is not ground (the
-/// call is then not realized, which a well-moded program never does).
-fn inputs(code: &Code, store: &Store, b: &Builtin, args: &[TermId], base: u32) -> Option<Vec<Term>> {
-    b.params
-        .iter()
-        .zip(args)
-        .filter(|((m, _), _)| *m == Mode::In)
-        .map(|(_, a)| store.resolve(code, &Tm::Code(*a, base)))
-        .collect()
-}
-
-/// The arguments at the `−` positions of a built-in call, in order.
-fn outputs(b: &Builtin, args: &[TermId]) -> Vec<TermId> {
-    b.params.iter().zip(args).filter(|((m, _), _)| *m == Mode::Out).map(|(_, a)| *a).collect()
-}
-
-/// The completions of a built-in at a choice point.
-enum Completions {
-    /// Those of `member`: the elements of its set, which every return to the choice point looks
-    /// at where they are. (Until 0.4.6 each return copied all of them, and a search through a
-    /// set took the square of its size.)
-    Elements(Arc<[Term]>),
-    Rows(Vec<Vec<Term>>),
-}
-
-impl Completions {
-    fn len(&self) -> usize {
-        match self {
-            Completions::Elements(elems) => elems.len(),
-            Completions::Rows(rows) => rows.len(),
+/// S-BUILTIN for a functional built-in or a test, which has at most one completion: whether it has
+/// one and its equation holds. A call whose `+` positions are not ground is not realized and has
+/// none, which a well-moded program never makes.
+fn completes(code: &Code, store: &mut Store, b: &Builtin, args: &[TermId], base: u32) -> bool {
+    // Arithmetic and comparisons of small integers, and comparisons of values that need not be
+    // put together: no term is made.
+    if let [x, y, out @ ..] = args {
+        if let (Some(n), Some(m)) = (store.int(code, *x, base), store.int(code, *y, base)) {
+            match (b.small(n, m), out) {
+                (Some(Small::None), _) => return false,
+                (Some(Small::Holds), _) => return true,
+                (Some(Small::One(v)), [out]) => return store.unify_int(code, *out, base, v),
+                _ => {}
+            }
+        } else if let (Some(v), Some(w)) = (store.whole(code, *x, base), store.whole(code, *y, base))
+            && let Some(holds) = b.compare(v, w)
+        {
+            return holds;
         }
     }
-
-    /// The values of the outputs in the completion `i`.
-    fn get(&self, i: usize) -> &[Term] {
-        match self {
-            Completions::Elements(elems) => std::slice::from_ref(&elems[i]),
-            Completions::Rows(rows) => &rows[i],
+    // The `+` positions come first in every row of the table but that of `member`.
+    const EMPTY: Term = Term::Int(Integer::ZERO);
+    let mut inputs = [EMPTY; 3];
+    let n = b.params.iter().filter(|(m, _)| *m == Mode::In).count();
+    for (v, a) in inputs.iter_mut().zip(&args[..n]) {
+        match store.resolve(code, &Tm::Code(*a, base)) {
+            Some(t) => *v = t,
+            None => return false,
         }
+    }
+    match (b.complete(&inputs[..n]), &args[n..]) {
+        (Ok(Completions::Holds), _) => true,
+        (Ok(Completions::One(v)), [out]) => store.unify_value(code, *out, base, &v),
+        _ => false,
     }
 }
 
@@ -201,7 +197,7 @@ fn elements(code: &Code, store: &Store, set: TermId, base: u32) -> Option<Arc<[T
             CTerm::Ground(t) => of(t),
             _ => None,
         },
-        View::Var(_) | View::Cap(_) => None,
+        View::Var(_) | View::Int(_) | View::Cap(_) => None,
     }
 }
 
@@ -331,36 +327,25 @@ impl Search {
                 },
                 CGoal::Builtin(b, args, next) => {
                     // S-BUILTIN for a built-in with several completions: one branch per
-                    // completion, in ascending canonical order. For `member` the
-                    // completions are the elements of the set, read where they are.
-                    let completions = match (b.name, args.as_slice()) {
-                        (MEMBER, [_, set]) => elements(code, store, *set, top.base)
-                            .map_or(Completions::Rows(Vec::new()), Completions::Elements),
-                        _ => Completions::Rows(
-                            inputs(code, store, b, args, top.base)
-                                .and_then(|vs| b.completions(&vs).ok())
-                                .unwrap_or_default(),
-                        ),
-                    };
-                    let outs: Vec<TermId> = outputs(b, args);
+                    // completion, in ascending canonical order. They are the elements of the
+                    // set, which every return to the choice point looks at where they are.
+                    debug_assert_eq!(b.name, MEMBER, "the only one with several completions");
+                    let [out, set] = args.as_slice() else { unreachable!("`member` has two arguments") };
+                    let elements = elements(code, store, *set, top.base).unwrap_or_default();
                     let mark = store.trail.len();
                     let mut i = first;
-                    while i < completions.len() {
-                        if outs
-                            .iter()
-                            .zip(completions.get(i))
-                            .all(|(o, v)| store.unify_value(code, *o, top.base, v))
-                        {
+                    while i < elements.len() {
+                        if store.unify_value(code, *out, top.base, &elements[i]) {
                             break;
                         }
                         store.undo_to(mark);
                         i += 1;
                     }
-                    if i >= completions.len() {
+                    if i >= elements.len() {
                         self.pop_choice(store);
                         continue;
                     }
-                    self.taken(store, (i + 1) as u32, i + 1 == completions.len());
+                    self.taken(store, (i + 1) as u32, i + 1 == elements.len());
                     (self.goal, self.base, self.kont) = (*next, top.base, top.kont);
                 }
                 // The mark of a sub-search: it is exhausted, and its bindings are undone.
@@ -443,20 +428,10 @@ impl Search {
                     // point. Its equations are made at once; if there is no completion, or
                     // an equation fails, the search backtracks (S-BUILTIN, §5).
                     *calls += 1;
-                    let one = inputs(code, store, b, args, self.base)
-                        .and_then(|vs| b.completions(&vs).ok())
-                        .and_then(|mut cs| cs.pop());
-                    let base = self.base;
-                    match one {
-                        Some(w)
-                            if outputs(b, args)
-                                .iter()
-                                .zip(&w)
-                                .all(|(o, v)| store.unify_value(code, *o, base, v)) =>
-                        {
-                            self.goal = *next;
-                        }
-                        _ => self.backtrack = true,
+                    if completes(code, store, b, args, self.base) {
+                        self.goal = *next;
+                    } else {
+                        self.backtrack = true;
                     }
                 }
                 CGoal::Call(..) | CGoal::Builtin(..) => {

@@ -91,3 +91,69 @@ fn programs_over_random_types_agree() {
     println!("{runs} programs sent {sent} values; {bulk} bulk queries agree, {recursive} are refused");
     assert!(runs < 100 || (bulk > 0 && recursive > 0), "{bulk} bulk queries, {recursive} refused");
 }
+
+/// An integer in the range of `i64` stands in a cell as itself, and arithmetic and comparisons
+/// of two such are made without a term. Here integers at the edges of that range and beyond it
+/// come together from every place a value can come from: a term of the code, a list taken apart, an
+/// element of a set, a message, and a calculation.
+#[test]
+fn integers_at_the_edges_of_a_word_agree() {
+    let edges = "-9223372036854775809, -9223372036854775808, -9223372036854775807, -3, -1, 0, 1, 2, \
+                 9223372036854775807, 9223372036854775808";
+    let src = format!(
+        ":- ext out : ch(set(pair(pair(int, int), list(int)))).
+:- ext eq : ch(set(pair(string, int))).
+
+:- pred pick(+list(int), -int).
+pick([X | _], X).
+pick([_ | T], X) :- pick(T, X).
+
+:- pred calc(+int, +int, -list(int)).
+calc(X, Y, Z) :- Z = [X + Y, X - Y, X * Y].
+calc(X, Y, Z) :- Z = [X div Y, X mod Y].
+calc(X, Y, [1]) :- X < Y.
+calc(X, Y, [2]) :- X =< Y.
+calc(X, Y, [3]) :- X == Y.
+calc(X, Y, [4]) :- X \\== Y.
+calc(X, Y, [5]) :- X = Y.
+calc(X, Y, [6]) :- int::add(Y, 1, X).
+calc(X, Y, [7]) :- int::add(X, 1, A), int::add(Y, 1, B), A = B.
+calc(X, Y, [8]) :- int::add(X, 1, A), B = pair(Y, 0), B = pair(A, _).
+
+:- pred same(+list(int), +set(int), +int, -string, -int).
+same(L, _, _, \"list, calculation\", X) :- pick(L, X), X = X + 1 - 1.
+same(L, _, _, \"calculation, list\", X) :- pick(L, X), X - 1 + 1 = X.
+same(L, S, _, \"list, set\", X) :- pick(L, X), member(X, S).
+same(L, S, _, \"set, list\", X) :- member(X, S), pick(L, X).
+same(_, S, _, \"set, calculation\", X) :- member(X, S), member(X * 2 - X, S).
+same(L, _, M, \"list, message\", M) :- pick(L, M).
+same(L, _, M, \"calculation, message\", X) :- pick(L, X), int::sub(X, 1, M).
+same(L, _, M, \"message, calculation\", X) :- pick(L, X), int::sub(X, 1, Y), M = Y.
+same(_, S, M, \"message, set\", M) :- member(M, S).
+same(_, _, M, \"message, code\", M) :- M = 9223372036854775807.
+same(_, _, M, \"code, message\", M) :- -9223372036854775808 = M.
+same(_, _, M, \"code, beyond\", M) :- 9223372036854775808 = M.
+
+:- proc ask(+int, +list(int), +set(int)).
+ask(M, L, S) :- R = all(pair(W, X) : same(L, S, M, W, X)), eq ! R.
+
+:- proc each(+list(int), +list(int), +set(int), +ch(int)).
+each([], _, _, _).
+each([X | T], L, S, C) :- C ! X, C ? M, ask(M, L, S), each(T, L, S, C).
+
+main :- L = [{edges}], S = {{{edges}}},
+    R = all(pair(pair(X, Y), Z) : pick(L, X), pick(L, Y), calc(X, Y, Z)), out ! R,
+    new C : ch(int, 1), each(L, L, S, C).
+"
+    );
+    let prog = load(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let expected = on_psi(&prog, false);
+    assert_eq!(on_pim(&prog, 1), expected);
+    assert_eq!(on_pim(&prog, 3), expected);
+    let Some(Label::Out(_, streamlog_core::Term::Set(all))) = expected.first() else {
+        panic!("{expected:?}")
+    };
+    // Of 100 pairs each has its sums; 90 a quotient; 45 are less, 55 at most, 10 equal (told three
+    // ways), 90 not; in 6 the first is one more than the second, and in 6 the other way round.
+    assert_eq!(all.len(), 100 + 90 + 45 + 55 + 10 + 90 + 10 + 6 + 10 + 6);
+}

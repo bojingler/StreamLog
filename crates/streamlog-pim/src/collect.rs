@@ -84,7 +84,7 @@ impl Marks {
                 Cell::Val(v) => self.term(v),
                 Cell::Cap(f) => self.id(*f),
                 // A term of the code is closed: it holds no allocated name.
-                Cell::Unbound | Cell::Ref(_) | Cell::Code(..) | Cell::Ground(..) => {}
+                Cell::Unbound | Cell::Ref(_) | Cell::Code(..) | Cell::Ground(..) | Cell::Int(_) => {}
             }
         }
     }
