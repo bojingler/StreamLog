@@ -34,6 +34,16 @@ timed runs of `0.2.2`. Counts are instructions on one worker of an M4 Max, the s
   a Threadripper with an RTX 4090, both in use by others, a closure of 5.1 million rows took 0.4 s instead of 0.9 to 1.0. A
   small program no longer waits until the GPUs are opened and measured. OpenCL is a member only for a GPU that no
   other member has.
+- **`cores` uses the memory of its buffers again** instead of taking it from the system for every step, and gives it back when
+  an evaluation or a batch ends. Steps are cut by the work they do, so that short ones no longer wake every thread, and
+  on Linux the threads that turn a large result into terms ask for their memory at once. On a Threadripper with 128
+  threads, in use by others, a closure of 5.1 million rows took 0.50 s instead of 1.07, and one of 20.4 million on 64 threads 1.7
+  instead of 4.3. Batches gained little: most of their time is spent beside the device.
+- **Relation instances share what they compute on a device.** Under `--device`, a closure that several questions read is
+  computed once, stays on the device as codes for as long as its sets are alive, and is read there by the next question. An evaluation
+  gives its buffers back as soon as they are read. An instance is computed outside the lock of what is kept, so that a query of
+  another one no longer waits for it. `examples/knowledge/exposure.kl1` with 4,096 hosts and three rounds takes 0.8 s
+  on the `cores` of an M4 Max instead of 2.5 and 1.2 GiB at its peak instead of 3.5, and on `metal` 1.2 s instead of 2.4.
 - **The conversions of `ane` run on the pool of `cores`** instead of starting threads of their own three times a product.
 - **Every worker has a run queue of its own**, and takes from the others when its own is empty. So that the scheduler
   stays fair, a worker also serves another queue first now and then. A task that sends and then waits hands the processor to the one it woke, without waking a thread. The

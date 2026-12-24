@@ -612,8 +612,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
   without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Two GPUs on one closure.
-- *`cores`.* Faster on 128 threads than on 16 (the allocator is the first suspect: every step takes its
-  results fresh from it), and batches that are faster on `cores` than on `cpu` under Linux and Windows.
+- *`cores`.* Built, and to be timed on each machine: buffers whose memory is used again, and steps cut by their
+  work. Still to do: clearly faster on 128 threads than on 16, and batches that are faster on `cores` than on
+  `cpu` under Linux and Windows, for which the decoding of their answers has to be done in parts.
 - *Dense relations as bit matrices* beyond the largest matrix an engine takes, and their rounds placed by
   measured cost.
 - *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
