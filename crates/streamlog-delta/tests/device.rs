@@ -9,8 +9,10 @@ use streamlog_delta::datalog::{Atom, Rule, Rules, Site, Slot, evaluate, evaluate
 use streamlog_delta::device::{
     ADD, CODE, COLUMN, COUNT, DIV, GREATEST, LE, LEAST, LT, MOD, MUL, SUB, SUM, TEST, ZERO,
 };
+use streamlog_delta::parallel::Launch;
 use streamlog_delta::{
-    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Extensions, Pace, Request, RowEngine, Tuples, Work,
+    Answer, Arg, ColumnEngine, Cores, Cpu, Device, Engine, Extensions, Host, Launcher, Pace, Parallel,
+    Request, RowEngine, Tuples, Work,
 };
 
 #[test]
@@ -135,6 +137,74 @@ fn the_reference_device_passes_its_own_conformance_tests() {
     // The comparison of `cpu` with itself checks nothing about the primitives; the batches
     // are compared with the definition of an answer, which is evaluated over rows of terms.
     assert_eq!(check(&Cpu, 1, 300, 1000), Ok(300));
+}
+
+/// The kernels in Rust on a device without the memory for a buffer of more elements than this.
+struct Small(usize);
+
+impl Launcher for Small {
+    type Buffer = <Host as Launcher>::Buffer;
+
+    fn name(&self) -> &str {
+        "small"
+    }
+
+    fn alloc(&self, len: usize) -> Result<Self::Buffer, String> {
+        if len > self.0 { Err(format!("no buffer of {len} elements")) } else { Host.alloc(len) }
+    }
+
+    fn upload(&self, data: &[u32]) -> Result<Self::Buffer, String> {
+        self.alloc(data.len()).and_then(|_| Host.upload(data))
+    }
+
+    fn download(&self, buffer: &Self::Buffer, len: usize) -> Result<Vec<u32>, String> {
+        Host.download(buffer, len)
+    }
+
+    fn peek(&self, buffer: &Self::Buffer, index: usize) -> Result<u32, String> {
+        Host.peek(buffer, index)
+    }
+
+    fn run(&self, launches: &[Launch<'_, Self::Buffer>]) -> Result<(), String> {
+        Host.run(launches)
+    }
+}
+
+/// Whichever buffer a device refuses, of a batch or of an evaluation, is an error of the whole,
+/// which the engine reports, and never a wrong answer.
+#[test]
+fn a_buffer_that_a_device_refuses_is_an_error_and_no_answer() {
+    let batch: Vec<Request> =
+        (0..10).map(|i| req("edge", vec![Arg::Var(0), Arg::Var(1)], vec![i % 2])).collect();
+    let whole = ColumnEngine::new(Cpu, &fixture()).unwrap().evaluate(&batch).unwrap();
+    let (e, p) = (Symbol::new("e"), Symbol::new("p"));
+    let atom = |q: &Symbol, x, y| Atom::new(q, vec![Slot::Var(x), Slot::Var(y)]);
+    let mut rules = Rules::default();
+    rules.tables.insert(e.clone(), (0..12).map(|i| vec![constant(i), constant(i + 1)]).collect());
+    rules.arity.extend([(e.clone(), 2), (p.clone(), 2)]);
+    rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&e, 0, 1)] });
+    rules.rules.push(Rule { head: atom(&p, 0, 2), body: vec![atom(&p, 0, 1), atom(&e, 1, 2)] });
+    let closure = evaluate(&Cpu, &rules).unwrap();
+    let mut errors = std::collections::BTreeSet::new();
+    let (mut answered, mut evaluated) = (0, 0);
+    for most in 0..400 {
+        match ColumnEngine::new(Parallel(Small(most)), &fixture()).and_then(|e| e.evaluate(&batch)) {
+            Ok(answers) => {
+                assert_eq!(answers, whole, "buffers of {most} elements");
+                answered += 1;
+            }
+            Err(why) => drop(errors.insert(why)),
+        }
+        match evaluate(&Parallel(Small(most)), &rules) {
+            Ok(found) => {
+                assert_eq!(found, closure, "buffers of {most} elements");
+                evaluated += 1;
+            }
+            Err(why) => drop(errors.insert(why)),
+        }
+    }
+    assert!(answered > 0 && evaluated > 0, "{answered} batches, {evaluated} evaluations");
+    assert!(errors.len() > 10 && errors.iter().all(|why| why.contains("no buffer of")), "{errors:?}");
 }
 
 /// A device that is the reference device except for one fault.

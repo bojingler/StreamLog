@@ -8,7 +8,7 @@
 
 use crate::columnar::ColumnEngine;
 use crate::datalog::{Aggregate, Atom, DENSE_MAX, Dense, Rule, Rules, Slot, evaluate, naive, strata};
-use crate::device::{CODE, COLUMN, Cpu, Device, MOD, SUM, ZERO};
+use crate::device::{CODE, COLUMN, CONST, Cpu, Device, MOD, NONE, SUM, ZERO};
 use crate::engine::{Engine, RowEngine};
 use crate::request::{Arg, Request};
 use crate::tuples::{Extensions, Tuples};
@@ -757,6 +757,48 @@ fn product_large<D: Device>(d: &D, seed: u64) -> Result<(), String> {
         return Err(format!("product (seed {seed}, n = {n}): row {i} differs from `cpu`'s"));
     }
     Ok(())
+}
+
+/// One plan of about `pairs` pairs (docs/device-abi.md, *Plans*), as a request over a very large
+/// relation makes one: `matches`, `scan`, `compact` and `project`, whose grids and buffers have
+/// the length of the plan. The relation has 4,096 rows, which very many requests look at, so the
+/// device needs memory for the flags and their positions only, 8 bytes for each pair. Each
+/// request looks for one constant, so what comes out is known. A device without that much
+/// memory must say so: `Err`, as for a difference.
+pub fn check_large_plan<D: Device>(d: &D, pairs: usize) -> Result<(), String> {
+    const ROWS: usize = 4096;
+    let requests = pairs.div_ceil(ROWS);
+    let wanted = |r: usize| (r * 37 + 5) % ROWS;
+    let element =
+        |n: usize| u32::try_from(n).ok().filter(|n| *n != NONE).ok_or("a plan that large has no size");
+    let pairs = element(requests.saturating_mul(ROWS))? as usize;
+    let patterns = 1 + 7 * requests;
+    let projection = patterns + 3 * requests;
+    let mut plan = Vec::with_capacity(projection + 1);
+    plan.push(element(requests)?);
+    for r in 0..requests {
+        let head = [r * ROWS, 0, ROWS, patterns + 3 * r, 1, projection, 1];
+        plan.extend(head.map(|n| n as u32));
+    }
+    (0..requests).for_each(|r| plan.extend([0, CONST, wanted(r) as u32]));
+    plan.push(0);
+    let (store, plan) = (d.upload(&(0..ROWS as u32).collect::<Vec<_>>())?, d.upload(&plan)?);
+    let flags = d.matches(&store, &plan, pairs)?;
+    let (positions, found) = d.scan(&flags, pairs)?;
+    if found != requests {
+        return Err(format!("a plan of {pairs} pairs: {found} were found, not {requests}"));
+    }
+    let index = d.compact(&flags, &positions, pairs, found)?;
+    drop((flags, positions));
+    let at = d.download(&index, found)?;
+    if let Some(r) = (0..requests).find(|r| at[*r] as usize != r * ROWS + wanted(*r)) {
+        return Err(format!("a plan of {pairs} pairs: request {r} found the pair {}", at[r]));
+    }
+    let rows = d.download(&d.project(&store, &plan, &index, found, 1)?, 2 * found)?;
+    match (0..requests).find(|r| (rows[*r] as usize, rows[found + r] as usize) != (*r, wanted(*r))) {
+        Some(r) => Err(format!("a plan of {pairs} pairs: the answer of request {r} is not the one known")),
+        None => Ok(()),
+    }
 }
 
 /// The case at the limit of the dense plan (A8), `n = 16,384` constants, where the Neural

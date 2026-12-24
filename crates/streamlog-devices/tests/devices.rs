@@ -8,8 +8,8 @@ use streamlog_delta::conformance::{self, Rng, constant};
 use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
 use streamlog_delta::{Cores, Cpu, Pace, Work};
 use streamlog_devices::{
-    Measured, NAMES, check, cuda_devices, cuda_ordinal, extensions, known, probe, usable, xpu_batches,
-    xpu_dense, xpu_extensions, xpu_members, xpu_rounds,
+    Measured, NAMES, check, check_large_plan, cuda_devices, cuda_ordinal, extensions, known, probe, usable,
+    xpu_batches, xpu_dense, xpu_extensions, xpu_members, xpu_rounds,
 };
 
 /// Runs the conformance tests on the device if the machine has it. Returns whether it ran.
@@ -232,4 +232,66 @@ fn xpu_gives_the_products_of_the_dense_plan_to_its_devices() {
     eprintln!("`xpu`: the products at n = {} on {}", dense.n, dense.products);
     let devices = xpu_dense();
     assert!(dense.products.split(", ").all(|d| devices.contains(&d)), "{} of {devices:?}", dense.products);
+}
+
+/// A plan whose result is known, on every device there is: of a million pairs, and that one
+/// that no buffer can hold is refused.
+#[test]
+fn a_plan_of_many_requests_gives_what_is_known() {
+    for name in ["cpu", "cores", "metal", "opencl", "cuda"] {
+        match probe(name) {
+            Err(why) => eprintln!("`{name}` is not available here and was not tested: {why}"),
+            Ok(_) => {
+                assert_eq!(check_large_plan(name, 1_000_000), Ok(()), "`{name}`");
+                assert!(check_large_plan(name, 1 << 32).is_err(), "`{name}`");
+            }
+        }
+    }
+}
+
+/// The same with as many pairs as `STREAMLOG_PAIRS` says, on the device that `STREAMLOG_DEVICE`
+/// names. It takes 8 bytes of the device's memory for each pair: 2³¹ need 16 GiB.
+#[test]
+#[ignore = "takes the memory of a whole GPU"]
+fn a_plan_as_large_as_asked_for_gives_what_is_known() {
+    let name = std::env::var("STREAMLOG_DEVICE").expect("STREAMLOG_DEVICE names a device");
+    let pairs = std::env::var("STREAMLOG_PAIRS").ok().and_then(|n| n.parse().ok()).expect("STREAMLOG_PAIRS");
+    let started = std::time::Instant::now();
+    let found = check_large_plan(&name, pairs);
+    eprintln!("`{name}`, {pairs} pairs: {found:?}, {:.1} s", started.elapsed().as_secs_f64());
+    found.unwrap();
+}
+
+/// `p(X, Y) :- u(X), u(Y)` and `p(X, Y) :- p(Y, X)` over as many numbers as `STREAMLOG_SIDE`
+/// says, on the device that `STREAMLOG_DEVICE` names: the square of so many rows, in their order,
+/// and a second round that sorts them all again and finds nothing new. 32,768 make 2³⁰ rows,
+/// three quarters of what a table can hold.
+#[test]
+#[ignore = "takes about 100 GB of memory for 2³⁰ rows"]
+fn a_relation_as_large_as_asked_for_is_what_is_known() {
+    let name = std::env::var("STREAMLOG_DEVICE").expect("STREAMLOG_DEVICE names a device");
+    let side: usize =
+        std::env::var("STREAMLOG_SIDE").ok().and_then(|n| n.parse().ok()).expect("STREAMLOG_SIDE");
+    let (u, p) = (Symbol::new("u"), Symbol::new("p"));
+    let atom = |q: &Symbol, args: &[usize]| Atom::new(q, args.iter().map(|x| Slot::Var(*x)).collect());
+    let mut rules = Rules::default();
+    rules.tables.insert(u.clone(), (0..side).map(|i| vec![constant(i)]).collect());
+    rules.arity.extend([(u.clone(), 1), (p.clone(), 2)]);
+    rules.rules.push(Rule { head: atom(&p, &[0, 1]), body: vec![atom(&u, &[0]), atom(&u, &[1])] });
+    rules.rules.push(Rule { head: atom(&p, &[0, 1]), body: vec![atom(&p, &[1, 0])] });
+    let started = std::time::Instant::now();
+    let found = extensions(&name, &rules);
+    let seconds = started.elapsed().as_secs_f64();
+    match found {
+        Err(why) => panic!("`{name}`: {why}, {seconds:.1} s"),
+        Ok(found) => {
+            let rows = &found.ext[&p];
+            eprintln!("`{name}`: {} rows, {seconds:.1} s", rows.len());
+            assert_eq!(rows.len(), side * side);
+            for i in (0..rows.len()).step_by(1009).chain([rows.len() - 1]) {
+                let row = [0, 1].map(|w| rows.constant(i, w).into_owned());
+                assert_eq!(row, [constant(i / side), constant(i % side)], "row {i}");
+            }
+        }
+    }
 }

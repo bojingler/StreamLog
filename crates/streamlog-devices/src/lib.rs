@@ -623,6 +623,27 @@ pub fn ane_plan() -> Vec<(usize, bool)> {
     }
 }
 
+/// One plan of about so many pairs (`conformance::check_large_plan`) on the named device; on
+/// `xpu`, on every member.
+pub fn check_large_plan(name: &str, pairs: usize) -> Result<(), String> {
+    if let Some(ordinal) = cuda_ordinal(name) {
+        return conformance::check_large_plan(&cuda_at(ordinal)?, pairs);
+    }
+    match name {
+        "cpu" => conformance::check_large_plan(&Cpu, pairs),
+        "host" => conformance::check_large_plan(&Parallel(Host), pairs),
+        "cores" => conformance::check_large_plan(&cores(), pairs),
+        "metal" => conformance::check_large_plan(&metal()?, pairs),
+        "opencl" => conformance::check_large_plan(&opencl()?, pairs),
+        "ane" => conformance::check_large_plan(&ane()?, pairs),
+        "rows" => Err("`rows` is the definition itself and has no plans".into()),
+        "xpu" => xpu_members().into_iter().try_for_each(|member| {
+            check_large_plan(member, pairs).map_err(|why| format!("member `{member}`: {why}"))
+        }),
+        other => Err(format!("there is no device `{other}`")),
+    }
+}
+
 /// The case at the limit of the dense plan (`conformance::check_dense_max`) on the named
 /// device; on `xpu`, on every device of [`xpu_dense`].
 pub fn check_dense_max(name: &str, seed: u64) -> Result<(), String> {

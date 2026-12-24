@@ -3122,7 +3122,7 @@ mod tests {
             let rows = most + 1;
             assert_eq!(why, format!("a table of {rows} rows and {cols} columns is too large for the device"));
         }
-        assert!(MAX_ROWS / 3 == 1_431_655_764);
+        const { assert!(MAX_ROWS / 3 == 1_431_655_764) };
         for (rows, cols) in [(usize::MAX, 2), (1 << 16, 1 << 16), (usize::MAX / 2 + 1, 2)] {
             assert!(fits(rows, cols, MAX_ROWS).is_err(), "{rows} rows of {cols} columns");
         }
