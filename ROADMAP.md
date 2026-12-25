@@ -633,17 +633,17 @@ beside the numbers of the engines people know, and the gigalips.
 
 **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
 and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
-measure 276 M top-down, and a machine of 128 threads 714 M, each task alone on a worker
-(README, *Speed*); bottom-up, by joins, sixteen cores measure 50 M on a sparse graph and up to 360 M on a dense one,
-and the 128 threads 33 M and 370 M. Whether one machine reaches 1 G bottom-up is a
+measure 276 M top-down, and a machine of 128 threads 719 M, each task alone on a worker
+(README, *Speed*). Bottom-up, by joins, the first measurement (2026-12-25) gave 541 M on an RTX 5090 and 407 M on 128
+threads for the closure of a dense ring, and 33 to 50 M for that of a sparse graph. Whether one machine reaches 1 G bottom-up is a
 named measurement: `ext(p)` of recursive predicates over public graphs, on the largest
 NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
 counts it, a head row that a rule derives before the rows already known are removed. The
 number is published whatever it is, and with what it is not: a row derived bottom-up is not
 a call in a top-down search, which is what the 1980s counted. Products of bit matrices count the
 inferences of the joins they replace and do not make them one by one, so their number is
-given apart and is not the answer to this question. It is taken last, since it
-says little before the optimizations.
+given apart and is not the answer to this question. It is taken again after the last of
+the optimizations.
 
 ## After 1.0
 

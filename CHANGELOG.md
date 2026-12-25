@@ -20,7 +20,51 @@ Version `1.0.0-beta.4` (2026-12-25) changes nothing in the language: every progr
 over to bit matrices, large relations take less time and memory, and a machine with many threads is used whole under
 Windows too.
 
+### Fixed
+
+- **The last lines of a run are shown when it ends**, not when its connections are empty. Since `1.0.0-beta.3` lines that
+  come close together are written together, and shown once the run waits. If a run ended at that very moment, its last lines
+  stayed back until every connection had taken what was sent to it. Where the other side waited for such a line before it
+  read, the rest of its text was given up after five seconds: a small server under `1.0.0-beta.3` lost text in 10 of 150 runs,
+  under `1.0.0-beta.2` and now in none.
+
+### Added
+
+- **`streamlog bench --dense … --joins`** times the joins on the GPUs too, not on `cores` alone: what a device derives a
+  second, one row after another, where the products of bit matrices would hide it.
+
+### Changed
+
+- **Without `--device` a run evaluates everything on `cores`**, every core of the processor. The relations of the load
+  were computed there already; the batches of `@gpu all` went to `cpu`, the reference device on one thread, and the relations
+  with sets as arguments to an evaluator without an index for them. No answer changes. The same holds for `streamlog test`, for the
+  workspace server and for a host that gives `Config` no engine; `run --batches` names `cores` now. A program with numbers
+  outside the 32 bits of a device's columns goes to the CPU without a word, as before; the diagnostic is for a device that was named.
+
+### Timed
+
+Each machine alone with the run, `1.0.0-beta.2` and this version in the same night, medians of five runs. The README has all
+the numbers of this version (*Speed*).
+
+| | M4 Max | Threadripper, Linux | Threadripper, Windows |
+| --- | ---: | ---: | ---: |
+| Naive reverse, one worker, M LIPS | 8.6 → 23.0 | 4.7 → 13.1 | 4.8 → 15.2 |
+| Naive reverse, every thread, M LIPS | 76 → 276 | 343 → 714 | 106 → 719 |
+| Or-parallel search, every thread, s | 0.220 → 0.053 | 0.200 → 0.025 | 0.214 → 0.049 |
+| Sums in a machine word, M numbers/s | 1.4 → 16.3 | 1.0 → 9.7 | 0.8 → 10.5 |
+| `queens.kl1`, `size 11`, one worker, s | 6.84 → 0.56 | 7.79 → 0.90 | 11.53 → 0.79 |
+| `queens.kl1`, `size 11`, every thread, s | 0.926 → 0.053 | 0.303 → 0.038 | 0.989 → 0.059 |
+| `ring.kl1`, a million passes, every thread, s | 2.64 → 0.35 | 3.85 → 0.72 | 10.99 → 0.66 |
+| `tree.kl1`, 999,999 tasks, every thread, s | 2.45 → 0.11 | 3.47 → 0.24 | 3.95 → 0.28 |
+| `nrev.kl1`, 10 lists of 1,000, s | 0.88 → 0.23 | 1.92 → 0.43 | 1.51 → 0.37 |
+| A table of a million facts, s | 5.85 → 0.15 | 9.70 → 0.38 | 9.85 → 0.36 |
+| Closure of 5.1 million rows, `cores`, s | 0.363 → 0.005 | 1.444 → 0.007 | 1.198 → 0.007 |
+| Its batches, `cores`, s | 0.37 → 0.09 | 0.70 → 0.14 | 1.55 → 0.18 |
+| `exposure.kl1`, small, `cores`, s | 0.111 → 0.042 | 0.174 → 0.066 | 0.206 → 0.097 |
+
 ### Faster
+
+Numbers that are not in the README's tables come from runs beside other work and are hints.
 
 - **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
   road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
@@ -32,26 +76,27 @@ Windows too.
   `sg(X, Y) :- up(X, U), sg(U, V), down(V, Y)`, is two products in a row. Over 10,000 constants and 20,000 random pairs (63
   million rows, 255 million inferences) the whole program took 0.8 to 1.0 s instead of 3.8 to 4.0 on `cores` of an M4 Max, and
   5 GiB of memory instead of 13. The clauses may ask that the two ends differ, `X \== Y`, as the same generation mostly
-  does: on x1 (AMD, 64 cores) the co-authors of high-energy theory on arXiv (9,877 people, 74.6 million pairs) took 0.09 s
-  instead of 19.
+  does: on the Threadripper under Linux the co-authors of high-energy theory on arXiv (9,877 people, 74.6 million pairs) took
+  0.09 s instead of 19.
 - **A round over a relation with few pairs goes through the matrices once**, row by row, where it went through them eight
-  times, one step after the other; and its threads stay from step to step. On x1 the same generation of the mesh `fe_body`
+  times, one step after the other; and its threads stay from step to step. There the same generation of the mesh `fe_body`
   (44,775 nodes, 408 million pairs, 126 rounds) took 0.7 s instead of 2.5.
 - **A large relation is there for the first query much sooner.** Once a closure was computed its rows were copied up to
   seven times on one thread, and a whole second store of them was made for the device that stands in when another one
   fails. Now that store is made when a device does fail, the rows are moved where they can be and copied and checked on
   several threads where they can't, Linux is asked for large pages for all large memory, and a query looks at 32 million rows
-  at a time. On x1 the reachability in the Gnutella network of August 2002 (62,586 hosts, 884 million pairs) took 2.2 s from
-  the start of the program to its answer instead of 14.5, and 15 GiB of memory at most instead of 63. On a GPU of 32 GB
+  at a time. On the Threadripper under Linux the reachability in the Gnutella network of August 2002 (62,586 hosts, 884 million
+  pairs) takes 1.6 s from the start of the program to its answer, timed, where it took 14.5 beside other work before, and 15 GiB of
+  memory at most instead of 63. On a GPU of 32 GB
   that query had found no room, and the slow reference device had answered it.
 - **An answer that ascends already is not sorted**, on any device: that of `p(k, Y)`, which finds its rows in their order,
   and the first columns of a relation.
 - **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
   than on one of them.
 - **A worker keeps the memory of a large search for the next one.** A loop that made such a search in every round took it
-  from the system each time, page by page, and under Windows the workers waited for each other there. In runs beside other
-  work the naive reverse on the Threadripper under Windows went from 9.7 to 15.6 million inferences a second on one worker
-  and from 122 to 238 on 16.
+  from the system each time, page by page, and under Windows the workers waited for each other there. It is at most 4 MiB
+  for each worker. Under Windows the naive reverse on the Threadripper went from 152 to 719 million inferences a second on 128
+  workers, timed, and from 11 to 15 on one.
 - **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of
   workers. Such a machine has its threads in groups of 64 at most, and a program saw one group only, although since Windows 11
   it runs on all of them. A process that is bound to some threads of its group takes as many as it is bound to.
