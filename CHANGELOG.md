@@ -16,6 +16,52 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+The push `1.0.0-beta.6` (2026-12-25) changes nothing in the language: every program means what it meant.
+
+### Changed
+
+- **A step of a search is a call of a predicate or the return to an alternative.** Each equation was one as well. So
+  `streamlog query --max-steps`, the step limits of the workspace server and `Answers::next` let a search get further with the
+  same number, and a turn of a task holds more of it.
+- **A comparison that rules a clause out does so before the clause is tried** (*Faster*, below). `streamlog query` says more
+  often that an answer is the last one, because no alternative is left behind, and an or-parallel search hands over fewer parts that
+  fail at once.
+
+### Faster
+
+**The top-down search is a machine with registers** now, in the line of Warren's abstract machine of 1983. Before, it walked over
+the goals of a clause, and each variable had a cell of sixteen bytes in the frame of its call.
+
+| M4 Max, silent; median of five runs | `1.0.0-beta.5` | `1.0.0-beta.6` | Times as fast |
+| --- | ---: | ---: | ---: |
+| Naive reverse, one worker, million inferences a second | 22.9 | 49.4 | 2.2 |
+| the same, 16 workers with a task each | 264 | 518 | 2.0 |
+| One `all` over a tree of reversals, 16 workers, seconds | 0.053 | 0.025 | 2.1 |
+| All boards of twelve queens, 1 worker, seconds | 3.27 | 1.46 | 2.2 |
+| the same, 16 workers | 0.295 | 0.140 | 2.1 |
+| Sums of small integers, million numbers a second | 16.6 | 57.0 | 3.4 |
+| Sums of integers of 31 digits | 3.6 | 4.3 | 1.2 |
+| A tree of a million tasks, 1 worker, seconds | 0.466 | 0.335 | 1.4 |
+| the same, 16 workers | 0.120 | 0.109 | 1.1 |
+| The ring of 10,000 tasks, a million passes, 1 worker | 0.323 | 0.280 | 1.2 |
+
+What makes the difference:
+
+- **Clauses are compiled to operations**, and the arguments of a call are passed in registers. A variable has a cell only if a term names
+  it, a call is to bind it, or it is read after the next call. The modes, which the checker has proved, say where a term is ground
+  and needs no occurs check.
+- **A cell has eight bytes** instead of sixteen and no pointer that must be counted. Integers of up to 61 bits stand in it; what
+  arrives in a message, strings, sets and larger integers stand in a table of the task.
+- **A clause that cannot match is not tried**: neither where the constructor of an argument excludes it, nor where a
+  comparison before the first call does, such as `N > 0` beside a clause for `0`. Then no choice point is left behind either.
+- **More last calls.** An equation that has held is not looked at again, and one that only builds an output after the last call is made
+  before it, where the call cannot see the variable. So `append` keeps nothing for each element, in either syntax, whatever the
+  length of the list.
+- **`if` and `once` with a single comparison or built-in** are answered at once, without a search.
+
+The naive reverse was timed twice with each build in turn: 263.7 and 266.2 M against 518.3 and 491.1 M on 16 workers. Bulk queries
+take the same time as before. Linux and Windows are still to be timed.
+
 ## [1.0.0-beta.5] - 2026-12-25
 
 The third published beta, with the pushes `1.0.0-beta.4` and `1.0.0-beta.5`. **Nothing changes in the language**: every program

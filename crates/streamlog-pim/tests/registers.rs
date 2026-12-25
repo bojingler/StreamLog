@@ -170,17 +170,24 @@ pred p : +int × −t × −t
 p(n, a, b) :- a = b . gen(a) . a = b . 0
 pred r : −t × −t × +int
 r(a, b, n) :- a = b . gen(a) . a = b . 0
+pred u : −t × −t
+u(x, y) :- x = c(2, y) . x = y . gen(x) . x = y . x = c(2, y) . 0
+pred v : −t × −t
+v(x, y) :- (∃z:t) x = z . x = d(e, c(1, y)) . y = d(z, e) . gen(x) . x = d(e, c(1, y)) . y = d(z, e) . 0
 pred s : −t
 s(a) :- (∃x:t) (∃y:t) a = d(x, y) . x = y . gen(x) . x = y . a = d(x, y) . 0
 ";
-    for query in [
+    let queries = [
         "p(1, c(2, y), y)",
         "p(1, y, c(2, y))",
         "r(c(2, y), y, 1)",
         "r(y, c(2, y), 1)",
         "s(d(c(2, y), y))",
         "s(d(y, c(2, y)))",
-    ] {
+        "u(x, y)",
+        "v(x, y)",
+    ];
+    for query in queries {
         let prog = asked(src, Syntax::Formal, query);
         for collect in [None, Some(0)] {
             let mut answers = Answers::collecting(streamlog_pim::load(&prog).unwrap(), collect).unwrap();

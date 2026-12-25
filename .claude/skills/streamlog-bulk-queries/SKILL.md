@@ -296,7 +296,10 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   input argument (`xs = nil` in one clause, `xs = cons(x, t)` in the other). The engine
   then skips clauses that cannot match and leaves no choice point behind, so a
   deterministic predicate stays cheap, and a parallel search hands over only real
-  alternatives.
+  alternatives. A comparison of the inputs with each other or with a constant does the same, if no call
+  comes before it: `fac(0, 1)` and `fac(N, F) :- N > 0, …` exclude each other.
+- Let the recursive call be the last one, or be followed only by the equation that builds the output
+  (`app(t, ys, r) . (zs = cons(x, r))`): then a recursion of any depth keeps no continuation.
 
 ## Example
 

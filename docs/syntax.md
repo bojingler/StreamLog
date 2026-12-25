@@ -1102,9 +1102,8 @@ app(y1, m, y3) :- (∃h:int) (∃t:list(int)) (∃u:list(int))
   variables unbound, as `u` above. It changes no answer, since it holds once the first one
   has; it is there because an output must be ground where the body ends (§2), and the mode
   rules do not follow a variable through an earlier equation. On the parallel runtime it
-  costs next to nothing: a term unified with itself is recognized at once (since
-  `0.1.30`; before, the check walked the output built so far, and a list built this way
-  cost a square of its length). When every variable of an
+  costs nothing: an equation that has held in a body holds for good there, so the second one is
+  left out, and the last call of `app` is a last call (since `1.0.0-beta.6`). When every variable of an
   output pattern occurs in an input pattern, as in `app([], M, M)`, the pattern is ground
   at its equation and is not repeated. The first equation is what makes a bound output fail
   at once: `if gen([2]) then … else …` takes *else* without running `gen`'s search (O26).
@@ -1661,7 +1660,7 @@ without end gives its answers as it finds them and goes on.
 | Option | Meaning |
 | --- | --- |
 | `--answers <n>` | stop after `n` answers |
-| `--max-steps <n>` | stop with status 5 when the search has taken `n` steps of the engine without finding the next answer, or in all |
+| `--max-steps <n>` | stop with status 5 when the search has taken `n` steps of the engine without finding the next answer, or in all; a step is a call of a predicate, or the return to an alternative left behind (since `1.0.0-beta.6`; each equation was one before, so a search gets further with the same number) |
 
 Status: 0 if there was an answer, 1 if there was none, 5 at the step limit, 65 if the
 program or the query is refused, 66 if the file cannot be read.
@@ -2854,7 +2853,7 @@ walked without recursion everywhere.
 that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
 `Policy` of size and timeout, or `None` for no batches: `@gpu all` is then evaluated at its
 own transition), `engine` (the evaluator of the batches, from
-`streamlog_devices::engine(name, &code.extensions(), code.instances())`; without one, the `cpu` device),
+`streamlog_devices::engine(name, &code.extensions(), code.instances())`; without one, `cores`),
 `record` (a log for the batch record of the test mode), and `budget`: the transitions the
 run may take before it pauses (`Event::Paused`), steps of pure searches included. A worker
 takes the transitions of a turn from the budget before the turn and gives back what it did

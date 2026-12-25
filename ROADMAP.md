@@ -616,7 +616,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
-  apart without a check for their new variables.
+  apart without a check for their new variables. Since `1.0.0-beta.6` the search is a machine with registers, twice as
+  fast on the M4 Max; to be timed on the Threadripper.
 - *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
   what each machine has and measures.
 
@@ -631,8 +632,9 @@ as the README counts it, a head row that a rule derives before the rows already 
 itself, at 6.1 G a second on the 128 threads of a Threadripper under Linux and 4.5 G under Windows; and in a mesh the 16
 threads of an M4 Max make 3.5 G (README, *Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an
 RTX 5090 come to 533 M. Top-down, where an inference is
-a call in a search, which is what the 1980s counted, sixteen cores measure 267 M and 128 threads 772 M, each task alone on a
-worker; whether that reaches the billion too is open. Products of bit matrices count the inferences of the joins they
+a call in a search, which is what the 1980s counted, `1.0.0-beta.5` made 772 M on 128 threads and 267 M on sixteen cores, each task
+alone on a worker. `1.0.0-beta.6` makes 518 M on the same sixteen cores; whether the 128 threads now pass the billion top-down
+too is still to be timed. Products of bit matrices count the inferences of the joins they
 replace and do not make them one by one, so their number is given apart and answers neither question.
 
 ## After 1.0

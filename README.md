@@ -93,7 +93,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.5`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.6`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
@@ -236,7 +236,9 @@ In millions of inferences a second (M LIPS):
 | Linux | 13.14 | 766.59 on 128 |
 | Windows | 15.82 | 772.02 on 128 |
 
-For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
+For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS. The table is of `1.0.0-beta.5`. Since `1.0.0-beta.6` the
+search is a machine with registers and takes half the time: 49 M LIPS on one worker of the M4 Max and 518 M on sixteen
+(2026-12-25); the other two machines are still to be timed.
 
 **The gigalips.** The plan of 1981 asked for 100 million to a billion logical inferences a second. Bottom-up one machine
 passes the billion since `1.0.0-beta.5`. An inference is a head row that a rule derives, before those known already are left
