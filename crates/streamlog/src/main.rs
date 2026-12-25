@@ -104,7 +104,7 @@ use std::time::Duration;
 
 use loading::Failure;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
-use streamlog_host::inside::{arrivals, loading, net};
+use streamlog_host::inside::{self, arrivals, loading, net};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
 use streamlog_syntax::{expansion_to_kl1, program_to_kl1};
@@ -396,15 +396,18 @@ fn pim_run(path: &str, options: &PimOptions, writing: &write::Spec) -> ExitCode 
     let options = &options;
     match load_program(path) {
         Ok(prog) => {
+            // Never dropped, as the program itself (`load_source`).
+            let program = ManuallyDrop::new(inside::loaded(ManuallyDrop::into_inner(prog), path));
+            let prog = inside::program(&program);
             let together = runs::Together::default();
-            let json = runs::JsonOut { prog: &prog, inner: &together };
+            let json = runs::JsonOut { prog, inner: &together };
             let inner: &dyn runs::Output = if writing.json { &json } else { &together };
-            match writing.resolve(&prog, inner, options.trace) {
+            match writing.resolve(prog, inner, options.trace) {
                 Ok(out) => {
-                    let input = writing.feed(&prog);
+                    let input = writing.feed(prog);
                     // SIGTERM or Ctrl-C ends the run, not the process: it still reports.
                     runs::end_on_request();
-                    ExitCode::from(runs::parallel(&prog, options, input, &out))
+                    ExitCode::from(runs::parallel(&program, options, input, &out))
                 }
                 Err(why) => usage(&why),
             }

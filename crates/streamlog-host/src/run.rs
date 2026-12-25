@@ -1,5 +1,6 @@
+use crate::inside::Compiled;
 use crate::inside::arrivals::Arrivals;
-use crate::inside::server::{Host, in_channel, out_channel};
+use crate::inside::server::{Host, Server, in_channel, out_channel};
 use crate::{Error, Options, Program, Value};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,7 +28,7 @@ pub enum Event {
     /// The budget of steps is spent ([`Options::budget`]): [`Run::resume`] gives more.
     Paused,
     /// Something that whoever runs the program may want to know, and that changes nothing: a device failed, and
-    /// the CPU took over.
+    /// the CPU took over; or the seed of the random numbers, when the program asks for the first.
     Note(String),
     /// The run is over: it has come to its outcome.
     Halted(Outcome),
@@ -64,6 +65,12 @@ impl Channel {
     /// The name.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+}
+
+impl Channel {
+    pub(crate) fn symbol(&self) -> &Symbol {
+        &self.0
     }
 }
 
@@ -148,7 +155,7 @@ pub struct Run {
 
 /// The host's side of the module `host` in a run.
 struct Served {
-    host: Mutex<Host>,
+    host: Mutex<Box<dyn Server>>,
     channels: (Symbol, Symbol),
     eager: bool,
     /// Calls the host when a timer is due, if it waits elsewhere (`Options::on_event`).
@@ -172,11 +179,23 @@ impl Run {
         program.starts()?;
         let granted = options.services.granted()?;
         let compiled = program.compiled(options.device.as_deref())?;
+        let arrivals = Arc::new(Arrivals::default());
+        let host = Host::of(program.checked(), granted, arrivals.clone());
+        let host = host.map(|host| Box::new(host) as Box<dyn Server>);
+        Ok(Run::begin(program, options, compiled, host, &arrivals))
+    }
+
+    /// Starts the compiled program with this server for the module `host`, whose news come by `arrivals`.
+    pub(crate) fn begin(
+        program: &Program,
+        options: Options,
+        compiled: Compiled,
+        host: Option<Box<dyn Server>>,
+        arrivals: &Arrivals,
+    ) -> Run {
         let mut config = options.config;
         config.engine = Some(compiled.engine);
         let told = config.on_event.is_some();
-        let arrivals = Arc::new(Arrivals::default());
-        let host = Host::of(program.checked(), granted, arrivals.clone());
         let all = config.show_inputs;
         let machine = Machine::start(compiled.code, config);
         let served = host.map(|host| {
@@ -190,7 +209,7 @@ impl Run {
                 clock: told.then(|| Clock::start(machine.nudger())),
             }
         });
-        Ok(Run {
+        Run {
             program: program.clone(),
             machine,
             served,
@@ -201,7 +220,7 @@ impl Run {
             asked: AtomicBool::new(false),
             over: AtomicBool::new(false),
             end: Mutex::new(None),
-        })
+        }
     }
 
     pub(crate) fn machine(&self) -> &Machine {
@@ -226,7 +245,9 @@ impl Run {
             if asked {
                 wait = Duration::ZERO;
             } else if let Some(served) = &self.served {
-                self.reply(served);
+                if !self.reply(served) {
+                    self.go_on(served);
+                }
                 let shared = if self.readers.load(Ordering::SeqCst) > 1 { SHARED } else { LONG };
                 wait = wait.min(self.due(served).unwrap_or(LONG)).min(shared);
             }
@@ -357,11 +378,23 @@ impl Run {
             && self.machine.unread() == 0
     }
 
+    /// Lets a clock that goes by itself go on (`Server::wait`): nothing moves, and the host has had its turn.
+    fn go_on(&self, served: &Served) {
+        let mut host = lock(&served.host);
+        let waits = host.busy() && !host.has_ready() && self.at_rest();
+        let takes = || self.machine.receiving().contains(&served.channels.1);
+        if waits && takes() && host.wait(self.program.checked()) {
+            drop(host);
+            self.reply(served);
+        }
+    }
+
     /// Gives the program the replies that are ready, if it may have them now. Whether it took one.
     fn reply(&self, served: &Served) -> bool {
         let mut host = lock(&served.host);
+        let prog = self.program.checked();
         let mut any = false;
-        while let Some(value) = host.take_ready(self.program.checked()) {
+        while let Some(value) = host.take_ready(prog) {
             // Without `eager` a reply comes when nothing else moves: one, and then the run goes on.
             let now = served.eager || self.at_rest();
             if !now || self.machine.offer_if_receiving(&served.channels.1, &value) != Ok(true) {
@@ -390,7 +423,8 @@ impl Run {
         Some(match event {
             E::Label(Label::Out(c, v)) => {
                 if let Some(served) = self.served.as_ref().filter(|s| s.channels.0 == c) {
-                    lock(&served.host).request(self.program.checked(), &v);
+                    let note = lock(&served.host).request(self.program.checked(), &v);
+                    lock(&self.notes).extend(note);
                     if !self.all {
                         return None;
                     }

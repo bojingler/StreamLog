@@ -167,7 +167,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "streamlog"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-check"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-core",
  "streamlog-syntax",
@@ -193,11 +193,11 @@ dependencies = [
 
 [[package]]
 name = "streamlog-core"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 
 [[package]]
 name = "streamlog-delta"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-core",
  "streamlog-harness",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-devices"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -221,11 +221,11 @@ dependencies = [
 
 [[package]]
 name = "streamlog-gen"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 
 [[package]]
 name = "streamlog-harness"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-core",
  "streamlog-syntax",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-host"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -246,11 +246,11 @@ dependencies = [
 
 [[package]]
 name = "streamlog-memory"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 
 [[package]]
 name = "streamlog-pim"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "loom",
  "streamlog-check",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-psi"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-check",
  "streamlog-core",
@@ -277,18 +277,18 @@ dependencies = [
 
 [[package]]
 name = "streamlog-signal"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 
 [[package]]
 name = "streamlog-syntax"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-core",
 ]
 
 [[package]]
 name = "streamlog-web"
-version = "1.0.0-beta.8"
+version = "1.0.0-beta.9"
 dependencies = [
  "streamlog-check",
  "streamlog-core",

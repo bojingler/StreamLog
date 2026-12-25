@@ -34,6 +34,13 @@ the commit message and in this file as it stood at that commit.
 
 ### Changed
 
+- **The command line is such a host itself** (`1.0.0-beta.9`). `streamlog run` reads the events of a `Run` and offers its inputs to it, `streamlog
+  test` does the same with the host that a test describes, and `streamlog query` takes its answers from `Answers`. So the interface is used
+  by a real host from the start, and there is one loop that serves clock, files and network instead of two. Beyond the interface it takes what its
+  reports on standard error need (`--counters`, `--batches`, `--record`, `--inspect`, `--bulk-report`).
+  - With `--trace`, an input stands in the trace where its task took it, also with `--inputs eager`; before, it was written when the offer had
+    returned.
+  - A host is told the seed of the random numbers, and what a device that it named could not do, as an `Event::Note`.
 - **For hosts in Rust that use `streamlog-pim` and its neighbours**: these crates are the inside from now on, and nothing in them is
   promised. The skill `streamlog-embedding` shows the new way, and a host that stays with the old one still compiles.
 

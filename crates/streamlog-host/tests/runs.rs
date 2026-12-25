@@ -344,6 +344,24 @@ fn a_device_that_is_not_there_is_refused_at_the_start() {
     }
 }
 
+/// A device that was named and cannot do something is made up for, with a note; without a name nobody asked.
+#[test]
+fn what_a_named_device_cannot_do_is_noted() {
+    let text = ":- pred has(+set(int), -int).
+        has(S, X) :- member(X, S).
+        :- ext out : ch(set(int)).
+        main :- A = @gpu all(X : has({1, 5000000000}, X)), out ! A.";
+    let program = program(text);
+    for (options, notes) in [(Options::new(), 0), (Options::new().device("cores"), 1)] {
+        let run = program.start(options).unwrap();
+        let mut seen: Vec<Event> = run.events().collect();
+        let of = |e: &Event| matches!(e, Event::Note(text) if text.contains("failed on batch"));
+        assert_eq!(seen.iter().filter(|e| of(e)).count(), notes, "{seen:?}");
+        seen.retain(|e| !of(e));
+        assert_eq!(seen.iter().map(shown).collect::<Vec<_>>(), ["out!{1,5000000000}", "Halted(Completed)"]);
+    }
+}
+
 /// What a host relies on without a word: that it can hand these to its threads and tasks.
 #[test]
 fn everything_goes_between_threads() {

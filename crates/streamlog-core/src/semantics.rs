@@ -35,6 +35,19 @@ impl ErrorValue {
         }
     }
 
+    /// The error of a value of the type `std::error`, the inverse of [`ErrorValue::to_term`].
+    pub fn of_term(term: &Term) -> Option<ErrorValue> {
+        let Term::Ctor(c, args) = term else { return None };
+        Some(match (c.name.as_str(), &args[..]) {
+            ("std::fail", []) => ErrorValue::Fail,
+            ("std::poisoned", [e]) => ErrorValue::Poisoned(Box::new(ErrorValue::of_term(e)?)),
+            ("std::closed", []) => ErrorValue::Closed,
+            ("std::dropped", []) => ErrorValue::Dropped,
+            ("std::aborted", []) => ErrorValue::Aborted,
+            _ => return None,
+        })
+    }
+
     /// The outcome a group reports (§3.1, settling): `std::done` without a mark,
     /// `std::failed(⌜e⌝)` with the mark `e`.
     pub fn outcome(mark: Option<&ErrorValue>) -> Term {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use streamlog_core::{Program, Term};
 pub use streamlog_host::inside::server::{
-    Grant, Host, HostConfig, demand_of, draw, in_channel, out_channel, strings,
+    Grant, Host, HostConfig, SEED, Server, demand_of, draw, in_channel, out_channel, strings,
 };
 
 /// Whom a run asks: this machine, with what it is granted, or the host of a test.
@@ -19,78 +19,72 @@ pub enum Served {
     Test(Arc<Mutex<TestHost>>),
 }
 
-/// Who answers the requests of a run: this machine, or the host of a test.
-pub enum Answers {
-    Machine(Box<Host>),
-    Test(Arc<Mutex<TestHost>>),
-}
-
-fn lock(host: &Mutex<TestHost>) -> MutexGuard<'_, TestHost> {
-    host.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-impl Answers {
+impl Served {
     /// Who answers a program that includes the module `host`; `None` for any other. `arrivals` is
-    /// where the run waits for its environment.
-    pub fn of(prog: &Program, by: Served, arrivals: Arc<Arrivals>) -> Option<Answers> {
-        match by {
+    /// where its news come.
+    pub fn server(self, prog: &Program, arrivals: Arc<Arrivals>) -> Option<Box<dyn Server>> {
+        match self {
             // Made for a program that includes the module (`TestHost::of`).
-            Served::Test(test) => Some(Answers::Test(test)),
+            Served::Test(test) => Some(Box::new(OfTest(test))),
             Served::Machine(config) => {
-                Host::of(prog, config, arrivals).map(|host| Answers::Machine(Box::new(host)))
+                Host::of(prog, config, arrivals).map(|host| Box::new(host) as Box<dyn Server>)
             }
         }
     }
 
     /// Whether this is the host of a test, whose talk with the program is no part of the trace.
     pub fn is_test(&self) -> bool {
-        matches!(self, Answers::Test(_))
+        matches!(self, Served::Test(_))
+    }
+}
+
+/// The host of a test in a run; whoever judges the test looks at it when the run is over.
+struct OfTest(Arc<Mutex<TestHost>>);
+
+impl OfTest {
+    fn host(&self) -> MutexGuard<'_, TestHost> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Server for OfTest {
+    fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
+        self.host().request(prog, value);
+        None
     }
 
-    /// [`Host::request`].
-    pub fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
-        match self {
-            Answers::Machine(host) => host.request(prog, value),
-            Answers::Test(host) => {
-                lock(host).request(prog, value);
-                None
-            }
-        }
+    fn take_ready(&mut self, _prog: &Program) -> Option<Term> {
+        self.host().take_ready()
     }
 
-    /// [`Host::take_ready`].
-    pub fn take_ready(&mut self, prog: &Program) -> Option<Term> {
-        match self {
-            Answers::Machine(host) => host.take_ready(prog),
-            Answers::Test(host) => lock(host).take_ready(),
-        }
+    fn not_taken(&mut self, reply: Term) {
+        self.host().not_taken(reply);
     }
 
-    /// [`Host::next_due`]; in a test nobody waits for a time.
-    pub fn next_due(&self) -> Option<Duration> {
-        match self {
-            Answers::Machine(host) => host.next_due(),
-            Answers::Test(_) => None,
-        }
+    fn has_ready(&self) -> bool {
+        self.host().has_ready()
     }
 
-    /// [`Host::busy`].
-    pub fn busy(&self) -> bool {
-        match self {
-            Answers::Machine(host) => host.busy(),
-            Answers::Test(host) => lock(host).busy(),
-        }
+    /// In a test nobody waits for a time.
+    fn next_due(&self) -> Option<Duration> {
+        None
     }
 
-    /// Everything waits. The clock of a test goes on by itself; for this machine's the run has to
-    /// wait, and this is `false`.
-    pub fn wait(&mut self, prog: &Program) -> bool {
-        match self {
-            Answers::Machine(_) => false,
-            Answers::Test(host) => {
-                lock(host).wait(prog);
-                true
-            }
-        }
+    fn busy(&self) -> bool {
+        self.host().busy()
+    }
+
+    /// The clock of a test goes on by itself.
+    fn wait(&mut self, prog: &Program) -> bool {
+        self.host().wait(prog);
+        true
+    }
+}
+
+/// What a server had to tell, as a line of standard error.
+pub fn told(note: &str) -> String {
+    match note.strip_prefix(SEED) {
+        Some(seed) => format!("streamlog: {note} (--seed {seed} repeats them)\n"),
+        None => format!("streamlog: {note}\n"),
     }
 }

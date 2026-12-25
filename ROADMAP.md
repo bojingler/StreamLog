@@ -589,7 +589,7 @@ None of this changes the language. In this order:
    first of them (README, *Speed*); each further one is timed when it is built.
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
-   with what its first users find, and is frozen with `1.0.0`. The command line moves onto it as far as it can.
+   with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here

@@ -4,17 +4,19 @@
 //! what it writes.
 
 use crate::arrivals::{Arrivals, Line, Next};
-use crate::host::{Answers, Served};
+use crate::host::{Served, Server, told};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use streamlog_check::{Checker, Delta, Gamma};
-use streamlog_core::{Label, Outcome, Program, Symbol, Term};
-use streamlog_pim::{Config, Event, Stop};
+use streamlog_core::{Label, Program, Symbol, Term};
+use streamlog_host::inside::{self, Compiled};
+use streamlog_host::{Error, Event, Options, Outcome, Program as Hosted, Run, Stop};
+use streamlog_pim::Config;
 use streamlog_psi::{
     End, Environment, Fired, Machine, Schedule, State, deadlock_report, interruption_report, run, validate,
 };
@@ -294,11 +296,14 @@ pub fn is_talk(label: &Label) -> bool {
     }
 }
 
-/// The output of a run with a host: a value sent on `host_out` is a request for the host,
-/// and is not printed (with `--trace` it is, as an event, unless the host is that of a test).
+/// The output of a run of the reference machine with a host: a value sent on `host_out` is a request
+/// for the host, and is not printed (with `--trace` it is, as an event, unless the host is that of a
+/// test).
 pub struct HostOut<'h> {
     pub prog: &'h Program,
-    pub host: Option<&'h RefCell<Answers>>,
+    pub host: Option<&'h RefCell<Box<dyn Server>>>,
+    /// The host is that of a test, whose talk is no part of the trace.
+    pub test: bool,
     pub inner: &'h dyn Output,
     pub trace: bool,
 }
@@ -317,7 +322,7 @@ impl Output for HostOut<'_> {
     }
 
     fn event(&self, label: &Label) {
-        if !(is_talk(label) && self.host.is_some_and(|h| h.borrow().is_test())) {
+        if !(is_talk(label) && self.test) {
             self.inner.event(label);
         }
     }
@@ -325,8 +330,8 @@ impl Output for HostOut<'_> {
     fn send(&self, label: &Label) {
         match (self.host, label) {
             (Some(host), Label::Out(c, v)) if *c == crate::host::out_channel() => {
-                if let Some(told) = host.borrow_mut().request(self.prog, v) {
-                    self.inner.diagnostic(&told);
+                if let Some(note) = host.borrow_mut().request(self.prog, v) {
+                    self.inner.diagnostic(&told(&note));
                 }
                 if self.trace {
                     self.event(label);
@@ -352,7 +357,7 @@ pub struct Lines<'a> {
     pub pending: VecDeque<(Symbol, Term)>,
     /// `--inputs eager`: inputs offered while the run goes on.
     pub eager: bool,
-    pub host: Option<&'a RefCell<Answers>>,
+    pub host: Option<&'a RefCell<Box<dyn Server>>>,
     /// The channels on which a task may ever receive: asked only with a host or eager inputs,
     /// where an input can wait for its receiver.
     pub receivable: BTreeSet<Symbol>,
@@ -363,7 +368,7 @@ impl<'a> Lines<'a> {
         prog: &'a Program,
         feed: Feed<'a>,
         out: &'a dyn Output,
-        host: Option<&'a RefCell<Answers>>,
+        host: Option<&'a RefCell<Box<dyn Server>>>,
     ) -> Lines<'a> {
         Lines {
             prog,
@@ -494,18 +499,7 @@ impl Lines<'_> {
     /// reported and skipped; so is, at once, one for a channel on which no task ever receives,
     /// which would hold up the others for good.
     pub fn next_input(&mut self, receiving: &[Symbol]) -> Option<(Symbol, Term)> {
-        self.next_input_while(receiving, &mut || {})
-    }
-
-    /// [`Self::next_input`], which calls `waiting` again and again while it waits, at least
-    /// every [`LOOK`] if standard input has a thread of its own.
-    pub fn next_input_while(
-        &mut self,
-        receiving: &[Symbol],
-        waiting: &mut dyn FnMut(),
-    ) -> Option<(Symbol, Term)> {
         loop {
-            waiting();
             // The run is to end: it takes no further input.
             if streamlog_signal::asked().is_some() {
                 return None;
@@ -622,8 +616,13 @@ pub fn input_line(prog: &Program, line: &str) -> Result<Option<(Symbol, Term)>, 
 }
 
 /// The host of a run whose program includes the module `host`, if the run has one.
-fn host_of(prog: &Program, input: &Feed<'_>) -> Option<Answers> {
-    Answers::of(prog, input.host.clone()?, input.queue.clone().unwrap_or_default())
+fn host_of(prog: &Program, input: &Feed<'_>) -> Option<Box<dyn Server>> {
+    input.host.clone()?.server(prog, input.queue.clone().unwrap_or_default())
+}
+
+/// Whether the host of a run is that of a test.
+fn is_test(input: &Feed<'_>) -> bool {
+    input.host.as_ref().is_some_and(Served::is_test)
 }
 
 pub struct RunOptions {
@@ -640,7 +639,8 @@ pub struct RunOptions {
 pub fn reference(prog: &Program, options: &RunOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
     // The module `host`: its requests go to the host, its replies come as inputs.
     let host = host_of(prog, &input).map(RefCell::new);
-    let with_host = HostOut { prog, host: host.as_ref(), inner: out, trace: options.trace };
+    let test = is_test(&input);
+    let with_host = HostOut { prog, host: host.as_ref(), test, inner: out, trace: options.trace };
     let out: &dyn Output = &with_host;
     let machine = match Machine::new(prog) {
         Ok(machine) => machine,
@@ -701,12 +701,12 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Feed<'_>, out: &dy
                 out.event(&Label::Halt(outcome));
             }
             match (outcome, errors) {
-                (Outcome::Completed, false) => 0,
-                (Outcome::Completed, true) => {
+                (streamlog_core::Outcome::Completed, false) => 0,
+                (streamlog_core::Outcome::Completed, true) => {
                     out.diagnostic("streamlog: completed with errors\n");
                     1
                 }
-                (Outcome::Deadlocked, _) => {
+                (streamlog_core::Outcome::Deadlocked, _) => {
                     out.diagnostic(&format!("streamlog: {}", deadlock_report(&state)));
                     if errors { 3 } else { 2 }
                 }
@@ -762,277 +762,311 @@ pub struct PimOptions {
     pub inspect: Option<u64>,
 }
 
+/// The program compiled for a run, with the device's engine. On failure the diagnostic has been
+/// printed, and this is the exit status.
+fn compiled(program: &Hosted, options: &PimOptions, out: &dyn Output) -> Result<Compiled, u8> {
+    let refused = |why: Error| {
+        out.diagnostic(&format!("streamlog: {why}\n"));
+        if matches!(why, Error::NoDevice(_)) { EX_UNAVAILABLE } else { EX_INTERNAL }
+    };
+    let Some(root) = &options.bulk_report else {
+        return inside::compiled(program, options.device.as_deref()).map_err(refused);
+    };
+    // The report of the evaluation at load: on the device asked for, else on every core, as the load
+    // does without one.
+    let prog = inside::program(program);
+    let device = options.device.as_deref().unwrap_or("cores");
+    let unusable = |why| refused(Error::NoDevice(format!("the device `{device}` cannot be used: {why}")));
+    streamlog_devices::usable(device).map_err(unusable)?;
+    let shown = Mutex::new(None);
+    let loaded = streamlog_core::deep(|| {
+        streamlog_pim::load_with(prog, &|_| {
+            let (rules, origins) = streamlog_pim::tabled::rules_with_origins(prog)?;
+            let evaluation = streamlog_devices::extensions(device, &rules)?;
+            let report = crate::plan::report(prog, root, &rules, &origins, &evaluation, device);
+            *shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
+            Ok(evaluation)
+        })
+    });
+    if let Some(text) = shown.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        out.diagnostic(&format!(
+            "bulk report: ext(p) of the GPU-eligible predicates, computed at load\n{text}"
+        ));
+    }
+    let code = loaded.map_err(|why| refused(Error::Unready(why)))?;
+    // Without a device it is `cores`, by the engine that the runtime takes by itself.
+    let engine = match options.device {
+        None => code.default_engine(),
+        Some(_) => {
+            streamlog_devices::engine(device, &code.extensions(), code.instances()).map_err(unusable)?
+        }
+    };
+    Ok(Compiled { code, engine, note: None })
+}
+
+/// How long a run with `--inputs eager` may be silent before the next line is looked for.
+const EAGER: Duration = Duration::from_millis(2);
+
+/// How long a run may be silent before the lines that were held back are shown.
+const SILENT: Duration = Duration::from_micros(20);
+
+/// The input lines of a run of the parallel runtime, offered as [`Lines`] says.
+struct Offers<'r, 'a> {
+    run: &'r Run,
+    lines: Lines<'a>,
+    /// Nothing moves, and the run has said so: the next input is wanted.
+    waiting: bool,
+}
+
+/// What came of looking for an input.
+enum Offered {
+    /// A task took one, or there may be one later: on with the run.
+    On,
+    /// None can come any more, and nothing but an input moves the run on.
+    End,
+}
+
+impl Offers<'_, '_> {
+    /// Offers the first of the pending inputs, whose channel is receiving. It is kept if its task was
+    /// removed with its group since.
+    fn offer(&mut self) {
+        let Some((c, v)) = self.lines.pending.pop_front() else { return };
+        match self.run.offer(c.as_str(), inside::value(v.clone())) {
+            Ok(()) => {}
+            Err(Error::NotReceiving(_)) => self.lines.not_taken(c, v),
+            Err(why) => self.lines.out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
+        }
+        self.waiting = false;
+    }
+
+    /// `--inputs eager`: every input that a task can take now is offered now (§3.2, item 2), in the
+    /// order of the lines.
+    fn ready(&mut self) {
+        while let Some((c, v)) = self.lines.ready_input(&symbols(self.run)) {
+            self.lines.not_taken(c, v);
+            let before = self.lines.pending.len();
+            self.offer();
+            if self.lines.pending.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// The run waits: offers the next input, waiting for its line, but no longer than until the
+    /// services of the module `host` have something ([`Arrivals::poke`]) or [`LOOK`] is over.
+    ///
+    /// Inputs keep their order. One for a channel on which no task receives now waits, and what comes
+    /// after it waits behind it, as long as the host can move the program on. Otherwise it can never
+    /// be taken, and is reported and skipped; so is, at once, one for a channel on which no task ever
+    /// receives.
+    fn next(&mut self) -> Offered {
+        loop {
+            let Some((c, _)) = self.lines.pending.front() else {
+                match self.lines.next_line(None) {
+                    Next::Line(line) => {
+                        self.lines.pending.extend(self.lines.parse(&line));
+                        continue;
+                    }
+                    Next::NotYet => return Offered::On,
+                    Next::End if self.run.is_served() => {
+                        // Only the host can move it on, and the run waits for that.
+                        self.waiting = false;
+                        return Offered::On;
+                    }
+                    Next::End => return Offered::End,
+                }
+            };
+            if symbols(self.run).contains(c) {
+                self.offer();
+                return Offered::On;
+            }
+            if self.lines.receivable.contains(c) && self.run.is_served() {
+                self.waiting = false;
+                return Offered::On;
+            }
+            if let Some((c, v)) = self.lines.pending.pop_front() {
+                self.lines.ignored(&c, &v);
+            }
+        }
+    }
+}
+
+/// The channels on which a task of the run is receiving.
+fn symbols(run: &Run) -> Vec<Symbol> {
+    run.receiving().iter().map(|c| Symbol::new(c.as_str())).collect()
+}
+
 /// A run on PIM, the parallel runtime, of a checked and elaborated program. Returns the
-/// exit status.
-pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
-    // The module `host`: its requests go to the host, its replies come as inputs.
-    let host = host_of(prog, &input).map(RefCell::new);
-    let with_host = HostOut { prog, host: host.as_ref(), inner: out, trace: options.trace };
-    let out: &dyn Output = &with_host;
+/// exit status. It is a host like any other (`streamlog_host`); what goes beyond the interface for
+/// hosts (`inside`) are the reports on standard error.
+pub fn parallel(program: &Hosted, options: &PimOptions, input: Feed<'_>, out: &dyn Output) -> u8 {
+    let prog = inside::program(program);
     // A device that was asked for and cannot be used ends the run before it starts. A
     // device that fails later is made up for on the CPU, with a diagnostic: when it
     // computes the extensions here, and for a batch it fails on during the run.
-    let loaded = match (&options.device, &options.bulk_report) {
-        // The report of the evaluation at load: on the device asked for, else on every core,
-        // as the load does without one.
-        (device, Some(root)) => {
-            let device = device.as_deref().unwrap_or("cores");
-            if let Err(why) = streamlog_devices::usable(device) {
-                out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
-                return EX_UNAVAILABLE;
-            }
-            let shown = std::sync::Mutex::new(None);
-            let loaded = streamlog_core::deep(|| {
-                streamlog_pim::load_with(prog, &|_| {
-                    let (rules, origins) = streamlog_pim::tabled::rules_with_origins(prog)?;
-                    let evaluation = streamlog_devices::extensions(device, &rules)?;
-                    *shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(crate::plan::report(prog, root, &rules, &origins, &evaluation, device));
-                    Ok(evaluation)
-                })
-            });
-            if let Some(text) = shown.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-                out.diagnostic(&format!(
-                    "bulk report: ext(p) of the GPU-eligible predicates, computed at load\n{text}"
-                ));
-            }
-            loaded
-        }
-        (None, None) => streamlog_pim::load(prog),
-        (Some(device), None) => {
-            if let Err(why) = streamlog_devices::usable(device) {
-                out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
-                return EX_UNAVAILABLE;
-            }
-            let on_device =
-                streamlog_pim::load_with(prog, &|rules| streamlog_devices::extensions(device, rules));
-            on_device.or_else(|why| {
-                out.diagnostic(&format!(
-                    "streamlog: the device `{device}` did not compute the extensions ({why}); they were \
-                     computed on the CPU\n"
-                ));
-                streamlog_pim::load(prog)
-            })
-        }
+    let compiled = match compiled(program, options, out) {
+        Ok(compiled) => compiled,
+        Err(status) => return status,
     };
-    let code = match loaded {
-        Ok(code) => code,
-        Err(why) => {
-            out.diagnostic(&format!("streamlog: {why}\n"));
-            return EX_INTERNAL;
-        }
-    };
-    let mut config = options.config.clone();
-    // The output of a long run is printed as it comes; a program that writes faster than
-    // that waits at its outputs rather than filling memory with them.
-    config.max_pending = Some(1 << 16);
-    // Without a device it is `cores`, by the engine that the runtime takes by itself.
-    let device = options.device.as_deref().unwrap_or("cores");
-    if options.device.is_none() {
-        config.engine = Some(code.default_engine());
-    } else {
-        match streamlog_devices::engine(device, &code.extensions(), code.instances()) {
-            Ok(engine) => config.engine = Some(engine),
-            Err(why) => {
-                out.diagnostic(&format!("streamlog: the device `{device}` cannot be used: {why}\n"));
-                return EX_UNAVAILABLE;
-            }
-        }
-    }
-    // A run is held only if it has a budget: the inspector gives it one without a limit.
-    if options.inspect.is_some() && config.budget.is_none() {
-        config.budget = Some(u64::MAX);
-    }
-    let mut env = Lines::new(prog, input, out, host.as_ref());
     // The engines that compute relation instances: the device's, and the CPU's, which
     // stands in for a device on a batch it fails.
-    let engines: Vec<std::sync::Arc<dyn streamlog_delta::Engine>> =
-        config.engine.iter().cloned().chain([code.stand_in()]).collect();
-    let machine = streamlog_pim::Machine::start(code, config);
+    let engines = [compiled.engine.clone(), compiled.code.stand_in()];
+    let device = options.device.as_deref().unwrap_or("cores");
     let trace = options.trace;
-    let mut told = 0;
-    let started = std::time::Instant::now();
-    let every = options.inspect.map(std::time::Duration::from_millis);
+    let mut how = Options::new();
+    // The output of a long run is printed as it comes; a program that writes faster than
+    // that waits at its outputs rather than filling memory with them.
+    let max_pending = inside::config(&mut how).max_pending;
+    *inside::config(&mut how) = Config { max_pending, ..options.config.clone() };
+    // A run is held only if it has a budget: the inspector gives it one without a limit.
+    if options.inspect.is_some() && options.config.budget.is_none() {
+        how = how.budget(u64::MAX);
+    }
+    if let Some(device) = &options.device {
+        how = how.device(device);
+    }
+    let how = how.trace(trace).eager(input.eager);
+    let test = is_test(&input);
+    let arrivals = input.queue.clone().unwrap_or_default();
+    // While this waits for a line of standard input, the host of the program may have something.
+    let how = match (&input.host, &input.queue) {
+        (Some(_), Some(queue)) => {
+            let queue = queue.clone();
+            how.on_event(move || queue.poke())
+        }
+        _ => how,
+    };
+    let server = host_of(prog, &input);
+    let served = server.is_some();
+    let run = inside::start(program, how, compiled, server, &arrivals);
+    let machine = inside::machine(&run);
+    let mut env = Offers { run: &run, lines: Lines::new(prog, input, out, None), waiting: false };
+    let started = Instant::now();
+    let every = options.inspect.map(Duration::from_millis);
     let mut next_look = every.map(|d| started + d);
     let mut holding = false;
-    // Once the run was asked to end and has stopped: by what, and where it stood.
-    let mut ended: Option<(&'static str, String)> = None;
+    // Once the run was asked to end: by what.
+    let mut ended: Option<&'static str> = None;
+    let mut errors = false;
     // The loop ends the run in several ways; the counters are told after each.
-    let status = (|| -> u8 {
-        loop {
-            // What a device failed on, once each, as it happens.
-            let diagnostics = machine.device_diagnostics();
-            for diagnostic in &diagnostics[told.min(diagnostics.len())..] {
-                out.diagnostic(&format!("streamlog: {diagnostic}\n"));
+    let status = loop {
+        if ended.is_none() {
+            if let Some(by) = streamlog_signal::asked() {
+                // What the run had shown before it stopped is part of it; if it had halted, it has
+                // its outcome.
+                run.stop();
+                (ended, env.waiting) = (Some(by), false);
             }
-            told = diagnostics.len();
-            if ended.is_none() {
-                if let Some(by) = streamlog_signal::asked() {
-                    ended = Some((by, machine.interrupt()));
-                }
+        }
+        if env.waiting {
+            // `--inspect`: a run that waits for an input stands still, so its tasks are told once,
+            // when it has waited until the next look.
+            if next_look.is_some_and(|at| Instant::now() >= at) {
+                next_look = None;
+                out.diagnostic(&inspection(started, &machine.task_list()));
             }
-            // Nothing to show at the moment: what was held back is shown.
-            if !machine.event_soon() {
-                out.flush();
+            if let Offered::End = env.next() {
+                // The environment has gone, and the run is ended from outside.
+                out.diagnostic(&format!(
+                    "streamlog: terminated at the end of input; {}",
+                    machine.interrupt()
+                ));
+                break TERMINATED;
             }
-            // `--inputs eager`: every input that a task can take now is offered now (§3.2, item
-            // 2), in the order of the lines.
-            let event = if let Some((by, state)) = &ended {
-                // What the run had shown before it stopped is part of it; if it had halted,
-                // it has its outcome.
-                match machine.next_event(Duration::ZERO) {
-                    Some(Event::Quiescent | Event::Paused) => continue,
-                    Some(event) => event,
-                    None => {
-                        STOPPED.store(true, Ordering::SeqCst);
-                        out.diagnostic(&format!("streamlog: terminated by {by}; {state}"));
-                        return TERMINATED;
-                    }
-                }
-            } else if env.is_eager() {
-                while let Some((c, v)) = env.ready_input(&machine.receiving()) {
-                    next_look = next_look.or(every.map(|d| std::time::Instant::now() + d));
-                    match machine.offer_if_receiving(&c, &v) {
-                        Ok(true) if trace => out.event(&Label::In(c, v)),
-                        Ok(true) => {}
-                        // The task that stood there has been removed with its group since.
-                        Ok(false) => {
-                            env.not_taken(c, v);
-                            break;
-                        }
-                        Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
-                    }
-                }
-                // A line may come at any time: wait briefly, then look again.
-                match machine.next_event(Duration::from_millis(2)) {
-                    Some(event) => event,
-                    None => {
-                        // `--inspect`: no safe point comes while every task waits. The run
-                        // stands still until this loop offers it an input.
-                        if next_look.is_some_and(|at| std::time::Instant::now() >= at)
-                            && still_quiescent(&machine.census())
-                        {
-                            next_look = None;
-                            out.diagnostic(&inspection(started, &machine.task_list()));
-                        }
-                        continue;
-                    }
-                }
-            } else if let Some(at) = next_look.filter(|_| !holding) {
-                // `--inspect`: wait for the next event until the next look, then hold the run.
-                let left = at.saturating_duration_since(std::time::Instant::now());
-                match machine.next_event(left.min(LOOK)) {
-                    Some(event) => event,
-                    None if left > LOOK => continue,
-                    None => {
-                        machine.hold();
-                        holding = true;
-                        continue;
-                    }
+        } else if env.lines.is_eager() && ended.is_none() {
+            env.ready();
+        }
+        // Nothing comes at the moment: what was held back is shown, before the wait.
+        let mut event = run.next(if env.waiting { Duration::ZERO } else { SILENT });
+        if event.is_none() && !env.waiting {
+            out.flush();
+            let look = next_look.filter(|_| !holding).map(|at| at.saturating_duration_since(Instant::now()));
+            let wait = if env.lines.is_eager() { EAGER } else { LOOK };
+            event = run.next(look.map_or(wait, |left| left.min(wait)));
+        }
+        if next_look.is_some_and(|at| Instant::now() >= at) && !holding && !env.waiting {
+            // `--inspect`: the run is held at its next safe points. No such point comes while every
+            // task waits: then it stands still.
+            if still_quiescent(&machine.census()) {
+                if event.is_none() {
+                    next_look = None;
+                    out.diagnostic(&inspection(started, &machine.task_list()));
                 }
             } else {
-                // The run is not timed: the host waits for the next event as long as it takes,
-                // unless the run is to end.
-                match machine.next_event(LOOK) {
-                    Some(event) => event,
-                    None => continue,
-                }
-            };
-            if env.is_eager() && !holding && next_look.is_some_and(|at| std::time::Instant::now() >= at) {
                 machine.hold();
                 holding = true;
             }
-            match event {
-                Event::Label(label) => match &label {
-                    Label::Out(..) => out.send(&label),
+        }
+        let Some(event) = event else { continue };
+        match &event {
+            Event::Output(..) | Event::Input(..) | Event::Error(_) | Event::Caught(_) => {
+                env.waiting = false;
+                errors |= matches!(event, Event::Error(_));
+                next_look = next_look.or(every.map(|d| Instant::now() + d));
+                let label = inside::label(&event).expect("a step of the trace");
+                // The talk with the module `host` comes with `--trace` only, and is no output.
+                let talk = served && is_talk(&label);
+                match &label {
+                    _ if talk && test => {}
+                    Label::Out(..) if !talk => out.send(&label),
                     Label::Err(_) | Label::Caught(_) if !trace => out.diagnostic(&format!("{label}\n")),
                     _ => out.event(&label),
-                },
-                // A report of quiescence that an input offered since (`--inputs eager`) has
-                // made stale: the run moved on, and the runtime reports again when it is
-                // quiescent again or halts. Taken as quiescent, it would read the next input
-                // for no receiver, and at the end of the input end a run that was still
-                // going (seen under load: the last outputs lost, status 4). If it is quiescent
-                // *again*, its outputs and requests to the host since then are still to be
-                // read, before the next report: waiting for an input here would hold them back
-                // until a line came or a timer fired.
-                Event::Quiescent if !still_quiescent(&machine.census()) || machine.unread() > 0 => {}
-                // Quiescent: only the environment can move the program on.
-                Event::Quiescent => {
-                    let input = env.next_input_while(&machine.receiving(), &mut || {
-                        // `--inspect`: a run that waits for an input stands still, so its tasks
-                        // are told once, when it has waited until the next look.
-                        if next_look.is_some_and(|at| std::time::Instant::now() >= at) {
-                            next_look = None;
-                            out.diagnostic(&inspection(started, &machine.task_list()));
-                        }
-                    });
-                    match input {
-                        Some((c, v)) => {
-                            next_look = next_look.or(every.map(|d| std::time::Instant::now() + d));
-                            match machine.offer(&c, &v) {
-                                Ok(()) if trace => out.event(&Label::In(c, v)),
-                                Ok(()) => {}
-                                Err(why) => out.diagnostic(&format!("streamlog: input ignored: {why}\n")),
-                            }
-                        }
-                        // No input because the run is to end: to the top.
-                        None if streamlog_signal::asked().is_some() => {}
-                        // End of input: the environment has gone, and the run is ended from outside.
-                        None => {
-                            out.diagnostic(&format!(
-                                "streamlog: terminated at the end of input; {}",
-                                machine.interrupt()
-                            ));
-                            return TERMINATED;
-                        }
-                    }
-                }
-                Event::Halt(outcome) => {
-                    let errors = machine.census().errors;
-                    if trace {
-                        out.event(&Label::Halt(outcome));
-                    }
-                    return match (outcome, errors) {
-                        (Outcome::Completed, false) => 0,
-                        (Outcome::Completed, true) => {
-                            out.diagnostic("streamlog: completed with errors\n");
-                            1
-                        }
-                        (Outcome::Deadlocked, _) => {
-                            out.diagnostic(&format!("streamlog: {}", machine.deadlock_report()));
-                            if errors { 3 } else { 2 }
-                        }
-                    };
-                }
-                Event::Stopped(Stop::Resource(why)) => {
-                    out.diagnostic(&format!("streamlog: resource stop: {why}; {}", machine.interrupt()));
-                    return 5;
-                }
-                Event::Stopped(Stop::Fault(why)) => {
-                    out.diagnostic(&format!("streamlog: internal error: {why}\n"));
-                    return EX_INTERNAL;
-                }
-                // `--inspect`: the run is held at its safe points; its tasks, and on it goes.
-                Event::Paused if holding => {
-                    holding = false;
-                    let list = machine.task_list();
-                    out.diagnostic(&inspection(started, &list));
-                    machine.resume(0);
-                    next_look = every.map(|d| std::time::Instant::now() + d);
-                }
-                // Only a run with a budget pauses (the workspace server's tests): it is not
-                // concluded. `streamlog run` gives none.
-                Event::Paused => {
-                    out.diagnostic(&format!(
-                        "streamlog: the run spent its budget of transitions; {}",
-                        machine.interrupt()
-                    ));
-                    return PAUSED;
                 }
             }
+            // Only the environment can move the program on.
+            Event::Waiting => env.waiting = true,
+            Event::Note(note) => out.diagnostic(&told(note)),
+            Event::Halted(outcome) => {
+                if trace {
+                    out.event(&inside::label(&event).expect("a step of the trace"));
+                }
+                break match (outcome, errors) {
+                    (Outcome::Completed, false) => 0,
+                    (Outcome::Completed, true) => {
+                        out.diagnostic("streamlog: completed with errors\n");
+                        1
+                    }
+                    (Outcome::Deadlocked, _) => {
+                        out.diagnostic(&format!("streamlog: {}", run.report()));
+                        if errors { 3 } else { 2 }
+                    }
+                };
+            }
+            Event::Stopped(Stop::Asked) => {
+                STOPPED.store(true, Ordering::SeqCst);
+                let by = ended.unwrap_or("a request");
+                out.diagnostic(&format!("streamlog: terminated by {by}; {}", machine.interrupt()));
+                break TERMINATED;
+            }
+            Event::Stopped(Stop::Limit(why)) => {
+                out.diagnostic(&format!("streamlog: resource stop: {why}; {}", machine.interrupt()));
+                break 5;
+            }
+            Event::Stopped(why) => {
+                let why = if let Stop::Fault(why) = why { why.clone() } else { format!("{why:?}") };
+                out.diagnostic(&format!("streamlog: internal error: {why}\n"));
+                break EX_INTERNAL;
+            }
+            // `--inspect`: the run is held at its safe points; its tasks, and on it goes.
+            Event::Paused if holding => {
+                holding = false;
+                out.diagnostic(&inspection(started, &machine.task_list()));
+                run.resume(0);
+                next_look = every.map(|d| Instant::now() + d);
+            }
+            // Only a run with a budget pauses (the workspace server's tests): it is not
+            // concluded. `streamlog run` gives none.
+            Event::Paused => {
+                out.diagnostic(&format!(
+                    "streamlog: the run spent its budget of transitions; {}",
+                    machine.interrupt()
+                ));
+                break PAUSED;
+            }
+            // `Event` is open; this program is built with the crate that has them all.
+            other => out.diagnostic(&format!("streamlog: {other:?}\n")),
         }
-    })();
+    };
     // What the run said last is shown now. What follows may take long, the end of its connections
     // most of all, and the other side of one may wait for these lines before it reads.
     out.flush();
@@ -1148,7 +1182,7 @@ mod tests {
     fn nothing_is_held_back_when_a_run_ends() {
         let src = ":- ext out : ch(int).\n:- proc down(+int).\n\
                    down(N) :- out ! N, if N = 0 then true else down(N - 1).\nmain :- down(3).";
-        let prog = streamlog_syntax::load(src, streamlog_syntax::Syntax::Kl1).expect("the program is read");
+        let program = Hosted::from_text(src, streamlog_host::Syntax::Kl1).expect("the program is read");
         for run in 0..300 {
             let config = Config { workers: 1 + run % 3, ..Config::default() };
             let options = PimOptions {
@@ -1160,7 +1194,7 @@ mod tests {
                 inspect: None,
             };
             let out = Order::default();
-            assert_eq!(parallel(&prog, &options, Feed::lines(Box::new(std::iter::empty())), &out), 0);
+            assert_eq!(parallel(&program, &options, Feed::lines(Box::new(std::iter::empty())), &out), 0);
             let order = out.0.take();
             assert_eq!(order.iter().filter(|line| **line).count(), 4);
             assert_eq!(order.last(), Some(&false), "run {run}: {order:?}");

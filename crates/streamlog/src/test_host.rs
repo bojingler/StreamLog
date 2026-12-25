@@ -567,6 +567,14 @@ impl TestHost {
         self.ready.pop_front()
     }
 
+    pub fn not_taken(&mut self, reply: Term) {
+        self.ready.push_front(reply);
+    }
+
+    pub fn has_ready(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
     /// When the next timer is due, if the clock may go so far.
     fn next_due(&self) -> Option<i128> {
         let until = self.given.0.until;

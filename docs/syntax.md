@@ -2848,8 +2848,8 @@ for event in run.events() {
 
 **What is promised.** `streamlog-host` alone is the interface for hosts. From `1.0.0` on it follows semantic versioning; until then a
 beta may change it, and the CHANGELOG says so. `crates/streamlog-host/interface.txt` lists all of it, and a test holds the crate
-to the list. The other crates are the inside of StreamLog and may change with every version, and so may what the
-module `inside` of this crate gives to the command line.
+to the list. The other crates are the inside of StreamLog and may change with every version. `streamlog run` is a host of this
+kind itself; what it needs beyond the interface, for its reports, is in the module `inside`, which is not promised either.
 
 **A limit on memory** belongs to the process and not to a run, so it is not among the options. A host that wants that of the
 command line installs the allocator of `streamlog_memory` (`#[global_allocator] static MEMORY: streamlog_memory::Counting =

@@ -35,6 +35,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Program, Symbol, Term};
+use streamlog_host::inside;
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::account::{numbered, schedule_lines};
 use streamlog_psi::{Exploration, Machine, Schedule, World, every_run_in};
@@ -478,8 +479,8 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             }
         };
     }
-    let prog = match prog {
-        Ok(prog) => prog,
+    let program = match prog {
+        Ok(prog) => inside::loaded(prog, name),
         Err(messages) => {
             report.push(format!("FAIL {name}: not accepted by `streamlog check`"));
             for m in &messages {
@@ -488,6 +489,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             return Verdict::Failed;
         }
     };
+    let prog = inside::program(&program);
     // `none` is no event: it stands for the trace of a run that shows none, and waits.
     let allowed: Vec<String> =
         directives(src, "events").into_iter().map(|t| if t == "none" { String::new() } else { t }).collect();
@@ -514,7 +516,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
             return Verdict::Failed;
         }
     };
-    let host = match TestHost::of(&prog, src) {
+    let host = match TestHost::of(prog, src) {
         Ok(host) => host,
         Err(wrong) => {
             report.push(format!("FAIL {name}: its host is not described"));
@@ -564,7 +566,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         let out = Captured::default();
         let options = RunOptions { schedule, max_steps, trace: true, validating, steps: false };
         let host = own();
-        let status = runs::reference(&prog, &options, feed(&host), &out);
+        let status = runs::reference(prog, &options, feed(&host), &out);
         (status, out, host)
     };
     let parallel = |workers: Option<usize>, quantum: Option<u32>| {
@@ -587,7 +589,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         };
         let out = Captured::default();
         let host = own();
-        let status = runs::parallel(&prog, &options, feed(&host), &out);
+        let status = runs::parallel(&program, &options, feed(&host), &out);
         (status, out, host)
     };
     let first = reference(Schedule::RoundRobin);
@@ -619,7 +621,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
         Verdict::Passed
     } else {
         match explored(
-            &prog,
+            prog,
             &Expected { allowed: &allowed, input: &input, host: host.as_ref(), validating },
             options,
         ) {

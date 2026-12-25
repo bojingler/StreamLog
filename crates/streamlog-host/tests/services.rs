@@ -21,6 +21,7 @@ fn outputs(run: &Run) -> Vec<String> {
         match event {
             Event::Output(_, value) => out.push(value.to_string()),
             Event::Error(e) => out.push(format!("err({e})")),
+            Event::Note(note) => out.push(note),
             Event::Halted(Outcome::Completed) => {}
             other => panic!("{other:?}: {}", run.report()),
         }
@@ -127,11 +128,12 @@ fn files_arguments_and_random_numbers() {
         outputs(&run)
     };
     let one = go(1);
-    assert_eq!(one[..2], ["host::text(\"text\")", "host::done"]);
-    assert_eq!(one[3], "cons(\"one\",cons(\"two\",nil))");
+    // The seed is told once, when the first number is drawn.
+    assert_eq!(one[..3], ["host::text(\"text\")", "host::done", "random numbers from the seed 1"]);
+    assert_eq!(one[4], "cons(\"one\",cons(\"two\",nil))");
     assert_eq!(std::fs::read_to_string(dir.join("out.txt")).unwrap(), "done");
     assert_eq!(go(1), one);
-    assert_ne!(go(2)[2], one[2]);
+    assert_ne!(go(2)[3], one[3]);
     // A grant that is none is refused at the start.
     let program = Program::from_text("main :- true.", Syntax::Kl1).unwrap();
     for services in [Services::none().read("no/such/place"), Services::none().listen("nowhere")] {

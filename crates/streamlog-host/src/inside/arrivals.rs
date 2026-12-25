@@ -17,6 +17,8 @@ struct State {
     /// Standard input has ended: no further line comes.
     ended: bool,
     news: VecDeque<News>,
+    /// Whoever waits for a line is to look at something else ([`Arrivals::poke`]).
+    poked: bool,
     /// How many threads wait for something to arrive: they are woken, and nobody else is.
     awaited: usize,
 }
@@ -108,6 +110,13 @@ impl Arrivals {
         }
     }
 
+    /// Ends the wait of [`Arrivals::next_line`], the one going on or the next.
+    pub fn poke(&self) {
+        let mut state = self.state();
+        state.poked = true;
+        self.arrived(state);
+    }
+
     /// Something has arrived.
     fn arrived(&self, state: MutexGuard<'_, State>) {
         let wake = state.awaited > 0;
@@ -130,7 +139,8 @@ impl Arrivals {
         std::mem::take(&mut self.state().news)
     }
 
-    /// The next line, waiting for it at most `limit`, and not once the network has news.
+    /// The next line, waiting for it at most `limit`, and not once the network has news or somebody
+    /// pokes.
     pub fn next_line(&self, limit: Duration) -> Next {
         let until = Instant::now() + limit;
         let mut state = self.state();
@@ -147,7 +157,7 @@ impl Arrivals {
                 return Next::End;
             }
             let left = until.saturating_duration_since(Instant::now());
-            if !state.news.is_empty() || left.is_zero() {
+            if std::mem::take(&mut state.poked) || !state.news.is_empty() || left.is_zero() {
                 return Next::NotYet;
             }
             state = self.wait(state, left);

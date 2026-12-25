@@ -1,3 +1,4 @@
+use crate::inside::Compiled;
 use crate::inside::loading::{self, Failure};
 use crate::{Answers, Error, Message, Options, Value};
 use std::collections::BTreeMap;
@@ -5,8 +6,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use streamlog_check::{Checker, Delta, Gamma};
 use streamlog_core::{Ctor, Symbol, Term, Ty};
-use streamlog_delta::Engine;
-use streamlog_pim::code::Code;
 use streamlog_syntax::write::{Layout, json_value_text, value_json};
 use streamlog_syntax::{Parsed, has_initial_process, parse_written_value};
 
@@ -45,20 +44,10 @@ struct Inner {
     starts: bool,
     /// What messages call it.
     name: String,
-    /// Its files as parsed, for the queries that are asked of it.
-    parsed: Parsed,
-    /// Compiled for each device that a run has named; without one, for `cores`.
-    compiled: Mutex<BTreeMap<String, Compiled>>,
-}
-
-/// A program compiled, with the extensions of its predicates computed on a device.
-#[derive(Clone)]
-pub(crate) struct Compiled {
-    pub code: Arc<Code>,
-    /// The engine of the device for the bulk queries of its runs.
-    pub engine: Arc<dyn Engine>,
-    /// What the device could not do.
-    pub note: Option<String>,
+    /// Its files as parsed, for the queries that are asked of it; none for a program of the command line.
+    parsed: Option<Parsed>,
+    /// Compiled for each device that a run has named, and for the runs that named none.
+    compiled: Mutex<BTreeMap<Option<String>, Compiled>>,
 }
 
 fn rejected(failure: Failure) -> Error {
@@ -101,9 +90,21 @@ impl Program {
             warnings: loaded.warnings.into_iter().map(Message::of).collect(),
             starts: has_initial_process(text, syntax),
             name: name.into(),
-            parsed,
+            parsed: Some(parsed),
             compiled: Mutex::default(),
         })))
+    }
+
+    /// A program that the command line has loaded, for its runs.
+    pub(crate) fn of(checked: streamlog_core::Program, name: &str) -> Program {
+        Program(Arc::new(Inner {
+            checked,
+            warnings: Vec::new(),
+            starts: true,
+            name: name.into(),
+            parsed: None,
+            compiled: Mutex::default(),
+        }))
     }
 
     /// The warnings of the checker: what is allowed and probably not meant.
@@ -135,7 +136,8 @@ impl Program {
     /// # Ok::<(), streamlog_host::Error>(())
     /// ```
     pub fn ask(&self, query: &str) -> Result<Answers, Error> {
-        let loaded = loading::ask(&self.0.checked, &self.0.parsed, query).map_err(rejected)?;
+        let parsed = self.0.parsed.as_ref().expect("a program that a host read has its files");
+        let loaded = loading::ask(&self.0.checked, parsed, query).map_err(rejected)?;
         Answers::of(streamlog_pim::load_asked(&loaded.program).map_err(Error::Unready)?, loaded.vars)
     }
 
@@ -234,19 +236,17 @@ impl Program {
         found.ok_or_else(|| Error::NoChannel(name.into()))
     }
 
-    /// The program compiled for a device: once, whoever asks first.
+    /// The program compiled for a device: once, whoever asks first. Without one it is `cores`, by the engine that the
+    /// runtime takes by itself, and what `cores` cannot do goes to the CPU without a word, since nobody asked.
     pub(crate) fn compiled(&self, device: Option<&str>) -> Result<Compiled, Error> {
-        let name = device.unwrap_or("cores");
+        let key = device.map(str::to_string);
         let mut all = self.0.compiled.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(compiled) = all.get(name) {
+        if let Some(compiled) = all.get(&key) {
             return Ok(compiled.clone());
         }
         let program = &self.0.checked;
         let mut note = None;
-        let compiled = if name == "cores" {
-            let code = streamlog_pim::load(program).map_err(Error::Unready)?;
-            Compiled { engine: code.default_engine(), code, note }
-        } else {
+        let compiled = if let Some(name) = device {
             let unusable = |why| Error::NoDevice(format!("the device `{name}` cannot be used: {why}"));
             if !streamlog_devices::known(name) {
                 return Err(Error::NoDevice(format!("there is no device `{name}`")));
@@ -267,8 +267,11 @@ impl Program {
             let engine =
                 streamlog_devices::engine(name, &code.extensions(), code.instances()).map_err(unusable)?;
             Compiled { code, engine, note }
+        } else {
+            let code = streamlog_pim::load(program).map_err(Error::Unready)?;
+            Compiled { engine: code.default_engine(), code, note }
         };
-        all.insert(name.into(), compiled.clone());
+        all.insert(key, compiled.clone());
         Ok(compiled)
     }
 }

@@ -59,6 +59,10 @@ jobs:
           cargo "+$oldest" check --workspace --all-targets --target-dir target/oldest
       - name: Tests
         run: cargo test --workspace
+      - name: The pages of the crate for hosts
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p streamlog-host
       - name: Release build
         run: cargo build --release -p streamlog
       - name: Conformance on both machines and on the devices without a GPU

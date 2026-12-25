@@ -14,6 +14,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use streamlog_core::{Program, Symbol, Term, quoted};
 
+/// Who answers what a program with the module `host` asks: this machine ([`Host`]), or the host of a test.
+pub trait Server: Send {
+    /// A value the program sent on `host_out`; what there is to tell about it, if anything.
+    fn request(&mut self, prog: &Program, value: &Term) -> Option<String>;
+    /// The oldest reply that is ready.
+    fn take_ready(&mut self, prog: &Program) -> Option<Term>;
+    /// A reply of [`Server::take_ready`] that no task took: the next one again.
+    fn not_taken(&mut self, reply: Term);
+    /// Whether a reply is ready.
+    fn has_ready(&self) -> bool;
+    /// How long until the next timer or time limit is due; `None` if none is pending.
+    fn next_due(&self) -> Option<Duration>;
+    /// Whether a reply is ready, a timer is pending, or a request waits for the network.
+    fn busy(&self) -> bool;
+    /// Everything waits, and no reply is ready. A clock that goes on by itself does so, and this is `true`;
+    /// for the clock of this machine the run has to wait.
+    fn wait(&mut self, _prog: &Program) -> bool {
+        false
+    }
+}
+
 /// What the host is granted: the arguments of the program, the clock with its timers, random
 /// numbers and their seed, environment variables, the files and directories it may read and write,
 /// the addresses it may listen on and connect to, and how many connections it may have open.
@@ -181,6 +202,9 @@ pub struct Host {
     told_seed: bool,
 }
 
+/// How the note begins that tells the seed of the random numbers, which follows.
+pub const SEED: &str = "random numbers from the seed ";
+
 /// The request channel of the module, and its reply channel.
 pub fn out_channel() -> Symbol {
     Symbol::new("host_out")
@@ -229,9 +253,39 @@ impl Host {
         value.ok().map(|v| v.strip())
     }
 
-    /// A value the program sent on `host_out`. Returns a diagnostic for the run's standard
-    /// error, if there is one to tell (the seed of the random numbers, once).
-    pub fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
+    /// In so many milliseconds that is due.
+    fn at(&mut self, ms: u64, number: String, kind: Kind) {
+        // A time beyond what the clock can hold is one that never comes: thirty years will do.
+        let after = Duration::from_millis(ms.min(1_000_000_000_000));
+        self.timers.push(Timer { due: Instant::now() + after, number, kind });
+    }
+
+    /// Replies of the network become ready, and their time limits void.
+    fn reply(&mut self, prog: &Program, replies: Vec<(String, String)>) {
+        for (number, reply) in replies {
+            self.timers.retain(|t| t.number != number);
+            self.ready.extend(Host::answer(prog, &number, &reply));
+        }
+    }
+
+    /// Moves the replies of the timers that are due to the ready ones.
+    fn fire_due(&mut self, prog: &Program) {
+        let now = Instant::now();
+        self.timers.sort_by_key(|t| t.due);
+        while self.timers.first().is_some_and(|t| t.due <= now) {
+            let Timer { number, kind, .. } = self.timers.remove(0);
+            let reply = match kind {
+                Kind::Fires(_) => Some(format!("host::fired({})", now_ms())),
+                Kind::Limit => self.net.late(&number),
+            };
+            self.ready.extend(reply.and_then(|reply| Host::answer(prog, &number, &reply)));
+        }
+    }
+}
+
+impl Server for Host {
+    /// What there is to tell: the seed of the random numbers, once.
+    fn request(&mut self, prog: &Program, value: &Term) -> Option<String> {
         let Term::Ctor(req, args) = value else { return None };
         // Nobody waits for that request, or holds the link it opened, any more: its timer, if it
         // is one that is still pending, is answered now, so that the run does not wait for it.
@@ -289,10 +343,7 @@ impl Host {
                 Ok(bound) if bound > 0 => {
                     if !self.told_seed {
                         self.told_seed = true;
-                        told = Some(format!(
-                            "streamlog: random numbers from the seed {} (--seed {} repeats them)\n",
-                            self.seed, self.seed
-                        ));
+                        told = Some(format!("{SEED}{}", self.seed));
                     }
                     format!("host::number({})", draw(&mut self.rng, bound))
                 }
@@ -391,37 +442,8 @@ impl Host {
         told
     }
 
-    /// In so many milliseconds that is due.
-    fn at(&mut self, ms: u64, number: String, kind: Kind) {
-        // A time beyond what the clock can hold is one that never comes: thirty years will do.
-        let after = Duration::from_millis(ms.min(1_000_000_000_000));
-        self.timers.push(Timer { due: Instant::now() + after, number, kind });
-    }
-
-    /// Replies of the network become ready, and their time limits void.
-    fn reply(&mut self, prog: &Program, replies: Vec<(String, String)>) {
-        for (number, reply) in replies {
-            self.timers.retain(|t| t.number != number);
-            self.ready.extend(Host::answer(prog, &number, &reply));
-        }
-    }
-
-    /// Moves the replies of the timers that are due to the ready ones.
-    fn fire_due(&mut self, prog: &Program) {
-        let now = Instant::now();
-        self.timers.sort_by_key(|t| t.due);
-        while self.timers.first().is_some_and(|t| t.due <= now) {
-            let Timer { number, kind, .. } = self.timers.remove(0);
-            let reply = match kind {
-                Kind::Fires(_) => Some(format!("host::fired({})", now_ms())),
-                Kind::Limit => self.net.late(&number),
-            };
-            self.ready.extend(reply.and_then(|reply| Host::answer(prog, &number, &reply)));
-        }
-    }
-
     /// The oldest reply that is ready.
-    pub fn take_ready(&mut self, prog: &Program) -> Option<Term> {
+    fn take_ready(&mut self, prog: &Program) -> Option<Term> {
         // What has come is heard before a time limit is looked at: it came in time.
         let heard = self.net.hear();
         self.reply(prog, heard);
@@ -430,23 +452,23 @@ impl Host {
     }
 
     /// A reply of [`Host::take_ready`] that no task took: the next one again.
-    pub fn not_taken(&mut self, reply: Term) {
+    fn not_taken(&mut self, reply: Term) {
         self.ready.push_front(reply);
     }
 
     /// Whether a reply is ready.
-    pub fn has_ready(&self) -> bool {
+    fn has_ready(&self) -> bool {
         !self.ready.is_empty()
     }
 
     /// How long until the next timer or time limit is due; `None` if none is pending.
-    pub fn next_due(&self) -> Option<Duration> {
+    fn next_due(&self) -> Option<Duration> {
         let now = Instant::now();
         self.timers.iter().map(|t| t.due.saturating_duration_since(now)).min()
     }
 
     /// Whether a reply is ready, a timer is pending, or a request waits for the network.
-    pub fn busy(&self) -> bool {
+    fn busy(&self) -> bool {
         !self.ready.is_empty() || !self.timers.is_empty() || self.net.busy()
     }
 }

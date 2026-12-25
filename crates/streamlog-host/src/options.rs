@@ -43,7 +43,7 @@ impl Options {
 
     /// The device that computes bulk queries (`tabled all`, `@gpu all`): `cores`, the default, or another name that
     /// `streamlog devices` lists. One that is not there is refused at the start; one that fails later is made up
-    /// for on the CPU, with an [`Event::Note`](crate::Event::Note).
+    /// for on the CPU, with an [`Event::Note`](crate::Event::Note) if it was named here.
     pub fn device(mut self, name: impl Into<String>) -> Options {
         self.device = Some(name.into());
         self
