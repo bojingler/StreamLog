@@ -1,0 +1,208 @@
+Answer: Clone
+Answer: Eq
+Answer: PartialEq
+Answer: impl fmt::Debug for Answer
+Answer: impl fmt::Display for Answer
+Answer: struct
+Answer::fn get(&self, variable: &str) -> Option<&Value>
+Answer::fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &Value)>
+Answers: impl Iterator for Answers
+Answers: impl fmt::Debug for Answers
+Answers: struct
+Answers::fn more(&self) -> bool
+Answers::fn search(&mut self, steps: u64) -> Found
+Answers::fn steps(&self) -> u64
+Channel: Clone
+Channel: Eq
+Channel: Hash
+Channel: Ord
+Channel: PartialEq
+Channel: PartialOrd
+Channel: impl AsRef<str> for Channel
+Channel: impl PartialEq<&str> for Channel
+Channel: impl PartialEq<str> for Channel
+Channel: impl fmt::Debug for Channel
+Channel: impl fmt::Display for Channel
+Channel: struct
+Channel::fn as_str(&self) -> &str
+Error: Clone
+Error: Debug
+Error: Eq
+Error: PartialEq
+Error: enum, open
+Error: impl From<std::convert::Infallible> for Error
+Error: impl fmt::Display for Error
+Error: impl std::error::Error for Error
+Error::NoChannel(String)
+Error::NoDevice(String)
+Error::NoGrant(String)
+Error::NotReceiving(String)
+Error::Rejected(Vec<Message>)
+Error::Unreadable(String)
+Error::Unready(String)
+Error::WrongValue(String)
+Event: Clone
+Event: Debug
+Event: Eq
+Event: PartialEq
+Event: enum, open
+Event::Caught(Value)
+Event::Error(Value)
+Event::Halted(Outcome)
+Event::Input(Channel, Value)
+Event::Note(String)
+Event::Output(Channel, Value)
+Event::Paused
+Event::Stopped(Stop)
+Event::Waiting
+Events: Clone
+Events: Debug
+Events: impl Iterator for Events<'_>
+Events: struct
+Found: Clone
+Found: Debug
+Found: Eq
+Found: PartialEq
+Found: enum, open
+Found::Answer(Answer)
+Found::End
+Found::Paused
+Integer: Clone
+Integer: Eq
+Integer: Hash
+Integer: Ord
+Integer: PartialEq
+Integer: PartialOrd
+Integer: impl FromStr for Integer
+Integer: impl TryFrom<&Value> for Integer
+Integer: impl fmt::Debug for Integer
+Integer: impl fmt::Display for Integer
+Integer: struct
+Integer::fn to_i64(&self) -> Option<i64>
+Items: Clone
+Items: impl DoubleEndedIterator for Items<'_>
+Items: impl ExactSizeIterator for Items<'_>
+Items: impl Iterator for Items<'_>
+Items: impl fmt::Debug for Items<'_>
+Items: struct
+Message.column: Option<u32>
+Message.excerpt: Option<String>
+Message.file: String
+Message.line: Option<u32>
+Message.text: String
+Message: Clone
+Message: Debug
+Message: Eq
+Message: PartialEq
+Message: impl fmt::Display for Message
+Message: struct, open
+Options: Clone
+Options: Debug
+Options: impl Default for Options
+Options: struct
+Options::fn budget(self, steps: u64) -> Options
+Options::fn device(self, name: impl Into<String>) -> Options
+Options::fn eager(self, eager: bool) -> Options
+Options::fn max_pending(self, events: usize) -> Options
+Options::fn max_tasks(self, tasks: usize) -> Options
+Options::fn new() -> Options
+Options::fn on_event(self, tell: impl Fn() + Send + Sync + 'static) -> Options
+Options::fn serve(self, services: Services) -> Options
+Options::fn trace(self, all: bool) -> Options
+Options::fn workers(self, threads: usize) -> Options
+Outcome: Clone
+Outcome: Copy
+Outcome: Debug
+Outcome: Eq
+Outcome: Hash
+Outcome: PartialEq
+Outcome: enum
+Outcome::Completed
+Outcome::Deadlocked
+Program: Clone
+Program: impl std::fmt::Debug for Program
+Program: struct
+Program::fn ask(&self, query: &str) -> Result<Answers, Error>
+Program::fn construct(&self, name: &str, arguments: impl IntoIterator<Item = Value>) -> Result<Value, Error>
+Program::fn from_file(path: impl AsRef<Path>) -> Result<Program, Error>
+Program::fn from_text(text: &str, syntax: Syntax) -> Result<Program, Error>
+Program::fn prepare(&self, options: &Options) -> Result<(), Error>
+Program::fn read(&self, channel: &str, text: &str) -> Result<Value, Error>
+Program::fn read_json(&self, channel: &str, json: &str) -> Result<Value, Error>
+Program::fn start(&self, options: Options) -> Result<Run, Error>
+Program::fn to_json(&self, channel: &str, value: &Value) -> Result<String, Error>
+Program::fn warnings(&self) -> &[Message]
+Run: impl fmt::Debug for Run
+Run: struct
+Run::fn events(&self) -> Events<'_>
+Run::fn is_over(&self) -> bool
+Run::fn is_served(&self) -> bool
+Run::fn next(&self, timeout: Duration) -> Option<Event>
+Run::fn offer(&self, channel: &str, value: impl Into<Value>) -> Result<(), Error>
+Run::fn receiving(&self) -> Vec<Channel>
+Run::fn report(&self) -> String
+Run::fn resume(&self, steps: u64)
+Run::fn stop(&self)
+Services: Clone
+Services: Debug
+Services: Default
+Services: struct
+Services::fn arguments<T: Into<String>>(self, arguments: impl IntoIterator<Item = T>) -> Services
+Services::fn clock(self) -> Services
+Services::fn connect(self, address: impl Into<String>) -> Services
+Services::fn environment(self) -> Services
+Services::fn listen(self, address: impl Into<String>) -> Services
+Services::fn max_connections(self, connections: usize) -> Services
+Services::fn none() -> Services
+Services::fn random(self) -> Services
+Services::fn read(self, path: impl Into<String>) -> Services
+Services::fn seed(self, seed: u64) -> Services
+Services::fn write(self, path: impl Into<String>) -> Services
+Stop: Clone
+Stop: Debug
+Stop: Eq
+Stop: PartialEq
+Stop: enum, open
+Stop::Asked
+Stop::Fault(String)
+Stop::Limit(String)
+Syntax: Clone
+Syntax: Copy
+Syntax: Debug
+Syntax: Eq
+Syntax: PartialEq
+Syntax: enum, open
+Syntax::Formal
+Syntax::Kl1
+Value: Clone
+Value: Eq
+Value: PartialEq
+Value: impl From<&Value> for Value
+Value: impl From<&str> for Value
+Value: impl From<Integer> for Value
+Value: impl From<String> for Value
+Value: impl Hash for Value
+Value: impl Ord for Value
+Value: impl PartialOrd for Value
+Value: impl TryFrom<&Value> for String
+Value: impl fmt::Debug for Value
+Value: impl fmt::Display for Value
+Value: impl<A, B> TryFrom<&Value> for (A, B) where A: TryFrom<Value>, B: TryFrom<Value>, Error: From<A::Error> + From<B::Error>
+Value: impl<A: Into<Value>, B: Into<Value>> From<(A, B)> for Value
+Value: impl<T: Into<Value>> From<BTreeSet<T>> for Value
+Value: impl<T: Into<Value>> From<Vec<T>> for Value
+Value: impl<T> TryFrom<&Value> for BTreeSet<T> where T: TryFrom<Value> + Ord, Error: From<T::Error>
+Value: impl<T> TryFrom<&Value> for Vec<T> where T: TryFrom<Value>, Error: From<T::Error>
+Value: integers!(i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
+Value: owned! { [] Integer [] String [] i8 [] i16 [] i32 [] i64 [] i128 [] isize [] u8 [] u16 [] u32 [] u64 [] u128 [] usize [T] Vec<T> [T: Ord] BTreeSet<T> [A, B] (A, B) }
+Value: struct
+Value::fn ratio(numerator: impl Into<Integer>, denominator: impl Into<Integer>) -> Option<Value>
+Value::fn view(&self) -> View<'_>
+View: Clone
+View: Debug
+View: enum, open
+View::Constructor(&'a str, Items<'a>)
+View::Integer(Integer)
+View::Rational(Integer, Integer)
+View::Set(Items<'a>)
+View::Text(&'a str)

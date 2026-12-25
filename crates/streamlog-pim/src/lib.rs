@@ -60,6 +60,31 @@ use streamlog_harness::{Observation, Uncontrolled};
 use sync::Mutex;
 use task::{Mode, Ran, Task};
 
+/// What a run calls when the host has something to read ([`Config::on_event`]).
+#[derive(Clone)]
+pub struct Hook(pub Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hook")
+    }
+}
+
+/// Ends the waits of the host early ([`Machine::nudger`]).
+#[derive(Clone)]
+pub struct Nudger(std::sync::Weak<Shared>);
+
+impl Nudger {
+    /// The host's call of [`Machine::next_event`] that waits now, or else its next one, gives
+    /// `None` at once if there is no event, and [`Config::on_event`] is called. Nothing happens once
+    /// the machine is gone.
+    pub fn nudge(&self) {
+        if let Some(rt) = self.0.upgrade() {
+            rt.nudge();
+        }
+    }
+}
+
 /// How a run is executed.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -121,6 +146,13 @@ pub struct Config {
     /// that does not read the events. `streamlog run` sets a limit, so that a program that
     /// writes faster than its output is printed does not grow without bound.
     pub max_pending: Option<usize>,
+    /// Called when an event comes that the host has not been told of: when it is the only one
+    /// unread. A host that then reads until nothing is left misses none, and need not wait in
+    /// [`Machine::next_event`]. It is called on a thread of the run, which holds locks: it must not
+    /// wait, and not call the machine.
+    pub on_event: Option<Hook>,
+    /// The inputs are events too, `Event::Label(Label::In(..))`, each in its place among the others.
+    pub show_inputs: bool,
 }
 
 impl Config {
@@ -147,6 +179,8 @@ impl Default for Config {
             trace: false,
             collect: Some(1 << 16),
             max_pending: None,
+            on_event: None,
+            show_inputs: false,
         }
     }
 }
@@ -182,6 +216,13 @@ pub fn load(prog: &Program) -> Result<Arc<Code>, String> {
         };
         Ok(Arc::new(code::compile(prog, extensions)?))
     })
+}
+
+/// As [`load`], for a program asked a query (`streamlog_syntax::load_query`) and elaborated, whose
+/// answers [`Answers`] gives: no `ext(p)` is computed. Only the all forms of processes read them,
+/// and the one process of such a program asks the query with `once`.
+pub fn load_asked(prog: &Program) -> Result<Arc<Code>, String> {
+    streamlog_core::deep(|| Ok(Arc::new(code::compile(prog, Default::default())?)))
 }
 
 /// As [`load`], with the rules of the program (`tabled::rules`) evaluated by `evaluate`: on a
@@ -337,9 +378,15 @@ impl Machine {
     }
 
     /// The next thing the host can see: a visible label, quiescence, the outcome, or a
-    /// stop. `None` if nothing came within `timeout`.
+    /// stop. `None` if nothing came within `timeout`, or if the wait was ended ([`Machine::nudger`]).
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
         self.rt.next_event(timeout)
+    }
+
+    /// What ends a wait in [`Machine::next_event`] from another thread, for a host that waits for
+    /// something else as well.
+    pub fn nudger(&self) -> Nudger {
+        Nudger(Arc::downgrade(&self.rt))
     }
 
     /// How many events wait for the host now. A host that offers inputs before the run is
@@ -460,7 +507,7 @@ impl Machine {
     /// Ends the run from outside: the workers finish their turns and stop. Returns the
     /// diagnostic of §5, X4: whether the state was quiescent and whether an `err` label
     /// had been emitted.
-    pub fn interrupt(&mut self) -> String {
+    pub fn interrupt(&self) -> String {
         self.join();
         report::interruption_report(&self.rt)
     }
@@ -473,14 +520,14 @@ impl Machine {
 
     /// What the run did (`Config::counters`), once the workers have stopped; `None` if the
     /// run did not count. Stops the workers.
-    pub fn counters(&mut self) -> Option<counters::Counters> {
+    pub fn counters(&self) -> Option<counters::Counters> {
         self.join();
         self.rt.config.counters.then(|| lock(&self.rt.counters).clone())
     }
 
     /// The record of the run (`Config::recording`): text for `streamlog replay`, without the
     /// outcome, which the host adds. Stops the workers.
-    pub fn record(&mut self) -> String {
+    pub fn record(&self) -> String {
         self.join();
         self.rt.record()
     }
@@ -491,7 +538,7 @@ impl Machine {
         self.rt.bulk.as_ref().map(|bulk| bulk.batcher.view()).unwrap_or_default()
     }
 
-    fn join(&mut self) {
+    fn join(&self) {
         self.rt.stop_workers();
         let workers = std::mem::take(&mut *lock(&*self.workers));
         for worker in workers {
@@ -593,7 +640,7 @@ mod tests {
             let cores = streamlog_delta::ColumnEngine::new(streamlog_delta::Cpu, &code.extensions()).unwrap();
             let engine = Fails(Arc::new(cores), fails);
             let config = Config { engine: Some(Arc::new(engine)), ..Config::default() };
-            let mut machine = Machine::start(code.clone(), config);
+            let machine = Machine::start(code.clone(), config);
             assert!(matches!(machine.wait_event(), Event::Label(label) if label.to_string() == "n!2"));
             assert_eq!(machine.wait_event(), Event::Halt(streamlog_core::Outcome::Completed));
             assert_eq!(machine.device_diagnostics().len(), usize::from(fails));
@@ -610,7 +657,7 @@ mod tests {
             let prog =
                 streamlog_syntax::load(src, streamlog_syntax::Syntax::Kl1).expect("the program is read");
             let config = Config { workers: 6, ..Config::default() };
-            let mut machine = Machine::start(load(&prog).expect("the program loads"), config);
+            let machine = Machine::start(load(&prog).expect("the program loads"), config);
             assert_eq!(machine.wait_event(), Event::Halt(streamlog_core::Outcome::Completed));
             let started = lock(&*machine.workers).len();
             machine.join();

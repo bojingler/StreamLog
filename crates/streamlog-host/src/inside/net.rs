@@ -1,7 +1,7 @@
 //! TCP for the module `host` (`lib/host.kl1`; `docs/syntax.md`, *TCP*): listeners and
 //! connections, with the standard library alone. It has no way to wait for many sockets at
 //! once, so every connection has a thread that reads and one that writes, and every listener
-//! one that accepts. They bring [`News`] to the run (`crate::arrivals`), and nothing here
+//! one that accepts. They bring [`News`] to the run (`super::arrivals`), and nothing here
 //! makes the run itself wait for a socket.
 //!
 //! A link, a listener or a connection, has the number of the request that opened it. What is
@@ -9,7 +9,7 @@
 //! replies as the program reads them. The library's keeper hangs a link up when no task holds
 //! it any more ([`Net::hang_up`]).
 
-use crate::arrivals::Arrivals;
+use super::arrivals::Arrivals;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};

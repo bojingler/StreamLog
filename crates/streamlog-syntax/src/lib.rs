@@ -24,7 +24,7 @@ mod value;
 pub mod write;
 
 pub use ast::{SProgram, STerm};
-pub use files::{MODULES, PUBLIC, Public, QUERY_FILE, has_initial_process, module_source};
+pub use files::{MODULES, PUBLIC, Parsed, Public, QUERY_FILE, has_initial_process, module_source};
 pub use kl1::parse_kl1;
 pub use kl1_print::{expansion_to_kl1, program_to_kl1};
 pub use lexer::{Diag, Pos, comments};
@@ -147,21 +147,42 @@ pub fn load_with(
     query: Option<&str>,
     read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
 ) -> LoadedWith {
+    load_keeping(src, syntax, path, query, read, None)
+}
+
+/// As [`load_with`]; the files as parsed are put into `keep`, for the queries that are asked later.
+pub fn load_keeping(
+    src: &str,
+    syntax: Syntax,
+    path: Option<&Path>,
+    query: Option<&str>,
+    read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
+    keep: Option<&mut Option<Parsed>>,
+) -> LoadedWith {
     streamlog_core::deep(|| {
-        let mut load = || {
-            let (mut surface, names, vars) = files::assemble(src, syntax, path, query, read)?;
-            let rows = lower::take_rows(&mut surface);
-            let (prog, warnings) = lower::lower_with_rows(&surface, rows)
-                .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
-            let warnings = warnings.into_iter().map(|d| files::named(d, &names)).collect();
-            Ok((prog, vars, warnings))
-        };
+        let load = || lowered(files::assemble(src, syntax, path, query, read, keep)?);
         load().map_err(|first: Vec<Diag>| {
             // An error in the query is told alone: the program has none.
             let asked = first.iter().any(|d| d.file.as_deref() == Some(QUERY_FILE));
             if asked { first } else { recover::every_error(src, syntax, path, query.is_some(), read, first) }
         })
     })
+}
+
+/// The program put together from its files, lowered; with the variables of its query and the warnings.
+fn lowered((mut surface, names, vars): (ast::SProgram, Vec<String>, Vec<String>)) -> LoadedWith {
+    let rows = lower::take_rows(&mut surface);
+    let (prog, warnings) = lower::lower_with_rows(&surface, rows)
+        .map_err(|ds| ds.into_iter().map(|d| files::named(d, &names)).collect::<Vec<_>>())?;
+    Ok((prog, vars, warnings.into_iter().map(|d| files::named(d, &names)).collect()))
+}
+
+impl Parsed {
+    /// The program of these files asked a query, as [`load_query`] gives it, but the tables that are read
+    /// from files are empty: whoever has the program has their rows.
+    pub fn ask(&self, query: &str) -> LoadedWith {
+        streamlog_core::deep(|| lowered(self.asked(query)?))
+    }
 }
 
 /// What [`load_with`] gives: the program, the variables of the query and the warnings, or

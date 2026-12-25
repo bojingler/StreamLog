@@ -185,7 +185,7 @@ fn a_negated_call_whose_search_never_ends_leaves_its_task_searching() {
     let main = "main = (if nspin(1) then out⟨1⟩ . 0 else out⟨2⟩ . 0) | out⟨3⟩ . 0\n";
     let code = load(&format!("{COUNTDOWN}{main}"));
     for (workers, quantum) in CONFIGS {
-        let mut machine = Machine::start(code.clone(), config(workers, quantum));
+        let machine = Machine::start(code.clone(), config(workers, quantum));
         match machine.next_event(Duration::from_secs(10)) {
             Some(Event::Label(Label::Out(_, v))) => assert_eq!(v, Term::int(3)),
             other => panic!("{workers} workers, quantum {quantum}: {other:?}"),

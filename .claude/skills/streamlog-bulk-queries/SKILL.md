@@ -238,7 +238,7 @@ and the test suites check that. So there is nothing to check in a program's outp
 requests answered in one batch print exactly what they print one at a time. To see the
 batches, `run --batches` lists them at the end: each batch's device, its requests by
 predicate, and why it was formed (`when full`, `after the timeout`, `when the workers were
-idle`); use it to tune `--batch` and `--flush`. The test mode of the embedding API keeps
+idle`); use it to tune `--batch` and `--flush`. The test mode of the runtime (`streamlog_pim`, not promised) keeps
 the *batch record* of the specification, which names each request (`record` in `Config`,
 streamlog-embedding). `run --bulk-report` reports the evaluation of `ext(p)` at load, not
 the batches.

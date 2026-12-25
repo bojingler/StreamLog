@@ -91,8 +91,7 @@ fn a_large_all_gives_the_same_set_with_every_number_of_workers() {
 fn every_step_counts_and_idle_workers_keep_getting_parts() {
     let code = load(&words(14));
     let counted = |workers| {
-        let mut machine =
-            Machine::start(code.clone(), Config { counters: true, workers, ..Config::default() });
+        let machine = Machine::start(code.clone(), Config { counters: true, workers, ..Config::default() });
         loop {
             match machine.next_event(Duration::from_secs(60)).expect("the run ends within a minute") {
                 Event::Label(_) => {}
@@ -160,7 +159,7 @@ P₀ = (∃r:set(nat)) (∃x:nat) (r = all(x : two(x))) . out⟨r⟩ . 0
 ";
     let code = load(src);
     for workers in [2, 16] {
-        let mut machine = Machine::start(
+        let machine = Machine::start(
             code.clone(),
             Config { collect: Some(1), workers, quantum: 64, ..Config::traced() },
         );
@@ -367,7 +366,7 @@ P₀ = (∃w:list(bit)) spawn delay({}) . if target(w) then out⟨w⟩ . 0 else 
     for delay in [400, 1_500, 4_000] {
         for (workers, quantum) in [(3, 1), (3, 16), (3, 64), (3, 256), (4, 16), (8, 64)] {
             let code = load(&main(delay, 2 * workers + 2));
-            let mut machine =
+            let machine =
                 Machine::start(code, Config { collect: Some(1), workers, quantum, ..Config::traced() });
             match machine.next_event(Duration::from_secs(10)) {
                 Some(Event::Label(Label::Out(_, v))) => assert_eq!(v, expected),

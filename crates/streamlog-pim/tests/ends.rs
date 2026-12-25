@@ -142,7 +142,7 @@ P₀ = (νc:int, 4) spawn consume(c⁻, 0) . many(c⁺, 16) . 0"
 /// The record of a run: its lines in order, and the id of the first channel it allocated.
 fn recorded(src: &str, workers: usize) -> (Vec<String>, String) {
     let code = load(src);
-    let mut machine = Machine::start(
+    let machine = Machine::start(
         code,
         Config { collect: Some(1), workers, quantum: 1, recording: true, ..Config::default() },
     );

@@ -75,7 +75,7 @@ fn a_run_stopped_anywhere_gives_its_memory_back() {
         let run = |n: u64| {
             let config =
                 Config { workers: 2 + (n % 5) as usize, quantum: 1 + (n % 40) as u32, ..Config::default() };
-            let mut machine = Machine::start(code.clone(), config);
+            let machine = Machine::start(code.clone(), config);
             let _ = machine.next_event(Duration::from_millis(5 + n % 10));
             let _ = machine.interrupt();
         };

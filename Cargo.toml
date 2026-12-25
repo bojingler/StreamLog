@@ -12,12 +12,13 @@ members = [
     "crates/streamlog-psi",
     "crates/streamlog-pim",
     "crates/streamlog-gen",
+    "crates/streamlog-host",
     "crates/streamlog",
     "crates/streamlog-web",
 ]
 
 [workspace.package]
-version = "1.0.0-beta.7"
+version = "1.0.0-beta.8"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
@@ -34,6 +35,7 @@ streamlog-pim = { path = "crates/streamlog-pim" }
 streamlog-delta = { path = "crates/streamlog-delta" }
 streamlog-devices = { path = "crates/streamlog-devices" }
 streamlog-gen = { path = "crates/streamlog-gen" }
+streamlog-host = { path = "crates/streamlog-host" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -4,7 +4,7 @@
 //! what it writes.
 
 use crate::arrivals::{Arrivals, Line, Next};
-use crate::host::{Answers, HostConfig};
+use crate::host::{Answers, Served};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
@@ -228,7 +228,7 @@ pub struct Feed<'a> {
     /// inputs, the host and a request to end the run do not wait for a line.
     pub queue: Option<Arc<Arrivals>>,
     pub eager: bool,
-    pub host: Option<HostConfig>,
+    pub host: Option<Served>,
 }
 
 impl<'a> Feed<'a> {
@@ -848,7 +848,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     // stands in for a device on a batch it fails.
     let engines: Vec<std::sync::Arc<dyn streamlog_delta::Engine>> =
         config.engine.iter().cloned().chain([code.stand_in()]).collect();
-    let mut machine = streamlog_pim::Machine::start(code, config);
+    let machine = streamlog_pim::Machine::start(code, config);
     let trace = options.trace;
     let mut told = 0;
     let started = std::time::Instant::now();

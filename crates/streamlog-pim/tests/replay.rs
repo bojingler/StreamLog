@@ -34,7 +34,7 @@ fn generated(seed: u64) -> (Program, Arc<Code>) {
 /// One recorded run whose environment answers the quiescent states with `inputs`, in turn,
 /// then stays silent: the record as `streamlog run --record` writes it.
 fn record(code: &Arc<Code>, config: Config, inputs: &[i64]) -> String {
-    let mut machine = Pim::start(code.clone(), Config { recording: true, ..config });
+    let machine = Pim::start(code.clone(), Config { recording: true, ..config });
     let mut inputs = inputs.iter();
     let status = loop {
         match machine.next_event(Duration::from_secs(60)) {

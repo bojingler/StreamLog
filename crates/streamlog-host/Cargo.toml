@@ -1,0 +1,25 @@
+[package]
+name = "streamlog-host"
+description = "Run StreamLog programs from a host in Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# The host program of the Claude Code skill streamlog-embedding. It is built and linted
+# with the workspace, so that it stays in step with the interface it shows.
+[[example]]
+name = "embedding"
+path = "../../.claude/skills/streamlog-embedding/references/host.rs"
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-syntax.workspace = true
+streamlog-check.workspace = true
+streamlog-pim.workspace = true
+streamlog-delta.workspace = true
+streamlog-devices.workspace = true
+streamlog-signal.workspace = true

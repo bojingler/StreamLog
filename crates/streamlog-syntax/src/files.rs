@@ -208,6 +208,58 @@ pub(crate) struct File {
     pub(crate) src: Option<String>,
 }
 
+/// The files of a program, read and parsed: queries are asked of them without reading a file again
+/// ([`Parsed::ask`]). The rows of the tables read from files are not kept here, but in the program.
+#[derive(Clone)]
+pub struct Parsed {
+    files: Vec<File>,
+    /// The names of the files, and after them those of the files of the tables.
+    names: Vec<String>,
+}
+
+impl Parsed {
+    fn of(files: &[File], names: &[String]) -> Parsed {
+        let mut files = files.to_vec();
+        for item in files.iter_mut().flat_map(|f| &mut f.prog.items) {
+            if let SItem::Table { file_rows, .. } = item {
+                *file_rows = Default::default();
+            }
+        }
+        Parsed { files, names: names.to_vec() }
+    }
+
+    /// The program asked `query`, as [`assemble`] puts it together, with the names of its files and
+    /// the variables of the query.
+    pub(crate) fn asked(&self, query: &str) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
+        let (mut files, mut names) = (self.files.clone(), self.names.clone());
+        let vars = pose(query, names.len(), &mut files)?;
+        names.push(QUERY_FILE.to_string());
+        Ok((put_together(files, &names)?, names, vars))
+    }
+}
+
+/// Asks the program of the files `query`, which becomes their last, with the number `index` in the
+/// positions of its text; the variables whose values an answer gives.
+fn pose(query: &str, index: usize, files: &mut Vec<File>) -> Result<Vec<String>, Vec<Diag>> {
+    let kl1 = files[0].prog.kl1;
+    let syntax = if kl1 { Syntax::Kl1 } else { Syntax::Formal };
+    let context: Vec<SItem> =
+        files.iter().flat_map(|f| f.prog.items.iter().filter_map(declaration)).collect();
+    let index =
+        u32::try_from(index).map_err(|_| vec![Diag::new("a program is read from at most 2³² files")])?;
+    let asked = ask(query, syntax, index, &context).map_err(|mut d| {
+        d.file = Some(QUERY_FILE.to_string());
+        vec![d]
+    })?;
+    // The query's initial process stands in the root, where the rules want it.
+    files[0].prog.items.retain(|item| !matches!(item, SItem::Main { .. }));
+    files[0].prog.items.push(asked.main);
+    let prog = SProgram { items: asked.items, kl1, ..SProgram::default() };
+    let src = Some(query.to_string());
+    files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog, src });
+    Ok(asked.vars)
+}
+
 /// The name under which diagnostics about a query stand (`streamlog query`).
 pub const QUERY_FILE: &str = "<query>";
 
@@ -218,13 +270,15 @@ pub const QUERY_FILE: &str = "<query>";
 ///
 /// With a `query`, the program is asked it (`crate::query`): the query is read as the last
 /// file, [`QUERY_FILE`], and its initial process takes the place of the root's. The third
-/// result is then the variables whose values an answer gives.
+/// result is then the variables whose values an answer gives. The files as parsed are put into `keep`,
+/// if it is given.
 pub(crate) fn assemble(
     src: &str,
     syntax: Syntax,
     path: Option<&Path>,
     query: Option<&str>,
     read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    keep: Option<&mut Option<Parsed>>,
 ) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
     let comments = place_comments(src, &root);
@@ -239,28 +293,17 @@ pub(crate) fn assemble(
     let visited = visit(0, &mut files, &mut seen, read_file);
     let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
     visited.map_err(|d| vec![named(d, &names)])?;
-    let mut vars = Vec::new();
-    if let Some(text) = query {
-        let context: Vec<SItem> =
-            files.iter().flat_map(|f| f.prog.items.iter().filter_map(declaration)).collect();
-        let index = u32::try_from(files.len())
-            .map_err(|_| vec![Diag::new("a program is read from at most 2³² files")])?;
-        let asked = ask(text, syntax, index, &context).map_err(|mut d| {
-            d.file = Some(QUERY_FILE.to_string());
-            vec![d]
-        })?;
-        // The query's initial process stands in the root, where the rules want it.
-        files[0].prog.items.retain(|item| !matches!(item, SItem::Main { .. }));
-        files[0].prog.items.push(asked.main);
-        let prog = SProgram { items: asked.items, kl1: syntax == Syntax::Kl1, ..SProgram::default() };
-        let src = Some(text.to_string());
-        files.push(File { name: QUERY_FILE.to_string(), module: false, dir: None, prog, src });
-        vars = asked.vars;
-    }
+    let vars = match query {
+        Some(text) => pose(text, files.len(), &mut files)?,
+        None => Vec::new(),
+    };
     let mut names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
     // The files tables are read from come after the program's own, in the list of names.
     let data = load_tables(&mut files).map_err(|d| vec![named(d, &names)])?;
     names.extend(data);
+    if let Some(keep) = keep {
+        *keep = Some(Parsed::of(&files, &names));
+    }
     let mut prog = put_together(files, &names)?;
     prog.comments = comments;
     Ok((prog, names, vars))

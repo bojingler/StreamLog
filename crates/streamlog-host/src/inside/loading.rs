@@ -10,7 +10,10 @@ use std::io;
 use std::path::Path;
 use streamlog_check::elaborate;
 use streamlog_core::Program;
-use streamlog_syntax::{Diag, QUERY_FILE, Syntax, excerpt, load_with, module_source};
+use streamlog_syntax::{
+    Diag, LoadedWith, Parsed, QUERY_FILE, Syntax, excerpt, has_initial_process, load_keeping, load_with,
+    module_source,
+};
 
 /// A message about a program: where it stands, its text, and the line of the source.
 #[derive(Clone, Debug)]
@@ -82,11 +85,55 @@ fn source_of(
 /// there is one; every file is read with `read`.
 pub fn load(path: &str, query: Option<&str>, read: &mut Reader<'_>) -> Result<Loaded, Failure> {
     let src = read(Path::new(path)).map_err(|e| Failure::Unreadable(format!("{path}: {e}")))?;
-    let syntax = Syntax::of_path(path);
-    let loaded = load_with(&src, syntax, Some(Path::new(path)), query, read);
+    let loaded = load_with(&src, Syntax::of_path(path), Some(Path::new(path)), query, read);
+    checked(loaded, path, &src, query, read)
+}
+
+/// As [`load`], with the text of the root given, and with what [`ask`] needs. Messages call the root
+/// `name`; `at` is where the files it includes are looked for: without it, it can include modules of the
+/// library only. A text without an initial process gets one that does nothing: it can be asked.
+pub fn load_text(
+    name: &str,
+    src: &str,
+    syntax: Syntax,
+    at: Option<&Path>,
+) -> Result<(Loaded, Parsed), Failure> {
+    let mut kept = None;
+    // After the text, so that every place in it stays.
+    let main = match syntax {
+        _ if has_initial_process(src, syntax) => "",
+        Syntax::Formal => "\nmain = 0\n",
+        Syntax::Kl1 => "\nmain :- true.\n",
+    };
+    let text = format!("{src}{main}");
+    let loaded = load_keeping(&text, syntax, at, None, &mut from_disk, Some(&mut kept));
+    let loaded = checked(loaded, name, src, None, &mut from_disk)?;
+    Ok((loaded, kept.expect("a program that was read has its files")))
+}
+
+/// The `program` that was read from these files, asked a query: its own tables serve, and nothing is
+/// read.
+pub fn ask(program: &Program, parsed: &Parsed, query: &str) -> Result<Loaded, Failure> {
+    // Every message is about the query: the program has none.
+    let mut none = |_: &Path| Err(io::ErrorKind::NotFound.into());
+    let mut loaded = checked(parsed.ask(query), "", "", Some(query), &mut none)?;
+    for (name, rows) in &program.tables {
+        loaded.program.tables.insert(name.clone(), rows.clone());
+    }
+    Ok(loaded)
+}
+
+/// Checks and elaborates what the reader made of the program whose root is `path`, with the text `src`.
+fn checked(
+    loaded: LoadedWith,
+    path: &str,
+    src: &str,
+    query: Option<&str>,
+    read: &mut Reader<'_>,
+) -> Result<Loaded, Failure> {
     let message = |d: &Diag, read: &mut dyn FnMut(&Path) -> io::Result<String>| {
         let file = d.file.clone().unwrap_or_default();
-        let source = d.pos.and_then(|pos| excerpt(&source_of(&file, &src, query, read)?, pos.line, pos.col));
+        let source = d.pos.and_then(|pos| excerpt(&source_of(&file, src, query, read)?, pos.line, pos.col));
         Message {
             file: if file.is_empty() { path.to_string() } else { file },
             line: d.pos.map(|p| p.line),
@@ -111,7 +158,7 @@ pub fn load(path: &str, query: Option<&str>, read: &mut Reader<'_>) -> Result<Lo
                 // it names, with the line where that begins.
                 Some(spot) => {
                     let file = if spot.file.is_empty() { path.to_string() } else { spot.file.clone() };
-                    let source = source_of(&spot.file, &src, query, read)
+                    let source = source_of(&spot.file, src, query, read)
                         .and_then(|text| excerpt(&text, spot.line, spot.col));
                     Message { file, line: Some(spot.line), col: Some(spot.col), text: e.to_string(), source }
                 }

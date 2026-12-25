@@ -298,6 +298,8 @@ struct Events {
     /// some: only they are woken, since that costs more than all the rest of an event.
     awaited: usize,
     held_up: usize,
+    /// The host is to look at something else ([`Shared::nudge`]).
+    nudged: bool,
 }
 
 pub struct Shared {
@@ -1485,7 +1487,28 @@ impl Shared {
     fn report(&self, event: Event) {
         let mut events = lock(&self.events);
         self.show(&mut events, event);
+        let first = events.pending.len() == 1;
         self.shown(events);
+        self.tell(first);
+    }
+
+    /// Calls the hook of the host, if this event is the `first` one that waits for it.
+    fn tell(&self, first: bool) {
+        if let Some(hook) = self.config.on_event.as_ref().filter(|_| first) {
+            (hook.0)();
+        }
+    }
+
+    /// Ends the wait of [`Shared::next_event`], the one going on or the next.
+    pub fn nudge(&self) {
+        let mut events = lock(&self.events);
+        events.nudged = true;
+        let (wake, first) = (events.awaited > 0, events.pending.is_empty());
+        drop(events);
+        if wake {
+            self.events_ready.notify_all();
+        }
+        self.tell(first);
     }
 
     /// An event for the host.
@@ -1698,10 +1721,12 @@ impl Shared {
         if matches!(label, Label::Err(_)) {
             lock(&self.census).errors = true;
         }
+        let shown = self.config.show_inputs || !matches!(label, Label::In(..));
         let mut events = lock(&self.events);
-        if !matches!(label, Label::In(..)) {
+        if shown {
             self.show(&mut events, Event::Label(label.clone()));
         }
+        let first = shown && events.pending.len() == 1;
         if self.config.recording {
             events.by.push(who.id());
         }
@@ -1709,6 +1734,12 @@ impl Shared {
         // Kept only when asked (`Config::trace`) or recorded: a long run keeps no labels.
         if self.config.trace || self.config.recording {
             events.trace.push(label);
+        }
+        // Told before the wait below, which ends only when the host reads.
+        if first && self.config.on_event.is_some() {
+            self.shown(events);
+            self.tell(true);
+            events = lock(&self.events);
         }
         // Backpressure: an output waits while the host has too many unread ones. It holds
         // no other lock here, and a stop ends the wait.
@@ -1833,6 +1864,9 @@ impl Shared {
         loop {
             if let Some(event) = self.taken(&mut events) {
                 return Some(event);
+            }
+            if std::mem::take(&mut events.nudged) {
+                return None;
             }
             let now = Instant::now();
             if now >= deadline {

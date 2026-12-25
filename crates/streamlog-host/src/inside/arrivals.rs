@@ -2,10 +2,10 @@
 //! network, each brought by threads of their own, in one place, so that a run that waits for
 //! either wakes as soon as one of them comes.
 
-use crate::net::News;
+use super::net::News;
 use std::collections::VecDeque;
 use std::io::{self, BufRead};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How many lines of standard input are read before the run has asked for them.
@@ -24,6 +24,8 @@ struct State {
 /// What has arrived and was not yet taken.
 #[derive(Default)]
 pub struct Arrivals {
+    /// Called when the network has news, for a run that does not wait here.
+    pub on_news: OnceLock<Box<dyn Fn() + Send + Sync>>,
     state: Mutex<State>,
     /// Something arrived.
     came: Condvar,
@@ -101,6 +103,9 @@ impl Arrivals {
         let mut state = self.state();
         state.news.push_back(news);
         self.arrived(state);
+        if let Some(tell) = self.on_news.get() {
+            tell();
+        }
     }
 
     /// Something has arrived.

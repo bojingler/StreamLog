@@ -81,7 +81,6 @@
 //! differs, and 69 if this machine does not have it. `bench` measures inference rates
 //! (see [`bench`]); it checks the counts it reports and asserts nothing about speed.
 
-mod arrivals;
 mod bench;
 mod conform;
 mod expect;
@@ -89,9 +88,7 @@ mod explain;
 mod explore;
 mod host;
 mod json;
-mod loading;
 mod mcp;
-mod net;
 mod plan;
 mod query;
 mod replay;
@@ -107,6 +104,7 @@ use std::time::Duration;
 
 use loading::Failure;
 use streamlog_core::{Program, Style, expansion_to_string, program_to_string};
+use streamlog_host::inside::{arrivals, loading, net};
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::Schedule;
 use streamlog_syntax::{expansion_to_kl1, program_to_kl1};

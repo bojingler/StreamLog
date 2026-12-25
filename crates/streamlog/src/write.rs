@@ -49,8 +49,10 @@ impl Spec {
     /// The input of a run from standard input, as the options say, and the host of a
     /// program that includes the module `host`.
     pub fn feed(&self, prog: &streamlog_core::Program) -> crate::runs::Feed<'static> {
-        let host = prog.ext_payload(&crate::host::out_channel()).is_some().then(|| crate::host::HostConfig {
+        let granted = || crate::host::HostConfig {
             args: self.args.clone(),
+            clock: true,
+            random: true,
             allow_env: self.allow_env,
             seed: self.seed,
             read: self.read.clone(),
@@ -58,8 +60,9 @@ impl Spec {
             listen: self.listen.clone(),
             connect: self.connect.clone(),
             max_connections: self.max_connections,
-            test: None,
-        });
+        };
+        let includes = prog.ext_payload(&crate::host::out_channel()).is_some();
+        let host = includes.then(|| crate::host::Served::Machine(granted()));
         // Standard input on a thread of its own, so that eager inputs, the host and a request
         // to end the run do not wait for a line; the iterator of lines is empty.
         crate::runs::Feed {

@@ -235,7 +235,7 @@ impl Subject {
 
     /// One run on the parallel runtime, up to `most` events: what it showed and how it ended.
     pub fn runtime(&self, config: Config, most: usize) -> Result<(Vec<Label>, Ending), String> {
-        let mut machine = streamlog_pim::Machine::start(self.code.clone(), Config { trace: true, ..config });
+        let machine = streamlog_pim::Machine::start(self.code.clone(), Config { trace: true, ..config });
         let mut inputs = self.inputs.iter();
         let mut left = most;
         let started = Instant::now();

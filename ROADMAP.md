@@ -588,7 +588,8 @@ None of this changes the language. In this order:
    work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
    first of them (README, *Speed*); each further one is timed when it is built.
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
-4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
+4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
+   with what its first users find, and is frozen with `1.0.0`. The command line moves onto it as far as it can.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
@@ -966,6 +967,13 @@ user and, where it reached the language, by specification v0.11:
     for each push to the main branch. JSON is an encoding of its own beside the written form of
     values: a list stays an array there. When the rest of the plan after the first beta is done, the
     optimizations for each platform follow within the period; they were placed after 1.0 before.
+45. **The interface for hosts in Rust**, decided by the owner on 2026-12-25. One crate, `streamlog-host`, has a promise, by semantic versioning
+    from `1.0.0` on; the others are the inside. `Program`, `Options`, `Run` and `Answers` carry it. A value is closed, with
+    doors: Rust's own types, text, JSON, and a look inside. Events, stops, views and errors may get further cases, and the outcomes
+    may not, since the specification closes them. A host waits with `next(timeout)`, or is called (`on_event`); no library for
+    asynchronous programs is chosen. The services of the module `host` belong to the crate and are denied until they are granted by
+    name. A file lists the whole interface, and a test holds the crate to it. After 1.0 come the C interface and bindings
+    for other languages on top of it, built-ins defined in Rust, and programs that share one set of tables.
 
 ## Standing work
 

@@ -19,7 +19,7 @@
 //!   lines left out. Its server is called over TCP as the guide shows.
 //!
 //! The host program of the skill streamlog-embedding is built and linted with the
-//! workspace as the example `embedding` of this crate.
+//! workspace as the example `embedding` of `streamlog-host`.
 
 mod sockets;
 

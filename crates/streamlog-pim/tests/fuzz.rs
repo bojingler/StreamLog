@@ -94,7 +94,7 @@ fn run_accepted(prog: &Program, seed: u64) -> Result<Option<bool>, String> {
             max_tasks: 10_000,
             ..Config::traced()
         };
-        let mut machine = Pim::start(code, config);
+        let machine = Pim::start(code, config);
         let deadline = Instant::now() + Duration::from_millis(300);
         let mut labels = 0;
         let ending = loop {

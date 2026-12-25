@@ -78,7 +78,8 @@ answers of every module of the library are. The parts of the first sentence, and
 - which of several admissible traces a run shows;
 - speed, memory use, and the device that computes a query;
 - the text of reports on standard error;
-- the interface for hosts in Rust ([Embedding](#embedding)), which is frozen with 1.0.0;
+- the interface for hosts in Rust, the crate `streamlog-host` ([Embedding](#embedding)), until `1.0.0`: from then on it is promised by
+  semantic versioning, and everything in the other crates stays unpromised;
 - the helpers of the library: a name of a module that [The standard library](#the-standard-library)
   does not list.
 
@@ -301,7 +302,7 @@ Notes.
   call of `not`), and the four words are aggregates only right after `t =` and before `{`. The
   checker accepts and rejects them as the specification says (0.2.23), the reference machine
   runs them (`streamlog ref run`, 0.2.24), and so does the parallel runtime (`streamlog run`,
-  `streamlog query`, the embedding API; 0.2.25): a negated call or an aggregate whose search
+  `streamlog query`, a host in Rust; 0.2.25): a negated call or an aggregate whose search
   never ends leaves its task searching. A `tabled all` over a predicate that only v0.12 makes
   eligible runs on both machines (the parallel runtime since 0.2.26: it computes `ext(p)(V̄)`
   when the query first asks, at the values of the relation positions, and keeps it while some
@@ -838,7 +839,7 @@ main :- (out ! 1 | out ! 2), out ! 3.
   component opens one level, and so does each implicit variable of a KL1 clause. A deeper
   program is refused with a diagnostic (status 65). List notation and a set value open one level
   however many elements they have, and `cons(1, cons(2, …))` one for each. Values have no such bound:
-  those built at run time, those a host offers through the embedding API, and since 0.4.18 those of an
+  those built at run time, those a host in Rust offers, and since 0.4.18 those of an
   input line are as deep as memory allows, so a list of any length that a run has written can be read.
 
 ### Limits
@@ -1282,13 +1283,8 @@ syntax spells every KL1 name, and keeps the capitalised names of KL1 variables. 
 needs no printing: each file is read in its own syntax, so a KL1 file may include a formal
 file that declares `Red`; it cannot name `Red` itself, since there `Red` is a variable.
 
-**Embedding.** `streamlog_syntax::load_file(path)` reads a program from its root file and
-resolves its includes; `load_in(text, syntax, Some(path))` does the same for text that
-comes from that file. `load_formal`, `load_kl1` and `load_in(…, None)` take text without a
-file: they resolve modules of the library, and refuse a file's include line with a pointer
-to `load_file`. `parse_formal` and `parse_kl1` resolve nothing and refuse every include line.
-A diagnostic about an included file carries its name in `Diag::file`; `Diag::located(root)`
-prints it with the file in front.
+**In a host.** `Program::from_file` of the crate `streamlog-host` ([Embedding](#embedding)) resolves the include lines of a
+file; `Program::from_text` takes a text without a file, which may include modules of the library and no files.
 
 ## Tables read from files
 
@@ -2805,88 +2801,67 @@ process. Within these:
 
 ### Embedding
 
-A Rust host uses the runtime without the line protocol, through `streamlog_pim::Machine`:
+A host in Rust runs programs with the crate **`streamlog-host`** (`crates/streamlog-host`, since `1.0.0-beta.8`), without the line
+protocol. The pages of the crate say everything, with examples that are tested: `cargo doc -p streamlog-host --open`.
 
-| Call | Meaning |
+| Type | What it does |
 | --- | --- |
-| `streamlog_syntax::load_file(path)` | Reads a program from its root file, with the files and library modules it includes, and its warnings (*Included files*); `load_formal` and `load_kl1` read text without a file |
-| `streamlog_syntax::load_query(src, syntax, path, query)` | The program asked a query (*Queries*), and the names of the query's variables; elaborate it, compile it with `streamlog_pim::load`, and give the code to `streamlog_pim::Answers::new` |
-| `Answers::next(steps)` | The next answer, as the values of the variables in order (`Next::Answer`), `Next::Exhausted`, or `Next::Paused` when the steps given ran out; `more()` says whether the search has an alternative left |
-| `streamlog_syntax::excerpt(src, line, col)` | The line of the source with a mark under the column, as the command line shows a message (*Diagnostics*); `program.sources.spot_at(&e.place, e.at.as_ref())` gives where a checker message stands (`e.at` names the node of a body it is about, if any), `program.sources.spot(place)` where a place begins |
-| `streamlog_check::elaborate(&mut program)` | Checks a program and expands its operator notation into the program that runs (*Operators and lists*); diagnostics as `check_program` gives them. `check_program` alone also accepts a program with notation, by elaborating a copy |
-| `streamlog_pim::load(&program)` | Compiles a well-typed program; `ext(p)` is computed on the CPU. A program still written with notation is elaborated first |
-| `streamlog_pim::load_with(&program, evaluate)` | The same, with the rules of the program evaluated by `evaluate`: on a device, with `streamlog_devices::extensions(name, rules)` |
-| `Machine::start(code, config)` | Starts a run under the machine's own scheduler |
-| `wait_event()` | The next visible label `c!v` or `err(e)`, a notice that the state has become quiescent, the outcome, or a stop. Waits for it without limit; after the outcome or a stop nothing more comes |
-| `next_event(timeout)` | The same, or nothing if no event came within the timeout |
-| `event_soon()` | Whether there is an event, or one comes within some microseconds: if not, a host that collects what it passes on can pass it on now, before it waits |
-| `receiving()` | The environment channels on which a task is receiving |
-| `offer(c, v)` | The input `c?v`. Refused, with nothing changed, unless a task is receiving on `c` and `v` is a value of its payload type |
-| `offer_if_receiving(c, v)` | The same for a host that offers inputs while the run goes on (since 0.4.16): `Ok(false)`, with nothing changed, if no task is receiving on `c` at that moment, although `receiving()` may have named it just before |
-| `inspect(φ)` | The store entry of a future bound by the `ν` prefix of the initial process |
-| `deadlock_report()` | The deadlock diagnostic, after the outcome `δ` |
-| `interrupt()` | Ends the run from outside and says whether it was waiting |
-| `device_diagnostics()` | What a device failed on, if a batch had to be evaluated on `cpu` instead |
-| `test_log()` | Test mode: the batch record and the test event sequence of §5.1, if the configuration asked for them |
-| `resume(n)`, `set_budget(n)`, `hold()`, `budget_left()` | For a run with a budget (`Config::budget`): `Event::Paused` comes when the budget is spent, with every task held at a safe point; `resume` adds `n` transitions, `set_budget` sets the budget to exactly `n`, `hold` pauses the run at its next safe points whatever is left, and `budget_left` says what is |
-| `streamlog_syntax::load_with(src, syntax, path, query, read)` | As `load_in` (and `load_query` with a query), with every included file read by `read`, and the warnings |
-| `streamlog_syntax::item_spans(src, syntax)` | The items of one file: kind, name, and where each begins and ends |
+| `Program` | `from_file(path)` and `from_text(text, syntax)` read and check a program, or give the messages of the checker, each with its place and excerpt. `start(options)` runs it, `ask(query)` asks it a query (*Queries*). `read`, `read_json` and `to_json` read and write a value at the type of an environment channel, `construct` applies a constructor. `prepare(options)` compiles ahead of the first start |
+| `Options` | `workers`, `device`, `max_tasks`, `max_pending`, `budget`, `trace`, `eager`, `serve`, `on_event`. What is not given is the default of `streamlog run` |
+| `Run` | `next(timeout)` gives the next event, `events()` all of them until the run is over. `offer(channel, value)` gives an input, `receiving()` says which channels take one now. `stop()`, `resume(steps)`, `report()`, `is_served()`, `is_over()` |
+| `Event` | `Output(channel, value)`; `Error(value)` and `Caught(value)`; `Waiting`: nothing moves without an input; `Halted(outcome)`; `Stopped(why)`; `Paused` with a budget, `Input` with `trace`, and `Note` |
+| `Answers` | The answers to a query, as an iterator. `search(steps)` looks for the next one for so many steps at most |
+| `Value` | From and into `i64`, `String`, `Vec<T>` for lists, `BTreeSet<T>` for sets, `(A, B)` for `pair`; `view()` looks into any other |
+| `Services` | What a program that includes the module `host` gets: `clock`, `random` or `seed`, `arguments`, `environment`, `read`, `write`, `listen`, `connect`. All is denied until it is granted, the clock and random numbers too |
+| `Error` | Why something was refused |
 
-A host that wants the memory limit of the command line installs the allocator of
-`streamlog_memory` (`#[global_allocator] static MEMORY: streamlog_memory::Counting =
-streamlog_memory::Counting;`) and calls `streamlog_memory::set_limit(Some(bytes))`: a run
-then ends with `Event::Stopped(Stop::Resource(_))` when the memory in use passes seven
-eighths of the limit (or the point set with `set_soft_limit`), and an allocation that
-would pass the limit fails, which aborts the process unless `exit_at_limit` asked for an
-exit instead. The limit belongs to the process, not to one machine. Without the allocator,
-nothing is counted.
+```rust
+use streamlog_host::{Event, Options, Program};
 
-The passes over a program recurse once per level of its nesting. `load_formal`,
-`load_kl1`, `parse_value`, `check_program`, `elaborate`, `streamlog_pim::load`,
-`program_to_string` and `program_to_kl1` run on a stack of their own that holds the deepest program the parsers
-accept (`streamlog_core::deep`, 256 MiB of address space), so they work on any thread. A
-`Program` can be dropped on any thread. `load_with` and the reference machine
-(`streamlog_psi`, which takes an elaborated program) run on the caller's stack: for a program near the nesting limit, call them
-inside `streamlog_core::deep`. Terms built at run time, and values offered with `offer`, are
-walked without recursion everywhere.
+let program = Program::from_file("sum.kl1")?;
+let run = program.start(Options::new().workers(8))?;
+let mut inputs = [5, 6, 7].into_iter();
+for event in run.events() {
+    match event {
+        Event::Output(channel, value) => println!("{channel}: {value}"),
+        Event::Waiting => match inputs.next() {
+            Some(n) => run.offer("line", n)?,
+            None => run.stop(),
+        },
+        _ => {}
+    }
+}
+```
 
-`Config` says how a run is executed: `workers`, `quantum`, `max_tasks`; `jitter`, a seed
-that makes every turn a random length up to the quantum; and for bulk queries `batch` (a
-`Policy` of size and timeout, or `None` for no batches: `@gpu all` is then evaluated at its
-own transition), `engine` (the evaluator of the batches, from
-`streamlog_devices::engine(name, &code.extensions(), code.instances())`; without one, `cores`),
-`record` (a log for the batch record of the test mode), and `budget`: the transitions the
-run may take before it pauses (`Event::Paused`), steps of pure searches included. A worker
-takes the transitions of a turn from the budget before the turn and gives back what it did
-not use, so a run takes exactly its budget; with a budget no search hands parts to other
-workers, so that every step is counted in its own task's turn.
+- **Every way of waiting.** A host that has nothing else to do loops over `events()`; one that has calls `next` with a time. One with
+  a loop of its own, asynchronous for example, gives `on_event` a function that wakes this loop, and then calls `next` without
+  waiting until it gives nothing. No library is chosen for it. Threads may share a `Run`: one reads, another offers.
+- **An input is taken when a task receives.** `offer` refuses it otherwise, with `Error::NotReceiving`, and nothing changes. It need not
+  wait for `Waiting`, but then it must be ready to be refused: a task that `receiving()` has just named may have been removed with its
+  group.
+- **`Waiting` with a timer running.** `is_served()` says whether a timer or the network can move the run on by itself. A host that has no
+  more inputs waits on in that case, and otherwise ends the run.
+- **A program is compiled at its first start**, once for each device, whatever the number of runs. The relations of its bulk
+  queries are computed then, on the device that the options name.
+- **`ask` reads no file.** The query is asked of the program as it was read. A program without an initial process can be asked, and only
+  `start` refuses it. A search without an end is bounded with `search(steps)`.
 
-Three fields concern long runs (since 0.3.36). `trace` keeps every visible label for
-`Machine::trace()`; it is off by default, so `trace()` is empty unless it is set
-(`Config::traced()` is the default with it), and a run that is not checked against a trace
-does not grow by its labels. A recorded run (`recording`) keeps them in any case.
-`collect` reclaims the futures and channels that nothing can reach any more: when the table
-of them has doubled since the last collection, and grown by at least this many (default
-65,536), every worker ends its turn at its next safe point and one of them frees what no
-task, queued message or future value reaches; the number of a freed resource goes to the
-next one allocated. `None` never collects, `Some(0)` collects at every allocation (for
-tests); recorded runs and the controlled harness never collect. A task keeps every cell of
-its store until a call in tail position at the bottom of the task starts it afresh, so a
-name it no longer uses can stay reachable until then. By the same field a pure search gives
-back, while it runs, the frames of its clauses that nothing can reach any more: when it has
-grown to four times `collect` cells, and again when it has grown by three times what was left, or
-later where most of it is needed (a recursion that has still to go on at every level, a choice
-point at every step). This happens in every kind of run and changes neither an answer nor
-their order nor the count of transitions; with `None` a search keeps its frames until it
-backtracks or ends. `max_pending` bounds the outputs the
-host has not yet taken with `next_event` or `wait_event`: a task at an output waits while
-more are pending. `None` (the default) sets no bound; `streamlog run` sets 65,536, so a
-program that writes faster than its output is printed waits instead of filling memory.
-`Machine::resources_live()` gives the live futures and channels, the size of their table,
-the collections made and the resources freed.
+**What is promised.** `streamlog-host` alone is the interface for hosts. From `1.0.0` on it follows semantic versioning; until then a
+beta may change it, and the CHANGELOG says so. `crates/streamlog-host/interface.txt` lists all of it, and a test holds the crate
+to the list. The other crates are the inside of StreamLog and may change with every version, and so may what the
+module `inside` of this crate gives to the command line.
 
-The controlled harness of §5.1 is `streamlog_pim::ControlledRun`. Its `Batching` says how
-the requests of `@gpu all` are grouped: `Separate` (every request in a batch of its own),
-`Shared(set)` (the named requests are held until all of them are staged and are then
-evaluated as one batch), `Unforced(policy)` (nothing is forced: the flush conditions fire
-by themselves) or `Off`.
+**A limit on memory** belongs to the process and not to a run, so it is not among the options. A host that wants that of the
+command line installs the allocator of `streamlog_memory` (`#[global_allocator] static MEMORY: streamlog_memory::Counting =
+streamlog_memory::Counting;`) and calls `streamlog_memory::set_limit(Some(bytes))`: a run then ends with `Stopped(Stop::Limit(_))` when
+the memory in use passes seven eighths of the limit (or the point set with `set_soft_limit`), and an allocation that would pass the
+limit fails, which aborts the process unless `exit_at_limit` asked for an exit instead. Like all other crates, this one is not
+promised.
+
+**Below the interface**, for the tests and tools of this repository: `streamlog_syntax::load_file` and its relatives read a program,
+`streamlog_check::elaborate` checks it and expands its notation, `streamlog_pim::load` compiles it, and `streamlog_pim::Machine` runs it under
+a `Config`, which also has what only tests set (`jitter`, `record`, `recording`). `streamlog_pim::ControlledRun` is the controlled
+harness of §5.1, whose `Batching` says how the requests of `@gpu all` are grouped. Their source describes them. The passes
+over a program recurse once per level of its nesting; those named here run on a stack of their own that holds the deepest program the
+parsers accept (`streamlog_core::deep`), except `load_with` and the reference machine. Values are walked without recursion
+everywhere, whatever their depth.

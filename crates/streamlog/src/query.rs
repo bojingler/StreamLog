@@ -46,7 +46,7 @@ struct Asked {
 /// Loads the program at `path` asked `query`; on failure the diagnostics have been printed.
 fn ask(path: &str, query: &str) -> Result<Asked, ExitCode> {
     let (prog, vars) = load_source(path, Some(query), false)?;
-    let code = streamlog_pim::load(&prog).map_err(|e| {
+    let code = streamlog_pim::load_asked(&prog).map_err(|e| {
         eprintln!("streamlog: {path}: {e}");
         ExitCode::from(EX_REJECTED)
     })?;

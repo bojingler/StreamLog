@@ -78,7 +78,7 @@ fn pim_run_replayed(
     inputs: usize,
     what: &str,
 ) -> (Vec<Label>, Ending) {
-    let mut machine = Pim::start(code.clone(), Config { recording: true, ..config });
+    let machine = Pim::start(code.clone(), Config { recording: true, ..config });
     let (trace, ending) = pim_events(&machine, inputs, what);
     let errors = trace.iter().any(|l| matches!(l, Label::Err(_)));
     let status = match ending {
@@ -123,7 +123,7 @@ fn pim_events(machine: &Pim, inputs: usize, what: &str) -> (Vec<Label>, Ending) 
 /// a signal ends one: its record, and whether it was cut off.
 fn pim_cut(code: &Arc<Code>, config: Config, inputs: usize, budget: u64, what: &str) -> (String, bool) {
     let config = Config { recording: true, budget: Some(budget), ..config };
-    let mut machine = Pim::start(code.clone(), config);
+    let machine = Pim::start(code.clone(), config);
     let (mut left, mut value) = (inputs, 40);
     let status = loop {
         match machine.next_event(WATCHDOG) {

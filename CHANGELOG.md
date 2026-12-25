@@ -16,6 +16,32 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### Added
+
+- **`streamlog-host`, the crate for hosts in Rust.** Until now a host worked with five crates that show the inside of StreamLog and change
+  with every optimization. Now there is one crate with a small interface: `Program` reads and checks a program from a file or a text, `start`
+  runs it, `Run` gives its events and takes its inputs, and `ask` gives the answers to a query. Values are made from Rust's own
+  types and turned into them, and are read and written as text and as JSON. `docs/syntax.md`, *Embedding*, has the table and the rules, and the
+  pages of the crate an example for every step.
+  - *The module `host` works in an embedded program*: `Options::serve` grants the clock, random numbers, arguments, environment
+    variables, files and addresses, each by name. What is not granted is answered with `"not allowed"`.
+  - *Any way of waiting*: a loop over the events, a wait with a limit, or a function that the run calls when there is something to read, for a host
+    with a loop of its own. Threads may share a run.
+  - *A query reads no file*: the program is asked as it was read, and its tables are shared and not read again. A file with facts and
+    rules alone, without an initial process, can be asked, and not started.
+  - From `1.0.0` on this crate follows semantic versioning; in the beta it may still change. `crates/streamlog-host/interface.txt` lists
+    all of it, and a test compares.
+
+### Changed
+
+- **For hosts in Rust that use `streamlog-pim` and its neighbours**: these crates are the inside from now on, and nothing in them is
+  promised. The skill `streamlog-embedding` shows the new way, and a host that stays with the old one still compiles.
+
+### Faster
+
+- **`streamlog query` computes no relation in advance.** Only the bulk queries of processes read `ext(p)`, and a query has none, but the
+  program was compiled as if it had. Now it does not wait for them.
+
 ## [1.0.0-beta.7] - 2026-12-25
 
 The fourth published beta, with the pushes `1.0.0-beta.6` and `1.0.0-beta.7`. **Nothing changes in the language**: every program

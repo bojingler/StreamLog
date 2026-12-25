@@ -25,7 +25,7 @@
 //! if a line looks like one of these and is none, says nothing, or stands where it has no effect
 //! ([`unread`]).
 
-use crate::host::HostConfig;
+use crate::host::Served;
 use crate::runs::{self, Captured, PimOptions, RunOptions};
 use crate::test_host::{LINES, TestHost};
 use crate::{EX_NOINPUT, EX_UNAVAILABLE};
@@ -524,7 +524,7 @@ fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut 
     };
     // Every run has the lines of input and a host of its own, which is looked at when it ends.
     let feed = |host: &Option<Arc<Mutex<TestHost>>>| runs::Feed {
-        host: host.clone().map(|test| HostConfig { test: Some(test), ..HostConfig::default() }),
+        host: host.clone().map(Served::Test),
         ..runs::Feed::lines(Box::new(input.iter().cloned()))
     };
     let own = || host.clone().map(|host| Arc::new(Mutex::new(host)));

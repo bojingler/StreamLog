@@ -33,7 +33,7 @@ const CHURN: &str = "
 /// after a run of `transitions` of `CHURN`.
 fn churn(workers: usize, collect: Option<usize>, transitions: u64) -> [u64; 4] {
     let config = Config { workers, budget: Some(transitions), batch: None, collect, ..Config::default() };
-    let mut machine = Machine::start(code(CHURN), config);
+    let machine = Machine::start(code(CHURN), config);
     match machine.next_event(WATCH).expect("an event within a minute") {
         Event::Paused => {}
         other => panic!("{other:?}"),
@@ -112,7 +112,7 @@ fn what_settling_visits_does_not_grow_with_the_run() {
     for workers in [1, 4] {
         let config =
             Config { workers, budget: Some(200_000), batch: None, collect: None, ..Config::default() };
-        let mut machine = Machine::start(code(SERVE), config);
+        let machine = Machine::start(code(SERVE), config);
         assert!(matches!(machine.next_event(WATCH), Some(Event::Paused)));
         let [live, ..] = machine.resources_live();
         let noted = machine.resources_noted();

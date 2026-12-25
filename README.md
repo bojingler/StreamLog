@@ -93,7 +93,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.7`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.8`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
@@ -449,6 +449,13 @@ to renaming (`docs/syntax.md`, *Tests* and *Every interleaving*). `query` asks a
 and prints their answers (*Queries*). [`examples/`](examples/README.md) holds the classic programs, each with its
 trace.
 
+### In a program in Rust
+
+The crate `streamlog-host` runs a program inside another one: it hands over what the program sends, takes the inputs, and gives the
+answers to queries. Clock, files and network are open to the program only as far as the host grants them.
+[`docs/syntax.md`](docs/syntax.md#embedding) has the overview, and `cargo doc -p streamlog-host --open` every type with an example. It is
+not on crates.io: depend on a clone of this repository.
+
 ### In the browser
 
 [`web/`](web/) is a page that checks a program, runs it on the reference machine and
@@ -592,6 +599,7 @@ the same commit as what they describe.
 | `crates/streamlog-pim` | The parallel runtime: compiled programs, tasks, scheduler, wake protocol, test mode |
 | `crates/streamlog-delta` | The bulk engine: batcher, device contract, the `cpu` and `cores` devices, kernels, `ext(p)` on a device, device conformance tests |
 | `crates/streamlog-devices` | The GPU devices (Metal, OpenCL, CUDA), `xpu`, and the pool of threads of `cores` |
+| `crates/streamlog-host` | **The interface for hosts in Rust**, the one crate that is meant for others: programs, runs, values, queries, and the services of the module `host` |
 | `crates/streamlog` | The command line |
 | `crates/streamlog-web` | The checker and the reference machine for the browser, as `check`, `ref run` and `ref explore` give them |
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
