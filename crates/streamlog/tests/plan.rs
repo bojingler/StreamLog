@@ -104,6 +104,32 @@ cores: 4 components, 10 rounds, 15 rows derived, 17 inferences"
     );
 }
 
+/// A recursion that keeps an argument and reaches few of all pairs: 400 rings of ten nodes.
+#[test]
+fn the_plan_says_that_a_recursion_is_evaluated_for_each_value() {
+    let d = dir("values");
+    let edges: String = (0..4000).map(|i| format!("{i}\t{}\n", i / 10 * 10 + (i + 1) % 10)).collect();
+    std::fs::write(d.join("edges.tsv"), edges).unwrap();
+    for (rule, which) in [("p(X, Y), e(Y, Z)", "first"), ("e(X, Y), p(Y, Z)", "second")] {
+        let src = format!(
+            ":- table e(-int, -int) from \"edges.tsv\".\n:- pred p(-int, -int).\np(X, Y) :- e(X, Y).\n\
+             p(X, Z) :- {rule}.\n:- ext n : ch(int).\n\
+             main :- S = @gpu all(Y : p(7, Y)), once set::card(S, N), n ! N.\n"
+        );
+        std::fs::write(d.join("rings.kl1"), src).unwrap();
+        let (status, out, err) = run(&d, &["plan", "rings.kl1", "p(X, Y)"]);
+        assert_eq!((status, err.as_str()), (Some(0), ""));
+        let said = format!(
+            "\n  for each value: after the first round, all others for one value of the {which} argument after the \
+             other, on the host; 4000 values have rows;"
+        );
+        assert!(out.contains(&said), "{out}");
+        assert!(untimed(&out).contains("\n  round 10: p +4000 (40000); 4000 inferences\n"), "{out}");
+        assert!(untimed(&out).contains("\n  round 11: p +0 (40000); 4000 inferences\n"), "{out}");
+        assert_eq!(run(&d, &["run", "rings.kl1"]).1, "n!10\n");
+    }
+}
+
 #[test]
 fn a_run_reports_the_evaluation_at_load_on_standard_error() {
     let d = dir("run");

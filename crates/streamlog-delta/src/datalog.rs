@@ -68,6 +68,7 @@
 //! ([`Journey`]): between two rounds it is its relations and their last deltas, which are
 //! the same rows on every device.
 
+use crate::apart::{Steps, for_each_value, sampled};
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
@@ -218,6 +219,9 @@ pub enum Dense {
     /// From the second round on, whenever the component has the form and at most `DENSE_MAX`
     /// constants, and with every product on a device (tests, `device check`).
     Always,
+    /// Never; but where every recursive rule keeps the same argument, the component is evaluated for
+    /// each of its values, which [`Dense::Auto`] does beyond 65,536 constants (tests).
+    Apart,
 }
 
 /// The most constants that every device multiplies matrices of, and the most with
@@ -851,6 +855,24 @@ pub struct ComponentReport {
     pub moves: Vec<(usize, usize)>,
     /// The dense plan, if the component took it (A8).
     pub dense: Option<DenseReport>,
+    /// Its evaluation value by value, if it was evaluated so. The time of all rounds after the first is
+    /// that of the second then: a value goes through all of them before the next one begins.
+    pub apart: Option<ApartReport>,
+}
+
+/// The evaluation of a component for each value of the argument that its recursive rules keep, as it ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ApartReport {
+    /// The argument, 0 or 1.
+    pub argument: usize,
+    /// How many values of it have rows.
+    pub values: usize,
+}
+
+/// The plan that a component took instead of joins.
+enum Took {
+    Dense(DenseReport),
+    Apart(ApartReport),
 }
 
 /// The dense plan of a component as it ran (A8).
@@ -2161,7 +2183,12 @@ fn run(
         // The first failure, in the order of the components: the same whatever the threads.
         let mut next = Vec::new();
         for (c, result) in ready.iter().zip(results) {
-            let (site, moves, (r, i, report, dense)) = result?;
+            let (site, moves, (r, i, report, took)) = result?;
+            let (dense, apart) = match took {
+                Some(Took::Dense(report)) => (Some(report), None),
+                Some(Took::Apart(report)) => (None, Some(report)),
+                None => (None, None),
+            };
             for p in &components[*c].preds {
                 owner.insert(p.clone(), site);
                 let added = report.iter().flat_map(|r| &r.added).filter(|(q, _)| q == p);
@@ -2176,6 +2203,7 @@ fn run(
                 rounds: report,
                 moves,
                 dense,
+                apart,
             });
             for d in &dependents[*c] {
                 waiting[*d] -= 1;
@@ -2254,7 +2282,7 @@ type Stays<'a> = &'a mut dyn FnMut(usize, usize) -> bool;
 type Moves = Vec<(usize, usize)>;
 
 /// The rounds and the inferences of a component, what each round did, and its dense plan.
-type Ran = (usize, u64, Vec<RoundReport>, Option<DenseReport>);
+type Ran = (usize, u64, Vec<RoundReport>, Option<Took>);
 
 /// How an evaluation of a component on one device ended: with its result, or between two
 /// rounds, to go on elsewhere.
@@ -2555,9 +2583,8 @@ fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
 }
 
 /// What evaluating a component gives: the relations of its predicates (ascending and
-/// distinct), its rounds, its inferences, what each round did, and its dense plan if it
-/// took one.
-type Evaluated<D> = (Vec<(Symbol, Lies<D>)>, usize, u64, Vec<RoundReport>, Option<DenseReport>);
+/// distinct), its rounds, its inferences, what each round did, and the plan it took if that was not the joins.
+type Evaluated<D> = (Vec<(Symbol, Lies<D>)>, usize, u64, Vec<RoundReport>, Option<Took>);
 
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete. It
@@ -2685,6 +2712,15 @@ fn component<D: Device>(
         delta = next;
         if let (1, Some((p, form))) = (rounds, &form) {
             ahead = Ahead::of(&run, rules.dense, form, known, &full[*p].tables[0])?;
+            if let (Some(ahead), Some(argument)) = (&ahead, form.keeps()) {
+                let first = columns(device, &full[*p].tables[0])?;
+                let values = Values::of(form, argument, ahead, &first);
+                if rules.dense != Dense::Always && (rules.dense == Dense::Apart || values.pay()) {
+                    let constants = &ahead.domain.constants;
+                    let ended = value_by_value(&run, p, &values, constants, report, started)?;
+                    return Ok(Ended::Whole(ended));
+                }
+            }
         }
         // Adding the new rows to the relation is work of the round.
         report.last_mut().expect("this round").time = started.elapsed();
@@ -2764,6 +2800,16 @@ struct Recursion {
     /// How many these are: the diagonal of their products is left out.
     apart: usize,
     pairs: Vec<Pairs>,
+}
+
+impl Recursion {
+    /// The argument of `p` that every recursive rule keeps, 0 or 1.
+    fn keeps(&self) -> Option<usize> {
+        if self.shapes.iter().all(|s| matches!(s, Shape::Right(_))) {
+            return Some(0);
+        }
+        self.shapes.iter().all(|s| matches!(s, Shape::Left(_))).then_some(1)
+    }
 }
 
 /// The product that a compiled rule of `p` that reads `p` adds, if the dense plan takes it: `p` with two
@@ -2937,10 +2983,15 @@ impl Ahead {
     ) -> Res<Option<Ahead>> {
         let constants = match plan {
             Dense::Always => 0..=DENSE_MAX,
+            Dense::Auto if form.keeps().is_some() => DENSE_LEAST..=usize::MAX,
             Dense::Auto => DENSE_LEAST..=DENSE_MOST,
-            Dense::Never => return Ok(None),
+            Dense::Apart if form.keeps().is_some() => 0..=usize::MAX,
+            Dense::Never | Dense::Apart => return Ok(None),
         };
-        let few = |table: &[u32]| distinct(both(table).0, *constants.end()) <= *constants.end();
+        let few = |table: &[u32]| {
+            let most = *constants.end();
+            most == usize::MAX || distinct(both(table).0, most) <= most
+        };
         let rows = columns(on.device, rows)?;
         if !few(&rows) {
             return Ok(None);
@@ -2987,7 +3038,7 @@ impl Ahead {
         let matrices = if two { 8 } else { 4 };
         match plan {
             Dense::Always => true,
-            Dense::Never => false,
+            Dense::Never | Dense::Apart => false,
             Dense::Auto => {
                 let multiplied = shapes.iter().map(|s| match s {
                     Shape::Right(e) | Shape::Left(e) => rows(e),
@@ -3340,8 +3391,120 @@ fn dense<D: Device>(
         rounds,
         inferences,
         report,
-        Some(DenseReport { n, from: before, products }),
+        Some(Took::Dense(DenseReport { n, from: before, products })),
     ))
+}
+
+/// A component whose recursive rules all keep an argument, after its first round, by the values of this
+/// argument.
+struct Values {
+    /// 0 or 1.
+    argument: usize,
+    /// The rows of the first round.
+    first: List,
+    steps: Steps,
+}
+
+impl Values {
+    fn of(form: &Recursion, argument: usize, Ahead { domain, others }: &Ahead, first: &[u32]) -> Values {
+        let n = domain.constants.len();
+        let turned = |(x, z): (usize, usize)| if argument == 0 { (x, z) } else { (z, x) };
+        // Those first whose head's constants are to differ. A relation may stand in several rules.
+        let steps = |shapes: &[Shape]| {
+            let of = |s: &Shape| match s {
+                Shape::Right(e) | Shape::Left(e) => domain.pairs(both(&others[*e])).map(turned),
+                Shape::Both(..) | Shape::Square => unreachable!("it keeps no argument"),
+            };
+            List::of(n, shapes.iter().flat_map(of))
+        };
+        let (differing, all) = form.shapes.split_at(form.apart);
+        let steps = Steps { all: steps(all), differing: steps(differing) };
+        Values { argument, first: List::of(n, domain.pairs(both(first)).map(turned)), steps }
+    }
+
+    /// Whether they are gone through one after the other rather than all at once by joins, and later by
+    /// products of matrices. The joins sort what they derive, which always takes longer. A matrix goes
+    /// from word to word, whatever is in it: that takes less time if the relation ends up with many of all
+    /// pairs, and the sooner the fewer threads there are, since the matrices wait for the memory, and the
+    /// values for the threads. A sample of the values tells how many rows and inferences there will be.
+    fn pay(&self) -> bool {
+        let n = self.first.rows();
+        // Four matrices, as in `Ahead::pays`: without memory for them the joins would go on.
+        let bytes = 4 * size_of::<u32>() * n * n.div_ceil(32);
+        if n > DENSE_MOST || streamlog_memory::room().is_some_and(|room| bytes >= room / 2) {
+            return true;
+        }
+        /// So many values are looked at.
+        const SAMPLE: usize = 64;
+        values_are_faster(
+            n,
+            self.argument,
+            sampled(n, &self.first, &self.steps, SAMPLE),
+            streamlog_memory::processors(),
+        )
+    }
+}
+
+/// Whether `threads` go through the `n` values of an argument sooner than through matrices of `n` constants, if a
+/// value has so many rows and inferences on average. In nanoseconds, from runs on an M4 Max with 16 threads and a
+/// Threadripper with 128 (2026-12-25): what a thread takes for a row and for an inference; what a row takes to be
+/// put where it stays, for all threads together, by the argument that is kept; what the matrices take for a pair;
+/// and what it takes until the threads are at work.
+fn values_are_faster(n: usize, argument: usize, (rows, inferences): (f64, f64), threads: usize) -> bool {
+    const ROW: f64 = 9.0;
+    const INFERENCE: f64 = 2.5;
+    const PLACED: [f64; 2] = [0.15, 0.75];
+    const PAIR: f64 = 0.13;
+    const START: f64 = 1e6;
+    let values = (ROW * rows + INFERENCE * inferences) / threads as f64 + PLACED[argument] * rows;
+    values + START / n as f64 <= PAIR * n as f64
+}
+
+/// The component of `p` after its first round, for each value of the argument that its recursive rules
+/// keep ([`crate::apart`]), on the host. Its rows, its rounds and its inferences are those of the joins.
+fn value_by_value<D: Device>(
+    on: &Evaluator<'_, D>,
+    p: &Symbol,
+    Values { argument, first, steps }: &Values,
+    constants: &[u32],
+    mut report: Vec<RoundReport>,
+    started: std::time::Instant,
+) -> Res<Evaluated<D>> {
+    let (n, argument) = (constants.len(), *argument);
+
+    // The table of the rows, and what the threads have found of it.
+    let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
+    let most = on.limit.min(NONE as usize / 3).min(room);
+    let found = for_each_value(n, first, steps, most).map_err(|()| {
+        format!("a table of more than {most} rows and 3 columns is too large for the device")
+    })?;
+    let (rows, values) = (found.rows(), found.values());
+    let mut inferences = on.inferences;
+    // A round derives from what the one before added; the last one adds nothing.
+    for (round, derived) in found.derived.iter().enumerate() {
+        inferences += derived;
+        report.push(RoundReport {
+            added: vec![(p.clone(), found.added.get(round + 1).copied().unwrap_or(0))],
+            inferences: *derived,
+            time: std::time::Duration::ZERO,
+        });
+    }
+    let mut data = vec![0u32; 3 * rows];
+    let (left, right) = data[rows..].split_at_mut(rows);
+    if argument == 0 {
+        found.write(constants, left, right);
+    } else {
+        found.write_exchanged(constants, left, right);
+    }
+    // The first round has its own time.
+    let own = report[0].time;
+    if let Some(second) = report.get_mut(1) {
+        second.time = started.elapsed().saturating_sub(own);
+    }
+    let table = Lies::Host(Coded { data: Arc::new(data), rows, cols: 3 });
+    let rounds = report.len();
+    let took = Took::Apart(ApartReport { argument, values });
+    Ok((vec![(p.clone(), table)], rounds, inferences, report, Some(took)))
 }
 
 /// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads
@@ -3388,6 +3551,32 @@ mod tests {
         let (a, b) = once((&first[3..5], &second[3..5]));
         assert!(matches!((&a, &b), (Cow::Borrowed(_), Cow::Borrowed(_))));
         assert_eq!(once((&[], &[])).0.len(), 0);
+    }
+
+    /// What was the faster way on two machines (2026-12-25), for the closures of public graphs and of random ones:
+    /// constants, the argument kept, rows and inferences in all.
+    #[test]
+    fn the_faster_plan_is_chosen_as_measured() {
+        let faster = |n: usize, argument, rows: f64, inferences: f64, threads| {
+            values_are_faster(n, argument, (rows / n as f64, inferences / n as f64), threads)
+        };
+        let gnutella = |threads| faster(62_586, 0, 884_179_859.0, 2_089_935_579.0, threads);
+        assert_eq!((gnutella(16), gnutella(128)), (false, true));
+        let fe_body = |threads| faster(44_775, 0, 156_120_489.0, 549_031_288.0, threads);
+        assert_eq!((fe_body(16), fe_body(128)), (true, true));
+        assert!(
+            faster(16_386, 0, 78_557_912.0, 232_980_207.0, 128),
+            "fe_sphere; with 16 threads they are equal"
+        );
+        let ca_hepth = |threads| faster(9_877, 0, 74_619_885.0, 428_793_554.0, threads);
+        assert_eq!((ca_hepth(16), ca_hepth(128)), (false, false));
+        for threads in [16, 128] {
+            assert!(faster(5_000, 1, 512_096.0, 550_625.0, threads), "few arcs");
+            assert!(faster(20_000, 1, 1_563_028.0, 1_603_862.0, threads), "few arcs");
+            assert!(!faster(1_000, 1, 36_036.0, 38_792.0, threads), "too little to start threads for");
+            assert!(!faster(5_000, 1, 20_403_599.0, 52_929_102.0, threads), "most pairs");
+            assert!(!faster(35_000, 1, 1_225_000_000.0, 24_493_944_807.0, threads), "all pairs");
+        }
     }
 
     #[test]

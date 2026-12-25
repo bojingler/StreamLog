@@ -20,6 +20,7 @@
 //! The machine that runs the tasks decides what an answer does: the effect of a result
 //! happens at the commit of its query and only there (§5.1).
 
+mod apart;
 pub mod batcher;
 pub mod columnar;
 pub mod conformance;

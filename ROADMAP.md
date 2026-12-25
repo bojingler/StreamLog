@@ -621,6 +621,9 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   rules have constants, tests or more columns, and for the same generation; and rounds computed row by row
   where the relations multiplied have few pairs. Still to do: predicates that call
   each other, as in a component of two binary predicates.
+- *Recursions that keep an argument.* Built, to be timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
+  argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, and
+  several that call each other.
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken

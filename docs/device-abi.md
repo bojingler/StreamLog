@@ -279,6 +279,20 @@ rule looks at counts only, so a program always takes the same way. With fewer th
 more than 65,536 it stays with the joins, and also if the matrices would take more than half
 of the memory left.
 
+**A recursion that keeps an argument** (since `1.0.0-beta.5`). In `p(x, z) :- p(x, y), e(y, z)` every
+recursive clause passes `x` on as it is, so no row with one `x` depends on a row with another. After the
+first round such a component may be evaluated on the host for one value of `x` after the other, on all threads: the
+pairs of `e` are lists, one for each `y`, the thread marks each `z` it has found, and goes from the rows
+that one round added to those of the next. Nothing is sorted to find what is new, and nothing merged. The mirror keeps
+`z`. Every head row is derived by itself, once for each time the joins derive it, in the same round: the rows, the rounds and the
+inferences are those of the joins, and here the inferences are made, not only counted. No primitive of a device is used.
+With 64 to 65,536 constants a sample decides: 64 values, spread evenly, are gone through to their end, which tells about how many
+rows and inferences there will be. The time that the threads of the machine take for them is compared with that of matrices
+of so many constants, which take about as long whatever is in them, and hardly less on more threads
+(`values_are_faster` in `datalog.rs`). So the closure of a graph from which each node reaches a fifth of all others goes value by
+value on 128 threads and by matrices on 16. The rule looks at counts and at the number of threads, so a program always takes the same way on
+a machine. With more constants, or without memory for the matrices, the component is always evaluated value by value.
+
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
 the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are
 counted, and the second takes them. A pair of the first product that several `u` give is met once there, where

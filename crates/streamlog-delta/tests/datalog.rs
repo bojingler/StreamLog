@@ -937,6 +937,103 @@ fn the_dense_plan_gives_what_the_joins_give() {
     );
 }
 
+/// A recursion whose rules all keep the same argument is evaluated for each of its values: the rows, the
+/// rounds and the inferences are those of the joins, whatever the atom beside `p` is, on every device. One that keeps
+/// none goes on with the joins.
+#[test]
+fn a_recursion_that_keeps_an_argument_is_evaluated_for_each_of_its_values() {
+    let rng = &mut Rng::new(12);
+    let shapes = [dense_shapes(), dense_shapes_of_atoms()].concat();
+    let mut taken = BTreeMap::new();
+    for n in [1usize, 5, 40, 90] {
+        for percent in [2, 10] {
+            for (what, rules) in &shapes {
+                let (b, e, f) = (random(rng, n, percent), random(rng, n, percent), random(rng, n, percent));
+                let g = widened(rng, &f);
+                fn as_refs(r: &[Vec<usize>]) -> Vec<&[usize]> {
+                    r.iter().map(|x| x.as_slice()).collect()
+                }
+                let (b, e, f, g) = (as_refs(&b), as_refs(&e), as_refs(&f), as_refs(&g));
+                let tables: [(&str, usize, &[&[usize]]); 4] =
+                    [("b", 2, &b), ("e", 2, &e), ("f", 2, &f), ("g", 3, &g)];
+                let mut apart = program(&tables, &[("p", 2)], rules.clone());
+                apart.dense = Dense::Apart;
+                let joins = Rules { dense: Dense::Never, ..apart.clone() };
+                let expected = evaluate(&Cpu, &joins).unwrap();
+                for (device, found) in [
+                    ("cpu", evaluate(&Cpu, &apart)),
+                    ("cores", evaluate(&Cores::with(3, 1), &apart)),
+                    ("host", evaluate(&Parallel(Host), &apart)),
+                    ("spread", spread(&apart)),
+                ] {
+                    let what = format!("{what}, n = {n}, {percent} %, {device}");
+                    let found = found.unwrap();
+                    assert_eq!(found, expected, "{what}: rows, rounds or inferences");
+                    let of_p = |e: &streamlog_delta::datalog::Evaluation| {
+                        e.components.iter().find(|c| c.preds == [Symbol::new("p")]).cloned().expect("p")
+                    };
+                    let (found, expected) = (of_p(&found), of_p(&expected));
+                    for (round, (a, b)) in found.rounds.iter().zip(&expected.rounds).enumerate() {
+                        assert_eq!(
+                            (&a.added, a.inferences),
+                            (&b.added, b.inferences),
+                            "{what}, round {round}"
+                        );
+                    }
+                    assert_eq!(found.rounds.len(), expected.rounds.len(), "{what}");
+                    assert!(found.dense.is_none(), "{what}");
+                    let rows: usize = found.rounds.iter().map(|r| r.added[0].1).sum();
+                    if rows > 0 {
+                        let argument = found.apart.map(|a| a.argument);
+                        let known =
+                            *taken.entry(what.split(", n =").next().unwrap().to_string()).or_insert(argument);
+                        assert_eq!(argument, known, "{what}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((taken["right"], taken["left"], taken["twice right"]), (Some(0), Some(1), Some(0)));
+    assert_eq!((taken["square"], taken["both sides"], taken["all three"]), (None, None, None));
+    let both = |argument| taken.values().filter(|a| **a == Some(argument)).count();
+    assert!(both(0) >= 5 && both(1) >= 2, "{taken:?}");
+}
+
+/// By itself such a recursion is evaluated for each value if the relation will hold few of all pairs, and by
+/// matrices if many; with more constants than the matrices take, always for each value. What it finds is the same.
+/// The examples are clear on one thread and on hundreds.
+#[test]
+fn a_sample_of_the_values_decides_between_them_and_the_matrices() {
+    let evaluation = |n: usize, edges: &[Vec<usize>], left: bool| {
+        let rows: Vec<&[usize]> = edges.iter().map(|x| x.as_slice()).collect();
+        let shapes = dense_shapes();
+        let (_, rules) =
+            shapes.iter().find(|(what, _)| *what == if left { "left" } else { "right" }).unwrap();
+        let auto = program(&[("b", 2, &rows), ("e", 2, &rows)], &[("p", 2)], rules.clone());
+        assert_eq!(auto.dense, Dense::Auto);
+        let found = evaluate(&Cores::with(3, 1), &auto).unwrap();
+        let joins = Rules { dense: Dense::Never, ..auto };
+        assert_eq!(found, evaluate(&Cores::with(3, 1), &joins).unwrap(), "n = {n}, left: {left}");
+        let p = found.components.iter().find(|c| c.preds == [Symbol::new("p")]).cloned().expect("p");
+        (p.dense.is_some(), p.apart.map(|a| (a.argument, a.values)))
+    };
+    for left in [false, true] {
+        let argument = usize::from(left);
+        // 400 rings of ten constants: a value has ten of 4,000.
+        let rings: Vec<Vec<usize>> = (0..4000).map(|i| vec![i, i / 10 * 10 + (i + 1) % 10]).collect();
+        assert_eq!(evaluation(4000, &rings, left), (false, Some((argument, 4000))));
+        // One ring of all: each value has all.
+        let ring: Vec<Vec<usize>> = (0..400).map(|i| vec![i, (i + 1) % 400]).collect();
+        assert_eq!(evaluation(400, &ring, left), (true, None));
+        // Too few constants for either.
+        assert_eq!(evaluation(30, &rings[..30], left), (false, None));
+        // More than the matrices take: 25,000 chains of three.
+        let chains: Vec<Vec<usize>> =
+            (0..50_000).map(|i| vec![i / 2 * 3 + i % 2, i / 2 * 3 + i % 2 + 1]).collect();
+        assert_eq!(evaluation(75_000, &chains, left), (false, Some((argument, 50_000))));
+    }
+}
+
 /// By itself a component goes over to the dense plan between any two of its rounds, as soon as that pays: with
 /// few pairs to start from after some rounds of joins, with many at once. Every round is what the
 /// joins make of it, also if the component moved to another device before.

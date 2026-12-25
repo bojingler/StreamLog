@@ -253,6 +253,14 @@ pub fn report(
                 "  dense, n = {size}: {after}, each round is a product of bit matrices of {size} constants ({product}), the rows that are not new removed on the host",
             );
         }
+        // The rounds after the first in one go, value by value.
+        if let Some(apart) = component.apart {
+            let (which, values) = (["first", "second"][apart.argument], apart.values);
+            let _ = writeln!(
+                out,
+                "  for each value: after the first round, all others for one value of the {which} argument after the other, on the host; {values} values have rows; every recursive rule keeps this argument, so nothing is sorted or merged (the time of round 2 is that of all rounds after the first)",
+            );
+        }
         for i in own {
             let rule = &rules.rules[i];
             let (p, index) = &origins[i];

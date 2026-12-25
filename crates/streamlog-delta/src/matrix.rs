@@ -505,7 +505,8 @@ pub(crate) struct List {
 }
 
 impl List {
-    /// The list of these bits, in any order. A sum of products needs each only once.
+    /// The list of these bits, in any order. A sum of products needs each only once. One that comes
+    /// several times is in it as often.
     pub fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)> + Clone) -> List {
         let mut starts = vec![0; n + 1];
         pairs.clone().for_each(|(i, _)| starts[i + 1] += 1);
@@ -524,9 +525,17 @@ impl List {
         self.places.len()
     }
 
+    pub fn rows(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    pub fn slice(&self, i: usize) -> &[u32] {
+        &self.places[self.starts[i]..self.starts[i + 1]]
+    }
+
     /// The places of the bits of row `i`.
     pub fn row(&self, i: usize) -> impl Iterator<Item = usize> + Clone + '_ {
-        self.places[self.starts[i]..self.starts[i + 1]].iter().map(|k| *k as usize)
+        self.slice(i).iter().map(|k| *k as usize)
     }
 }
 

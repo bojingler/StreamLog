@@ -623,11 +623,13 @@ fn dense(options: &Options) -> Result<(), String> {
             // engine takes it from 256 constants on).
             let rules = Rules { dense: datalog::Dense::Always, ..dense_rules(n, ring, options.density) };
             let joins = Rules { dense: datalog::Dense::Never, ..rules.clone() };
+            let apart = Rules { dense: datalog::Dense::Apart, ..rules.clone() };
             let mut reference: Option<datalog::Evaluation> = None;
             // `ane` joins on `cores`.
             let others = devices.iter().filter(|d| options.joins && *d != "cores" && *d != "ane");
             let plans = std::iter::once(("joins".to_string(), "cores".to_string(), &joins))
                 .chain(others.map(|d| (format!("joins {d}"), d.clone(), &joins)))
+                .chain([("each value".to_string(), "cores".to_string(), &apart)])
                 .chain(devices.iter().map(|d| (format!("dense {d}"), d.clone(), &rules)));
             for (plan, device, rules) in plans {
                 let (mut times, mut rounds_times) = (Vec::new(), Vec::new());
@@ -668,7 +670,7 @@ fn dense(options: &Options) -> Result<(), String> {
                 }
                 let Some(found) = found else { continue };
                 let took = found.components.iter().find_map(|c| c.dense.as_ref());
-                if !plan.starts_with("joins") && took.is_none() {
+                if plan.starts_with("dense") && took.is_none() {
                     return Err(format!("{graph}, n = {n}: the dense plan was not taken on `{device}`"));
                 }
                 match &reference {

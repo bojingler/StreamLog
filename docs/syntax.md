@@ -1829,6 +1829,12 @@ elements; so the closure of a graph with few arcs goes over once many pairs are 
 in 32 was there at the start). Its rows, its rounds and its inferences are those
 of the joins; only how a round is computed differs.
 
+A recursive component whose recursive clauses all pass the same argument on, as the first of these forms does with
+`x` and its mirror with `z`, is evaluated for one value of this argument after the other (since `1.0.0-beta.5`) if it has more
+constants than the dense plan takes, or if a sample of its values says that it will hold few of all pairs. It says so under its first line: `for each value: after the first round, …`.
+Rows, rounds and inferences are those of the joins here too. A value goes through all rounds before the next one
+begins, so the rounds have no time of their own: that of the second is the time of all rounds after the first.
+
 **What it shows.** The derived predicates the query reaches, by the strongly connected
 components of their dependency graph, in the order they were evaluated; a component is
 recursive if a rule of it reads a predicate of it. Each rule is written as the engine sees
@@ -2516,7 +2522,8 @@ With `--dense <n,…>` (since 0.3.26) it measures only the dense plan of `ext(p)
 joins, for each size: the linear closure of a ring of `--parts <k>` parts (default 16, each
 node with an edge to every node of the next part, a round per part) and of a random
 relation of `--density <percent>` of the pairs (default 5), first by the joins on `cores`
-(where they stay under the engine's limit on the rows of a table; with `--joins` on the GPUs too), then by the dense plan
+(where they stay under the engine's limit on the rows of a table; with `--joins` on the GPUs too), then for each value of the
+argument that the recursion keeps (since `1.0.0-beta.5`), then by the dense plan
 on each device (`cores`, the GPUs, `ane`, or those of `--device`). Every plan must give the
 same rows, rounds and inferences; it shows the time of the whole of `ext(p)` and of its
 rounds alone.

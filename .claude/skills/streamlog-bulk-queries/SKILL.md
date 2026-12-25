@@ -138,7 +138,10 @@ How to restructure:
   two ends differ (`x \== z`); two atoms on one side, or any other test that compares variables of two atoms, keep the
   joins, so give two atoms a predicate of their own.
   The answers are the same either way, and the columns may be constants of a data type,
-  strings or integers. On a Mac with Apple silicon, `--device ane` puts
+  strings or integers. With any number of constants, millions among them, a recursion is fast if every recursive clause passes the
+  same argument on (`p(x, z) :- p(x, y), e(y, z)` keeps `x`, its mirror `z`): it is evaluated for each value of that
+  argument by itself, and the plan says `for each value`. So write a closure of a large relation in one of
+  these two forms, not as `p(x, y), p(y, z)`. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
   form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.04 s with the
   products and 12 s with joins. Where a GPU pays

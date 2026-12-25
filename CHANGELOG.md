@@ -16,7 +16,7 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-Version `1.0.0-beta.4` (2026-12-25) changes nothing in the language: every program means what it meant. More recursions go
+The pushes `1.0.0-beta.4` and `1.0.0-beta.5` (both 2026-12-25) change nothing in the language: every program means what it meant. More recursions go
 over to bit matrices, large relations take less time and memory, and a machine with many threads is used whole under
 Windows too.
 
@@ -66,6 +66,13 @@ the numbers of this version (*Speed*).
 
 Numbers that are not in the README's tables come from runs beside other work and are hints.
 
+- **A recursion that keeps an argument is evaluated for each value of it by itself** (`1.0.0-beta.5`). In
+  `reach(X, Z) :- reach(X, Y), road(Y, Z)` no row with one `X` depends on a row with another, so each is taken to its end alone:
+  a thread marks what it has found, and nothing is sorted or merged. It works with any number of constants, where the bit
+  matrices end at 65,536, and below that a sample of 64 values decides between the two. Rows, rounds and inferences are those of
+  the joins, and the inferences are made one by one. Under Linux on the Threadripper the closure of a graph of 100,000 nodes (99
+  million rows, 105 million inferences) took 0.19 s instead of 3.4; that of a ring of 4,096 constants, which the matrices still take
+  by themselves, 0.10 s instead of 18 by joins: 42 billion inferences a second.
 - **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
   road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
   variables. Before, each of these kept the joins. Its pairs are selected once instead of in every round. The answers,
