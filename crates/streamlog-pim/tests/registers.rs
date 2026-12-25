@@ -412,3 +412,137 @@ main :- once string::concat(\"c\", \"d\", C), twice(3, C, C, C).
     let text = |s: &str| Term::Str(s.into());
     assert_eq!(sent(src), [list(&[text("cdxxx"), text("cdxxx"), text("cd")])]);
 }
+
+/// A variable goes to the register of its place in the next call at once, unless the parameter there is still to be read; what
+/// is there already is not moved; and the rest is moved without overwriting what another argument still needs, in rings as well.
+#[test]
+fn arguments_that_change_places() {
+    let src = r#"
+:- data t = e | c(int, t).
+
+:- pred ring(+int, +int, +int, +int, -t).
+ring(0, A, B, C, c(A, c(B, c(C, e)))).
+ring(N, A, B, C, X) :- N > 0, N mod 3 == 0, ring(N - 1, B, C, A, X).
+ring(N, A, B, C, X) :- N > 0, N mod 3 == 1, ring(N - 1, B, A, C, X).
+ring(N, A, B, C, X) :- N > 0, N mod 3 == 2, ring(N - 1, A, A + B, B, X).
+
+:- pred two(+int, +int, +int, +int, +int, -t).
+two(0, A, B, C, D, c(A, c(B, c(C, c(D, e))))).
+two(N, A, B, C, D, X) :- N > 0, two(N - 1, B, A, D, C, X).
+
+% The tail of L would like the place of L, but L is read once more; and the head that of N.
+:- pred still(+t, +int, +t, -t).
+still(e, N, K, c(N, K)).
+still(c(X, L), N, K, Y) :- K == c(X, L), still(L, X, c(N, L), Y).
+still(c(X, L), N, K, Y) :- still(L, X + N, c(N, c(X, L)), Y).
+
+:- pred last(+t, +t, +int, -int, -t).
+last(e, L, N, N, L).
+last(c(X, L), M, N, X, M) :- X < N.
+last(c(X, L), M, N, Y, R) :- X >= N, last(M, c(X, c(N, L)), N + X, Y, R), Y > 3.
+last(c(_, L), _, N, Y, R) :- last(L, c(N, e), N, Y, R).
+
+% V would like the place of N, with which the same pattern is still compared.
+:- data q = q(int, int, q) | z.
+:- pred path(+int, +q, -int).
+path(N, z, N).
+path(N, q(V, N, T), X) :- path(V, T, X).
+path(N, q(N, V, T), X) :- path(V, T, X).
+
+% Outputs that stay in their places, one of them bound before the call; outputs that change them.
+:- pred outs(+int, -t, -t, -int).
+outs(0, e, e, 0).
+outs(N, A, B, S) :- N > 0, A = c(N, R), outs(N - 1, R, B, M), A = c(N, R), S = M + N.
+outs(N, A, B, S) :- N > 0, outs(N - 1, B, A, S), S < 5.
+:- pred bound(+int, -t, -t).
+bound(0, e, c(0, e)).
+bound(N, A, B) :- N > 0, B = c(N, C), A = C, bound(N - 1, A, C), B = c(N, C).
+bound(N, A, B) :- N > 0, A = B, bound(N - 1, A, B), A = B.
+bound(N, A, B) :- N > 0, bound(N - 1, B, A).
+"#;
+    same(
+        src,
+        Syntax::Kl1,
+        &[
+            "ring(9, 1, 2, 3, X)",
+            "member(N, {0, 1, 2, 3, 4, 5}), ring(N, 10, 20, 30, X)",
+            "member(N, {0, 1, 2, 3}), two(N, 1, 2, 3, 4, X)",
+            "still(c(1, c(2, c(3, e))), 7, c(1, c(2, c(3, e))), X)",
+            "still(c(1, c(2, c(3, e))), 7, e, X)",
+            "last(c(5, c(1, c(9, e))), c(2, c(8, e)), 3, X, Y)",
+            "path(1, q(2, 1, q(2, 3, q(4, 3, z))), X)",
+            "path(1, q(1, 1, q(2, 1, z)), X)",
+            "outs(4, A, B, S)",
+            "outs(3, A, c(X, Y), S)",
+            "outs(2, A, A, S)",
+            "bound(3, A, B)",
+            "bound(2, A, c(X, A))",
+            "bound(1, c(X, A), B)",
+        ],
+    );
+}
+
+/// The formal syntax, where the equation of an output stands after the call and its parameter is kept only then: another
+/// variable may have been given the register of the parameter in the meantime.
+#[test]
+fn a_parameter_that_is_kept_late() {
+    let src = "
+data t = e | c(int, t) | d(t, t)
+pred turn : +t × +t × −t
+turn(xs, k, zs) :- xs = e . zs = k . 0
+turn(xs, k, zs) :- (∃x:int) (∃t:t) (∃r:t) xs = c(x, t) . turn(k, t, r) . zs = c(x, r) . 0
+pred over : +t × −t × +t
+over(xs, zs, k) :- xs = e . zs = k . 0
+over(xs, zs, k) :- (∃x:int) (∃t:t) (∃r:t) (∃m:t) xs = c(x, t) . m = d(k, xs) . over(t, r, m) . zs = d(m, r) . 0
+pred here : +t × −t × +int
+here(xs, zs, n) :- xs = e . zs = c(n, e) . 0
+here(xs, zs, n) :- (∃x:int) (∃t:t) (∃m:int) (∃r:t) xs = c(x, t) . int::add(x, n, m) . push(t, m, r) . zs = c(m, r) . 0
+pred push : +t × +int × −t
+push(t, n, r) :- here(t, r, n) . 0
+push(t, n, r) :- (∃s:t) here(t, s, n) . r = d(s, s) . 0
+pred away : +t × −t
+away(xs, zs) :- xs = e . zs = e . 0
+away(xs, zs) :- (∃x:int) (∃t:t) (∃r:t) xs = c(x, t) . back(x, t, r) . zs = c(x, r) . 0
+pred back : +int × +t × −t
+back(n, xs, zs) :- away(xs, zs) . 0
+";
+    same(
+        src,
+        Syntax::Formal,
+        &[
+            "turn(c(1, c(2, c(3, e))), c(4, c(5, e)), x)",
+            "turn(c(1, c(2, e)), c(4, e), c(1, x))",
+            "over(c(1, c(2, e)), x, c(9, e))",
+            "over(c(1, c(2, e)), d(x, y), c(9, e))",
+            "here(c(1, c(2, c(3, e))), x, 10)",
+            "here(c(1, e), c(11, x), 10)",
+            "away(c(1, c(2, c(3, e))), x)",
+            "away(c(1, c(2, c(3, e))), c(1, x))",
+        ],
+    );
+}
+
+/// An output that an equation has bound, and that the next call gets in the same place, chooses the clause like any other argument:
+/// what is in its register from the call before is still the unbound variable.
+#[test]
+fn an_argument_bound_since_the_call_chooses_the_clause() {
+    let src = ":- data t = e | c(int, t).
+:- pred first(+int, -t).
+first(N, A) :- A = c(N, e), seen(N, A).
+:- pred seen(+int, +t).
+seen(_, c(_, _)).
+seen(_, e).
+:- pred open(+int, -t).
+open(N, A) :- A = c(N, B), fill(N, A), A = c(N, B).
+:- pred fill(+int, -t).
+fill(N, c(N, B)) :- B = c(N, e).
+fill(_, e).
+";
+    for query in ["first(1, X)", "open(1, X)"] {
+        let mut answers =
+            Answers::new(streamlog_pim::load(&asked(src, Syntax::Kl1, query)).unwrap()).unwrap();
+        assert!(matches!(answers.next(1000), Next::Answer(_)), "{query}");
+        assert!(!answers.more(), "{query}: an alternative is left");
+    }
+    same(src, Syntax::Kl1, &["first(1, X)", "open(1, X)"]);
+}

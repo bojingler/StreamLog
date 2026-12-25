@@ -11,6 +11,9 @@
 //! bind it. Every other variable lives in a register, and is not in the store at all. So the frame of `app([H | T], M, [H | U])
 //! :- app(T, M, U)` has two cells, for `H` and `U`, which the term `[H | U]` names.
 //!
+//! There is one set of registers. A variable that is an argument of the next call goes to the register of its place there at
+//! once, unless the parameter in it is still to be read; so a call has only to move what is not in its place yet ([`CallCode::puts`]).
+//!
 //! **What the modes say.** The checker has proved that the `+` arguments of a call are ground when it is made
 //! and its `−` arguments when it has an answer (§2.4). An equation between a variable that is known to be ground and a
 //! constructor therefore only takes a term apart ([`Op::Take`]): it builds nothing, so the variables in it need no
@@ -79,14 +82,63 @@ pub enum Callee {
     Builtin(&'static Builtin),
 }
 
-/// A call: its arguments, and which of the first 64 are `+`, so ground, a bit for each.
+/// A call.
 #[derive(Clone, Debug)]
 pub struct CallCode {
     pub callee: Callee,
     /// The place of its [`Entry`]; nothing for a functional built-in.
     pub entry: u32,
     pub args: Box<[Arg]>,
-    pub ground: u64,
+    /// How they get into the registers: what is not there already, in an order that overwrites nothing which is still to
+    /// be read.
+    pub puts: Box<[Put]>,
+}
+
+/// What a call puts into a register before the predicate is entered: the argument of that position, marked as ground if the modes
+/// say that it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Put {
+    pub from: Arg,
+    pub to: u32,
+    pub ground: bool,
+}
+
+impl CallCode {
+    /// `settled`: the positions whose argument, if it is in its register already, is there as a call would
+    /// put it. `free`: the first register that holds nothing. Also gives the first register after those used.
+    fn new(
+        callee: Callee,
+        entry: u32,
+        args: Box<[Arg]>,
+        ground: u64,
+        settled: impl Fn(usize) -> bool,
+        mut free: u32,
+    ) -> (CallCode, u32) {
+        let mut left: Vec<Put> = Vec::new();
+        for (i, from) in args.iter().enumerate() {
+            if *from != Arg::Reg(i as u32) || !settled(i) {
+                left.push(Put { from: *from, to: i as u32, ground: i < 64 && ground >> i & 1 == 1 });
+            }
+        }
+        // One after the other, each when no other one reads its register any more. In a ring each waits for the next:
+        // then one register is read into a free one first.
+        let mut puts = Vec::with_capacity(left.len());
+        while !left.is_empty() {
+            let read = |k: usize| {
+                let to = Arg::Reg(left[k].to);
+                left.iter().enumerate().any(|(other, put)| other != k && put.from == to)
+            };
+            if let Some(k) = (0..left.len()).find(|k| !read(*k)) {
+                puts.push(left.remove(k));
+            } else {
+                let from = Arg::Reg(left[0].to);
+                puts.push(Put { from, to: free, ground: false });
+                left.iter_mut().filter(|put| put.from == from).for_each(|put| put.from = Arg::Reg(free));
+                free += 1;
+            }
+        }
+        (CallCode { callee, entry, args, puts: puts.into() }, free)
+    }
 }
 
 /// An aggregate `(t = agg{z̄:τ̄ | p(ū)})` (v0.12, §1.4).
@@ -148,7 +200,7 @@ pub enum Op {
     Last(CallCode),
     /// `¬p(ū)` (v0.12).
     Not(CallCode),
-    Agg(AggCode),
+    Agg(Box<AggCode>),
     /// The end of a body.
     Done,
     /// The end of the search of a negated call or of an aggregate's atom: an answer of it.
@@ -156,7 +208,7 @@ pub enum Op {
 }
 
 /// A clause: where its operations begin, and how many slots its frame has.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ClauseCode {
     pub at: At,
     pub slots: u32,
@@ -204,7 +256,24 @@ pub struct Entry {
     /// Whether a guard looks at another parameter, or a clause has a test: then both are still to be tried,
     /// if the list has more than one clause.
     pub more: bool,
+    /// The constructors for which one clause alone may match, a few of them, and that clause. The search *compares* them with
+    /// the constructor of the argument and does not look them up: the branch is predicted, so the operations of the
+    /// clause do not wait for the argument, which on a list is the end of a chain of loads.
+    pub alone: [Alone; 3],
 }
+
+/// See [`Entry::alone`].
+#[derive(Clone, Copy, Debug)]
+pub struct Alone {
+    /// [`NO_ONE`] if this one is not used.
+    pub ctor: u32,
+    pub at: At,
+    pub slots: u32,
+}
+
+/// No constructor, and not that of a term without one ([`crate::code::NO_CTOR`]).
+pub const NO_ONE: u32 = u32::MAX - 1;
+const NOBODY: [Alone; 3] = [Alone { ctor: NO_ONE, at: 0, slots: 0 }; 3];
 
 /// See [`Entry::switch`].
 pub const ROWS: u32 = u32::MAX - 1;
@@ -215,8 +284,26 @@ pub struct Head {
     /// The number of the constructor; [`NO_CTOR`](crate::code::NO_CTOR) for any other term.
     pub ctor: u32,
     /// Its arguments, in `Code::parts`.
-    pub from: u32,
-    pub to: u32,
+    from: u32,
+    to: u32,
+    /// The same where there are only a few, as in a list: looked at with the constructor, and one load less in the chain of loads
+    /// from one element of a list to the next.
+    few: [Arg; 2],
+}
+
+impl Head {
+    /// `parts`: all of `Code::parts` so far, which ends with the arguments of this term, from `from` on.
+    pub fn new(ctor: u32, parts: &[Arg], from: usize) -> Head {
+        let mut few = [Arg::Reg(0); 2];
+        few.iter_mut().zip(&parts[from..]).for_each(|(to, a)| *to = *a);
+        Head { ctor, from: from as u32, to: parts.len() as u32, few }
+    }
+
+    #[inline(always)]
+    pub fn args<'c>(&'c self, parts: &'c [Arg]) -> &'c [Arg] {
+        let n = (self.to - self.from) as usize;
+        if n <= self.few.len() { &self.few[..n] } else { &parts[self.from as usize..self.to as usize] }
+    }
 }
 
 /// A variable of a clause, by its number: the parameters come first.
@@ -550,23 +637,24 @@ enum Use {
     Named,
 }
 
+fn operand(o: &Operand, f: &mut impl FnMut(V, Use)) {
+    match o {
+        Operand::Var(v) => f(*v, Use::Read),
+        Operand::New(v) => f(*v, Use::Named),
+        Operand::Tree(t, _) => t.each(&mut |v| f(v, Use::Named)),
+    }
+}
+fn pieces(parts: &[Piece], f: &mut impl FnMut(V, Use)) {
+    for part in parts {
+        match part {
+            Piece::First(v) => f(*v, Use::Put),
+            Piece::Same(o) => operand(o, f),
+        }
+    }
+}
+
 /// Every variable that the step uses.
 fn each_operand(step: &Step, f: &mut impl FnMut(V, Use)) {
-    fn operand(o: &Operand, f: &mut impl FnMut(V, Use)) {
-        match o {
-            Operand::Var(v) => f(*v, Use::Read),
-            Operand::New(v) => f(*v, Use::Named),
-            Operand::Tree(t, _) => t.each(&mut |v| f(v, Use::Named)),
-        }
-    }
-    fn pieces(parts: &[Piece], f: &mut impl FnMut(V, Use)) {
-        for part in parts {
-            match part {
-                Piece::First(v) => f(*v, Use::Put),
-                Piece::Same(o) => operand(o, f),
-            }
-        }
-    }
     match step {
         Step::Move(v, from) => {
             operand(from, f);
@@ -611,27 +699,86 @@ struct Homes {
     reg: Vec<u32>,
     /// Whether anything reads it.
     read: Vec<bool>,
+    /// Whether it is in its register as a call would put it there, for a `+` and for a `−` position: ground and marked so,
+    /// or not bound since the predicate was entered.
+    settled: Vec<[bool; 2]>,
     slots: u32,
-    regs: u32,
+    /// The first register that holds nothing at the end of each chunk.
+    free: Vec<u32>,
+}
+
+/// The call at the end of a chunk.
+fn asked(step: &Step) -> Option<&Asked> {
+    match step {
+        Step::Call(asked) | Step::Not(asked) | Step::Agg { atom: asked, .. } => Some(asked),
+        _ => None,
+    }
+}
+
+/// Whether the step binds nothing that was there before it.
+fn is_quiet(step: &Step) -> bool {
+    match step {
+        Step::Take(_, _, parts) => parts.iter().all(|p| matches!(p, Piece::First(_))),
+        Step::Move(..) => true,
+        Step::Builtin(b, _, out) => b.kind == Kind::Test || out.is_some(),
+        _ => false,
+    }
 }
 
 impl Homes {
-    /// `params`: how many of the `vars` variables are parameters.
-    fn new(steps: &[Step], params: usize, vars: usize) -> Homes {
+    /// `ins`: for each parameter whether it is `+`. They are the first of the `vars` variables.
+    fn new(steps: &[Step], ins: &[bool], vars: usize) -> Homes {
+        let params = ins.len();
         let mut in_frame = vec![false; vars];
         let mut read = vec![false; vars];
         // The chunk in which each variable has occurred.
         let mut chunk: Vec<Option<u32>> = (0..vars).map(|v| (v < params).then_some(0)).collect();
         let mut now = 0;
-        for step in steps {
+        // When a variable gets its value, and when a register with a parameter is read last. A step reads
+        // at an even time what it reads before it puts anything down, and does the rest at the odd one.
+        let mut put = vec![0; vars];
+        let mut last = vec![0; params];
+        let mut clean: Vec<bool> = (0..vars).map(|v| v < params && ins[v]).collect();
+        for (i, step) in steps.iter().enumerate() {
+            let time = 2 * i + 2;
             each_operand(step, &mut |v, use_| {
                 read[v] |= use_ != Use::Put;
                 in_frame[v] |= use_ == Use::Named || chunk[v].is_some_and(|c| c != now);
                 chunk[v] = Some(now);
+                if use_ == Use::Put {
+                    put[v] = time + 1;
+                }
             });
-            if matches!(step, Step::Call(_) | Step::Not(_) | Step::Agg { .. }) {
-                now += 1;
+            let mut reads = |v: V, time: usize| {
+                if v < params {
+                    last[v] = last[v].max(time);
+                }
+            };
+            match step {
+                Step::Take(from, _, parts) => {
+                    operand(from, &mut |v, _| reads(v, time));
+                    pieces(parts, &mut |v, _| reads(v, time + 1));
+                    parts.iter().for_each(|p| {
+                        if let Piece::First(v) = p {
+                            clean[*v] = true
+                        }
+                    });
+                }
+                Step::Move(v, from) => {
+                    operand(from, &mut |v, _| reads(v, time));
+                    clean[*v] = match from {
+                        Operand::Var(w) => clean[*w],
+                        Operand::Tree(_, ground) => *ground,
+                        Operand::New(_) => false,
+                    };
+                }
+                Step::Builtin(_, args, out) => {
+                    args.iter().for_each(|a| operand(a, &mut |v, _| reads(v, time)));
+                    out.iter().for_each(|v| clean[*v] = true);
+                }
+                _ => each_operand(step, &mut |v, _| reads(v, time + 1)),
             }
+            now += u32::from(asked(step).is_some());
         }
         let mut slots = 0;
         let slot = in_frame
@@ -643,20 +790,35 @@ impl Homes {
                 })
             })
             .collect::<Vec<_>>();
-        // The parameters are where the call has put them. After a call every register is free again.
-        let mut next = vec![0; now as usize + 1];
-        next[0] = params as u32;
+        // The parameters are where the call has put them. After a call every register is free again. A variable that is an
+        // argument of the next call goes to its place at once, if the parameter there is not read any more
+        // (one with a slot is copied to it first of all). Any other gets a register of its own.
+        let calls: Vec<&Asked> = steps.iter().filter_map(asked).collect();
+        let mut free: Vec<u32> = (0..=calls.len())
+            .map(|c| calls.get(c).map_or(0, |a| a.args.len()).max(if c == 0 { params } else { 0 }) as u32)
+            .collect();
         let mut reg = vec![0; vars];
         for v in 0..vars {
             if v < params {
                 reg[v] = v as u32;
             } else if let (None, Some(c)) = (slot[v], chunk[v]) {
-                reg[v] = next[c as usize];
-                next[c as usize] += 1;
+                let c = c as usize;
+                let place = calls
+                    .get(c)
+                    .and_then(|call| call.args.iter().position(|a| matches!(a, Operand::Var(w) if *w == v)));
+                let is_free = |p: &usize| c > 0 || *p >= params || slot[*p].is_some() || last[*p] < put[v];
+                reg[v] = place.filter(is_free).map_or_else(
+                    || {
+                        free[c] += 1;
+                        free[c] - 1
+                    },
+                    |p| p as u32,
+                );
             }
         }
-        let regs = next.into_iter().max().unwrap_or(0);
-        Homes { slot, reg, read, slots, regs }
+        let quiet = steps.iter().take_while(|step| asked(step).is_none()).all(is_quiet);
+        let settled = (0..vars).map(|v| [clean[v] || quiet && v < params, clean[v]]).collect();
+        Homes { slot, reg, read, settled, slots, free }
     }
 
     fn arg(&self, v: V) -> Arg {
@@ -676,6 +838,9 @@ impl Homes {
 struct Writing<'c, 'p> {
     c: &'c mut Compiler<'p>,
     homes: Homes,
+    /// The number of the chunk, and how many registers the clause uses.
+    chunk: usize,
+    regs: u32,
     /// The terms with arguments so far. An output pattern stands in two equations of its clause
     /// (`docs/syntax.md`, *Patterns and clause sets*): as one term of the code, it is found to be the
     /// same at one look.
@@ -746,12 +911,17 @@ impl Writing<'_, '_> {
     }
 
     fn call(&mut self, asked: &Asked) -> CallCode {
-        CallCode {
-            callee: asked.callee,
-            entry: self.c.entry_of(asked.callee),
-            args: asked.args.iter().map(|f| self.from(f)).collect(),
-            ground: asked.ground,
-        }
+        let args = asked.args.iter().map(|f| self.from(f)).collect();
+        let entry = self.c.entry_of(asked.callee);
+        let settled = |i: usize| match asked.args[i] {
+            Operand::Var(v) => self.homes.settled[v][usize::from(i < 64 && asked.ground >> i & 1 == 1)],
+            _ => false,
+        };
+        let free = self.homes.free[self.chunk];
+        let (call, regs) = CallCode::new(asked.callee, entry, args, asked.ground, settled, free);
+        self.chunk += 1;
+        self.regs = self.regs.max(regs);
+        call
     }
 
     fn step(&mut self, step: &Step, last: bool) -> Option<Op> {
@@ -788,13 +958,13 @@ impl Writing<'_, '_> {
             Step::Call(asked) if last => Op::Last(self.call(asked)),
             Step::Call(asked) => Op::Call(self.call(asked)),
             Step::Not(asked) => Op::Not(self.call(asked)),
-            Step::Agg { kind, ty, dest, tuple, atom } => Op::Agg(AggCode {
+            Step::Agg { kind, ty, dest, tuple, atom } => Op::Agg(Box::new(AggCode {
                 kind: *kind,
                 ty: ty.clone(),
                 dest: self.from(dest),
                 tuple: tuple.iter().filter_map(|v| self.homes.slot[*v]).collect(),
                 atom: self.call(atom),
-            }),
+            })),
         })
     }
 }
@@ -818,19 +988,23 @@ pub fn clause(c: &mut Compiler, clause: &PureClause, modes: &[Mode]) -> Result<(
     reading.goal(&clause.body)?;
     let (steps, vars) = (reading.steps, reading.known.len());
     let test = test(c, &steps, params);
-    let homes = Homes::new(&steps, params, vars);
-    let (slots, regs) = (homes.slots, homes.regs);
+    let ins: Vec<bool> = modes.iter().map(|m| *m == Mode::In).collect();
+    let homes = Homes::new(&steps, &ins, vars);
+    let slots = homes.slots;
+    let regs = homes.free.iter().copied().max().unwrap_or(0);
     let kept: Vec<Op> =
         (0..params).filter_map(|v| Some(Op::Keep(v as u32, homes.slot[v]?))).filter(|_| slots > 0).collect();
-    let mut writing = Writing { c, homes, built: HashMap::new() };
+    let mut writing = Writing { c, homes, chunk: 0, regs, built: HashMap::new() };
     let mut ops = kept;
     for (i, step) in steps.iter().enumerate() {
         ops.extend(writing.step(step, i + 1 == steps.len()));
     }
+    let regs = writing.regs;
     if !matches!(ops.last(), Some(Op::Last(_))) {
         ops.push(Op::Done);
     }
-    early(c, &mut ops);
+    let ground = steps.iter().rev().find_map(asked).map_or(0, |call| call.ground);
+    early(c, &mut ops, ground);
     let at = c.push_ops(ops);
     Ok((ClauseCode { at, slots, guard, test }, regs))
 }
@@ -840,8 +1014,8 @@ pub fn clause(c: &mut Compiler, clause: &PureClause, modes: &[Mode]) -> Result<(
 /// call cannot see it, the equation holds whenever the call has an answer, and may as well be made before: `x` occurs
 /// neither in the `+` arguments, which are ground, nor among the variables that the call may bind, nor in the
 /// term, whose variables are ground after the call. So the answers, their order and whether the search ends are the same.
-/// The clause gets both forms, and [`Op::Early`] decides at each call.
-fn early(c: &Compiler, ops: &mut Vec<Op>) {
+/// The clause gets both forms, and [`Op::Early`] decides at each call. `ground`: which arguments of the last call are `+`.
+fn early(c: &Compiler, ops: &mut Vec<Op>, ground: u64) {
     let [.., Op::Call(call), Op::Match { of, term, check: false, ground: true, .. }, Op::Done] =
         ops.as_slice()
     else {
@@ -851,11 +1025,8 @@ fn early(c: &Compiler, ops: &mut Vec<Op>) {
     if call.args.len() > 64 {
         return;
     }
-    let open = call
-        .args
-        .iter()
-        .enumerate()
-        .filter(|(i, a)| call.ground >> i & 1 == 0 && !matches!(a, Arg::Fresh(_)));
+    let open =
+        call.args.iter().enumerate().filter(|(i, a)| ground >> i & 1 == 0 && !matches!(a, Arg::Fresh(_)));
     let open = open.map(|(_, a)| *a).collect();
     let (mut of, term, last) = (*of, *term, Op::Last(call.clone()));
     let mut before = ops.len() - 3;
@@ -867,6 +1038,12 @@ fn early(c: &Compiler, ops: &mut Vec<Op>) {
         let first_chunk = !ops[..before]
             .iter()
             .any(|op| matches!(op, Op::Call(_) | Op::Not(_) | Op::Agg(_) | Op::Early { .. }));
+        // Its register may have been given to another variable, once it is in the slot.
+        let given = |at: usize| {
+            let Op::Keep(reg, _) = ops[at] else { return true };
+            ops[at..before].iter().any(|op| puts_into(op, reg))
+        };
+        let keeps = keeps.filter(|at| !given(*at));
         if let (Some(at), true, false) = (keeps, first_chunk, ops.iter().enumerate().any(others)) {
             let keep = ops.remove(at);
             before -= 1;
@@ -877,6 +1054,16 @@ fn early(c: &Compiler, ops: &mut Vec<Op>) {
         }
     }
     ops.splice(before..before, [Op::Early { of, term, open }, last]);
+}
+
+/// Whether the operation, which is no call, puts something into the register.
+fn puts_into(op: &Op, reg: u32) -> bool {
+    let to = Dst::Reg(reg);
+    match op {
+        Op::Move(dst, _) | Op::Compute(_, _, dst, _) | Op::Builtin(_, _, Some(dst)) => *dst == to,
+        Op::Take { parts, .. } | Op::Match { parts, .. } => parts.contains(&Part::First(to)),
+        _ => false,
+    }
 }
 
 /// See [`ClauseCode::test`]. The parameters are the first variables.
@@ -940,9 +1127,20 @@ pub fn entry(c: &mut Compiler, from: u32, to: u32) -> Entry {
             most = Some((n, *at));
         }
     }
+    let clauses: Vec<ClauseCode> = c.clauses(from, to).to_vec();
     let all = c.push_list(from..to);
     let tests = c.clauses(from, to).iter().any(|clause| clause.test.is_some());
-    let none = Entry { enter: 0, arity: 0, switch: NONE, by: 0, ctors: 0, rest: all, all, more: tests };
+    let none = Entry {
+        enter: 0,
+        arity: 0,
+        switch: NONE,
+        by: 0,
+        ctors: 0,
+        rest: all,
+        all,
+        more: tests,
+        alone: NOBODY,
+    };
     let Some((_, at)) = most else { return none };
     let ctors = guards.iter().flatten().filter(|(other, _)| *other == at).map(|(_, ctor)| ctor + 1).max();
     let ctors = ctors.unwrap_or(0);
@@ -953,16 +1151,31 @@ pub fn entry(c: &mut Compiler, from: u32, to: u32) -> Entry {
         };
         c.push_list((from..to).filter(fits))
     };
+    // The clauses with a call come first: they are the ones that recur.
+    let mut alone: Vec<(bool, Alone)> = Vec::new();
+    for ctor in 0..ctors {
+        let mut fits = (from..to).filter(|i| match guards[(*i - from) as usize] {
+            Some((other, wants)) if other == at => wants == ctor,
+            _ => true,
+        });
+        if let (Some(one), None) = (fits.next(), fits.next()) {
+            let ClauseCode { at, slots, .. } = clauses[(one - from) as usize];
+            alone.push((slots == 0, Alone { ctor, at, slots }));
+        }
+    }
+    alone.sort_by_key(|(last, _)| *last);
+    let mut few = NOBODY;
+    few.iter_mut().zip(alone).for_each(|(to, (_, one))| *to = one);
     let rest = list(None);
     let by = (0..ctors).map(|ctor| list(Some(ctor))).collect();
     let by = c.push_by(by);
     let more = tests || guards.iter().flatten().any(|(other, _)| *other != at);
-    Entry { switch: at, by, ctors, rest, more, ..none }
+    Entry { switch: at, by, ctors, rest, more, alone: few, ..none }
 }
 
 /// The entry of a table, or of `member`.
 pub fn rows() -> Entry {
-    Entry { enter: 0, arity: 0, switch: ROWS, by: 0, ctors: 0, rest: 0, all: 0, more: false }
+    Entry { enter: 0, arity: 0, switch: ROWS, by: 0, ctors: 0, rest: 0, all: 0, more: false, alone: NOBODY }
 }
 
 impl Compiler<'_> {
@@ -984,11 +1197,17 @@ impl Compiler<'_> {
     }
 }
 
+/// The call at the beginning of a search: nothing is in a register.
+pub fn query(callee: Callee, entry: u32, args: Box<[Arg]>, modes: &[Mode]) -> CallCode {
+    let free = args.len() as u32;
+    CallCode::new(callee, entry, args, in_mask(modes), |_| false, free).0
+}
+
 /// The call of a predicate or of `member` whose arguments are the cells of a frame made for them: how a
 /// choice point and a search that pauses at a call keep them.
 pub fn enter(callee: Callee, entry: u32, modes: &[Mode]) -> Op {
     let args = (0..modes.len() as u32).map(Arg::Slot).collect();
-    Op::Last(CallCode { callee, entry, args, ground: in_mask(modes) })
+    Op::Last(query(callee, entry, args, modes))
 }
 
 /// What an operation names in the frame of its clause.
@@ -1088,5 +1307,15 @@ pub fn constant_cell(id: TermId, t: Option<&Term>) -> Cell {
     match t {
         Some(Term::Int(n)) => n.small().and_then(Cell::int).unwrap_or(Cell::ground(id, 0)),
         _ => Cell::ground(id, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The search looks at an operation in every step: it fits a line of the cache.
+    #[test]
+    fn an_operation_is_small() {
+        assert!(size_of::<Op>() <= 64, "{}", size_of::<Op>());
     }
 }

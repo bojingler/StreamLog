@@ -376,11 +376,11 @@ fn a_variable_has_a_slot_only_if_something_names_its_cell() {
     ";
     assert_eq!(
         operations(lists, "app"),
-        ["0: take r0(); r2 is r1; done;", "2: take r0(=s0 =r3); match r2(s0 =s1); last(r3 r1 s1);"]
+        ["0: take r0(); r2 is r1; done;", "2: take r0(=s0 =r0); match r2(s0 =s1); last(r0 r1 s1);"]
     );
     assert_eq!(
         operations(lists, "nrev"),
-        ["0: take r0(); match! r1(); done;", "3: keep r1=s0; take r0(=s1 =r2); call(r2 s2?); last(s2 g s0);"]
+        ["0: take r0(); match! r1(); done;", "3: keep r1=s0; take r0(=s1 =r0); call(r0 s2?); last(s2 g s0);"]
     );
     // The value of an aggregate is unified with its destination after the search of the atom, and is read again after it.
     assert_eq!(
@@ -413,5 +413,9 @@ fn the_clauses_are_chosen_by_the_constructor() {
     let by: Vec<Vec<u32>> = (0..entry.ctors).map(|c| list(code.by[(entry.by + c) as usize])).collect();
     assert_eq!(by, [vec![1], vec![0, 1, 3], vec![1, 2]]);
     assert_eq!((list(entry.rest), list(entry.all)), (vec![1], vec![0, 1, 2, 3]));
-    assert!(code.heads.iter().any(|h| h.ctor == NO_CTOR && h.from == h.to));
+    assert!(code.heads.iter().any(|h| h.ctor == NO_CTOR && h.args(&code.parts).is_empty()));
+    // Only for the first constructor one clause is alone, the second.
+    let alone: Vec<(u32, u32)> =
+        entry.alone.iter().filter(|a| a.ctor != ops::NO_ONE).map(|a| (a.ctor, a.at)).collect();
+    assert_eq!(alone, [(0, code.clauses[first as usize + 1].at)]);
 }

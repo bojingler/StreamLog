@@ -98,7 +98,7 @@ impl Default for Options {
             nodes: 2500,
             edges: 6500,
             closures: 1,
-            rounds: 300,
+            rounds: 3000,
             depth: 10,
             quantum: None,
             batches: 64,
@@ -378,6 +378,11 @@ fn median_count(mut counts: Vec<u64>) -> u64 {
 /// The numbers summed by one query of the arithmetic part.
 const SUMMED: u64 = 1000;
 
+/// How many sums the arithmetic part makes: a tenth of the rounds, since with large integers one takes long.
+fn sums(options: &Options) -> usize {
+    options.rounds.div_ceil(10)
+}
+
 /// The program of the arithmetic part: one task, a loop of `rounds` queries, each summing
 /// the [`SUMMED`] integers from `start` on by a pure predicate. Each number costs one call
 /// of `sum`, two comparisons and two additions, and with `squares` one multiplication of
@@ -422,7 +427,7 @@ fn arithmetic(options: &Options) -> Result<(), String> {
     println!(
         "arithmetic: {} sums of {SUMMED} consecutive integers from a start, by a pure predicate; one task, one \
          worker",
-        options.rounds
+        sums(options)
     );
     println!(
         "  {:<26} {:>7} {:>14} {:>10} {:>14} {:>9}",
@@ -438,8 +443,8 @@ fn arithmetic(options: &Options) -> Result<(), String> {
         println!("  {}", if squares { "adding the squares of the numbers" } else { "adding the numbers" });
         let mut first = None;
         for (start, words) in &starts {
-            let src = arithmetic_program(start, options.rounds, squares);
-            let expected = arithmetic_calls(options.rounds as u64, squares);
+            let src = arithmetic_program(start, sums(options), squares);
+            let expected = arithmetic_calls(sums(options) as u64, squares);
             let mut times = Vec::new();
             for _ in 0..options.runs {
                 let (calls, _, seconds) = pim_run(&src, 1, Config { workers: 1, ..Config::default() })?;
@@ -449,7 +454,7 @@ fn arithmetic(options: &Options) -> Result<(), String> {
                 times.push(seconds);
             }
             let seconds = median(times);
-            let numbers = options.rounds as u64 * SUMMED;
+            let numbers = sums(options) as u64 * SUMMED;
             let per_second = numbers as f64 / seconds;
             let relative = per_second / *first.get_or_insert(per_second);
             let shown = if start.len() > 12 { format!("10^{}", start.len() - 1) } else { start.to_string() };

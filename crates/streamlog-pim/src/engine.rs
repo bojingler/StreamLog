@@ -44,7 +44,7 @@
 use crate::code::{ANSWERED, Code, GoalId, NO_CTOR, PredBody, RETURN};
 use crate::frames::Reached;
 use crate::lanes;
-use crate::ops::{AggCode, Arg, At, CallCode, Callee, ClauseCode, Dst, Entry, NONE, Op, ROWS, Side, Test};
+use crate::ops::{Arg, At, CallCode, Callee, ClauseCode, Dst, Entry, NONE, Op, ROWS, Side, Test};
 use crate::store::{Cell, Content, MARK, Pattern, Store};
 use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
@@ -159,9 +159,6 @@ pub struct Search {
     at: At,
     base: u32,
     kont: u32,
-    /// Two sets of registers: the arguments of a call are made in one from the other. They mean
-    /// nothing between two turns.
-    regs: Vec<Cell>,
     konts: Vec<Kont>,
     /// The choice points, oldest first: the newest is retried, the oldest handed over.
     choices: VecDeque<Choice>,
@@ -187,7 +184,6 @@ pub struct Search {
 /// The lists of a search, which its worker keeps for the next one (`crate::lanes`).
 #[derive(Default)]
 pub struct Lists {
-    regs: Vec<Cell>,
     konts: Vec<Kont>,
     choices: VecDeque<Choice>,
 }
@@ -463,15 +459,13 @@ impl Search {
         let vals = store.vals.len() as u32;
         // Every binding of a variable of the task is undone when the search backtracks.
         store.trail_limit = cells;
-        let Lists { mut regs, konts, choices } = lanes::lists();
-        regs.resize(2 * code.registers as usize, Cell::UNBOUND);
+        let Lists { konts, choices } = lanes::lists();
         // A cell is smaller than the resources that `collect` counts.
         let least = collect.map_or(usize::MAX, |n| n.saturating_mul(4));
         Search {
             at: code.goal(query).at,
             base,
             kont: NO_KONT,
-            regs,
             konts,
             choices,
             cells,
@@ -862,10 +856,23 @@ impl Search {
         if *budget == 0 {
             return Found::Paused;
         }
-        let mut regs = std::mem::take(&mut self.regs);
-        let (now, next) = regs.split_at_mut(code.registers as usize);
-        let found = self.go(code, store, (now, next), budget, calls);
-        self.regs = regs;
+        // The registers mean nothing between two turns, so they are on the stack of the worker. In the search, on the heap, those of
+        // two workers would share a line of the cache, which both write at every step.
+        const FEW: usize = 32;
+        let n = code.registers as usize;
+        let (mut few, mut many);
+        let regs: &mut [Cell] = if n <= FEW {
+            few = [Cell::UNBOUND; FEW];
+            &mut few[..n]
+        } else {
+            many = vec![Cell::UNBOUND; n];
+            &mut many
+        };
+        // A step is a call or a return to a choice point. So the steps are counted here as calls, before and not after, since
+        // `go` takes off the returns.
+        *calls += u64::from(*budget);
+        let found = self.go(code, store, regs, budget, calls);
+        *calls -= u64::from(*budget);
         found
     }
 
@@ -873,7 +880,7 @@ impl Search {
         &mut self,
         code: &Code,
         store: &mut Store,
-        (mut now, mut next): (&mut [Cell], &mut [Cell]),
+        regs: &mut [Cell],
         budget: &mut u32,
         calls: &mut u64,
     ) -> Found {
@@ -883,7 +890,8 @@ impl Search {
                     return Found::Paused;
                 }
                 *budget -= 1;
-                if !self.retry(code, store, now) {
+                *calls -= 1;
+                if !self.retry(code, store, regs) {
                     return Found::Exhausted;
                 }
             }
@@ -895,16 +903,16 @@ impl Search {
                 // What a call calls, once its continuation is noted.
                 let call = match op {
                     Op::Take { from, ctor, parts } => {
-                        let x = store.read(code, *from, now, base);
-                        if store.take(code, x, *ctor, parts, now, base) {
+                        let x = store.read(code, *from, regs, base);
+                        if store.take(code, x, *ctor, parts, regs, base) {
                             continue;
                         }
                         break;
                     }
                     Op::Match { of, term, ctor, parts, check, ground } => {
-                        let x = store.read(code, *of, now, base);
+                        let x = store.read(code, *of, regs, base);
                         let m = Pattern { term: *term, ctor: *ctor, parts, check: *check, ground: *ground };
-                        if store.meet(code, x, m, now, base) {
+                        if store.meet(code, x, m, regs, base) {
                             continue;
                         }
                         break;
@@ -915,9 +923,9 @@ impl Search {
                         call
                     }
                     Op::Early { of, term, open } => {
-                        let x = store.read(code, *of, now, base);
+                        let x = store.read(code, *of, regs, base);
                         let apart = |a: &Arg| {
-                            let a = store.read(code, *a, now, base);
+                            let a = store.read(code, *a, regs, base);
                             a.is_ref() && a != x
                         };
                         if x.is_ref() && open.iter().all(apart) {
@@ -943,10 +951,10 @@ impl Search {
                     }
                     Op::Compare(op, [x, y], b) => {
                         *calls += 1;
-                        let sides = store.read(code, *x, now, base).ints(store.read(code, *y, now, base));
+                        let sides = store.read(code, *x, regs, base).ints(store.read(code, *y, regs, base));
                         let holds = match sides {
                             Some((x, y)) => compare(*op, x, y),
-                            None => completes(code, store, b, (&[*x, *y], None), now, base),
+                            None => completes(code, store, b, (&[*x, *y], None), regs, base),
                         };
                         if holds {
                             continue;
@@ -955,12 +963,12 @@ impl Search {
                     }
                     Op::Compute(op, [x, y], to, b) => {
                         *calls += 1;
-                        let sides = store.read(code, *x, now, base).ints(store.read(code, *y, now, base));
+                        let sides = store.read(code, *x, regs, base).ints(store.read(code, *y, regs, base));
                         if let Some(v) = sides.and_then(|(x, y)| compute(*op, x, y)) {
-                            store.put(*to, v, now, base);
+                            store.put(*to, v, regs, base);
                             continue;
                         }
-                        if completes(code, store, b, (&[*x, *y], Some(*to)), now, base) {
+                        if completes(code, store, b, (&[*x, *y], Some(*to)), regs, base) {
                             continue;
                         }
                         break;
@@ -970,34 +978,39 @@ impl Search {
                         // point. Its equations are made at once; if there is no completion, or
                         // an equation fails, the search backtracks (S-BUILTIN, §5).
                         *calls += 1;
-                        if completes(code, store, b, (args, *out), now, base) {
+                        if completes(code, store, b, (args, *out), regs, base) {
                             continue;
                         }
                         break;
                     }
                     Op::Keep(reg, slot) => {
-                        store.put(Dst::Slot(*slot), now[*reg as usize], now, base);
+                        store.put(Dst::Slot(*slot), regs[*reg as usize], regs, base);
                         continue;
                     }
                     Op::Move(to, from) => {
-                        let content = store.read(code, *from, now, base);
-                        store.put(*to, content, now, base);
+                        let content = store.read(code, *from, regs, base);
+                        store.put(*to, content, regs, base);
                         continue;
                     }
                     Op::Unify(a, b) => {
-                        let (a, b) = (store.read(code, *a, now, base), store.read(code, *b, now, base));
+                        let (a, b) = (store.read(code, *a, regs, base), store.read(code, *b, regs, base));
                         if store.unify_read(code, a, b) {
                             continue;
                         }
                         break;
                     }
                     // S-NOT and S-AGG: the search of the call, above its mark.
-                    Op::Not(call) | Op::Agg(AggCode { atom: call, .. }) => {
+                    Op::Not(_) | Op::Agg(_) => {
+                        let call = match op {
+                            Op::Agg(agg) => &agg.atom,
+                            Op::Not(call) => call,
+                            _ => unreachable!("one of the two"),
+                        };
                         self.open_sub(store, at - 1, base);
                         if let Callee::Builtin(b) = call.callee {
                             if b.kind != Kind::Several {
                                 *calls += 1;
-                                if completes(code, store, b, (&call.args, None), now, base) {
+                                if completes(code, store, b, (&call.args, None), regs, base) {
                                     self.answered(code, store);
                                 }
                                 break;
@@ -1011,39 +1024,41 @@ impl Search {
                         break;
                     }
                 };
-                // S-CALL, and S-BUILTIN for `member`. The arguments, made in the other registers of what the
-                // caller has in these and in its frame. Those that the modes say are ground are marked, so
-                // that no occurs check looks inside them.
-                let mut ground = call.ground;
-                for (to, a) in next.iter_mut().zip(&call.args) {
-                    let content = store.read(code, *a, now, base);
-                    *to = if ground & 1 == 1 { content.grounded() } else { content };
-                    ground >>= 1;
+                // S-CALL, and S-BUILTIN for `member`. The arguments that are not in their registers yet. Those that the
+                // modes say are ground are marked, so that no occurs check looks inside them.
+                for put in &call.puts {
+                    let content = store.read(code, put.from, regs, base);
+                    regs[put.to as usize] = if put.ground { content.grounded() } else { content };
                 }
-                std::mem::swap(&mut now, &mut next);
                 let entry = &code.entries[call.entry as usize];
                 if *budget == 0 {
-                    (self.at, self.base) = (entry.enter, kept(store, &now[..entry.arity as usize]));
+                    (self.at, self.base) = (entry.enter, kept(store, &regs[..entry.arity as usize]));
                     return Found::Paused;
                 }
                 *budget -= 1;
-                *calls += 1;
                 if entry.switch == ROWS {
                     // A table or `member`: every return to the choice point takes the next row or element.
-                    let args = kept(store, &now[..entry.arity as usize]);
+                    let args = kept(store, &regs[..entry.arity as usize]);
                     self.push_choice(store, entry.enter, args, 0);
                     break;
                 }
-                let list = clauses_for(code, store, entry, now);
+                if entry.switch != NONE {
+                    let ctor = ctor_of(code, store, regs[entry.switch as usize]);
+                    if let Some(one) = entry.alone.iter().find(|one| one.ctor == ctor) {
+                        (at, base) = (one.at, frame(store, one.slots));
+                        continue;
+                    }
+                }
+                let list = clauses_for(code, store, entry, regs);
                 let mut clause = code.lists[list as usize];
                 // A choice point only if more than one clause may match. One alone finds out by itself.
                 if clause != NONE && code.lists[list as usize + 1] != NONE {
                     let place;
-                    (place, clause) = next_clause(code, store, entry, now, list);
+                    (place, clause) = next_clause(code, store, entry, regs, list);
                     if clause != NONE {
-                        let (after, more) = next_clause(code, store, entry, now, place + 1);
+                        let (after, more) = next_clause(code, store, entry, regs, place + 1);
                         if more != NONE {
-                            let args = kept(store, &now[..entry.arity as usize]);
+                            let args = kept(store, &regs[..entry.arity as usize]);
                             self.push_choice(store, entry.enter, args, after);
                         }
                     }
@@ -1131,14 +1146,14 @@ impl Search {
         if detached {
             store.cells.truncate(self.cells as usize);
         }
-        lanes::end_lists(Lists { regs: self.regs, konts: self.konts, choices: self.choices });
+        lanes::end_lists(Lists { konts: self.konts, choices: self.choices });
     }
 
     /// The end of a search that is exhausted: nothing of it remains in the store.
     pub fn finish(self, store: &mut Store) {
         store.trail.truncate(self.trail as usize);
         store.trail_limit = 0;
-        lanes::end_lists(Lists { regs: self.regs, konts: self.konts, choices: self.choices });
+        lanes::end_lists(Lists { konts: self.konts, choices: self.choices });
     }
 
     /// Or-parallel search: the alternatives not yet tried at the oldest choice point, as a
@@ -1188,14 +1203,19 @@ impl Search {
         // marks made since undone. The bindings made before it are final for the new search,
         // which never backtracks past the choice point, so its trail starts empty.
         let vals = store.vals[..choice.vals as usize].to_vec();
+        // Another worker writes these lists while this one goes on beside them: with room to spare, what the two write is not in the
+        // same line of the cache.
+        let mut konts = Vec::with_capacity((choice.konts as usize).max(64));
+        konts.extend_from_slice(&self.konts[..choice.konts as usize]);
+        let mut choices = VecDeque::with_capacity(16);
+        choices.push_back(Choice { trail: 0, ..choice });
         let copy = Store::with_cells(store.cells_at(choice.cells, choice.trail), vals, choice.cells);
         let search = Search {
             at: choice.at,
             base: choice.base,
             kont: choice.kont,
-            regs: vec![Cell::UNBOUND; self.regs.len()],
-            konts: self.konts[..choice.konts as usize].to_vec(),
-            choices: VecDeque::from([Choice { trail: 0, ..choice }]),
+            konts,
+            choices,
             cells: choice.cells,
             trail: 0,
             vals: choice.vals,

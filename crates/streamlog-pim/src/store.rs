@@ -803,12 +803,11 @@ impl Store {
         if !x.is_code() {
             return self.take_value(code, x, ctor, parts, regs, base);
         }
-        let head = code.heads[x.id() as usize];
+        let head = &code.heads[x.id() as usize];
         if head.ctor != ctor {
             return false;
         }
-        let args = &code.parts[head.from as usize..head.to as usize];
-        for (part, arg) in parts.iter().zip(args) {
+        for (part, arg) in parts.iter().zip(head.args(&code.parts)) {
             let content = self.read(code, *arg, &[], x.high()).grounded();
             match part {
                 Part::First(to) => self.put(*to, content, regs, base),

@@ -2504,11 +2504,12 @@ of the dense plan, 16,384 constants, a product and a closure whose results are k
 and on `ane`); after a check of `ane` or `xpu` it prints where Core ML's plan put the
 products of each size it was given; `streamlog conform --device <name>` runs the cases of the
 specification with the batches and `ext(p)` on that device; `streamlog bench` measures
-inference rates: the pure engine with one task per worker (and the parts of its `if`
-searches that idle workers took), one `all` and one `once` searched by every worker
+inference rates: the pure engine with one task per worker, each of `--rounds <n>` times thirty
+reversals of a list of thirty elements (default 3,000; 300 before `1.0.0-beta.7`), and the parts of its `if`
+searches that idle workers took; one `all` and one `once` searched by every worker
 (`--depth <n>`: a tree of `2ⁿ` leaves; the answer of `once` is at the last leaf),
-integer arithmetic at four magnitudes, from a machine word to 52 words (`--rounds <n>`
-sums of a thousand consecutive integers, once adding the numbers and once their squares),
+integer arithmetic at four magnitudes, from a machine word to 52 words (sums of a thousand
+consecutive integers, a tenth as many as rounds, once adding the numbers and once their squares),
 `ext(p)` on each device (`--closures <n>`: the closures of `n` independent graphs, which
 `xpu` spreads over its members; with up to 65,536 nodes they go over from joins to the dense plan,
 which counts the inferences of the joins but does not make them one by one: a line under the

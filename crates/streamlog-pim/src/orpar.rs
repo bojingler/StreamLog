@@ -171,7 +171,9 @@ enum Place {
     Answered(Box<Job>),
 }
 
-/// A part of the search tree of a task's query, with a store of its own.
+/// A part of the search tree of a task's query, with a store of its own. One worker makes several, one after the other, and others
+/// run them: none shares a line of the cache with its neighbour.
+#[repr(align(128))]
 pub struct Job {
     pub record: Arc<Record>,
     search: Search,

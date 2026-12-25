@@ -13,7 +13,7 @@ use streamlog_core::{
     Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin,
 };
 
-use crate::ops::{self, Arg, At, CallCode, Callee, ClauseCode, Entry, Head, Named, Op};
+use crate::ops::{self, Arg, At, Callee, ClauseCode, Entry, Head, Named, Op};
 use crate::relations::Relations;
 use crate::store::Cell;
 use streamlog_delta::{
@@ -548,7 +548,7 @@ impl Compiler<'_> {
     /// See [`Code::heads`].
     fn heads(&mut self) {
         for id in 0..self.code.terms.len() {
-            let from = self.code.parts.len() as u32;
+            let from = self.code.parts.len();
             let (ctor, args) = match &self.code.terms[id] {
                 CTerm::Ctor(c, args) | CTerm::Closed(c, args) => (c.idx, args.clone()),
                 CTerm::Ground(Term::Ctor(c, _)) => (c.idx, Vec::new()),
@@ -562,7 +562,7 @@ impl Compiler<'_> {
                 };
                 self.code.parts.push(part);
             }
-            self.code.heads.push(Head { ctor, from, to: self.code.parts.len() as u32 });
+            self.code.heads.push(Head::new(ctor, &self.code.parts, from));
         }
     }
 
@@ -705,7 +705,7 @@ impl Compiler<'_> {
             }
             _ => {
                 let entry = self.entry_of(callee);
-                vec![Op::Last(CallCode { callee, entry, args: operands, ground: ops::in_mask(&modes) })]
+                vec![Op::Last(ops::query(callee, entry, operands, &modes))]
             }
         };
         let at = self.push_ops(ops);

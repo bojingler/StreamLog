@@ -9,7 +9,7 @@
       "name": "streamlog",
       "source": "./.claude",
       "description": "Write, check, run, test, query and embed StreamLog programs: the language, the command line, bulk queries on devices, and the Rust host API.",
-      "version": "1.0.0-beta.6",
+      "version": "1.0.0-beta.7",
       "category": "development"
     }
   ]
