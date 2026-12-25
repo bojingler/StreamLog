@@ -140,8 +140,8 @@ How to restructure:
   The answers are the same either way, and the columns may be constants of a data type,
   strings or integers. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
-  form: beside other work on an M4 Max, a closure of 82 million pairs over 10,000 constants took 0.2 s with the
-  products and 2.5 s with joins. Where a GPU pays
+  form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.04 s with the
+  products and 12 s with joins. Where a GPU pays
   depends on the machine and the relation; `xpu` finds out by itself, product by product
   (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
@@ -273,10 +273,10 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
 - Predicates whose rules do not depend on each other (different strongly connected
   components of the dependency graph) are computed at the same time at load. Relations
   that need not depend on each other load faster when their rules keep them apart.
-- Devices pay a fixed cost per launch, so a small relation is computed fastest on `cores`. On a Mac `cores` is mostly
-  the best device at any size; with an NVIDIA GPU, `cuda` pays from some million rows of joins on. A
-  second GPU does not speed up
-  one closure: `cuda:1` helps only where there are independent batches or components.
+- Name `--device cores` first (without the option the reference device `cpu` works, on one thread). In the timed runs
+  it was the fastest device at closures on every machine, from a million rows to a hundred million; an RTX 4090 took
+  about as long, and answered batches 7 to 20 % sooner. A second GPU does not speed up joins:
+  `cuda:1` helps only where there are independent batches or components.
   `xpu` finds out where a GPU pays, by itself, for closures and batches; queries on sets that
   tasks hold (relation instances) it leaves to `cores`, so if those are large and there is an
   NVIDIA GPU, name `--device cuda` yourself. Measure your own program:
@@ -289,8 +289,8 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   is the same as on one worker: `all` gives the same set, and `once` and `if` still take
   the depth-first first answer. This pays when a program has fewer runnable tasks than
   cores; with a task per core there is no idle worker to help. On the development machine
-  one query over a tree of 1,024 leaves ran 8.7 times as fast on sixteen workers as on
-  one as `all`, and 8.5 times as `once` with its answer at the last leaf.
+  one query over a tree of 1,024 leaves ran 12 times as fast on sixteen workers as on
+  one, as `all` and as `once` with its answer at the last leaf.
 - Begin each clause of a predicate with the equation that tells the clauses apart, on an
   input argument (`xs = nil` in one clause, `xs = cons(x, t)` in the other). The engine
   then skips clauses that cannot match and leaves no choice point behind, so a

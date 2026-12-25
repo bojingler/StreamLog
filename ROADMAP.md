@@ -633,8 +633,9 @@ beside the numbers of the engines people know, and the gigalips.
 
 **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
 and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
-measure 102 M top-down and 38 M bottom-up, and a machine of 128 threads 347 M top-down, each
-task alone on a worker (README, *Speed*). Whether one machine reaches 1 G bottom-up is a
+measure 276 M top-down, and a machine of 128 threads 714 M, each task alone on a worker
+(README, *Speed*); bottom-up, by joins, sixteen cores measure 50 M on a sparse graph and up to 360 M on a dense one,
+and the 128 threads 33 M and 370 M. Whether one machine reaches 1 G bottom-up is a
 named measurement: `ext(p)` of recursive predicates over public graphs, on the largest
 NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
 counts it, a head row that a rule derives before the rows already known are removed. The

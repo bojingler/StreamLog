@@ -103,7 +103,7 @@ rules, and `@gpu all` those of them that are eligible (§3.6), on every device. 
 specification are proved in Lean for v0.13, under the standing hypotheses of §4 alone;
 [`proofs/README.md`](proofs/README.md) says what each proof assumes.
 
-A beta is not tuned and not meant for production use. `1.0.0` follows when a beta has gone through
+A beta is not meant for production use. `1.0.0` follows when a beta has gone through
 its period without an erratum and without a change of meaning ([`ROADMAP.md`](ROADMAP.md)). If you
 come from an alpha version, [`CHANGELOG.md`](CHANGELOG.md) lists what a program may have to change.
 
@@ -133,7 +133,7 @@ v0.13.2; E7, a gap in the wording of Lemma 11 that its proof found, in v0.13.3; 
 E9, found by the proof of Theorem 4 for v0.13 (a well-typed state was not asked to be settled, and
 a divergent `all` in a group was said never to end), in v0.13.8. PSI is built
 to be obviously right, PIM and Delta to be right under every
-schedule and on every device; none is tuned.
+schedule and on every device.
 What comes next, release by release, is in [`ROADMAP.md`](ROADMAP.md); what changed, and
 when, in [`CHANGELOG.md`](CHANGELOG.md).
 
