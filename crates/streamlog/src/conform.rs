@@ -12,7 +12,7 @@
 //! | O | none: the front end's operator and list notation (§6, item 15) | The expansion, the verdict, uncontrolled runs, and `fmt`, in both syntaxes |
 //!
 //! On the parallel runtime the requests of `@gpu all` are batched and evaluated on a
-//! device (`--device`, by default `cpu`). Every run then also keeps the batch record of
+//! device (`--device`, by default `cores`). Every run then also keeps the batch record of
 //! §5.1 and is checked against it: a case that names a batch-shape set runs each of its
 //! scripts twice, in the shared and in the separate shape; every other controlled run is
 //! in the separate shape; the uncontrolled runs force nothing, so the flush conditions
@@ -60,7 +60,7 @@ pub struct Options {
     /// On the parallel runtime: the device that evaluates the batches of `@gpu all`.
     pub device: String,
     /// Whether the device also computes `ext(p)` when a program is loaded. Without it the
-    /// runtime computes the extensions on the CPU, as a run without `--device` does.
+    /// runtime computes the extensions itself, on every core, as a run without `--device` does.
     pub device_extensions: bool,
 }
 
@@ -70,7 +70,7 @@ impl Default for Options {
             target: Target::Pim,
             dir: PathBuf::from("conformance"),
             repeats: 4,
-            device: "cpu".into(),
+            device: "cores".into(),
             device_extensions: false,
         }
     }

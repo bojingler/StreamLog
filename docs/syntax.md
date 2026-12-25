@@ -2441,8 +2441,7 @@ standard error (*Plans*).
   The counts of calls, spawns and messages are fixed by the program wherever its
   interleavings agree on them; transitions and turns vary with the schedule. A run with
   relation instances adds a line (0.3.37): ``streamlog: relation instances: N computed on
-  the device `d` (D by the dense plan), M on the CPU``, or, without `--device`, how many the
-  CPU computed.
+  the device `d` (D by the dense plan), M on the CPU``.
 - **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
   run is held at its workers' next safe points, standard error gets a line `streamlog:
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where
@@ -2465,8 +2464,8 @@ streamlog: inspect after 30 ms: 1 task(s)
 
 ```text
 streamlog: 2 batch(es) of @gpu all requests
-  batch 0 on cpu: 2 request(s) (reach 2), flushed when full
-  batch 1 on cpu: 2 request(s) (reach 2), flushed when the workers were idle
+  batch 0 on cores: 2 request(s) (reach 2), flushed when full
+  batch 1 on cores: 2 request(s) (reach 2), flushed when the workers were idle
 ```
 
 **Bulk queries.** On `run`, the queries of `@gpu all` are collected into batches and
@@ -2476,9 +2475,9 @@ change what a program does, because batching must not be observable:
 - `--batch <n>`: a batch is flushed when it has `n` requests (default 256);
 - `--flush <ms>`: or when its oldest request has waited that long (default 1), or never by
   time with `--flush none`. A batch is also flushed whenever no task can run;
-- `--device <name>`: where batches are evaluated (default `cpu`). With this option the
-  device also computes `ext(p)` of the GPU-eligible predicates when the program is loaded;
-  without it, `ext(p)` is computed on every core (the device `cores`).
+- `--device <name>`: where batches are evaluated, and where `ext(p)` of the GPU-eligible
+  predicates is computed when the program is loaded (default `cores`, every core of the
+  processor; for batches it was `cpu`, one thread, before `1.0.0-beta.4`).
   `streamlog devices` lists the devices and says which of them the machine has. The
   devices are `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `cuda`, `ane` and `xpu`;
   a machine with several NVIDIA GPUs has a CUDA device for each, `cuda` the first and
@@ -2487,7 +2486,8 @@ change what a program does, because batching must not be observable:
   Engine through Core ML. A device
   that the machine does not have ends the command with status 69 before the run starts. A
   device that fails later is made up for on the CPU, with a diagnostic on standard error:
-  the result is the same.
+  the result is the same. A program with numbers outside the 32 bits of a device's columns
+  is evaluated on the CPU in the same way, without a diagnostic if no device was named.
 
 `ref run` evaluates every query at its own transition and has no batches.
 

@@ -2,10 +2,10 @@
 //!
 //! | Name | What it is |
 //! | --- | --- |
-//! | `cpu` | The reference device of `streamlog-delta`: the default, and the oracle |
+//! | `cpu` | The reference device of `streamlog-delta`, and the oracle |
 //! | `rows` | No device: the definition of an answer over rows of terms |
 //! | `host` | The GPU kernels, run in Rust on the calling thread |
-//! | `cores` | The primitives of `cpu` on every core of the machine |
+//! | `cores` | The primitives of `cpu` on every core of the machine: the default |
 //! | `metal` | The GPU kernels on an Apple GPU |
 //! | `opencl` | The GPU kernels through OpenCL, if the system has it |
 //! | `cuda` | The GPU kernels through CUDA on the first NVIDIA GPU, if the system has the driver; `cuda:1`, `cuda:2`, … on the others |

@@ -826,7 +826,11 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
     // The output of a long run is printed as it comes; a program that writes faster than
     // that waits at its outputs rather than filling memory with them.
     config.max_pending = Some(1 << 16);
-    if let Some(device) = &options.device {
+    // Without a device it is `cores`, by the engine that the runtime takes by itself.
+    let device = options.device.as_deref().unwrap_or("cores");
+    if options.device.is_none() {
+        config.engine = Some(code.default_engine());
+    } else {
         match streamlog_devices::engine(device, &code.extensions(), code.instances()) {
             Ok(engine) => config.engine = Some(engine),
             Err(why) => {
@@ -840,8 +844,8 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         config.budget = Some(u64::MAX);
     }
     let mut env = Lines::new(prog, input, out, host.as_ref());
-    // The engines that compute relation instances: the device's, and the CPU's, which is
-    // the default and stands in for a device on a batch it fails.
+    // The engines that compute relation instances: the device's, and the CPU's, which
+    // stands in for a device on a batch it fails.
     let engines: Vec<std::sync::Arc<dyn streamlog_delta::Engine>> =
         config.engine.iter().cloned().chain([code.stand_in()]).collect();
     let mut machine = streamlog_pim::Machine::start(code, config);
@@ -1033,7 +1037,7 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
         out.diagnostic(&counters_report(&counters));
         let computed = engines.iter().map(|e| e.instances_computed()).fold(Default::default(), |a, b| a + b);
         if computed != streamlog_delta::Computed::default() {
-            out.diagnostic(&instances_report(&computed, options.device.as_deref()));
+            out.diagnostic(&instances_report(&computed, device));
         }
         if let Some(plan) = options.device.as_deref().and_then(neural_engine_plan) {
             out.diagnostic(&format!("streamlog: {plan}\n"));
@@ -1084,17 +1088,11 @@ pub fn neural_engine_plan(device: &str) -> Option<String> {
 }
 
 /// How the relation instances of a run were computed (`run --counters`), and on which device.
-pub fn instances_report(c: &streamlog_delta::Computed, device: Option<&str>) -> String {
-    match device {
-        Some(device) => format!(
-            "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan), {} on the CPU\n",
-            c.on_device, c.dense, c.on_cpu
-        ),
-        None => format!(
-            "streamlog: relation instances: {} computed on the CPU; `--device` names a device for them\n",
-            c.on_cpu
-        ),
-    }
+pub fn instances_report(c: &streamlog_delta::Computed, device: &str) -> String {
+    format!(
+        "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan), {} on the CPU\n",
+        c.on_device, c.dense, c.on_cpu
+    )
 }
 
 /// The counters of a run (`run --counters`), as standard error shows them: each table

@@ -277,16 +277,15 @@ same as before, with any of these:
 
 ```text
 streamlog devices                            the devices, and which of them this machine has
-streamlog run service.kl1 --device cores     on all cores of the processor
+streamlog run service.kl1                    on all cores of the processor
 streamlog run service.kl1 --device metal     on the GPU of a Mac; cuda, opencl for others
 streamlog run service.kl1 --batches          says at the end which batches there were
 ```
 
-Without `--device` the batches are evaluated on `cpu`, a plain device that is there on every
-machine. A GPU is not faster by being one. On the Mac on which StreamLog is developed, the
-cores beat it for the ways through a random graph at every size measured, and it beat them
-for large relations that are dense; on two other machines an NVIDIA card was the fastest for
-the random graph from about five million rows on ([Speed](../../README.md#speed)). Our seven ferries need neither. Write `@gpu
+Without `--device` the batches are evaluated on `cores`, the processor with all its cores. A
+GPU is not faster by being one: on none of the three machines on which StreamLog was timed did
+it beat the cores for the ways through a random graph, at any size
+([Speed](../../README.md#speed)). Our seven ferries need neither. Write `@gpu
 all` where many tasks ask or relations are large, and measure on your own machine. `streamlog plan
 today.kl1 'reach(X, Y)'` shows how a relation was computed, round by round.
 

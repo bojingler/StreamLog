@@ -65,7 +65,7 @@ built-ins (`int::add`, `int::sub`, `int::mul`, `int::div`, `int::mod`) are compu
 the device too, while a predicate that makes rationals, strings or sets is computed on the
 CPU when the program is loaded and read by the device as a table (`plan` shows each); and
 a predicate with relation parameters is computed when a batch first passes its sets, on the
-device that the run names (without `--device` on the CPU), and kept, so many requests at the
+device that the run names (`cores` without `--device`), and kept, so many requests at the
 same sets share one computation. On a device, integers hold 32 bits: a count, a sum or a result
 outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all except relation parameters, showing a negated call as `¬p(a)`, `no
 row of p`, and an aggregate with its value and the rows it ranges over; a set written in its
@@ -190,11 +190,8 @@ serve(stop, _).
 main :- service({}).
 ```
 
-The extension of `link` is computed for each set when a query first passes it: on the
-device when the run names one (`--device cores`, `metal`, `ane`, …), joins and the dense
-plan included, and on the CPU without `--device`. Give large sets a device: the CPU's
-evaluator reads every row of an instance for each call, so a closure over a few hundred
-constants can take minutes there and a fraction of a second on `cores`. `run --counters`
+The extension of `link` is computed for each set when a query first passes it, on the
+device of the run (`cores` without `--device`), joins and the dense plan included. `run --counters`
 ends with how many instances were computed on the device, how many of them by the dense
 plan, and how many on the CPU. What is computed is kept while some task holds the set, so
 asking again about the same links costs nothing, and released once none does, so a
@@ -228,7 +225,7 @@ batches.
 
 | Option of `run` | Meaning | Default |
 | --- | --- | --- |
-| `--device <name>` | where batches and `ext(p)` are evaluated | batches on `cpu`, `ext(p)` on `cores` |
+| `--device <name>` | where batches and `ext(p)` are evaluated | `cores` |
 | `--batch <n>` | flush a batch when it has n requests | 256 |
 | `--flush <ms>` or `--flush none` | flush when the oldest request has waited that long, or never by time | 1 |
 
@@ -273,7 +270,7 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
 - Predicates whose rules do not depend on each other (different strongly connected
   components of the dependency graph) are computed at the same time at load. Relations
   that need not depend on each other load faster when their rules keep them apart.
-- Name `--device cores` first (without the option the reference device `cpu` works, on one thread). In the timed runs
+- The default is `cores`, every core of the CPU. In the timed runs
   it was the fastest device at closures on every machine, from a million rows to a hundred million; an RTX 4090 took
   about as long, and answered batches 7 to 20 % sooner. A second GPU does not speed up joins:
   `cuda:1` helps only where there are independent batches or components.

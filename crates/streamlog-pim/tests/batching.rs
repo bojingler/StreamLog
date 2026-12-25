@@ -168,7 +168,7 @@ fn scripted_in_both_shapes(file: &str, scripts: usize, shared: &[Vec<Query>], se
                 assert_eq!(found.len(), separate, "{what}\n{log}");
                 assert!(found.iter().all(|g| g.len() == 1), "{what}\n{log}");
             }
-            assert!(log.batches.iter().all(|b| b.device == "cpu"), "{what}\n{log}");
+            assert!(log.batches.iter().all(|b| b.device == "cores"), "{what}\n{log}");
         }
     }
 }

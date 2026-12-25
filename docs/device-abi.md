@@ -105,8 +105,7 @@ request has asked for by name may take 2²⁷ elements (512 MiB) in all; beyond 
 instances that were read longest ago are released, and computed again when needed. None of
 this shows in an answer: what is read from a kept instance is what computing it gives.
 
-The engine of the CPU that a run uses without `--device`, and that
-stands in for a device on a batch it fails, takes the rows from the machine, which
+The engine that stands in for a device on a batch it fails takes the rows from the machine, which
 computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
 instance whose rules cannot be given (a value the device does not compute, a `member` of
 what is no set value, a column whose type is not closed). An evaluation that fails on the

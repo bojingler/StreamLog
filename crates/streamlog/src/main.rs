@@ -39,10 +39,9 @@
 //! `run` executes a program on PIM, the parallel runtime; `ref run` executes it on PSI,
 //! the reference machine. On PIM the queries of `@gpu all` are collected into batches of
 //! at most `--batch` requests (256), flushed after `--flush` milliseconds (1) or when no
-//! task can run, and evaluated on `--device` (`cpu`). None of the three can change what a
-//! program does (specification §5: batching must not be observable). With `--device` the
-//! device also computes `ext(p)` of the eligible predicates when the program is loaded;
-//! without it, `cores` does.
+//! task can run, and evaluated on `--device` (`cores`). None of the three can change what a
+//! program does (specification §5: batching must not be observable). The device also computes
+//! `ext(p)` of the eligible predicates when the program is loaded.
 //! A device that fails is made up for on the CPU, for the extensions or for the batch it
 //! failed on, with a diagnostic on standard error.
 //!
@@ -158,7 +157,7 @@ each rule, the rows of each round) on a device (default: cores); `run --bulk-rep
 evaluation at load to standard error.
 `mcp` serves the programs of a directory to an assistant over the Model Context Protocol on standard input and output:
 check, definitions, define and remove (written only if the program checks), query, run, explore, test, next.
-`run` evaluates the queries of `@gpu all` in batches on a device (default: cpu); see `streamlog devices`.
+`run` evaluates the queries of `@gpu all` in batches on a device (default: cores); see `streamlog devices`.
 Writing, for `run` and `ref run`: --write <channel>=<file> | <channel>=- writes the sets sent on the channel to
 the file (or rows to standard output) instead of the line c!v: .tsv/.tab, .json, .jsonl/.ndjson by extension, or
 --format <channel>=tsv|json|jsonl; --encoding <channel>=utf-8|utf-16le|utf-16be|utf-32le|utf-32be (default utf-8);

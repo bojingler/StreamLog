@@ -79,9 +79,9 @@ pub struct Config {
     /// query is evaluated at its own transition, as `tabled all` is.
     pub batch: Option<Policy>,
     /// The engine that evaluates the batches, built for the program that runs (see
-    /// [`code::Code::extensions`]). Without one the `cpu` device is used. With one, a batch
-    /// on which it fails is evaluated on the `cpu` device, and the failure is kept as a
-    /// diagnostic: a device failure changes no result.
+    /// [`code::Code::extensions`]). Without one the device `cores` is used, every core of the
+    /// CPU ([`code::Code::default_engine`]). A batch on which the engine fails is evaluated on the
+    /// `cpu` device, and the failure is kept as a diagnostic: a device failure changes no result.
     pub engine: Option<Arc<dyn Engine>>,
     /// Test mode: the batch record and the test event sequence of §5.1 are written here.
     pub record: Option<SharedLog>,

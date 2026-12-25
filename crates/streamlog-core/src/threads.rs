@@ -15,6 +15,12 @@ pub trait Pool: Send + Sync {
     /// returns when every call has returned; then a panic of a part is passed on. The calling thread
     /// takes parts too, so that a part may call this again.
     fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync));
+
+    /// Says that the `bytes` bytes from `start` on were just taken from the allocator, and that parts
+    /// will write them from one end to the other. Nothing is read or written.
+    fn new_memory(&self, start: *const u8, bytes: usize) {
+        let _ = (start, bytes);
+    }
 }
 
 static POOL: OnceLock<fn() -> Arc<dyn Pool>> = OnceLock::new();
@@ -23,6 +29,11 @@ static POOL: OnceLock<fn() -> Arc<dyn Pool>> = OnceLock::new();
 /// there is work for several threads. The first call in a process decides.
 pub fn use_pool(pool: fn() -> Arc<dyn Pool>) {
     let _ = POOL.set(pool);
+}
+
+/// The pool of [`use_pool`], if there is one.
+pub fn pool() -> Option<Arc<dyn Pool>> {
+    POOL.get().map(|pool| pool())
 }
 
 /// The fewest items a thread is started for: below that, starting it takes longer.

@@ -14,7 +14,9 @@ use streamlog_core::{
 };
 
 use crate::relations::Relations;
-use streamlog_delta::{Answer, ColumnEngine, Computed, Cpu, Engine, Extensions, Request, RowEngine, Tuples};
+use streamlog_delta::{
+    Answer, ColumnEngine, Computed, Cores, Cpu, Engine, Extensions, Request, RowEngine, Tuples,
+};
 
 pub type TermId = u32;
 pub type GoalId = u32;
@@ -310,6 +312,41 @@ impl Engine for StandIn {
     }
 }
 
+/// See [`Code::default_engine`].
+struct OnCores {
+    code: Arc<Code>,
+    /// `None`: the relations cannot be laid out as columns of 32-bit codes.
+    engine: OnceLock<Option<ColumnEngine<Cores>>>,
+}
+
+impl Engine for OnCores {
+    fn device(&self) -> &str {
+        "cores"
+    }
+
+    fn evaluate(&self, batch: &[Request]) -> Result<Vec<Answer>, String> {
+        self.evaluate_on(batch).1
+    }
+
+    fn evaluate_on(&self, batch: &[Request]) -> (String, Result<Vec<Answer>, String>) {
+        let engine = self.engine.get_or_init(|| {
+            let engine = ColumnEngine::new(Cores::new(), &self.code.extensions()).ok()?;
+            Some(engine.with_instances(self.code.instances()).computing_instances())
+        });
+        if let Some(engine) = engine {
+            match engine.evaluate(batch) {
+                Err(why) if streamlog_delta::engine::is_a_limit(&why) => {}
+                answers => return (engine.device().to_string(), answers),
+            }
+        }
+        self.code.on_cpu().evaluate_on(batch)
+    }
+
+    fn instances_computed(&self) -> Computed {
+        self.engine.get().and_then(Option::as_ref).map(|e| e.instances_computed()).unwrap_or_default()
+    }
+}
+
 impl Code {
     pub fn term(&self, id: TermId) -> &CTerm {
         &self.terms[id as usize]
@@ -332,8 +369,16 @@ impl Code {
         self.preds.iter().filter_map(|p| Some((p.name.clone(), p.ext.clone()?))).collect()
     }
 
-    /// The engine that evaluates the batches of this program on the `cpu` device: the
-    /// default, and the one that takes over a batch on which another device fails. If the
+    /// The engine that evaluates the batches of a run whose [`Config`](crate::Config) names none: on
+    /// every core of the CPU, the device `cores`, relation instances included. It is made when it gets
+    /// its first batch. What is beyond the 32 bits of a device's columns goes to
+    /// [`Code::bulk_engine`] without a diagnostic, since nobody asked for a device.
+    pub fn default_engine(self: &Arc<Code>) -> Arc<dyn Engine> {
+        Arc::new(OnCores { code: self.clone(), engine: OnceLock::new() })
+    }
+
+    /// The engine that evaluates the batches of this program on the `cpu` device: the one that
+    /// takes over a batch on which another device fails. If the
     /// relations cannot be laid out as columns of 32-bit codes, the engine over rows of
     /// terms stands in; the batch record names it `rows`.
     pub fn bulk_engine(&self) -> Arc<dyn Engine> {

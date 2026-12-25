@@ -53,7 +53,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use streamlog_core::{ErrorValue, FutState, Label, Outcome, Symbol, Term};
-use streamlog_delta::{Answer, Batcher, Delivery, Engine, Request};
+use streamlog_delta::{Answer, Batcher, Delivery, Request};
 use streamlog_harness::{Entry, Query, SharedLog};
 
 /// Locks a `Mutex` or a `Latch`; a panic of another holder does not make the data unusable here.
@@ -398,17 +398,15 @@ impl Shared {
         let credit = if config.workers > 1 && config.max_tasks >= 1 << 16 { CREDIT } else { 0 };
         Arc::new_cyclic(|me: &Weak<Shared>| {
             let bulk = config.batch.map(|policy| {
-                let (engine, fallback): (Arc<dyn Engine>, _) = match &config.engine {
-                    Some(engine) => (engine.clone(), Some(code.stand_in())),
-                    None => (code.bulk_engine(), None),
-                };
+                let engine = config.engine.clone().unwrap_or_else(|| code.default_engine());
                 let me = me.clone();
                 let deliver = move |waiter, delivery| {
                     if let Some(rt) = me.upgrade() {
                         rt.delivered(waiter, delivery);
                     }
                 };
-                let batcher = Batcher::new(engine, fallback, policy, config.record.clone(), deliver);
+                let batcher =
+                    Batcher::new(engine, Some(code.stand_in()), policy, config.record.clone(), deliver);
                 if config.batches {
                     batcher.keep_view();
                 }

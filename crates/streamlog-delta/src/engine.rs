@@ -43,6 +43,13 @@ pub trait Engine: Send + Sync {
     }
 }
 
+/// Whether an evaluation ended because a program has numbers, or more rows, than the 32 bits of a
+/// device's columns hold (`docs/device-abi.md`, *Typed columns*). That is a limit, which the engine over
+/// rows of terms does not have, and no failure of the device.
+pub fn is_a_limit(why: &str) -> bool {
+    ["32 bits", "has no code", "too large for the device"].iter().any(|limit| why.contains(limit))
+}
+
 /// How an engine's relation instances were computed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Computed {

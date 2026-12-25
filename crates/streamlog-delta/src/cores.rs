@@ -76,6 +76,26 @@ impl Workers for Scoped {
     }
 }
 
+/// The threads that the process keeps for all such work, if it has some
+/// ([`streamlog_core::threads::use_pool`]), else [`Scoped`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept;
+
+impl Workers for Kept {
+    fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
+        match streamlog_core::threads::pool() {
+            Some(pool) if n > 1 => pool.run(n, part),
+            _ => Scoped.run(n, part),
+        }
+    }
+
+    fn new_memory(&self, start: *const u8, bytes: usize) {
+        if let Some(pool) = streamlog_core::threads::pool() {
+            pool.new_memory(start, bytes);
+        }
+    }
+}
+
 /// The elements of a buffer: codes, or the packed rows of a sort.
 trait Element: Copy + Default + Send + Sync + 'static {
     /// What tests find where a primitive reads an element that was never written.
@@ -330,9 +350,10 @@ impl Cores {
     /// The fewest grains of work that are handed out in parts.
     const WORTH: usize = 4;
 
-    /// One thread per core of the machine, and the default grain.
+    /// One thread per core of the machine, those that the process keeps if it does
+    /// ([`streamlog_core::threads::use_pool`]), and the default grain.
     pub fn new() -> Cores {
-        Cores::with(streamlog_memory::processors(), Cores::GRAIN)
+        Cores::with_workers(streamlog_memory::processors(), Cores::GRAIN, Arc::new(Kept))
     }
 
     /// At most `threads` threads, and parts of at least `grain` elements. The tests use a

@@ -1072,6 +1072,30 @@ fn a_closed_pipe_ends_the_command_quietly() {
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
 
+/// A run without `--device` evaluates its batches on `cores`. What does not fit in the 32 bits of a
+/// device's columns goes to the CPU without a word, since no device was asked for; with one, a diagnostic
+/// says so for each batch.
+#[test]
+fn without_a_device_numbers_outside_32_bits_are_no_failure() {
+    let file = program(
+        "wide-instances.kl1",
+        ":- ext out : ch(set(int)).\n\
+         :- pred has(+set(int), -int).\nhas(S, X) :- member(X, S).\n\
+         :- pred both(+set(int), +set(int), -int).\nboth(S, T, X) :- has(S, X), has(T, X).\n\
+         main :- A = @gpu all(X : both({1, 5000000000}, {2, 5000000000}, X)), out ! A,\n\
+         \u{20}       B = @gpu all(X : both({1, 2}, {2, 3}, X)), out ! B.\n",
+    );
+    for (options, first, failures) in
+        [(&["--batches"][..], "cpu", 0), (&["--batches", "--device", "cores"], "cpu", 1)]
+    {
+        let ran = run(&["run"], &file, options, "");
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, "out!{5000000000}\nout!{2}\n"), "{}", ran.stderr);
+        assert_eq!(ran.stderr.matches("failed on batch").count(), failures, "{options:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains(&format!("batch 0 on {first}: ")), "{options:?}: {}", ran.stderr);
+        assert!(ran.stderr.contains("batch 1 on cores: "), "{options:?}: {}", ran.stderr);
+    }
+}
+
 /// Typed columns (ROADMAP, *Decided*, item 34): in the evaluation of `ext(p)` on a device a
 /// column of type `int` holds the numbers themselves, in 32 bits. A table with a number
 /// outside them is evaluated on the CPU, with a diagnostic, and the answer is the same.
@@ -1888,7 +1912,7 @@ fn batches_are_listed_with_their_requests() {
         assert!(ran.stderr.contains(&format!("streamlog: {} batch(es) of @gpu all requests", lines.len())));
         let mut requests = 0;
         for line in &lines {
-            assert!(line.contains(" on cpu: "), "{line}");
+            assert!(line.contains(" on cores: "), "{line}");
             let n: usize = line.split(": ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
             assert!(line.contains(&format!("(reach {n})")), "{line}");
             assert!(line.contains(", flushed "), "{line}");
@@ -2118,7 +2142,7 @@ main :- host::start(K), rounds(K, 4), new D : fut(int), host::after(K, 80, D!), 
 /// Relation values on the device (0.3.37): under `--device`, a relation instance is
 /// computed on that device, its closure by the dense plan once its domain is large enough
 /// (each round has one closure, which both of its questions read);
-/// without `--device`, by the machine's own evaluator on the CPU. The exposure service of
+/// without `--device`, on `cores`, and on `rows`, by the machine's own evaluator on the CPU. The exposure service of
 /// the examples at 512 hosts: its trace was established by the joins, with the dense plan
 /// off. At 128 hosts the CPU's evaluator, which knows no dense plan, gives what the device gives.
 #[test]
@@ -2144,13 +2168,11 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
     );
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
-    counted(&["--counters"], small, trace, "8 computed on the CPU; `--device` names a device for them");
-    counted(
-        &["--device", "cores", "--counters"],
-        small,
-        trace,
-        "8 computed on the device `cores` (4 by the dense plan), 0 on the CPU",
-    );
+    let on_cores = "8 computed on the device `cores` (4 by the dense plan), 0 on the CPU";
+    counted(&["--counters"], small, trace, on_cores);
+    counted(&["--device", "cores", "--counters"], small, trace, on_cores);
+    let on_rows = run(&["run"], file, &["--device", "rows"], small);
+    assert_eq!((on_rows.status, on_rows.stdout.as_str()), (0, trace), "{}", on_rows.stderr);
     // Two instances of one predicate in one evaluation, each a predicate of its own.
     let two = program(
         "two-instances.kl1",

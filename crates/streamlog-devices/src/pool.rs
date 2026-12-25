@@ -216,6 +216,10 @@ impl streamlog_core::threads::Pool for Pool {
     fn run(&self, n: usize, part: &(dyn Fn(usize) + Sync)) {
         Workers::run(self, n, part);
     }
+
+    fn new_memory(&self, start: *const u8, bytes: usize) {
+        Workers::new_memory(self, start, bytes);
+    }
 }
 
 /// From now on the threads of [`pool`] also do what the loader, and the host's side of the bulk engine,

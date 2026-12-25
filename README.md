@@ -483,7 +483,7 @@ same.
 | Device | What it is |
 | --- | --- |
 | `cpu` | The reference device, sequential, and the oracle for the others |
-| `cores` | The same primitives on every core of the machine, with algorithms suited to a CPU |
+| `cores` | The default: the same primitives on every core of the machine, with algorithms suited to a CPU |
 | `metal` | The kernels on an Apple GPU |
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC); `cuda:1`, `cuda:2`, … on further GPUs |
