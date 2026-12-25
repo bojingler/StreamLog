@@ -268,11 +268,13 @@ pub fn take_room(cells: &mut Vec<store::Cell>) {
 }
 
 /// Empties the cells, and keeps their room if it is larger than what is kept, and not larger than a
-/// search needs before it gives back what it cannot reach.
+/// search needs before it gives back what it cannot reach. Only a worker keeps it, which ends with its
+/// run: the host that stops a run releases its tasks on a thread of its own, which may live long and
+/// searches nothing.
 pub fn keep_room(cells: &mut Vec<store::Cell>) {
     const MOST: usize = 1 << 18;
     cells.clear();
-    if cells.capacity() <= MOST {
+    if cells.capacity() <= MOST && mine().is_some() {
         // A thread that ends keeps nothing more.
         let _ = ROOM.try_with(|room| {
             let room = &mut *room.borrow_mut();
@@ -482,6 +484,12 @@ mod tests {
     /// one held is released when it ends, and a room that no search needs goes back to the allocator.
     #[test]
     fn the_room_of_a_large_search_serves_the_next() {
+        // A thread that is no worker keeps nothing.
+        drop(store::Store::with_cells(Vec::with_capacity(50_000), 0));
+        with_cells(|cells| *cells = Vec::with_capacity(50_000));
+        assert_eq!(ROOM.with(|room| room.borrow().capacity()), 0);
+        enter(0);
+
         let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
         let mut store = store::Store::default();
         store.cells = Vec::with_capacity(50_000);
