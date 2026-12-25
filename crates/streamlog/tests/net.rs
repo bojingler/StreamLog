@@ -348,8 +348,10 @@ reply(Y, C) :- if host::text(\"much\") = Y then once doubled(\"0123456789abcdef\
         assert_eq!(server.line(), "said!host::late");
         let mut last = server.client();
         assert_eq!(last.ask("b\n"), "yes\n");
+        // About one second for the first and six for the second. Its five begin again with every piece that the system takes, and
+        // macOS asks a full buffer again after five seconds as well, now and then just before they are over: then it is eleven.
         let took = began.elapsed();
-        assert!(took < Duration::from_secs(12), "{way:?}: {took:?}");
+        assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
         let (status, out, told) = server.end();
         assert_eq!((status, out.as_str()), (Some(0), "said!host::text(\"b\")\n"), "{told}");
         // Until here both were open on this side.

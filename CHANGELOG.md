@@ -20,8 +20,8 @@ the commit message and in this file as it stood at that commit.
 
 The fourth published beta, with the pushes `1.0.0-beta.6` and `1.0.0-beta.7`. **Nothing changes in the language**: every program
 means what it meant, and gives its answers in the same order.
-**The search of `once`, `if` and `all` is two and a half to five times as fast**, and a machine passes a billion logical inferences a second
-top-down as well: the M4 Max just reaches it, the Threadripper makes 3.4 to 3.6 billion.
+**The search of `once`, `if` and `all` is much faster**, 2.7 to 5.5 times on one worker and 1.8 to 4.7 times with every thread at
+work, and a machine passes a billion logical inferences a second top-down as well: the M4 Max just reaches it, the Threadripper makes 3.4 to 3.6 billion.
 
 ### Changed
 
