@@ -16,6 +16,10 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+Version `1.0.0-beta.4` (2026-12-25) changes nothing in the language: every program means what it meant. More recursions go
+over to bit matrices, large relations take less time and memory, and a machine with many threads is used whole under
+Windows too.
+
 ### Faster
 
 - **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
