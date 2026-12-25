@@ -70,9 +70,10 @@ Numbers that are not in the README's tables come from runs beside other work and
   `reach(X, Z) :- reach(X, Y), road(Y, Z)` no row with one `X` depends on a row with another, so each is taken to its end alone:
   a thread marks what it has found, and nothing is sorted or merged. It works with any number of constants, where the bit
   matrices end at 65,536, and below that a sample of 64 values decides between the two. Rows, rounds and inferences are those of
-  the joins, and the inferences are made one by one. Under Linux on the Threadripper the closure of a graph of 100,000 nodes (99
-  million rows, 105 million inferences) took 0.19 s instead of 3.4; that of a ring of 4,096 constants, which the matrices still take
-  by themselves, 0.10 s instead of 18 by joins: 42 billion inferences a second.
+  the joins, and the inferences are made one by one. Timed on an M4 Max and on the Threadripper under Windows, the closure of a graph
+  of 100,000 nodes (99 million rows) took 0.11 s on either, instead of 2.1 and 3.2; reachability in the mesh `fe_body` (156 million
+  pairs) 0.16 and 0.25 s instead of 0.30 and 0.55, and in the Gnutella network 0.46 s under Windows instead of 0.97: 4.5 billion
+  inferences a second.
 - **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
   road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
   variables. Before, each of these kept the joins. Its pairs are selected once instead of in every round. The answers,

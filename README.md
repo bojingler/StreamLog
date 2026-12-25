@@ -146,9 +146,9 @@ sizes. Only the latest numbers of each machine are here; what each change gained
 
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |
-| M4 Max | Apple M4 Max, 12 performance and 4 efficiency cores | its own, through Metal and OpenCL | macOS (Darwin 27.3) | 1.0.0-beta.4 (`2e48527`), 2026-12-25 |
-| Linux | AMD Threadripper PRO 9985WX, 64 cores, 128 threads | NVIDIA GeForce RTX 4090 | Ubuntu 26.04 | 1.0.0-beta.4 (`7119c22`), 2026-12-25 |
-| Windows | the same processor | two NVIDIA GeForce RTX 5090 | Windows 11 | 1.0.0-beta.4 (`87ffbe6`), 2026-12-25 |
+| M4 Max | Apple M4 Max, 12 performance and 4 efficiency cores | its own, through Metal and OpenCL | macOS (Darwin 27.3) | 1.0.0-beta.5 (`4059cda`), 2026-12-25 |
+| Linux | AMD Threadripper PRO 9985WX, 64 cores, 128 threads | NVIDIA GeForce RTX 4090 | Ubuntu 26.04 | 1.0.0-beta.4 (`7119c22`), 2026-12-25; what `beta.5` changes is still to be timed there |
+| Windows | the same processor | two NVIDIA GeForce RTX 5090 | Windows 11 | 1.0.0-beta.5 (`4059cda`), 2026-12-25 |
 
 **Public graphs.** Two questions that papers on Datalog engines ask: which node reaches which, and which two nodes are of
 the same generation. Each cell gives the seconds of the evaluation and, after the stroke, of the whole program from its
@@ -157,70 +157,74 @@ whole.
 
 | Question and graph | Rows | M4 Max | Linux | Windows | GPUlog, H100 | Soufflé, 32 cores |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reachability, `p2p-Gnutella31` | 884,179,859 | 0.53 / 1.77 | 0.52 / 1.58 | 0.97 / 2.18 | 5.58 | 96.82 |
-| Reachability, `fe_body` | 156,120,489 | 0.30 / 0.58 | 0.56 / 0.84 | 0.55 / 0.94 | 3.76 | 23.40 |
-| Same generation, `fe_body` | 408,399,724 | 0.84 / 1.39 | 0.69 / 1.16 | 0.60 / 1.14 | 5.05 | 74.26 |
-| Same generation, `fe_sphere` | 205,797,714 | 0.30 / 0.62 | 0.29 / 0.56 | 0.24 / 0.55 | 2.36 | 48.12 |
-| Same generation, `loc-Brightkite` | 92,386,346 | 1.16 / 1.36 | 0.97 / 1.15 | 0.96 / 1.25 | 3.42 | 48.18 |
-| Same generation, `CA-HepTh` | 74,609,340 | 0.04 / 0.19 | 0.09 / 0.22 | 0.07 / 0.24 | 2.79 | 20.12 |
-| Same generation, `ego-Facebook` | 15,015,116 | 0.11 / 0.14 | 0.12 / 0.18 | 0.14 / 0.22 | 1.23 | 17.01 |
+| Reachability, `p2p-Gnutella31` | 884,179,859 | 0.53 / 1.74 | 0.52 / 1.58 | 0.46 / 1.43 | 5.58 | 96.82 |
+| Reachability, `fe_body` | 156,120,489 | 0.15 / 0.40 | 0.56 / 0.84 | 0.25 / 0.53 | 3.76 | 23.40 |
+| Same generation, `fe_body` | 408,399,724 | 0.82 / 1.40 | 0.69 / 1.16 | 0.58 / 1.14 | 5.05 | 74.26 |
+| Same generation, `fe_sphere` | 205,797,714 | 0.31 / 0.68 | 0.29 / 0.56 | 0.23 / 0.53 | 2.36 | 48.12 |
+| Same generation, `loc-Brightkite` | 92,386,346 | 1.15 / 1.35 | 0.97 / 1.15 | 0.91 / 1.21 | 3.42 | 48.18 |
+| Same generation, `CA-HepTh` | 74,609,340 | 0.04 / 0.19 | 0.09 / 0.22 | 0.07 / 0.23 | 2.79 | 20.12 |
+| Same generation, `ego-Facebook` | 15,015,116 | 0.11 / 0.14 | 0.12 / 0.18 | 0.14 / 0.21 | 1.23 | 17.01 |
 
 The two columns on the right are not ours: they are what the paper on
 [GPUlog](https://arxiv.org/abs/2311.02206) reports for itself on an NVIDIA H100 and for Soufflé on a server with an AMD EPYC
 7543P. The numbers of rows agree with the paper's. **It is no race on equal terms**: the machines differ, we did not run the
 other engines, and we found no word in the paper on whether its times include loading the graph. Above all the method
-differs. Those engines join; here a recursion over one relation of two columns with at most 65,536 constants is computed as
-products of bit matrices (below), and these graphs were chosen because they fit that. On a graph with more constants
-StreamLog joins too, as in the last size of *Bottom-up*.
+differs. Those engines join tables, sort and merge them; here the same generation is computed as products of bit matrices, and
+reachability so or for each start by itself (both below). These graphs were chosen because their constants, at most 65,536, fit
+the matrices.
 
 **Closures as bit matrices.** A recursion over a binary relation of 64 to 65,536 constants goes over from joins to
 products of bit matrices as soon as that is less work (`streamlog plan` says `dense, n = …`, and after which round). For the
-closure of a ring of 4,096 constants, 16.8 million rows, the joins took 12.1 s on the cores of the M4 Max and 11.7 and
-10.6 s on those of the Threadripper, the products 0.04 and 0.06 s. A product counts the inferences of the joins it
+closure of a ring of 4,096 constants, 16.8 million rows, the joins took 12.8 s on the cores of the M4 Max and 11.7 and
+10.9 s on those of the Threadripper, the products 0.05 to 0.07 s. A product counts the inferences of the joins it
 replaces and does not make them one by one: such a rate is no LIPS to compare with, and `streamlog bench` says so.
 
+**Closures for each value.** A recursion whose clauses all pass the same argument on, as
+`path(X, Z) :- edge(X, Y), path(Y, Z)` does with `Z`, is evaluated since `1.0.0-beta.5` for each value of this argument by
+itself, on all threads, without sorting or merging anything: always with more than 65,536 constants, and below where a
+sample says that it takes less time than the matrices. Here every inference is made by itself, as in the joins.
+
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, in seconds. The first three sizes go over to bit
-matrices; the last, a graph of 100,000 nodes and 105,000 edges, has too many constants for that and is joined from
-beginning to end (105,207,411 inferences: the head rows that the rules derive).
+matrices; the last, a graph of 100,000 nodes and 105,000 edges, has too many constants for that and is evaluated for each
+value, on the host whatever the device; under Linux, still with `beta.4`, it was joined from beginning to end (105,207,411
+inferences: the head rows that the rules derive).
 
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 826,330 | M4 Max | 0.001 | 0.001 | 0.007 | 0.009 | | | 0.001 | 0.002 |
+| 826,330 | M4 Max | 0.001 | 0.001 | 0.008 | 0.009 | | | 0.001 | 0.002 |
 | | Linux | 0.003 | 0.003 | | 0.005 | 0.004 | | | 0.003 |
 | | Windows | 0.003 | 0.003 | | 0.005 | 0.005 | 0.005 | | 0.004 |
-| 5,100,800 | M4 Max | 0.005 | 0.005 | 0.013 | 0.015 | | | 0.004 | 0.006 |
+| 5,100,800 | M4 Max | 0.006 | 0.005 | 0.013 | 0.015 | | | 0.005 | 0.006 |
 | | Linux | 0.007 | 0.007 | | 0.010 | 0.009 | | | 0.009 |
-| | Windows | 0.007 | 0.007 | | 0.010 | 0.009 | 0.009 | | 0.009 |
-| 20,403,599 | M4 Max | 0.012 | 0.009 | 0.018 | | | | | 0.011 |
+| | Windows | 0.008 | 0.007 | | 0.010 | 0.010 | 0.010 | | 0.010 |
+| 20,403,599 | M4 Max | 0.014 | 0.009 | 0.020 | | | | | 0.014 |
 | | Linux | 0.014 | 0.015 | | | 0.017 | | | 0.019 |
-| | Windows | 0.015 | 0.015 | | | 0.019 | 0.018 | | 0.021 |
-| 99,420,876 | M4 Max | | 2.117 | 3.649 | | | | | 2.410 |
+| | Windows | 0.015 | 0.015 | | | 0.019 | 0.019 | | 0.021 |
+| 99,420,876 | M4 Max | | 0.114 | 0.125 | | | | | 0.111 |
 | | Linux | | 3.159 | | | 3.274 | | | 3.320 |
-| | Windows | | 3.159 | | | 3.831 | 3.716 | | 3.909 |
+| | Windows | | 0.112 | | | 0.114 | 0.113 | | 0.109 |
 
 **Batches**: 64 batches of 256 requests `path(k, y)` against `ext(path)`, four at a time, in seconds.
 
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 826,330 | M4 Max | 0.065 | 0.037 | 0.078 | 0.103 | | | 0.037 | 0.040 |
+| 826,330 | M4 Max | 0.065 | 0.037 | 0.080 | 0.105 | | | 0.037 | 0.038 |
 | | Linux | 0.078 | 0.069 | | 0.082 | 0.061 | | | 0.064 |
-| | Windows | 0.081 | 0.084 | | 0.106 | 0.094 | 0.086 | | 0.075 |
-| 5,100,800 | M4 Max | 0.161 | 0.085 | 0.108 | 0.146 | | | 0.082 | 0.083 |
+| | Windows | 0.072 | 0.081 | | 0.088 | 0.074 | 0.067 | | 0.068 |
+| 5,100,800 | M4 Max | 0.167 | 0.083 | 0.110 | 0.149 | | | 0.083 | 0.083 |
 | | Linux | 0.186 | 0.145 | | 0.137 | 0.127 | | | 0.131 |
-| | Windows | 0.200 | 0.181 | | 0.186 | 0.164 | 0.162 | | 0.157 |
-| 20,403,599 | M4 Max | 0.319 | 0.151 | 0.159 | | | | | 0.152 |
+| | Windows | 0.183 | 0.202 | | 0.163 | 0.147 | 0.131 | | 0.135 |
+| 20,403,599 | M4 Max | 0.321 | 0.149 | 0.163 | | | | | 0.148 |
 | | Linux | 0.378 | 0.305 | | | 0.245 | | | 0.254 |
-| | Windows | 0.395 | 0.327 | | | 0.256 | 0.262 | | 0.283 |
-| 99,420,876 | M4 Max | | 0.050 | 0.087 | | | | | 0.052 |
+| | Windows | 0.360 | 0.335 | | | 0.230 | 0.229 | | 0.229 |
+| 99,420,876 | M4 Max | | 0.049 | 0.087 | | | | | 0.051 |
 | | Linux | | 0.083 | | | 0.077 | | | 0.086 |
-| | Windows | | 0.099 | | | 0.116 | 0.114 | | 0.100 |
+| | Windows | | 0.096 | | | 0.097 | 0.092 | | 0.104 |
 
-**Where a GPU pays.** Seldom, on these machines. No GPU beat the processor beside it at these closures, by joins or by
-products: at 99 million rows the RTX 4090 took 4 % and the RTX 5090 21 % longer than 128 threads, and the GPU of the M4 Max
-1.7 times as long as its 16 cores. A GPU was ahead in three cases: at one public graph, `ego-Facebook`, by 10 to 30 %; at
-the batches against 5 and 20 million rows, by 9 to 22 % on the NVIDIA cards; and at joins over a dense relation, where the
-RTX 5090 was 1.2 to 2.4 times as fast as the cores, but there the products of bit matrices are 20 to 190 times as fast as
-the joins of either. So the default, `cores`, is a good choice everywhere, and `xpu`,
+**Where a GPU pays.** Seldom, on these machines. No GPU beat the processor beside it at these closures. A GPU was ahead in
+three cases: at one public graph, `ego-Facebook`, by 4 to 30 %; at the batches against 5 and 20 million rows, by 12 to 35 % on
+the NVIDIA cards; and at joins over a dense relation, where the RTX 5090 was 1.3 to 2.4 times as fast as the cores, but there
+the products of bit matrices are 20 to 170 times as fast as the joins of either. So the default, `cores`, is a good choice everywhere, and `xpu`,
 which places each step by what it cost so far, stays close to it.
 
 **Top-down**: the pure engine on the benchmark the numbers of the 1980s were given in, the naive reverse of a list of
@@ -229,17 +233,26 @@ In millions of inferences a second (M LIPS):
 
 | Machine | 1 worker | Every thread |
 | --- | ---: | ---: |
-| M4 Max | 22.96 | 275.51 on 16 |
+| M4 Max | 23.02 | 267.00 on 16 |
 | Linux | 13.09 | 713.92 on 128 |
-| Windows | 15.21 | 718.71 on 128 |
+| Windows | 15.82 | 772.02 on 128 |
 
 For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
 
-**The gigalips.** The plan of 1981 asked for 100 million to a billion logical inferences a second. One machine comes to
-719 million here, top-down, all threads together, each with a task of its own. Bottom-up, where an inference is a head row
-that a rule derives, joins come to 541 million on one RTX 5090 and to 407 million on the cores beside it, in the closure of
-a dense ring (`streamlog bench --dense 2048,4096 --joins`), and to 33 to 50 million on the sparse graph above. So the billion
-is not reached. The products of bit matrices pass it many times over, by a count of inferences that nobody made.
+**The gigalips.** The plan of 1981 asked for 100 million to a billion logical inferences a second. Bottom-up one machine
+passes the billion since `1.0.0-beta.5`. An inference is a head row that a rule derives, before those known already are left
+out, and each is made by itself:
+
+| Closure, for each value | Inferences | M4 Max, 16 threads | Threadripper, 128 threads |
+| --- | ---: | ---: | ---: |
+| `p2p-Gnutella31` | 2,089,935,579 | (matrices) | 4.5 billion a second |
+| `fe_body` | 549,031,288 | 3.5 billion | 2.2 billion |
+| the sparse graph above | 105,207,411 | 0.9 billion | 0.9 billion |
+| a ring of 4,096 constants, the plan forced (`streamlog bench --dense 4096`) | 4,296,015,872 | 25 billion | 43 billion |
+
+Top-down, where an inference is a call in a search, as the 1980s counted, one machine comes to 772 million, all threads
+together, each with a task of its own. Joins of tables come to 533 million on an RTX 5090 (`--joins`). The products of bit matrices pass
+the billion many times over, by a count of inferences that nobody made.
 
 **Or-parallel**: one task and one `all` over a search tree of 1,024 leaves, each leaf thirty naive reversals (15,271,934
 calls); the workers without a task of their own search parts of the tree. A `once` with its answer at the last leaf costs
@@ -247,33 +260,33 @@ about the same. In seconds:
 
 | Machine | 1 worker | Every thread | Least |
 | --- | ---: | ---: | ---: |
-| M4 Max | 0.660 | 0.053 on 16 | 0.053 on 16 |
+| M4 Max | 0.669 | 0.054 on 16 | 0.054 on 16 |
 | Linux | 1.157 | 0.025 on 128 | 0.025 on 128 |
-| Windows | 1.023 | 0.049 on 128 | 0.035 on 64 |
+| Windows | 0.958 | 0.047 on 128 | 0.035 on 64 |
 
 **The classics** (`examples/`): `streamlog run <file> --workers n` with the input given, the wall time of the whole
 command from its start to its exit, reading and checking the program included. In seconds, by the number of workers:
 
 | Program and input | Machine | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `nrev.kl1`, 20,000 lists of 30 | M4 Max | 0.890 | | | | | | | |
+| `nrev.kl1`, 20,000 lists of 30 | M4 Max | 0.892 | | | | | | | |
 | | Linux | 1.164 | | | | | | | |
-| | Windows | 1.290 | | | | | | | |
-| `nrev.kl1`, 10 lists of 1,000 | M4 Max | 0.231 | | | | | | | |
+| | Windows | 1.118 | | | | | | | |
+| `nrev.kl1`, 10 lists of 1,000 | M4 Max | 0.225 | | | | | | | |
 | | Linux | 0.427 | | | | | | | |
-| | Windows | 0.373 | | | | | | | |
-| `queens.kl1`, `size 11` (2,680 solutions) | M4 Max | 0.564 | 0.290 | 0.149 | 0.081 | 0.053 | | | |
+| | Windows | 0.354 | | | | | | | |
+| `queens.kl1`, `size 11` (2,680 solutions) | M4 Max | 0.561 | 0.283 | 0.146 | 0.078 | 0.052 | | | |
 | | Linux | 0.897 | 0.459 | 0.234 | 0.125 | 0.069 | 0.043 | 0.033 | 0.038 |
-| | Windows | 0.792 | 0.408 | 0.223 | 0.123 | 0.072 | 0.050 | 0.047 | 0.059 |
-| `queens.kl1`, `size 12` (14,200 solutions) | M4 Max | 3.343 | 1.699 | 0.901 | 0.507 | 0.333 | | | |
+| | Windows | 0.745 | 0.381 | 0.204 | 0.110 | 0.070 | 0.047 | 0.045 | 0.055 |
+| `queens.kl1`, `size 12` (14,200 solutions) | M4 Max | 3.261 | 1.648 | 0.873 | 0.492 | 0.322 | | | |
 | | Linux | 4.352 | 2.137 | 1.096 | 0.572 | 0.333 | 0.216 | 0.155 | 0.140 |
-| | Windows | 4.702 | 2.316 | 1.208 | 0.632 | 0.369 | 0.226 | 0.178 | 0.185 |
-| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | M4 Max | 0.329 | 0.326 | 0.334 | 0.341 | 0.347 | | | |
+| | Windows | 4.490 | 2.262 | 1.177 | 0.628 | 0.361 | 0.225 | 0.175 | 0.184 |
+| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | M4 Max | 0.324 | 0.325 | 0.331 | 0.338 | 0.344 | | | |
 | | Linux | 0.542 | 0.558 | 0.605 | 0.674 | 0.707 | 0.719 | 0.713 | 0.723 |
-| | Windows | 0.591 | 0.594 | 0.591 | 0.600 | 0.685 | 0.619 | 0.633 | 0.660 |
-| `tree.kl1`, `leaves 500000` (999,999 tasks) | M4 Max | 0.477 | 0.263 | 0.159 | 0.133 | 0.113 | | | |
+| | Windows | 0.529 | 0.533 | 0.530 | 0.540 | 0.562 | 0.563 | 0.615 | 0.618 |
+| `tree.kl1`, `leaves 500000` (999,999 tasks) | M4 Max | 0.466 | 0.256 | 0.156 | 0.130 | 0.133 | | | |
 | | Linux | 0.831 | 0.498 | 0.309 | 0.274 | 0.233 | 0.228 | 0.225 | 0.237 |
-| | Windows | 0.877 | 0.469 | 0.287 | 0.214 | 0.217 | 0.228 | 0.262 | 0.278 |
+| | Windows | 0.753 | 0.400 | 0.259 | 0.190 | 0.192 | 0.209 | 0.236 | 0.246 |
 
 - **The queens** are one `all` over the whole search, which the workers without a task share. The board of twelve ran 10
   times as fast on the sixteen cores of the M4 Max as on one, 31 times on 128 threads under Linux and 26 times on 64
@@ -291,15 +304,15 @@ exit:
 
 | Program and input | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `exposure.kl1`, 10 rounds, small | M4 Max | 0.172 | 0.042 | 0.377 | | | | | 0.037 |
+| `exposure.kl1`, 10 rounds, small | M4 Max | 0.174 | 0.038 | 0.336 | | | | | 0.038 |
 | | Linux | 0.178 | 0.066 | | | 0.429 | | | 0.065 |
-| | Windows | 0.253 | 0.097 | | | 0.389 | 0.378 | | 0.099 |
-| `exposure.kl1`, 5 rounds, large | M4 Max | | 0.378 | 0.625 | | | | | 0.377 |
+| | Windows | 0.249 | 0.093 | | | 0.368 | 0.362 | | 0.094 |
+| `exposure.kl1`, 5 rounds, large | M4 Max | | 0.415 | 0.670 | | | | | 0.414 |
 | | Linux | | 0.830 | | | 1.193 | | | 0.831 |
-| | Windows | | 0.990 | | | 1.190 | 1.213 | | 1.016 |
-| a table of 1,000,000 facts | M4 Max | 0.153 | 0.152 | | | | | | |
+| | Windows | | 0.993 | | | 1.162 | 1.171 | | 1.003 |
+| a table of 1,000,000 facts | M4 Max | 0.153 | 0.149 | | | | | | |
 | | Linux | 0.386 | 0.378 | | | | | | |
-| | Windows | 0.379 | 0.363 | | | | | | |
+| | Windows | 0.352 | 0.356 | | | | | | |
 
 **Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a pure predicate; each number
 costs a call, two comparisons and two additions, and in the second column of each machine also the square of the number.
@@ -308,10 +321,10 @@ numbers a second, and relative to the machine word:
 
 | Start | M4 Max | squares | Linux | squares | Windows | squares |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 16.32 M (1.00) | 14.32 M (1.00) | 9.71 M (1.00) | 8.61 M (1.00) | 10.47 M (1.00) | 10.31 M (1.00) |
-| 10^30 | 3.62 M (0.22) | 2.65 M (0.18) | 1.77 M (0.18) | 1.26 M (0.15) | 1.83 M (0.18) | 1.39 M (0.13) |
-| 10^100 | 3.47 M (0.21) | 2.35 M (0.16) | 1.75 M (0.18) | 1.19 M (0.14) | 1.81 M (0.17) | 1.28 M (0.12) |
-| 10^1000 | 2.52 M (0.15) | 0.53 M (0.04) | 1.39 M (0.14) | 0.41 M (0.05) | 1.51 M (0.14) | 0.47 M (0.05) |
+| 0 | 16.37 M (1.00) | 14.52 M (1.00) | 9.71 M (1.00) | 8.61 M (1.00) | 11.91 M (1.00) | 10.94 M (1.00) |
+| 10^30 | 3.67 M (0.22) | 2.68 M (0.18) | 1.77 M (0.18) | 1.26 M (0.15) | 1.91 M (0.16) | 1.43 M (0.13) |
+| 10^100 | 3.56 M (0.22) | 2.37 M (0.16) | 1.75 M (0.18) | 1.19 M (0.14) | 1.87 M (0.16) | 1.29 M (0.12) |
+| 10^1000 | 2.56 M (0.16) | 0.53 M (0.04) | 1.39 M (0.14) | 0.41 M (0.05) | 1.53 M (0.13) | 0.50 M (0.05) |
 
 Beyond the machine word a number is allocated, which costs a factor of four to seven; after that addition grows
 slowly with the length of the numbers, multiplication with its square. On a device an integer is a code like every other

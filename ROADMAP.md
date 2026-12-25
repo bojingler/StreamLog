@@ -621,7 +621,7 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   rules have constants, tests or more columns, and for the same generation; and rounds computed row by row
   where the relations multiplied have few pairs. Still to do: predicates that call
   each other, as in a component of two binary predicates.
-- *Recursions that keep an argument.* Built, to be timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
+- *Recursions that keep an argument.* Built and timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
   argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, and
   several that call each other.
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
@@ -635,18 +635,15 @@ Then the measurements that are published: where a GPU pays, from timed runs on p
 beside the numbers of the engines people know, and the gigalips.
 
 **The gigalips.** The plan of 1981 asked for 100 M to 1 G logical inferences per second,
-and its evaluators credit a parallel inference machine with about 100 M. Here sixteen cores
-measure 276 M top-down, and a machine of 128 threads 719 M, each task alone on a worker
-(README, *Speed*). Bottom-up, by joins, the first measurement (2026-12-25) gave 541 M on an RTX 5090 and 407 M on 128
-threads for the closure of a dense ring, and 33 to 50 M for that of a sparse graph. Whether one machine reaches 1 G bottom-up is a
-named measurement: `ext(p)` of recursive predicates over public graphs, on the largest
-NVIDIA GPU at hand and on the cores beside it, with an inference counted as the README
-counts it, a head row that a rule derives before the rows already known are removed. The
-number is published whatever it is, and with what it is not: a row derived bottom-up is not
-a call in a top-down search, which is what the 1980s counted. Products of bit matrices count the
-inferences of the joins they replace and do not make them one by one, so their number is
-given apart and is not the answer to this question. It is taken again after the last of
-the optimizations.
+and its evaluators credit a parallel inference machine with about 100 M. The question named here was whether one
+machine reaches 1 G bottom-up: `ext(p)` of recursive predicates over public graphs, with an inference counted
+as the README counts it, a head row that a rule derives before the rows already known are removed. **It does, since
+`1.0.0-beta.5`** (2026-12-25): reachability in the Gnutella network of August 2002 takes 2.1 billion inferences, each made by
+itself, at 4.5 G a second on the 128 threads of a Threadripper, and in a mesh at 3.5 G on the 16 of an M4 Max (README,
+*Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an RTX 5090 come to 533 M. Top-down, where an inference is
+a call in a search, which is what the 1980s counted, sixteen cores measure 267 M and 128 threads 772 M, each task alone on a
+worker; whether that reaches the billion too is open. Products of bit matrices count the inferences of the joins they
+replace and do not make them one by one, so their number is given apart and answers neither question.
 
 ## After 1.0
 

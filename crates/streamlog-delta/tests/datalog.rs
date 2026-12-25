@@ -1022,9 +1022,11 @@ fn a_sample_of_the_values_decides_between_them_and_the_matrices() {
         // 400 rings of ten constants: a value has ten of 4,000.
         let rings: Vec<Vec<usize>> = (0..4000).map(|i| vec![i, i / 10 * 10 + (i + 1) % 10]).collect();
         assert_eq!(evaluation(4000, &rings, left), (false, Some((argument, 4000))));
-        // One ring of all: each value has all.
-        let ring: Vec<Vec<usize>> = (0..400).map(|i| vec![i, (i + 1) % 400]).collect();
-        assert_eq!(evaluation(400, &ring, left), (true, None));
+        // The first ten in a ring of their own, and from each of the others two arcs, by which it reaches them all in
+        // a few steps: a sample has to look further than the first value.
+        let reached = |i: usize, k: usize| if i < 10 { (i + 1) % 10 } else { 10 + (2 * (i - 10) + k) % 3990 };
+        let uneven: Vec<Vec<usize>> = (0..8000).map(|i| vec![i / 2, reached(i / 2, i % 2)]).collect();
+        assert_eq!(evaluation(4000, &uneven, left), (true, None));
         // Too few constants for either.
         assert_eq!(evaluation(30, &rings[..30], left), (false, None));
         // More than the matrices take: 25,000 chains of three.
