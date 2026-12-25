@@ -27,6 +27,7 @@ pub mod frames;
 pub mod groups;
 pub mod holders;
 mod lanes;
+pub mod ops;
 pub mod orpar;
 pub mod path;
 pub mod query;

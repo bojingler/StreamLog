@@ -9,7 +9,7 @@
 
 use crate::code::{CProc, Code, GoalId};
 use crate::engine::{Found, Search};
-use crate::store::{Store, Tm};
+use crate::store::{Cell, Store};
 use std::sync::Arc;
 use streamlog_core::Term;
 
@@ -62,7 +62,7 @@ impl Answers {
         let mut store = Store::default();
         // The variables of the query are the first slots of the initial process.
         store.alloc(code.main_slots);
-        let search = Search::start(&mut store, goal, 0, collect);
+        let search = Search::start(&code, &mut store, goal, 0, collect);
         Ok(Answers { code, store, search: Some(search), vars, steps: 0 })
     }
 
@@ -77,7 +77,7 @@ impl Answers {
                 (0..self.vars)
                     .map(|cell| {
                         // An answer of a well-moded query is ground (§2.4).
-                        self.store.resolve(&self.code, &Tm::Cell(cell)).expect("a ground answer")
+                        self.store.resolve(&self.code, Cell::to(cell)).expect("a ground answer")
                     })
                     .collect(),
             ),

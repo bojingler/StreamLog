@@ -9,7 +9,7 @@
 //! search that never passes it pays one comparison per turn.
 //!
 //! **What is reached.** The search reads its goal, its continuations and its choice points
-//! ([`Reached::goal`]), each in its frame, and there only the slots that the rest of the goal
+//! ([`Reached::body`]), each in its frame, and there only the slots that the rest of the goal
 //! still reads: in `app([H | T], M, [H | U]) :- app(T, M, U)` the frame lives on for `H` and `U`,
 //! which the result refers to, but its first parameter does not keep the list that was taken
 //! apart. From these slots on, what the cells refer to. The bindings are followed as they are
@@ -30,8 +30,9 @@
 //! point still parts the cells before it from those after it, and what is on the trail below
 //! `trail_limit` stays below it.
 
-use crate::code::{CGoal, CTerm, Code, GoalId, Slots, TermId};
-use crate::store::{Cell, Met};
+use crate::code::{CTerm, Code, Slots, TermId};
+use crate::ops::{self, At, Named};
+use crate::store::{Cell, Content, Met};
 
 /// The cells a search can still reach, and where each of them goes.
 pub struct Reached<'a> {
@@ -49,8 +50,8 @@ pub struct Reached<'a> {
     todo: Vec<u32>,
     /// The work stack of [`Reached::slots`], empty between calls.
     terms: Vec<TermId>,
-    /// The goals and the terms looked at: many cells may refer to one term, in the same frame.
-    goals: Met<(GoalId, u32)>,
+    /// The operations and the terms looked at: many cells may refer to one term, in the same frame.
+    ops: Met<(At, u32)>,
     met: Met<(TermId, u32)>,
 }
 
@@ -76,7 +77,7 @@ impl<'a> Reached<'a> {
             before: Vec::new(),
             todo: Vec::new(),
             terms: Vec::new(),
-            goals: Met::new(free),
+            ops: Met::new(free),
             met: Met::new(free),
         }
     }
@@ -89,7 +90,10 @@ impl<'a> Reached<'a> {
         if self.read[word] & bit == 0 {
             self.read[word] |= bit;
             self.kept[word] |= bit;
-            if matches!(self.cells[cell as usize], Cell::Ref(_) | Cell::Code(..) | Cell::Ground(..)) {
+            if matches!(
+                self.cells[cell as usize].see(),
+                Content::Ref(_) | Content::Code(..) | Content::Ground(..)
+            ) {
                 self.todo.push(cell);
             }
         }
@@ -145,54 +149,36 @@ impl<'a> Reached<'a> {
         }
     }
 
-    /// Something reads the goal, and what follows it in its body, in the frame at `base`.
-    pub fn goal(&mut self, mut goal: GoalId, base: u32) {
+    /// The search goes on with the operation at `at`, and what follows it in its body, in the frame at `base`.
+    pub fn body(&mut self, at: At, base: u32) {
         let code = self.code;
-        let slots = code.goal_slots[goal as usize];
+        let slots = code.op_slots[at as usize];
         if slots.is_empty() {
             return;
         }
-        // Every term of the goal lies within its slots.
+        // Every term of the body lies within its slots.
         self.keep(slots, base);
-        loop {
-            let g = code.goal(goal);
-            if matches!(g, CGoal::True | CGoal::Answered) || self.goals.again(|| (goal, base)) {
+        for at in at.. {
+            if self.ops.again(|| (at, base)) {
                 return;
             }
-            goal = match g {
-                CGoal::True | CGoal::Answered => return,
-                CGoal::Unify(a, b, next, _) => {
-                    self.slots(*a, base);
-                    self.slots(*b, base);
-                    *next
-                }
-                CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
-                    args.iter().for_each(|a| self.slots(*a, base));
-                    *next
-                }
-                // The atom is one call, which nothing follows.
-                CGoal::Not(atom, next) => {
-                    self.goal(*atom, base);
-                    *next
-                }
-                // The tuple is read at every answer. (Its slots stand in the atom as well.)
-                CGoal::Agg(ix, next) => {
-                    let agg = &code.aggs[*ix as usize];
-                    self.slots(agg.dest, base);
-                    agg.tuple.iter().for_each(|slot| self.cell(base.wrapping_add(*slot)));
-                    self.goal(agg.atom, base);
-                    *next
-                }
-            };
+            let op = code.op(at);
+            ops::each_name(op, &mut |name| match name {
+                Named::Slot(slot) => self.cell(base.wrapping_add(slot)),
+                Named::Term(t) => self.slots(t, base),
+            });
+            if ops::ends(op) {
+                return;
+            }
         }
     }
 
     /// The content of this cell is read, wherever the cell lies.
     pub fn content(&mut self, cell: u32) {
-        match self.cells[cell as usize] {
-            Cell::Ref(to) => self.cell(to),
-            Cell::Code(id, base) | Cell::Ground(id, base) => self.term(id, base),
-            Cell::Unbound | Cell::Int(_) | Cell::Val(_) | Cell::Cap(_) => {}
+        match self.cells[cell as usize].see() {
+            Content::Ref(to) => self.cell(to),
+            Content::Code(id, base) | Content::Ground(id, base) => self.term(id, base),
+            Content::Unbound | Content::Int(_) | Content::Val(_) | Content::Cap(_) => {}
         }
     }
 
@@ -237,11 +223,11 @@ impl Places {
     /// The content of a cell, with the cells it refers to where they go.
     pub fn moved(&self, code: &Code, content: Cell) -> Cell {
         let base = |id: TermId, base| self.base(code.term_slots[id as usize], base);
-        match content {
-            Cell::Ref(to) => Cell::Ref(self.of(to)),
-            Cell::Code(id, b) => Cell::Code(id, base(id, b)),
-            Cell::Ground(id, b) => Cell::Ground(id, base(id, b)),
-            Cell::Unbound | Cell::Int(_) | Cell::Val(_) | Cell::Cap(_) => content,
+        match content.see() {
+            Content::Ref(to) => Cell::to(self.of(to)),
+            Content::Code(id, b) => Cell::code(id, base(id, b)),
+            Content::Ground(id, b) => Cell::ground(id, base(id, b)),
+            Content::Unbound | Content::Int(_) | Content::Val(_) | Content::Cap(_) => content,
         }
     }
 
@@ -254,9 +240,8 @@ impl Places {
                 let bit = kept.trailing_zeros();
                 kept &= kept - 1;
                 let from = self.floor as usize + 64 * word + bit as usize;
-                let content = std::mem::replace(&mut cells[from], Cell::Unbound);
                 // What nothing reads lets go of what it holds.
-                cells[to] = if read >> bit & 1 == 1 { self.moved(code, content) } else { Cell::Unbound };
+                cells[to] = if read >> bit & 1 == 1 { self.moved(code, cells[from]) } else { Cell::UNBOUND };
                 to += 1;
             }
         }

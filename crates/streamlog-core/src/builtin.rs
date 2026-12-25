@@ -196,7 +196,34 @@ pub enum Small {
     One(i64),
 }
 
+/// The built-ins that a machine may compute in one instruction where its integers are small: addition,
+/// subtraction and multiplication, and the comparisons ([`Builtin::int_op`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IntOp {
+    Add,
+    Sub,
+    Mul,
+    Lt,
+    Le,
+    Eq,
+    Ne,
+}
+
 impl Builtin {
+    /// Which of the operations of [`IntOp`] it is, if any.
+    pub fn int_op(&self) -> Option<IntOp> {
+        Some(match self.op {
+            Op::Add => IntOp::Add,
+            Op::Sub => IntOp::Sub,
+            Op::Mul => IntOp::Mul,
+            Op::Lt => IntOp::Lt,
+            Op::Le => IntOp::Le,
+            Op::Eq => IntOp::Eq,
+            Op::Ne => IntOp::Ne,
+            _ => return None,
+        })
+    }
+
     /// The completions at two integers in the range of `i64`, for `int::add`, `sub`, `mul`,
     /// `div` and `mod` and the comparisons: what [`Builtin::complete`] gives, without a term. `None`
     /// if the value is not in that range, or for any other built-in: then `complete` tells.

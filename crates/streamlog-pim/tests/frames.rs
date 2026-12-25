@@ -64,6 +64,15 @@ falls(L) :- listkit::split(_, [X, Y | _], L), X > Y.
 :- pred ways(+list(int), -int).
 ways(L, N) :- nrev(L, R), N = count{A, B | twice(R, A, B)}.
 
+% Adds one N times to an integer that no cell holds: each step makes a value and nothing else.
+:- pred spin(+int, +int, -int).
+spin(0, X, X).
+spin(N, X, R) :- N > 0, spin(N - 1, X + 1, R).
+
+:- pred upto(+int, +int, -int).
+upto(L, H, L) :- L =< H.
+upto(L, H, X) :- L < H, upto(L + 1, H, X).
+
 :- ext out : ch(set(list(int))).
 :- ext one : ch(list(int)).
 "#;
@@ -93,7 +102,7 @@ fn answers(code: &Arc<Code>, collect: Option<usize>, steps: u32, limit: usize) -
     (found, largest)
 }
 
-/// The reversal of `n` elements makes n²/2 calls, each with a frame of several cells, and needs the
+/// The reversal of `n` elements makes n²/2 calls, each with a frame of two cells, and needs the
 /// frames of two lists and of the n calls that wait: the largest size with the usual limit is that
 /// limit, however long the list is, while the search that keeps its frames grows with the square.
 #[test]
@@ -109,7 +118,7 @@ fn a_long_deterministic_search_stays_within_a_bounded_memory() {
         kept.push(most);
     }
     // The comparison has teeth: the same search without giving back holds millions.
-    assert!(kept[2] > 20 * limit && kept[2] > 3 * kept[1], "{kept:?}");
+    assert!(kept[2] > 10 * limit && kept[2] > 3 * kept[1], "{kept:?}");
 }
 
 #[test]
@@ -123,6 +132,31 @@ fn a_choice_point_below_the_search_does_not_keep_its_frames() {
     assert_eq!(found.len(), 2, "one answer for each element");
     assert!(found[0][1] == Term::int(1) && found[1][1] == Term::int(2), "in their order");
     assert!(largest < limit + limit / 4, "grew to {largest}, limit {limit}");
+}
+
+/// Values that no cell holds stand in a table of the store. It counts for the size of a search, so a recursion
+/// that makes nothing but values gives them back as well.
+#[test]
+fn a_search_that_makes_only_values_stays_within_a_bounded_memory() {
+    let limit = 4 * Config::default().collect.unwrap();
+    let n = 3 * limit;
+    let code = asked(&format!("spin({n}, 1000000000000000000000000000000, X)"));
+    let (all, most) = answers(&code, None, 1000, 2);
+    let (found, largest) = answers(&code, Config::default().collect, 1000, 2);
+    assert!(found == all && found.len() == 1, "{} answers", found.len());
+    assert!(largest < limit + limit / 4, "grew to {largest}, limit {limit}");
+    assert!(most > n, "without giving back it holds every value: {most}");
+}
+
+/// What an alternative has made goes with it, without a collection. (A pause at a call leaves its arguments in the store:
+/// here three cells in a thousand steps.)
+#[test]
+fn an_alternative_that_fails_leaves_no_value_behind() {
+    let n = 100_000;
+    let query = format!("listkit::elem(Y, [1, 2]), upto(1, {n}, X), X + 1000000000000000000000000000000 < Y");
+    let (found, largest) = answers(&asked(&query), None, 1000, 1);
+    assert!(found.is_empty());
+    assert!(largest < n / 50, "{largest}");
 }
 
 /// A query made of calls that enumerate, build lists from either end, take them apart, and search

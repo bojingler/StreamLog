@@ -9,11 +9,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use streamlog_core::{
-    Action, Actual, AggKind, AllKind, Builtin, Cap, Ctor, DataDecl, Goal, Mode, Name, ParamTy, PredKind,
-    Proc, Program, Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin, is_builtin_symbol,
+    Action, Actual, AllKind, Cap, Ctor, DataDecl, Kind, MEMBER, Mode, Name, ParamTy, PredKind, Proc, Program,
+    Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin,
 };
 
+use crate::ops::{self, Arg, At, CallCode, Callee, ClauseCode, Entry, Head, Named, Op};
 use crate::relations::Relations;
+use crate::store::Cell;
 use streamlog_delta::{
     Answer, ColumnEngine, Computed, Cores, Cpu, Engine, Extensions, Request, RowEngine, Tuples,
 };
@@ -24,8 +26,16 @@ pub type NodeId = u32;
 pub type PredIx = u32;
 pub type ProcIx = u32;
 
-/// The goal `0`.
-pub const TRUE: GoalId = 0;
+/// The number of terms that a program may have: a cell holds the number of its term in 29 bits.
+pub const MOST_TERMS: usize = 1 << 29;
+
+/// The operation that ends the search of a negated call or of an aggregate's atom.
+pub const ANSWERED: At = 0;
+/// The operation that goes on with what follows a call that has succeeded.
+pub const RETURN: At = 1;
+/// The number of no constructor.
+pub const NO_CTOR: u32 = u32::MAX;
+
 /// The process `0`.
 pub const NIL: NodeId = 0;
 
@@ -56,7 +66,7 @@ pub struct Slots {
 }
 
 impl Slots {
-    const NONE: Slots = Slots { first: u32::MAX, last: 0 };
+    pub const NONE: Slots = Slots { first: u32::MAX, last: 0 };
 
     pub fn is_empty(self) -> bool {
         self.first > self.last
@@ -71,65 +81,18 @@ impl Slots {
         first.max(from)..first + (self.last - self.first) + 1
     }
 
-    fn and(self, other: Slots) -> Slots {
+    pub fn and(self, other: Slots) -> Slots {
         Slots { first: self.first.min(other.first), last: self.last.max(other.last) }
     }
 }
 
-/// A pure goal. `∃` binders have no node: their variables are slots, unbound at first.
+/// A query of a process: a call of a predicate or a built-in, its arguments in the frame of the
+/// process, and the operations that the search for it begins with.
 #[derive(Debug)]
-pub enum CGoal {
-    True,
-    /// `t = u . G`, and how to take a term apart by it, if it is an equation for that.
-    Unify(TermId, TermId, GoalId, Option<Box<Pattern>>),
-    Call(PredIx, Vec<TermId>, GoalId),
-    /// `b(ū) . G` for a built-in `b` (§1.8), its arguments in the order of its schema.
-    Builtin(&'static Builtin, Vec<TermId>, GoalId),
-    /// `¬p(ū) . G` (v0.12): the call `p(ū)` as a goal that ends in [`ANSWERED`], and `G`.
-    Not(GoalId, GoalId),
-    /// `(t = agg{z̄:τ̄ | p(ū)}) . G` (v0.12): the aggregate in [`Code::aggs`], and `G`.
-    Agg(u32, GoalId),
-    /// The end of the search of a negated call or of an aggregate's atom: an answer of it.
-    Answered,
-}
-
-/// An equation between a variable and a constructor, as a pattern in the head of a clause makes one.
-/// When the variable is bound to a term with this constructor, its parts are taken one by one.
-#[derive(Debug)]
-pub struct Pattern {
-    /// The slot of the variable, and the other side.
-    pub slot: u32,
-    pub term: TermId,
-    pub ctor: Ctor,
-    pub parts: Vec<Part>,
-}
-
-/// An argument of the constructor of a [`Pattern`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Part {
-    /// A variable that occurs nowhere before in the body, nor a second time in the equation: its
-    /// slot is unbound, and nothing refers to it. So it takes what stands there, without a check
-    /// whether it occurs in it.
-    First(u32),
-    /// Any other term, to be unified with what stands there.
-    Term(TermId),
-}
-
-/// The goal [`CGoal::Answered`].
-pub const ANSWERED: GoalId = 1;
-
-/// An aggregate `(t = agg{z̄:τ̄ | p(ū)})` (v0.12, §1.4).
-#[derive(Debug)]
-pub struct AggCode {
-    pub kind: AggKind,
-    /// The type of the first component of the tuple, which decides the addition of `sum`.
-    pub ty: Option<Ty>,
-    /// The destination `t`.
-    pub dest: TermId,
-    /// The slots of the tuple `z̄`, in the frame of the clause.
-    pub tuple: Vec<u32>,
-    /// The atom `p(ū)` as a goal that ends in [`ANSWERED`].
-    pub atom: GoalId,
+pub struct QueryCode {
+    pub callee: Callee,
+    pub args: Vec<TermId>,
+    pub at: At,
 }
 
 /// A write-capability position.
@@ -227,22 +190,10 @@ pub struct ProcCode {
     pub nodes: (NodeId, NodeId),
 }
 
-/// A pure clause: its parameters are the first slots of its frame.
-#[derive(Debug)]
-pub struct ClauseCode {
-    pub slots: u32,
-    pub body: GoalId,
-    /// When the body begins with an equation between a parameter and a term with a
-    /// constructor: the position of the parameter and the constructor. A call whose
-    /// argument there has another constructor would fail at that equation, so the engine
-    /// does not try the clause (`engine`, `may_match`).
-    pub guard: Option<(u32, Ctor)>,
-}
-
 #[derive(Debug)]
 pub enum PredBody {
-    /// Handwritten clauses in textual order.
-    Clauses(Vec<ClauseCode>),
+    /// Handwritten clauses ([`Code::entries`]).
+    Clauses,
     /// The rows of a table, ascending in `≺`.
     Rows(Rows),
 }
@@ -259,9 +210,24 @@ pub struct PredCode {
 #[derive(Debug)]
 pub struct Code {
     pub terms: Vec<CTerm>,
-    pub goals: Vec<CGoal>,
-    /// The aggregates, which [`CGoal::Agg`] refers to by index.
-    pub aggs: Vec<AggCode>,
+    /// The queries of the processes.
+    pub goals: Vec<QueryCode>,
+    /// What the search runs: the bodies of the clauses, one after the other, and how each query and
+    /// each predicate is entered (`ops`).
+    pub ops: Vec<Op>,
+    /// How each predicate is entered, and `member` after them; the clauses of the predicates, lists of
+    /// them, and which list is for which constructor.
+    pub entries: Vec<Entry>,
+    pub clauses: Vec<ClauseCode>,
+    pub lists: Vec<u32>,
+    pub by: Vec<u32>,
+    /// The cells of the terms without a variable that operations name.
+    pub consts: Vec<Cell>,
+    /// For each term its constructor and arguments, and the arguments of all of them as operands.
+    pub heads: Vec<Head>,
+    pub parts: Vec<Arg>,
+    /// How many registers a search needs.
+    pub registers: u32,
     pub nodes: Vec<CProc>,
     pub preds: Vec<PredCode>,
     pub procs: Vec<ProcCode>,
@@ -287,9 +253,9 @@ pub struct Code {
     /// slot of one of its frames holds it, so the runtime knows which ends a task holds
     /// (`Task::holdings`). Ascending, without repetitions.
     pub live: Vec<Vec<u32>>,
-    /// The slots that each term and each goal reads.
+    /// The slots that each term reads, and each operation with those after it in its body.
     pub term_slots: Vec<Slots>,
-    pub goal_slots: Vec<Slots>,
+    pub op_slots: Vec<Slots>,
     /// Whether runs keep the books of who holds which names (`crate::holders`): the program
     /// uses ends or capabilities in messages (`Program::v013_channel_feature`).
     pub tracking: bool,
@@ -351,8 +317,12 @@ impl Code {
     pub fn term(&self, id: TermId) -> &CTerm {
         &self.terms[id as usize]
     }
-    pub fn goal(&self, id: GoalId) -> &CGoal {
+    pub fn goal(&self, id: GoalId) -> &QueryCode {
         &self.goals[id as usize]
+    }
+    #[inline]
+    pub fn op(&self, at: At) -> &Op {
+        &self.ops[at as usize]
     }
     pub fn node(&self, id: NodeId) -> &CProc {
         &self.nodes[id as usize]
@@ -483,15 +453,9 @@ struct Scope {
     vars: HashMap<Var, u32>,
     names: HashMap<(Symbol, u32), u32>,
     slots: u32,
-    /// How often each variable that a pure body binds has occurred in it so far, by its slot.
-    read: HashMap<u32, u32>,
-    /// The terms with arguments of its equations so far. An output pattern stands in two of them
-    /// (`docs/syntax.md`, *Patterns and clause sets*): as one term of the code, it is found to be the
-    /// same at one look.
-    built: HashMap<Term, TermId>,
 }
 
-struct Compiler<'p> {
+pub struct Compiler<'p> {
     prog: &'p Program,
     code: Code,
     pred_ix: BTreeMap<Symbol, PredIx>,
@@ -500,7 +464,7 @@ struct Compiler<'p> {
 }
 
 /// No variable and no bound name occurs in the term.
-fn closed(t: &Term) -> bool {
+pub fn closed(t: &Term) -> bool {
     match t {
         Term::Var(_) | Term::Name(Name::Bound(..)) => false,
         Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Set(_) | Term::Name(_) => true,
@@ -513,73 +477,10 @@ fn closed(t: &Term) -> bool {
 }
 
 impl Compiler<'_> {
-    /// See [`ClauseCode::guard`]. The parameters are the first `params` slots.
-    fn guard(&self, body: GoalId, params: u32) -> Option<(u32, Ctor)> {
-        let CGoal::Unify(a, b, ..) = self.code.goal(body) else { return None };
-        let ctor = |t: TermId| match self.code.term(t) {
-            CTerm::Ground(Term::Ctor(c, _)) | CTerm::Ctor(c, _) | CTerm::Closed(c, _) => Some(c.clone()),
-            _ => None,
-        };
-        let param = |t: TermId| match self.code.term(t) {
-            CTerm::Slot(s) if *s < params => Some(*s),
-            _ => None,
-        };
-        param(*a).zip(ctor(*b)).or_else(|| param(*b).zip(ctor(*a)))
-    }
-
-    /// Counts how often the variables of the body occur in these terms, the next ones to be read when
-    /// the body runs. (The code is not built in that order.)
-    fn reads<'t>(&mut self, terms: impl IntoIterator<Item = &'t Term>) {
-        let mut todo: Vec<&Term> = terms.into_iter().collect();
-        while let Some(t) = todo.pop() {
-            match t {
-                Term::Var(x) => {
-                    let slot = self.scope.vars.get(x);
-                    if let Some(n) = slot.and_then(|slot| self.scope.read.get_mut(slot)) {
-                        *n += 1;
-                    }
-                }
-                Term::Ctor(_, args) | Term::Tup(args) => todo.extend(args),
-                _ => {}
-            }
-        }
-    }
-
-    /// A side of an equation of a pure body.
-    fn side(&mut self, t: &Term) -> Result<TermId, String> {
-        if !matches!(t, Term::Ctor(_, args) if !args.is_empty()) {
-            return self.term(t);
-        }
-        if let Some(id) = self.scope.built.get(t) {
-            return Ok(*id);
-        }
-        let id = self.term(t)?;
-        self.scope.built.insert(t.clone(), id);
-        Ok(id)
-    }
-
-    /// See [`Pattern`]: for the equation `x = t` of a pure body that was just counted.
-    fn pattern(&self, x: TermId, t: TermId) -> Option<Pattern> {
-        let CTerm::Slot(slot) = self.code.term(x) else { return None };
-        let (ctor, args) = match self.code.term(t) {
-            CTerm::Ctor(c, args) | CTerm::Closed(c, args) => (c, args.as_slice()),
-            CTerm::Ground(Term::Ctor(c, args)) if args.is_empty() => (c, [].as_slice()),
-            _ => return None,
-        };
-        let part = |a: &TermId| match self.code.term(*a) {
-            CTerm::Slot(s) if self.scope.read.get(s) == Some(&1) => Part::First(*s),
-            _ => Part::Term(*a),
-        };
-        Some(Pattern { slot: *slot, term: t, ctor: ctor.clone(), parts: args.iter().map(part).collect() })
-    }
-
     fn bind_var(&mut self, x: &Var) -> u32 {
         let slot = self.scope.slots;
         self.scope.slots += 1;
-        if self.scope.vars.insert(x.clone(), slot).is_some() {
-            // The name stands for another variable from here on.
-            self.scope.built.clear();
-        }
+        self.scope.vars.insert(x.clone(), slot);
         slot
     }
 
@@ -614,9 +515,114 @@ impl Compiler<'_> {
         (self.code.terms.len() - 1) as TermId
     }
 
-    fn push_goal(&mut self, g: CGoal) -> GoalId {
-        self.code.goals.push(g);
-        (self.code.goals.len() - 1) as GoalId
+    pub fn slot_term(&mut self, slot: u32) -> TermId {
+        self.push_term(CTerm::Slot(slot))
+    }
+
+    pub fn ctor_term(&mut self, c: Ctor, args: Vec<TermId>) -> TermId {
+        self.push_term(CTerm::Ctor(c, args))
+    }
+
+    /// Whether the operation names the slot, itself or in a term.
+    pub fn reads(&self, op: &Op, slot: u32) -> bool {
+        let mut found = false;
+        ops::each_name(op, &mut |name| match name {
+            Named::Slot(s) => found |= s == slot,
+            Named::Term(t) => {
+                let mut slots = Vec::new();
+                term_slots(&self.code, t, &mut slots);
+                found |= slots.contains(&slot);
+            }
+        });
+        found
+    }
+
+    /// The arguments of a term of the code.
+    pub fn args_of(&self, id: TermId) -> Vec<TermId> {
+        match self.code.term(id) {
+            CTerm::Ctor(_, args) | CTerm::Closed(_, args) => args.clone(),
+            CTerm::Slot(_) | CTerm::Ground(_) => Vec::new(),
+        }
+    }
+
+    /// See [`Code::heads`].
+    fn heads(&mut self) {
+        for id in 0..self.code.terms.len() {
+            let from = self.code.parts.len() as u32;
+            let (ctor, args) = match &self.code.terms[id] {
+                CTerm::Ctor(c, args) | CTerm::Closed(c, args) => (c.idx, args.clone()),
+                CTerm::Ground(Term::Ctor(c, _)) => (c.idx, Vec::new()),
+                CTerm::Slot(_) | CTerm::Ground(_) => (NO_CTOR, Vec::new()),
+            };
+            for a in args {
+                let part = match self.code.term(a) {
+                    CTerm::Slot(s) => Arg::Slot(*s),
+                    CTerm::Ctor(..) => Arg::Term(a),
+                    CTerm::Ground(_) | CTerm::Closed(..) => self.constant(a),
+                };
+                self.code.parts.push(part);
+            }
+            self.code.heads.push(Head { ctor, from, to: self.code.parts.len() as u32 });
+        }
+    }
+
+    /// A term of the code without a variable as an operand.
+    pub fn constant(&mut self, id: TermId) -> Arg {
+        let value = match self.code.term(id) {
+            CTerm::Ground(t) => Some(t),
+            _ => None,
+        };
+        let cell = ops::constant_cell(id, value);
+        self.code.consts.push(cell);
+        Arg::Const(self.code.consts.len() as u32 - 1)
+    }
+
+    /// The entry of the next predicate, or of `member`.
+    fn enter(&mut self, callee: Callee, modes: &[Mode], entry: Entry) {
+        let place = self.code.entries.len() as u32;
+        debug_assert_eq!(place, self.entry_of(callee));
+        let enter = self.push_ops(vec![ops::enter(callee, place, modes)]);
+        let arity = modes.len() as u32;
+        self.code.entries.push(Entry { enter, arity, ..entry });
+        self.code.registers = self.code.registers.max(arity);
+    }
+
+    /// The operations of a body.
+    pub fn push_ops(&mut self, ops: Vec<Op>) -> At {
+        let at = self.code.ops.len() as At;
+        self.code.ops.extend(ops);
+        at
+    }
+
+    pub fn clauses(&self, from: u32, to: u32) -> &[ClauseCode] {
+        &self.code.clauses[from as usize..to as usize]
+    }
+
+    /// A list of clauses, with its end.
+    pub fn push_list(&mut self, clauses: impl Iterator<Item = u32>) -> u32 {
+        let at = self.code.lists.len() as u32;
+        self.code.lists.extend(clauses.chain([ops::NONE]));
+        at
+    }
+
+    /// Which list is for which constructor.
+    pub fn push_by(&mut self, lists: Vec<u32>) -> u32 {
+        let at = self.code.by.len() as u32;
+        self.code.by.extend(lists);
+        at
+    }
+
+    /// The place of the entry of what is called.
+    pub fn entry_of(&self, callee: Callee) -> u32 {
+        match callee {
+            Callee::Pred(p) => p,
+            Callee::Builtin(_) => self.prog.preds.len() as u32,
+        }
+    }
+
+    /// A predicate and its parameters.
+    pub fn pred(&self, p: &Symbol) -> Option<(PredIx, &[(Mode, Ty)])> {
+        Some((*self.pred_ix.get(p)?, &self.prog.preds.get(p)?.params))
     }
 
     fn push_node(&mut self, n: CProc) -> NodeId {
@@ -627,7 +633,7 @@ impl Compiler<'_> {
     /// A closed term as terms of the code: each constructor with arguments a `Closed` term
     /// over its arguments, everything else a `Ground` one. It does not recurse: a list
     /// written out in a program may be deeper than the stack.
-    fn closed_term(&mut self, t: &Term) -> TermId {
+    pub fn closed_term(&mut self, t: &Term) -> TermId {
         enum Step<'a> {
             Visit(&'a Term),
             Build(&'a Ctor, usize),
@@ -677,68 +683,34 @@ impl Compiler<'_> {
         }
     }
 
-    /// The call `q . G` as a goal, given `G`.
-    fn call(&mut self, q: &Query, next: GoalId) -> Result<GoalId, String> {
-        if is_builtin_symbol(q.pred.as_str()) {
-            let Some(b) = builtin(q.pred.as_str()) else {
-                return Err(format!("`{}` is not in the table of built-ins (§1.8)", q.pred));
-            };
-            if b.arity() != q.args.len() {
-                return Err(format!("`{}` is called with the wrong number of arguments", q.pred));
-            }
-            let args = q.args.iter().map(|t| self.term(t)).collect::<Result<Vec<_>, _>>()?;
-            return Ok(self.push_goal(CGoal::Builtin(b, args, next)));
-        }
-        let Some(&p) = self.pred_ix.get(&q.pred) else {
-            return Err(format!("`{}` is not a predicate", q.pred));
-        };
-        if self.prog.preds[&q.pred].params.len() != q.args.len() {
-            return Err(format!("`{}` is called with the wrong number of arguments", q.pred));
-        }
+    /// The query of a process.
+    fn query(&mut self, q: &Query) -> Result<GoalId, String> {
+        let (callee, modes) = self.callee(q)?;
         let args = q.args.iter().map(|t| self.term(t)).collect::<Result<Vec<_>, _>>()?;
-        Ok(self.push_goal(CGoal::Call(p, args, next)))
-    }
-
-    fn goal(&mut self, g: &Goal) -> Result<GoalId, String> {
-        match g {
-            Goal::True => Ok(TRUE),
-            Goal::Exists(x, _, rest) => {
-                let slot = self.bind_var(x);
-                self.scope.read.insert(slot, 0);
-                self.goal(rest)
+        let operands: Box<[Arg]> = args
+            .iter()
+            .map(|a| match self.code.term(*a) {
+                CTerm::Slot(s) => Arg::Slot(*s),
+                CTerm::Ctor(..) => Arg::Term(*a),
+                CTerm::Ground(_) | CTerm::Closed(..) => self.constant(*a),
+            })
+            .collect();
+        let ops = match callee {
+            Callee::Builtin(b) if b.kind != Kind::Several => {
+                let op = match (b.int_op(), &*operands) {
+                    (Some(op), [x, y]) => Op::Compare(op, [*x, *y], b),
+                    _ => Op::Builtin(b, operands, None),
+                };
+                vec![op, Op::Done]
             }
-            Goal::Unify(a, b, rest) => {
-                self.reads([a, b]);
-                let (a, b) = (self.side(a)?, self.side(b)?);
-                let pattern = self.pattern(a, b).or_else(|| self.pattern(b, a)).map(Box::new);
-                let next = self.goal(rest)?;
-                Ok(self.push_goal(CGoal::Unify(a, b, next, pattern)))
+            _ => {
+                let entry = self.entry_of(callee);
+                vec![Op::Last(CallCode { callee, entry, args: operands, ground: ops::in_mask(&modes) })]
             }
-            Goal::Call(q, rest) => {
-                self.reads(&q.args);
-                let next = self.goal(rest)?;
-                self.call(q, next)
-            }
-            Goal::Not(q, rest) => {
-                self.reads(&q.args);
-                let atom = self.call(q, ANSWERED)?;
-                let next = self.goal(rest)?;
-                Ok(self.push_goal(CGoal::Not(atom, next)))
-            }
-            Goal::Agg(a, rest) => {
-                self.reads([&a.dest]);
-                self.reads(&a.atom.args);
-                let dest = self.term(&a.dest)?;
-                // The tuple is bound in the atom only; its variables are slots of the frame.
-                let tuple: Vec<u32> = a.tuple.iter().map(|(z, _)| self.bind_var(z)).collect();
-                let atom = self.call(&a.atom, ANSWERED)?;
-                let ix = self.code.aggs.len() as u32;
-                let ty = a.tuple.first().map(|(_, ty)| ty.clone());
-                self.code.aggs.push(AggCode { kind: a.kind, ty, dest, tuple, atom });
-                let next = self.goal(rest)?;
-                Ok(self.push_goal(CGoal::Agg(ix, next)))
-            }
-        }
+        };
+        let at = self.push_ops(ops);
+        self.code.goals.push(QueryCode { callee, args, at });
+        Ok((self.code.goals.len() - 1) as GoalId)
     }
 
     fn actuals(&mut self, q: &Symbol, es: &[Actual]) -> Result<(ProcIx, Vec<CActual>), String> {
@@ -839,7 +811,7 @@ impl Compiler<'_> {
                 CProc::Par { left, right, left_caps }
             }
             Proc::If(q, p1, p2) => {
-                let query = self.call(q, TRUE)?;
+                let query = self.query(q)?;
                 let then = self.node(p1)?;
                 let otherwise = self.node(p2)?;
                 CProc::If(query, then, otherwise)
@@ -891,12 +863,12 @@ impl Compiler<'_> {
                     CProc::Spawn(ix, es, self.node(rest)?)
                 }
                 Action::Once(q) => {
-                    let query = self.call(q, TRUE)?;
+                    let query = self.query(q)?;
                     CProc::Once(query, self.node(rest)?)
                 }
                 Action::All(kind, d, t, q) => {
                     let (dest, template) = (self.term(d)?, self.term(t)?);
-                    let query = self.call(q, TRUE)?;
+                    let query = self.query(q)?;
                     CProc::All { kind: *kind, dest, template, query, next: self.node(rest)? }
                 }
             },
@@ -908,10 +880,19 @@ impl Compiler<'_> {
 /// Compiles a program. `extensions` gives `ext(p)` for the GPU-eligible predicates
 /// (`tabled.rs`). The program must be well-typed; an ill-formed one may be refused here.
 pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, String> {
+    let member = builtin(MEMBER).ok_or("`member` is not in the table of built-ins")?;
     let code = Code {
         terms: Vec::new(),
-        goals: vec![CGoal::True, CGoal::Answered],
-        aggs: Vec::new(),
+        goals: Vec::new(),
+        ops: vec![Op::Answered, Op::Done],
+        entries: Vec::new(),
+        clauses: Vec::new(),
+        lists: Vec::new(),
+        by: Vec::new(),
+        consts: Vec::new(),
+        heads: Vec::new(),
+        parts: Vec::new(),
+        registers: 2,
         nodes: vec![CProc::Nil],
         preds: Vec::new(),
         procs: Vec::new(),
@@ -924,7 +905,7 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
         engine: OnceLock::new(),
         live: Vec::new(),
         term_slots: Vec::new(),
-        goal_slots: Vec::new(),
+        op_slots: Vec::new(),
         tracking: prog.v013_channel_feature().is_some(),
         relations: streamlog_check::bulk_query_needs_v012(prog).map(|_| {
             let roots = prog.preds.keys().filter(|p| {
@@ -938,25 +919,24 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
     let mut c = Compiler { prog, code, pred_ix, proc_ix, scope: Scope::default() };
 
     for (p, sig) in &prog.preds {
-        let body = match sig.kind {
-            PredKind::Table => PredBody::Rows(prog.tables.get(p).cloned().unwrap_or_default()),
+        let modes: Vec<Mode> = sig.params.iter().map(|(m, _)| *m).collect();
+        let (body, entry) = match sig.kind {
+            PredKind::Table => (PredBody::Rows(prog.tables.get(p).cloned().unwrap_or_default()), ops::rows()),
             PredKind::Pred => {
-                let mut clauses = Vec::new();
+                let from = c.code.clauses.len() as u32;
                 for clause in prog.clauses.get(p).into_iter().flatten() {
                     if clause.params.len() != sig.params.len() {
                         return Err(format!("a clause of `{p}` has the wrong number of parameters"));
                     }
-                    c.scope = Scope::default();
-                    for y in &clause.params {
-                        c.bind_var(y);
-                    }
-                    let body = c.goal(&clause.body)?;
-                    let guard = c.guard(body, clause.params.len() as u32);
-                    clauses.push(ClauseCode { slots: c.scope.slots, body, guard });
+                    let (clause, registers) = ops::clause(&mut c, clause, &modes)?;
+                    c.code.registers = c.code.registers.max(registers);
+                    c.code.clauses.push(clause);
                 }
-                PredBody::Clauses(clauses)
+                let to = c.code.clauses.len() as u32;
+                (PredBody::Clauses, ops::entry(&mut c, from, to))
             }
         };
+        c.enter(Callee::Pred(c.pred_ix[p]), &modes, entry);
         c.code.preds.push(PredCode {
             name: p.clone(),
             arity: sig.params.len() as u32,
@@ -964,6 +944,7 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
             ext: extensions.remove(p),
         });
     }
+    c.enter(Callee::Builtin(member), &[Mode::Out, Mode::In], ops::rows());
 
     for (q, sig) in &prog.procs {
         let Some(clause) = prog.proc_clause(q) else {
@@ -994,15 +975,19 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
     c.scope = Scope::default();
     c.code.main = c.node(&prog.main)?;
     c.code.main_slots = c.scope.slots;
+    if c.code.terms.len() > MOST_TERMS {
+        return Err(format!("the program has more than {MOST_TERMS} terms"));
+    }
     c.code.live = liveness(&c.code);
-    (c.code.term_slots, c.code.goal_slots) = slots_read(&c.code);
+    c.code.term_slots = term_slots_read(&c.code);
+    c.code.op_slots = ops::slots_from(&c.code.ops, &c.code.term_slots);
+    c.heads();
     Ok(c.code)
 }
 
-/// The slots of every term and every goal ([`Code::term_slots`], [`Code::goal_slots`]). A term
-/// comes after its arguments, and a goal after those it continues with, since the compiler builds
-/// them so: one pass in order suffices.
-fn slots_read(code: &Code) -> (Vec<Slots>, Vec<Slots>) {
+/// The slots of every term ([`Code::term_slots`]). A term comes after its arguments, since the
+/// compiler builds it so: one pass in order suffices.
+fn term_slots_read(code: &Code) -> Vec<Slots> {
     let mut terms: Vec<Slots> = Vec::with_capacity(code.terms.len());
     for t in &code.terms {
         terms.push(match t {
@@ -1011,25 +996,7 @@ fn slots_read(code: &Code) -> (Vec<Slots>, Vec<Slots>) {
             CTerm::Ground(_) | CTerm::Closed(..) => Slots::NONE,
         });
     }
-    let term = |t: &TermId| terms[*t as usize];
-    let mut goals: Vec<Slots> = Vec::with_capacity(code.goals.len());
-    for g in &code.goals {
-        let goal = |g: &GoalId| goals[*g as usize];
-        goals.push(match g {
-            CGoal::True | CGoal::Answered => Slots::NONE,
-            CGoal::Unify(a, b, next, _) => term(a).and(term(b)).and(goal(next)),
-            CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
-                args.iter().fold(goal(next), |all, a| all.and(term(a)))
-            }
-            CGoal::Not(atom, next) => goal(atom).and(goal(next)),
-            CGoal::Agg(ix, next) => {
-                let agg = &code.aggs[*ix as usize];
-                let tuple = agg.tuple.iter().map(|s| Slots { first: *s, last: *s });
-                tuple.fold(term(&agg.dest).and(goal(&agg.atom)).and(goal(next)), Slots::and)
-            }
-        });
-    }
-    (terms, goals)
+    terms
 }
 
 /// The live slots of every node ([`Code::live`]). A node comes after the nodes it continues
@@ -1127,28 +1094,7 @@ fn term_slots(code: &Code, t: TermId, out: &mut Vec<u32>) {
     }
 }
 
-/// The slots a goal of the code reads, its continuation included.
+/// The slots that a query reads.
 fn goal_slots(code: &Code, g: GoalId, out: &mut Vec<u32>) {
-    let mut todo = vec![g];
-    while let Some(g) = todo.pop() {
-        match code.goal(g) {
-            CGoal::True | CGoal::Answered => {}
-            CGoal::Unify(a, b, next, _) => {
-                term_slots(code, *a, out);
-                term_slots(code, *b, out);
-                todo.push(*next);
-            }
-            CGoal::Call(_, args, next) | CGoal::Builtin(_, args, next) => {
-                args.iter().for_each(|a| term_slots(code, *a, out));
-                todo.push(*next);
-            }
-            CGoal::Not(call, next) => todo.extend([*call, *next]),
-            CGoal::Agg(ix, next) => {
-                let agg = &code.aggs[*ix as usize];
-                term_slots(code, agg.dest, out);
-                out.extend(agg.tuple.iter().copied());
-                todo.extend([agg.atom, *next]);
-            }
-        }
-    }
+    code.goal(g).args.iter().for_each(|a| term_slots(code, *a, out));
 }

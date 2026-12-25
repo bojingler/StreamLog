@@ -23,7 +23,7 @@ mod term;
 pub mod threads;
 
 pub use builtin::{
-    BUILTINS, Builtin, Completions, Kind, MEMBER, RESERVED_NAMESPACES, Slot, Small, builtin, cons,
+    BUILTINS, Builtin, Completions, IntOp, Kind, MEMBER, RESERVED_NAMESPACES, Slot, Small, builtin, cons,
     in_reserved_namespace, is_builtin_symbol, list, namespace, nil, no_such_builtin,
 };
 pub use deep::{DEEP_STACK, deep};

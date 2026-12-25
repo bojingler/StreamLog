@@ -407,12 +407,12 @@ main = loop({}) . 0
 }
 
 /// The calls of [`arithmetic_program`], built-ins included: per round one of `step`,
-/// `SUMMED + 1` of `sum` and as many of `ord::lt` (the first clause, which fails but at the
-/// end), and per number one of `ord::le` and two of `int::add`, and with `squares` one of
+/// `SUMMED + 1` of `sum`, one of `ord::lt` (at the end; before, it rules the first clause out, which is then
+/// not tried), and per number one of `ord::le` and two of `int::add`, and with `squares` one of
 /// `int::mul`; and the last call of `step`, which fails and ends the loop.
 fn arithmetic_calls(rounds: u64, squares: bool) -> u64 {
     let per_number = 3 + u64::from(squares);
-    rounds * (1 + 2 * (SUMMED + 1) + per_number * SUMMED) + 1
+    rounds * (1 + (SUMMED + 1) + 1 + per_number * SUMMED) + 1
 }
 
 /// Integers are kept in a machine word while they fit and in as many words as they need

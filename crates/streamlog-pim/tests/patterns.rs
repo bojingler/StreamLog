@@ -1,12 +1,13 @@
-//! Patterns in the bodies of clauses (`streamlog_pim::code::Pattern`): a variable that occurs for the
-//! first time where a term is taken apart takes what stands there without a check. So the compiler
-//! must know what is a first occurrence, in the order in which the body runs, and such a binding must
-//! be undone like any other when the search goes back.
+//! The clauses as operations (`streamlog_pim::ops`): a variable that occurs for the first time where a term is
+//! taken apart takes what stands there without a check, and lives in a register unless something names its cell.
+//! So the compiler must know what is a first occurrence, in the order in which the body runs, what outlives a
+//! call, and what a term names; and a binding must be undone like any other when the search goes back.
 
 use std::sync::Arc;
 use std::time::Duration;
 use streamlog_core::Label;
-use streamlog_pim::code::{CGoal, Code, Part, PredBody};
+use streamlog_pim::code::{Code, NO_CTOR};
+use streamlog_pim::ops::{self, Arg, Dst, NONE, Op, Part};
 use streamlog_pim::{Config, Event, Machine};
 
 const TERMS: &str = "
@@ -263,23 +264,78 @@ fn a_part_that_is_unbound_is_shared() {
     );
 }
 
-/// The parts of the first equation of the clauses of `p`.
-fn parts(preds: &str) -> Vec<Vec<bool>> {
+/// The operations of the clauses of `pred` in short, with the size of the frame of each. A register is `r`, a slot `s`,
+/// a slot that nothing has bound yet `s?`, a term of the code `t`, of ground variables `g`, and a constant `c`.
+fn operations(preds: &str, pred: &str) -> Vec<String> {
     let code = load(&format!("{TERMS}{preds}\nmain :- S = all(X : p(X)), out ! S."));
-    let pred = code.preds.iter().find(|p| p.name.as_str() == "take").expect("`take`");
-    let PredBody::Clauses(clauses) = &pred.body else { panic!("clauses") };
-    let first = |part: &Part| matches!(part, Part::First(_));
-    let of = |goal| match code.goal(goal) {
-        CGoal::Unify(_, _, _, Some(pattern)) => pattern.parts.iter().map(first).collect(),
-        other => panic!("{other:?}"),
+    let ix = code.preds.iter().position(|p| p.name.as_str() == pred).unwrap_or_else(|| panic!("`{pred}`"));
+    let arg = |a: &Arg| match a {
+        Arg::Reg(r) => format!("r{r}"),
+        Arg::Slot(s) => format!("s{s}"),
+        Arg::Fresh(s) => format!("s{s}?"),
+        Arg::Const(_) => "c".into(),
+        Arg::Term(_) => "t".into(),
+        Arg::Ground(_) => "g".into(),
     };
-    clauses.iter().map(|c| of(c.body)).collect()
+    let args = |list: &[Arg]| list.iter().map(arg).collect::<Vec<_>>().join(" ");
+    let dst = |d: &Dst| match d {
+        Dst::Reg(r) => format!("=r{r}"),
+        Dst::Slot(s) => format!("=s{s}"),
+        Dst::Nowhere => "=_".into(),
+    };
+    let parts = |list: &[Part]| {
+        let part = |p: &Part| match p {
+            Part::First(d) => dst(d),
+            Part::Same(a) => arg(a),
+        };
+        list.iter().map(part).collect::<Vec<_>>().join(" ")
+    };
+    let mut out = Vec::new();
+    for clause in code.lists[code.entries[ix].all as usize..].iter().take_while(|c| **c != NONE) {
+        let clause = &code.clauses[*clause as usize];
+        let mut text = format!("{}:", clause.slots);
+        for op in &code.ops[clause.at as usize..] {
+            text += &match op {
+                Op::Keep(r, s) => format!(" keep r{r}=s{s}"),
+                Op::Move(to, from) => format!(" move {}{}", arg(from), dst(to)),
+                Op::Take { from, parts: list, .. } => format!(" take {}({})", arg(from), parts(list)),
+                Op::Match { of, parts: list, check, ground, .. } => {
+                    let marks = [(*check, "?"), (*ground, "!")]
+                        .iter()
+                        .filter(|m| m.0)
+                        .map(|m| m.1)
+                        .collect::<String>();
+                    format!(" match{marks} {}({})", arg(of), parts(list))
+                }
+                Op::Early { of, open, .. } => format!(" early {}({})", arg(of), args(open)),
+                Op::Unify(a, b) => format!(" {} is {}", arg(a), arg(b)),
+                Op::Compare(op, sides, _) => format!(" {op:?}({})", args(sides)),
+                Op::Compute(op, sides, to, _) => format!(" {op:?}({}){}", args(sides), dst(to)),
+                Op::Builtin(b, list, to) => {
+                    format!(" {}({}){}", b.name, args(list), to.as_ref().map(dst).unwrap_or_default())
+                }
+                Op::Call(call) => format!(" call({})", args(&call.args)),
+                Op::Last(call) => format!(" last({})", args(&call.args)),
+                Op::Not(call) => format!(" not({})", args(&call.args)),
+                Op::Agg(agg) => format!(" agg {} {:?}({})", arg(&agg.dest), agg.tuple, args(&agg.atom.args)),
+                Op::Done => " done".into(),
+                Op::Answered => " answered".into(),
+            };
+            text += ";";
+            // After an equation made early comes the last call, and then the other form of the end.
+            if ops::ends(op) && !text.ends_with(");") | !text.contains(" early") | text.contains(" call") {
+                break;
+            }
+        }
+        out.push(text);
+    }
+    out
 }
 
-/// That the compiler finds the first occurrences at all: the rest would be right without them.
+/// What a head takes apart goes to registers, and nowhere if nobody reads it.
 #[test]
 fn the_variables_of_a_head_are_first_occurrences() {
-    let found = parts(
+    let found = operations(
         "
         :- pred take(+t, -int).
         take(two(X, Y), Z) :- Z = X + Y.
@@ -289,6 +345,73 @@ fn the_variables_of_a_head_are_first_occurrences() {
         :- pred p(-t).
         p(leaf(X)) :- take(empty, X).
         ",
+        "take",
     );
-    assert_eq!(found, [vec![true, true], vec![true], vec![false, true], vec![]]);
+    assert_eq!(
+        found,
+        [
+            "0: take r0(=r2 =r3); Add(r2 r3)=r4; r1 is r4; done;",
+            "0: take r0(=r2); r1 is r2; done;",
+            "0: take r0(=r4 =_); take r4(=r2); r1 is r2; done;",
+            "0: take r0(); r1 is c; done;",
+        ]
+    );
+}
+
+/// A variable has a slot if a term names it, if a call is to bind it, or if it is read after a call; and an
+/// equation that has held is not made again, so the last call of `app` is its last operation.
+#[test]
+fn a_variable_has_a_slot_only_if_something_names_its_cell() {
+    let lists = "
+        :- pred app(+list(t), +list(t), -list(t)).
+        app([], M, M).
+        app([H | T], M, [H | U]) :- app(T, M, U).
+        :- pred nrev(+list(t), -list(t)).
+        nrev([], []).
+        nrev([H | T], R) :- nrev(T, S), app(S, [H], R).
+        :- pred few(+list(t), -int).
+        few(L, N) :- not nrev(L, []), N = count{X | nrev(L, X)}, N > 1.
+        :- pred p(-t).
+        p(leaf(N)) :- few([], N).
+    ";
+    assert_eq!(
+        operations(lists, "app"),
+        ["0: take r0(); r2 is r1; done;", "2: take r0(=s0 =r3); match r2(s0 =s1); last(r3 r1 s1);"]
+    );
+    assert_eq!(
+        operations(lists, "nrev"),
+        ["0: take r0(); match! r1(); done;", "3: keep r1=s0; take r0(=s1 =r2); call(r2 s2?); last(s2 g s0);"]
+    );
+    // The value of an aggregate is unified with its destination after the search of the atom, and is read again after it.
+    assert_eq!(
+        operations(lists, "few"),
+        ["3: keep r0=s0; keep r1=s1; not(s0 c); agg s1 [2](s0 s2); Lt(c s1); done;"]
+    );
+}
+
+/// The clauses for a constructor, for one that no guard names, and for an argument that is unbound.
+#[test]
+fn the_clauses_are_chosen_by_the_constructor() {
+    let code = load(&format!(
+        "{TERMS}
+        :- pred take(+int, +t, -int).
+        take(_, leaf(X), X).
+        take(N, _, N).
+        take(_, two(X, _), X).
+        take(_, leaf(X), Y) :- Y = X + 1.
+        :- pred p(-t).
+        p(leaf(X)) :- take(1, leaf(2), X).
+        main :- S = all(X : p(X)), out ! S."
+    ));
+    let ix = code.preds.iter().position(|p| p.name.as_str() == "take").expect("`take`");
+    let entry = code.entries[ix];
+    let first = code.lists[entry.all as usize];
+    let list = |at: u32| -> Vec<u32> {
+        code.lists[at as usize..].iter().take_while(|c| **c != NONE).map(|c| c - first).collect()
+    };
+    assert_eq!((entry.switch, entry.ctors, entry.more, entry.arity), (1, 3, false, 3));
+    let by: Vec<Vec<u32>> = (0..entry.ctors).map(|c| list(code.by[(entry.by + c) as usize])).collect();
+    assert_eq!(by, [vec![1], vec![0, 1, 3], vec![1, 2]]);
+    assert_eq!((list(entry.rest), list(entry.all)), (vec![1], vec![0, 1, 2, 3]));
+    assert!(code.heads.iter().any(|h| h.ctor == NO_CTOR && h.from == h.to));
 }

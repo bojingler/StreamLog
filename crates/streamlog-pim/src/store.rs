@@ -9,6 +9,12 @@
 //! sharing), or to a ground value that arrived at run time. Search undoes bindings through
 //! the trail.
 //!
+//! A cell is a number of 64 bits ([`Cell`]) and is copied as one. The values stand in a table of the
+//! store (`vals`), and a cell holds the place of its value there. The table only grows, except where
+//! cells go away together: backtracking cuts it back to what it was at the choice point, a search
+//! that ends leaves the values of its answer there and no others, and what gives back the cells of a search or
+//! starts a store afresh keeps the values that the cells left still name.
+//!
 //! The base of a frame is a number modulo 2³²: a cell is the sum of base and slot, and a frame
 //! that a search has moved to the beginning of the store, without the slots that nothing reads any
 //! more, may have a base below zero (`frames`).
@@ -23,19 +29,24 @@
 //! the newest choice point goes away itself, and the mark of an older one is recorded on the
 //! trail like a binding (see `mark`).
 
-use crate::code::{CTerm, Code, Part, Pattern, TermId};
+use crate::code::{CTerm, Code, TermId};
 use crate::lanes;
+use crate::ops::{Arg, Dst, Part};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::sync::Arc;
-use streamlog_core::Term;
+use streamlog_core::{Integer, Term};
 
 /// On the trail, the bit above every cell's number that tells the mark of a bound cell
 /// ([`Cell::Ground`]) from a binding.
 pub const MARK: u64 = 1 << 32;
 
-#[derive(Clone, Debug)]
-pub enum Cell {
+/// The content of a cell: a number whose lowest three bits say what it is, [`Content`] in short.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Cell(u64);
+
+/// What a cell holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Content {
     Unbound,
     /// Bound to another variable.
     Ref(u32),
@@ -44,21 +55,136 @@ pub enum Cell {
     /// Bound to a term of the code, read in the frame at this base, in which no variable is
     /// unbound: the occurs check does not look inside it.
     Ground(TermId, u32),
-    /// Bound to an integer in the range of `i64`: a value like those below, which most counters and
-    /// indices of a program are, without an allocation.
+    /// Bound to an integer of at most 61 bits, which most counters and indices of a program are.
     Int(i64),
-    /// Bound to a ground value.
-    Val(Arc<Term>),
+    /// Bound to the ground value at this place of the table: any other, larger integers among them.
+    Val(u32),
     /// A promise variable: the write capability of this future.
     Cap(u32),
 }
 
-/// A term at run time, before it is looked at.
-#[derive(Clone, Debug)]
-pub enum Tm {
-    Code(TermId, u32),
-    Cell(u32),
-    Val(Arc<Term>),
+impl Cell {
+    pub const UNBOUND: Cell = Cell(0);
+    const REF: u64 = 1;
+    const CODE: u64 = 2;
+    const GROUND: u64 = 3;
+    const INT: u64 = 4;
+    const VAL: u64 = 5;
+    const CAP: u64 = 6;
+    const TAG: u64 = 7;
+
+    /// Bound to another variable.
+    #[inline]
+    pub fn to(cell: u32) -> Cell {
+        Cell(u64::from(cell) << 32 | Cell::REF)
+    }
+
+    /// Bound to a term of the code. (Its number has 29 bits: [`crate::code::MOST_TERMS`].)
+    #[inline]
+    pub fn code(id: TermId, base: u32) -> Cell {
+        Cell(u64::from(base) << 32 | u64::from(id) << 3 | Cell::CODE)
+    }
+
+    /// The same for a term in which no variable is unbound.
+    #[inline]
+    pub fn ground(id: TermId, base: u32) -> Cell {
+        Cell(u64::from(base) << 32 | u64::from(id) << 3 | Cell::GROUND)
+    }
+
+    #[inline]
+    pub fn cap(future: u32) -> Cell {
+        Cell(u64::from(future) << 32 | Cell::CAP)
+    }
+
+    /// Bound to the value at this place.
+    #[inline]
+    pub fn val(place: u32) -> Cell {
+        Cell(u64::from(place) << 32 | Cell::VAL)
+    }
+
+    /// Bound to the integer, if it has at most 61 bits.
+    #[inline]
+    pub fn int(n: i64) -> Option<Cell> {
+        ((n << 3) >> 3 == n).then_some(Cell((n << 3) as u64 | Cell::INT))
+    }
+
+    #[inline]
+    pub fn see(self) -> Content {
+        let (high, id) = ((self.0 >> 32) as u32, self.0 as u32 >> 3);
+        match self.0 & Cell::TAG {
+            Cell::REF => Content::Ref(high),
+            Cell::CODE => Content::Code(id, high),
+            Cell::GROUND => Content::Ground(id, high),
+            Cell::INT => Content::Int(self.0 as i64 >> 3),
+            Cell::VAL => Content::Val(high),
+            Cell::CAP => Content::Cap(high),
+            _ => Content::Unbound,
+        }
+    }
+
+    /// Whether it refers to another cell.
+    #[inline(always)]
+    pub fn is_ref(self) -> bool {
+        self.0 & Cell::TAG == Cell::REF
+    }
+
+    /// Whether it is bound to something in which no variable is unbound, as far as it says itself.
+    #[inline(always)]
+    fn is_ground(self) -> bool {
+        matches!(self.0 & Cell::TAG, Cell::GROUND | Cell::INT | Cell::VAL)
+    }
+
+    /// The integers of two cells, if both hold one of at most 61 bits.
+    #[inline(always)]
+    pub fn ints(self, other: Cell) -> Option<(i64, i64)> {
+        let both = self.0 & Cell::TAG == Cell::INT && other.0 & Cell::TAG == Cell::INT;
+        both.then_some((self.0 as i64 >> 3, other.0 as i64 >> 3))
+    }
+
+    /// Whether it is bound to a term of the code.
+    #[inline(always)]
+    pub fn is_code(self) -> bool {
+        self.0 & (Cell::TAG - 1) == Cell::CODE
+    }
+
+    /// The cell, the base, the place or the future.
+    #[inline(always)]
+    pub fn high(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+
+    /// The number of the term of the code.
+    #[inline(always)]
+    pub fn id(self) -> TermId {
+        self.0 as u32 >> 3
+    }
+
+    /// The same term, which is known to be ground.
+    #[inline(always)]
+    pub fn grounded(self) -> Cell {
+        if self.0 & Cell::TAG == Cell::CODE { Cell(self.0 | Cell::GROUND) } else { self }
+    }
+
+    #[inline]
+    pub fn is_unbound(self) -> bool {
+        self == Cell::UNBOUND
+    }
+}
+
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.see().fmt(f)
+    }
+}
+
+/// An equation of a variable that may be unbound with a constructor ([`Op::Match`](crate::ops::Op::Match)).
+#[derive(Clone, Copy)]
+pub struct Pattern<'c> {
+    pub term: TermId,
+    pub ctor: u32,
+    pub parts: &'c [Part],
+    pub check: bool,
+    pub ground: bool,
 }
 
 /// What the occurs check found in a term.
@@ -75,22 +201,22 @@ enum Scan {
 
 /// A term at run time with its bindings followed: an unbound variable, a term of the code
 /// that is not a slot, or a ground value.
-#[derive(Clone, Debug)]
-pub enum View {
+#[derive(Clone, Copy, Debug)]
+pub enum View<'s> {
     Var(u32),
     Code(TermId, u32),
     Int(i64),
-    Val(Arc<Term>),
+    Val(&'s Term),
     Cap(u32),
 }
 
-/// The same as it stands in the store (`'s`) or the code (`'c`): nothing is copied or counted.
+/// The same as it stands in the store or the code (`'c`): a value by its place.
 #[derive(Clone, Copy)]
-enum Seen<'s, 'c> {
+enum Seen<'c> {
     Var(u32),
     Code(TermId, u32, &'c CTerm),
     Int(i64),
-    Val(&'s Arc<Term>),
+    Val(u32),
     Cap(u32),
 }
 
@@ -99,16 +225,6 @@ fn small(t: &Term) -> Option<i64> {
     match t {
         Term::Int(n) => n.small(),
         _ => None,
-    }
-}
-
-impl Cell {
-    /// The content of a cell bound to this value.
-    pub fn of(v: Term) -> Cell {
-        match small(&v) {
-            Some(n) => Cell::Int(n),
-            None => Cell::Val(Arc::new(v)),
-        }
     }
 }
 
@@ -139,6 +255,8 @@ impl Drop for Store {
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub cells: Vec<Cell>,
+    /// The values that cells are bound to.
+    pub vals: Vec<Term>,
     /// The cells bound since the choice points that may still need them unbound.
     pub trail: Vec<u64>,
     /// A binding of a cell below this index is recorded on the trail. Zero outside search.
@@ -146,7 +264,7 @@ pub struct Store {
     /// The work stacks of `unify` and of the occurs check, empty between calls. They are
     /// kept so that a unification allocates nothing once they have grown: allocating and
     /// freeing them at every call took about 40 % of a worker's time under glibc.
-    pairs: Vec<(Tm, Tm)>,
+    pairs: Vec<(Cell, Cell)>,
     steps: Vec<ScanStep>,
 }
 
@@ -199,9 +317,9 @@ enum ScanStep {
 fn undo(cells: &mut [Cell], entry: u64) {
     let Some(cell) = cells.get_mut((entry & !MARK) as usize) else { return };
     if entry & MARK == 0 {
-        *cell = Cell::Unbound;
-    } else if let Cell::Ground(id, base) = *cell {
-        *cell = Cell::Code(id, base);
+        *cell = Cell::UNBOUND;
+    } else if let Content::Ground(id, base) = cell.see() {
+        *cell = Cell::code(id, base);
     }
 }
 
@@ -215,16 +333,57 @@ impl Store {
         self.cells.reserve(slots);
     }
 
-    /// A store of these cells, with an empty trail.
-    pub fn with_cells(cells: Vec<Cell>, trail_limit: u32) -> Store {
+    /// A store of these cells and values, with an empty trail.
+    pub fn with_cells(cells: Vec<Cell>, vals: Vec<Term>, trail_limit: u32) -> Store {
         let mut store = Store::default();
-        (store.cells, store.trail_limit) = (cells, trail_limit);
+        (store.cells, store.vals, store.trail_limit) = (cells, vals, trail_limit);
         store
+    }
+
+    /// The content of a cell bound to this value, which goes into the table if it has to.
+    pub fn value(&mut self, v: Term) -> Cell {
+        match small(&v).and_then(Cell::int) {
+            Some(cell) => cell,
+            None => {
+                self.vals.push(v);
+                Cell::val(self.vals.len() as u32 - 1)
+            }
+        }
+    }
+
+    /// The same for an integer.
+    #[inline]
+    pub fn integer(&mut self, n: i64) -> Cell {
+        match Cell::int(n) {
+            Some(cell) => cell,
+            None => self.value(Term::int(n)),
+        }
+    }
+
+    /// Takes the values that these cells name out of the table into an empty one, and puts their new
+    /// places into the cells. All other cells lose their values.
+    pub fn carry(&mut self, cells: &mut [Cell], into: &mut Vec<Term>) {
+        debug_assert!(into.is_empty());
+        // Where a value has gone that another cell has named before.
+        let mut gone: Vec<(u32, u32)> = Vec::new();
+        for cell in cells {
+            let Content::Val(from) = cell.see() else { continue };
+            let to = match gone.iter().find(|(old, _)| *old == from) {
+                Some((_, new)) => *new,
+                None => {
+                    into.push(std::mem::replace(&mut self.vals[from as usize], Term::Int(Integer::ZERO)));
+                    gone.push((from, into.len() as u32 - 1));
+                    into.len() as u32 - 1
+                }
+            };
+            *cell = Cell::val(to);
+        }
     }
 
     /// Forgets everything in it.
     pub fn clear(&mut self) {
         self.cells.clear();
+        self.vals.clear();
         self.trail.clear();
         self.trail_limit = 0;
     }
@@ -232,14 +391,14 @@ impl Store {
     /// Whether the room it takes is small.
     pub fn is_small(&self) -> bool {
         const FEW: usize = 64;
-        let most = self.cells.capacity().max(self.trail.capacity());
+        let most = self.cells.capacity().max(self.trail.capacity()).max(self.vals.capacity());
         most.max(self.pairs.capacity()).max(self.steps.capacity()) <= FEW
     }
 
     /// A new frame of `n` unbound cells; returns its base.
     pub fn alloc(&mut self, n: u32) -> u32 {
         let base = self.cells.len() as u32;
-        self.cells.resize(self.cells.len() + n as usize, Cell::Unbound);
+        self.cells.resize(self.cells.len() + n as usize, Cell::UNBOUND);
         base
     }
 
@@ -271,14 +430,40 @@ impl Store {
     /// of the cells above, and takes those bindings off the trail. Whether that was possible: not
     /// if a term leaves a variable of the cells above. Each content is a term equal to the one it
     /// replaces, so those that come later may read those that came before.
-    pub fn detach_since(&mut self, code: &Code, cells: u32, trail: u32) -> bool {
+    /// `vals` is the length of the table when they began: if all are independent, the values that came
+    /// since go away but for those of these cells.
+    pub fn detach_since(&mut self, code: &Code, cells: u32, trail: u32, vals: u32) -> bool {
         let mut all = true;
+        let end = self.vals.len() as u32;
         for k in trail as usize..self.trail.len() {
             let entry = self.trail[k];
             if entry < u64::from(cells) {
-                match self.detach(code, &Tm::Cell(entry as u32)) {
-                    Some(content) => self.cells[entry as usize] = content,
+                match self.detach(code, Cell::to(entry as u32)) {
+                    Some(content) => {
+                        // A value of the search moves behind all of them.
+                        self.cells[entry as usize] = match content.see() {
+                            Content::Val(place) if (vals..end).contains(&place) => {
+                                self.vals.push(self.vals[place as usize].clone());
+                                Cell::val(self.vals.len() as u32 - 1)
+                            }
+                            _ => content,
+                        };
+                    }
                     None => all = false,
+                }
+            }
+        }
+        if all && end > vals {
+            self.vals.drain(vals as usize..end as usize);
+            for k in trail as usize..self.trail.len() {
+                let entry = self.trail[k];
+                if entry < u64::from(cells) {
+                    if let Content::Val(place) = self.cells[entry as usize].see() {
+                        // The trail names a cell once: it was unbound before.
+                        if place >= end {
+                            self.cells[entry as usize] = Cell::val(place - (end - vals));
+                        }
+                    }
                 }
             }
         }
@@ -288,63 +473,66 @@ impl Store {
 
     /// Follows the bindings of a cell until it is an unbound variable or has a shape.
     #[inline]
-    fn chase<'s, 'c>(&'s self, code: &'c Code, mut cell: u32) -> Seen<'s, 'c> {
+    fn chase<'c>(&self, code: &'c Code, mut cell: u32) -> Seen<'c> {
         loop {
-            match &self.cells[cell as usize] {
-                Cell::Unbound => return Seen::Var(cell),
-                Cell::Ref(next) => cell = *next,
-                Cell::Code(id, base) | Cell::Ground(id, base) => match code.term(*id) {
-                    CTerm::Slot(slot) => cell = base.wrapping_add(*slot),
-                    t => return Seen::Code(*id, *base, t),
-                },
-                Cell::Int(n) => return Seen::Int(*n),
-                Cell::Val(v) => return Seen::Val(v),
-                Cell::Cap(f) => return Seen::Cap(*f),
+            match self.cells[cell as usize].see() {
+                Content::Unbound => return Seen::Var(cell),
+                Content::Ref(next) => cell = next,
+                // A cell never holds a term of the code that is a slot: what binds it looks through.
+                Content::Code(id, base) | Content::Ground(id, base) => {
+                    return Seen::Code(id, base, code.term(id));
+                }
+                Content::Int(n) => return Seen::Int(n),
+                Content::Val(place) => return Seen::Val(place),
+                Content::Cap(f) => return Seen::Cap(f),
             }
         }
     }
 
     /// The same for a term of the code.
     #[inline]
-    fn look<'s, 'c>(&'s self, code: &'c Code, id: TermId, base: u32) -> Seen<'s, 'c> {
+    fn look<'c>(&self, code: &'c Code, id: TermId, base: u32) -> Seen<'c> {
         match code.term(id) {
             CTerm::Slot(slot) => self.chase(code, base.wrapping_add(*slot)),
             t => Seen::Code(id, base, t),
         }
     }
 
-    fn see<'s, 'c>(&'s self, code: &'c Code, t: &'s Tm) -> Seen<'s, 'c> {
-        match t {
-            Tm::Val(v) => Seen::Val(v),
-            Tm::Cell(cell) => self.chase(code, *cell),
-            Tm::Code(id, base) => self.look(code, *id, *base),
+    fn see<'c>(&self, code: &'c Code, t: Cell) -> Seen<'c> {
+        match t.see() {
+            Content::Ref(cell) => self.chase(code, cell),
+            Content::Code(id, base) | Content::Ground(id, base) => self.look(code, id, base),
+            Content::Int(n) => Seen::Int(n),
+            Content::Val(place) => Seen::Val(place),
+            Content::Cap(f) => Seen::Cap(f),
+            Content::Unbound => unreachable!("the content of an unbound cell is no term"),
         }
     }
 
     /// Follows the bindings of a term until it is an unbound variable or has a shape.
-    pub fn view(&self, code: &Code, t: &Tm) -> View {
+    pub fn view(&self, code: &Code, t: Cell) -> View<'_> {
         match self.see(code, t) {
             Seen::Var(cell) => View::Var(cell),
             Seen::Code(id, base, _) => View::Code(id, base),
             Seen::Int(n) => View::Int(n),
-            Seen::Val(v) => View::Val(v.clone()),
+            Seen::Val(place) => View::Val(&self.vals[place as usize]),
             Seen::Cap(f) => View::Cap(f),
         }
     }
 
     /// The content for a cell that is to stand for the term: used to pass arguments.
-    pub fn param(&self, code: &Code, t: &Tm) -> Cell {
-        match t {
-            Tm::Code(id, base) => self.arg(code, *id, *base),
-            Tm::Cell(cell) => self.held(code, *cell).unwrap_or_else(Cell::Ref),
-            Tm::Val(v) => Cell::Val(v.clone()),
+    pub fn param(&self, code: &Code, t: Cell) -> Cell {
+        match t.see() {
+            Content::Code(id, base) => self.arg(code, id, base),
+            Content::Ref(cell) => self.follow(cell),
+            _ => t,
         }
     }
 
     /// The same for a term of the code.
     #[inline]
     pub fn arg(&self, code: &Code, id: TermId, base: u32) -> Cell {
-        self.content(code, id, base).unwrap_or_else(Cell::Ref)
+        self.content(code, id, base).unwrap_or_else(Cell::to)
     }
 
     /// The content for a cell that is to stand for the term of the code, or the unbound variable that
@@ -352,10 +540,10 @@ impl Store {
     #[inline]
     fn content(&self, code: &Code, id: TermId, base: u32) -> Result<Cell, u32> {
         match code.term(id) {
-            CTerm::Slot(slot) => self.held(code, base.wrapping_add(*slot)),
-            CTerm::Ground(t) => Ok(small(t).map_or(Cell::Ground(id, base), Cell::Int)),
-            CTerm::Closed(..) => Ok(Cell::Ground(id, base)),
-            CTerm::Ctor(..) => Ok(Cell::Code(id, base)),
+            CTerm::Slot(slot) => self.held(base.wrapping_add(*slot)),
+            CTerm::Ground(t) => Ok(small(t).and_then(Cell::int).unwrap_or(Cell::ground(id, base))),
+            CTerm::Closed(..) => Ok(Cell::ground(id, base)),
+            CTerm::Ctor(..) => Ok(Cell::code(id, base)),
         }
     }
 
@@ -363,17 +551,25 @@ impl Store {
     /// A mark ([`Cell::Ground`]) goes with it: what is ground now is ground as long as the binding
     /// made with this content stands, since that is newer than all the bindings the term relies on.
     #[inline]
-    fn held(&self, code: &Code, mut cell: u32) -> Result<Cell, u32> {
+    fn held(&self, mut cell: u32) -> Result<Cell, u32> {
         loop {
-            match &self.cells[cell as usize] {
-                Cell::Unbound => return Err(cell),
-                Cell::Ref(next) => cell = *next,
-                bound @ (Cell::Code(id, base) | Cell::Ground(id, base)) => match code.term(*id) {
-                    CTerm::Slot(slot) => cell = base.wrapping_add(*slot),
-                    _ => return Ok(bound.clone()),
-                },
-                bound => return Ok(bound.clone()),
+            let bound = self.cells[cell as usize];
+            if bound.0 & Cell::TAG != Cell::REF {
+                return if bound.is_unbound() { Err(cell) } else { Ok(bound) };
             }
+            cell = bound.high();
+        }
+    }
+
+    /// The same as a term: a reference to the unbound cell.
+    #[inline]
+    fn follow(&self, mut cell: u32) -> Cell {
+        loop {
+            let bound = self.cells[cell as usize];
+            if bound.0 & Cell::TAG != Cell::REF {
+                return if bound.is_unbound() { Cell::to(cell) } else { bound };
+            }
+            cell = bound.high();
         }
     }
 
@@ -393,8 +589,8 @@ impl Store {
     /// check stops at the first occurrence.
     fn scan(&mut self, code: &Code, var: u32, id: TermId, base: u32) -> Scan {
         // Most terms are seen through at one look.
-        match self.content(code, id, base) {
-            Ok(Cell::Ground(..) | Cell::Int(_) | Cell::Val(_)) => return Scan::Ground,
+        match self.content(code, id, base).map(Cell::see) {
+            Ok(Content::Ground(..) | Content::Int(_) | Content::Val(_)) => return Scan::Ground,
             Err(cell) => return if cell == var { Scan::Occurs } else { Scan::Open },
             Ok(_) => {}
         }
@@ -431,16 +627,15 @@ impl Store {
                 CTerm::Slot(slot) => {
                     let mut cell = base.wrapping_add(*slot);
                     loop {
-                        match &self.cells[cell as usize] {
-                            Cell::Unbound if cell == var => return Scan::Occurs,
-                            Cell::Unbound | Cell::Cap(_) => {
+                        match self.cells[cell as usize].see() {
+                            Content::Unbound if cell == var => return Scan::Occurs,
+                            Content::Unbound | Content::Cap(_) => {
                                 open += 1;
                                 break;
                             }
-                            Cell::Ref(next) => cell = *next,
-                            Cell::Ground(..) | Cell::Int(_) | Cell::Val(_) => break,
-                            Cell::Code(id, base) => {
-                                let (id, base) = (*id, *base);
+                            Content::Ref(next) => cell = next,
+                            Content::Ground(..) | Content::Int(_) | Content::Val(_) => break,
+                            Content::Code(id, base) => {
                                 free = free.saturating_sub(1);
                                 match found.as_ref().and_then(|found| found.get(&(id, base))) {
                                     Some(true) => self.mark(cell, id, base),
@@ -479,63 +674,69 @@ impl Store {
         if cell < self.trail_limit {
             self.trail.push(u64::from(cell) | MARK);
         }
-        self.cells[cell as usize] = Cell::Ground(id, base);
+        self.cells[cell as usize] = Cell::ground(id, base);
     }
 
-    /// Unifies a term of the code with a ground value. `v` must not borrow from this store.
-    pub fn unify_value(&mut self, code: &Code, id: TermId, base: u32, v: &Term) -> bool {
+    /// Unifies a term with a ground value. `v` must not borrow from this store.
+    pub fn unify_value(&mut self, code: &Code, t: Cell, v: &Term) -> bool {
         // The stack holds parts of `v`, so it cannot be kept in the store; it allocates only
         // when a constructor is taken apart.
         let mut stack = Vec::new();
         let mut met = Met::new(self.free_steps());
-        let mut next = Some((id, base, v));
-        while let Some((id, base, v)) = next.take().or_else(|| stack.pop()) {
-            match code.term(id) {
-                CTerm::Ground(t) => {
-                    if t != v {
+        let mut next = Some((t, v));
+        while let Some((t, v)) = next.take().or_else(|| stack.pop()) {
+            match self.see(code, t) {
+                Seen::Var(cell) => {
+                    let value = match small(v) {
+                        Some(n) => self.integer(n),
+                        None => self.value(v.clone()),
+                    };
+                    self.bind(cell, value);
+                }
+                Seen::Int(n) => {
+                    if small(v) != Some(n) {
                         return false;
                     }
                 }
-                CTerm::Slot(slot) => match self.chase(code, base.wrapping_add(*slot)) {
-                    Seen::Var(cell) => {
-                        self.bind(cell, small(v).map_or_else(|| Cell::Val(Arc::new(v.clone())), Cell::Int))
+                Seen::Val(place) => {
+                    if self.vals[place as usize] != *v {
+                        return false;
                     }
-                    Seen::Code(id, base, _) => stack.push((id, base, v)),
-                    Seen::Int(n) => {
-                        if small(v) != Some(n) {
+                }
+                Seen::Cap(_) => return false,
+                Seen::Code(id, base, t) => match t {
+                    CTerm::Ground(t) => {
+                        if t != v {
                             return false;
                         }
                     }
-                    Seen::Val(w) => {
-                        if **w != *v {
-                            return false;
+                    // `see` never returns a slot.
+                    CTerm::Slot(_) => return false,
+                    CTerm::Ctor(c, args) | CTerm::Closed(c, args) => match v {
+                        Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
+                            if met.again(|| (id, base, vs.as_ptr() as usize)) {
+                                continue;
+                            }
+                            stack.extend(args.iter().zip(vs).rev().map(|(a, w)| (Cell::code(*a, base), w)));
                         }
-                    }
-                    Seen::Cap(_) => return false,
-                },
-                CTerm::Ctor(c, args) | CTerm::Closed(c, args) => match v {
-                    Term::Ctor(d, vs) if c == d && args.len() == vs.len() => {
-                        if met.again(|| (id, base, vs.as_ptr() as usize)) {
-                            continue;
-                        }
-                        stack.extend(args.iter().zip(vs).rev().map(|(a, w)| (*a, base, w)));
-                    }
-                    _ => return false,
+                        _ => return false,
+                    },
                 },
             }
         }
         true
     }
 
-    /// Unifies a term of the code with an integer.
-    pub fn unify_int(&mut self, code: &Code, id: TermId, base: u32, n: i64) -> bool {
-        match self.look(code, id, base) {
+    /// Unifies a term with an integer.
+    pub fn unify_int(&mut self, code: &Code, t: Cell, n: i64) -> bool {
+        match self.see(code, t) {
             Seen::Var(cell) => {
-                self.bind(cell, Cell::Int(n));
+                let n = self.integer(n);
+                self.bind(cell, n);
                 true
             }
             Seen::Int(m) => m == n,
-            Seen::Val(v) => small(v) == Some(n),
+            Seen::Val(place) => small(&self.vals[place as usize]) == Some(n),
             Seen::Code(_, _, CTerm::Ground(t)) => small(t) == Some(n),
             Seen::Code(..) | Seen::Cap(_) => false,
         }
@@ -543,47 +744,168 @@ impl Store {
 
     /// The integer that the term is, if it is one in the range of `i64`.
     #[inline]
-    pub fn int(&self, code: &Code, id: TermId, base: u32) -> Option<i64> {
-        match self.look(code, id, base) {
+    pub fn int(&self, code: &Code, t: Cell) -> Option<i64> {
+        match self.see(code, t) {
             Seen::Int(n) => Some(n),
-            Seen::Val(v) => small(v),
+            Seen::Val(place) => small(&self.vals[place as usize]),
             Seen::Code(_, _, CTerm::Ground(t)) => small(t),
             _ => None,
         }
     }
 
     /// The value that the term is, if it stands somewhere as a whole.
-    pub fn whole<'a>(&'a self, code: &'a Code, id: TermId, base: u32) -> Option<&'a Term> {
-        match self.look(code, id, base) {
-            Seen::Val(v) => Some(v),
+    pub fn whole<'a>(&'a self, code: &'a Code, t: Cell) -> Option<&'a Term> {
+        match self.see(code, t) {
+            Seen::Val(place) => Some(&self.vals[place as usize]),
             Seen::Code(_, _, CTerm::Ground(t)) => Some(t),
             _ => None,
         }
     }
 
-    /// The equation `a = b` of a goal read in the frame at `base`, with its pattern: the same as
-    /// [`Store::unify`], which it leaves to it if the variable is not bound to a constructor of the
-    /// code.
-    pub fn take_apart(&mut self, code: &Code, pattern: &Pattern, a: TermId, b: TermId, base: u32) -> bool {
-        let (from, args) = match self.chase(code, base.wrapping_add(pattern.slot)) {
-            Seen::Var(var) => return self.put_together(code, var, pattern, base),
-            // It was put together by this very term.
-            Seen::Code(id, from, _) if id == pattern.term && from == base => return true,
-            Seen::Code(_, from, CTerm::Ctor(c, args) | CTerm::Closed(c, args)) => {
-                if *c != pattern.ctor || args.len() != pattern.parts.len() {
-                    return false;
+    /// What an operand of an operation stands for, its bindings followed: what a cell may hold,
+    /// or a reference to an unbound variable.
+    #[inline(always)]
+    pub fn read(&self, code: &Code, a: Arg, regs: &[Cell], base: u32) -> Cell {
+        match a {
+            Arg::Reg(r) => {
+                let cell = regs[r as usize];
+                if cell.is_ref() { self.follow(cell.high()) } else { cell }
+            }
+            Arg::Slot(s) => self.follow(base.wrapping_add(s)),
+            Arg::Fresh(s) => Cell::to(base.wrapping_add(s)),
+            Arg::Const(i) => code.consts[i as usize],
+            Arg::Term(id) => Cell::code(id, base),
+            Arg::Ground(id) => Cell::ground(id, base),
+        }
+    }
+
+    /// Puts the content where the operation wants it.
+    #[inline(always)]
+    pub fn put(&mut self, to: Dst, content: Cell, regs: &mut [Cell], base: u32) {
+        match to {
+            Dst::Reg(r) => regs[r as usize] = content,
+            Dst::Slot(s) => self.bind(base.wrapping_add(s), content),
+            Dst::Nowhere => {}
+        }
+    }
+
+    /// [`Op::Take`](crate::ops::Op::Take): the ground term `x` against `c(…)`. Its parts are ground as it is.
+    #[inline(always)]
+    pub fn take(
+        &mut self,
+        code: &Code,
+        x: Cell,
+        ctor: u32,
+        parts: &[Part],
+        regs: &mut [Cell],
+        base: u32,
+    ) -> bool {
+        if !x.is_code() {
+            return self.take_value(code, x, ctor, parts, regs, base);
+        }
+        let head = code.heads[x.id() as usize];
+        if head.ctor != ctor {
+            return false;
+        }
+        let args = &code.parts[head.from as usize..head.to as usize];
+        for (part, arg) in parts.iter().zip(args) {
+            let content = self.read(code, *arg, &[], x.high()).grounded();
+            match part {
+                Part::First(to) => self.put(*to, content, regs, base),
+                Part::Same(a) => {
+                    let a = self.read(code, *a, regs, base);
+                    if !self.unify(code, a, content) {
+                        return false;
+                    }
                 }
-                (from, args)
             }
-            Seen::Code(_, _, CTerm::Ground(Term::Ctor(c, args))) if args.is_empty() => {
-                return *c == pattern.ctor && pattern.parts.is_empty();
+        }
+        true
+    }
+
+    /// The same for a value. An unbound variable is not ground, and nothing else has a constructor.
+    #[cold]
+    fn take_value(
+        &mut self,
+        code: &Code,
+        x: Cell,
+        ctor: u32,
+        parts: &[Part],
+        regs: &mut [Cell],
+        base: u32,
+    ) -> bool {
+        let Content::Val(place) = x.see() else { return false };
+        let Term::Ctor(c, args) = &self.vals[place as usize] else { return false };
+        if c.idx != ctor {
+            return false;
+        }
+        let args = args.clone();
+        for (part, arg) in parts.iter().zip(&args) {
+            match part {
+                Part::First(Dst::Nowhere) => {}
+                Part::First(to) => {
+                    let content = self.value(arg.clone());
+                    self.put(*to, content, regs, base);
+                }
+                Part::Same(a) => {
+                    let a = self.read(code, *a, regs, base);
+                    if !self.unify_value(code, a, arg) {
+                        return false;
+                    }
+                }
             }
-            _ => return self.unify(code, &Tm::Code(a, base), &Tm::Code(b, base)),
+        }
+        true
+    }
+
+    /// [`Op::Match`](crate::ops::Op::Match): `x = c(…)`, where the constructor is the term `m.term` of the
+    /// code. An unbound `x` is bound to it; otherwise its parts are taken one by one.
+    #[inline(always)]
+    pub fn meet(&mut self, code: &Code, x: Cell, m: Pattern, regs: &mut [Cell], base: u32) -> bool {
+        // `x` was read, so a reference leads to an unbound variable.
+        if x.is_ref() && !m.check {
+            let to = if m.ground { Cell::ground(m.term, base) } else { Cell::code(m.term, base) };
+            self.bind(x.high(), to);
+            return true;
+        }
+        self.meet_bound(code, x, m, regs, base)
+    }
+
+    fn meet_bound(&mut self, code: &Code, x: Cell, m: Pattern, regs: &mut [Cell], base: u32) -> bool {
+        let (from, args) = match self.see(code, x) {
+            Seen::Var(var) => {
+                let ground = match m.check.then(|| self.scan(code, var, m.term, base)) {
+                    Some(Scan::Occurs) => return false,
+                    Some(Scan::Open) => false,
+                    Some(Scan::Ground) => true,
+                    None => m.ground,
+                };
+                self.bind(var, if ground { Cell::ground(m.term, base) } else { Cell::code(m.term, base) });
+                return true;
+            }
+            // It was put together by this very term.
+            Seen::Code(id, from, _) if id == m.term && from == base => return true,
+            Seen::Code(id, ..) if code.heads[id as usize].ctor != m.ctor => return false,
+            Seen::Code(_, from, CTerm::Ctor(_, args) | CTerm::Closed(_, args)) => (from, args),
+            Seen::Code(..) => return m.parts.is_empty(),
+            Seen::Val(place) => {
+                let v = self.vals[place as usize].clone();
+                return self.unify_value(code, Cell::code(m.term, base), &v);
+            }
+            Seen::Int(_) | Seen::Cap(_) => return false,
         };
-        for (part, arg) in pattern.parts.iter().zip(args) {
+        for (part, arg) in m.parts.iter().zip(args) {
             let holds = match part {
-                Part::First(slot) => self.first(code, base.wrapping_add(*slot), *arg, from),
-                Part::Term(t) => self.unify(code, &Tm::Code(*t, base), &Tm::Code(*arg, from)),
+                Part::First(Dst::Slot(s)) => self.first(code, base.wrapping_add(*s), *arg, from),
+                Part::First(to) => {
+                    let content = self.arg(code, *arg, from);
+                    self.put(*to, content, regs, base);
+                    true
+                }
+                Part::Same(a) => {
+                    let a = self.read(code, *a, regs, base);
+                    self.unify(code, a, Cell::code(*arg, from))
+                }
             };
             if !holds {
                 return false;
@@ -592,34 +914,15 @@ impl Store {
         true
     }
 
-    /// Binds the unbound variable to the term of the pattern, unless it occurs in it. It does not in
-    /// the variables that occur for the first time, which are unbound.
-    fn put_together(&mut self, code: &Code, var: u32, pattern: &Pattern, base: u32) -> bool {
-        let mut ground = true;
-        for part in &pattern.parts {
-            match part {
-                Part::First(_) => ground = false,
-                Part::Term(t) => match self.scan(code, var, *t, base) {
-                    Scan::Occurs => return false,
-                    Scan::Open => ground = false,
-                    Scan::Ground => {}
-                },
-            }
-        }
-        let term = if ground { Cell::Ground(pattern.term, base) } else { Cell::Code(pattern.term, base) };
-        self.bind(var, term);
-        true
-    }
-
     /// Unifies the unbound cell `cell`, to which nothing refers yet, with the term.
     fn first(&mut self, code: &Code, cell: u32, id: TermId, base: u32) -> bool {
         match self.content(code, id, base) {
             // A write capability is not a term (§1.3).
-            Ok(Cell::Cap(_)) => return false,
+            Ok(content) if matches!(content.see(), Content::Cap(_)) => return false,
             Ok(content) => self.bind(cell, content),
             // The younger variable points to the older one, as in `unify_step`.
-            Err(var) if var < cell => self.bind(cell, Cell::Ref(var)),
-            Err(var) => self.bind(var, Cell::Ref(cell)),
+            Err(var) if var < cell => self.bind(cell, Cell::to(var)),
+            Err(var) => self.bind(var, Cell::to(cell)),
         }
         true
     }
@@ -628,7 +931,19 @@ impl Store {
     /// arguments are unified from left to right, depth first. On failure the bindings made
     /// so far stay; the caller undoes them through the trail or discards the task. Set
     /// values and names unify as atoms.
-    pub fn unify(&mut self, code: &Code, a: &Tm, b: &Tm) -> bool {
+    #[inline(always)]
+    pub fn unify_read(&mut self, code: &Code, a: Cell, b: Cell) -> bool {
+        // Both were read, so a reference leads to an unbound variable; and nothing occurs in a ground term.
+        let (x, t) = if a.is_ref() { (a, b) } else { (b, a) };
+        if x.is_ref() && t.is_ground() {
+            self.bind(x.high(), t);
+            return true;
+        }
+        self.unify(code, a, b)
+    }
+
+    /// The same for terms whose bindings are still to be followed.
+    pub fn unify(&mut self, code: &Code, a: Cell, b: Cell) -> bool {
         let mut stack = std::mem::take(&mut self.pairs);
         let unified = self.unify_with(code, a, b, &mut stack);
         stack.clear();
@@ -636,13 +951,13 @@ impl Store {
         unified
     }
 
-    fn unify_with(&mut self, code: &Code, a: &Tm, b: &Tm, stack: &mut Vec<(Tm, Tm)>) -> bool {
+    fn unify_with(&mut self, code: &Code, a: Cell, b: Cell, stack: &mut Vec<(Cell, Cell)>) -> bool {
         let mut met = Met::new(self.free_steps());
         if !self.unify_step(code, a, b, stack, &mut met) {
             return false;
         }
         while let Some((a, b)) = stack.pop() {
-            if !self.unify_step(code, &a, &b, stack, &mut met) {
+            if !self.unify_step(code, a, b, stack, &mut met) {
                 return false;
             }
         }
@@ -655,9 +970,9 @@ impl Store {
     fn unify_step(
         &mut self,
         code: &Code,
-        a: &Tm,
-        b: &Tm,
-        stack: &mut Vec<(Tm, Tm)>,
+        a: Cell,
+        b: Cell,
+        stack: &mut Vec<(Cell, Cell)>,
         met: &mut Met<(TermId, u32, TermId, u32)>,
     ) -> bool {
         match (self.see(code, a), self.see(code, b)) {
@@ -665,43 +980,45 @@ impl Store {
                 // The younger variable points to the older one, so that discarding the
                 // younger frames never leaves a dangling reference.
                 if x < y {
-                    self.bind(y, Cell::Ref(x));
+                    self.bind(y, Cell::to(x));
                 } else if y < x {
-                    self.bind(x, Cell::Ref(y));
+                    self.bind(x, Cell::to(y));
                 }
                 true
             }
             (Seen::Var(x), Seen::Code(id, base, t)) | (Seen::Code(id, base, t), Seen::Var(x)) => {
                 // A mark set with the binding is undone with it.
                 let to = match t {
-                    CTerm::Ground(_) | CTerm::Closed(..) => Cell::Ground(id, base),
+                    CTerm::Ground(_) | CTerm::Closed(..) => Cell::ground(id, base),
                     _ => match self.scan(code, x, id, base) {
                         Scan::Occurs => return false,
-                        Scan::Open => Cell::Code(id, base),
-                        Scan::Ground => Cell::Ground(id, base),
+                        Scan::Open => Cell::code(id, base),
+                        Scan::Ground => Cell::ground(id, base),
                     },
                 };
                 self.bind(x, to);
                 true
             }
             (Seen::Var(x), Seen::Int(n)) | (Seen::Int(n), Seen::Var(x)) => {
-                self.bind(x, Cell::Int(n));
+                let n = self.integer(n);
+                self.bind(x, n);
                 true
             }
-            (Seen::Var(x), Seen::Val(v)) | (Seen::Val(v), Seen::Var(x)) => {
-                let v = v.clone();
-                self.bind(x, Cell::Val(v));
+            (Seen::Var(x), Seen::Val(place)) | (Seen::Val(place), Seen::Var(x)) => {
+                self.bind(x, Cell::val(place));
                 true
             }
             (Seen::Int(n), Seen::Int(m)) => n == m,
-            (Seen::Int(n), Seen::Val(v)) | (Seen::Val(v), Seen::Int(n)) => small(v) == Some(n),
+            (Seen::Int(n), Seen::Val(place)) | (Seen::Val(place), Seen::Int(n)) => {
+                small(&self.vals[place as usize]) == Some(n)
+            }
             (Seen::Code(_, _, t), Seen::Int(n)) | (Seen::Int(n), Seen::Code(_, _, t)) => {
                 matches!(t, CTerm::Ground(t) if small(t) == Some(n))
             }
-            (Seen::Val(v), Seen::Val(w)) => Arc::ptr_eq(v, w) || **v == **w,
-            (Seen::Code(id, base, _), Seen::Val(v)) | (Seen::Val(v), Seen::Code(id, base, _)) => {
-                let v = v.clone();
-                self.unify_value(code, id, base, &v)
+            (Seen::Val(v), Seen::Val(w)) => v == w || self.vals[v as usize] == self.vals[w as usize],
+            (Seen::Code(id, base, _), Seen::Val(place)) | (Seen::Val(place), Seen::Code(id, base, _)) => {
+                let v = self.vals[place as usize].clone();
+                self.unify_value(code, Cell::code(id, base), &v)
             }
             // The same term of the code read in the same frame: the same term, which unifies
             // with itself and binds nothing. Without this, the equation that repeats an output
@@ -711,8 +1028,8 @@ impl Store {
             (Seen::Code(i1, b1, _), Seen::Code(i2, b2, _)) if i1 == i2 && b1 == b2 => true,
             (Seen::Code(i1, b1, t), Seen::Code(i2, b2, u)) => match (t, u) {
                 (CTerm::Ground(t), CTerm::Ground(u)) => t == u,
-                (CTerm::Ground(t), _) => self.unify_value(code, i2, b2, t),
-                (_, CTerm::Ground(u)) => self.unify_value(code, i1, b1, u),
+                (CTerm::Ground(t), _) => self.unify_value(code, Cell::code(i2, b2), t),
+                (_, CTerm::Ground(u)) => self.unify_value(code, Cell::code(i1, b1), u),
                 // The same closed term of the code, in whatever frame.
                 (CTerm::Closed(..), CTerm::Closed(..)) if i1 == i2 => true,
                 (CTerm::Ctor(c, xs) | CTerm::Closed(c, xs), CTerm::Ctor(d, ys) | CTerm::Closed(d, ys)) => {
@@ -722,7 +1039,9 @@ impl Store {
                     if met.again(|| (i1, b1, i2, b2)) {
                         return true;
                     }
-                    stack.extend(xs.iter().zip(ys).rev().map(|(x, y)| (Tm::Code(*x, b1), Tm::Code(*y, b2))));
+                    stack.extend(
+                        xs.iter().zip(ys).rev().map(|(x, y)| (Cell::code(*x, b1), Cell::code(*y, b2))),
+                    );
                     true
                 }
                 // `look` never returns a slot.
@@ -739,7 +1058,7 @@ impl Store {
         Ok(match t {
             Seen::Var(_) | Seen::Cap(_) => None,
             Seen::Int(n) => Some(Term::int(n)),
-            Seen::Val(v) => Some((**v).clone()),
+            Seen::Val(place) => Some(self.vals[place as usize].clone()),
             Seen::Code(_, _, CTerm::Ground(t)) => Some(t.clone()),
             Seen::Code(_, _, CTerm::Slot(_)) => None,
             Seen::Code(_, base, CTerm::Ctor(c, args) | CTerm::Closed(c, args)) => {
@@ -758,9 +1077,9 @@ impl Store {
 
     /// The term as a ground value, or `None` if a variable in it is unbound. Parts that the
     /// cells share are shared in the value.
-    pub fn resolve(&self, code: &Code, t: &Tm) -> Option<Term> {
+    pub fn resolve(&self, code: &Code, t: Cell) -> Option<Term> {
         enum Step<'a> {
-            Visit(Tm),
+            Visit(Cell),
             Build(&'a streamlog_core::Ctor, usize, (TermId, u32)),
         }
         // Most terms asked for are one value, or a constructor around a few.
@@ -772,14 +1091,14 @@ impl Store {
         // value is needed again).
         let mut free = self.free_steps();
         let mut known: Option<HashMap<(TermId, u32), Term>> = None;
-        let mut steps = vec![Step::Visit(t.clone())];
+        let mut steps = vec![Step::Visit(t)];
         let mut built: Vec<Term> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
-                Step::Visit(t) => match self.view(code, &t) {
+                Step::Visit(t) => match self.view(code, t) {
                     View::Var(_) | View::Cap(_) => return None,
                     View::Int(n) => built.push(Term::int(n)),
-                    View::Val(v) => built.push((*v).clone()),
+                    View::Val(v) => built.push(v.clone()),
                     View::Code(id, base) => match code.term(id) {
                         CTerm::Ground(t) => built.push(t.clone()),
                         CTerm::Ctor(c, args) | CTerm::Closed(c, args) => {
@@ -789,7 +1108,7 @@ impl Store {
                                 continue;
                             }
                             steps.push(Step::Build(c, args.len(), (id, base)));
-                            steps.extend(args.iter().rev().map(|a| Step::Visit(Tm::Code(*a, base))));
+                            steps.extend(args.iter().rev().map(|a| Step::Visit(Cell::code(*a, base))));
                         }
                         CTerm::Slot(_) => return None,
                     },
@@ -808,11 +1127,11 @@ impl Store {
     }
 
     /// The unbound variables of the term, in the order of their first occurrence.
-    pub fn variables(&self, code: &Code, t: &Tm, out: &mut Vec<u32>) {
-        let mut stack = vec![t.clone()];
+    pub fn variables(&self, code: &Code, t: Cell, out: &mut Vec<u32>) {
+        let mut stack = vec![t];
         let mut met = Met::new(self.free_steps());
         while let Some(t) = stack.pop() {
-            match self.view(code, &t) {
+            match self.view(code, t) {
                 View::Var(cell) => {
                     if !out.contains(&cell) {
                         out.push(cell);
@@ -822,7 +1141,7 @@ impl Store {
                 View::Code(id, base) => {
                     if let CTerm::Ctor(_, args) = code.term(id) {
                         if !met.again(|| (id, base)) {
-                            stack.extend(args.iter().rev().map(|a| Tm::Code(*a, base)));
+                            stack.extend(args.iter().rev().map(|a| Cell::code(*a, base)));
                         }
                     }
                 }
@@ -832,16 +1151,29 @@ impl Store {
 
     /// The content for a cell that stands for the term and depends on no frame: a ground
     /// value, or a ground term of the code. `None` if the term is not ground.
-    pub fn detach(&self, code: &Code, t: &Tm) -> Option<Cell> {
-        match self.view(code, t) {
-            View::Var(_) => None,
-            View::Cap(f) => Some(Cell::Cap(f)),
-            View::Int(n) => Some(Cell::Int(n)),
-            View::Val(v) => Some(Cell::Val(v)),
-            View::Code(id, base) => match code.term(id) {
-                CTerm::Ground(_) | CTerm::Closed(..) => Some(Cell::Code(id, 0)),
-                _ => self.resolve(code, &Tm::Code(id, base)).map(Cell::of),
-            },
+    pub fn detach(&mut self, code: &Code, t: Cell) -> Option<Cell> {
+        match self.see(code, t) {
+            Seen::Var(_) => None,
+            Seen::Cap(f) => Some(Cell::cap(f)),
+            Seen::Int(n) => Some(self.integer(n)),
+            Seen::Val(place) => Some(Cell::val(place)),
+            Seen::Code(id, _, CTerm::Ground(_) | CTerm::Closed(..)) => Some(Cell::code(id, 0)),
+            Seen::Code(id, base, _) => {
+                let v = self.resolve(code, Cell::code(id, base))?;
+                Some(self.value(v))
+            }
         }
+    }
+
+    /// The same for a cell of another store, whose value is copied.
+    pub fn detach_into(&self, code: &Code, t: Cell, other: &mut Store) -> Option<Cell> {
+        Some(match self.see(code, t) {
+            Seen::Var(_) => return None,
+            Seen::Cap(f) => Cell::cap(f),
+            Seen::Int(n) => other.integer(n),
+            Seen::Val(place) => other.value(self.vals[place as usize].clone()),
+            Seen::Code(id, _, CTerm::Ground(_) | CTerm::Closed(..)) => Cell::code(id, 0),
+            Seen::Code(id, base, _) => other.value(self.resolve(code, Cell::code(id, base))?),
+        })
     }
 }

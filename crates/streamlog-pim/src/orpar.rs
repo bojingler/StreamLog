@@ -72,7 +72,7 @@
 use crate::code::{Code, TermId};
 use crate::engine::{Found, Search};
 use crate::rt::{Shared, Work, lock};
-use crate::store::{Cell, Store, Tm};
+use crate::store::{Cell, Store};
 use crate::sync::{AtomicBool, Condvar, Mutex, MutexGuard, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError};
@@ -428,8 +428,12 @@ fn turn(rt: &Shared, mut job: Box<Job>, budget: &mut u32) -> Option<Box<Job>> {
     let fault = loop {
         match job.search.run(code, &mut job.store, &mut steps) {
             Found::Answer => match job.kind {
-                Kind::All(template) => match job.store.resolve(code, &Tm::Code(template, job.base)) {
-                    Some(v) => job.found.push(v),
+                Kind::All(template) => match job.store.resolve(code, Cell::code(template, job.base)) {
+                    Some(v) => {
+                        job.found.push(v);
+                        // An answer that a task collects is a transition of its own; so is this one.
+                        steps = steps.saturating_sub(1);
+                    }
                     None => break Some("an answer leaves a variable in the template"),
                 },
                 Kind::First => {
@@ -650,9 +654,9 @@ pub fn decide(
 /// made independent of the frames of the search (as `Search::commit` does).
 fn adopt(code: &Code, store: &mut Store, from: &Store, cells: u32) -> Result<bool, String> {
     for c in 0..cells as usize {
-        if matches!(store.cells[c], Cell::Unbound) && !matches!(from.cells[c], Cell::Unbound) {
+        if store.cells[c].is_unbound() && !from.cells[c].is_unbound() {
             store.cells[c] = from
-                .detach(code, &Tm::Cell(c as u32))
+                .detach_into(code, Cell::to(c as u32), store)
                 .ok_or_else(|| "an answer leaves a variable of the task unbound".to_string())?;
         }
     }

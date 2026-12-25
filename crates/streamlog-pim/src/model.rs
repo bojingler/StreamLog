@@ -252,15 +252,18 @@ fn quiescence_is_reported_once_and_the_input_restarts_the_run() {
 /// Or-parallel `all` (`orpar`): when the other worker waits, the search hands it the
 /// alternatives it has not tried; the answers of both parts make the set, in every
 /// interleaving, whether the owner or the other worker runs the job, and the owner waits
-/// for a job under the other worker without missing its end.
+/// for a job under the other worker without missing its end. (An alternative is a call that calls another
+/// predicate: a step is a call, so the search pauses between the two with the other alternatives open.)
 #[test]
 fn an_all_split_between_two_workers_loses_no_answer() {
     let [with_parts, _, whole] = explore(
         "data bit = a | b\n\
          Ext: out : ch(set(bit))\n\
+         pred is : +bit × −bit\n\
+         is(y, x) :- x = y . 0\n\
          pred digit : −bit\n\
-         digit(x) :- x = a . 0\n\
-         digit(x) :- x = b . 0\n\
+         digit(x) :- is(a, x) . 0\n\
+         digit(x) :- is(b, x) . 0\n\
          main = (∃r:set(bit)) (∃x:bit) (r = all(x : digit(x))) . out⟨r⟩ . 0\n",
         1,
         None,
@@ -278,10 +281,12 @@ fn a_waiting_owner_gets_a_part_and_loses_no_answer() {
     let [with_parts, given, _] = explore(
         "data trit = a | b | c\n\
          Ext: out : ch(set(trit))\n\
+         pred is : +trit × −trit\n\
+         is(y, x) :- x = y . 0\n\
          pred digit : −trit\n\
-         digit(x) :- x = a . 0\n\
-         digit(x) :- x = b . 0\n\
-         digit(x) :- x = c . 0\n\
+         digit(x) :- is(a, x) . 0\n\
+         digit(x) :- is(b, x) . 0\n\
+         digit(x) :- is(c, x) . 0\n\
          main = (∃r:set(trit)) (∃x:trit) (r = all(x : digit(x))) . out⟨r⟩ . 0\n",
         1,
         None,
@@ -312,10 +317,12 @@ fn a_parallel_once_takes_the_first_answer() {
     let [with_parts, ..] = explore(
         "data trit = a | b | c\n\
          Ext: out : ch(trit)\n\
+         pred is : +trit × −trit\n\
+         is(y, x) :- x = y . 0\n\
          pred digit : −trit\n\
-         digit(x) :- x = a . x = b . 0\n\
-         digit(x) :- x = b . 0\n\
-         digit(x) :- x = c . 0\n\
+         digit(x) :- is(a, x) . x = b . 0\n\
+         digit(x) :- is(b, x) . 0\n\
+         digit(x) :- is(c, x) . 0\n\
          main = (∃x:trit) once digit(x) . out⟨x⟩ . 0\n",
         1,
         None,
@@ -433,10 +440,12 @@ fn a_collection_wanted_during_a_split_search_does_not_stop_it() {
     let [with_parts, ..] = explore_within(
         "data trit = a | b | c\n\
          Ext: out : ch(set(trit))\n\
+         pred is : +trit × −trit\n\
+         is(y, x) :- x = y . 0\n\
          pred digit : −trit\n\
-         digit(x) :- x = a . 0\n\
-         digit(x) :- x = b . 0\n\
-         digit(x) :- x = c . 0\n\
+         digit(x) :- is(a, x) . 0\n\
+         digit(x) :- is(b, x) . 0\n\
+         digit(x) :- is(c, x) . 0\n\
          proc churn : +int\n\
          churn(x) :- (νk:int, 1) 0\n\
          main = ( (∃r:set(trit)) (∃x:trit) (r = all(x : digit(x))) . out⟨r⟩ . 0 | spawn churn(1) . 0 )\n",

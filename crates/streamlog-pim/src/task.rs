@@ -8,15 +8,16 @@
 //! [`run`] executes transitions of one task until the task yields: it suspends, ends,
 //! fails, parks at a receive on an environment channel, or has used its quantum (§5, F1).
 
-use crate::code::{CActual, CCap, CGoal, CProc, CTerm, Code, GoalId, NodeId, TermId};
-use crate::engine::{Found, Search};
+use crate::code::{CActual, CCap, CProc, CTerm, Code, GoalId, NodeId, QueryCode, TermId};
+use crate::engine::{self, Found, Search};
 use crate::groups::{self, Group};
 use crate::holders::{Occ, names_in};
 use crate::lanes;
+use crate::ops::Callee;
 use crate::orpar::{self, Kind};
 use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
-use crate::store::{self, Cell, Store, Tm, View};
+use crate::store::{self, Cell, Content, Store, View};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::ops::Bound;
@@ -188,7 +189,7 @@ impl Task {
     /// at the head. Reading it changes nothing (§5.1, *Staging and commitment*, rule 1).
     pub fn request(&self, code: &Code) -> Result<Option<Request>, String> {
         let Some((query, template)) = self.bulk_head(code) else { return Ok(None) };
-        let CGoal::Call(p, args, _) = code.goal(query) else {
+        let QueryCode { callee: Callee::Pred(p), args, .. } = code.goal(query) else {
             return Err("a bulk query on a built-in predicate".into());
         };
         let base = self.base;
@@ -196,13 +197,13 @@ impl Task {
         let mut cells: Vec<Option<u32>> = Vec::with_capacity(args.len());
         let mut pattern = Vec::with_capacity(args.len());
         for a in args {
-            let tm = Tm::Code(*a, base);
-            let (cell, arg) = match self.store.view(code, &tm) {
+            let tm = Cell::code(*a, base);
+            let (cell, arg) = match self.store.view(code, tm) {
                 View::Var(cell) => {
                     let first = cells.iter().position(|c| *c == Some(cell)).unwrap_or(cells.len());
                     (Some(cell), Arg::Var(first))
                 }
-                _ => match self.store.resolve(code, &tm) {
+                _ => match self.store.resolve(code, tm) {
                     Some(v) => (None, Arg::Const(v)),
                     // Rows consist of constants (§1.6): none unifies with a term that is
                     // neither ground nor a variable.
@@ -213,7 +214,7 @@ impl Task {
             pattern.push(arg);
         }
         let mut wanted = Vec::new();
-        self.store.variables(code, &Tm::Code(template, base), &mut wanted);
+        self.store.variables(code, Cell::code(template, base), &mut wanted);
         let project = (0..args.len())
             .filter(|k| pattern[*k] == Arg::Var(*k) && cells[*k].is_some_and(|c| wanted.contains(&c)))
             .collect();
@@ -227,7 +228,7 @@ impl Task {
             return Err("an answer arrived for a task that is not at a bulk query".into());
         };
         let Some((query, template)) = self.bulk_head(code) else { unreachable!("checked by `request`") };
-        let CGoal::Call(_, args, _) = code.goal(query) else { unreachable!("checked by `request`") };
+        let args = &code.goal(query).args;
         let base = self.base;
         let store = &mut self.store;
         let limit = store.trail_limit;
@@ -242,8 +243,8 @@ impl Task {
             }
             let bound = (0..)
                 .zip(&request.project)
-                .all(|(w, k)| store.unify_value(code, args[*k], base, &answer.constant(i, w)));
-            match store.resolve(code, &Tm::Code(template, base)) {
+                .all(|(w, k)| store.unify_value(code, Cell::code(args[*k], base), &answer.constant(i, w)));
+            match store.resolve(code, Cell::code(template, base)) {
                 Some(v) if bound => out.push(v),
                 Some(_) => wrong = Some("an answer row does not fit the query variables"),
                 None => wrong = Some("an answer leaves a variable in the template"),
@@ -266,7 +267,8 @@ impl Task {
     fn seek(&mut self, rt: &Shared, query: GoalId, budget: &mut u32) -> Found {
         let (code, base): (&Code, u32) = (&rt.code, self.base);
         let store = &mut self.store;
-        let search = self.search.get_or_insert_with(|| Search::start(store, query, base, rt.config.collect));
+        let search =
+            self.search.get_or_insert_with(|| Search::start(code, store, query, base, rt.config.collect));
         // The search takes at least one step in every turn of the task, however short the
         // turn is: a task that is scheduled makes progress.
         let mut steps = (*budget).max(1);
@@ -297,6 +299,11 @@ impl Task {
                     self.record = None;
                 }
                 return decided;
+            }
+        }
+        if self.search.is_none() {
+            if let Some(holds) = engine::at_once(code, &mut self.store, query, self.base) {
+                return Some(Ok(holds));
             }
         }
         match self.seek(rt, query, budget) {
@@ -333,7 +340,7 @@ impl Task {
     /// The name that the term denotes, if it denotes one; for an end `c⁺` or `c⁻` (v0.13), the
     /// name of its channel.
     fn name_at(&self, code: &Code, t: TermId) -> Option<Name> {
-        match self.store.whole(code, t, self.base)? {
+        match self.store.whole(code, Cell::code(t, self.base))? {
             Term::Name(n) | Term::End(n, _) => Some(n.clone()),
             _ => None,
         }
@@ -342,35 +349,32 @@ impl Task {
     /// The future of a write-capability position.
     fn cap_at(&self, code: &Code, w: CCap) -> Option<u32> {
         match w {
-            CCap::OfFuture(slot) => match self.store.view(code, &Tm::Cell(self.base + slot)) {
-                View::Val(v) => match v.as_ref() {
-                    Term::Name(Name::Alloc(_, _, id)) => Some(*id),
-                    _ => None,
-                },
+            CCap::OfFuture(slot) => match self.store.view(code, Cell::to(self.base + slot)) {
+                View::Val(Term::Name(Name::Alloc(_, _, id))) => Some(*id),
                 _ => None,
             },
-            CCap::Slot(slot) => match self.store.view(code, &Tm::Cell(self.base + slot)) {
+            CCap::Slot(slot) => match self.store.view(code, Cell::to(self.base + slot)) {
                 View::Cap(f) => Some(f),
                 _ => None,
             },
         }
     }
 
-    /// The cell that stands for an actual in the frame of the callee. With `detached` the
-    /// cell refers to no frame of the caller; `None` if there is no such cell.
-    fn arg_cell(&self, code: &Code, e: &CActual, detached: bool) -> Option<Cell> {
+    /// The cell that stands for an actual in the frame of the callee, in the store of this task. With
+    /// `detached` the cell refers to no frame of the caller; `None` if there is no such cell.
+    fn arg_cell(&mut self, code: &Code, e: &CActual, detached: bool) -> Option<Cell> {
         match e {
-            CActual::Cap(w) => self.cap_at(code, *w).map(Cell::Cap),
+            CActual::Cap(w) => self.cap_at(code, *w).map(Cell::cap),
             CActual::Term(t) => {
-                let tm = Tm::Code(*t, self.base);
-                if detached { self.store.detach(code, &tm) } else { Some(self.store.param(code, &tm)) }
+                let tm = Cell::code(*t, self.base);
+                if detached { self.store.detach(code, tm) } else { Some(self.store.param(code, tm)) }
             }
         }
     }
 
     /// The pole of the end that the term denotes, if it denotes an end `c⁺` or `c⁻` (v0.13).
     fn end_at(&self, code: &Code, t: TermId) -> Option<Pole> {
-        match self.store.whole(code, t, self.base)? {
+        match self.store.whole(code, Cell::code(t, self.base))? {
             Term::End(_, p) => Some(*p),
             _ => None,
         }
@@ -384,37 +388,32 @@ impl Task {
     pub fn holdings(&self, code: &Code) -> BTreeSet<Occ> {
         let mut out = BTreeSet::new();
         let mut seen = HashSet::new();
-        let mut todo: Vec<Tm> = Vec::new();
+        let mut todo: Vec<Cell> = Vec::new();
         let frames =
             std::iter::once((self.node, self.base)).chain(self.frames.iter().map(|f| (f.ret, f.base)));
         for (node, base) in frames {
             if let Some(live) = code.live.get(node as usize) {
-                todo.extend(live.iter().map(|s| Tm::Cell(base + s)));
+                todo.extend(live.iter().map(|s| Cell::to(base + s)));
             }
         }
         while let Some(t) = todo.pop() {
-            match t {
-                Tm::Cell(c) => {
-                    if !seen.insert(c) {
-                        continue;
-                    }
-                    match self.store.cells.get(c as usize) {
-                        Some(Cell::Ref(n)) => todo.push(Tm::Cell(*n)),
-                        Some(Cell::Code(id, b) | Cell::Ground(id, b)) => todo.push(Tm::Code(*id, *b)),
-                        Some(Cell::Val(v)) => names_in(v, &mut out),
-                        Some(Cell::Cap(f)) => {
-                            out.insert((*f, None));
-                        }
-                        Some(Cell::Unbound | Cell::Int(_)) | None => {}
+            match t.see() {
+                Content::Ref(c) => {
+                    if seen.insert(c) {
+                        todo.extend(self.store.cells.get(c as usize));
                     }
                 }
-                Tm::Code(id, b) => match code.term(id) {
-                    CTerm::Slot(s) => todo.push(Tm::Cell(b.wrapping_add(*s))),
-                    CTerm::Ctor(_, args) => todo.extend(args.iter().map(|a| Tm::Code(*a, b))),
+                Content::Code(id, b) | Content::Ground(id, b) => match code.term(id) {
+                    CTerm::Slot(s) => todo.push(Cell::to(b.wrapping_add(*s))),
+                    CTerm::Ctor(_, args) => todo.extend(args.iter().map(|a| Cell::code(*a, b))),
                     // Closed terms hold no allocated name.
                     CTerm::Ground(_) | CTerm::Closed(..) => {}
                 },
-                Tm::Val(v) => names_in(&v, &mut out),
+                Content::Val(place) => names_in(&self.store.vals[place as usize], &mut out),
+                Content::Cap(f) => {
+                    out.insert((f, None));
+                }
+                Content::Unbound | Content::Int(_) => {}
             }
         }
         out
@@ -440,7 +439,7 @@ impl Task {
         }
         self.set_slot(slot, msg.value);
         for (y, f) in ys.iter().zip(&msg.caps) {
-            self.store.cells[(self.base + y) as usize] = Cell::Cap(*f);
+            self.store.cells[(self.base + y) as usize] = Cell::cap(*f);
         }
         self.owned.extend(msg.caps);
         Ok(())
@@ -448,18 +447,18 @@ impl Task {
 
     fn set_slot(&mut self, slot: u32, v: Term) {
         let cell = (self.base + slot) as usize;
-        self.store.cells[cell] = Cell::of(v);
+        self.store.cells[cell] = self.store.value(v);
     }
 
     /// `A = { tη | ā ∈ ext(p), η = mgu(ū, ā) exists }` of R-TAB-ALL and R-GPU-ALL.
     fn bulk(&mut self, code: &Code, query: GoalId, template: TermId) -> Result<Vec<Term>, String> {
-        let CGoal::Call(p, args, _) = code.goal(query) else {
+        let QueryCode { callee: Callee::Pred(p), args, .. } = code.goal(query) else {
             return Err("a bulk query on a built-in predicate".into());
         };
         let pred = code.pred(*p);
         let base = self.base;
         // The arguments that are values select the rows; the rows give values to the others.
-        let of_value = |store: &Store, i: usize| store.resolve(code, &Tm::Code(args[i], base));
+        let of_value = |store: &Store, i: usize| store.resolve(code, Cell::code(args[i], base));
         if let Some(ext) = &pred.ext {
             let known: Vec<(usize, Term)> =
                 (0..args.len()).filter_map(|i| Some((i, of_value(&self.store, i)?))).collect();
@@ -517,8 +516,8 @@ impl Task {
         let mut answers = Vec::new();
         let mut unbound = false;
         for row in rows {
-            if open.iter().all(|(w, a)| store.unify_value(code, *a, base, &constant(&row, *w))) {
-                match store.resolve(code, &Tm::Code(template, base)) {
+            if open.iter().all(|(w, a)| store.unify_value(code, Cell::code(*a, base), &constant(&row, *w))) {
+                match store.resolve(code, Cell::code(template, base)) {
                     Some(v) => answers.push(v),
                     None => unbound = true,
                 }
@@ -716,13 +715,17 @@ fn child(
     let mut child = lanes::new_task(rt.next_task_id(), callee.body);
     store::room(&mut child.store.cells, callee.slots);
     for e in es {
-        let cell = task.arg_cell(code, e, true)?;
-        if let Cell::Cap(f) = cell {
-            child.owned.push(f);
-        }
+        let cell = match e {
+            CActual::Cap(w) => {
+                let f = task.cap_at(code, *w)?;
+                child.owned.push(f);
+                Cell::cap(f)
+            }
+            CActual::Term(t) => task.store.detach_into(code, Cell::code(*t, task.base), &mut child.store)?,
+        };
         child.store.cells.push(cell);
     }
-    child.store.cells.resize(callee.slots as usize, Cell::Unbound);
+    child.store.cells.resize(callee.slots as usize, Cell::UNBOUND);
     Some(child)
 }
 
@@ -814,7 +817,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::Exists(next) => task.node = *next,
             // R-UNIFY, R-UNIFY-FAIL
             CProc::Unify(a, b, next) => {
-                if task.store.unify(code, &Tm::Code(*a, base), &Tm::Code(*b, base)) {
+                if task.store.unify(code, Cell::code(*a, base), Cell::code(*b, base)) {
                     task.node = *next;
                 } else {
                     return raise(task, rt, ErrorValue::Fail);
@@ -858,7 +861,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let Some(name) = task.name_at(code, *k) else {
                     return fault(task, rt, "a send on something that is not a channel");
                 };
-                let Some(v) = task.store.resolve(code, &Tm::Code(*t, base)) else {
+                let Some(v) = task.store.resolve(code, Cell::code(*t, base)) else {
                     return fault(task, rt, "no rule for a non-ground send");
                 };
                 // The capabilities the message carries (v0.13).
@@ -1082,7 +1085,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 let Some(f) = task.cap_at(code, *w) else {
                     return fault(task, rt, "a bind through something that is not a write capability");
                 };
-                let Some(v) = task.store.resolve(code, &Tm::Code(*t, base)) else {
+                let Some(v) = task.store.resolve(code, Cell::code(*t, base)) else {
                     return fault(task, rt, "no rule for a non-ground bind");
                 };
                 if !rt.resolve(f, FutState::Some(v)) {
@@ -1104,7 +1107,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 // runs in constant space, and the room of one round serves the next but one.
                 let afresh = tail
                     && task.frames.is_empty()
-                    && lanes::with_cells(|cells| {
+                    && lanes::with_cells(|cells, vals| {
                         store::room(cells, callee.slots);
                         for e in es {
                             match task.arg_cell(code, e, true) {
@@ -1112,8 +1115,10 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                 None => return false,
                             }
                         }
-                        cells.resize(callee.slots as usize, Cell::Unbound);
+                        task.store.carry(cells, vals);
+                        cells.resize(callee.slots as usize, Cell::UNBOUND);
                         std::mem::swap(cells, &mut task.store.cells);
+                        std::mem::swap(vals, &mut task.store.vals);
                         true
                     });
                 if afresh {
@@ -1422,7 +1427,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             continue;
                         }
                         Found::Answer => {
-                            match task.store.resolve(code, &Tm::Code(*template, base)) {
+                            match task.store.resolve(code, Cell::code(*template, base)) {
                                 Some(v) => task.answers.push(v),
                                 None => {
                                     let why = "an answer leaves a variable in the template";
@@ -1450,8 +1455,8 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 };
                 // R-ALL-DONE, R-TAB-ALL, R-GPU-ALL, or the failing rule of each: the
                 // destination against the set value.
-                let set = Tm::Val(Arc::new(Term::set(answers)));
-                if task.store.unify(code, &Tm::Code(*dest, base), &set) {
+                let set = Term::set(answers);
+                if task.store.unify_value(code, Cell::code(*dest, base), &set) {
                     task.node = *next;
                     task.committed += 1;
                     rt.note_commit(&logged, true);

@@ -33,7 +33,7 @@
 //! allocation. Nothing holds it any more, so nothing can confuse the two resources. The
 //! holder books of programs with ends forget everything about it (`holders::Books::forget`).
 
-use crate::store::{Cell, Store};
+use crate::store::{Content, Store};
 use crate::task::Task;
 use streamlog_core::{Name, Term};
 
@@ -80,11 +80,15 @@ impl Marks {
     /// The names in every cell of a store.
     pub fn store(&mut self, store: &Store) {
         for cell in &store.cells {
-            match cell {
-                Cell::Val(v) => self.term(v),
-                Cell::Cap(f) => self.id(*f),
+            match cell.see() {
+                Content::Val(place) => self.term(&store.vals[place as usize]),
+                Content::Cap(f) => self.id(f),
                 // A term of the code is closed: it holds no allocated name.
-                Cell::Unbound | Cell::Ref(_) | Cell::Code(..) | Cell::Ground(..) | Cell::Int(_) => {}
+                Content::Unbound
+                | Content::Ref(_)
+                | Content::Code(..)
+                | Content::Ground(..)
+                | Content::Int(_) => {}
             }
         }
     }

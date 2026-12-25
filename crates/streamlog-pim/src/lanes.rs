@@ -36,6 +36,7 @@ use crate::sync::{AtomicU64, Latch, Ordering};
 use crate::task::Task;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use streamlog_core::Term;
 
 /// The tasks in a worker's queue, each part from the oldest to the newest.
 #[derive(Default)]
@@ -241,6 +242,7 @@ struct Spare {
     #[allow(clippy::vec_box)]
     tasks: Vec<Box<Task>>,
     cells: Vec<store::Cell>,
+    vals: Vec<Term>,
     lists: Lists,
 }
 
@@ -310,16 +312,23 @@ pub fn end_task(mut task: Box<Task>) {
     });
 }
 
-/// Calls `f` with an empty list of cells for the next round of a loop; what `f` leaves in it is
-/// released.
-pub fn with_cells<T>(f: impl FnOnce(&mut Vec<store::Cell>) -> T) -> T {
+/// The room for so many values is kept for the next round of a loop, and no larger one.
+const MOST_VALUES: usize = 64;
+
+/// Calls `f` with an empty list of cells and one of values for the next round of a loop; what `f`
+/// leaves in them is released.
+pub fn with_cells<T>(f: impl FnOnce(&mut Vec<store::Cell>, &mut Vec<Term>) -> T) -> T {
     SPARE.with(|spare| {
-        let cells = &mut spare.borrow_mut().cells;
-        let result = f(cells);
+        let Spare { cells, vals, .. } = &mut *spare.borrow_mut();
+        let result = f(cells, vals);
         if cells.capacity() >= store::LARGE {
             keep_room(cells);
         }
         cells.clear();
+        vals.clear();
+        if vals.capacity() > MOST_VALUES {
+            *vals = Vec::new();
+        }
         result
     })
 }
@@ -435,7 +444,10 @@ fn pick() -> Pick {
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
-    use streamlog_core::Term;
+
+    fn int(n: i64) -> store::Cell {
+        store::Cell::int(n).expect("an integer of few bits")
+    }
 
     /// What an ended task held is released when it ends, not when its room is used again, and a new
     /// task finds nothing of it.
@@ -443,7 +455,8 @@ mod tests {
     fn an_ended_task_leaves_nothing_but_room() {
         let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
         let mut task = new_task(7, 3);
-        task.store.cells = vec![store::Cell::of(Term::Set(held.clone())), store::Cell::Int(5)];
+        let cell = task.store.value(Term::Set(held.clone()));
+        task.store.cells = vec![cell, int(5)];
         task.answers.push(Term::Set(held.clone()));
         task.owned.push(9);
         task.frames.push(crate::task::Frame { ret: 1, base: 1 });
@@ -474,8 +487,11 @@ mod tests {
             store::room(&mut cells, slots);
             assert_eq!(cells.capacity(), has, "room for {slots} in one of {had}");
         }
-        with_cells(|cells| cells.push(store::Cell::Int(1)));
-        with_cells(|cells| assert!(cells.is_empty()));
+        with_cells(|cells, vals| {
+            cells.push(int(1));
+            vals.extend(vec![Term::int(1); MOST_VALUES + 1]);
+        });
+        with_cells(|cells, vals| assert!(cells.is_empty() && vals.is_empty() && vals.capacity() == 0));
         let mut lists = Lists::default();
         assert!(lists.clear());
     }
@@ -485,42 +501,41 @@ mod tests {
     #[test]
     fn the_room_of_a_large_search_serves_the_next() {
         // A thread that is no worker keeps nothing.
-        drop(store::Store::with_cells(Vec::with_capacity(50_000), 0));
-        with_cells(|cells| *cells = Vec::with_capacity(50_000));
+        drop(store::Store::with_cells(Vec::with_capacity(50_000), Vec::new(), 0));
+        with_cells(|cells, _| *cells = Vec::with_capacity(50_000));
         assert_eq!(ROOM.with(|room| room.borrow().capacity()), 0);
         enter(0);
 
         let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
         let mut store = store::Store::default();
         store.cells = Vec::with_capacity(50_000);
-        store.cells.push(store::Cell::of(Term::Set(held.clone())));
+        let cell = store.value(Term::Set(held.clone()));
+        store.cells.push(cell);
         let room = store.cells.as_ptr();
         drop(store);
         assert_eq!(std::sync::Arc::strong_count(&held), 1);
 
         // A small one leaves it alone.
-        let mut small = store::Store::with_cells(vec![store::Cell::Int(7)], 0);
+        let mut small = store::Store::with_cells(vec![int(7)], Vec::new(), 0);
         small.widen(100);
         assert_ne!(small.cells.as_ptr(), room);
-        let mut next = store::Store::with_cells(Vec::with_capacity(store::LARGE), 0);
-        next.cells.extend((0..store::LARGE as i64).map(store::Cell::Int));
+        let mut next = store::Store::with_cells(Vec::with_capacity(store::LARGE), Vec::new(), 0);
+        next.cells.extend((0..store::LARGE as i64).map(int));
         next.widen(5);
         assert_eq!(next.cells.as_ptr(), room);
         assert_eq!(next.cells.len(), store::LARGE);
-        assert!(
-            next.cells.iter().enumerate().all(|(i, c)| matches!(c, store::Cell::Int(n) if *n == i as i64))
-        );
+        assert!(next.cells.iter().enumerate().all(|(i, c)| *c == int(i as i64)));
         // It is lent to one at a time.
-        let mut other = store::Store::with_cells(Vec::with_capacity(store::LARGE), 0);
+        let mut other = store::Store::with_cells(Vec::with_capacity(store::LARGE), Vec::new(), 0);
         other.widen(store::LARGE + 1);
         assert_ne!(other.cells.as_ptr(), room);
         drop(next);
         drop(other);
         assert_eq!(ROOM.with(|room| room.borrow().capacity()), 50_000, "the larger one is kept");
         // The cells that a loop leaves for its next round are kept in the same way.
-        with_cells(|cells| *cells = Vec::with_capacity(60_000));
+        with_cells(|cells, _| *cells = Vec::with_capacity(60_000));
         assert_eq!(ROOM.with(|room| room.borrow().capacity()), 60_000);
-        drop(store::Store::with_cells(Vec::with_capacity((1 << 18) + 1), 0));
+        drop(store::Store::with_cells(Vec::with_capacity((1 << 18) + 1), Vec::new(), 0));
         assert_eq!(ROOM.with(|room| room.borrow().capacity()), 60_000);
     }
 
