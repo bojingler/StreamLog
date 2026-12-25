@@ -28,14 +28,18 @@ the commit message and in this file as it stood at that commit.
   `sg(X, Y) :- up(X, U), sg(U, V), down(V, Y)`, is two products in a row. Over 10,000 constants and 20,000 random pairs (63
   million rows, 255 million inferences) the whole program took 0.8 to 1.0 s instead of 3.8 to 4.0 on `cores` of an M4 Max, and
   5 GiB of memory instead of 13. The clauses may ask that the two ends differ, `X \== Y`, as the same generation mostly
-  does: on x1 (AMD, 64 cores) the co-authors of high-energy theory on arXiv (9,877 people, 74.6 million pairs) took 0.18 s
+  does: on x1 (AMD, 64 cores) the co-authors of high-energy theory on arXiv (9,877 people, 74.6 million pairs) took 0.09 s
   instead of 19.
+- **A round over a relation with few pairs goes through the matrices once**, row by row, where it went through them eight
+  times, one step after the other; and its threads stay from step to step. On x1 the same generation of the mesh `fe_body`
+  (44,775 nodes, 408 million pairs, 126 rounds) took 0.7 s instead of 2.5.
 - **A large relation is there for the first query much sooner.** Once a closure was computed its rows were copied up to
   seven times on one thread, and a whole second store of them was made for the device that stands in when another one
   fails. Now that store is made when a device does fail, the rows are moved where they can be and copied and checked on
-  several threads where they can't, and Linux is asked for large pages for all large memory. On x1 the reachability in the
-  Gnutella network of August 2002 (62,586 hosts, 884 million pairs) took 2.4 s from the start of the program to its
-  answer instead of 14.5, and 46 GiB of memory at most instead of 63.
+  several threads where they can't, Linux is asked for large pages for all large memory, and a query looks at 32 million rows
+  at a time. On x1 the reachability in the Gnutella network of August 2002 (62,586 hosts, 884 million pairs) took 2.2 s from
+  the start of the program to its answer instead of 14.5, and 15 GiB of memory at most instead of 63. On a GPU of 32 GB
+  that query had found no room, and the slow reference device had answered it.
 - **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
   than on one of them.
 - **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of

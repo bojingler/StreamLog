@@ -172,8 +172,11 @@ projection              per projected column its offset in the store
 
 The pairs of a plan are numbered request after request, and within a request row after
 row. Every request of a plan looks at one row at least. A batch with more pairs than the
-engine's limit (2²⁸ by default) is evaluated as several plans; a request that looks at more
-rows than that has a plan of its own.
+engine's limit (2²⁵ by default) is evaluated as several plans. A request that looks at more rows than
+that has a plan of its own, which is evaluated for one piece of the rows after another. What the pieces
+found is put together: as it is if it ascends from one piece to the next, as for the first columns
+of a relation, and otherwise by `sort` and `unique` once more. So the memory of a device has to hold
+the relation and the steps of one piece, not those of all its rows.
 
 ## Primitives
 
@@ -297,6 +300,16 @@ never looked at, so a round costs what it joins and what it writes, not the size
 If the relation of the component stands first in every recursive clause, all matrices are kept with rows and
 columns exchanged, so that the relation that stays the same, and mostly has few bits, stands first.
 The devices get the other products (all products in the checks of a device, `Dense::Always`).
+
+**A round row by row.** If every relation that is multiplied has few pairs, and `p` stands once in each recursive
+clause, a round is not computed as products of whole matrices. For each constant, its row of all products is added
+up, the diagonal cleared where the ends are to differ, the bits already known are taken out and the others added to these,
+and the pairs that the next joins would meet are counted, all while the row is at hand. A row that has every bit is left out.
+If the first of two products in a row has so many bits that setting those of the second one by one would take longer,
+the matrix is exchanged and whole rows of it are added up.
+
+**Where the result goes.** The rows of `p` are written on the host. They go to a device when a component that is evaluated
+there reads them.
 
 **Placement of the products.** On a single device a component's products run on that
 device. `xpu` gives each product to one of its members or to `ane`, if `takes` is true at that
@@ -449,7 +462,8 @@ parts, at most one per thread and none smaller than a grain: 32,768 elements by 
 that are only copied, or as many fewer as an element of the step costs more (a comparison
 of two rows counts as 16 copies). A step of less than four grains is not cut.
 The parts of a step run at the same time on the device's workers (the trait `Workers`):
-scoped threads started for the step, unless others are given. The device that
+scoped threads started for the step, unless others are given. The same pool does the host's work on several threads
+(`streamlog_core::threads`), such as reading tables and the rounds of the dense plan. The device that
 `streamlog-devices` opens by the name `cores` gives the pool of the process, threads
 started once at its first use (`crates/streamlog-devices/src/pool.rs`): started anew for
 every step, threads cost more than many steps on a machine of 128 threads. The caller of a
