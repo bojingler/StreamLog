@@ -74,7 +74,7 @@ use crate::device::{
     NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
 };
 use crate::engine::Rows;
-use crate::matrix::{Bits, Domain, List, Loops, Sum};
+use crate::matrix::{Adding, Adds, Bits, Domain, List, Loops, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
@@ -2984,7 +2984,7 @@ impl Ahead {
         let rows = |e: &usize| self.others[*e].len() / 3;
         // Three matrices for the pairs and one of a relation; for two products in a row what lies between them.
         let two = shapes.iter().any(|s| matches!(s, Shape::Both(..)));
-        let matrices = if two { 6 } else { 4 };
+        let matrices = if two { 8 } else { 4 };
         match plan {
             Dense::Always => true,
             Dense::Never => false,
@@ -3018,6 +3018,9 @@ struct Factor {
     columns: Vec<u64>,
     /// Its bits, if they are fewer than the elements of its matrix.
     list: Option<List>,
+    /// The list with rows and columns exchanged, if it stands behind `p` in a rule with a relation on
+    /// either side.
+    turned: Option<List>,
     /// Its matrix, if it has no list or stands second in a product.
     matrix: Option<Sum>,
 }
@@ -3069,6 +3072,10 @@ fn dense<D: Device>(
 ) -> Res<Evaluated<D>> {
     /// So many elements are gone through sooner than a device is asked.
     const SMALL: usize = 1 << 20;
+    /// To set a bit of a row takes as long as so many elements.
+    const BIT: usize = 2;
+    /// A round with the matrices exchanged and exchanged back goes through them so many times.
+    const PASSES: usize = 8;
     let mut started = std::time::Instant::now();
     let Evaluator { device, limit, .. } = *on;
     let Joined { full, delta, mut rounds, mut inferences, mut report } = from;
@@ -3116,9 +3123,34 @@ fn dense<D: Device>(
         let list = (!forced && ones < elements).then(|| List::of(n, places((&first, &second))));
         let behind = |s: &Shape| matches!(s, Shape::Right(f) | Shape::Both(_, f) if *f == e);
         let stands_second = !exchanged && shapes.iter().any(behind);
+        let last = shapes.iter().any(|s| matches!(s, Shape::Both(_, f) if *f == e));
+        let turned =
+            (last && list.is_some()).then(|| List::of(n, places((&first, &second)).map(|(i, j)| (j, i))));
         let matrix = (stands_second || list.is_none()).then(|| Sum::of(matrix((&first, &second))));
-        factors.push(Factor { ones, rows, columns, list, matrix });
+        factors.push(Factor { ones, rows, columns, list, turned, matrix });
     }
+    // The rules for a round row by row, if every relation has few pairs.
+    let list = |e: &usize| factors[*e].list.as_ref();
+    let rules: Vec<Adding<'_>> = shapes
+        .iter()
+        .map(|s| {
+            Some(match s {
+                Shape::Right(e) if !exchanged => {
+                    Adding { adds: Adds::Through(list(e)?), left: None, right: Some(&factors[*e].rows) }
+                }
+                Shape::Right(e) | Shape::Left(e) => {
+                    Adding { adds: Adds::Rows(list(e)?), left: Some(&factors[*e].columns), right: None }
+                }
+                Shape::Both(e, f) => Adding {
+                    adds: Adds::RowsThrough(list(e)?, list(f)?),
+                    left: Some(&factors[*e].columns),
+                    right: Some(&factors[*f].rows),
+                },
+                Shape::Square => return None,
+            })
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default();
 
     // The bits of the columns, where a rule asks for them.
     let by_columns = shapes.iter().any(|s| match s {
@@ -3133,12 +3165,65 @@ fn dense<D: Device>(
     // The first of two products in a row.
     let mut middle = Sum::empty(if shapes.iter().any(|s| matches!(s, Shape::Both(..))) { n } else { 0 });
 
+    // The rows that the joins of the next round find, if the last round has counted them.
+    let mut expected: Option<u64> = None;
     let loops_end = loops.len();
     let before = rounds;
     let own = Products(device);
     // Which devices computed products.
     let mut used: BTreeSet<Option<usize>> = BTreeSet::new();
     while added > 0 {
+        // The elements that a round row by row goes through, unless it has a first product with about as
+        // many bits as elements: these are more than the rows of the exchanged matrix.
+        let row_by_row = rules.iter().try_fold(0usize, |sum, rule| {
+            let met = |left: &[u64]| -> usize {
+                left.iter().zip(&new.counts).map(|(l, c)| *l as usize * *c as usize).sum()
+            };
+            let rows = |left: &[u64]| -> usize {
+                let joined = left.iter().zip(&new.counts).filter(|(_, c)| **c > 0);
+                joined.map(|(l, _)| *l as usize).sum::<usize>() * known.bits.w
+            };
+            let bits = |list: &List| list.len().div_ceil(n.max(1)) * BIT;
+            Some(match (rule.adds, rule.left) {
+                (Adds::Through(f), _) => sum + added * bits(f),
+                (Adds::RowsThrough(_, f), Some(left)) => {
+                    let first = met(left).min(n * n) * bits(f);
+                    if first > PASSES * elements {
+                        return None;
+                    }
+                    sum + rows(left) + first
+                }
+                (_, left) => sum + rows(left.unwrap_or_default()),
+            })
+        });
+        if let (Some(work), false) = (row_by_row, rules.is_empty()) {
+            let met = |rule: &Adding<'_>| {
+                let ones = vec![1; n];
+                new.joined(rule.left.unwrap_or(&ones), rule.right.unwrap_or(&ones))
+            };
+            let mut joined = expected.take().unwrap_or_else(|| rules.iter().map(met).sum());
+            joined -= loops.iter().map(|loops| loops.count(&new, &known)).sum::<u64>();
+            expected = Some(next.round(&mut known, &new, &rules, loops_end, work));
+            std::mem::swap(&mut new, &mut next);
+            added = new.counts.iter().sum::<u64>() as usize;
+            held += added;
+            known.counts.iter_mut().zip(&new.counts).for_each(|(x, y)| *x += y);
+            inferences += joined;
+            rounds += 1;
+            report.push(RoundReport {
+                added: vec![(p.clone(), added)],
+                inferences: joined,
+                time: started.elapsed(),
+            });
+            started = std::time::Instant::now();
+            fits(held, 3, limit)?;
+            affordable(device, held, 3, 2 * 3)?;
+            continue;
+        }
+        expected = None;
+        if by_columns && !rules.is_empty() {
+            new_columns = columns_of(&new, added);
+        }
         next.clear();
         let mut joined = 0;
         // Adds the product of a matrix of this round, of `ones` bits, and another. `work`: how many
@@ -3185,8 +3270,16 @@ fn dense<D: Device>(
                         (None, None) => unreachable!("a relation has a list or a matrix"),
                     }
                     let ones = middle.count();
-                    match &f.list {
-                        Some(list) if ones < elements => next.add_listed(&middle, ones, list),
+                    match (&f.list, &f.turned) {
+                        (Some(list), _) if ones < elements => next.add_listed(&middle, ones, list),
+                        // Then it is less to add up whole rows of the exchanged matrices.
+                        (_, Some(turned)) => {
+                            let across = middle.bits.transposed();
+                            let across = Sum { counts: vec![1; n], bits: across };
+                            let mut sum = Sum::empty(n);
+                            sum.add_product(|j| turned.row(j), f.ones, &across);
+                            next.add_transposed(&sum.bits);
+                        }
                         _ => {
                             let f = f.matrix.as_ref().expect("it stands second");
                             multiply(&mut next, &middle, ones, ones, f)?;
@@ -3211,7 +3304,9 @@ fn dense<D: Device>(
         new.settle(&mut known.bits);
         added = new.counts.iter().sum::<u64>() as usize;
         held += added;
-        new_columns = columns_of(&new, added);
+        if rules.is_empty() {
+            new_columns = columns_of(&new, added);
+        }
         known.counts.iter_mut().zip(&new.counts).for_each(|(x, y)| *x += y);
         known_columns.iter_mut().zip(&new_columns).for_each(|(x, y)| *x += y);
         inferences += joined;
@@ -3228,6 +3323,7 @@ fn dense<D: Device>(
 
     // The rows, ascending: codes in the order of the bits. They are written where they stay:
     // a list of the pairs would be larger than the table.
+    drop(rules);
     drop((new, next, middle, factors));
     if exchanged {
         known = Sum::of(known.bits.transposed());

@@ -12,7 +12,7 @@
 //! Large matrices are worked on by several threads, each on rows of its own; the results do not
 //! depend on their number.
 
-use streamlog_core::threads::{at_once, parts_for};
+use streamlog_core::threads::{at_once, parts_for, uneven_parts_for};
 
 /// So many elements of a matrix are worth one item of [`parts_for`]: they are looked at in the
 /// order in which they lie, many at a time.
@@ -272,25 +272,89 @@ impl Sum {
         let w = self.bits.w.max(1);
         by_rows(&mut self.bits, None, &mut self.counts, ones.saturating_mul(w), |first, rows, _, counts| {
             for (i, (out, count)) in rows.chunks_exact_mut(w).zip(counts).enumerate() {
-                let mut from = row(first + i).filter(|k| b.counts[*k] > 0).map(|k| b.bits.row(k));
-                // Four rows at a time, so that the sum is written less often.
-                while let Some(p) = from.next() {
+                if add_rows(out, row(first + i), b) {
                     *count = 1;
-                    match (from.next(), from.next(), from.next()) {
-                        (Some(q), Some(s), Some(t)) => {
-                            for ((((x, p), q), s), t) in out.iter_mut().zip(p).zip(q).zip(s).zip(t) {
-                                *x |= p | q | s | t;
-                            }
-                        }
-                        (q, s, _) => {
-                            for y in [Some(p), q, s].into_iter().flatten() {
-                                out.iter_mut().zip(y).for_each(|(x, y)| *x |= y);
-                            }
-                        }
-                    }
                 }
             }
         });
+    }
+
+    /// Adds the bits of a matrix with rows and columns exchanged.
+    pub fn add_transposed(&mut self, other: &Bits) {
+        self.add(&other.transposed().data);
+    }
+
+    /// A whole round, row by row: what the rules add, without what is `known`, which gets it too. This
+    /// matrix has a round that is past, and `new` the last one. `apart` is how many rules, the first
+    /// ones, don't give a constant with itself. Each row is written when all that it is made of has just
+    /// been looked at, so the matrices are gone through once, where the steps one after the other go
+    /// through them eight times.
+    ///
+    /// The result is how many rows the joins of the next round find.
+    pub fn round(
+        &mut self,
+        known: &mut Sum,
+        new: &Sum,
+        rules: &[Adding<'_>],
+        apart: usize,
+        elements: usize,
+    ) -> u64 {
+        let (n, w) = (self.bits.n, self.bits.w.max(1));
+        let rows = n.div_ceil(uneven_parts_for(elements / ELEMENTS)).max(1);
+        let known = known.bits.data.chunks_mut(rows * w).zip(known.counts.chunks(rows));
+        let parts = self.bits.data.chunks_mut(rows * w).zip(self.counts.chunks_mut(rows)).zip(known);
+        let joined = at_once(parts.enumerate(), |(part, ((out, counts), (known, held)))| {
+            let mut middle = vec![0; w];
+            let mut joined = 0;
+            let of_known = known.chunks_exact_mut(w).zip(held);
+            let of_out = out.chunks_exact_mut(w).zip(counts);
+            for (r, ((out, count), (known, held))) in of_out.zip(of_known).enumerate() {
+                let i = part * rows + r;
+                if *count > 0 {
+                    out.fill(0);
+                    *count = 0;
+                }
+                // Nothing is new in a row that has every bit.
+                if *held == n as u64 {
+                    continue;
+                }
+                let mut any = false;
+                for (k, rule) in rules.iter().enumerate() {
+                    any |= match rule.adds {
+                        Adds::Rows(e) => add_rows(out, e.row(i), new),
+                        Adds::Through(f) => {
+                            new.counts[i] > 0 && {
+                                add_through(out, new.bits.row(i), f);
+                                true
+                            }
+                        }
+                        Adds::RowsThrough(e, f) => {
+                            add_rows(&mut middle, e.row(i), new) && {
+                                add_through(out, &middle, f);
+                                middle.fill(0);
+                                true
+                            }
+                        }
+                    };
+                    if k + 1 == apart {
+                        out[i / 32] &= !(1 << (i % 32));
+                    }
+                }
+                if !any {
+                    continue;
+                }
+                *count = settled(out, known);
+                if *count > 0 {
+                    let met = |rule: &Adding<'_>| {
+                        let ends = rule.right.map_or(*count, |right| places(out).map(|j| right[j]).sum());
+                        rule.left.map_or(1, |left| left[i]) * ends
+                    };
+                    joined += rules.iter().map(met).sum::<u64>();
+                }
+            }
+            joined
+        });
+        joined.into_iter().sum()
     }
 
     /// Counts the bits of the rows that something was added to; how many there are.
@@ -345,14 +409,49 @@ impl Sum {
         by_rows(&mut self.bits, Some(known), &mut self.counts, elements, |_, new, known, counts| {
             let rows = new.chunks_exact_mut(w).zip(known.chunks_exact_mut(w)).zip(counts);
             for ((new, known), added) in rows.filter(|(_, count)| **count > 0) {
-                for (x, k) in new.iter_mut().zip(&mut *known) {
-                    *x &= !*k;
-                    *k |= *x;
-                }
-                *added = count(new);
+                *added = settled(new, known);
             }
         });
     }
+}
+
+/// Adds to a row the rows of `b` with these numbers; whether there was one that is not empty.
+fn add_rows(out: &mut [u32], rows: impl Iterator<Item = usize>, b: &Sum) -> bool {
+    let mut from = rows.filter(|k| b.counts[*k] > 0).map(|k| b.bits.row(k));
+    let mut any = false;
+    // Four rows at a time, so that the sum is written less often.
+    while let Some(p) = from.next() {
+        any = true;
+        match (from.next(), from.next(), from.next()) {
+            (Some(q), Some(s), Some(t)) => {
+                for ((((x, p), q), s), t) in out.iter_mut().zip(p).zip(q).zip(s).zip(t) {
+                    *x |= p | q | s | t;
+                }
+            }
+            (q, s, _) => {
+                for y in [Some(p), q, s].into_iter().flatten() {
+                    out.iter_mut().zip(y).for_each(|(x, y)| *x |= y);
+                }
+            }
+        }
+    }
+    any
+}
+
+/// Adds to a row, for each bit of another one, the bits that the list has in the row of its place.
+fn add_through(out: &mut [u32], row: &[u32], list: &List) {
+    for j in places(row).flat_map(|k| list.row(k)) {
+        out[j / 32] |= 1 << (j % 32);
+    }
+}
+
+/// Takes out of a row the bits that `known` has, and adds the others to `known`; how many these are.
+fn settled(new: &mut [u32], known: &mut [u32]) -> u64 {
+    for (x, k) in new.iter_mut().zip(&mut *known) {
+        *x &= !*k;
+        *k |= *x;
+    }
+    count(new)
 }
 
 /// How many bits the elements have.
@@ -379,6 +478,25 @@ fn transpose(block: &mut [u32; 32]) {
     }
 }
 
+/// What a recursive rule adds in a round, with relations of few pairs.
+#[derive(Clone, Copy)]
+pub(crate) enum Adds<'m> {
+    /// `E · Δ`
+    Rows(&'m List),
+    /// `Δ · F`
+    Through(&'m List),
+    /// `E · Δ · F`
+    RowsThrough(&'m List, &'m List),
+}
+
+/// A recursive rule of a round that is computed row by row ([`Sum::round`]). The joins meet a new pair
+/// `(i, j)` `left[i] · right[j]` times, and once for a side that is not given.
+pub(crate) struct Adding<'m> {
+    pub adds: Adds<'m>,
+    pub left: Option<&'m [u64]>,
+    pub right: Option<&'m [u64]>,
+}
+
 /// The bits of a matrix with few of them, row by row.
 pub(crate) struct List {
     /// Where the bits of each row begin in `places`, and where the last row ends.
@@ -399,6 +517,11 @@ impl List {
             next[i] += 1;
         }
         List { starts, places }
+    }
+
+    /// How many pairs it has.
+    pub fn len(&self) -> usize {
+        self.places.len()
     }
 
     /// The places of the bits of row `i`.

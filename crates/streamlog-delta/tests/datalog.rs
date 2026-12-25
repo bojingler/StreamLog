@@ -943,12 +943,16 @@ fn the_dense_plan_gives_what_the_joins_give() {
 #[test]
 fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
     let rng = &mut Rng::new(9);
-    // `pairs` random pairs of `n` constants, or paths of 40 constants each.
+    // `pairs` random pairs of `n` constants, or paths of 40 constants each, or one ring of all.
     const PATHS: usize = 0;
+    const RING: usize = 999;
     let mut relation = |n: usize, pairs: usize| -> Vec<Vec<Term>> {
         let mut rows: Vec<_> = (0..pairs).map(|_| vec![rng.below(n), rng.below(n)]).collect();
         if pairs == PATHS {
             rows = (0..n - 1).filter(|i| i % 40 != 39).map(|i| vec![i, i + 1]).collect();
+        }
+        if pairs == RING {
+            rows = (0..n).map(|i| vec![i, (i + 1) % n]).collect();
         }
         rows.sort_unstable();
         rows.dedup();
@@ -969,6 +973,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
         (260, 40, 60),
         // Little is new in a round: what is held decides, in more than one table then.
         (3000, PATHS, PATHS),
+        // In the end every constant reaches every one, itself last.
+        (131, RING, RING),
         // One pair to begin with, and the relation multiplied decides.
         (450, 1, 9_000),
         // Two relations that decide together, and neither alone.
@@ -984,7 +990,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
             // Their atoms have no tests, which the count of fitting rows below does not know.
             let of_an_atom = ["right, a constant", "left, a constant", "right, a third column"]
                 .contains(what)
-                || ["left, a third column", "both, a constant"].contains(what);
+                || ["left, a third column", "both, a constant"].contains(what)
+                || what.contains("the ends differ") && !what.contains("square") && !what.contains("some");
             e < 1_000 && of_an_atom || e <= 4_000 && *what == "both"
         });
         let shapes = dense_shapes().into_iter().filter(|(what, _)| !many || what.contains("ight"));

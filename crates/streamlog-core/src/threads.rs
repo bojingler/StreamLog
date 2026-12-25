@@ -61,6 +61,17 @@ pub fn at_once<W: Send, R: Send>(work: impl IntoIterator<Item = W>, f: impl Fn(W
     })
 }
 
+/// As [`parts_for`], for items of which some take much longer than others: more parts than there are
+/// threads, if a pool hands them out.
+pub fn uneven_parts_for(items: usize) -> usize {
+    let parts = parts_for(items);
+    if parts == 1 || POOL.get().is_none() {
+        return parts;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (items / (PART / 8)).min(4 * cores).max(parts)
+}
+
 fn on<W: Send, R: Send>(pool: &dyn Pool, work: impl Iterator<Item = W>, f: impl Fn(W) -> R + Sync) -> Vec<R> {
     // Each part takes its work from its place and leaves there what came of it.
     let places: Vec<Mutex<(Option<W>, Option<R>)>> = work.map(|w| Mutex::new((Some(w), None))).collect();
