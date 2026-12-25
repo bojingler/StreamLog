@@ -587,7 +587,7 @@ None of this changes the language. In this order:
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
    work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
    first of them (README, *Speed*); each further one is timed when it is built.
-3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.5`.
+3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every

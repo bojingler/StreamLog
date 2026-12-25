@@ -16,7 +16,10 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-The pushes `1.0.0-beta.6` and `1.0.0-beta.7` (2026-12-25) change nothing in the language: every program means what it meant.
+## [1.0.0-beta.7] - 2026-12-25
+
+The fourth published beta, with the pushes `1.0.0-beta.6` and `1.0.0-beta.7`. **Nothing changes in the language**: every program
+means what it meant, and gives its answers in the same order.
 **The search of `once`, `if` and `all` is two and a half to five times as fast**, and a machine passes a billion logical inferences a second
 top-down as well: the M4 Max just reaches it, the Threadripper makes 3.4 to 3.6 billion.
 
@@ -78,118 +81,36 @@ loaded. `1.0.0-beta.6` then looked up in tables which clause fits and where its 
 Bulk queries take the same time as before. The naive reverse was timed twice with `1.0.0-beta.7`: 1,043 and 999 M on the M4 Max, 3,385 and
 3,494 M under Linux, 3,632 and 3,679 M under Windows.
 
-## [1.0.0-beta.5] - 2026-12-25
-
-The third published beta, with the pushes `1.0.0-beta.4` and `1.0.0-beta.5`. **Nothing changes in the language**: every program
-means what it meant. It mends a fault of `1.0.0-beta.3` that could lose the end of a text sent over TCP. Large relations take
-much less time and memory: more recursions go over to bit matrices, and others are evaluated for each value of an argument by
-itself, where one machine passes a billion inferences a second. A run uses every core without being asked, under Windows on a
-machine with more than 64 threads too. The numbers are from timed runs on three machines now.
-
-Implements StreamLog Formal Specification v0.13.12, as every beta does.
-
-### Fixed
-
-- **The last lines of a run are shown when it ends**, not when its connections are empty. Since `1.0.0-beta.3` lines that
-  come close together are written together, and shown once the run waits. If a run ended at that very moment, its last lines
-  stayed back until every connection had taken what was sent to it. Where the other side waited for such a line before it
-  read, the rest of its text was given up after five seconds: a small server under `1.0.0-beta.3` lost text in 10 of 150 runs,
-  under `1.0.0-beta.2` and now in none.
-
-### Added
-
-- **`streamlog bench --dense … --joins`** times the joins on the GPUs too, not on `cores` alone: what a device derives a
-  second, one row after another, where the products of bit matrices would hide it.
-
-### Changed
-
-- **Without `--device` a run evaluates everything on `cores`**, every core of the processor. The relations of the load
-  were computed there already; the batches of `@gpu all` went to `cpu`, the reference device on one thread, and the relations
-  with sets as arguments to an evaluator without an index for them. No answer changes. The same holds for `streamlog test`, for the
-  workspace server and for a host that gives `Config` no engine; `run --batches` names `cores` now. A program with numbers
-  outside the 32 bits of a device's columns goes to the CPU without a word, as before; the diagnostic is for a device that was named.
-
-### Timed
-
-Each machine alone with the run, `1.0.0-beta.2` and this version in the same night, medians of five runs. The README has all
-the numbers of this version (*Speed*).
-
-| | M4 Max | Threadripper, Linux | Threadripper, Windows |
-| --- | ---: | ---: | ---: |
-| Naive reverse, one worker, M LIPS | 8.6 → 23.0 | 4.7 → 13.1 | 4.8 → 15.8 |
-| Naive reverse, every thread, M LIPS | 76 → 267 | 343 → 767 | 106 → 772 |
-| Or-parallel search, every thread, s | 0.220 → 0.054 | 0.200 → 0.022 | 0.214 → 0.047 |
-| Sums in a machine word, M numbers/s | 1.4 → 16.4 | 1.0 → 9.8 | 0.8 → 11.9 |
-| `queens.kl1`, `size 11`, one worker, s | 6.84 → 0.56 | 7.79 → 0.90 | 11.53 → 0.74 |
-| `queens.kl1`, `size 11`, every thread, s | 0.926 → 0.052 | 0.303 → 0.038 | 0.989 → 0.055 |
-| `ring.kl1`, a million passes, every thread, s | 2.64 → 0.34 | 3.85 → 0.70 | 10.99 → 0.62 |
-| `tree.kl1`, 999,999 tasks, every thread, s | 2.45 → 0.13 | 3.47 → 0.24 | 3.95 → 0.25 |
-| `nrev.kl1`, 10 lists of 1,000, s | 0.88 → 0.23 | 1.92 → 0.42 | 1.51 → 0.35 |
-| A table of a million facts, s | 5.85 → 0.15 | 9.70 → 0.38 | 9.85 → 0.36 |
-| Closure of 5.1 million rows, `cores`, s | 0.363 → 0.005 | 1.444 → 0.008 | 1.198 → 0.007 |
-| Its batches, `cores`, s | 0.37 → 0.08 | 0.70 → 0.15 | 1.55 → 0.20 |
-| `exposure.kl1`, small, `cores`, s | 0.111 → 0.038 | 0.174 → 0.071 | 0.206 → 0.093 |
-
-### Faster
-
-Numbers that are not in the README's tables come from runs beside other work and are hints.
-
-- **A recursion that keeps an argument is evaluated for each value of it by itself** (`1.0.0-beta.5`). In
-  `reach(X, Z) :- reach(X, Y), road(Y, Z)` no row with one `X` depends on a row with another, so each is taken to its end alone:
-  a thread marks what it has found, and nothing is sorted or merged. It works with any number of constants, where the bit
-  matrices end at 65,536, and below that a sample of 64 values decides between the two. Rows, rounds and inferences are those of
-  the joins, and the inferences are made one by one. Timed, the closure of a graph of 100,000 nodes (99 million rows) takes
-  0.11 s on an M4 Max, where the joins took 2.1, and on the Threadripper 0.08 s under Linux and 0.11 under Windows, where they
-  took 3.2; reachability in the mesh `fe_body` (156 million pairs) 0.15, 0.07 and 0.25 s instead of 0.30, 0.56 and 0.55 by
-  matrices; and in the Gnutella network 0.34 and 0.46 s on the Threadripper instead of 0.52 and 0.97: 6.1 and 4.5 billion
-  inferences a second.
-- **A closure over a relation with more columns goes over to bit matrices too**, such as `reach(X, Z) :- reach(X, Y),
-  road(Y, open, _, Z)`: the other atom of the recursive clause may have constants, further columns, and tests on its own
-  variables. Before, each of these kept the joins. Its pairs are selected once instead of in every round. The answers,
-  the rounds and the inferences are those of the joins. Over 5,000 places and 16,000 roads with a state and a length
-  (20 million pairs) the whole program took 0.2 s instead of 1.1 to 1.45 on `cores` of an M4 Max, and 0.25 instead of 1.0
-  on `metal`.
-- **The same generation goes over to bit matrices as well**: a recursive clause with the predicate between two atoms, as in
-  `sg(X, Y) :- up(X, U), sg(U, V), down(V, Y)`, is two products in a row. Over 10,000 constants and 20,000 random pairs (63
-  million rows, 255 million inferences) the whole program took 0.8 to 1.0 s instead of 3.8 to 4.0 on `cores` of an M4 Max, and
-  5 GiB of memory instead of 13. The clauses may ask that the two ends differ, `X \== Y`, as the same generation mostly
-  does: on the Threadripper under Linux the co-authors of high-energy theory on arXiv (9,877 people, 74.6 million pairs) took
-  0.09 s instead of 19.
-- **A round over a relation with few pairs goes through the matrices once**, row by row, where it went through them eight
-  times, one step after the other; and its threads stay from step to step. There the same generation of the mesh `fe_body`
-  (44,775 nodes, 408 million pairs, 126 rounds) took 0.7 s instead of 2.5.
-- **A large relation is there for the first query much sooner.** Once a closure was computed its rows were copied up to
-  seven times on one thread, and a whole second store of them was made for the device that stands in when another one
-  fails. Now that store is made when a device does fail, the rows are moved where they can be and copied and checked on
-  several threads where they can't, Linux is asked for large pages for all large memory, and a query looks at 32 million rows
-  at a time. On the Threadripper under Linux the reachability in the Gnutella network of August 2002 (62,586 hosts, 884 million
-  pairs) takes 1.2 s from the start of the program to its answer, timed, where it took 14.5 beside other work before, and 14 GiB of
-  memory at most instead of 63. On a GPU of 32 GB
-  that query had found no room, and the slow reference device had answered it.
-- **An answer that ascends already is not sorted**, on any device: that of `p(k, Y)`, which finds its rows in their order,
-  and the first columns of a relation.
-- **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
-  than on one of them.
-- **A worker keeps the memory of a large search for the next one.** A loop that made such a search in every round took it
-  from the system each time, page by page, and under Windows the workers waited for each other there. It is at most 4 MiB
-  for each worker. Under Windows the naive reverse on the Threadripper went from 152 to 719 million inferences a second on 128
-  workers, timed, and from 11 to 15 on one.
-- **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of
-  workers. Such a machine has its threads in groups of 64 at most, and a program saw one group only, although since Windows 11
-  it runs on all of them. A process that is bound to some threads of its group takes as many as it is bound to.
-
 ### Verified
 
-- On an Apple M4 Max: 701 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`,
+- On an Apple M4 Max: 718 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`,
   `opencl`, `ane` and `xpu`, 375 on the reference machine, every device check, the Lean build and loom. On Linux with an
-  RTX 4090: 699 tests, the cases and the device checks, `cuda` and `opencl` included, and loom. Under Windows with two
-  RTX 5090: 688 tests, the cases and the device checks, `opencl`, `cuda` and `cuda:1` included, and loom. All of this ran on `4059cda`;
-  after it only documents and one test changed, which continuous integration checked on the three systems.
+  RTX 4090: 716 tests, the cases and the device checks, `cuda` and `opencl` included, and loom. Under Windows with two
+  RTX 5090: 705 tests, the cases and the device checks, `opencl`, `cuda` and `cuda:1` included, and loom.
+- The search is compared with the reference machine: on Linux 73,002 runs of 2,000 random programs gave its traces, with more than
+  8,500 parts of searches handed from one worker to another. 45 faults were put into the search on purpose; the tests find all
+  but two, which cost work and change nothing else.
+
+## [1.0.0-beta.5] - 2026-12-25
+
+The third published beta, with the pushes `1.0.0-beta.4` and `1.0.0-beta.5`. Nothing changed in the language. **It mended a fault of
+`1.0.0-beta.3`**: a run that ended could lose the last of a text sent over TCP.
+
+In short: without `--device` a run evaluates everything on `cores`, every core of the processor. A recursion that keeps an
+argument is evaluated for each value of it by itself, with any number of constants, where one machine passes a billion inferences a
+second; the same generation, and closures over relations with more columns, go over to bit matrices. A large relation is
+there for the first query much sooner and with a fraction of the memory. Under Windows a machine with more than 64 threads is used whole.
+Three machines were timed, each alone with the run: against `1.0.0-beta.2` the search was two to seven times as fast, a million
+tasks 14 to 19 times, a table of a million facts 25 to 39 times.
+
+It passed with 701 tests on macOS, 699 on Linux and 688 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.5`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.5/CHANGELOG.md).
 
 ## [1.0.0-beta.3] - 2026-12-25
 
 The second published beta, with the pushes `1.0.0-beta.2` and `1.0.0-beta.3`. Nothing changed in the language. **If your
-programs use TCP, leave it**: a run that ended could lose the last of what it had sent (above, *Fixed*).
+programs use TCP, leave it**: a run that ended could lose the last of what it had sent. `1.0.0-beta.5` mended it.
 
 In short: most of the optimizations of the beta period, for the parallel runtime, the search, the joins on every device,
 `xpu`, batches and large tables, and closures that go over from joins to bit matrices; `textkit`, a library module for
