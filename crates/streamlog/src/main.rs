@@ -27,7 +27,7 @@
 //! streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
 //! streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
 //!                 [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
-//!                 [--dense <n,…> [--parts <k>] [--density <percent>]]
+//!                 [--dense <n,…> [--parts <k>] [--density <percent>] [--joins]]
 //! streamlog --version
 //! ```
 //!
@@ -137,7 +137,7 @@ const USAGE: &str = "usage:
   streamlog device check <name> [--rounds <n>] [--seed <n>] [--rows <n>] [--dense-max]
   streamlog bench [--rounds <n>] [--depth <n>] [--quantum <n>] [--nodes <n>] [--edges <n>] [--closures <n>]
                   [--batches <n>] [--in-flight <n>] [--runs <n>] [--workers <n>]... [--device <name>]...
-                  [--dense <n,…> [--parts <k>] [--density <percent>]]
+                  [--dense <n,…> [--parts <k>] [--density <percent>] [--joins]]
   streamlog --version
 
 Every command takes --max-memory <MiB> | none (default 8192): the memory the process may
@@ -736,6 +736,11 @@ fn parse_bench_options(args: &[&str]) -> Result<bench::Options, String> {
     let mut options = bench::Options::default();
     let mut i = 0;
     while i < args.len() {
+        if args[i] == "--joins" {
+            options.joins = true;
+            i += 1;
+            continue;
+        }
         let value = args.get(i + 1).ok_or(format!("{} needs a value", args[i]))?;
         let number = || match value.parse::<usize>() {
             Ok(n) if n > 0 => Ok(n),

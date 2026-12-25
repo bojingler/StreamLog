@@ -2516,7 +2516,7 @@ With `--dense <n,…>` (since 0.3.26) it measures only the dense plan of `ext(p)
 joins, for each size: the linear closure of a ring of `--parts <k>` parts (default 16, each
 node with an edge to every node of the next part, a round per part) and of a random
 relation of `--density <percent>` of the pairs (default 5), first by the joins on `cores`
-(where they stay under the engine's limit on the rows of a table), then by the dense plan
+(where they stay under the engine's limit on the rows of a table; with `--joins` on the GPUs too), then by the dense plan
 on each device (`cores`, the GPUs, `ane`, or those of `--device`). Every plan must give the
 same rows, rounds and inferences; it shows the time of the whole of `ext(p)` and of its
 rounds alone.

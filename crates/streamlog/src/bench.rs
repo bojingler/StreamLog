@@ -88,6 +88,8 @@ pub struct Options {
     /// relation.
     pub parts: usize,
     pub density: usize,
+    /// The dense part: the joins on every device that joins, not on `cores` alone.
+    pub joins: bool,
 }
 
 impl Default for Options {
@@ -107,6 +109,7 @@ impl Default for Options {
             dense: Vec::new(),
             parts: 16,
             density: 5,
+            joins: false,
         }
     }
 }
@@ -606,7 +609,7 @@ fn dense_devices(options: &Options) -> Vec<String> {
 
 fn dense(options: &Options) -> Result<(), String> {
     println!(
-        "dense: ext(path), the linear closure of a dense relation over n constants; the joins on `cores`, then the dense \
+        "dense: ext(path), the linear closure of a dense relation over n constants; the joins on `cores` (with `--joins` on the GPUs too), then the dense \
          plan (products of bit matrices) on each device. seconds: the whole of ext(p); rounds s: its rounds alone"
     );
     println!(
@@ -621,7 +624,10 @@ fn dense(options: &Options) -> Result<(), String> {
             let rules = Rules { dense: datalog::Dense::Always, ..dense_rules(n, ring, options.density) };
             let joins = Rules { dense: datalog::Dense::Never, ..rules.clone() };
             let mut reference: Option<datalog::Evaluation> = None;
+            // `ane` joins on `cores`.
+            let others = devices.iter().filter(|d| options.joins && *d != "cores" && *d != "ane");
             let plans = std::iter::once(("joins".to_string(), "cores".to_string(), &joins))
+                .chain(others.map(|d| (format!("joins {d}"), d.clone(), &joins)))
                 .chain(devices.iter().map(|d| (format!("dense {d}"), d.clone(), &rules)));
             for (plan, device, rules) in plans {
                 let (mut times, mut rounds_times) = (Vec::new(), Vec::new());
@@ -651,12 +657,18 @@ fn dense(options: &Options) -> Result<(), String> {
                             );
                             break;
                         }
+                        // A GPU has less memory.
+                        Err(why) if plan.starts_with("joins ") => {
+                            found = None;
+                            println!("  {graph:<7} {n:>6} {plan:<12} not computed: {why}");
+                            break;
+                        }
                         Err(why) => return Err(format!("{graph}, n = {n}, {plan}: {why}")),
                     }
                 }
                 let Some(found) = found else { continue };
                 let took = found.components.iter().find_map(|c| c.dense.as_ref());
-                if plan != "joins" && took.is_none() {
+                if !plan.starts_with("joins") && took.is_none() {
                     return Err(format!("{graph}, n = {n}: the dense plan was not taken on `{device}`"));
                 }
                 match &reference {
