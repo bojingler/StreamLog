@@ -178,6 +178,10 @@ found is put together: as it is if it ascends from one piece to the next, as for
 of a relation, and otherwise by `sort` and `unique` once more. So the memory of a device has to hold
 the relation and the steps of one piece, not those of all its rows.
 
+The rows of a relation ascend, so what a request finds may ascend already: if its projection begins with the first
+columns that hold a variable of their own, as in `p(k, Y)` and in the answer `X` of `p(X, Y)`. A plan of such requests is
+evaluated without `sort`, and if all of these columns are projected, without `unique` as well.
+
 ## Primitives
 
 A device implements the following operations. Each result is a function of the inputs: a

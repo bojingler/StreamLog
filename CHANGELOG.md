@@ -40,6 +40,8 @@ the commit message and in this file as it stood at that commit.
   at a time. On x1 the reachability in the Gnutella network of August 2002 (62,586 hosts, 884 million pairs) took 2.2 s from
   the start of the program to its answer instead of 14.5, and 15 GiB of memory at most instead of 63. On a GPU of 32 GB
   that query had found no room, and the slow reference device had answered it.
+- **An answer that ascends already is not sorted**, on any device: that of `p(k, Y)`, which finds its rows in their order,
+  and the first columns of a relation.
 - **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
   than on one of them.
 - **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of

@@ -372,6 +372,29 @@ pub struct Sent {
     kinds: Vec<Kind>,
 }
 
+/// What is known of the rows that a request finds, projected, in the order of the relation.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Order {
+    Any,
+    /// They ascend, and equal ones follow each other.
+    Ascending,
+    /// They ascend, and no two are equal.
+    Distinct,
+}
+
+impl Order {
+    /// The rows of a relation ascend by their first column, then the second, and so on. Two that match
+    /// differ first in a column with a variable that no column before has. If the projection
+    /// begins with the first of these columns, it ascends as well, and with all of them it is distinct.
+    fn of(request: &Request) -> Order {
+        let mut free = (0..request.args.len()).filter(|j| request.args[*j] == Arg::Var(*j));
+        if !request.project.iter().all(|k| free.next() == Some(*k)) {
+            return Order::Any;
+        }
+        if free.next().is_none() { Order::Distinct } else { Order::Ascending }
+    }
+}
+
 /// A batch, or a part of one, as the device sees it.
 #[derive(Clone, Debug)]
 pub struct Plan {
@@ -379,6 +402,8 @@ pub struct Plan {
     pub data: Vec<u32>,
     /// The number of its (request, row) pairs; at least one.
     pub pairs: usize,
+    /// What holds for each of its requests.
+    pub order: Order,
     /// Its requests, in the order of their numbers in the plan. Each looks at one row at
     /// least.
     pub sent: Vec<Sent>,
@@ -531,6 +556,7 @@ impl<D: Device> ColumnEngine<D> {
     fn plans_on(&self, store: &Store<D::Buffer>, batch: &[(usize, &Request)]) -> Result<Vec<Plan>, String> {
         let mut plans = Vec::new();
         let (mut heads, mut body, mut sent, mut pairs) = (Vec::new(), Vec::new(), Vec::new(), 0);
+        let mut order = Order::Distinct;
         for &(slot, request) in batch {
             let (heads_before, body_before) = (heads.len(), body.len());
             let more = self.lower(store, request, &mut heads, &mut body, pairs)?;
@@ -543,17 +569,19 @@ impl<D: Device> ColumnEngine<D> {
                 // The plan is full, and the request opens the next one.
                 heads.truncate(heads_before);
                 body.truncate(body_before);
-                plans.push(Plan { data: assemble(&heads, &body), pairs, sent: std::mem::take(&mut sent) });
-                (heads, body, pairs) = (Vec::new(), Vec::new(), 0);
+                let data = assemble(&heads, &body);
+                plans.push(Plan { data, pairs, order, sent: std::mem::take(&mut sent) });
+                (heads, body, pairs, order) = (Vec::new(), Vec::new(), 0, Order::Distinct);
                 self.lower(store, request, &mut heads, &mut body, pairs)?;
             }
             let rel = &store.relations[&request.pred];
             let kinds = request.project.iter().map(|k| rel.kinds[*k]).collect();
             sent.push(Sent { slot, width: request.project.len(), kinds });
             pairs += more;
+            order = order.min(Order::of(request));
         }
         if pairs > 0 {
-            plans.push(Plan { data: assemble(&heads, &body), pairs, sent });
+            plans.push(Plan { data: assemble(&heads, &body), pairs, order, sent });
         }
         Ok(plans)
     }
@@ -640,6 +668,7 @@ impl<D: Device> ColumnEngine<D> {
         store: &Store<D::Buffer>,
         data: &[u32],
         pairs: usize,
+        order: Order,
         width: usize,
     ) -> Result<(Vec<u32>, usize), String> {
         let d = &self.device;
@@ -653,19 +682,32 @@ impl<D: Device> ColumnEngine<D> {
         drop((flags, positions));
         let rows = d.project(&store.buffer, &plan, &matching, found, width)?;
         drop(matching);
-        self.each_once(rows, found, 1 + width)
+        self.each_once(rows, found, order, 1 + width)
     }
 
     /// The rows of a table of the device, each once and ascending, and how many.
-    fn each_once(&self, rows: D::Buffer, n: usize, cols: usize) -> Result<(Vec<u32>, usize), String> {
+    fn each_once(
+        &self,
+        rows: D::Buffer,
+        n: usize,
+        order: Order,
+        cols: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
         let d = &self.device;
-        let order = d.sort(&rows, n, cols)?;
-        let sorted = d.gather(&rows, n, cols, &order, n)?;
-        drop((rows, order));
-        let first = d.unique(&sorted, n, cols)?;
-        let (positions, distinct) = d.scan(&first, n)?;
-        let kept = d.compact(&first, &positions, n, distinct)?;
-        let result = d.gather(&sorted, n, cols, &kept, distinct)?;
+        let sorted = if order == Order::Any {
+            let order = d.sort(&rows, n, cols)?;
+            d.gather(&rows, n, cols, &order, n)?
+        } else {
+            rows
+        };
+        let (result, distinct) = if order == Order::Distinct {
+            (sorted, n)
+        } else {
+            let first = d.unique(&sorted, n, cols)?;
+            let (positions, distinct) = d.scan(&first, n)?;
+            let kept = d.compact(&first, &positions, n, distinct)?;
+            (d.gather(&sorted, n, cols, &kept, distinct)?, distinct)
+        };
         let data = d.download(&result, cols * distinct)?;
         if data.len() != cols * distinct {
             return Err(format!(
@@ -691,7 +733,7 @@ impl<D: Device> ColumnEngine<D> {
             // The first row and the number of rows in the head of the request.
             data[1 + 1] = plan.data[1 + 1] + start as u32;
             data[1 + 2] = rows as u32;
-            let piece = self.found(store, &data, rows, width)?;
+            let piece = self.found(store, &data, rows, plan.order, width)?;
             if piece.1 > 0 {
                 pieces.push(piece);
             }
@@ -728,7 +770,7 @@ impl<D: Device> ColumnEngine<D> {
         if (cols * n) as u64 >= u64::from(NONE) {
             return Err("the rows found do not fit in one buffer".into());
         }
-        self.each_once(self.device.upload_columns(&columns)?, n, cols)
+        self.each_once(self.device.upload_columns(&columns)?, n, Order::Any, cols)
     }
 
     /// Evaluates one plan and writes the answers of its requests.
@@ -737,7 +779,7 @@ impl<D: Device> ColumnEngine<D> {
         let (data, distinct) = if plan.pairs > self.max_pairs && sent.len() == 1 {
             self.found_in_pieces(store, plan, width)?
         } else {
-            self.found(store, &plan.data, plan.pairs, width)?
+            self.found(store, &plan.data, plan.pairs, plan.order, width)?
         };
         // The rows arrive sorted by request and then by their columns, which is the
         // canonical order of the projected tuples.
