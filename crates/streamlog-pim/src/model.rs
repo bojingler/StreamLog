@@ -109,6 +109,8 @@ fn explore_with(
             trace: false,
             collect,
             max_pending: None,
+            on_event: None,
+            show_inputs: false,
         };
         // A plain `Arc`: the reference count is not part of the protocol under test.
         let rt: std::sync::Arc<Shared> = Shared::new(code.clone(), config);
