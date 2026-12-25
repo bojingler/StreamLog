@@ -93,7 +93,7 @@ suites.
 - **Works today.** Search over declared data and tables, for the first answer or for all of
   them, spread over idle workers; unification with the occurs check; symbolic work on
   terms. Map colouring finds its first colouring and all six; naive reverse runs at
-  7.95 M LIPS on one worker; the derivative of a polynomial is four clauses. Exact
+  23 M LIPS on one core of an M4 Max; the derivative of a polynomial is four clauses. Exact
   integers and rationals, comparisons, lists of any element type, patterns in clause
   heads, a standard library, and queries asked at a prompt (`streamlog query`). Negated
   calls and the aggregates `count`, `sum`, `min` and `max` of specification v0.12, on both
@@ -137,8 +137,8 @@ suites.
 - **Works today.** Tables written in the source; rules with recursion over them
   (`tabled all`, `@gpu all`), which always terminate; requests collected into batches; the
   devices `cpu`, `cores`, Metal, OpenCL and CUDA, each conforming on real hardware (CUDA
-  and OpenCL on an NVIDIA GPU under Linux); a closure of 5.1 M rows in 0.34 s on sixteen
-  cores, and in 1.25 s on an RTX 4090, the fastest device of its machine at every size.
+  and OpenCL on an NVIDIA GPU under Linux); a closure of 99 M rows in 0.11 s on the
+  sixteen cores of an M4 Max and in 0.08 s on the 64 of a Threadripper.
   Negation, aggregates, computed values and relations passed as arguments in rules
   (specification v0.12) under `tabled all`, on both machines, and negation under `@gpu
   all` on every device (an anti-join), aggregates and integer arithmetic computed on the
@@ -347,7 +347,7 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| `cores` that uses every core of a large machine; `xpu` that knows where a GPU pays | Anyone with more than a few dozen cores; bulk queries left to `xpu` | The beta period (*Engines that scale*) |
+| Recursions of several predicates that call each other, evaluated without joining tables | Large program analyses, whose predicates often call each other: they still join tables round by round | The beta period (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
@@ -436,20 +436,9 @@ What 0.2 leaves:
   the editor extension in a marketplace is a publication, still to decide; the browser
   page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
 - **Engines** (README, *Speed*), moved with those of 0.3 by the owner's decision
-  at the 0.3.0 round, now into the beta period (*Beta*, *Engines that scale*). The hand-over of parts: the
-  queens of twelve run 11.5 times as fast on sixteen workers as on one and 26 times on 128,
-  with the CPU time growing 4.6
-  times, and one `all` of `streamlog bench` gains up to 32 workers and no further. The tree
-  of a million tasks gains up to eight workers and loses beyond; it is one of the benchmarks
-  of the engines. (Both since changed: CHANGELOG, `1.0.0-beta.3`.) Reading the
-  store took 21 % of the latest profile of sixteen workers. On Windows, on the same processor
-  as the Linux machine, one worker takes 1.6 times as long for the queens (timed with
-  `0.2.1`), though the naive reverse runs as fast, and batches of requests take two to six
-  times as long with the same code (`0.2.2` timed on both): the allocator is the first
-  suspect, as it was under Linux before `0.1.2`. The 16 cores of the M4 Max compute a large
-  closure three to five times as fast as the 64 of the Threadripper (README, *Speed*).
-  Two GPUs give nothing to one closure, and `xpu` still sends its work to `cores` where
-  CUDA would be faster.
+  at the 0.3.0 round into the beta period (*Beta*, *Engines that scale*), and built there: the hand-over of parts
+  on many workers, a tree of a million tasks that hardly loses beyond eight workers any more, a naive reverse as fast under
+  Windows as under Linux, and closures on all threads of a large machine (CHANGELOG, `1.0.0-beta.3` and `1.0.0-beta.5`).
 
 ## 0.3 — Knowledge at scale, released as `0.3.0`
 
@@ -598,7 +587,7 @@ None of this changes the language. In this order:
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
    work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
    first of them (README, *Speed*); each further one is timed when it is built.
-3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.4`.
+3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.5`.
 4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
@@ -639,8 +628,9 @@ and its evaluators credit a parallel inference machine with about 100 M. The que
 machine reaches 1 G bottom-up: `ext(p)` of recursive predicates over public graphs, with an inference counted
 as the README counts it, a head row that a rule derives before the rows already known are removed. **It does, since
 `1.0.0-beta.5`** (2026-12-25): reachability in the Gnutella network of August 2002 takes 2.1 billion inferences, each made by
-itself, at 4.5 G a second on the 128 threads of a Threadripper, and in a mesh at 3.5 G on the 16 of an M4 Max (README,
-*Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an RTX 5090 come to 533 M. Top-down, where an inference is
+itself, at 6.1 G a second on the 128 threads of a Threadripper under Linux and 4.5 G under Windows; and in a mesh the 16
+threads of an M4 Max make 3.5 G (README, *Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an
+RTX 5090 come to 533 M. Top-down, where an inference is
 a call in a search, which is what the 1980s counted, sixteen cores measure 267 M and 128 threads 772 M, each task alone on a
 worker; whether that reaches the billion too is open. Products of bit matrices count the inferences of the joins they
 replace and do not make them one by one, so their number is given apart and answers neither question.

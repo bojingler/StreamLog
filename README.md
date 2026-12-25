@@ -119,7 +119,7 @@ come from an alpha version, [`CHANGELOG.md`](CHANGELOG.md) lists what a program 
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
 | The programs of 0.4: a pipeline, a workflow with a deadline, a publish and subscribe hub, a logic circuit, an authorization service whose memberships change, the agent of the *Outlook* with a stand-in model, a key-value server and a program analysis for an editor, both on TCP, the hub round after round for a run of days, and a network exposure service that keeps a GPU or the Neural Engine at work | show their traces on both machines; the workflow and the two servers run with the host, the key-value server with workers killed at random moments and no answered `put` lost, the analysis against an editor that changes a project at random; the recorded runs of the hub, the workflow and the agent replay on the reference machine; the rounds of the hub ran for 72 hours, the exposure service for 69 hours on a GPU and 33 on the Neural Engine |
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step), Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it) and Corollary 1.1 (a procedure that returns normally has made its outputs values of their types, in every execution); for specification v0.13 the typing of ends, capabilities in messages and groups, with every static lemma, their dynamics, Lemma 11 (closed and abandoned channels stay so), Theorem 1 (a step keeps the state well typed, with tasks, messages and groups as the owners of futures), Theorem 2 (a task that runs or searches has a step, a doomed one R-KILL) and Theorem 3 (an unresolved future has exactly one owner, a task, a queued message or a group with a member, a waiter in a fair execution never waits on an orphan), Theorem 4 (a divergent `all` never answers, and ends only with its group) and Corollary 1.1. Theorems 1 to 3 of v0.13 need only the standing hypotheses of §4, and Lemma 7(a), that an extension is finite, is proved; the others hold under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
-| Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has; the GPU devices ran last with `1.0.0-beta.3`, on all three systems (2026-12-24), and CI runs the rest at every push |
+| Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has; the GPU devices ran last with `1.0.0-beta.5`, on all three systems (2026-12-25), and CI runs the rest at every push |
 
 No case disagrees with a verdict that the specification derives by hand. Nine errata have
 been found ([`spec/ERRATA.md`](spec/ERRATA.md)), and all are corrected in the
@@ -147,7 +147,7 @@ sizes. Only the latest numbers of each machine are here; what each change gained
 | Machine | Processor | GPU | System | Build, date |
 | --- | --- | --- | --- | --- |
 | M4 Max | Apple M4 Max, 12 performance and 4 efficiency cores | its own, through Metal and OpenCL | macOS (Darwin 27.3) | 1.0.0-beta.5 (`4059cda`), 2026-12-25 |
-| Linux | AMD Threadripper PRO 9985WX, 64 cores, 128 threads | NVIDIA GeForce RTX 4090 | Ubuntu 26.04 | 1.0.0-beta.4 (`7119c22`), 2026-12-25; what `beta.5` changes is still to be timed there |
+| Linux | AMD Threadripper PRO 9985WX, 64 cores, 128 threads | NVIDIA GeForce RTX 4090 | Ubuntu 26.04 | 1.0.0-beta.5 (`4059cda`), 2026-12-25 |
 | Windows | the same processor | two NVIDIA GeForce RTX 5090 | Windows 11 | 1.0.0-beta.5 (`4059cda`), 2026-12-25 |
 
 **Public graphs.** Two questions that papers on Datalog engines ask: which node reaches which, and which two nodes are of
@@ -157,13 +157,13 @@ whole.
 
 | Question and graph | Rows | M4 Max | Linux | Windows | GPUlog, H100 | Soufflé, 32 cores |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reachability, `p2p-Gnutella31` | 884,179,859 | 0.53 / 1.74 | 0.52 / 1.58 | 0.46 / 1.43 | 5.58 | 96.82 |
-| Reachability, `fe_body` | 156,120,489 | 0.15 / 0.40 | 0.56 / 0.84 | 0.25 / 0.53 | 3.76 | 23.40 |
-| Same generation, `fe_body` | 408,399,724 | 0.82 / 1.40 | 0.69 / 1.16 | 0.58 / 1.14 | 5.05 | 74.26 |
-| Same generation, `fe_sphere` | 205,797,714 | 0.31 / 0.68 | 0.29 / 0.56 | 0.23 / 0.53 | 2.36 | 48.12 |
-| Same generation, `loc-Brightkite` | 92,386,346 | 1.15 / 1.35 | 0.97 / 1.15 | 0.91 / 1.21 | 3.42 | 48.18 |
-| Same generation, `CA-HepTh` | 74,609,340 | 0.04 / 0.19 | 0.09 / 0.22 | 0.07 / 0.23 | 2.79 | 20.12 |
-| Same generation, `ego-Facebook` | 15,015,116 | 0.11 / 0.14 | 0.12 / 0.18 | 0.14 / 0.21 | 1.23 | 17.01 |
+| Reachability, `p2p-Gnutella31` | 884,179,859 | 0.53 / 1.74 | 0.34 / 1.18 | 0.46 / 1.43 | 5.58 | 96.82 |
+| Reachability, `fe_body` | 156,120,489 | 0.15 / 0.40 | 0.07 / 0.29 | 0.25 / 0.53 | 3.76 | 23.40 |
+| Same generation, `fe_body` | 408,399,724 | 0.82 / 1.40 | 0.68 / 1.12 | 0.58 / 1.14 | 5.05 | 74.26 |
+| Same generation, `fe_sphere` | 205,797,714 | 0.31 / 0.68 | 0.29 / 0.54 | 0.23 / 0.53 | 2.36 | 48.12 |
+| Same generation, `loc-Brightkite` | 92,386,346 | 1.15 / 1.35 | 0.93 / 1.11 | 0.91 / 1.21 | 3.42 | 48.18 |
+| Same generation, `CA-HepTh` | 74,609,340 | 0.04 / 0.19 | 0.09 / 0.21 | 0.07 / 0.23 | 2.79 | 20.12 |
+| Same generation, `ego-Facebook` | 15,015,116 | 0.11 / 0.14 | 0.12 / 0.17 | 0.14 / 0.21 | 1.23 | 17.01 |
 
 The two columns on the right are not ours: they are what the paper on
 [GPUlog](https://arxiv.org/abs/2311.02206) reports for itself on an NVIDIA H100 and for Soufflé on a server with an AMD EPYC
@@ -175,7 +175,7 @@ the matrices.
 
 **Closures as bit matrices.** A recursion over a binary relation of 64 to 65,536 constants goes over from joins to
 products of bit matrices as soon as that is less work (`streamlog plan` says `dense, n = …`, and after which round). For the
-closure of a ring of 4,096 constants, 16.8 million rows, the joins took 12.8 s on the cores of the M4 Max and 11.7 and
+closure of a ring of 4,096 constants, 16.8 million rows, the joins took 12.8 s on the cores of the M4 Max and 11.1 and
 10.9 s on those of the Threadripper, the products 0.05 to 0.07 s. A product counts the inferences of the joins it
 replaces and does not make them one by one: such a rate is no LIPS to compare with, and `streamlog bench` says so.
 
@@ -186,22 +186,21 @@ sample says that it takes less time than the matrices. Here every inference is m
 
 **Bottom-up**: `ext(path)`, the transitive closure of a random graph, in seconds. The first three sizes go over to bit
 matrices; the last, a graph of 100,000 nodes and 105,000 edges, has too many constants for that and is evaluated for each
-value, on the host whatever the device; under Linux, still with `beta.4`, it was joined from beginning to end (105,207,411
-inferences: the head rows that the rules derive).
+value, on the host whatever the device (105,207,411 inferences: the head rows that the rules derive).
 
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 826,330 | M4 Max | 0.001 | 0.001 | 0.008 | 0.009 | | | 0.001 | 0.002 |
-| | Linux | 0.003 | 0.003 | | 0.005 | 0.004 | | | 0.003 |
+| | Linux | 0.003 | 0.003 | | 0.005 | 0.004 | | | 0.004 |
 | | Windows | 0.003 | 0.003 | | 0.005 | 0.005 | 0.005 | | 0.004 |
 | 5,100,800 | M4 Max | 0.006 | 0.005 | 0.013 | 0.015 | | | 0.005 | 0.006 |
-| | Linux | 0.007 | 0.007 | | 0.010 | 0.009 | | | 0.009 |
+| | Linux | 0.008 | 0.008 | | 0.011 | 0.011 | | | 0.010 |
 | | Windows | 0.008 | 0.007 | | 0.010 | 0.010 | 0.010 | | 0.010 |
 | 20,403,599 | M4 Max | 0.014 | 0.009 | 0.020 | | | | | 0.014 |
-| | Linux | 0.014 | 0.015 | | | 0.017 | | | 0.019 |
+| | Linux | 0.015 | 0.021 | | | 0.018 | | | 0.022 |
 | | Windows | 0.015 | 0.015 | | | 0.019 | 0.019 | | 0.021 |
 | 99,420,876 | M4 Max | | 0.114 | 0.125 | | | | | 0.111 |
-| | Linux | | 3.159 | | | 3.274 | | | 3.320 |
+| | Linux | | 0.080 | | | 0.080 | | | 0.074 |
 | | Windows | | 0.112 | | | 0.114 | 0.113 | | 0.109 |
 
 **Batches**: 64 batches of 256 requests `path(k, y)` against `ext(path)`, four at a time, in seconds.
@@ -209,23 +208,23 @@ inferences: the head rows that the rules derive).
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 826,330 | M4 Max | 0.065 | 0.037 | 0.080 | 0.105 | | | 0.037 | 0.038 |
-| | Linux | 0.078 | 0.069 | | 0.082 | 0.061 | | | 0.064 |
+| | Linux | 0.077 | 0.069 | | 0.079 | 0.060 | | | 0.063 |
 | | Windows | 0.072 | 0.081 | | 0.088 | 0.074 | 0.067 | | 0.068 |
 | 5,100,800 | M4 Max | 0.167 | 0.083 | 0.110 | 0.149 | | | 0.083 | 0.083 |
-| | Linux | 0.186 | 0.145 | | 0.137 | 0.127 | | | 0.131 |
+| | Linux | 0.186 | 0.146 | | 0.137 | 0.126 | | | 0.130 |
 | | Windows | 0.183 | 0.202 | | 0.163 | 0.147 | 0.131 | | 0.135 |
 | 20,403,599 | M4 Max | 0.321 | 0.149 | 0.163 | | | | | 0.148 |
-| | Linux | 0.378 | 0.305 | | | 0.245 | | | 0.254 |
+| | Linux | 0.375 | 0.285 | | | 0.246 | | | 0.259 |
 | | Windows | 0.360 | 0.335 | | | 0.230 | 0.229 | | 0.229 |
 | 99,420,876 | M4 Max | | 0.049 | 0.087 | | | | | 0.051 |
-| | Linux | | 0.083 | | | 0.077 | | | 0.086 |
+| | Linux | | 0.083 | | | 0.081 | | | 0.086 |
 | | Windows | | 0.096 | | | 0.097 | 0.092 | | 0.104 |
 
-**Where a GPU pays.** Seldom, on these machines. No GPU beat the processor beside it at these closures. A GPU was ahead in
-three cases: at one public graph, `ego-Facebook`, by 4 to 30 %; at the batches against 5 and 20 million rows, by 12 to 35 % on
-the NVIDIA cards; and at joins over a dense relation, where the RTX 5090 was 1.3 to 2.4 times as fast as the cores, but there
-the products of bit matrices are 20 to 170 times as fast as the joins of either. So the default, `cores`, is a good choice everywhere, and `xpu`,
-which places each step by what it cost so far, stays close to it.
+**Where a GPU pays.** Seldom, on these machines. At these closures no GPU was ahead of the processor beside it by more than
+three thousandths of a second. One was ahead in three cases: at one public graph, `ego-Facebook`, by 4 to 30 %; at the batches
+against 5 and 20 million rows, by 14 to 35 % on the NVIDIA cards; and at joins over a dense relation, where the RTX 5090 was 1.3 to 2.4 times as fast as the cores, but there
+the products of bit matrices are 20 to 170 times as fast as the joins of either. So the default, `cores`, is a good choice
+everywhere, and `xpu`, which places each step by what it cost so far, stays close to it.
 
 **Top-down**: the pure engine on the benchmark the numbers of the 1980s were given in, the naive reverse of a list of
 thirty elements (496 calls). An inference is a call of a pure predicate; each task does the same work, alone on a worker.
@@ -234,7 +233,7 @@ In millions of inferences a second (M LIPS):
 | Machine | 1 worker | Every thread |
 | --- | ---: | ---: |
 | M4 Max | 23.02 | 267.00 on 16 |
-| Linux | 13.09 | 713.92 on 128 |
+| Linux | 13.14 | 766.59 on 128 |
 | Windows | 15.82 | 772.02 on 128 |
 
 For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
@@ -243,12 +242,12 @@ For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS.
 passes the billion since `1.0.0-beta.5`. An inference is a head row that a rule derives, before those known already are left
 out, and each is made by itself:
 
-| Closure, for each value | Inferences | M4 Max, 16 threads | Threadripper, 128 threads |
-| --- | ---: | ---: | ---: |
-| `p2p-Gnutella31` | 2,089,935,579 | (matrices) | 4.5 billion a second |
-| `fe_body` | 549,031,288 | 3.5 billion | 2.2 billion |
-| the sparse graph above | 105,207,411 | 0.9 billion | 0.9 billion |
-| a ring of 4,096 constants, the plan forced (`streamlog bench --dense 4096`) | 4,296,015,872 | 25 billion | 43 billion |
+| Closure, for each value; inferences a second | Inferences | M4 Max, 16 threads | Linux, 128 threads | Windows, 128 threads |
+| --- | ---: | ---: | ---: | ---: |
+| `p2p-Gnutella31` | 2,089,935,579 | (matrices) | 6.1 billion | 4.5 billion |
+| `fe_body` | 549,031,288 | 3.5 billion | 7.4 billion | 2.2 billion |
+| the sparse graph above | 105,207,411 | 0.9 billion | 1.3 billion | 0.9 billion |
+| a ring of 4,096 constants, the plan forced (`streamlog bench --dense 4096`) | 4,296,015,872 | 25 billion | 58 billion | 43 billion |
 
 Top-down, where an inference is a call in a search, as the 1980s counted, one machine comes to 772 million, all threads
 together, each with a task of its own. Joins of tables come to 533 million on an RTX 5090 (`--joins`). The products of bit matrices pass
@@ -261,7 +260,7 @@ about the same. In seconds:
 | Machine | 1 worker | Every thread | Least |
 | --- | ---: | ---: | ---: |
 | M4 Max | 0.669 | 0.054 on 16 | 0.054 on 16 |
-| Linux | 1.157 | 0.025 on 128 | 0.025 on 128 |
+| Linux | 1.144 | 0.022 on 128 | 0.022 on 128 |
 | Windows | 0.958 | 0.047 on 128 | 0.035 on 64 |
 
 **The classics** (`examples/`): `streamlog run <file> --workers n` with the input given, the wall time of the whole
@@ -270,33 +269,33 @@ command from its start to its exit, reading and checking the program included. I
 | Program and input | Machine | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `nrev.kl1`, 20,000 lists of 30 | M4 Max | 0.892 | | | | | | | |
-| | Linux | 1.164 | | | | | | | |
+| | Linux | 1.110 | | | | | | | |
 | | Windows | 1.118 | | | | | | | |
 | `nrev.kl1`, 10 lists of 1,000 | M4 Max | 0.225 | | | | | | | |
-| | Linux | 0.427 | | | | | | | |
+| | Linux | 0.419 | | | | | | | |
 | | Windows | 0.354 | | | | | | | |
 | `queens.kl1`, `size 11` (2,680 solutions) | M4 Max | 0.561 | 0.283 | 0.146 | 0.078 | 0.052 | | | |
-| | Linux | 0.897 | 0.459 | 0.234 | 0.125 | 0.069 | 0.043 | 0.033 | 0.038 |
+| | Linux | 0.895 | 0.456 | 0.237 | 0.126 | 0.068 | 0.042 | 0.033 | 0.038 |
 | | Windows | 0.745 | 0.381 | 0.204 | 0.110 | 0.070 | 0.047 | 0.045 | 0.055 |
 | `queens.kl1`, `size 12` (14,200 solutions) | M4 Max | 3.261 | 1.648 | 0.873 | 0.492 | 0.322 | | | |
-| | Linux | 4.352 | 2.137 | 1.096 | 0.572 | 0.333 | 0.216 | 0.155 | 0.140 |
+| | Linux | 4.605 | 2.216 | 1.355 | 0.612 | 0.393 | 0.236 | 0.157 | 0.143 |
 | | Windows | 4.490 | 2.262 | 1.177 | 0.628 | 0.361 | 0.225 | 0.175 | 0.184 |
 | `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | M4 Max | 0.324 | 0.325 | 0.331 | 0.338 | 0.344 | | | |
-| | Linux | 0.542 | 0.558 | 0.605 | 0.674 | 0.707 | 0.719 | 0.713 | 0.723 |
+| | Linux | 0.541 | 0.542 | 0.585 | 0.649 | 0.708 | 0.719 | 0.707 | 0.704 |
 | | Windows | 0.529 | 0.533 | 0.530 | 0.540 | 0.562 | 0.563 | 0.615 | 0.618 |
 | `tree.kl1`, `leaves 500000` (999,999 tasks) | M4 Max | 0.466 | 0.256 | 0.156 | 0.130 | 0.133 | | | |
-| | Linux | 0.831 | 0.498 | 0.309 | 0.274 | 0.233 | 0.228 | 0.225 | 0.237 |
+| | Linux | 0.857 | 0.454 | 0.312 | 0.253 | 0.237 | 0.229 | 0.223 | 0.245 |
 | | Windows | 0.753 | 0.400 | 0.259 | 0.190 | 0.192 | 0.209 | 0.236 | 0.246 |
 
 - **The queens** are one `all` over the whole search, which the workers without a task share. The board of twelve ran 10
-  times as fast on the sixteen cores of the M4 Max as on one, 31 times on 128 threads under Linux and 26 times on 64
+  times as fast on the sixteen cores of the M4 Max as on one, 32 times on 128 threads under Linux and 26 times on 64
   under Windows.
-- **The ring** has one token, so one task can run at a time: 3 million passes a second on the M4 Max, 1.7 to 1.8 million on the
-  Threadripper. More workers don't help and cost little.
+- **The ring** has one token, so one task can run at a time: 3 million passes a second on the M4 Max, 1.4 to 1.9 million on the
+  Threadripper. More workers don't help: under Linux 128 of them pass the token a quarter more slowly than one.
 - **The tree** gains up to eight or sixteen workers: each task is short, and there is little to do beside spawning. A million tasks
   take about 40 MiB.
 - **The naive reverse** of `nrev.kl1` is one task, and each list comes in and goes out through the channels: 11 M LIPS for
-  the short lists and 22 M for the long ones on the M4 Max, 8.5 M and 12 M under Linux.
+  the short lists and 22 M for the long ones on the M4 Max, 8.9 M and 12 M under Linux.
 
 **Whole programs with bulk queries**: `examples/knowledge/exposure.kl1`, which evaluates a new instance of its rules in every
 round, over a network of 512 hosts and one of 4,096; and a program that reads a million rows of strings. Seconds from start to
@@ -305,13 +304,13 @@ exit:
 | Program and input | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `exposure.kl1`, 10 rounds, small | M4 Max | 0.174 | 0.038 | 0.336 | | | | | 0.038 |
-| | Linux | 0.178 | 0.066 | | | 0.429 | | | 0.065 |
+| | Linux | 0.180 | 0.071 | | | 0.442 | | | 0.071 |
 | | Windows | 0.249 | 0.093 | | | 0.368 | 0.362 | | 0.094 |
 | `exposure.kl1`, 5 rounds, large | M4 Max | | 0.415 | 0.670 | | | | | 0.414 |
-| | Linux | | 0.830 | | | 1.193 | | | 0.831 |
+| | Linux | | 0.879 | | | 1.249 | | | 0.884 |
 | | Windows | | 0.993 | | | 1.162 | 1.171 | | 1.003 |
 | a table of 1,000,000 facts | M4 Max | 0.153 | 0.149 | | | | | | |
-| | Linux | 0.386 | 0.378 | | | | | | |
+| | Linux | 0.386 | 0.380 | | | | | | |
 | | Windows | 0.352 | 0.356 | | | | | | |
 
 **Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a pure predicate; each number
@@ -321,12 +320,12 @@ numbers a second, and relative to the machine word:
 
 | Start | M4 Max | squares | Linux | squares | Windows | squares |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 16.37 M (1.00) | 14.52 M (1.00) | 9.71 M (1.00) | 8.61 M (1.00) | 11.91 M (1.00) | 10.94 M (1.00) |
-| 10^30 | 3.67 M (0.22) | 2.68 M (0.18) | 1.77 M (0.18) | 1.26 M (0.15) | 1.91 M (0.16) | 1.43 M (0.13) |
+| 0 | 16.37 M (1.00) | 14.52 M (1.00) | 9.78 M (1.00) | 8.74 M (1.00) | 11.91 M (1.00) | 10.94 M (1.00) |
+| 10^30 | 3.67 M (0.22) | 2.68 M (0.18) | 1.78 M (0.18) | 1.26 M (0.14) | 1.91 M (0.16) | 1.43 M (0.13) |
 | 10^100 | 3.56 M (0.22) | 2.37 M (0.16) | 1.75 M (0.18) | 1.19 M (0.14) | 1.87 M (0.16) | 1.29 M (0.12) |
 | 10^1000 | 2.56 M (0.16) | 0.53 M (0.04) | 1.39 M (0.14) | 0.41 M (0.05) | 1.53 M (0.13) | 0.50 M (0.05) |
 
-Beyond the machine word a number is allocated, which costs a factor of four to seven; after that addition grows
+Beyond the machine word a number is allocated, which costs a factor of four to eight; after that addition grows
 slowly with the length of the numbers, multiplication with its square. On a device an integer is a code like every other
 constant, so its size costs nothing there.
 
@@ -355,7 +354,7 @@ does not run them again, since the checks belong to the commit.
 ```
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
-cargo test -p streamlog-check     # the type-checking cases N1–N56 and the fixtures
+cargo test -p streamlog-check     # the type-checking cases N1–N70 and the fixtures
 cargo test -p streamlog-psi       # examples, B, G and S cases, validator, theorems as properties
 cargo test -p streamlog-pim       # the same cases on the parallel runtime; batching; generated programs against PSI
 cargo test -p streamlog-delta     # the batcher, the device contract, ext(p) on a device, injected device faults
@@ -438,7 +437,7 @@ streamlog: deadlock: 1 task remains, and none can move
 ```
 
 `conform` runs the normative cases of the specification from `conformance/` on a machine
-(`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C13 and
+(`--machine pim` or `--machine psi`), with this implementation's contract cases C1–C14 and
 notation cases O1–O43, and prints one line per case. Its exit status is 0 if every case
 passed.
 

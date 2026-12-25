@@ -143,8 +143,8 @@ How to restructure:
   argument by itself, and the plan says `for each value`. So write a closure of a large relation in one of
   these two forms, not as `p(x, y), p(y, z)`. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
-  form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.04 s with the
-  products and 12 s with joins. Where a GPU pays
+  form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.05 s with the
+  products and 13 s with joins. Where a GPU pays
   depends on the machine and the relation; `xpu` finds out by itself, product by product
   (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
@@ -274,8 +274,9 @@ pass there (the `conform` command needs the StreamLog repository's conformance d
   components of the dependency graph) are computed at the same time at load. Relations
   that need not depend on each other load faster when their rules keep them apart.
 - The default is `cores`, every core of the CPU. In the timed runs
-  it was the fastest device at closures on every machine, from a million rows to a hundred million; an RTX 4090 took
-  about as long, and answered batches 7 to 20 % sooner. A second GPU does not speed up joins:
+  no other device was faster at closures by more than a few milliseconds, on any machine, from a million rows to a hundred
+  million; an RTX 4090 took about as long and answered batches about 14 % sooner, an RTX 5090 up to a third. A second GPU
+  does not speed up joins:
   `cuda:1` helps only where there are independent batches or components.
   `xpu` finds out where a GPU pays, by itself, for closures and batches; queries on sets that
   tasks hold (relation instances) it leaves to `cores`, so if those are large and there is an

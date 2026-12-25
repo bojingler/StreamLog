@@ -379,11 +379,12 @@ tree(D, Sum) :- new L : fut(int), new R : fut(int),
 main :- new F : fut(int), spawn tree(5, F!), wait(F, S), out ! S.
 ```
 
-Every waiting parent stays alive until its children have answered, so a deep tree holds
-many tasks at once. At depth 20 (a million leaves) the parallel runtime stops at its
-default limit of 1,000,000 live tasks with status 5; `streamlog run tree.kl1 --max-tasks
-2200000` prints `out!1048576`. A waiting task costs about 1.2 KB (a million of them took
-1.2 GB on an Apple M4 Max). Never run sizes like these on the reference machine.
+Every waiting parent stays alive until its children have answered. The parallel runtime works such
+a tree off branch by branch, so only a few of its tasks live at the same time: at depth 20, a million
+leaves, it prints `out!1048576` after 0.3 s and with 130 MB on an Apple M4 Max. Tasks that really wait all at once are
+another matter: each costs about 0.8 KB (900,000 of them took 690 MB there), and above 1,000,000 live
+tasks a run ends with status 5, unless `--max-tasks` allows more. Never run sizes like these on the
+reference machine.
 
 ## 13. A rewrite system in pure code
 
