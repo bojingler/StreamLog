@@ -230,18 +230,21 @@ everywhere, and `xpu`, which places each step by what it cost so far, stays clos
 thirty elements (496 calls). An inference is a call of a pure predicate; each task does the same work, alone on a worker.
 In millions of inferences a second (M LIPS):
 
-| Machine | 1 worker | Every thread |
-| --- | ---: | ---: |
-| M4 Max | 23.02 | 267.00 on 16 |
-| Linux | 13.14 | 766.59 on 128 |
-| Windows | 15.82 | 772.02 on 128 |
+| Machine | Version | 1 worker | Every thread |
+| --- | --- | ---: | ---: |
+| M4 Max | 1.0.0-beta.7 | 92 | 1,043 on 16 |
+| | 1.0.0-beta.5 | 23.02 | 267.00 on 16 |
+| Windows | 1.0.0-beta.7 | 87 | 3,632 on 128 |
+| | 1.0.0-beta.5 | 15.82 | 772.02 on 128 |
+| Linux | 1.0.0-beta.5 | 13.14 | 766.59 on 128 |
 
-For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS. The table is of `1.0.0-beta.5`. Since `1.0.0-beta.6` the
-search is a machine with registers and takes half the time: 49 M LIPS on one worker of the M4 Max and 518 M on sixteen
-(2026-12-25); the other two machines are still to be timed.
+For scale: the PSI machine of 1984 is usually quoted at about 30 K LIPS. Since `1.0.0-beta.6` the search is a machine with
+registers, and since `1.0.0-beta.7` it waits less for its data; a second run of it made 999 M on the M4 Max and 3,679 M under
+Windows (2026-12-25). The tables of arithmetic and of whole programs below are still of
+`1.0.0-beta.5`, until Linux has been timed as well; the changelog has the newer numbers of the other two.
 
-**The gigalips.** The plan of 1981 asked for 100 million to a billion logical inferences a second. Bottom-up one machine
-passes the billion since `1.0.0-beta.5`. An inference is a head row that a rule derives, before those known already are left
+**The gigalips.** The plan of 1981 asked for 100 million to a billion logical inferences a second. One machine passes the
+billion bottom-up since `1.0.0-beta.5`, and top-down since `1.0.0-beta.7` (above). Bottom-up an inference is a head row that a rule derives, before those known already are left
 out, and each is made by itself:
 
 | Closure, for each value; inferences a second | Inferences | M4 Max, 16 threads | Linux, 128 threads | Windows, 128 threads |
@@ -251,7 +254,7 @@ out, and each is made by itself:
 | the sparse graph above | 105,207,411 | 0.9 billion | 1.3 billion | 0.9 billion |
 | a ring of 4,096 constants, the plan forced (`streamlog bench --dense 4096`) | 4,296,015,872 | 25 billion | 58 billion | 43 billion |
 
-Top-down, where an inference is a call in a search, as the 1980s counted, one machine comes to 772 million, all threads
+Top-down, where an inference is a call in a search, as the 1980s counted, one machine comes to 3.6 billion, all threads
 together, each with a task of its own. Joins of tables come to 533 million on an RTX 5090 (`--joins`). The products of bit matrices pass
 the billion many times over, by a count of inferences that nobody made.
 
