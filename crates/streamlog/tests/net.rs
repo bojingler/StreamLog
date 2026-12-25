@@ -266,6 +266,32 @@ more(Y, C, N) :- if host::text(T) = Y, string::length(T, M) then whole(C, N + M)
     assert_eq!(status, Some(0), "{told}");
 }
 
+/// The last lines of a run are shown when it ends, not when its connections are empty: here the other side
+/// reads what it was sent only after it has seen them, and would wait until the text is given up.
+#[test]
+fn the_last_lines_are_shown_before_the_connections_are_empty() {
+    let file = in_turn(
+        "net-last-lines.kl1",
+        "turn(C) :- host::receive_line(C, 0, _), once doubled(\"0123456789abcde\\n\", 20, T),
+    host::send(C, T, 50, _), down(1).
+:- proc down(+int).
+down(N) :- size ! N, if N = 0 then true else down(N - 1).
+",
+    );
+    const MUCH: usize = 16 << 20;
+    for way in WAYS {
+        let mut server = Server::start(way, &file, &["--", "1"]);
+        let mut client = server.client();
+        client.say("begin\n");
+        assert_eq!((server.line(), server.line()), ("size!1".into(), "size!0".into()), "{way:?}");
+        let mut all = String::new();
+        client.0.read_to_string(&mut all).unwrap();
+        assert_eq!(all.len(), MUCH, "{way:?}");
+        let (status, _, told) = server.end();
+        assert_eq!(status, Some(0), "{way:?}: {told}");
+    }
+}
+
 /// A run that is told to end does not wait for a side that takes nothing of what was sent to it,
 /// neither for the five seconds after which that is given up nor for ever.
 #[cfg(unix)]
@@ -286,10 +312,13 @@ fn a_run_that_is_told_to_end_does_not_wait_for_a_side_that_does_not_read() {
         let began = Instant::now();
         let id = server.child.id().to_string();
         assert!(std::process::Command::new("kill").args(["-TERM", &id]).status().unwrap().success());
-        let (status, _, told) = server.end();
+        // The end of the process, not of its output: on macOS a process that another test starts at
+        // the same moment as this one may hold the output open for as long as it lives.
+        server.child.wait().unwrap();
         let took = began.elapsed();
+        let (status, _, told) = server.end();
         assert_eq!(status, Some(4), "{way:?}: {told}");
-        assert!(took < Duration::from_secs(4), "{way:?}: {took:?}");
+        assert!(took < Duration::from_secs(4), "{way:?}: {took:?}: {told}");
         drop(deaf);
     }
 }

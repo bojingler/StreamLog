@@ -1033,6 +1033,9 @@ pub fn parallel(prog: &Program, options: &PimOptions, input: Feed<'_>, out: &dyn
             }
         }
     })();
+    // What the run said last is shown now. What follows may take long, the end of its connections
+    // most of all, and the other side of one may wait for these lines before it reads.
+    out.flush();
     if let Some(counters) = machine.counters() {
         out.diagnostic(&counters_report(&counters));
         let computed = engines.iter().map(|e| e.instances_computed()).fold(Default::default(), |a, b| a + b);
@@ -1114,4 +1117,53 @@ pub fn counters_report(c: &streamlog_pim::counters::Counters) -> String {
         out.push_str(&format!("  {what}: {}\n", rows.join(", ")));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a run did with its output: `true` for a line, `false` for a flush.
+    #[derive(Default)]
+    struct Order(RefCell<Vec<bool>>);
+
+    impl Output for Order {
+        fn line(&self, _: &str) {
+            self.0.borrow_mut().push(true);
+        }
+
+        fn diagnostic(&self, text: &str) {
+            panic!("{text}");
+        }
+
+        fn flush(&self) {
+            self.0.borrow_mut().push(false);
+        }
+    }
+
+    /// The host of a run may hold lines back until it is told that the run waits ([`Together`]). When
+    /// the run is over it is told as well, before the connections are closed: whoever is at their
+    /// other end may wait for these lines.
+    #[test]
+    fn nothing_is_held_back_when_a_run_ends() {
+        let src = ":- ext out : ch(int).\n:- proc down(+int).\n\
+                   down(N) :- out ! N, if N = 0 then true else down(N - 1).\nmain :- down(3).";
+        let prog = streamlog_syntax::load(src, streamlog_syntax::Syntax::Kl1).expect("the program is read");
+        for run in 0..300 {
+            let config = Config { workers: 1 + run % 3, ..Config::default() };
+            let options = PimOptions {
+                config,
+                trace: false,
+                device: None,
+                bulk_report: None,
+                record: None,
+                inspect: None,
+            };
+            let out = Order::default();
+            assert_eq!(parallel(&prog, &options, Feed::lines(Box::new(std::iter::empty())), &out), 0);
+            let order = out.0.take();
+            assert_eq!(order.iter().filter(|line| **line).count(), 4);
+            assert_eq!(order.last(), Some(&false), "run {run}: {order:?}");
+        }
+    }
 }
