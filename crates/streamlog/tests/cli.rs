@@ -1794,15 +1794,21 @@ main :- echo(0).
             .unwrap();
         let mut input = child.stdin.take().unwrap();
         let mut notes = std::io::BufRead::lines(std::io::BufReader::new(child.stderr.take().unwrap()));
-        // Each report is awaited before the next input is sent, so no time is measured.
+        // Each report is awaited before the next input is sent. On a slow machine the time for a look may come
+        // before the task waits again: then the run is held on the way, and the next look finds it waiting.
         for n in 0..3 {
-            let told = notes.next().unwrap().unwrap();
-            assert!(told.starts_with("streamlog: inspect after ") && told.ends_with(": 1 task(s)"), "{told}");
-            let task = notes.next().unwrap().unwrap();
-            assert_eq!(
-                task, "  task 0: receiving on the environment channel `i`, at a receive in `echo`",
-                "{options:?}"
-            );
+            loop {
+                let told = notes.next().unwrap().unwrap();
+                assert!(
+                    told.starts_with("streamlog: inspect after ") && told.ends_with(": 1 task(s)"),
+                    "{told}"
+                );
+                let task = notes.next().unwrap().unwrap();
+                if task == "  task 0: receiving on the environment channel `i`, at a receive in `echo`" {
+                    break;
+                }
+                assert!(task.starts_with("  task 0: runnable, at "), "{options:?}: {task}");
+            }
             writeln!(input, "i?{n}").unwrap();
         }
         drop(input);

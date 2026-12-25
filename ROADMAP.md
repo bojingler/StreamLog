@@ -633,7 +633,7 @@ itself, at 6.1 G a second on the 128 threads of a Threadripper under Linux and 4
 threads of an M4 Max make 3.5 G (README, *Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an
 RTX 5090 come to 533 M. Top-down, where an inference is
 a call in a search, which is what the 1980s counted, one machine passes the billion too, since `1.0.0-beta.7`: 3.6 G on the 128
-threads of the Threadripper under Windows and 1.0 G on the sixteen cores of the M4 Max, each task alone on a worker. Products of bit matrices count the inferences of the joins they
+threads of the Threadripper under Windows, 3.4 G under Linux, and 1.0 G on the sixteen cores of the M4 Max, each task alone on a worker. Products of bit matrices count the inferences of the joins they
 replace and do not make them one by one, so their number is given apart and answers neither question.
 
 ## After 1.0

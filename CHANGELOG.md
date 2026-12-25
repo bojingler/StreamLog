@@ -18,7 +18,7 @@ the commit message and in this file as it stood at that commit.
 
 The pushes `1.0.0-beta.6` and `1.0.0-beta.7` (2026-12-25) change nothing in the language: every program means what it meant.
 **The search of `once`, `if` and `all` is two and a half to five times as fast**, and a machine passes a billion logical inferences a second
-top-down as well: the M4 Max just reaches it, the Threadripper makes 3.6 billion.
+top-down as well: the M4 Max just reaches it, the Threadripper makes 3.4 to 3.6 billion.
 
 ### Changed
 
@@ -36,18 +36,18 @@ top-down as well: the M4 Max just reaches it, the Threadripper makes 3.6 billion
 **The top-down search is a machine with registers** now, in the line of Warren's abstract machine of 1983. Before, it walked over
 the goals of a clause, and each variable had a cell of sixteen bytes in the frame of its call.
 
-| Silent machines, medians | M4 Max, `beta.5` | `beta.7` | Windows, `beta.5` | `beta.7` |
-| --- | ---: | ---: | ---: | ---: |
-| Naive reverse, one worker, million inferences a second | 22.9 | 92.5 | 15.8 | 87.3 |
-| the same, every thread with a task of its own | 264 on 16 | 1,043 on 16 | 773 on 128 | 3,632 on 128 |
-| One `all` over a tree of reversals, 16 workers, seconds | 0.053 | 0.013 | 0.073 | 0.014 |
-| All boards of twelve queens, one worker, seconds | 3.27 | 1.22 | 4.45 | 1.30 |
-| the same, the best number of workers | 0.295 on 16 | 0.118 on 16 | 0.178 on 64 | 0.094 on 64 |
-| Sums of small integers, million numbers a second | 16.6 | 67.4 | 11.5 | 55.3 |
-| Sums of integers of 31 digits | 3.6 | 4.4 | 1.9 | 2.7 |
-| A tree of a million tasks, one worker, seconds | 0.466 | 0.331 | 0.738 | 0.531 |
-| the same, 16 workers | 0.120 | 0.111 | 0.192 | 0.184 |
-| A ring of 10,000 tasks, a million passes, one worker | 0.323 | 0.269 | 0.530 | 0.432 |
+| Silent machines, medians; `1.0.0-beta.5` → `1.0.0-beta.7` | M4 Max | Linux | Windows |
+| --- | ---: | ---: | ---: |
+| Naive reverse, one worker, million inferences a second | 22.9 → 92.5 | 13.1 → 65.3 | 15.8 → 87.3 |
+| the same, every thread with a task of its own | 264 → 1,043 on 16 | 767 → 3,385 on 128 | 773 → 3,632 on 128 |
+| One `all` over a tree of reversals, 16 workers, seconds | 0.053 → 0.013 | 0.077 → 0.016 | 0.073 → 0.014 |
+| All boards of twelve queens, one worker, seconds | 3.27 → 1.22 | 4.61 → 1.60 | 4.45 → 1.30 |
+| the same, the best number of workers | 0.295 → 0.118 | 0.143 → 0.078 | 0.178 → 0.094 |
+| Sums of small integers, million numbers a second | 16.6 → 67.4 | 9.8 → 47.8 | 11.5 → 55.3 |
+| Sums of integers of 31 digits | 3.6 → 4.4 | 1.8 → 2.6 | 1.9 → 2.7 |
+| A tree of a million tasks, one worker, seconds | 0.466 → 0.331 | 0.857 → 0.641 | 0.738 → 0.531 |
+| the same, 16 workers | 0.120 → 0.111 | 0.237 → 0.226 | 0.192 → 0.184 |
+| A ring of 10,000 tasks, a million passes, one worker | 0.323 → 0.269 | 0.541 → 0.451 | 0.530 → 0.432 |
 
 What `1.0.0-beta.6` changed:
 
@@ -75,8 +75,8 @@ loaded. `1.0.0-beta.6` then looked up in tables which clause fits and where its 
 - **The registers are on the stack of the worker**, so that no two workers write in one line of the cache. On 128 threads that alone
   made the difference between 2.0 and 3.6 billion inferences a second.
 
-Bulk queries take the same time as before. The naive reverse was timed twice with `1.0.0-beta.7`: 1,043 and 999 M on the M4 Max, 3,632 and
-3,679 M under Windows. Linux is still to be timed.
+Bulk queries take the same time as before. The naive reverse was timed twice with `1.0.0-beta.7`: 1,043 and 999 M on the M4 Max, 3,385 and
+3,494 M under Linux, 3,632 and 3,679 M under Windows.
 
 ## [1.0.0-beta.5] - 2026-12-25
 
