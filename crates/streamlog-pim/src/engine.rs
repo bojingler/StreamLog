@@ -170,12 +170,12 @@ pub struct Lists {
 }
 
 impl Lists {
-    /// Empties them. Whether they are small enough to be kept.
+    /// Empties them. Whether they are small enough to be kept: a search without choice points
+    /// makes a continuation for each call until the next collection.
     pub fn clear(&mut self) -> bool {
-        const FEW: usize = 1024;
         self.konts.clear();
         self.choices.clear();
-        self.konts.capacity() <= FEW && self.choices.capacity() <= FEW
+        self.konts.capacity() <= 1 << 15 && self.choices.capacity() <= 1 << 10
     }
 }
 
@@ -707,7 +707,9 @@ impl Search {
     #[inline]
     fn enter(&mut self, code: &Code, store: &mut Store, clause: &ClauseCode, args: &[TermId], then: Kont) {
         let frame = store.cells.len() as u32;
-        store.cells.reserve(clause.slots as usize);
+        if store.cells.capacity() - store.cells.len() < clause.slots as usize {
+            store.widen(clause.slots as usize);
+        }
         for a in args {
             let cell = store.arg(code, *a, then.base);
             store.cells.push(cell);

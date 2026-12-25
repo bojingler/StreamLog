@@ -596,32 +596,32 @@ None of this changes the language. In this order:
    file at once, rare deadlocks found by `streamlog test`, tests for programs that use the clock, files or
    the network, and the proofs of Theorems 4 and 5 without extra hypotheses.
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
-   work. They say what the optimizations gain, and which of them are worth doing. The M4 Max was measured
-   before the optimizations; all three are to be measured with them.
-3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.3`.
+   work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
+   first of them (README, *Speed*); each further one is timed when it is built.
+3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.4`.
 4. **The interface for hosts in Rust**, settled and then frozen with `1.0.0`.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
 from 0.2, 0.3 and 0.4 by the owner's decisions:
 
-- *The extension of a predicate.* Built, and to be timed on each machine: new rows are merged into the sorted
+- *The extension of a predicate.* Built and timed: new rows are merged into the sorted
   relation, a relation may have as many rows as 32-bit numbers can place, and large tables are read, sorted and
   coded on several threads.
-- *`xpu`.* Built, and to be timed on each machine: what a round or a batch costs on each member by its
+- *`xpu`.* Built and timed: what a round or a batch costs on each member by its
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
   without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Several GPUs
-  on one closure: they share the products of bit matrices, and to be timed; joins stay on one GPU.
-- *`cores`.* Built, and to be timed on each machine: buffers whose memory is used again, large pages on
-  Linux, and steps cut by their work, on as many threads as they are worth.
-- *Batches.* Built, and to be timed on each machine: the extensions of the load and the answers of a batch stay
-  in codes until the task that asked reads them.
-- *Dense relations as bit matrices.* Built, and to be timed on each machine: products that go from bit to bit and
+  on one closure: they share the products of bit matrices; joins stay on one GPU.
+- *`cores`.* Built and timed: buffers whose memory is used again, large pages on Linux, and steps cut by their work, on as many threads as they are worth.
+- *Batches.* Built and timed: the extensions of the load and the answers of a batch stay in codes until the
+  task that asked reads them, and an answer that ascends already is not sorted.
+- *Dense relations as bit matrices.* Built and timed: products that go from bit to bit and
   end when a row is full, and that `xpu` places by what they took so far; and a closure that begins with
   joins and goes over to matrices of up to 65,536 constants between two rounds, also where the atoms of its
-  rules have constants, tests or more columns, and for the same generation. Still to do: predicates that call
+  rules have constants, tests or more columns, and for the same generation; and rounds computed row by row
+  where the relations multiplied have few pairs. Still to do: predicates that call
   each other, as in a component of two binary predicates.
-- *The parallel runtime.* Built, and to be timed on each machine: the hand-over of parts on up to 128 workers, a
+- *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
   apart without a check for their new variables.

@@ -24,6 +24,7 @@
 //! trail like a binding (see `mark`).
 
 use crate::code::{CTerm, Code, Part, Pattern, TermId};
+use crate::lanes;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -122,6 +123,19 @@ pub fn room(cells: &mut Vec<Cell>, slots: u32) {
     }
 }
 
+/// The room of so many cells is large: a worker keeps one such room for the next search that needs
+/// it ([`lanes::keep_room`]).
+pub const LARGE: usize = 1 << 10;
+
+/// A room of a store is given to the worker when the store ends.
+impl Drop for Store {
+    fn drop(&mut self) {
+        if self.cells.capacity() >= LARGE {
+            lanes::keep_room(&mut self.cells);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub cells: Vec<Cell>,
@@ -192,12 +206,22 @@ fn undo(cells: &mut [Cell], entry: u64) {
 }
 
 impl Store {
-    /// A store of these cells, with an empty trail.
-    pub fn with_cells(cells: Vec<Cell>, trail_limit: u32) -> Store {
-        Store { cells, trail_limit, ..Store::default() }
+    /// Makes room for so many more cells.
+    #[cold]
+    pub fn widen(&mut self, slots: usize) {
+        if self.cells.capacity() >= LARGE {
+            lanes::take_room(&mut self.cells);
+        }
+        self.cells.reserve(slots);
     }
 
-    /// A new frame of `n` unbound cells; returns its base.
+    /// A store of these cells, with an empty trail.
+    pub fn with_cells(cells: Vec<Cell>, trail_limit: u32) -> Store {
+        let mut store = Store::default();
+        (store.cells, store.trail_limit) = (cells, trail_limit);
+        store
+    }
+
     /// Forgets everything in it.
     pub fn clear(&mut self) {
         self.cells.clear();
@@ -212,6 +236,7 @@ impl Store {
         most.max(self.pairs.capacity()).max(self.steps.capacity()) <= FEW
     }
 
+    /// A new frame of `n` unbound cells; returns its base.
     pub fn alloc(&mut self, n: u32) -> u32 {
         let base = self.cells.len() as u32;
         self.cells.resize(self.cells.len() + n as usize, Cell::Unbound);

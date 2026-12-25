@@ -48,6 +48,10 @@ Windows too.
   and the first columns of a relation.
 - **`xpu` lets several GPUs share a product of bit matrices**, each computing its part of the rows, where that is faster
   than on one of them.
+- **A worker keeps the memory of a large search for the next one.** A loop that made such a search in every round took it
+  from the system each time, page by page, and under Windows the workers waited for each other there. In runs beside other
+  work the naive reverse on the Threadripper under Windows went from 9.7 to 15.6 million inferences a second on one worker
+  and from 122 to 238 on 16.
 - **Under Windows a machine with more than 64 threads is used whole**: the device `cores` and the default number of
   workers. Such a machine has its threads in groups of 64 at most, and a program saw one group only, although since Windows 11
   it runs on all of them. A process that is bound to some threads of its group takes as many as it is bound to.

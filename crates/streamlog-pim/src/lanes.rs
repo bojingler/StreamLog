@@ -233,7 +233,8 @@ crate::sync::thread_local! {
 
 /// What a worker keeps for the next use instead of giving it back to the allocator: the room of
 /// ended tasks, of the store that a loop leaves for its next round, and of ended searches. All of
-/// it is empty, so nothing that a program holds lives longer for it, and there is little of it.
+/// it is empty, so nothing that a program holds lives longer for it, and there is little of it
+/// but for the room of one large search ([`keep_room`]).
 #[derive(Default)]
 struct Spare {
     // The boxes are what is kept: tasks go around in them.
@@ -245,6 +246,41 @@ struct Spare {
 
 crate::sync::thread_local! {
     static SPARE: RefCell<Spare> = RefCell::new(Spare::default());
+    /// The largest room that a store left on this thread, without a cell in it.
+    // Loom's macro takes no `const` block.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static ROOM: RefCell<Vec<store::Cell>> = RefCell::new(Vec::new());
+}
+
+/// Moves the cells into the room that was kept, if it is larger than theirs.
+///
+/// A search that calls ten thousand clauses fills megabytes, and a loop makes such a search in every
+/// round. Taken from the system each time, this memory grows by doubling and comes one page after
+/// another; under Windows the workers wait for each other there.
+pub fn take_room(cells: &mut Vec<store::Cell>) {
+    ROOM.with(|room| {
+        let room = &mut *room.borrow_mut();
+        if room.capacity() > cells.capacity() {
+            room.append(cells);
+            std::mem::swap(room, cells);
+        }
+    });
+}
+
+/// Empties the cells, and keeps their room if it is larger than what is kept, and not larger than a
+/// search needs before it gives back what it cannot reach.
+pub fn keep_room(cells: &mut Vec<store::Cell>) {
+    const MOST: usize = 1 << 18;
+    cells.clear();
+    if cells.capacity() <= MOST {
+        // A thread that ends keeps nothing more.
+        let _ = ROOM.try_with(|room| {
+            let room = &mut *room.borrow_mut();
+            if cells.capacity() > room.capacity() {
+                std::mem::swap(room, cells);
+            }
+        });
+    }
 }
 
 /// How many ended tasks a worker keeps.
@@ -278,6 +314,9 @@ pub fn with_cells<T>(f: impl FnOnce(&mut Vec<store::Cell>) -> T) -> T {
     SPARE.with(|spare| {
         let cells = &mut spare.borrow_mut().cells;
         let result = f(cells);
+        if cells.capacity() >= store::LARGE {
+            keep_room(cells);
+        }
         cells.clear();
         result
     })
@@ -437,6 +476,44 @@ mod tests {
         with_cells(|cells| assert!(cells.is_empty()));
         let mut lists = Lists::default();
         assert!(lists.clear());
+    }
+
+    /// The room of a large store serves the next one that grows, which keeps its cells; what the first
+    /// one held is released when it ends, and a room that no search needs goes back to the allocator.
+    #[test]
+    fn the_room_of_a_large_search_serves_the_next() {
+        let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
+        let mut store = store::Store::default();
+        store.cells = Vec::with_capacity(50_000);
+        store.cells.push(store::Cell::of(Term::Set(held.clone())));
+        let room = store.cells.as_ptr();
+        drop(store);
+        assert_eq!(std::sync::Arc::strong_count(&held), 1);
+
+        // A small one leaves it alone.
+        let mut small = store::Store::with_cells(vec![store::Cell::Int(7)], 0);
+        small.widen(100);
+        assert_ne!(small.cells.as_ptr(), room);
+        let mut next = store::Store::with_cells(Vec::with_capacity(store::LARGE), 0);
+        next.cells.extend((0..store::LARGE as i64).map(store::Cell::Int));
+        next.widen(5);
+        assert_eq!(next.cells.as_ptr(), room);
+        assert_eq!(next.cells.len(), store::LARGE);
+        assert!(
+            next.cells.iter().enumerate().all(|(i, c)| matches!(c, store::Cell::Int(n) if *n == i as i64))
+        );
+        // It is lent to one at a time.
+        let mut other = store::Store::with_cells(Vec::with_capacity(store::LARGE), 0);
+        other.widen(store::LARGE + 1);
+        assert_ne!(other.cells.as_ptr(), room);
+        drop(next);
+        drop(other);
+        assert_eq!(ROOM.with(|room| room.borrow().capacity()), 50_000, "the larger one is kept");
+        // The cells that a loop leaves for its next round are kept in the same way.
+        with_cells(|cells| *cells = Vec::with_capacity(60_000));
+        assert_eq!(ROOM.with(|room| room.borrow().capacity()), 60_000);
+        drop(store::Store::with_cells(Vec::with_capacity((1 << 18) + 1), 0));
+        assert_eq!(ROOM.with(|room| room.borrow().capacity()), 60_000);
     }
 
     /// F2 across the queues: whatever the worker, every other queue is served first again and
