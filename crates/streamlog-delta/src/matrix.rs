@@ -27,6 +27,8 @@ pub(crate) struct Bits {
 
 /// `f` on some rows at a time of a matrix, of another one, and of what there is for each row, on
 /// as many threads as it is worth to look at so many elements. `f` gets the place of the first row.
+/// A few rows may hold most of the bits, so there are more parts than threads: with as many parts as
+/// threads, 5 of 32 were at work on average in a graph of friendships.
 fn by_rows<T: Send>(
     a: &mut Bits,
     b: Option<&mut Bits>,
@@ -34,7 +36,7 @@ fn by_rows<T: Send>(
     elements: usize,
     f: impl Fn(usize, &mut [u32], &mut [u32], &mut [T]) + Sync,
 ) {
-    let rows = a.n.div_ceil(parts_for(elements / ELEMENTS)).max(1);
+    let rows = a.n.div_ceil(uneven_parts_for(elements / ELEMENTS)).max(1);
     let size = rows * a.w.max(1);
     let mut others = b.map(|b| b.data.chunks_mut(size));
     let parts = a.data.chunks_mut(size).zip(each.chunks_mut(rows)).enumerate();
@@ -394,7 +396,7 @@ impl Sum {
     /// The rows that a join finds which meets the pair `(i, j)` `left[i] · right[j]` times, over all bits.
     pub fn joined(&self, left: &[u64], right: &[u64]) -> u64 {
         let ones = self.counts.iter().sum::<u64>() as usize;
-        let rows = self.bits.n.div_ceil(parts_for(ones)).max(1);
+        let rows = self.bits.n.div_ceil(uneven_parts_for(ones)).max(1);
         let sums = at_once(left.chunks(rows).enumerate(), |(k, left)| {
             let of = |i: usize| self.places(i).map(|j| right[j]).sum::<u64>();
             left.iter().enumerate().filter(|(_, l)| **l > 0).map(|(i, l)| l * of(k * rows + i)).sum::<u64>()
@@ -558,7 +560,7 @@ impl Loops {
         let n = new.bits.n;
         // `f` of each part of `0..items`, which have about `looked` bits to look at.
         let sum = |items: usize, looked: usize, f: &(dyn Fn(usize) -> u64 + Sync)| -> u64 {
-            let size = items.div_ceil(parts_for(looked)).max(1);
+            let size = items.div_ceil(uneven_parts_for(looked)).max(1);
             let parts = (0..items).step_by(size).map(|from| from..items.min(from + size));
             at_once(parts, |part| part.map(f).sum::<u64>()).into_iter().sum()
         };

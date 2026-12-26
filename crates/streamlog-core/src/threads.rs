@@ -40,7 +40,9 @@ pub fn pool() -> Option<Arc<dyn Pool>> {
 const PART: usize = 1 << 15;
 
 /// The most threads. The work is reading memory, and more of them wait for it rather than for a
-/// core.
+/// core: on a Threadripper of 64 cores four threads read 160 GB a second and all of them 184, and to
+/// load ten million rows took as long with 32 threads as with 128, which used almost four times the
+/// processors' time (2026-12-26).
 const THREADS: usize = 32;
 
 /// The parts that so many items are worth cutting into.

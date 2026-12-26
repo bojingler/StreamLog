@@ -619,8 +619,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
   apart without a check for their new variables. Since `1.0.0-beta.6` the search is a machine with registers, and since
   `1.0.0-beta.7` it waits less for its data: on one worker 2.7 to 5.5 times as fast.
-- *The tune-in at startup* (*Decided*, item 37), last: it sets the scheduler's basic routing parameters from
-  what each machine has and measures.
+- *The tune-in* (*Decided*, item 37). Built and timed: `xpu` measures the devices of a machine when it first has enough work for them, and
+  learns from its own work after that. Nothing else is measured, since timed runs found no gain in it.
 
 Then the measurements that are published: where a GPU pays, from timed runs on public graphs and fact sets
 beside the numbers of the engines people know, and the gigalips.
@@ -880,10 +880,15 @@ user and, where it reached the language, by specification v0.11:
     kept its fixed order for dense rounds, the GPU first, until the optimizations of the beta period; now it
     learns the place from the products themselves. The number of
     CPUs, GPUs and NPUs (the Neural Engine) varies from machine to machine, so the runtime
-    will tune in at startup: it measures the engines it finds and decides the basic routing
-    parameters of the scheduler from that, such as the size from which dense rounds go to a
-    GPU and which members of `xpu` take which batches. This is the last of the optimizations
-    of the beta period (item 44); it was first placed after 1.0.
+    was to tune in at startup: to measure the engines it finds and to decide the basic routing
+    parameters of the scheduler from that. **Closed by the owner on 2026-12-26 with what was built**, which
+    differs from that in three points. `xpu` measures when it first has a large piece of work, not at startup,
+    since that takes 0.1 to 0.5 s and a small program a hundredth of a second; the result is not kept
+    between runs. Only `xpu` measures: the default, `cores`, has nothing to choose. And some numbers stay fixed for all machines: the
+    size up to which `xpu` leaves a relation to the cores, the size and the wait of a batch, the costs by which a recursion is evaluated by
+    matrices or for each value, and at most 32 threads for loading and for the steps beside the products of matrices. The last was timed on
+    the Linux machine with 8 to 128 threads: 32 is within a tenth of the best everywhere, once uneven steps are cut
+    into small parts (`1.0.0-beta.10`). The bandwidth of the memory is not measured either: four threads come close to it there.
 38. **All proofs before 0.4.0**, decided by the owner on 2026-12-18: the release `0.4.0`
     waits until the process layer is proved for v0.13 as well. First Corollary 1.1 for
     every execution (the lifting, `0.3.29`); then Lemma 11 and Theorems 1 to 3 with ends,

@@ -46,6 +46,10 @@ the commit message and in this file as it stood at that commit.
 
 ### Faster
 
+- **Recursions over uneven graphs, by bit matrices** (`1.0.0-beta.10`). Some steps gave each thread as many rows as the others, although a few rows
+  may hold most of the pairs; then most threads waited for one. Now they are cut into many small parts. Timed on the Linux machine with 128
+  threads (2026-12-26, medians of five, old and new in turn), the same generation over `brightkite-down` takes 0.41 s instead of 0.92, over
+  `fe_sphere` 0.23 instead of 0.29; four other questions take about the same time as before.
 - **`streamlog query` computes no relation in advance.** Only the bulk queries of processes read `ext(p)`, and a query has none, but the
   program was compiled as if it had. Now it does not wait for them.
 
