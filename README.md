@@ -93,7 +93,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.11`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.12`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
@@ -106,6 +106,8 @@ specification are proved in Lean for v0.13, under the standing hypotheses of §4
 A beta is not meant for production use. `1.0.0` follows when a beta has gone through
 its period without an erratum and without a change of meaning ([`ROADMAP.md`](ROADMAP.md)). If you
 come from an alpha version, [`CHANGELOG.md`](CHANGELOG.md) lists what a program may have to change.
+
+**Something wrong, missing or unclear?** Please say so: [*Reporting and asking*](#reporting-and-asking).
 
 | Part | State |
 | --- | --- |
@@ -593,6 +595,17 @@ shows its stated trace on both machines (`cargo test -p streamlog --test skills`
 host program of the embedding skill is built and linted with the workspace. They change in
 the same commit as what they describe.
 
+## Reporting and asking
+
+The beta is there to find out what is wrong or missing, and you need no fix and no analysis to help:
+
+- **A crash, a wrong answer, a mistake in a text**, or something awkward in `streamlog-host`: open an
+  [issue](https://github.com/bojingler/StreamLog/issues/new/choose).
+- **A question or an idea**: write in the [discussions](https://github.com/bojingler/StreamLog/discussions).
+- **A problem that somebody could use against somebody else**: report it in private, as [`SECURITY.md`](SECURITY.md) says.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says what makes a report useful, and what to know before you send code.
+
 ## Layout
 
 | Path | Contents |
@@ -624,7 +637,9 @@ the same commit as what they describe.
 | `.claude/skills/` | Claude Code skills for developers of StreamLog applications; `.claude/.claude-plugin/` makes them the plugin `streamlog` |
 | `.claude-plugin/` | The plugin marketplace of this repository |
 | `.github/workflows/` | Continuous integration on Linux, macOS and Windows, and the build of release binaries |
-| `SECURITY.md` | How to report a security problem, and what counts as one |
+| `.github/ISSUE_TEMPLATE/` | The forms for a new issue |
+| `CONTRIBUTING.md` | Where to report, ask and propose something, and what a change to the code has to keep |
+| `SECURITY.md` | What to report in private and how, and what a StreamLog program can do |
 | `THIRD-PARTY-NOTICES.txt` | The software of others that StreamLog uses, and what of it is in a build |
 
 ## Lineage

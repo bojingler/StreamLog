@@ -693,7 +693,7 @@ pub fn reference(prog: &Program, options: &RunOptions, input: Feed<'_>, out: &dy
     }
     match result {
         Err(why) => {
-            out.diagnostic(&format!("streamlog: internal error: {why}\n"));
+            out.diagnostic(&format!("streamlog: internal error: {why}\n{}", crate::please_report()));
             EX_INTERNAL
         }
         Ok((_, End::Halted(outcome))) => {
@@ -1046,7 +1046,7 @@ pub fn parallel(program: &Hosted, options: &PimOptions, input: Feed<'_>, out: &d
             }
             Event::Stopped(why) => {
                 let why = if let Stop::Fault(why) = why { why.clone() } else { format!("{why:?}") };
-                out.diagnostic(&format!("streamlog: internal error: {why}\n"));
+                out.diagnostic(&format!("streamlog: internal error: {why}\n{}", crate::please_report()));
                 break EX_INTERNAL;
             }
             // `--inspect`: the run is held at its safe points; its tasks, and on it goes.

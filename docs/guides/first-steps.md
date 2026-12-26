@@ -456,4 +456,7 @@ Then take [`money.kl1`](../../examples/money.kl1) (SEND + MORE = MONEY),
 question name a port that must be on the way. Put a second ferry from `alva` to `brim` into
 the table, with other minutes, and see what each program makes of it.
 
+**Stuck, or something here is wrong?** [Ask](https://github.com/bojingler/StreamLog/discussions/categories/q-a), or
+[report it](https://github.com/bojingler/StreamLog/issues/new/choose). A place that you had to read twice is worth a line too.
+
 Next: [part 2, tasks](first-steps-tasks.md).

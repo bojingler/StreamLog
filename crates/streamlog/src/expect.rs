@@ -39,7 +39,7 @@ use streamlog_host::inside;
 use streamlog_pim::{Config, Policy};
 use streamlog_psi::account::{numbered, schedule_lines};
 use streamlog_psi::{Exploration, Machine, Schedule, World, every_run_in};
-use streamlog_syntax::{Syntax, has_initial_process, load_in};
+use streamlog_syntax::{Disk, Files, Syntax, has_initial_process, load_with};
 
 pub struct Options {
     pub paths: Vec<String>,
@@ -240,8 +240,13 @@ fn unread(src: &str, runs: bool) -> Vec<(usize, String)> {
 
 /// A program read, elaborated and checked, or the messages that reject it. Its include
 /// lines are relative to its file.
-fn checked(name: &str, src: &str, syntax: Syntax) -> Result<Program, Vec<String>> {
-    let (mut prog, _) = load_in(src, syntax, Some(Path::new(name)))
+fn checked(
+    name: &str,
+    src: &str,
+    syntax: Syntax,
+    disk: &mut (dyn Files + Send),
+) -> Result<Program, Vec<String>> {
+    let (mut prog, ..) = load_with(src, syntax, Some(Path::new(name)), None, disk)
         .map_err(|diags| diags.iter().map(|d| d.located(name)).collect::<Vec<_>>())?;
     let sources = prog.sources.clone();
     elaborate(&mut prog).map_err(|errors| {
@@ -254,7 +259,7 @@ fn checked(name: &str, src: &str, syntax: Syntax) -> Result<Program, Vec<String>
 }
 
 pub fn test(options: &Options) -> ExitCode {
-    let results = match test_files(options, &mut |result| {
+    let results = match test_files(options, &mut Disk, &mut |result| {
         for line in &result.lines {
             println!("{line}");
         }
@@ -273,9 +278,11 @@ pub fn test(options: &Options) -> ExitCode {
 }
 
 /// Tests the files of `options`, handing each result to `each` as soon as it is known, and
-/// gives them all; or the status and the reason why nothing could be tested.
+/// gives them all; or the status and the reason why nothing could be tested. The programs, and the files that they name,
+/// are read by `disk`.
 pub fn test_files(
     options: &Options,
+    disk: &mut (dyn Files + Send),
     each: &mut dyn FnMut(&FileResult) -> bool,
 ) -> Result<Vec<FileResult>, (u8, String)> {
     let mut files = Vec::new();
@@ -289,7 +296,7 @@ pub fn test_files(
     }
     let mut results = Vec::new();
     for file in &files {
-        let result = one(file, options);
+        let result = one(file, options, disk);
         let go_on = each(&result);
         results.push(result);
         if !go_on {
@@ -301,10 +308,10 @@ pub fn test_files(
 
 /// Tests one file. A file without an initial process is a file for others to include, and
 /// is checked as part of the files that include it.
-fn one(file: &Path, options: &Options) -> FileResult {
+fn one(file: &Path, options: &Options, disk: &mut (dyn Files + Send)) -> FileResult {
     let name = file.display().to_string();
     let mut lines = Vec::new();
-    let verdict = match streamlog_syntax::read_source(file) {
+    let verdict = match disk.source(file) {
         Err(e) => {
             lines.push(format!("FAIL {name}: {e}"));
             Verdict::Failed
@@ -318,7 +325,7 @@ fn one(file: &Path, options: &Options) -> FileResult {
                 lines.extend(unread.iter().map(|(line, why)| format!("  {name}:{line}: {why}")));
                 Verdict::Failed
             } else if runs {
-                judge(&name, &src, syntax, options, &mut lines)
+                judge(&name, &src, syntax, options, disk, &mut lines)
             } else {
                 lines.push(format!("skip {name} (no initial process: a file to include)"));
                 Verdict::Skipped
@@ -449,9 +456,16 @@ fn explored(prog: &Program, expected: &Expected<'_>, options: &Options) -> Resul
 }
 
 /// Tests the program of one file.
-fn judge(name: &str, src: &str, syntax: Syntax, options: &Options, report: &mut Vec<String>) -> Verdict {
+fn judge(
+    name: &str,
+    src: &str,
+    syntax: Syntax,
+    options: &Options,
+    disk: &mut (dyn Files + Send),
+    report: &mut Vec<String>,
+) -> Verdict {
     let expected_errors = directives(src, "expect-error");
-    let prog = checked(name, src, syntax);
+    let prog = checked(name, src, syntax, disk);
     if !expected_errors.is_empty() {
         return match prog {
             Ok(_) => {

@@ -16,11 +16,38 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.11` (2026-12-26)
+### `1.0.0-beta.12` (2026-12-26)
 
-**StreamLog is on crates.io.** Nothing changes in the language, and nothing in how programs run.
+**A fault in the workspace server is mended, and it is easier to report one.** Nothing changes in the language, and nothing in how programs run.
+
+#### Security
+
+- **`streamlog mcp` read tables from outside its directory.** The server is to read and write inside the directory it is started for, and nowhere else.
+  That held for the programs and for what they include, but a table of a program (`from "../other/file.tsv"`, an absolute path, or a link)
+  was read from wherever the user of the server may read, since `0.3.0`. The tool `test` did not hold to the directory what its programs
+  include either, since `0.2.0`. Rows read in that way could reach the assistant that uses the server, if it loaded a program with such a line.
+  Now every file of a program is read through one interface that the server answers for, whichever tool loads it. We found this while we
+  checked what `SECURITY.md` says; we know of no case where it was used. **If you use the server on programs of others, take this version**, or
+  look at their tables and include lines first. The commands of the command line are not affected: they read what a program names, as documented.
 
 #### Added
+
+- *Where to report and to ask*: `CONTRIBUTING.md`, forms for a new issue, and a section in the README. The page in the browser and the first steps
+  have the links too.
+- *A crash says where to report it*, and with which version: a panic, and an internal error (status 70).
+
+#### Changed
+
+- **`SECURITY.md` asks for less in private.** A crash with a program of your own, a wrong answer or a disagreement of the two machines is reported in
+  public, as an issue. In private: memory safety, a program that gets more than it was granted, a limit that does not hold, and a crash that a
+  stranger can cause. The page also described an older state: it now names `streamlog-host`, the four crates with `unsafe` code, the
+  default device `cores` and the libraries under Windows, and it says that a program names files that are read when it is loaded.
+
+## [1.0.0-beta.11] - 2026-12-26
+
+The sixth published beta. **StreamLog is on crates.io.** Nothing changed in the language, and nothing in how programs run.
+
+### Added
 
 - **`streamlog-host = "=1.0.0-beta.11"`** in a `Cargo.toml` is all a host in Rust needs, and **`cargo install streamlog --version 1.0.0-beta.11`** builds
   the command line. A clone is needed for neither. The pages of the crate are on [docs.rs](https://docs.rs/streamlog-host).
@@ -28,65 +55,34 @@ the commit message and in this file as it stood at that commit.
   on their page. All twelve have the same version and ask for exactly that version of each other.
 - *A build from crates.io knows its commit*: `streamlog --version` shows the one that the package was made of.
 
-#### Changed
+### Changed
 
 - *The modules of the standard library* lie in `crates/streamlog-syntax/lib/` now, inside the crate that compiles them in, and not in `lib/`. Their
   tests stay in `lib/tests/`. A program that includes a module sees no difference.
 - *`loom` is a dependency of tests alone.* The model checker stood in the list of dependencies of the runtime, for a build that only we make,
   and so in the `Cargo.lock` of every host. Now a host finds nothing there but StreamLog's own crates.
 
-## [1.0.0-beta.10] - 2026-12-26
-
-The fifth published beta, with the pushes `1.0.0-beta.8` to `1.0.0-beta.10`. **Nothing changes in the language**: every program
-means what it meant, and gives its answers in the same order. **A program in Rust can run StreamLog through one small crate**,
-`streamlog-host`, and the command line does so itself. Some recursions over uneven graphs are faster on a machine with many threads.
-
-### Added
-
-- **`streamlog-host`, the crate for hosts in Rust.** Until now a host worked with five crates that show the inside of StreamLog and change
-  with every optimization. Now there is one crate with a small interface: `Program` reads and checks a program from a file or a text, `start`
-  runs it, `Run` gives its events and takes its inputs, and `ask` gives the answers to a query. Values are made from Rust's own
-  types and turned into them, and are read and written as text and as JSON. `docs/syntax.md`, *Embedding*, has the table and the rules, and the
-  pages of the crate an example for every step.
-  - *The module `host` works in an embedded program*: `Options::serve` grants the clock, random numbers, arguments, environment
-    variables, files and addresses, each by name. What is not granted is answered with `"not allowed"`.
-  - *Any way of waiting*: a loop over the events, a wait with a limit, or a function that the run calls when there is something to read, for a host
-    with a loop of its own. Threads may share a run.
-  - *A query reads no file*: the program is asked as it was read, and its tables are shared and not read again. A file with facts and
-    rules alone, without an initial process, can be asked, and not started.
-  - From `1.0.0` on this crate follows semantic versioning; in the beta it may still change. `crates/streamlog-host/interface.txt` lists
-    all of it, and a test compares.
-
-### Changed
-
-- **The command line is such a host itself** (`1.0.0-beta.9`). `streamlog run` reads the events of a `Run` and offers its inputs to it, `streamlog
-  test` does the same with the host that a test describes, and `streamlog query` takes its answers from `Answers`. So the interface is used
-  by a real host from the start, and there is one loop that serves clock, files and network instead of two. Beyond the interface it takes what its
-  reports on standard error need (`--counters`, `--batches`, `--record`, `--inspect`, `--bulk-report`).
-  - With `--trace`, an input stands in the trace where its task took it, also with `--inputs eager`; before, it was written when the offer had
-    returned.
-  - A host is told the seed of the random numbers, and what a device that it named could not do, as an `Event::Note`.
-- **For hosts in Rust that use `streamlog-pim` and its neighbours**: these crates are the inside from now on, and nothing in them is
-  promised. The skill `streamlog-embedding` shows the new way, and a host that stays with the old one still compiles.
-
-### Faster
-
-- **Recursions over uneven graphs, by bit matrices** (`1.0.0-beta.10`). Some steps gave each thread as many rows as the others, although a few rows
-  may hold most of the pairs; then most threads waited for one. Now they are cut into many small parts. Timed on the Linux machine with 128
-  threads (2026-12-26, medians of five, old and new in turn), the same generation over `loc-Brightkite` takes 0.41 s instead of 0.92, over
-  `fe_sphere` 0.23 instead of 0.29; four other questions take about the same time as before.
-- **`streamlog query` computes no relation in advance.** Only the bulk queries of processes read `ext(p)`, and a query has none, but the
-  program was compiled as if it had. Now it does not wait for them.
-
 ### Verified
 
-- On an Apple M4 Max: 771 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`,
-  `opencl`, `ane` and `xpu`, 375 on the reference machine, every device check, and loom. On Linux with an RTX 4090: 769 tests, the cases
-  and the device checks, `cuda` and `opencl` included, and loom. Under Windows with two RTX 5090: 758 tests, the cases and the
-  device checks, `opencl`, `cuda` and `cuda:1` included, and loom. The Lean proofs have not changed since `1.0.0-beta.7`; continuous integration
-  builds them.
-- Of 36 faults that were put into the new crate and the command line on purpose, the tests find all but one, which concerns a note on standard
-  error after a slow stop.
+- On an Apple M4 Max: 772 tests, 385 conformance cases on the runtime and every device, `metal`, `ane` and `opencl` included, 375 on the
+  reference machine, every device check, and loom. On Linux with an RTX 4090: 770 tests, and the same with `cuda` and `opencl`. Under
+  Windows with two RTX 5090: 759 tests, and the same with `opencl`, `cuda` and `cuda:1`. The source of the runtime is that of
+  `1.0.0-beta.10`.
+- `cargo install streamlog` from crates.io on all three systems, and a host with `streamlog-host` from there on macOS.
+
+## [1.0.0-beta.10] - 2026-12-26
+
+The fifth published beta, with the pushes `1.0.0-beta.8` to `1.0.0-beta.10`. Nothing changed in the language.
+
+In short: a program in Rust runs StreamLog through one small crate, `streamlog-host`, with programs, runs, values, queries and the services of
+the module `host`, and the command line is such a host itself. The other crates are the inside from then on, and nothing in them is promised.
+Recursions over uneven graphs by bit matrices use the threads of a large machine better: over `loc-Brightkite` 0.41 s instead of 0.92 on 128
+threads. `streamlog query` computes no relation in advance. With `--trace`, an input stands in the trace where its task took it, also with
+`--inputs eager`.
+
+It passed with 771 tests on macOS, 769 on Linux and 758 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.10`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.10/CHANGELOG.md).
 
 ## [1.0.0-beta.7] - 2026-12-25
 

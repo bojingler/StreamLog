@@ -492,7 +492,7 @@ pub fn explain(path: &str, options: &Options) -> ExitCode {
         }
         Ok(Explained::Budget | Explained::Stopped) => unreachable!("no budget and no stop"),
         Err(why) => {
-            eprintln!("streamlog: internal error: {why}");
+            eprint!("streamlog: internal error: {why}\n{}", crate::please_report());
             ExitCode::from(crate::EX_INTERNAL)
         }
     }

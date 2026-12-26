@@ -20,7 +20,7 @@ use crate::files::{File, declared, is_declaration, load_table, module_rules, nam
 use crate::lexer::{Diag, Pos, Tok, Token, lex_all};
 use crate::lower::{is_known, lower_with_warnings};
 use crate::parser::Parser;
-use crate::{Syntax, kl1};
+use crate::{Files, Syntax, kl1};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -187,7 +187,7 @@ pub(crate) fn every_error(
     syntax: Syntax,
     path: Option<&Path>,
     asked: bool,
-    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    read_file: &mut dyn Files,
     first: Vec<Diag>,
 ) -> Vec<Diag> {
     let mut diags = Vec::new();
@@ -199,7 +199,7 @@ pub(crate) fn every_error(
         let mut data = Vec::new();
         for i in 0..files.len() {
             for k in 0..files[i].prog.items.len() {
-                if let Err(d) = load_table(&mut files, i, k, &mut data) {
+                if let Err(d) = load_table(&mut files, i, k, read_file, &mut data) {
                     diags.push(d);
                     without_rows(&mut files[i].prog.items[k]);
                 }
@@ -227,7 +227,7 @@ fn read_all(
     src: &str,
     syntax: Syntax,
     path: Option<&Path>,
-    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    read_file: &mut dyn Files,
     diags: &mut Vec<Diag>,
     lost: &mut Lost,
 ) -> (Vec<File>, Vec<Vec<Token>>) {

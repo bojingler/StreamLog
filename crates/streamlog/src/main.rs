@@ -97,9 +97,11 @@ mod test_host;
 mod write;
 
 use runs::{PimOptions, RunOptions, Stdio};
+use std::io::Write;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Once;
 use std::time::Duration;
 
 use loading::Failure;
@@ -224,7 +226,7 @@ pub(crate) fn load_source(
     query: Option<&str>,
     warn: bool,
 ) -> Result<(ManuallyDrop<Program>, Vec<String>), ExitCode> {
-    match loading::load(path, query, &mut loading::from_disk) {
+    match loading::load(path, query, &mut streamlog_syntax::Disk) {
         Ok(loaded) => {
             if warn {
                 for w in &loaded.warnings {
@@ -846,7 +848,7 @@ fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
 /// Every command runs on a stack that holds the deepest program the parsers accept
 /// (`streamlog_core::deep`).
 fn main() -> ExitCode {
-    quiet_on_broken_pipe();
+    on_panic();
     streamlog_devices::pool::for_all_work();
     streamlog_core::deep(command)
 }
@@ -854,8 +856,10 @@ fn main() -> ExitCode {
 /// A reader that closes the output early (`streamlog run p.sl | head -1`) makes the next
 /// write fail with a broken pipe, which the printing of the standard library turns into a
 /// panic. The command then ends quietly, with the status a shell reports for a process
-/// that SIGPIPE ended, 141; every other panic is reported as before.
-fn quiet_on_broken_pipe() {
+/// that SIGPIPE ended, 141. Every other panic is reported as before, and, unless it is about printing (a full disk), it
+/// is a fault of StreamLog: the first one says where to report it.
+fn on_panic() {
+    static SAID: Once = Once::new();
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let payload = info.payload();
@@ -865,11 +869,28 @@ fn quiet_on_broken_pipe() {
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .unwrap_or("");
         let broken = message.contains("Broken pipe") || message.contains("(os error 232)");
-        if message.starts_with("failed printing to") && broken {
+        let printing = message.starts_with("failed printing to");
+        if printing && broken {
             std::process::exit(141);
         }
         report(info);
+        if !printing {
+            // Not `eprint!`: it panics itself when standard error is closed.
+            SAID.call_once(|| drop(std::io::stderr().write_all(please_report().as_bytes())));
+        }
     }));
+}
+
+/// What follows the message of a fault of StreamLog itself, a panic or an internal error (status 70): where to report it,
+/// and the build it happened in.
+pub(crate) fn please_report() -> String {
+    let version = version();
+    format!(
+        "streamlog: this is a fault of StreamLog, not of your program. Please report it, with the program if you can:\n  \
+         {}/issues/new/choose\n  {}\n",
+        env!("CARGO_PKG_REPOSITORY"),
+        version.lines().next().unwrap_or_default()
+    )
 }
 
 fn command() -> ExitCode {
@@ -1020,5 +1041,47 @@ fn command() -> ExitCode {
         }
         [] => usage("no command given"),
         _ => usage("unknown command"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    /// The test runs itself again, as a process that panics.
+    #[test]
+    fn a_crash_says_where_to_report_it() {
+        const HOW: &str = "STREAMLOG_TEST_CRASH";
+        match std::env::var(HOW).as_deref() {
+            Ok("two threads") => {
+                super::on_panic();
+                let crash = || std::thread::spawn(|| panic!("made for the test")).join();
+                assert!(crash().is_err() && crash().is_err());
+                return;
+            }
+            Ok("full disk") => {
+                super::on_panic();
+                let full = "failed printing to stdout: No space left on device (os error 28)";
+                assert!(std::thread::spawn(move || panic!("{full}")).join().is_err());
+                return;
+            }
+            _ => {}
+        }
+        let stderr = |how: &str| {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::a_crash_says_where_to_report_it", "--nocapture"])
+                .env(HOW, how)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stderr).unwrap()
+        };
+        let text = stderr("two threads");
+        assert_eq!(text.matches("made for the test").count(), 2, "{text}");
+        assert_eq!(text.matches("/StreamLog/issues/new/choose").count(), 1, "said once: {text}");
+        assert!(text.contains(concat!("  streamlog ", env!("CARGO_PKG_VERSION"), " (")), "{text}");
+        let text = stderr("full disk");
+        assert!(text.contains("No space left on device"), "{text}");
+        assert!(!text.contains("/issues"), "a full disk is no fault of ours: {text}");
     }
 }

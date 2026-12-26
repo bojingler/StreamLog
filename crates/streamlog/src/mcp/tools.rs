@@ -13,7 +13,7 @@ use streamlog_core::{Printer, Program, Style, Term, expansion_to_string};
 use streamlog_pim::{Answers, Next};
 use streamlog_psi::account::schedule_lines;
 use streamlog_psi::{Exploration, Machine as Reference, Move, every_run_with};
-use streamlog_syntax::{Syntax, item_spans, module_source};
+use streamlog_syntax::{Files, Syntax, item_spans, module_source};
 
 /// What a tool returns: text for a reader, the same as data, and whether it is an error of
 /// the tool (`isError`). A call that the client cancelled gets no response
@@ -412,9 +412,7 @@ fn message(m: &Message) -> Json {
 /// Loads a program inside the workspace, or says why not, as a tool's error.
 fn load(ws: &Workspace, program: &str, query: Option<&str>) -> Result<(String, Loaded), Reply> {
     let name = ws.program_path(program).map_err(failed)?;
-    let mut read = Vec::new();
-    let mut reader = ws.reader(None, &mut read);
-    match loading::load(&name, query, &mut reader) {
+    match loading::load(&name, query, &mut ws.reader(None)) {
         Ok(loaded) => Ok((name, loaded)),
         Err(Failure::Unreadable(why)) => Err(failed(why)),
         Err(Failure::Rejected(messages, _)) => {
@@ -587,11 +585,7 @@ fn definitions(ws: &mut Workspace, a: &Args) -> Result<Reply, String> {
     let file = file_of(name);
     let source = match file.strip_prefix('<').and_then(|f| f.strip_suffix('>')) {
         Some(module) => module_source(module).map(str::to_string),
-        None => {
-            let mut read = Vec::new();
-            let mut reader = ws.reader(None, &mut read);
-            reader(std::path::Path::new(&file)).ok()
-        }
+        None => ws.reader(None).source(std::path::Path::new(&file)).ok(),
     };
     let Some(source) = source else { return Err(format!("{file} cannot be read")) };
     let syntax = if file.starts_with('<') { Syntax::Kl1 } else { Syntax::of_path(&file) };
@@ -1131,7 +1125,8 @@ fn test(ws: &mut Workspace, a: &Args, cancelled: &mut dyn FnMut() -> bool) -> Re
         ..expect::Options::default()
     };
     let mut watch = Watch { ask: cancelled, seen: false };
-    let results = expect::test_files(&options, &mut |_| !watch.check()).map_err(|(_, why)| why)?;
+    let results = expect::test_files(&options, &mut ws.reader(None), &mut |_| !watch.check())
+        .map_err(|(_, why)| why)?;
     // Cancelled between two files: no response.
     if watch.seen {
         ws.transcribe("test", &files.join(" "), "cancelled", &[]);

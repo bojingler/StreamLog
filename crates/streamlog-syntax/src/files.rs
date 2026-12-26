@@ -15,13 +15,13 @@
 //! what holds between a program and the library modules it includes (§1.1, L1 to L4;
 //! [`PUBLIC`]).
 
-use crate::Syntax;
 use crate::ast::{SInclude, SItem, SParam, SProgram};
 use crate::data::{Column, Encoding, Format, decode_owned};
 use crate::kl1::read_kl1;
 use crate::lexer::{Diag, Pos, Tok, lex_all};
 use crate::parser::{finish, read_formal};
 use crate::query::ask;
+use crate::{Files, Syntax};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -277,7 +277,7 @@ pub(crate) fn assemble(
     syntax: Syntax,
     path: Option<&Path>,
     query: Option<&str>,
-    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    read_file: &mut dyn Files,
     keep: Option<&mut Option<Parsed>>,
 ) -> Result<(SProgram, Vec<String>, Vec<String>), Vec<Diag>> {
     let root = read(src, syntax, 0).map_err(|d| vec![d])?;
@@ -299,7 +299,7 @@ pub(crate) fn assemble(
     };
     let mut names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
     // The files tables are read from come after the program's own, in the list of names.
-    let data = load_tables(&mut files).map_err(|d| vec![named(d, &names)])?;
+    let data = load_tables(&mut files, read_file).map_err(|d| vec![named(d, &names)])?;
     names.extend(data);
     if let Some(keep) = keep {
         *keep = Some(Parsed::of(&files, &names));
@@ -386,7 +386,7 @@ pub(crate) fn resolve(
     target: &SInclude,
     pos: Pos,
     dir: Option<&Path>,
-    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    read_file: &mut dyn Files,
 ) -> Result<Included, Diag> {
     match target {
         SInclude::Module(module) => {
@@ -421,7 +421,7 @@ pub(crate) fn resolve(
             let cannot =
                 |e| Diag::at(pos, format!("cannot read the included file `{}`: {e}", full.display()));
             let canonical = std::fs::canonicalize(&full).map_err(cannot)?;
-            let src = read_file(&full).map_err(cannot)?;
+            let src = read_file.source(&full).map_err(cannot)?;
             Ok(Included {
                 key: canonical.display().to_string(),
                 name: full.display().to_string(),
@@ -438,7 +438,7 @@ fn visit(
     i: usize,
     files: &mut Vec<File>,
     seen: &mut BTreeMap<String, usize>,
-    read_file: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    read_file: &mut dyn Files,
 ) -> Result<(), Diag> {
     let includes = files[i].prog.includes.clone();
     for (target, pos) in includes {
@@ -482,18 +482,24 @@ fn declaration(item: &SItem) -> Option<SItem> {
 /// files*), relative to the directory of the declaring file, when the program is loaded.
 /// Each data file gets an index after the program's files, so that a message about one of
 /// its cells names it; the names of the data files, in that order.
-fn load_tables(files: &mut [File]) -> Result<Vec<String>, Diag> {
+fn load_tables(files: &mut [File], read_file: &mut dyn Files) -> Result<Vec<String>, Diag> {
     let mut data = Vec::new();
     for i in 0..files.len() {
         for k in 0..files[i].prog.items.len() {
-            load_table(files, i, k, &mut data)?;
+            load_table(files, i, k, read_file, &mut data)?;
         }
     }
     Ok(data)
 }
 
 /// Reads the rows of item `k` of file `i`, if it is a table with a file, whose name is added to `data`.
-pub(crate) fn load_table(files: &mut [File], i: usize, k: usize, data: &mut Vec<String>) -> Result<(), Diag> {
+pub(crate) fn load_table(
+    files: &mut [File],
+    i: usize,
+    k: usize,
+    read_file: &mut dyn Files,
+    data: &mut Vec<String>,
+) -> Result<(), Diag> {
     let SItem::Table { name, params, source: Some(source), .. } = &files[i].prog.items[k] else {
         return Ok(());
     };
@@ -546,7 +552,8 @@ pub(crate) fn load_table(files: &mut [File], i: usize, k: usize, data: &mut Vec<
         None => None,
     };
     let full = dir.join(&source.path);
-    let bytes = std::fs::read(&full)
+    let bytes = read_file
+        .table(&full)
         .map_err(|e| Diag::at(source.pos, format!("cannot read the table file `{}`: {e}", full.display())))?;
     let Ok(file) = u32::try_from(files.len() + data.len()) else {
         return Err(Diag::at(source.pos, "a program is read from at most 2³² files"));

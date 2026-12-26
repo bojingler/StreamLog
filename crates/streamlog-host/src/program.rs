@@ -65,7 +65,8 @@ impl Program {
         let name = path.to_str().ok_or_else(|| {
             Error::Unreadable(format!("{}: the name of the file is not UTF-8", path.display()))
         })?;
-        let text = loading::from_disk(path).map_err(|e| Error::Unreadable(format!("{name}: {e}")))?;
+        let text =
+            streamlog_syntax::read_source(path).map_err(|e| Error::Unreadable(format!("{name}: {e}")))?;
         Program::read_from(name, &text, streamlog_syntax::Syntax::of_path(name), Some(path))
     }
 

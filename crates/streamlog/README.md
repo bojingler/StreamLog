@@ -37,5 +37,9 @@ In a file `reach.kl1`:
 This is a beta. The language is closed: a program that this version accepts is accepted by every later one, and means
 the same.
 
+Something wrong, missing or unclear? Please
+[say so](https://github.com/bojingler/StreamLog/issues/new/choose), or
+[ask](https://github.com/bojingler/StreamLog/discussions).
+
 To learn it: [first steps](https://github.com/bojingler/StreamLog/blob/main/docs/guides/first-steps.md). To run
 programs from Rust: [`streamlog-host`](https://crates.io/crates/streamlog-host).

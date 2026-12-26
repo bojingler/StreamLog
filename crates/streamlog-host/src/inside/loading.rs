@@ -2,17 +2,16 @@
 //! parse, check and elaborate, with the messages as data (docs/syntax.md, *Diagnostics*).
 //! The command line prints them; the server returns them.
 //!
-//! Every file is read through a closure, the root as well as each file an include line
-//! leads to, so that the server can keep reads inside its directory, give the text of a
-//! file being edited from memory, and note what it read.
+//! Every file is read through [`Files`]: the root, each file that an include line leads to, and those of the tables. So
+//! the server can keep reads inside its directory, give the text of a file being edited from memory, and note what it read.
 
 use std::io;
 use std::path::Path;
 use streamlog_check::elaborate;
 use streamlog_core::Program;
 use streamlog_syntax::{
-    Diag, LoadedWith, Parsed, QUERY_FILE, Syntax, excerpt, has_initial_process, load_keeping, load_with,
-    module_source,
+    Diag, Disk, Files, LoadedWith, Parsed, QUERY_FILE, Syntax, excerpt, has_initial_process, load_keeping,
+    load_with, module_source,
 };
 
 /// A message about a program: where it stands, its text, and the line of the source.
@@ -59,17 +58,12 @@ pub enum Failure {
     Rejected(Vec<Message>, Vec<Message>),
 }
 
-/// How files are read: the command line reads them from the disk ([`from_disk`]); the
+/// How files are read: the command line reads them from the disk ([`Disk`]); the
 /// server keeps reads inside its directory and notes them.
-pub type Reader<'r> = dyn FnMut(&Path) -> io::Result<String> + Send + 'r;
+pub type Reader<'r> = dyn Files + Send + 'r;
 
 /// The text of a file of the program by the name a message gives it.
-fn source_of(
-    file: &str,
-    root: &str,
-    query: Option<&str>,
-    read: &mut dyn FnMut(&Path) -> io::Result<String>,
-) -> Option<String> {
+fn source_of(file: &str, root: &str, query: Option<&str>, read: &mut dyn Files) -> Option<String> {
     if file.is_empty() {
         Some(root.to_string())
     } else if file == QUERY_FILE {
@@ -77,14 +71,14 @@ fn source_of(
     } else if let Some(module) = file.strip_prefix('<').and_then(|f| f.strip_suffix('>')) {
         module_source(module).map(str::to_string)
     } else {
-        read(Path::new(file)).ok()
+        read.source(Path::new(file)).ok()
     }
 }
 
 /// Loads, checks and elaborates the program whose root file is `path`, asked `query` if
 /// there is one; every file is read with `read`.
 pub fn load(path: &str, query: Option<&str>, read: &mut Reader<'_>) -> Result<Loaded, Failure> {
-    let src = read(Path::new(path)).map_err(|e| Failure::Unreadable(format!("{path}: {e}")))?;
+    let src = read.source(Path::new(path)).map_err(|e| Failure::Unreadable(format!("{path}: {e}")))?;
     let loaded = load_with(&src, Syntax::of_path(path), Some(Path::new(path)), query, read);
     checked(loaded, path, &src, query, read)
 }
@@ -106,17 +100,29 @@ pub fn load_text(
         Syntax::Kl1 => "\nmain :- true.\n",
     };
     let text = format!("{src}{main}");
-    let loaded = load_keeping(&text, syntax, at, None, &mut from_disk, Some(&mut kept));
-    let loaded = checked(loaded, name, src, None, &mut from_disk)?;
+    let loaded = load_keeping(&text, syntax, at, None, &mut Disk, Some(&mut kept));
+    let loaded = checked(loaded, name, src, None, &mut Disk)?;
     Ok((loaded, kept.expect("a program that was read has its files")))
+}
+
+/// Reads nothing.
+struct NoFiles;
+
+impl Files for NoFiles {
+    fn source(&mut self, _: &Path) -> io::Result<String> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    fn table(&mut self, _: &Path) -> io::Result<Vec<u8>> {
+        Err(io::ErrorKind::NotFound.into())
+    }
 }
 
 /// The `program` that was read from these files, asked a query: its own tables serve, and nothing is
 /// read.
 pub fn ask(program: &Program, parsed: &Parsed, query: &str) -> Result<Loaded, Failure> {
     // Every message is about the query: the program has none.
-    let mut none = |_: &Path| Err(io::ErrorKind::NotFound.into());
-    let mut loaded = checked(parsed.ask(query), "", "", Some(query), &mut none)?;
+    let mut loaded = checked(parsed.ask(query), "", "", Some(query), &mut NoFiles)?;
     for (name, rows) in &program.tables {
         loaded.program.tables.insert(name.clone(), rows.clone());
     }
@@ -131,7 +137,7 @@ fn checked(
     query: Option<&str>,
     read: &mut Reader<'_>,
 ) -> Result<Loaded, Failure> {
-    let message = |d: &Diag, read: &mut dyn FnMut(&Path) -> io::Result<String>| {
+    let message = |d: &Diag, read: &mut dyn Files| {
         let file = d.file.clone().unwrap_or_default();
         let source = d.pos.and_then(|pos| excerpt(&source_of(&file, src, query, read)?, pos.line, pos.col));
         Message {
@@ -175,9 +181,4 @@ fn checked(
         return Err(Failure::Rejected(messages, warnings));
     }
     Ok(Loaded { program, vars, warnings })
-}
-
-/// Reads a file from the file system: what the command line does.
-pub fn from_disk(path: &Path) -> io::Result<String> {
-    streamlog_syntax::read_source(path)
 }

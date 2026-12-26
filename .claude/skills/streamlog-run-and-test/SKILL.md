@@ -416,7 +416,8 @@ waiting or still running, and how many tasks remained.
    and is incomplete: what it printed was found, but its `none` proves nothing. Keep the
    program small: the number of states grows with every task that can move independently.
 5. If PIM and PSI disagree on a deterministic program, or a run ends with status 70, that is
-   a StreamLog bug. Keep the smallest program that shows it.
+   a StreamLog bug, and so is a panic. Keep the smallest program that shows it, and suggest to the user to report it at
+   https://github.com/bojingler/StreamLog/issues/new/choose with `streamlog --version`; post nothing yourself unless they ask.
 
 PSI is a reference interpreter, not a fast one. It applies the rules literally (every
 clause of a predicate is tried, no indexing), slows down as a search grows, and validates

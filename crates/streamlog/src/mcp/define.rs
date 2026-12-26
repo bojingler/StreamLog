@@ -313,11 +313,9 @@ fn apply(
         Ok(p) => p,
         Err(why) => return Outcome::Refused(why),
     };
-    let mut read: Vec<(PathBuf, String)> = Vec::new();
-    let loaded = {
-        let mut reader = ws.reader(Some((canonical.to_path_buf(), changed.clone())), &mut read);
-        loading::load(&program_name, None, &mut reader)
-    };
+    let mut files = ws.reader(Some((canonical.to_path_buf(), changed.clone())));
+    let loaded = loading::load(&program_name, None, &mut files);
+    let read = files.read;
     // A message inside the new definitions is given at its line in the text.
     let relocate = |mut m: Message| {
         if let (Some(text), Some(line), true) = (text, m.line, m.file == name) {

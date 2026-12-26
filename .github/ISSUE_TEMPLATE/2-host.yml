@@ -1,0 +1,33 @@
+name: The interface for hosts in Rust
+description: Something is missing, awkward or surprising in streamlog-host
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        With `1.0.0` the interface of `streamlog-host` is frozen. Until then your opinion can still change it.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What did you want to do?
+      description: A sentence or two about your program helps more than a proposal.
+    validations:
+      required: true
+  - type: textarea
+    id: way
+    attributes:
+      label: What did you find instead?
+      description: What was missing, awkward or surprising. How you got around it, if you did.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Some code
+      description: As it is now, or as you would like to write it.
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: The version of streamlog-host
+      placeholder: 1.0.0-beta.N

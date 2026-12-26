@@ -100,7 +100,7 @@ pub fn explore(path: &str, options: &Options) -> ExitCode {
     let runs = match every_run(&machine, machine.initial(), &inputs, &exploration) {
         Ok(runs) => runs,
         Err(why) => {
-            eprintln!("streamlog: internal error: {why}");
+            eprint!("streamlog: internal error: {why}\n{}", crate::please_report());
             return ExitCode::from(EX_INTERNAL);
         }
     };

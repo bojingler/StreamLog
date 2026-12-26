@@ -43,7 +43,7 @@ The steps are always the same:
 | `Waiting` | nothing moves without an input | `run.offer("line", value)?`, or `run.stop()` when there are no more |
 | `Halted(Outcome::Completed)` | `✓`: no task remains | done; there were errors if any `Error` came |
 | `Halted(Outcome::Deadlocked)` | `δ` | `run.report()` says who waits on what |
-| `Stopped(why)` | `Stop::Asked` after `stop()`; `Stop::Limit(_)`; `Stop::Fault(_)` | report it; a fault is a bug of StreamLog |
+| `Stopped(why)` | `Stop::Asked` after `stop()`; `Stop::Limit(_)`; `Stop::Fault(_)` | log it; a fault is a bug of StreamLog, to be reported at https://github.com/bojingler/StreamLog/issues |
 | `Paused` | only with `Options::budget` | `run.resume(steps)` |
 | `Input(..)`, `Note(_)` | with `Options::trace`; something to log | |
 

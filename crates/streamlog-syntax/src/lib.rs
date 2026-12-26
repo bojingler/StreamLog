@@ -100,6 +100,28 @@ pub fn source_mark(bytes: &[u8]) -> Option<data::Encoding> {
     data::Encoding::of_mark(bytes).map(|(e, _)| e)
 }
 
+/// How the files of a program are read. A program names files of two kinds, its sources and those of its tables, and who
+/// keeps reads inside a directory has to answer for both: one interface with two functions, and neither has a default.
+pub trait Files {
+    /// The text of a source file, decoded as [`read_source`] does.
+    fn source(&mut self, path: &Path) -> std::io::Result<String>;
+    /// The bytes of the file of a table (`from "edges.tsv"`).
+    fn table(&mut self, path: &Path) -> std::io::Result<Vec<u8>>;
+}
+
+/// Every file that the process may read, from the disk: what the command line and a host in Rust use.
+pub struct Disk;
+
+impl Files for Disk {
+    fn source(&mut self, path: &Path) -> std::io::Result<String> {
+        read_source(path)
+    }
+
+    fn table(&mut self, path: &Path) -> std::io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+}
+
 /// Reads a program from its root file, with the files and library modules it includes
 /// (docs/syntax.md, *Included files*), and its warnings. The syntax of each file is the one
 /// its name says. A diagnostic about an included file names it ([`Diag::file`];
@@ -116,7 +138,7 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Dia
 /// reads nothing. Without a path, the program may include modules of the standard library
 /// but no files.
 pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
-    load_with(src, syntax, path, None, &mut |p| read_source(p)).map(|(prog, _, warnings)| (prog, warnings))
+    load_with(src, syntax, path, None, &mut Disk).map(|(prog, _, warnings)| (prog, warnings))
 }
 
 /// A program asked a query (docs/syntax.md, *Queries*): the program of [`load_in`], with a
@@ -131,11 +153,11 @@ pub fn load_query(
     path: Option<&Path>,
     query: &str,
 ) -> Result<(Program, Vec<String>), Vec<Diag>> {
-    load_with(src, syntax, path, Some(query), &mut |p| read_source(p)).map(|(prog, vars, _)| (prog, vars))
+    load_with(src, syntax, path, Some(query), &mut Disk).map(|(prog, vars, _)| (prog, vars))
 }
 
 /// Reads, parses and lowers a program as [`load_in`] does, asked `query` if there is one
-/// (as [`load_query`]), with every file that an include line leads to read by `read`:
+/// (as [`load_query`]), with every file that an include line or a table leads to read by `read`:
 /// what the workspace server uses to keep reads inside its directory and to check a
 /// program with a file it is editing. The program, the variables of the query (none
 /// without one), and the warnings; or every error of the text and of its names that is no mere
@@ -145,7 +167,7 @@ pub fn load_with(
     syntax: Syntax,
     path: Option<&Path>,
     query: Option<&str>,
-    read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
+    read: &mut (dyn Files + Send),
 ) -> LoadedWith {
     load_keeping(src, syntax, path, query, read, None)
 }
@@ -156,7 +178,7 @@ pub fn load_keeping(
     syntax: Syntax,
     path: Option<&Path>,
     query: Option<&str>,
-    read: &mut (dyn FnMut(&Path) -> std::io::Result<String> + Send),
+    read: &mut (dyn Files + Send),
     keep: Option<&mut Option<Parsed>>,
 ) -> LoadedWith {
     streamlog_core::deep(|| {

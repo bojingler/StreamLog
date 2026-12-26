@@ -1980,8 +1980,9 @@ it is testing; neither keeps anything to go on from.
 ### Files and the transcript
 
 The directory and every path are resolved, symbolic links included, before the server
-reads or writes: a file outside the directory is refused, and so is an include line that
-leads outside it. The server runs no shell and opens no network connection.
+reads or writes: a file outside the directory is refused, and so is an include line or a table (`from "…"`) that
+leads outside it, whichever tool loads the program. The server runs no shell and opens no network connection.
+(Until `1.0.0-beta.11` tables were not held to this, nor what the programs of the tool `test` include.)
 
 Every call appends one entry to `.streamlog/transcript.log` (the time in UTC, the tool, the
 program, a summary, and the first lines of answers, events or messages), in one write, to the
@@ -2291,7 +2292,7 @@ The other statuses belong to the tool and not to a run. They mean the same for e
 | 65 | The program, or the query, is refused. This includes a file that it includes and a table file that cannot be read |
 | 66 | A file or directory named on the command line cannot be read, or the file is not text in its encoding: the program, the record of `replay`, a path of `test` |
 | 69 | This machine does not have the device |
-| 70 | An internal check failed: a mistake in StreamLog |
+| 70 | An internal check failed: a mistake in StreamLog. The message says where to report it |
 | 73 | A file cannot be written (*Sets written to files*, `--record`) |
 | 141 | The reader closed standard output early |
 

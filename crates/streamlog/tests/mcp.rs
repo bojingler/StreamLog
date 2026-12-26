@@ -568,6 +568,65 @@ fn the_server_reads_and_writes_only_inside_its_directory() {
     assert_eq!(std::fs::read_to_string(outside.join("secret.kl1")).unwrap(), COUNT);
 }
 
+/// A table read from a file is a read like any other, whichever tool loads the program. Until `1.0.0-beta.11` it was not
+/// asked for, nor was what the programs of the tool `test` include.
+#[test]
+fn no_table_and_no_include_leads_out_of_the_directory() {
+    let outside = workspace(
+        "tables-outside",
+        &[("secret.tsv", "the-word\n"), ("lib.kl1", ":- pred t(-string).\nt(\"the-word\").\n")],
+    );
+    let root = workspace("tables-inside", &[("own.tsv", "my-word\n")]);
+    let up = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+    // A path on Windows holds backslashes, which a string of StreamLog escapes.
+    let full = outside.join("secret.tsv").display().to_string().replace('\\', "\\\\");
+    let body = ":- ext out : ch(string).\nmain :- once t(X), out ! X.\n% events: out!\"my-word\" ✓\n";
+    let table = |path: &str| format!(":- table t(-string) from \"{path}\".\n{body}");
+    let mut programs = vec![
+        ("up.kl1", table(&format!("{up}/secret.tsv"))),
+        ("full.kl1", table(&full)),
+        ("include.kl1", format!(":- include(\"{up}/lib.kl1\").\n{body}")),
+    ];
+    if cfg!(unix) {
+        programs.push(("link.kl1", table("link.tsv")));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("secret.tsv"), root.join("link.tsv")).unwrap();
+    std::fs::write(root.join("own.kl1"), table("own.tsv")).unwrap();
+    for (name, text) in &programs {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let mut s = Server::start(&root, &[]);
+    let calls = |file: &str| {
+        [
+            ("check", format!(r#"{{"program":"{file}"}}"#)),
+            ("definitions", format!(r#"{{"program":"{file}"}}"#)),
+            ("query", format!(r#"{{"program":"{file}","query":"t(X)"}}"#)),
+            ("run", format!(r#"{{"program":"{file}"}}"#)),
+            ("explore", format!(r#"{{"program":"{file}"}}"#)),
+            ("ref_start", format!(r#"{{"program":"{file}"}}"#)),
+            ("test", format!(r#"{{"files":["{file}"]}}"#)),
+            ("define", format!(r#"{{"program":"{file}","text":"main :- true."}}"#)),
+        ]
+    };
+    for (tool, arguments) in &calls("own.kl1")[..7] {
+        let (_, text) = s.call(tool, arguments);
+        assert!(!text.contains("outside the directory"), "{tool}: {text}");
+        if ["query", "run", "explore"].contains(tool) {
+            assert!(text.contains("my-word"), "{tool}: {text}");
+        }
+        assert!(*tool != "test" || text.ends_with("1 of 1 files passed"), "{text}");
+    }
+    for (name, written) in &programs {
+        for (tool, arguments) in &calls(name) {
+            let (data, text) = s.call(tool, arguments);
+            assert!(text.contains("outside the directory"), "{name}, {tool}: {text}");
+            assert!(!format!("{text}{}", data.to_line()).contains("the-word"), "{name}, {tool}: {text}");
+        }
+        assert_eq!(&std::fs::read_to_string(root.join(name)).unwrap(), written, "`define` wrote nothing");
+    }
+}
+
 #[test]
 fn explore_and_test_say_when_they_are_not_complete() {
     let spin = ":- proc spin(+int).\nspin(X) :- spin(X).\nmain :- spin(0).\n";

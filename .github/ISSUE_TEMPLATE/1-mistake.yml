@@ -1,0 +1,41 @@
+name: Something is wrong
+description: A crash, a wrong answer, a program refused or accepted by mistake, a mistake in a text
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. If somebody could use the problem against somebody else, please [report it in private](https://github.com/bojingler/StreamLog/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If it happens only now and then, say how often. A message of StreamLog helps as it stands.
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: The program and its input
+      description: As small as you can make it. If you can't share it, describe it. For a mistake in a text, the page and the sentence.
+      render: text
+  - type: input
+    id: command
+    attributes:
+      label: The command
+      placeholder: streamlog run program.kl1 --device metal
+  - type: textarea
+    id: version
+    attributes:
+      label: The version
+      description: What `streamlog --version` prints, or "in the browser".
+      placeholder: streamlog 1.0.0-beta.N (beta), commit …
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: The system
+      description: For a problem on a GPU, its name too.
+      placeholder: macOS 27 on an M4, Ubuntu 26.04 on x86-64 with an RTX 4090, Windows 11

@@ -17,7 +17,7 @@ use streamlog_gen::sources::{Source, conformance, fenced};
 use streamlog_gen::{Rng, concurrent_program, concurrent_twin, concurrent_v013};
 use streamlog_harness::{Item, parse_script};
 use streamlog_psi::{Ending, Schedule};
-use streamlog_syntax::{PUBLIC, Syntax, has_initial_process, load};
+use streamlog_syntax::{Disk, Files, PUBLIC, Syntax, has_initial_process, load};
 
 /// The events of a run that never ends that a record keeps.
 const BEGINNING: usize = 20;
@@ -148,6 +148,20 @@ fn below(dir: &Path, file: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
+/// Reads from the disk and notes the sources: the files that a program includes.
+struct Noting(Vec<PathBuf>);
+
+impl Files for Noting {
+    fn source(&mut self, path: &Path) -> std::io::Result<String> {
+        self.0.push(path.to_path_buf());
+        Disk.source(path)
+    }
+
+    fn table(&mut self, path: &Path) -> std::io::Result<Vec<u8>> {
+        Disk.table(path)
+    }
+}
+
 /// The files that the program in `root` includes and reads its tables from, itself not among
 /// them: as they are named relative to its directory, with what is in them.
 fn companions(root: &Path, prog: &Program) -> BTreeMap<String, Vec<u8>> {
@@ -166,11 +180,10 @@ fn companions(root: &Path, prog: &Program) -> BTreeMap<String, Vec<u8>> {
     };
     let src = fs::read_to_string(root).unwrap();
     let syntax = Syntax::of_path(&root.to_string_lossy());
-    streamlog_syntax::load_with(&src, syntax, Some(root), None, &mut |path| {
-        keep(path);
-        streamlog_syntax::read_source(path)
-    })
-    .unwrap_or_else(|d| panic!("{}: {d:?}", root.display()));
+    let mut read = Noting(Vec::new());
+    let loaded = streamlog_syntax::load_with(&src, syntax, Some(root), None, &mut read);
+    loaded.unwrap_or_else(|d| panic!("{}: {d:?}", root.display()));
+    read.0.iter().for_each(|path| keep(path));
     for (table, file) in &prog.table_files {
         // The file is relative to that of the declaration.
         let declaring = prog.sources.included.get(table).map_or(root, |f| Path::new(f.as_str()));

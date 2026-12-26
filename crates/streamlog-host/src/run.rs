@@ -53,7 +53,8 @@ pub enum Stop {
     Asked,
     /// A limit was reached: the number of tasks ([`Options::max_tasks`]), for example.
     Limit(String),
-    /// A fault of StreamLog itself. Please report it, with the program.
+    /// A fault of StreamLog itself. Please [report it](https://github.com/bojingler/StreamLog/issues/new/choose), with the
+    /// program.
     Fault(String),
 }
 

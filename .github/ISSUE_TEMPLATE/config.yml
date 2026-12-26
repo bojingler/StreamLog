@@ -1,0 +1,9 @@
+# The page behind "New issue": the forms of this directory, and where else to go.
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/bojingler/StreamLog/discussions/categories/q-a
+    about: How to write something in StreamLog, why a program is refused, what a message means.
+  - name: Propose something for the language
+    url: https://github.com/bojingler/StreamLog/discussions/categories/ideas
+    about: The language is closed until 1.0.0. Ideas for the time after it are welcome now.

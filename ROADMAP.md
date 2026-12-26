@@ -983,6 +983,10 @@ user and, where it reached the language, by specification v0.11:
     command line. The ten crates they are built from are published with them, since crates.io takes no crate without its parts, and say on their
     page that they are the inside. All twelve carry one version and ask for exactly that version of each other, so that an optimization may
     go on changing the inside.
+47. **Reports and contributions**, decided by the owner on 2026-12-26. Reports are public issues, except for what somebody could use against
+    somebody else: memory safety, a program that gets more than it was granted, a limit that does not hold, a crash that a stranger can cause. Those
+    come in private (`SECURITY.md`). A small correction is welcome as a pull request right away, anything larger starts as an issue, and
+    extensions of the language wait until after `1.0.0` (`CONTRIBUTING.md`).
 
 ## Standing work
 

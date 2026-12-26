@@ -367,7 +367,7 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         .find(|(s, f)| f.as_str() == QUERY_FILE && prog.preds.contains_key(*s))
         .map(|(s, _)| s.clone())
     else {
-        eprintln!("streamlog: internal error: the query has no predicate");
+        eprint!("streamlog: internal error: the query has no predicate\n{}", crate::please_report());
         return ExitCode::from(crate::EX_INTERNAL);
     };
     if let Err(why) = streamlog_check::gpu_eligible(&prog, &q) {

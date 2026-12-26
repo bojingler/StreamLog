@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use streamlog_pim::Answers;
+use streamlog_syntax::Files;
 
 /// The most evaluations open at one time: opening one more closes the oldest.
 pub const MAX_HANDLES: usize = 16;
@@ -42,6 +43,44 @@ pub struct Workspace {
     next_handle: u64,
 }
 
+/// The file at `path` with symbolic links resolved, if it is inside `root`.
+fn within(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let canonical = std::fs::canonicalize(path)?;
+    if canonical.starts_with(root) {
+        Ok(canonical)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is outside the directory of the server", path.display()),
+        ))
+    }
+}
+
+/// The files of a program, read inside the directory of the server only: its sources, one of them perhaps as it is
+/// being edited, and those of its tables.
+pub struct Inside {
+    root: PathBuf,
+    edited: Option<(PathBuf, String)>,
+    /// Every source that was read, with what was read.
+    pub read: Vec<(PathBuf, String)>,
+}
+
+impl Files for Inside {
+    fn source(&mut self, path: &Path) -> io::Result<String> {
+        let canonical = within(&self.root, path)?;
+        let text = match &self.edited {
+            Some((file, text)) if *file == canonical => text.clone(),
+            _ => streamlog_syntax::read_source(&canonical)?,
+        };
+        self.read.push((canonical, text.clone()));
+        Ok(text)
+    }
+
+    fn table(&mut self, path: &Path) -> io::Result<Vec<u8>> {
+        std::fs::read(within(&self.root, path)?)
+    }
+}
+
 impl Workspace {
     pub fn new(root: PathBuf, transcript: Option<PathBuf>) -> Workspace {
         Workspace { root, transcript, handles: Vec::new(), next_handle: 1 }
@@ -52,15 +91,7 @@ impl Workspace {
     /// The file at `path` (relative to the directory, or absolute), with symbolic links
     /// resolved, if it is inside the directory.
     pub fn inside(&self, path: &Path) -> io::Result<PathBuf> {
-        let canonical = std::fs::canonicalize(path)?;
-        if canonical.starts_with(&self.root) {
-            Ok(canonical)
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is outside the directory of the server", path.display()),
-            ))
-        }
+        within(&self.root, path)
     }
 
     /// The name by which a tool refers to a file: its path relative to the directory, if it
@@ -76,30 +107,9 @@ impl Workspace {
         Ok(relative.display().to_string())
     }
 
-    /// A reader for the loader (`crate::loading::Reader`) that reads only inside the
-    /// directory, gives `edited` for the file it names, and notes every file it read, with
-    /// what it read, in `read`.
-    pub fn reader<'r>(
-        &self,
-        edited: Option<(PathBuf, String)>,
-        read: &'r mut Vec<(PathBuf, String)>,
-    ) -> impl FnMut(&Path) -> io::Result<String> + Send + 'r {
-        let root = self.root.clone();
-        move |path: &Path| {
-            let canonical = std::fs::canonicalize(path)?;
-            if !canonical.starts_with(&root) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("{} is outside the directory of the server", path.display()),
-                ));
-            }
-            let text = match &edited {
-                Some((file, text)) if *file == canonical => text.clone(),
-                _ => streamlog_syntax::read_source(&canonical)?,
-            };
-            read.push((canonical, text.clone()));
-            Ok(text)
-        }
+    /// How the loader reads the files of a program here ([`Inside`]), with the text of the file `edited`, if one is named.
+    pub fn reader(&self, edited: Option<(PathBuf, String)>) -> Inside {
+        Inside { root: self.root.clone(), edited, read: Vec::new() }
     }
 
     // -- the transcript ----------------------------------------------------------------
