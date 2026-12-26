@@ -119,7 +119,7 @@ come from an alpha version, [`CHANGELOG.md`](CHANGELOG.md) lists what a program 
 | The seven programs of 0.3 (`examples/knowledge/`, `public-data/`) | show their traces on both machines; three of them also run on public data |
 | The programs of 0.4: a pipeline, a workflow with a deadline, a publish and subscribe hub, a logic circuit, an authorization service whose memberships change, the agent of the *Outlook* with a stand-in model, a key-value server and a program analysis for an editor, both on TCP, the hub round after round for a run of days, and a network exposure service that keeps a GPU or the Neural Engine at work | show their traces on both machines; the workflow and the two servers run with the host, the key-value server with workers killed at random moments and no answered `put` lost, the analysis against an editor that changes a project at random; the recorded runs of the hub, the workflow and the agent replay on the reference machine; the rounds of the hub ran for 72 hours, the exposure service for 69 hours on a GPU and 33 on the Neural Engine |
 | Lean 4 proofs (`proofs/`) | every fact, lemma and theorem of §4 in the scope of the proof track, Theorem 1 among them, and of the bulk layer Lemma 7 (`ext(p)` is the least model), Theorem 5 (the search is sound and complete for that model, yields the leaves to the left of the leftmost infinite branch when it does not end, is consumed step by step by the query forms, and depends neither on the scheduling nor on the world) and Theorem 4 (`@gpu` changes no transition; a terminating `all` collects what `tabled all` computes and has the same traces; a divergent one never halts and has only traces of `tabled all`); for specification v0.12 negated calls and aggregates in the goals, the search and the typing, the perfect model, Theorem 5(a)(b) for it, up to divergent nodes, with the outcomes of the sub-searches built level by level from their traversals, its world independence (5(f)), Lemma 7(b): the extensions of `@gpu all` agree with it, and Theorem 4(b) for it: a terminating `all` and `tabled all` or `@gpu all` have the same traces; of the process layer Theorem 2 (a task that is running or searching has a step), Theorem 3 (a future is bound at most once, by its one owner, and a task that waits on it for ever in a fair execution always has a live owner of it) and Corollary 1.1 (a procedure that returns normally has made its outputs values of their types, in every execution); for specification v0.13 the typing of ends, capabilities in messages and groups, with every static lemma, their dynamics, Lemma 11 (closed and abandoned channels stay so), Theorem 1 (a step keeps the state well typed, with tasks, messages and groups as the owners of futures), Theorem 2 (a task that runs or searches has a step, a doomed one R-KILL) and Theorem 3 (an unresolved future has exactly one owner, a task, a queued message or a group with a member, a waiter in a fair execution never waits on an orphan), Theorem 4 (a divergent `all` never answers, and ends only with its group) and Corollary 1.1. Theorems 1 to 3 of v0.13 need only the standing hypotheses of §4, and Lemma 7(a), that an extension is finite, is proved; the others hold under hypotheses that [`proofs/README.md`](proofs/README.md) states; no `sorry` and no axiom of its own |
-| Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has; the GPU devices ran last with `1.0.0-beta.7`, on all three systems (2026-12-25), and CI runs the rest at every push |
+| Platforms | macOS on Apple silicon, Linux and Windows 11 on x86-64: the whole verification passes on each, with every GPU device the machine has; the GPU devices ran last with `1.0.0-beta.10`, on all three systems (2026-12-26), and CI runs the rest at every push |
 
 No case disagrees with a verdict that the specification derives by hand. Nine errata have
 been found ([`spec/ERRATA.md`](spec/ERRATA.md)), and all are corrected in the
@@ -154,7 +154,8 @@ sizes. Only the latest numbers of each machine are here; what each change gained
 **Public graphs.** Two questions that papers on Datalog engines ask: which node reaches which, and which two nodes are of
 the same generation. Each cell gives the seconds of the evaluation and, after the stroke, of the whole program from its
 start to its answer, reading the file included, on `cores`; a GPU took about as long for the evaluation and longer for the
-whole.
+whole. Since `1.0.0-beta.10` uneven graphs take less time on many threads than the table says. Under Linux, timed again on
+2026-12-26, `loc-Brightkite` took 0.41 / 0.58, and the evaluation of `fe_sphere` 0.23.
 
 | Question and graph | Rows | M4 Max | Linux | Windows | GPUlog, H100 | Soufflé, 32 cores |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -485,10 +486,10 @@ latest release.
 
 ### Devices
 
-`run` collects the queries of `@gpu all` into batches and evaluates them on a device:
-`cpu` unless `--device` names another. `ext(p)` is computed when the program is loaded, on
-`cores` (every core of the machine) unless `--device` names another device. `--batch` and
-`--flush` set when a batch is sent. None of the three can change what a program does.
+`run` collects the queries of `@gpu all` into batches and evaluates them on a device, and
+`ext(p)` is computed when the program is loaded: both on `cores`, every core of the machine,
+unless `--device` names another device. `--batch` and `--flush` set when a batch is sent.
+None of the three can change what a program does.
 
 ```
 cargo run -p streamlog -- devices                 # the devices, and which of them this machine has

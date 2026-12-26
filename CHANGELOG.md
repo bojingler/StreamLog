@@ -16,6 +16,12 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+## [1.0.0-beta.10] - 2026-12-26
+
+The fifth published beta, with the pushes `1.0.0-beta.8` to `1.0.0-beta.10`. **Nothing changes in the language**: every program
+means what it meant, and gives its answers in the same order. **A program in Rust can run StreamLog through one small crate**,
+`streamlog-host`, and the command line does so itself. Some recursions over uneven graphs are faster on a machine with many threads.
+
 ### Added
 
 - **`streamlog-host`, the crate for hosts in Rust.** Until now a host worked with five crates that show the inside of StreamLog and change
@@ -48,85 +54,34 @@ the commit message and in this file as it stood at that commit.
 
 - **Recursions over uneven graphs, by bit matrices** (`1.0.0-beta.10`). Some steps gave each thread as many rows as the others, although a few rows
   may hold most of the pairs; then most threads waited for one. Now they are cut into many small parts. Timed on the Linux machine with 128
-  threads (2026-12-26, medians of five, old and new in turn), the same generation over `brightkite-down` takes 0.41 s instead of 0.92, over
+  threads (2026-12-26, medians of five, old and new in turn), the same generation over `loc-Brightkite` takes 0.41 s instead of 0.92, over
   `fe_sphere` 0.23 instead of 0.29; four other questions take about the same time as before.
 - **`streamlog query` computes no relation in advance.** Only the bulk queries of processes read `ext(p)`, and a query has none, but the
   program was compiled as if it had. Now it does not wait for them.
 
-## [1.0.0-beta.7] - 2026-12-25
-
-The fourth published beta, with the pushes `1.0.0-beta.6` and `1.0.0-beta.7`. **Nothing changes in the language**: every program
-means what it meant, and gives its answers in the same order.
-**The search of `once`, `if` and `all` is much faster**, 2.7 to 5.5 times on one worker and 1.8 to 4.7 times with every thread at
-work, and a machine passes a billion logical inferences a second top-down as well: the M4 Max just reaches it, the Threadripper makes 3.4 to 3.6 billion.
-
-### Changed
-
-- **A step of a search is a call of a predicate or the return to an alternative.** Each equation was one as well. So
-  `streamlog query --max-steps`, the step limits of the workspace server and `Answers::next` let a search get further with the
-  same number, and a turn of a task holds more of it.
-- **A comparison that rules a clause out does so before the clause is tried** (*Faster*, below). `streamlog query` says more
-  often that an answer is the last one, because no alternative is left behind, and an or-parallel search hands over fewer parts that
-  fail at once.
-- **`streamlog bench` gives a task ten times as much to do** by default (`--rounds`, 3,000 instead of 300): a task had become so short that
-  starting the workers counted in the rates. The arithmetic makes a tenth as many sums as there are rounds, so as many as before.
-
-### Faster
-
-**The top-down search is a machine with registers** now, in the line of Warren's abstract machine of 1983. Before, it walked over
-the goals of a clause, and each variable had a cell of sixteen bytes in the frame of its call.
-
-| Silent machines, medians; `1.0.0-beta.5` → `1.0.0-beta.7` | M4 Max | Linux | Windows |
-| --- | ---: | ---: | ---: |
-| Naive reverse, one worker, million inferences a second | 22.9 → 92.5 | 13.1 → 65.3 | 15.8 → 87.3 |
-| the same, every thread with a task of its own | 264 → 1,043 on 16 | 767 → 3,385 on 128 | 773 → 3,632 on 128 |
-| One `all` over a tree of reversals, 16 workers, seconds | 0.053 → 0.013 | 0.077 → 0.016 | 0.073 → 0.014 |
-| All boards of twelve queens, one worker, seconds | 3.27 → 1.22 | 4.61 → 1.60 | 4.45 → 1.30 |
-| the same, the best number of workers | 0.295 → 0.118 | 0.143 → 0.078 | 0.178 → 0.094 |
-| Sums of small integers, million numbers a second | 16.6 → 67.4 | 9.8 → 47.8 | 11.5 → 55.3 |
-| Sums of integers of 31 digits | 3.6 → 4.4 | 1.8 → 2.6 | 1.9 → 2.7 |
-| A tree of a million tasks, one worker, seconds | 0.466 → 0.331 | 0.857 → 0.641 | 0.738 → 0.531 |
-| the same, 16 workers | 0.120 → 0.111 | 0.237 → 0.226 | 0.192 → 0.184 |
-| A ring of 10,000 tasks, a million passes, one worker | 0.323 → 0.269 | 0.541 → 0.451 | 0.530 → 0.432 |
-
-What `1.0.0-beta.6` changed:
-
-- **Clauses are compiled to operations**, and the arguments of a call are passed in registers. A variable has a cell only if a term names
-  it, a call is to bind it, or it is read after the next call. The modes, which the checker has proved, say where a term is ground
-  and needs no occurs check.
-- **A cell has eight bytes** instead of sixteen and no pointer that must be counted. Integers of up to 61 bits stand in it; what
-  arrives in a message, strings, sets and larger integers stand in a table of the task.
-- **A clause that cannot match is not tried**: neither where the constructor of an argument excludes it, nor where a
-  comparison before the first call does, such as `N > 0` beside a clause for `0`. Then no choice point is left behind either.
-- **More last calls.** An equation that has held is not looked at again, and one that only builds an output after the last call is made
-  before it, where the call cannot see the variable. So `append` keeps nothing for each element, in either syntax, whatever the
-  length of the list.
-- **`if` and `once` with a single comparison or built-in** are answered at once, without a search.
-
-**The search waits less for its data** (`1.0.0-beta.7`). On a list, where the next element stands is only known once this one has been
-loaded. `1.0.0-beta.6` then looked up in tables which clause fits and where its operations are, and all of that waited for the element.
-
-- **The constructor is compared and not looked up**, where one clause alone may match it. The processor predicts the branch and goes on
-  with the clause while the element is still being loaded. On the M4 Max this alone took a third off an inference on lists of up
-  to a hundred elements.
-- **Arguments stay where they are.** There is one set of registers instead of two. A variable that the next call gets goes to its
-  place there at once, and only what is not in its place is moved: in `append` one argument of three.
-- **The arguments of a small term stand beside its constructor**, one load less from element to element.
-- **The registers are on the stack of the worker**, so that no two workers write in one line of the cache. On 128 threads that alone
-  made the difference between 2.0 and 3.6 billion inferences a second.
-
-Bulk queries take the same time as before. The naive reverse was timed twice with `1.0.0-beta.7`: 1,043 and 999 M on the M4 Max, 3,385 and
-3,494 M under Linux, 3,632 and 3,679 M under Windows.
-
 ### Verified
 
-- On an Apple M4 Max: 718 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`,
-  `opencl`, `ane` and `xpu`, 375 on the reference machine, every device check, the Lean build and loom. On Linux with an
-  RTX 4090: 716 tests, the cases and the device checks, `cuda` and `opencl` included, and loom. Under Windows with two
-  RTX 5090: 705 tests, the cases and the device checks, `opencl`, `cuda` and `cuda:1` included, and loom.
-- The search is compared with the reference machine: on Linux 73,002 runs of 2,000 random programs gave its traces, with more than
-  8,500 parts of searches handed from one worker to another. 45 faults were put into the search on purpose; the tests find all
-  but two, which cost work and change nothing else.
+- On an Apple M4 Max: 771 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`,
+  `opencl`, `ane` and `xpu`, 375 on the reference machine, every device check, and loom. On Linux with an RTX 4090: 769 tests, the cases
+  and the device checks, `cuda` and `opencl` included, and loom. Under Windows with two RTX 5090: 758 tests, the cases and the
+  device checks, `opencl`, `cuda` and `cuda:1` included, and loom. The Lean proofs have not changed since `1.0.0-beta.7`; continuous integration
+  builds them.
+- Of 36 faults that were put into the new crate and the command line on purpose, the tests find all but one, which concerns a note on standard
+  error after a slow stop.
+
+## [1.0.0-beta.7] - 2026-12-25
+
+The fourth published beta, with the pushes `1.0.0-beta.6` and `1.0.0-beta.7`. Nothing changed in the language.
+
+In short: the top-down search is a machine with registers, in the line of Warren's abstract machine of 1983, and waits less for its
+data. Timed on three machines against `1.0.0-beta.5`, `once`, `if` and `all` are 2.7 to 5.5 times as fast on one worker and 1.8 to 4.7 times with
+every thread at work, and a machine passes a billion logical inferences a second top-down as well: 3.4 to 3.6 billion on the Threadripper, 1.0
+on the M4 Max. A step of a search is a call of a predicate or the return to an alternative, which `streamlog query --max-steps` and the
+workspace server count; each equation was one as well. `streamlog bench` gives a task ten times as much to do.
+
+It passed with 718 tests on macOS, 716 on Linux and 705 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.7`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.7/CHANGELOG.md).
 
 ## [1.0.0-beta.5] - 2026-12-25
 

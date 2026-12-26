@@ -45,7 +45,7 @@ main :- S = tabled all(Y : path(b, Y)), out ! S,
 The graph has a cycle, `a → b → c → a`, and the second rule is left-recursive. Both
 queries terminate: `tabled all` computes the least model of `path` bottom-up, and selects
 the rows that begin at `b`; `@gpu all` evaluates the same on a device chosen when the
-program is run (`streamlog run --device metal`, say; `cpu` by default). The same query with
+program is run (`streamlog run --device metal`, say; `cores` by default). The same query with
 `all`, depth-first, would recurse into `path` for ever.
 
 ## A join, a comparison and a count
