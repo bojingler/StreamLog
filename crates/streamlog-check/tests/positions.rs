@@ -87,7 +87,7 @@ fn spans_cover_the_bodies(prog: &Program, name: &str) {
 #[test]
 fn every_program_of_the_repository_has_a_position_for_every_node() {
     let mut files = Vec::new();
-    for dir in ["conformance", "examples", "lib", "docs"] {
+    for dir in ["conformance", "examples", "lib", "crates/streamlog-syntax/lib", "docs"] {
         if repo().join(dir).is_dir() {
             programs(&repo().join(dir), &mut files);
         }

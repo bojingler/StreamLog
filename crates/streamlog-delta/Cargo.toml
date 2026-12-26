@@ -1,9 +1,14 @@
 [package]
 name = "streamlog-delta"
+description = "The bulk engine of StreamLog: Datalog queries in batches on a device (inside of streamlog-host)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+exclude = ["/tests"]
 
 [lints]
 workspace = true

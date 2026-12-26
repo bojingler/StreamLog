@@ -27,14 +27,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use streamlog_core::{Spot, namespace};
 
-/// The modules of the standard library, written in StreamLog (`lib/` in the repository):
+/// The modules of the standard library, written in StreamLog (`lib/` in this crate):
 /// their names, the namespace of everything they declare, and their sources.
 pub const MODULES: &[(&str, &str)] = &[
-    ("listkit", include_str!("../../../lib/listkit.kl1")),
-    ("mapkit", include_str!("../../../lib/mapkit.kl1")),
-    ("numkit", include_str!("../../../lib/numkit.kl1")),
-    ("textkit", include_str!("../../../lib/textkit.kl1")),
-    ("host", include_str!("../../../lib/host.kl1")),
+    ("listkit", include_str!("../lib/listkit.kl1")),
+    ("mapkit", include_str!("../lib/mapkit.kl1")),
+    ("numkit", include_str!("../lib/numkit.kl1")),
+    ("textkit", include_str!("../lib/textkit.kl1")),
+    ("host", include_str!("../lib/host.kl1")),
 ];
 
 /// What a module promises to the programs that include it (§1.1 of the specification, *Library

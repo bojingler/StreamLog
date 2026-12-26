@@ -589,7 +589,7 @@ None of this changes the language. In this order:
    first of them (README, *Speed*); each further one is timed when it is built.
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
-   with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it.
+   with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it. It is on crates.io since `1.0.0-beta.11` (*Decided*, item 46).
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
@@ -979,6 +979,10 @@ user and, where it reached the language, by specification v0.11:
     asynchronous programs is chosen. The services of the module `host` belong to the crate and are denied until they are granted by
     name. A file lists the whole interface, and a test holds the crate to it. After 1.0 come the C interface and bindings
     for other languages on top of it, built-ins defined in Rust, and programs that share one set of tables.
+46. **StreamLog on crates.io**, asked for by the owner on 2026-12-26, from `1.0.0-beta.11` on: `streamlog-host` for hosts in Rust and `streamlog`, the
+    command line. The ten crates they are built from are published with them, since crates.io takes no crate without its parts, and say on their
+    page that they are the inside. All twelve carry one version and ask for exactly that version of each other, so that an optimization may
+    go on changing the inside.
 
 ## Standing work
 

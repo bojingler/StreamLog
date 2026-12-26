@@ -1,9 +1,16 @@
 [package]
 name = "streamlog"
+description = "The command line of StreamLog, a concurrent logic language in the tradition of KL1: check, run, query, test"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["logic-programming", "concurrency", "datalog", "kl1", "language"]
+categories = ["compilers", "command-line-utilities", "concurrency"]
+exclude = ["/tests"]
 
 [lints]
 workspace = true
@@ -27,4 +34,4 @@ streamlog-host.workspace = true
 
 [dev-dependencies]
 # The edits of the compatibility corpus (tests/corpus).
-streamlog-gen.workspace = true
+streamlog-gen = { path = "../streamlog-gen" }

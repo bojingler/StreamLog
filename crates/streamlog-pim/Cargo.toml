@@ -1,9 +1,14 @@
 [package]
 name = "streamlog-pim"
+description = "The parallel runtime of StreamLog (inside of streamlog-host)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+exclude = ["/tests"]
 
 [lints]
 workspace = true
@@ -15,12 +20,12 @@ streamlog-check.workspace = true
 streamlog-harness.workspace = true
 streamlog-delta.workspace = true
 
-# The model checker, for `--cfg loom` builds only (see src/model.rs). A normal build
-# neither fetches nor compiles it.
-[target.'cfg(loom)'.dependencies]
+# The model checker, for the tests of `--cfg loom` builds only (see src/model.rs). A normal build
+# neither fetches nor compiles it, and a program that uses the published crate never hears of it.
+[target.'cfg(loom)'.dev-dependencies]
 loom = "0.7"
 
 [dev-dependencies]
-streamlog-syntax.workspace = true
-streamlog-gen.workspace = true
-streamlog-psi.workspace = true
+streamlog-syntax = { path = "../streamlog-syntax" }
+streamlog-gen = { path = "../streamlog-gen" }
+streamlog-psi = { path = "../streamlog-psi" }

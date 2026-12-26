@@ -16,6 +16,25 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.11` (2026-12-26)
+
+**StreamLog is on crates.io.** Nothing changes in the language, and nothing in how programs run.
+
+#### Added
+
+- **`streamlog-host = "=1.0.0-beta.11"`** in a `Cargo.toml` is all a host in Rust needs, and **`cargo install streamlog --version 1.0.0-beta.11`** builds
+  the command line. A clone is needed for neither. The pages of the crate are on [docs.rs](https://docs.rs/streamlog-host).
+- *Ten crates come with them*, the inside of StreamLog, which crates.io wants to have as crates of their own. They promise nothing, and say so
+  on their page. All twelve have the same version and ask for exactly that version of each other.
+- *A build from crates.io knows its commit*: `streamlog --version` shows the one that the package was made of.
+
+#### Changed
+
+- *The modules of the standard library* lie in `crates/streamlog-syntax/lib/` now, inside the crate that compiles them in, and not in `lib/`. Their
+  tests stay in `lib/tests/`. A program that includes a module sees no difference.
+- *`loom` is a dependency of tests alone.* The model checker stood in the list of dependencies of the runtime, for a build that only we make,
+  and so in the `Cargo.lock` of every host. Now a host finds nothing there but StreamLog's own crates.
+
 ## [1.0.0-beta.10] - 2026-12-26
 
 The fifth published beta, with the pushes `1.0.0-beta.8` to `1.0.0-beta.10`. **Nothing changes in the language**: every program

@@ -93,7 +93,7 @@ What the language has, each in a line; [`docs/features.md`](docs/features.md) de
 
 ## Status
 
-Version `1.0.0-beta.10`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.11`, a beta. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](docs/syntax.md#what-is-normative-and-what-is-promised)), and a test holds every
@@ -354,6 +354,7 @@ to the same commit, as a fast-forward, once they are green there; since `0.1.16`
 does not run them again, since the checks belong to the commit.
 
 ```
+cargo install streamlog --version 1.0.0-beta.11   # the command line from crates.io, without a clone
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N70 and the fixtures
@@ -454,8 +455,16 @@ trace.
 
 The crate `streamlog-host` runs a program inside another one: it hands over what the program sends, takes the inputs, and gives the
 answers to queries. Clock, files and network are open to the program only as far as the host grants them.
-[`docs/syntax.md`](docs/syntax.md#embedding) has the overview, and `cargo doc -p streamlog-host --open` every type with an example. It is
-not on crates.io: depend on a clone of this repository.
+[`docs/syntax.md`](docs/syntax.md#embedding) has the overview, and [the pages of the crate](https://docs.rs/streamlog-host) every type with an
+example. It is on [crates.io](https://crates.io/crates/streamlog-host):
+
+```toml
+[dependencies]
+streamlog-host = "=1.0.0-beta.11"
+```
+
+The `=` keeps an update from changing the interface under a host while this is a beta. The other crates named `streamlog-…` there are the inside
+of this one and of the command line, and promise nothing.
 
 ### In the browser
 
@@ -550,7 +559,7 @@ StreamLog programs, in `.claude/skills/`:
 The plugin also declares the workspace server, `streamlog mcp` (*docs/syntax.md*, *The
 workspace server*), with the project as its directory: its tools appear in Claude Code as
 `mcp__plugin_streamlog_streamlog__check` and so on, and `/mcp` lists it. It needs
-`streamlog` on the `PATH` (`cargo install --path crates/streamlog`); without it, `/mcp`
+`streamlog` on the `PATH` (`cargo install streamlog --version 1.0.0-beta.11`); without it, `/mcp`
 shows the server as failed and the skills go on working through the command line. Its writes
 (`define`, `remove`) bypass Claude Code's own edit permissions and change tracking, so keep
 the project under version control. Watch what it does with `tail -f
@@ -592,7 +601,7 @@ the same commit as what they describe.
 | `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution |
 | `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use |
 | `crates/streamlog-signal` | Two calls of the system: SIGTERM and Ctrl-C noted, so that a run ends by itself, and the end of a read or write that is blocked on a closed connection (Windows) |
-| `crates/streamlog-syntax` | Parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value; the loader of included files |
+| `crates/streamlog-syntax` | The standard library (`lib/`: `listkit`, `mapkit`, `numkit`, `textkit` and `host`, built into the binary); parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value; the loader of included files |
 | `crates/streamlog-check` | Well-formedness and the static semantics of §2; the elaboration of operator notation into the program that runs |
 | `crates/streamlog-psi` | The reference machine, its validator, exhaustive exploration, test mode |
 | `crates/streamlog-harness` | The controlled and the uncontrolled harness of §5, independent of the machine |
@@ -607,7 +616,7 @@ the same commit as what they describe.
 | `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every version from Beta on is held; see its README |
 | `examples/` | The classic programs that release 0.2 names, and in `knowledge/` the programs of 0.3 with their data, each with its trace; see its README |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
-| `lib/` | The standard library, `listkit`, `mapkit`, `numkit`, `textkit` and `host`, built into the binary; `lib/tests` holds it to its answers |
+| `lib/tests/` | The tests that hold the standard library to its answers; its modules lie in `crates/streamlog-syntax/lib/` |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |
 | `docs/` | What the language and its tools have, in detail (`features.md`); what the specification leaves open: concrete syntax, operator notation and host I/O (`syntax.md`), and the device contract (`device-abi.md`); `docs/guides/`, the first steps and the guides for programmers who come from Prolog, KL1, actors and Datalog; `docs/evaluations/`, the evaluation of the skills at each release |
 | `web/` | The browser page, its worker and the glue to the WebAssembly module; `build.sh` builds the module, `test.js` and `selftest.sh` test it |

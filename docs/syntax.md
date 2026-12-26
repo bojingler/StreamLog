@@ -1422,7 +1422,7 @@ the printed program reads the file again when it is loaded.
 ## The standard library
 
 Five modules, written in StreamLog (KL1-flavoured) over the prelude, with their source in
-`lib/` of the repository and compiled into the binary, so `include listkit` needs no
+`crates/streamlog-syntax/lib/` of the repository and compiled into the binary, so `include listkit` needs no
 installation. Each declares its names in a namespace of its own, `listkit::`, `mapkit::`,
 `numkit::`, `textkit::` and `host::` (whose two environment channels, `host_out` and `host_in`, carry
 the module's name as a prefix instead: a channel name is never qualified, §1.1), so a
@@ -2802,7 +2802,9 @@ process. Within these:
 ### Embedding
 
 A host in Rust runs programs with the crate **`streamlog-host`** (`crates/streamlog-host`, since `1.0.0-beta.8`), without the line
-protocol. The pages of the crate say everything, with examples that are tested: `cargo doc -p streamlog-host --open`.
+protocol. It is on [crates.io](https://crates.io/crates/streamlog-host) since `1.0.0-beta.11`: `streamlog-host = "=1.0.0-beta.11"`. The
+[pages of the crate](https://docs.rs/streamlog-host) say everything, with examples that are tested; in a clone `cargo doc -p streamlog-host
+--open` shows them.
 
 | Type | What it does |
 | --- | --- |

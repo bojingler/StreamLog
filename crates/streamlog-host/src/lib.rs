@@ -46,6 +46,11 @@
 
 #![deny(missing_docs)]
 
+/// The example of the front page on crates.io, compiled and run with the tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct FrontPage;
+
 mod answers;
 mod error;
 #[doc(hidden)]

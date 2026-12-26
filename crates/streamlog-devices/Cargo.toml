@@ -1,9 +1,14 @@
 [package]
 name = "streamlog-devices"
+description = "The GPU devices of StreamLog: Metal, OpenCL and CUDA, without an SDK (inside of streamlog-host)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+exclude = ["/tests"]
 
 # This is the one crate of the workspace that calls foreign code: the GPU APIs. It does not
 # take the workspace lints, which forbid `unsafe`; every unsafe block here states why it is
@@ -21,9 +26,9 @@ streamlog-delta.workspace = true
 streamlog-memory.workspace = true
 
 [dev-dependencies]
-streamlog-check.workspace = true
-streamlog-gen.workspace = true
-streamlog-harness.workspace = true
-streamlog-pim.workspace = true
-streamlog-psi.workspace = true
-streamlog-syntax.workspace = true
+streamlog-check = { path = "../streamlog-check" }
+streamlog-gen = { path = "../streamlog-gen" }
+streamlog-harness = { path = "../streamlog-harness" }
+streamlog-pim = { path = "../streamlog-pim" }
+streamlog-psi = { path = "../streamlog-psi" }
+streamlog-syntax = { path = "../streamlog-syntax" }

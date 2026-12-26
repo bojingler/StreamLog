@@ -33,7 +33,7 @@
 % (specification v0.13; the server's shape is that of kv-server.kl1).
 %
 %   streamlog run examples/knowledge/analysis-server.kl1 --allow-listen 127.0.0.1:7001 --inputs eager
-%   python3 examples/knowledge/tools/facts.py lib/*.kl1 examples/*.kl1 | nc 127.0.0.1 7001
+%   python3 examples/knowledge/tools/facts.py crates/streamlog-syntax/lib/*.kl1 examples/*.kl1 | nc 127.0.0.1 7001
 %
 % `tools/facts.py` stands in for the editor: it reads the facts from StreamLog programs. The test
 % suite plays an editor that changes a project at random and compares every answer with its own

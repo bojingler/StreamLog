@@ -1,9 +1,14 @@
 [package]
 name = "streamlog-syntax"
+description = "The parsers and printers of StreamLog, and its standard library (inside of streamlog-host)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+exclude = ["/tests"]
 
 [lints]
 workspace = true

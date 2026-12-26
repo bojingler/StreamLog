@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish = false
 
 # StreamLog in the browser: the front end, the checker and the reference machine, built
 # for WebAssembly (`web/build.sh`), with no runtime and no device.

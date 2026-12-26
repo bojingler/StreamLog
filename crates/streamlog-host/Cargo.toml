@@ -1,10 +1,16 @@
 [package]
 name = "streamlog-host"
-description = "Run StreamLog programs from a host in Rust"
+description = "Run programs in StreamLog, a concurrent logic language in the tradition of KL1, from a host in Rust"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["logic-programming", "concurrency", "datalog", "kl1", "embedded-language"]
+categories = ["compilers", "concurrency"]
+exclude = ["/tests", "/interface.txt"]
 
 [lints]
 workspace = true
