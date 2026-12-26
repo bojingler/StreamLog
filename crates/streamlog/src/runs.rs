@@ -807,9 +807,6 @@ fn compiled(program: &Hosted, options: &PimOptions, out: &dyn Output) -> Result<
 /// How long a run with `--inputs eager` may be silent before the next line is looked for.
 const EAGER: Duration = Duration::from_millis(2);
 
-/// How long a run may be silent before the lines that were held back are shown.
-const SILENT: Duration = Duration::from_micros(20);
-
 /// The input lines of a run of the parallel runtime, offered as [`Lines`] says.
 struct Offers<'r, 'a> {
     run: &'r Run,
@@ -976,8 +973,13 @@ pub fn parallel(program: &Hosted, options: &PimOptions, input: Feed<'_>, out: &d
         } else if env.lines.is_eager() && ended.is_none() {
             env.ready();
         }
-        // Nothing comes at the moment: what was held back is shown, before the wait.
-        let mut event = run.next(if env.waiting { Duration::ZERO } else { SILENT });
+        // Nothing comes at the moment: what was held back is shown, before the wait. This looks for some
+        // microseconds and does not sleep, since the shortest sleep under Windows is a tick of its clock,
+        // up to 16 ms: lines would be shown that much later, and an eager input taken.
+        if !env.waiting {
+            machine.event_soon();
+        }
+        let mut event = run.next(Duration::ZERO);
         if event.is_none() && !env.waiting {
             out.flush();
             let look = next_look.filter(|_| !holding).map(|at| at.saturating_duration_since(Instant::now()));

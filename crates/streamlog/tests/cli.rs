@@ -1203,12 +1203,14 @@ fn events_and_inputs_cross_the_boundary_as_json_on_both_machines() {
 /// When the input line arrives is up to the system: on a busy machine (a runner of CI under
 /// Windows, 2026-12-18) it came after the computation, and the outputs came in the other
 /// order, which eager inputs allow. So an eager run must give both outputs, and of up to ten
-/// runs one must show the input taken first; the parallel runtime computes ten times longer
-/// than the reference machine, whose steps are slower.
+/// runs one must show the input taken first; the parallel runtime takes a hundred times as many
+/// steps as the reference machine, whose steps are slower. Two million take it 0.1 s, several ticks
+/// of the clock under Windows (up to 16 ms), after which a line may first be looked for: with a
+/// tenth of them no run of ten showed it on a fast machine (2026-12-26).
 #[test]
 fn eager_inputs_are_taken_while_the_program_still_moves() {
     for machine in MACHINES {
-        let steps = if machine == ["run"] { 200_000 } else { 20_000 };
+        let steps = if machine == ["run"] { 2_000_000 } else { 20_000 };
         let file = program(
             &format!("eager-{}.sl", machine.len()),
             &format!(
