@@ -356,7 +356,7 @@ to the same commit, as a fast-forward, once they are green there; since `0.1.16`
 does not run them again, since the checks belong to the commit.
 
 ```
-cargo install streamlog --version 1.0.0-beta.11   # the command line from crates.io, without a clone
+cargo install streamlog --version 1.0.0-beta.12   # the command line from crates.io, without a clone
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N70 and the fixtures
@@ -462,7 +462,7 @@ example. It is on [crates.io](https://crates.io/crates/streamlog-host):
 
 ```toml
 [dependencies]
-streamlog-host = "=1.0.0-beta.11"
+streamlog-host = "=1.0.0-beta.12"
 ```
 
 The `=` keeps an update from changing the interface under a host while this is a beta. The other crates named `streamlog-…` there are the inside
@@ -561,7 +561,7 @@ StreamLog programs, in `.claude/skills/`:
 The plugin also declares the workspace server, `streamlog mcp` (*docs/syntax.md*, *The
 workspace server*), with the project as its directory: its tools appear in Claude Code as
 `mcp__plugin_streamlog_streamlog__check` and so on, and `/mcp` lists it. It needs
-`streamlog` on the `PATH` (`cargo install streamlog --version 1.0.0-beta.11`); without it, `/mcp`
+`streamlog` on the `PATH` (`cargo install streamlog --version 1.0.0-beta.12`); without it, `/mcp`
 shows the server as failed and the skills go on working through the command line. Its writes
 (`define`, `remove`) bypass Claude Code's own edit permissions and change tracking, so keep
 the project under version control. Watch what it does with `tail -f

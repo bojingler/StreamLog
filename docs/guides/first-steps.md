@@ -23,10 +23,10 @@ You need the command `streamlog`. Take the package for your system from the
 Rust 1.85 or later and nothing else:
 
 ```text
-cargo install streamlog --version 1.0.0-beta.11
+cargo install streamlog --version 1.0.0-beta.12
 ```
 
-`streamlog --version` says what you have; these pages show what version 1.0.0-beta.11 prints, and
+`streamlog --version` says what you have; these pages show what version 1.0.0-beta.12 prints, and
 earlier ones print some values otherwise. To look before you install anything, open the
 [page in the browser](https://bojingler.github.io/StreamLog/): it checks and runs the
 programs of parts 1 and 2 that stand in one file, but answers no `query`.

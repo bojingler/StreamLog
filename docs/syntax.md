@@ -2803,7 +2803,7 @@ process. Within these:
 ### Embedding
 
 A host in Rust runs programs with the crate **`streamlog-host`** (`crates/streamlog-host`, since `1.0.0-beta.8`), without the line
-protocol. It is on [crates.io](https://crates.io/crates/streamlog-host) since `1.0.0-beta.11`: `streamlog-host = "=1.0.0-beta.11"`. The
+protocol. It is on [crates.io](https://crates.io/crates/streamlog-host) since `1.0.0-beta.11`: `streamlog-host = "=1.0.0-beta.12"`. The
 [pages of the crate](https://docs.rs/streamlog-host) say everything, with examples that are tested; in a clone `cargo doc -p streamlog-host
 --open` shows them.
 

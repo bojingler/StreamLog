@@ -5,7 +5,7 @@ of the Fifth Generation project and its language KL1: tasks that communicate ove
 encapsulated search, and bulk queries that may run on a GPU.
 
 ```
-cargo install streamlog --version 1.0.0-beta.11
+cargo install streamlog --version 1.0.0-beta.12
 ```
 
 It needs Rust 1.85 and no other crate. Ready-made programs for macOS, Linux and Windows are with the

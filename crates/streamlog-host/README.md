@@ -6,7 +6,7 @@ channels, logic variables, encapsulated search, and bulk queries that may run on
 
 ```toml
 [dependencies]
-streamlog-host = "=1.0.0-beta.11"
+streamlog-host = "=1.0.0-beta.12"
 ```
 
 A program talks to the outside through its environment channels alone. This crate is that outside:

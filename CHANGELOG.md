@@ -16,11 +16,12 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.12` (2026-12-26)
+## [1.0.0-beta.12] - 2026-12-26
 
-**A fault in the workspace server is mended, and it is easier to report one.** Nothing changes in the language, and nothing in how programs run.
+The seventh published beta. **It mends a fault in the workspace server, `streamlog mcp`, and it is easier to report one.** Nothing changed in the
+language, and nothing in how programs run.
 
-#### Security
+### Security
 
 - **`streamlog mcp` read tables from outside its directory.** The server is to read and write inside the directory it is started for, and nowhere else.
   That held for the programs and for what they include, but a table of a program (`from "../other/file.tsv"`, an absolute path, or a link)
@@ -30,45 +31,38 @@ the commit message and in this file as it stood at that commit.
   checked what `SECURITY.md` says; we know of no case where it was used. **If you use the server on programs of others, take this version**, or
   look at their tables and include lines first. The commands of the command line are not affected: they read what a program names, as documented.
 
-#### Added
+### Added
 
 - *Where to report and to ask*: `CONTRIBUTING.md`, forms for a new issue, and a section in the README. The page in the browser and the first steps
   have the links too.
 - *A crash says where to report it*, and with which version: a panic, and an internal error (status 70).
 
-#### Changed
+### Changed
 
 - **`SECURITY.md` asks for less in private.** A crash with a program of your own, a wrong answer or a disagreement of the two machines is reported in
   public, as an issue. In private: memory safety, a program that gets more than it was granted, a limit that does not hold, and a crash that a
   stranger can cause. The page also described an older state: it now names `streamlog-host`, the four crates with `unsafe` code, the
   default device `cores` and the libraries under Windows, and it says that a program names files that are read when it is loaded.
 
-## [1.0.0-beta.11] - 2026-12-26
-
-The sixth published beta. **StreamLog is on crates.io.** Nothing changed in the language, and nothing in how programs run.
-
-### Added
-
-- **`streamlog-host = "=1.0.0-beta.11"`** in a `Cargo.toml` is all a host in Rust needs, and **`cargo install streamlog --version 1.0.0-beta.11`** builds
-  the command line. A clone is needed for neither. The pages of the crate are on [docs.rs](https://docs.rs/streamlog-host).
-- *Ten crates come with them*, the inside of StreamLog, which crates.io wants to have as crates of their own. They promise nothing, and say so
-  on their page. All twelve have the same version and ask for exactly that version of each other.
-- *A build from crates.io knows its commit*: `streamlog --version` shows the one that the package was made of.
-
-### Changed
-
-- *The modules of the standard library* lie in `crates/streamlog-syntax/lib/` now, inside the crate that compiles them in, and not in `lib/`. Their
-  tests stay in `lib/tests/`. A program that includes a module sees no difference.
-- *`loom` is a dependency of tests alone.* The model checker stood in the list of dependencies of the runtime, for a build that only we make,
-  and so in the `Cargo.lock` of every host. Now a host finds nothing there but StreamLog's own crates.
-
 ### Verified
 
-- On an Apple M4 Max: 772 tests, 385 conformance cases on the runtime and every device, `metal`, `ane` and `opencl` included, 375 on the
-  reference machine, every device check, and loom. On Linux with an RTX 4090: 770 tests, and the same with `cuda` and `opencl`. Under
-  Windows with two RTX 5090: 759 tests, and the same with `opencl`, `cuda` and `cuda:1`. The source of the runtime is that of
-  `1.0.0-beta.10`.
-- `cargo install streamlog` from crates.io on all three systems, and a host with `streamlog-host` from there on macOS.
+- On an Apple M4 Max: 774 tests, 385 conformance cases on the runtime and every device, `metal`, `ane` and `opencl` included, 375 on the
+  reference machine, and every device check. On Linux with an RTX 4090: 772 tests, and the same with `cuda` and `opencl`. The model check of
+  the scheduler and the Lean build in continuous integration. The source of the runtime is that of `1.0.0-beta.10`.
+- The new tests of the server find the fault when it is put back, in each of its two forms.
+
+## [1.0.0-beta.11] - 2026-12-26
+
+The sixth published beta. **StreamLog is on crates.io.** Nothing changed in the language, and nothing in how programs run. **If you use
+`streamlog mcp`, leave it**: the server read tables from outside its directory. `1.0.0-beta.12` mended it.
+
+In short: a host in Rust names `streamlog-host` in its `Cargo.toml`, and `cargo install streamlog` builds the command line; a clone is needed for
+neither. Ten more crates come with them, the inside of StreamLog, which promise nothing. The modules of the standard library moved to
+`crates/streamlog-syntax/lib/`.
+
+It passed with 772 tests on macOS, 770 on Linux and 759 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.11`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.11/CHANGELOG.md).
 
 ## [1.0.0-beta.10] - 2026-12-26
 

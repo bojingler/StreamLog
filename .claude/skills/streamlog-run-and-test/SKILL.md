@@ -118,7 +118,7 @@ In `streamlog test` the lines `% host-…:` of the file say what the program fin
 arguments, connections (*Testing a program that uses the host*, below). Nothing outside the
 test is touched, so run the program once with its grants too.
 
-If `streamlog` is not on the PATH, `cargo install streamlog --version 1.0.0-beta.11` builds it from
+If `streamlog` is not on the PATH, `cargo install streamlog --version 1.0.0-beta.12` builds it from
 crates.io and puts it there (the version has to be named while StreamLog is a beta). In a checkout of the
 repository `cargo build --release` leaves it at `target/release/streamlog`. Rust 1.85 or later is the only requirement.
 

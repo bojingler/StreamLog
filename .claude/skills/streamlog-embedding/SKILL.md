@@ -18,11 +18,11 @@ One crate is the interface for hosts. It is on crates.io:
 
 ```toml
 [dependencies]
-streamlog-host = "=1.0.0-beta.11"
+streamlog-host = "=1.0.0-beta.12"
 ```
 
 Keep the `=` while StreamLog is a beta: the interface may still change from one beta to the next, and Cargo would take a later one by itself.
-`cargo add streamlog-host@=1.0.0-beta.11` writes the line. Rust 1.85 or later. Nothing but StreamLog's own crates is pulled in. Never depend on the other crates
+`cargo add streamlog-host@=1.0.0-beta.12` writes the line. Rust 1.85 or later. Nothing but StreamLog's own crates is pulled in. Never depend on the other crates
 (`streamlog-pim`, `streamlog-core`, …): they are the inside and change with every version. https://docs.rs/streamlog-host, or `cargo doc -p
 streamlog-host --open` in the host's own project, has every type with examples.
 
