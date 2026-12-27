@@ -321,11 +321,11 @@ impl Args {
         self
     }
 
-    /// Moves the arguments to `into` if no other term shares them; otherwise only lets go.
+    /// Lets go of the arguments; if no other term shares them, moves the deep ones to `into` first.
     fn take_unshared(&mut self, into: &mut Vec<Term>) {
         if let Some(mut args) = self.terms.take() {
             if let Some(args) = Arc::get_mut(&mut args) {
-                into.extend(args.iter_mut().map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+                take_deep(args, into);
             }
         }
     }
@@ -704,6 +704,11 @@ impl Term {
         }
     }
 
+    /// Whether dropping the term goes further down than to its subterms.
+    fn is_deep(&self) -> bool {
+        self.subterms().iter().any(Term::is_compound) && !self.has_other_owners()
+    }
+
     /// The position of the variant in the declaration, which a derived `Ord` compares first.
     fn variant(&self) -> u8 {
         match self {
@@ -735,9 +740,17 @@ impl Clone for Term {
     }
 }
 
+/// Moves the terms that are deep to `into`, the first one last: it is then dropped first, and of a list the
+/// element before the rest, so that not every element waits there for the end of the list.
+fn take_deep(terms: &mut [Term], into: &mut Vec<Term>) {
+    let deep = terms.iter_mut().rev().filter(|t| t.is_deep());
+    into.extend(deep.map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+}
+
 impl Drop for Term {
-    /// Moves the subterms of a deep term to a stack in the heap before they are dropped, so
-    /// that dropping a long list does not recurse once per element.
+    /// Moves the deep subterms of a term to a stack in the heap before they are dropped, so
+    /// that dropping a long list does not recurse once per element. All others are dropped where they are: the
+    /// stack takes memory, at a moment at which a program may have none to give.
     fn drop(&mut self) {
         fn take_subterms(t: &mut Term, into: &mut Vec<Term>) {
             match t {
@@ -745,22 +758,22 @@ impl Drop for Term {
                 Term::Ctor(_, args) | Term::Tup(args) => args.take_unshared(into),
                 Term::Set(elems) => {
                     if let Some(elems) = Arc::get_mut(elems) {
-                        into.extend(elems.iter_mut().map(|e| std::mem::replace(e, Term::Int(Integer::ZERO))));
+                        take_deep(elems, into);
                     }
                 }
-                Term::Asc(b) => into.push(std::mem::replace(&mut b.0, Term::Int(Integer::ZERO))),
+                Term::Asc(b) => take_deep(std::slice::from_mut(&mut b.0), into),
                 Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {
                 }
             }
         }
-        if !self.subterms().iter().any(Term::is_compound) {
+        if !self.subterms().iter().any(Term::is_deep) {
             return;
         }
         let mut stack = Vec::new();
         take_subterms(self, &mut stack);
         while let Some(mut t) = stack.pop() {
             take_subterms(&mut t, &mut stack);
-            // `t` has no subterms left, so dropping it does not recurse.
+            // `t` has no deep subterm left, so dropping it goes two steps down at most.
         }
     }
 }
@@ -787,7 +800,8 @@ impl PartialEq for Term {
                 return false;
             }
             if !a.subterms().is_empty() && pairs.enter(a, b) {
-                stack.extend(a.subterms().iter().zip(b.subterms()));
+                // The first ones last, so that they are looked at first: of a list the element before the rest.
+                stack.extend(a.subterms().iter().zip(b.subterms()).rev());
             }
         }
         true
