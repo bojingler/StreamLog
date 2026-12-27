@@ -754,33 +754,38 @@ fn take_deep(terms: &mut [Term], into: &mut Vec<Term>) {
 }
 
 impl Drop for Term {
-    /// Moves the deep subterms of a term to a stack in the heap before they are dropped, so
-    /// that dropping a long list does not recurse once per element. All others are dropped where they are: the
-    /// stack takes memory, at a moment at which a program may have none to give.
+    /// Most terms are atoms, or have only atoms below them, or somebody else has them too: then there is nothing to do here.
+    #[inline]
     fn drop(&mut self) {
-        fn take_subterms(t: &mut Term, into: &mut Vec<Term>) {
-            match t {
-                // Arguments and set values shared with another term are not dropped here.
-                Term::Ctor(_, args) | Term::Tup(args) => args.take_unshared(into),
-                Term::Set(elems) => {
-                    if let Some(elems) = Arc::get_mut(elems) {
-                        take_deep(elems, into);
-                    }
-                }
-                Term::Asc(b) => take_deep(std::slice::from_mut(&mut b.0), into),
-                Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {
+        if !self.subterms().is_empty() && self.is_deep() {
+            release(self);
+        }
+    }
+}
+
+/// Moves the deep subterms of a term to a stack in the heap before they are dropped, so
+/// that dropping a long list does not recurse once per element. All others are dropped where they are: the
+/// stack takes memory, at a moment at which a program may have none to give.
+#[inline(never)]
+fn release(t: &mut Term) {
+    fn take_subterms(t: &mut Term, into: &mut Vec<Term>) {
+        match t {
+            // Arguments and set values shared with another term are not dropped here.
+            Term::Ctor(_, args) | Term::Tup(args) => args.take_unshared(into),
+            Term::Set(elems) => {
+                if let Some(elems) = Arc::get_mut(elems) {
+                    take_deep(elems, into);
                 }
             }
+            Term::Asc(b) => take_deep(std::slice::from_mut(&mut b.0), into),
+            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {}
         }
-        if !self.is_deep() {
-            return;
-        }
-        let mut stack = Vec::new();
-        take_subterms(self, &mut stack);
-        while let Some(mut t) = stack.pop() {
-            take_subterms(&mut t, &mut stack);
-            // `t` has no deep subterm left, so dropping it goes two steps down at most.
-        }
+    }
+    let mut stack = Vec::new();
+    take_subterms(t, &mut stack);
+    while let Some(mut t) = stack.pop() {
+        take_subterms(&mut t, &mut stack);
+        // `t` has no deep subterm left, so dropping it goes two steps down at most.
     }
 }
 
