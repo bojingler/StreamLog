@@ -598,6 +598,50 @@ fn further_questions_read_the_facts_on_the_device() {
     }
 }
 
+/// A recursion over a closure that others may use: the closure is kept aside as long as there is room, and the parts of the
+/// recursion read it there or compute it again.
+#[test]
+fn parts_read_another_instance_that_is_there() {
+    let prog = program(
+        "
+        :- data arc = arc(int, int).
+        :- pred reach(+set(arc), -int, -int).
+        reach(S, X, Y) :- member(arc(X, Y), S).
+        reach(S, X, Z) :- member(arc(X, Y), S), reach(S, Y, Z).
+        :- pred twice(+set(arc), +set(arc), -int, -int).
+        twice(S, T, X, Y) :- member(arc(X, Y), T).
+        twice(S, T, X, Z) :- twice(S, T, X, Y), reach(S, Y, Z).
+        :- ext out : ch(int).
+        main :- _A = @gpu all(Y : reach({arc(1, 2)}, 1, Y)),
+            _B = @gpu all(Y : twice({arc(1, 2)}, {arc(1, 2)}, 1, Y)), out ! 0.
+        ",
+    );
+    let relations = Arc::new(Relations::new(&prog, &["reach", "twice"].map(Symbol::new)));
+    let set = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
+        let arcs: Vec<String> = pairs.map(|(x, y)| format!("arc({x}, {y})")).collect();
+        streamlog_syntax::parse_value(&prog, &format!("{{{}}}", arcs.join(", "))).unwrap()
+    };
+    // A chain of 40, whose closure has 780 rows, and an arc into it from each of 200 others.
+    let s = set(&mut (0..39).map(|i| (i, i + 1)));
+    let t = set(&mut (0..200).map(|i| (1000 + i, i % 40)));
+    let ask = |engine: &dyn Engine, x: usize| {
+        let args = [&s, &t].map(|set| Arg::Const(set.clone())).into_iter();
+        let args = args.chain([Arg::Const(Term::int(x as i64)), Arg::Var(3)]).collect();
+        let request = Request { pred: Symbol::new("twice"), args, project: vec![3] };
+        engine.evaluate(&[request]).unwrap()[0].len()
+    };
+    for (room, kept) in [(1 << 20, 1), (100, 0)] {
+        let engine = ColumnEngine::new(Cpu, &Default::default()).unwrap().keeping_aside(room);
+        let engine = engine.with_instances(Some(relations.clone())).computing_instances();
+        let engine = engine.by_demand(Demand::Always);
+        for i in [3, 17, 39, 85] {
+            assert_eq!(ask(&engine, 1000 + i), 40 - i % 40, "{room}");
+            assert_eq!(engine.instances_kept(), kept, "the closure of `S`, if there is room for it");
+        }
+        assert_eq!(engine.instances_computed().in_part, 4);
+    }
+}
+
 /// The parts of an instance take a bounded room: with more the ones before are forgotten, but not before the batch that needs
 /// them is answered.
 #[test]

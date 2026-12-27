@@ -679,11 +679,13 @@ impl<D: Device> ColumnEngine<D> {
         };
         planned.rules.weigh = next.weigh;
         // The tables that the part reads of the instance. Not if these are far larger than its sets, for each of which they
-        // would be there; nor if the instance computes others besides, which are kept only as long as there is room.
+        // would be there; nor if the instance computes others besides or reads some, which are kept only as long as there is
+        // room.
         let mut tables: BTreeMap<Symbol, Option<Columns<D::Buffer>>> = BTreeMap::new();
         let read = || whole.rules.tables.iter().filter(|(name, _)| planned.rules.tables.contains_key(*name));
         let rows: usize = read().map(|(_, rows)| rows.len()).sum();
-        if next.keep && whole.others.is_empty() && rows <= 4 * facts {
+        let alone = whole.others.is_empty() && whole.given.is_empty();
+        if next.keep && alone && rows <= 4 * facts {
             tables.extend(read().map(|(name, _)| (name.clone(), None)));
         }
         let (columns, evaluation) = self.evaluated(p, planned, &mut tables, &claim)?;
