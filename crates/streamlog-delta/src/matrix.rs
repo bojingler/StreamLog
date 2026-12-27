@@ -16,7 +16,7 @@ use streamlog_core::threads::{at_once, parts_for, uneven_parts_for};
 
 /// So many elements of a matrix are worth one item of [`parts_for`]: they are looked at in the
 /// order in which they lie, many at a time.
-const ELEMENTS: usize = 8;
+pub(crate) const ELEMENTS: usize = 8;
 
 /// `n` rows of `w` elements.
 pub(crate) struct Bits {

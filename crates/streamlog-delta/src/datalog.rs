@@ -68,14 +68,14 @@
 //! ([`Journey`]): between two rounds it is its relations and their last deltas, which are
 //! the same rows on every device.
 
-use crate::apart::{Steps, for_each_value, sampled};
+use crate::apart::{Steps, Takes, for_each_value, sampled, values_with_rows};
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
     NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
 };
 use crate::engine::Rows;
-use crate::matrix::{Adding, Adds, Bits, Domain, List, Loops, Sum};
+use crate::matrix::{Adding, Adds, Bits, Domain, ELEMENTS, List, Loops, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
@@ -83,7 +83,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use streamlog_core::ranks::Cells;
-use streamlog_core::threads::{fill_parts, in_parts};
+use streamlog_core::threads::{fill_parts, in_parts, parts_for};
 use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
 
 /// The operation of an atom on an integer built-in with an output (§1.8): `ADD`, `SUB`,
@@ -3426,7 +3426,9 @@ impl Values {
     /// products of matrices. The joins sort what they derive, which always takes longer. A matrix goes
     /// from word to word, whatever is in it: that takes less time if the relation ends up with many of all
     /// pairs, and the sooner the fewer threads there are, since the matrices wait for the memory, and the
-    /// values for the threads. A sample of the values tells how many rows and inferences there will be.
+    /// values for the threads; and more time, the more rounds there are. A sample of the values tells how many
+    /// rows, inferences and rounds there will be, unless there are so few values that the most they can take
+    /// is less than the matrices do.
     fn pay(&self) -> bool {
         let n = self.first.rows();
         // Four matrices, as in `Ahead::pays`: without memory for them the joins would go on.
@@ -3436,28 +3438,66 @@ impl Values {
         }
         /// So many values are looked at.
         const SAMPLE: usize = 64;
-        values_are_faster(
+        let pairs = self.steps.all.len() + self.steps.differing.len();
+        let of = Choice {
             n,
-            self.argument,
-            sampled(n, &self.first, &self.steps, SAMPLE),
-            streamlog_memory::processors(),
-        )
+            argument: self.argument,
+            pairs,
+            values: values_with_rows(&self.first),
+            threads: streamlog_memory::processors(),
+        };
+        // A value has a row with each constant at most, and goes on from each once.
+        let most = Takes { rows: n as f64, derived: pairs as f64, ..Takes::default() };
+        of.value_by_value(most) || of.value_by_value(sampled(n, &self.first, &self.steps, SAMPLE))
     }
 }
 
-/// Whether `threads` go through the `n` values of an argument sooner than through matrices of `n` constants, if a
-/// value has so many rows and inferences on average. In nanoseconds, from runs on an M4 Max with 16 threads and a
-/// Threadripper with 128 (2026-12-25): what a thread takes for a row and for an inference; what a row takes to be
-/// put where it stays, for all threads together, by the argument that is kept; what the matrices take for a pair;
-/// and what it takes until the threads are at work.
-fn values_are_faster(n: usize, argument: usize, (rows, inferences): (f64, f64), threads: usize) -> bool {
-    const ROW: f64 = 9.0;
-    const INFERENCE: f64 = 2.5;
-    const PLACED: [f64; 2] = [0.15, 0.75];
-    const PAIR: f64 = 0.13;
-    const START: f64 = 1e6;
-    let values = (ROW * rows + INFERENCE * inferences) / threads as f64 + PLACED[argument] * rows;
-    values + START / n as f64 <= PAIR * n as f64
+/// What the choice between the values of an argument and matrices looks at, besides what a value takes.
+struct Choice {
+    /// The constants.
+    n: usize,
+    /// The argument that is kept, 0 or 1.
+    argument: usize,
+    /// The pairs of the relations that are multiplied.
+    pairs: usize,
+    /// The values that have rows.
+    values: usize,
+    threads: usize,
+}
+
+impl Choice {
+    /// Whether the threads go through the values sooner than through the matrices, if a value takes so much. In
+    /// nanoseconds, from runs on an M4 Max with 16 threads and a Threadripper with 128 (2026-12-25), and of chains,
+    /// grids and random graphs on the M4 Max (2026-12-27).
+    fn value_by_value(&self, takes: Takes) -> bool {
+        self.by_values(takes) <= self.by_matrices(takes)
+    }
+
+    /// What a thread takes for a row, and for a head row derived; what a row takes to be put where it stays, for all
+    /// threads together, by the argument that is kept; and what it takes to set a thread to work.
+    fn by_values(&self, takes: Takes) -> f64 {
+        const ROW: f64 = 9.0;
+        const DERIVED: f64 = 2.5;
+        const PLACED: [f64; 2] = [0.15, 0.4];
+        const START: f64 = 1e4;
+        let at_work = self.threads.min(self.values).max(1) as f64;
+        let found = (ROW * takes.rows + DERIVED * takes.derived) / at_work;
+        self.values as f64 * (found + PLACED[self.argument] * takes.rows) + START * at_work
+    }
+
+    /// What the matrices take for a pair of constants, whatever is in them; what a round takes for a constant; and for
+    /// a word that it adds up: a row of them for each pair of the relations that meets a row with something new. As
+    /// many threads share a round as `matrix` gives it.
+    fn by_matrices(&self, takes: Takes) -> f64 {
+        const PAIR: f64 = 0.13;
+        const ROUND: f64 = 10.0;
+        const WORD: f64 = 0.15;
+        let n = self.n as f64;
+        let words = (self.pairs * self.n.div_ceil(32)) as f64 * takes.rounds;
+        let in_a_round = words / takes.deepest.max(1.0);
+        let threads = parts_for(in_a_round as usize / ELEMENTS).min(self.threads) as f64;
+        PAIR * n * n + ROUND * n * takes.deepest + WORD * words / threads
+    }
 }
 
 /// The component of `p` after its first round, for each value of the argument that its recursive rules
@@ -3553,30 +3593,48 @@ mod tests {
         assert_eq!(once((&[], &[])).0.len(), 0);
     }
 
-    /// What was the faster way on two machines (2026-12-25), for the closures of public graphs and of random ones:
-    /// constants, the argument kept, rows and inferences in all.
+    /// What was the faster way for closures of public graphs and of others, on two machines with 16 and with 128 threads
+    /// (2026-12-25), and on the first of them (2026-12-27): constants, arcs, values with rows, and what one of
+    /// these takes on average: rows, head rows, rounds, and the most rounds.
     #[test]
     fn the_faster_plan_is_chosen_as_measured() {
-        let faster = |n: usize, argument, rows: f64, inferences: f64, threads| {
-            values_are_faster(n, argument, (rows / n as f64, inferences / n as f64), threads)
+        let faster = |[n, pairs, values]: [usize; 3], argument, takes: [f64; 4], threads| {
+            let [rows, derived, rounds, deepest] = takes;
+            let of = Choice { n, argument, pairs, values, threads };
+            of.value_by_value(Takes { rows, derived, rounds, deepest })
         };
-        let gnutella = |threads| faster(62_586, 0, 884_179_859.0, 2_089_935_579.0, threads);
+        let gnutella =
+            |threads| faster([62_586, 147_892, 62_586], 0, [14_127.0, 33_393.0, 12.0, 31.0], threads);
         assert_eq!((gnutella(16), gnutella(128)), (false, true));
-        let fe_body = |threads| faster(44_775, 0, 156_120_489.0, 549_031_288.0, threads);
-        assert_eq!((fe_body(16), fe_body(128)), (true, true));
-        assert!(
-            faster(16_386, 0, 78_557_912.0, 232_980_207.0, 128),
-            "fe_sphere; with 16 threads they are equal"
-        );
-        let ca_hepth = |threads| faster(9_877, 0, 74_619_885.0, 428_793_554.0, threads);
+        let fe_body = |argument, threads| {
+            faster([44_775, 163_734, 44_714], argument, [3_428.0, 12_065.0, 67.0, 189.0], threads)
+        };
+        assert_eq!((fe_body(0, 16), fe_body(0, 128)), (true, true));
+        assert!(fe_body(1, 16) && fe_body(1, 128));
+        // With 16 threads they are about equal.
+        assert!(faster([16_386, 49_152, 16_385], 0, [4_719.0, 13_992.0, 92.8, 189.0], 128), "fe_sphere");
+        let ca_hepth = |threads| faster([9_877, 51_971, 9_877], 0, [7_424.0, 42_655.0, 11.2, 19.0], threads);
         assert_eq!((ca_hepth(16), ca_hepth(128)), (false, false));
         for threads in [16, 128] {
-            assert!(faster(5_000, 1, 512_096.0, 550_625.0, threads), "few arcs");
-            assert!(faster(20_000, 1, 1_563_028.0, 1_603_862.0, threads), "few arcs");
-            assert!(!faster(1_000, 1, 36_036.0, 38_792.0, threads), "too little to start threads for");
-            assert!(!faster(5_000, 1, 20_403_599.0, 52_929_102.0, threads), "most pairs");
-            assert!(!faster(35_000, 1, 1_225_000_000.0, 24_493_944_807.0, threads), "all pairs");
+            for argument in [0, 1] {
+                let faster = |sizes, takes| faster(sizes, argument, takes, threads);
+                assert!(faster([5_000, 5_000, 3_168], [25.3, 23.9, 6.6, 39.0]), "an arc for each");
+                assert!(faster([20_000, 20_000, 12_654], [102.1, 102.8, 11.4, 101.0]), "an arc for each");
+                assert!(!faster([35_000, 700_000, 35_000], [35_000.0, 700_000.0, 4.0, 5.0]), "all pairs");
+                // Many rounds, each with little.
+                assert!(faster([5_000, 4_999, 4_999], [2_510.5, 2_509.5, 2_510.5, 4_999.0]), "a chain");
+                assert!(faster([5_000, 5_000, 5_000], [5_000.0, 5_000.0, 5_000.0, 5_000.0]), "a ring");
+                assert!(faster([5_041, 9_940, 5_040], [1_403.1, 2_733.3, 70.9, 141.0]), "a grid");
+                // One value, or a few, that most of the others are reached from.
+                assert!(faster([5_000, 9_999, 1], [3_745.6, 7_506.9, 18.7, 29.0]), "one value");
+                assert!(faster([5_000, 9_999, 10], [3_745.6, 7_506.9, 18.7, 29.0]), "ten values");
+            }
         }
+        // Two arcs for each: a value has most of the others.
+        assert!(!faster([5_000, 9_999, 4_325], 0, [3_745.6, 7_506.9, 18.7, 29.0], 16));
+        // Too little for so many threads.
+        let small = |threads| faster([1_000, 1_000, 634], 0, [15.8, 14.9, 6.7, 23.0], threads);
+        assert_eq!((small(16), small(128)), (true, false));
     }
 
     #[test]

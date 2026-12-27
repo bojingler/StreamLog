@@ -12,7 +12,7 @@
 
 use crate::matrix::List;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use streamlog_core::threads::at_once;
+use streamlog_core::threads::{at_once, parts_for};
 
 /// Where a row leads: from the place of its other constant to those of the head rows.
 pub(crate) struct Steps {
@@ -107,8 +107,8 @@ impl Search<'_> {
         Search { steps, marks, found: Vec::new(), added: Vec::new(), derived: Vec::new() }
     }
 
-    /// Finds the rows of `value`, of which `first` are those of the first round.
-    fn of(&mut self, value: usize, first: &[u32]) {
+    /// Finds the rows of `value`, of which `first` are those of the first round; how many rounds find some.
+    fn of(&mut self, value: usize, first: &[u32]) -> usize {
         let Search { steps, marks, found, added, derived } = self;
         first.iter().for_each(|z| visit(marks, found, *z));
         let (mut at, mut round) = (0, 0);
@@ -133,6 +133,7 @@ impl Search<'_> {
             derived[round] += heads as u64;
             (at, round) = (end, round + 1);
         }
+        round
     }
 
     /// Leaves the rows of the value in `store`, as bits if these are fewer words, and is ready for the next one.
@@ -154,30 +155,54 @@ impl Search<'_> {
     }
 }
 
-/// About how many rows a value has, and how many head rows are derived for it: the means over up to `of` of
-/// the `n` values, spread evenly.
-pub(crate) fn sampled(n: usize, first: &List, steps: &Steps, of: usize) -> (f64, f64) {
-    let step = n.div_ceil(of).max(1);
-    let values: Vec<usize> = (0..n).step_by(step).collect();
+/// What a value takes: the means over several of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Takes {
+    pub rows: f64,
+    /// The head rows derived from these.
+    pub derived: f64,
+    /// The rounds that find rows.
+    pub rounds: f64,
+    /// The most rounds of one of them.
+    pub deepest: f64,
+}
+
+/// How many values have rows: those with one in the first round.
+pub(crate) fn values_with_rows(first: &List) -> usize {
+    (0..first.rows()).filter(|value| !first.slice(*value).is_empty()).count()
+}
+
+/// About what a value with rows takes: up to `of` of them are gone through, spread evenly.
+pub(crate) fn sampled(n: usize, first: &List, steps: &Steps, of: usize) -> Takes {
+    let values: Vec<usize> = (0..n).filter(|value| !first.slice(*value).is_empty()).collect();
+    let values: Vec<usize> = values.iter().copied().step_by(values.len().div_ceil(of).max(1)).collect();
     let size = values.len().div_ceil(streamlog_memory::processors()).max(1);
     let sums = at_once(values.chunks(size), |values| {
         let mut search = Search::new(n, steps);
+        let mut rounds = 0;
         for value in values {
-            search.of(*value, first.slice(*value));
+            rounds += search.of(*value, first.slice(*value));
             search.found.clear();
             search.marks.fill(0);
         }
-        (search.added.iter().sum::<usize>(), search.derived.iter().sum::<u64>())
+        (search, rounds)
     });
-    let (rows, derived) = sums.into_iter().fold((0, 0), |(r, d), (rows, derived)| (r + rows, d + derived));
-    let mean = |sum: f64| sum / values.len().max(1) as f64;
-    (mean(rows as f64), mean(derived as f64))
+    let mean = |f: &dyn Fn(&Search<'_>, usize) -> u64| {
+        sums.iter().map(|(search, rounds)| f(search, *rounds)).sum::<u64>() as f64
+            / values.len().max(1) as f64
+    };
+    Takes {
+        rows: mean(&|search, _| search.added.iter().sum::<usize>() as u64),
+        derived: mean(&|search, _| search.derived.iter().sum()),
+        rounds: mean(&|_, rounds| rounds as u64),
+        deepest: sums.iter().map(|(search, _)| search.added.len()).max().unwrap_or(0) as f64,
+    }
 }
 
 /// The rows of each of the `n` values, from `first`, those of the first round. `Err` as soon as they are
 /// more than `most`.
 pub(crate) fn for_each_value(n: usize, first: &List, steps: &Steps, most: usize) -> Result<Found, ()> {
-    let threads = streamlog_memory::processors().min(n).max(1);
+    let threads = streamlog_memory::processors().min(values_with_rows(first)).max(1);
     // Few, since one may have far more rows than another; and not too few to take them one by one.
     let each = (n / (64 * threads)).clamp(1, 1024);
     let (next, rows) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -218,6 +243,15 @@ pub(crate) fn for_each_value(n: usize, first: &List, steps: &Steps, most: usize)
     let parts = parts.into_iter().map(|(_, part)| part).collect();
     let found = Found { parts, stores, each, words: n.div_ceil(64), added, derived };
     if rows.into_inner() > most { Err(()) } else { Ok(found) }
+}
+
+/// [`at_once`], but on the caller's thread if it is about so few rows that to hand them out would take longer.
+fn of_rows<W: Send, R: Send>(
+    rows: usize,
+    work: impl IntoIterator<Item = W>,
+    f: impl Fn(W) -> R + Sync,
+) -> Vec<R> {
+    if parts_for(rows) == 1 { work.into_iter().map(f).collect() } else { at_once(work, f) }
 }
 
 /// Takes the first `n` elements off a slice.
@@ -262,33 +296,37 @@ impl Found {
 
     /// Writes the rows as two columns of `constants`, ascending: the values, and what belongs to them.
     pub fn write(self, constants: &[u32], mut values: &mut [u32], mut others: &mut [u32]) {
-        let all = (0, constants.len());
+        let (all, rows) = ((0, constants.len()), values.len());
+        // They are far more than there are threads, so some of them that follow each other go together.
+        let size = self.parts.len().div_ceil(4 * streamlog_memory::processors()).max(1);
         let parts: Vec<_> = self
             .parts
-            .iter()
+            .chunks(size)
             .enumerate()
-            .map(|(k, (thread, part))| {
-                let rows = part.iter().map(|kept| kept.rows()).sum();
-                (k * self.each, *thread, part, split(&mut values, rows), split(&mut others, rows))
+            .map(|(k, parts)| {
+                let rows = parts.iter().flat_map(|(_, part)| part).map(|kept| kept.rows()).sum();
+                (k * size * self.each, parts, split(&mut values, rows), split(&mut others, rows))
             })
             .collect();
-        at_once(parts, |(first, thread, part, mut values, mut others)| {
-            for (i, kept) in part.iter().enumerate() {
+        of_rows(rows, parts, |(first, parts, mut values, mut others)| {
+            let kept = parts.iter().flat_map(|(thread, part)| part.iter().map(move |kept| (*thread, *kept)));
+            for (i, (thread, kept)) in kept.enumerate() {
                 split(&mut values, kept.rows()).fill(constants[first + i]);
                 let mut places = split(&mut others, kept.rows()).iter_mut();
-                self.others(thread, *kept, all, |z| {
+                self.others(thread, kept, all, |z| {
                     *places.next().expect("a place for each row") = constants[z as usize];
                 });
             }
         });
-        self.release();
+        self.release(rows);
     }
 
     /// The same with the columns exchanged, ascending by what belongs to the values.
     pub fn write_exchanged(self, constants: &[u32], mut others: &mut [u32], mut values: &mut [u32]) {
         // Each thread takes the rows whose first constant is in its part of them, whole words of bits.
-        let n = constants.len();
-        let size = n.div_ceil(streamlog_memory::processors()).next_multiple_of(64).max(64);
+        let (n, rows) = (constants.len(), values.len());
+        let threads = if parts_for(rows) == 1 { 1 } else { streamlog_memory::processors() };
+        let size = n.div_ceil(threads).next_multiple_of(64).max(64);
         let ranges = (0..n).step_by(size).map(|from| (from, (from + size).min(n)));
         let all = || {
             let parts = self.parts.iter().enumerate();
@@ -326,13 +364,13 @@ impl Found {
                 });
             }
         });
-        self.release();
+        self.release(rows);
     }
 
-    /// Gives the memory back, on all threads: one would take longer for it than all of them took to write the
-    /// rows.
-    fn release(self) {
-        at_once(self.stores, drop);
+    /// Gives the memory back, on all threads if there are many rows: one would take longer for it than all of them
+    /// took to write these.
+    fn release(self, rows: usize) {
+        of_rows(rows, self.stores, drop);
     }
 }
 
