@@ -16,12 +16,12 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.13` (2026-12-27)
+## [1.0.0-beta.13] - 2026-12-27
 
-**A question about a changing relation is answered without computing all of it, and the memory limit is that of the machine.** Nothing changes in
-the language, and no answer changes.
+The eighth published beta. **A question about a changing relation is answered without computing all of it, and the memory limit is that of the
+machine.** Nothing changed in the language, and no answer changed.
 
-#### Added
+### Added
 
 - **Only what a query asks for is computed**, if it names a constant and its relation depends on a set: `@gpu all(Y : link(E, X, Y))` with `X` known.
   Until now the engine computed `link` from every node for each new set `E`. Now it computes what this one leads to, if each recursive
@@ -30,7 +30,7 @@ the language, and no answer changes.
   can be asked about in this way. What does not depend on a set is computed when the program is loaded, as the specification
   says, and whole. `run --counters` counts the instances computed in part. (`docs/device-abi.md`, *Only what is asked for*.)
 
-#### Changed
+### Changed
 
 - **The memory limit is four fifths of what the machine has**, or of the container if that is less, instead of 8 GiB everywhere. `streamlog mcp` keeps to
   2 GiB, or to the same part of a smaller machine. `--max-memory` sets another limit or none, as before. A program that grows by mistake
@@ -41,11 +41,11 @@ the language, and no answer changes.
   that depends on a set gains, whether it is recursive or not.
 - *Closures with many rounds* go value by value where matrices were chosen before: a chain, a grid, a road map.
 
-#### Fixed
+### Fixed
 
 - *Releasing a long list took more memory*, two fifths of what the list had, at the moment at which the program let go of it.
 
-#### Measured
+### Measured
 
 A service that holds a graph as a set, adds a link in every round and asks about the new graph. Milliseconds a round on the M4 Max
 with `cores`, `1.0.0-beta.12` and this version in turn on the silent machine:
@@ -64,50 +64,28 @@ With 100 questions about each graph there is little to gain: the first ones are 
 Programs without such questions are as fast as before: the classics of `examples/`, the batches of `streamlog bench` and `exposure.kl1` need as many
 instructions or up to 5 % fewer, and the times of six public graphs, of closures and of a table of a million rows differ by a few percent, either way.
 
-#### Verified
+### Verified
 
 - On Linux with an RTX 4090: 790 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, 375 on the
   reference machine, and every device check. On an Apple M4 Max: 791 tests, the cases and the device checks, `metal`, `opencl` and `ane` included; after that only
-  the release of values changed, and the tests of the crates concerned were run again. Windows, loom and the Lean proofs: by
-  continuous integration, which has no GPU.
+  the release of values changed, and the tests of the crates concerned were run again. The model check of the scheduler
+  and the Lean build: by continuous integration. What ran on the commit of this release, under Windows too, is in the notes of the release.
 - What a query asks for is compared with the definition: 24,000 random recursions, some 35,600 of them computed in part, on every plan, gave no wrong answer.
   Of 13 faults that were put into the new code on purpose, the tests find all.
 - Programs that grow without end were stopped by the default limit inside Linux containers of 512 MiB, 1 GiB and 4 GiB.
 
 ## [1.0.0-beta.12] - 2026-12-26
 
-The seventh published beta. **It mends a fault in the workspace server, `streamlog mcp`, and it is easier to report one.** Nothing changed in the
-language, and nothing in how programs run.
+The seventh published beta. **It mended a fault in the workspace server: `streamlog mcp` read tables from outside its directory**, since `0.3.0`, and
+its tool `test` followed include lines out of it, since `0.2.0`. If you use the server on programs of others, use this version or a later one. The
+commands of the command line were not affected. Nothing changed in the language, and nothing in how programs run.
 
-### Security
+In short, besides: `CONTRIBUTING.md` and forms for a new issue say where to report and to ask, a crash says where to report it, and `SECURITY.md`
+asks for less in private.
 
-- **`streamlog mcp` read tables from outside its directory.** The server is to read and write inside the directory it is started for, and nowhere else.
-  That held for the programs and for what they include, but a table of a program (`from "../other/file.tsv"`, an absolute path, or a link)
-  was read from wherever the user of the server may read, since `0.3.0`. The tool `test` did not hold to the directory what its programs
-  include either, since `0.2.0`. Rows read in that way could reach the assistant that uses the server, if it loaded a program with such a line.
-  Now every file of a program is read through one interface that the server answers for, whichever tool loads it. We found this while we
-  checked what `SECURITY.md` says; we know of no case where it was used. **If you use the server on programs of others, take this version**, or
-  look at their tables and include lines first. The commands of the command line are not affected: they read what a program names, as documented.
-
-### Added
-
-- *Where to report and to ask*: `CONTRIBUTING.md`, forms for a new issue, and a section in the README. The page in the browser and the first steps
-  have the links too.
-- *A crash says where to report it*, and with which version: a panic, and an internal error (status 70).
-
-### Changed
-
-- **`SECURITY.md` asks for less in private.** A crash with a program of your own, a wrong answer or a disagreement of the two machines is reported in
-  public, as an issue. In private: memory safety, a program that gets more than it was granted, a limit that does not hold, and a crash that a
-  stranger can cause. The page also described an older state: it now names `streamlog-host`, the four crates with `unsafe` code, the
-  default device `cores` and the libraries under Windows, and it says that a program names files that are read when it is loaded.
-
-### Verified
-
-- On an Apple M4 Max: 774 tests, 385 conformance cases on the runtime and every device, `metal`, `ane` and `opencl` included, 375 on the
-  reference machine, and every device check. On Linux with an RTX 4090: 772 tests, and the same with `cuda` and `opencl`. The model check of
-  the scheduler and the Lean build in continuous integration. The source of the runtime is that of `1.0.0-beta.10`.
-- The new tests of the server find the fault when it is put back, in each of its two forms.
+It passed with 774 tests on macOS, 772 on Linux and 761 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.12`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.12/CHANGELOG.md).
 
 ## [1.0.0-beta.11] - 2026-12-26
 
