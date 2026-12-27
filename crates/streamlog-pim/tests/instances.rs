@@ -450,3 +450,36 @@ fn only_what_others_may_use_is_kept_aside() {
     assert_eq!(made("lost", &[&s, &q], ""), (set(&["lost", "from", "reach"]), set(&[])));
     assert_eq!(made("lost", &[&s, &q], "from"), (set(&["lost"]), set(&["from"])));
 }
+
+/// Calls of `member` that ask one set by the same pattern read one table, whatever their variables are
+/// called and in whichever order the clause goes on with them; another pattern has a table of its own.
+#[test]
+fn calls_with_one_pattern_read_one_table() {
+    let prog = program(
+        "
+        :- data arc = arc(int, int).
+        :- pred reach(+set(arc), -int, -int).
+        reach(S, X, Y) :- member(arc(X, Y), S).
+        reach(S, X, Z) :- member(arc(X, Y), S), reach(S, Y, Z).
+        reach(S, X, Y) :- member(arc(Y, X), S), not member(arc(X, X), S).
+        :- pred loop(+set(arc), +set(arc), -int).
+        loop(S, T, X) :- member(arc(X, X), S), member(arc(X, _), T), not member(arc(X, X), T).
+        :- ext out : ch(int).
+        main :- _A = @gpu all(Y : reach({arc(1, 2)}, 1, Y)),
+            _B = @gpu all(X : loop({arc(1, 2)}, {arc(2, 2)}, X)), out ! 0.
+        ",
+    );
+    let relations = Relations::new(&prog, &["reach", "loop"].map(Symbol::new));
+    let arcs = |text: &str| streamlog_syntax::parse_value(&prog, text).unwrap();
+    let tables = |pred: &str, sets: &[&Term]| {
+        let inst = (Symbol::new(pred), sets.iter().map(|s| (*s).clone()).collect());
+        let rules = relations.instance_rules(&inst, &mut |_| false).expect("rules").rules;
+        let mut rows: Vec<usize> = rules.tables.values().map(|rows| rows.len()).collect();
+        rows.sort_unstable();
+        rows
+    };
+    let (s, t) = (arcs("{arc(1, 2), arc(2, 1), arc(2, 3), arc(3, 3)}"), arcs("{arc(1, 1), arc(3, 1)}"));
+    assert_eq!(tables("reach", &[&s]), [1, 4], "`arc(X, Y)` and `arc(X, X)` in `S`");
+    assert_eq!(tables("loop", &[&s, &t]), [1, 1, 2], "`arc(X, X)` in each set, and `arc(X, _)` in `T`");
+    assert_eq!(tables("loop", &[&s, &s]), [1, 4], "one set twice");
+}
