@@ -46,7 +46,7 @@ once while the whole run waits for an input:
 use it on a run that seems stuck or slow, to see where its tasks stand.
 Options of `ref run`: `--trace`, `--schedule round-robin | random:<seed>`,
 `--max-steps <n>`, `--no-validate`, `--steps`. Every command also takes `--max-memory <MiB> | none`
-(default 8192).
+(default: four fifths of the memory of the machine or the container).
 
 Both `run` and `ref run` take `--io json`: each output is then a JSON line
 `{"channel": "out", "value": [1, 2]}`, and each input line is read in the same form, at
@@ -195,8 +195,10 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 A program that nests more than 10,000 levels (a list of 10,000 elements written out as `cons(…)`,
 say; `[1,2,…]` is one level) is rejected with status 65 and a message saying so; terms that a run
 builds and the values of input lines have no such bound, except memory. Every command takes
-`--max-memory <MiB>` (default 8192, or `none`): a run that uses too much stops with status
-5 and says so. For programs you do not trust, set it, and `--max-tasks`, to what you can
+`--max-memory <MiB>` (or `none`; the default is four fifths of the memory of the machine, or of the container it
+runs in): a run that uses too much stops with status
+5 and says so. A program that grows by mistake meets the default late on a large machine, so
+set a lower one while you develop. For programs you do not trust, set it, and `--max-tasks`, to what you can
 spare.
 
 A run that never halts and never waits has no status; it goes on until it is stopped.

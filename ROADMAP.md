@@ -614,6 +614,10 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *Recursions that keep an argument.* Built and timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
   argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, and
   several that call each other.
+- *Only what is asked for.* Built (`1.0.0-beta.13`): a query on a relation that depends on a set, and that names a constant, computes the
+  rows with this constant only, where the recursion has one of the usual forms. Still to do: queries on a predicate that calls the recursive
+  one, `tabled all`, and the general case, in which the constants asked for grow with the recursion. What is computed at load stays whole
+  (*Decided*, item 48).
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
@@ -644,7 +648,7 @@ the users of 1.0 build.
 
 | Theme | Opens | Needs |
 | --- | --- | --- |
-| **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; evaluation driven by the requests of a batch instead of the whole relation; relations kept on disk |
+| **Knowledge that is large and changes fast** | Authorization and analysis over millions of facts that change every second | No change to the language: `ext(p)` kept up to date from one set to its successor instead of computed again; what a query asks for passed on through the rules above a recursion and into recursions of any form (*Engines that scale*); relations kept on disk |
 | **Links and monitors** | Supervision of single tasks, where a group is too coarse | An extension of closing channels (§6, item 2) |
 | **Answers as a stream, and a complete search** | Provers and planners; enumerations that are slow or without end; predicates run in several directions; the idioms of KL1 that need a variable to travel | A streaming query form (§6, item 11); a complete strategy as a new form, iterative deepening or tabling for every pure predicate (§6, item 6), under which every answer is reached after finitely many steps; richer modes with partial structures (§6, item 3) |
 | **Many machines** | Clusters; several GPUs; a service that survives a machine; replicas of a knowledge base that agree without coordination | Names across the environment boundary (§6, item 9) and the distributed extension (§6, item 10). Placement as an annotation that, like `@gpu`, changes no result: what the processor pragma was in KL1. A check that a bulk predicate is monotone in the sets it is given: under such rules, replicas of knowledge that only grows hold the same answers once they hold the same facts, in whatever order the facts arrived, and no answer is ever taken back (the CALM theorem) |
@@ -987,6 +991,12 @@ user and, where it reached the language, by specification v0.11:
     somebody else: memory safety, a program that gets more than it was granted, a limit that does not hold, a crash that a stranger can cause. Those
     come in private (`SECURITY.md`). A small correction is welcome as a pull request right away, anything larger starts as an issue, and
     extensions of the language wait until after `1.0.0` (`CONTRIBUTING.md`).
+48. **Computed only as far as asked for**, decided by the owner on 2026-12-27, for predicates with relation arguments alone. Their extensions are
+    computed when a query asks (specification §5, *Extensions*), and which part of one is computed cannot be observed. For all others the
+    specification says that they are computed at load, and so they are, whole.
+49. **The memory limit is that of the machine**, asked for by the owner on 2026-12-27: four fifths of what the machine or the container has, instead of
+    8 GiB everywhere, and `--max-memory` for another number. It is a part of all memory and not of what is free, so that a program meets the same limit on
+    every run. `streamlog mcp`, which an assistant starts without being asked, keeps to 2 GiB.
 
 ## Standing work
 

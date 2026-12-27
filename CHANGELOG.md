@@ -16,6 +16,35 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.13` (2026-12-27)
+
+**A question about a changing relation is answered without computing all of it, and the memory limit is that of the machine.** Nothing changes in
+the language, and no answer changes.
+
+#### Added
+
+- **Only what a query asks for is computed**, if it names a constant and its relation depends on a set: `@gpu all(Y : link(E, X, Y))` with `X` known.
+  Until now the engine computed `link` from every node for each new set `E`. Now it computes what this one leads to, if each recursive
+  clause passes the argument on as it is or passes all the others on. With many constants at once, or after enough questions about the
+  same set, it computes the whole, which is then the cheaper way. A closure that has more rows than a table may have
+  can be asked about in this way. What does not depend on a set is computed when the program is loaded, as the specification
+  says, and whole. `run --counters` counts the instances computed in part. (`docs/device-abi.md`, *Only what is asked for*.)
+
+#### Changed
+
+- **The memory limit is four fifths of what the machine has**, or of the container if that is less, instead of 8 GiB everywhere. `streamlog mcp` keeps to
+  2 GiB, or to the same part of a smaller machine. `--max-memory` sets another limit or none, as before. A program that grows by mistake
+  is stopped later on a large machine: set a lower limit while you develop.
+- **The limit counts what the system's allocator takes** for each block, not only the bytes asked for, and the buffers of a GPU that shares the memory of
+  the machine. With the same `--max-memory` a program with long lists stops some 10 % earlier than before under Linux, and stays within the limit.
+- *A set is turned into a relation in one pass*, and calls of `member` that ask it by the same pattern share the result. Every query on a relation
+  that depends on a set gains, whether it is recursive or not.
+- *Closures with many rounds* go value by value where matrices were chosen before: a chain, a grid, a road map.
+
+#### Fixed
+
+- *Releasing a long list took more memory*, two fifths of what the list had, at the moment at which the program let go of it.
+
 ## [1.0.0-beta.12] - 2026-12-26
 
 The seventh published beta. **It mends a fault in the workspace server, `streamlog mcp`, and it is easier to report one.** Nothing changed in the

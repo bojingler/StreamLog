@@ -71,7 +71,7 @@ a program of a stranger. A host in Rust takes such a program with `Program::from
 `streamlog mcp` refuses every file outside its directory (tables only since `1.0.0-beta.12`).
 
 A program can still use processor time without bound: a recursive procedure may run for
-ever. On the command line its memory is bounded by `--max-memory` (8 GiB unless you say otherwise), and its
+ever. On the command line its memory is bounded by `--max-memory` (four fifths of the machine's or the container's memory unless you say otherwise), and its
 tasks by `--max-tasks`. When you run programs you do not trust, set both to what you can
 spare, and limit the time of the process yourself (for example with `timeout` or a
 container). A host in Rust limits the tasks (`Options::max_tasks`) and can stop a run at any time (`Run::stop`), but

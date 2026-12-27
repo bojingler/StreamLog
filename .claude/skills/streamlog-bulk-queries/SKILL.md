@@ -194,9 +194,13 @@ main :- service({}).
 ```
 
 The extension of `link` is computed for each set when a query first passes it, on the
-device of the run (`cores` without `--device`), joins and the dense plan included. `run --counters`
+device of the run (`cores` without `--device`), joins and the dense plan included. A query that names a constant, as `link(E, X, Y)`
+does with `X` known, needs few of its rows, and mostly only these are computed: write the constant into the query, and do not
+filter the set afterwards. That holds if every recursive clause passes the argument on as it is, or passes all *other* arguments on
+and reads them nowhere else, as `link` does; and only for a query on the recursive predicate itself, not on one that calls it.
+With many constants at once, or many queries on the same set, the whole is computed after all. `run --counters`
 ends with how many instances were computed on the device, how many of them by the dense
-plan, and how many on the CPU. What is computed is kept while some task holds the set, so
+plan and how many only for the constants asked for, and how many on the CPU. What is computed is kept while some task holds the set, so
 asking again about the same links costs nothing, and released once none does, so a
 service that runs long with ever new links does not grow with them. The program above is
 complete; the StreamLog repository has the same service with four nodes, as

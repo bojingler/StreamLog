@@ -313,8 +313,9 @@ Notes.
   greatest values, sums of integers and the five integer built-ins `int::add`, `int::sub`,
   `int::mul`, `int::div`, `int::mod`, while the CPU computes the predicates that make other
   values (rationals, strings, sets) at load and the bulk engine reads them as tables; and since
-  0.2.32 for relation positions: the CPU computes an instance when a batch first names it, and
-  the bulk engine reads it as a table of its own, `docs/device-abi.md`, *Instances*).
+  0.2.32 for relation positions: an instance is computed when a batch first names it, on the device of the run,
+  and since `1.0.0-beta.13` for the constants alone that the queries name, where that is possible and
+  pays, `docs/device-abi.md`, *Instances*).
   `streamlog explain` shows the derivations of their answers (0.2.27, *Explanations*);
   `streamlog plan` shows a negated call as an anti-join, an aggregate as a reduction, a built-in
   as a computation, and a predicate computed on the CPU as a table.
@@ -859,7 +860,7 @@ own: they end where the memory does (`--max-memory`).
 | levels of nesting of a task, or of the goal of its search, in `ref run` | 50,000 | resource stop (status 5) |
 | tasks that exist at one time in `run`, unless `--max-tasks` says another number | 1,000,000 | resource stop |
 | open TCP connections, unless `--max-connections` says another number | 256 | *TCP*, below |
-| memory, unless `--max-memory` says another number | 8,192 MiB | resource stop |
+| memory, unless `--max-memory` says another number | four fifths of the machine's, or of the container's; for `mcp` 2,048 MiB if that is less | resource stop |
 
 ## Built-ins
 
@@ -1876,8 +1877,8 @@ streamlog mcp [--root <dir>] [--transcript <file> | --transcript none]
 ```
 
 `--root` is the directory (default: the current one); the plugin `streamlog` starts the
-server with `--root ${CLAUDE_PROJECT_DIR}`. The memory limit is 2 GiB unless `--max-memory`
-says otherwise, since an assistant starts the server without being asked.
+server with `--root ${CLAUDE_PROJECT_DIR}`. The memory limit is 2 GiB, or four fifths of what the machine
+has if that is less, unless `--max-memory` says otherwise, since an assistant starts the server without being asked.
 
 ### Tools
 
@@ -2398,18 +2399,20 @@ $ streamlog replay sieve.kl1 run.rec
 the run is an execution of the reference machine: 1744 steps, outcome ✓
 ```
 
-**Memory.** Every command takes `--max-memory <MiB>` (default 8192) or `--max-memory none`:
-the memory the process may ask of the system allocator. A run that passes seven eighths of
+**Memory.** Every command takes `--max-memory <MiB>` or `--max-memory none`: the memory the process may take. Without
+the option it is four fifths of the memory of the machine, or of the container if that has less (the limits of its control groups under
+Linux), and never more than 2,048 MiB for `streamlog mcp`. It is a part of what there is, not of what is free at the moment, so
+that a program meets the same limit on every run. (Until `1.0.0-beta.12` it was 8,192 MiB on every machine.) A run that passes seven eighths of
 it stops at its next safe point, a transition of a task or a turn of a part of a search,
 with status 5 and the report of an interrupted run. A single transition may allocate much
 (two long strings joined, say), so if the limit itself is reached first,
 the process writes `streamlog: resource stop: the memory limit of N MiB is reached` and
-exits with status 5 at once, without a report. What is counted is what the program asks
-for; the system allocator keeps some memory of its own, so the size of the process seen
-by the system is somewhat larger. The buffers of a GPU are not counted. But a table of more than
+exits with status 5 at once, without a report. What is counted is what the system's allocator takes for each
+block, and the buffers of a GPU that shares the machine's memory (`metal`, and `opencl` on a Mac with Apple silicon); both since
+`1.0.0-beta.13`. The allocator also keeps memory that was given back, so the size of the process seen
+by the system can be somewhat larger. The buffers of a GPU with memory of its own are not counted. A table of more than
 67,108,864 rows (2²⁶) is made for a bulk query only if the limit leaves room for it, on the CPU and
-on a GPU that shares the machine's memory (`metal`, and `opencl` on a Mac with Apple silicon), there
-beside what the GPU holds already. Otherwise the relations are computed without the device, slower
+on a GPU that shares the machine's memory. Otherwise the relations are computed without the device, slower
 and with the same result; a run with `--device` says so. With `--max-memory none`, running out of
 memory ends the process with an abort: a Rust program cannot report a failed allocation. A term that holds
 the same part many times counts that part once, and whatever a run does with it (making,
@@ -2443,7 +2446,7 @@ standard error (*Plans*).
   The counts of calls, spawns and messages are fixed by the program wherever its
   interleavings agree on them; transitions and turns vary with the schedule. A run with
   relation instances adds a line (0.3.37): ``streamlog: relation instances: N computed on
-  the device `d` (D by the dense plan), M on the CPU``.
+  the device `d` (D by the dense plan, K only for the constants asked for), M on the CPU``.
 - **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
   run is held at its workers' next safe points, standard error gets a line `streamlog:
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where

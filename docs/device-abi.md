@@ -85,8 +85,9 @@ for it, and one that needs another instance goes on.
 gives it as rules (`Instances::rules`), in which every instance it uses is a predicate of
 its own, the relation parameters are bound to the instance's sets and left out with their
 positions, and every `member` of a set reads a table of the elements that match its
-pattern; the device evaluates them as it evaluates `ext(p)` at load, joins, anti-joins,
-`reduce`, `arith` and the dense plan included.
+pattern (calls that ask one set by the same pattern read one table); the device evaluates
+them as it evaluates `ext(p)` at load, joins, anti-joins, `reduce`, `arith` and the dense plan
+included.
 
 What it computes stays on the device: a relation of an evaluation is a table of columns with
 the zeros before them, which is what a store of one relation is, so nothing is read back but
@@ -105,12 +106,35 @@ request has asked for by name may take 2²⁷ elements (512 MiB) in all; beyond 
 instances that were read longest ago are released, and computed again when needed. None of
 this shows in an answer: what is read from a kept instance is what computing it gives.
 
+**Only what is asked for** (since `1.0.0-beta.13`, `demand.rs`). A question about a relation mostly names a
+constant: where one node leads to. If all requests of a batch on one instance name a constant at the same argument `g`, the rules
+are rewritten so that they give the rows with these constants only, where the recursion allows it. The instance's predicate `p` has
+to be a component of its own, and each recursive rule does one of two things:
+
+- It *keeps* `g`: `p(x, z) :- p(x, y), e(y, z)`. Then only the rules without recursion are restricted, by a table of the constants
+  asked for.
+- It *changes* `g` and passes the other arguments on, reading them nowhere else: `p(x, y) :- e(x, z), p(z, y)`. Then a new predicate
+  `d(a, z)` holds what the steps lead to from a constant `a` that is asked for, `a` itself included, and `p` is read off the rules without
+  recursion at each `z`. If these are the step itself, as in the closure of a graph, `d` is not needed.
+
+Rules of both kinds go together if those that keep `g` have one atom of `p` and read the variable at `g` nowhere else. Every other
+instance is computed whole, and so is everything that is computed at load.
+
+What is computed so is a store of its own, which is never taken for the instance: a request reads it if its constant is one of
+those it was computed for. It goes when the sets do. The part is computed if the sets of the instance have at least 128 elements for each constant that is
+asked for and not there yet; and with further questions about the same sets, as long as the parts have taken less time together than the whole
+would take. The first of these numbers is an estimate from the rows and inferences that the parts had, the second one from a sample of all
+constants, which the second part draws; both look at counts, so a program takes the same way on every run on a machine. If the
+whole has more rows than a table may have, there are only parts. A program that asks for a few nodes of a large graph so gets answers where the
+whole closure would not fit. From the second part on the tables of the sets stay on the device too, for the parts after it, unless the rules read tables of
+the program that are far larger than the sets, or compute other instances on the way.
+
 The engine that stands in for a device on a batch it fails takes the rows from the machine, which
 computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
 instance whose rules cannot be given (a value the device does not compute, a `member` of
 what is no set value, a column whose type is not closed). An evaluation that fails on the
 device fails the batch, as any device failure does. `run --counters` reports how many
-instances were computed where.
+instances were computed where, and of how many only the constants asked for.
 
 ## Requests
 
@@ -286,11 +310,12 @@ pairs of `e` are lists, one for each `y`, the thread marks each `z` it has found
 that one round added to those of the next. Nothing is sorted to find what is new, and nothing merged. The mirror keeps
 `z`. Every head row is derived by itself, once for each time the joins derive it, in the same round: the rows, the rounds and the
 inferences are those of the joins, and here the inferences are made, not only counted. No primitive of a device is used.
-With 64 to 65,536 constants a sample decides: 64 values, spread evenly, are gone through to their end, which tells about how many
-rows and inferences there will be. The time that the threads of the machine take for them is compared with that of matrices
-of so many constants, which take about as long whatever is in them, and hardly less on more threads
-(`values_are_faster` in `datalog.rs`). So the closure of a graph from which each node reaches a fifth of all others goes value by
-value on 128 threads and by matrices on 16. The rule looks at counts and at the number of threads, so a program always takes the same way on
+With 64 to 65,536 constants a sample decides: 64 values that have rows, spread evenly, are gone through to their end, which tells about how many
+rows, inferences and rounds there will be. The time that the threads of the machine take for them is compared with that of matrices
+of so many constants, which take about as long whatever is in them, and hardly less on more threads, but longer with each round
+(`Choice` in `datalog.rs`; the rounds since `1.0.0-beta.13`). So the closure of a graph from which each node reaches a fifth of all others goes value by
+value on 128 threads and by matrices on 16, and that of a long chain, which has as many rounds as links, value by value on both. No sample is
+needed for few values: the most that they can take is less. The rule looks at counts and at the number of threads, so a program always takes the same way on
 a machine. With more constants, or without memory for the matrices, the component is always evaluated value by value.
 
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
@@ -384,9 +409,9 @@ failed. Not every device can wait for that. Reaching the memory limit ends the p
 buffers are memory of the process (`cpu`, `host`, `cores`) says beforehand how many bytes new
 buffers may take: what the limit leaves (`Device::room`, since `1.0.0-beta.3`). A GPU that shares the
 machine's memory (`metal`, and `opencl` where the device says `CL_DEVICE_HOST_UNIFIED_MEMORY`)
-hands out more than the machine has, and the limit does not count its buffers: its `room` is
+hands out more than the machine has. Its buffers count against the limit while they live (since `1.0.0-beta.13`), and its `room` is
 what the limit leaves, or if that is less, what it can use well (`recommendedMaxWorkingSetSize`,
-`CL_DEVICE_GLOBAL_MEM_SIZE`), less the buffers it holds. A step that would make a table of more
+`CL_DEVICE_GLOBAL_MEM_SIZE`) less the buffers it holds. A step that would make a table of more
 than 2²⁶ rows and has no room for it is an error too; tables up to that size are made without asking.
 After such an error the relations are evaluated without the device. Whoever writes a device
 implements `room` if an allocation that does not fit would not come back as an error, and leaves
