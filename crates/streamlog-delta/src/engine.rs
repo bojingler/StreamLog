@@ -57,6 +57,8 @@ pub struct Computed {
     pub on_device: usize,
     /// Of those, the ones with a component that took the dense plan.
     pub dense: usize,
+    /// Of those on the device, the ones of which only the rows that requests asked for were computed ([`crate::demand`]).
+    pub in_part: usize,
     /// On the CPU, by the machine that runs the program.
     pub on_cpu: usize,
 }
@@ -67,6 +69,7 @@ impl std::ops::Add for Computed {
         Computed {
             on_device: self.on_device + other.on_device,
             dense: self.dense + other.dense,
+            in_part: self.in_part + other.in_part,
             on_cpu: self.on_cpu + other.on_cpu,
         }
     }
@@ -294,26 +297,44 @@ impl<V: Clone> Cache<V> {
         self.lock().kept.read(inst).cloned()
     }
 
-    /// What is kept for the instance, for a request; if nothing is, it is computed now, and
-    /// what belongs to sets that no task holds any more goes first.
-    ///
-    /// `plan` says what is to be done, given what is kept ([`read`](Cache::read)), and which
-    /// instances that makes; it may be asked again if they have changed. `compute` does it, on
-    /// this thread, keeps what it makes through the [`Claim`] and gives back what it made for
-    /// the instance itself. The lock is held during neither. No thread waits while it has a
-    /// claim, so none waits for ever; a computation that fails or panics gives its claim back,
-    /// and those who waited try for themselves.
+    /// What is kept for the instance, for a request.
+    pub fn there(&self, inst: &Instance) -> Option<V> {
+        self.lock().kept.ask(inst).cloned()
+    }
+
+    /// What is kept for the instance, for a request; if nothing is, it is computed now, by what
+    /// [`claim`](Cache::claim) plans.
     pub fn ask<T>(
         &self,
         inst: &Instance,
         plan: impl Fn() -> Result<(T, Vec<Instance>), String>,
         compute: impl FnOnce(T, &Claim<'_, V>) -> Result<V, String>,
     ) -> Result<V, String> {
-        let (planned, claim) = loop {
+        match self.claim(inst, plan)? {
+            Claimed::Kept(value) => Ok(value),
+            Claimed::Planned(planned, claim) => compute(planned, &claim),
+        }
+    }
+
+    /// What is kept for the instance, for a request; or if nothing is, the plan of its computation, and
+    /// the claim on what that makes. What belongs to sets that no task holds any more goes first.
+    ///
+    /// `plan` says what is to be done, given what is kept ([`read`](Cache::read)), and which
+    /// instances that makes; it may be asked again if they have changed. The caller computes them, on
+    /// this thread, and keeps what it makes through the [`Claim`]. The lock is held during
+    /// neither. No thread waits while it has a
+    /// claim, so none waits for ever; a computation that fails or panics gives its claim back,
+    /// and those who waited try for themselves.
+    pub fn claim<T>(
+        &self,
+        inst: &Instance,
+        plan: impl Fn() -> Result<(T, Vec<Instance>), String>,
+    ) -> Result<Claimed<'_, V, T>, String> {
+        loop {
             let mut state = self.lock();
             loop {
                 if let Some(value) = state.kept.ask(inst) {
-                    return Ok(value.clone());
+                    return Ok(Claimed::Kept(value.clone()));
                 }
                 if !state.computing.contains(inst) {
                     break;
@@ -338,10 +359,16 @@ impl<V: Clone> Cache<V> {
             drop(state);
             // What is released may be large: not under the lock.
             drop(released);
-            break (planned, Claim { cache: self, makes });
-        };
-        compute(planned, &claim)
+            return Ok(Claimed::Planned(planned, Claim { cache: self, makes }));
+        }
     }
+}
+
+/// What a [`Cache`] says to a request.
+pub enum Claimed<'c, V: Clone, T> {
+    Kept(V),
+    /// It is to be computed, by this plan.
+    Planned(T, Claim<'c, V>),
 }
 
 /// The instances that a thread is computing for a [`Cache`].

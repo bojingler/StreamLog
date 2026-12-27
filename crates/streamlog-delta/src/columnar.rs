@@ -30,17 +30,26 @@
 //! whose rules the machine cannot give is computed on the CPU as before, and an evaluation
 //! that fails on the device is an error of the batch, which the engine that stands in for the
 //! device computes again.
+//!
+//! Requests that name constants need few rows of an instance as a rule. If all requests of a batch on one instance
+//! name a constant at the same argument, and they are few, only the rows with these constants are computed, where the
+//! recursion allows it ([`crate::demand`]). They are a store of their own, which is never taken for the
+//! instance: a request reads it if its constant is among those it was computed for.
 
 use crate::datalog::{self, Coding, Columns, Kind};
+use crate::demand::{Demand, FACTS, Shares, lock, restrict};
 use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME, one_after_the_other};
-use crate::engine::{Cache, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of};
+use crate::engine::{
+    Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of,
+    is_a_limit,
+};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use streamlog_core::ranks::{Cells, Ranks, ranks};
 use streamlog_core::threads::in_parts;
 use streamlog_core::{Symbol, Term, canon_cmp};
@@ -236,6 +245,17 @@ struct Store<B> {
     columns: Option<Columns<B>>,
 }
 
+/// The rules of an instance, ready to be evaluated.
+struct Planned<B> {
+    rules: datalog::Rules,
+    /// The predicate of the rules that stands for the instance.
+    root: Symbol,
+    /// The instances that the rules compute besides and that are worth keeping, by their predicates.
+    others: BTreeMap<Symbol, Instance>,
+    /// The relations that they read as another evaluation left them on the device.
+    given: BTreeMap<Symbol, Columns<B>>,
+}
+
 /// Whether so many elements can be numbered on a device.
 fn sized(elements: usize) -> Result<(), String> {
     if elements as u64 >= u64::from(NONE) {
@@ -323,6 +343,11 @@ impl<B> Store<B> {
         }
     }
 
+    /// The number of its elements on the device, without the zeros.
+    fn elements(&self) -> usize {
+        self.relations.values().map(|rel| rel.rows * rel.arity()).sum()
+    }
+
     /// The first column of a relation of the store, which has one.
     fn first<'r, D: Device<Buffer = B>>(&self, device: &D, rel: &'r Relation) -> Result<&'r [u32], String> {
         let first = match &rel.first {
@@ -350,12 +375,19 @@ pub struct ColumnEngine<D: Device> {
     /// The instances that batches asked for, and those that these were computed from and
     /// others may need, each a store of its own, kept while their sets are alive.
     kept: Cache<Arc<Store<D::Buffer>>>,
+    /// The most elements of the instances kept aside, and of the parts of one ([`ASIDE`]).
+    aside: usize,
     /// Whether the instances are computed on this engine's device from the rules the
     /// machine gives, rather than on the CPU.
     computes_instances: bool,
+    /// Whether only the rows of an instance that requests ask for may be computed.
+    demand: Demand,
+    /// What was computed so of the instances, and at which arguments that is not possible, by the predicate.
+    parts: Shares<Arc<Store<D::Buffer>>>,
+    whole_only: Mutex<BTreeSet<(Symbol, usize)>>,
     /// How many instances were computed on the device, how many of those took the dense
-    /// plan, and how many were computed on the CPU.
-    computed: [AtomicUsize; 3],
+    /// plan, how many were computed on the CPU, and of how many on the device only a part was.
+    computed: [AtomicUsize; 4],
     /// The most pairs of a plan with several requests; a larger batch is evaluated as several
     /// plans.
     pub max_pairs: usize,
@@ -425,8 +457,12 @@ impl<D: Device> ColumnEngine<D> {
             load,
             instances: None,
             kept: Cache::new(ASIDE),
+            aside: ASIDE,
             computes_instances: false,
-            computed: [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)],
+            demand: Demand::Auto,
+            parts: Shares::default(),
+            whole_only: Mutex::default(),
+            computed: [0; 4].map(AtomicUsize::new),
             max_pairs: MAX_PAIRS,
         })
     }
@@ -458,10 +494,18 @@ impl<D: Device> ColumnEngine<D> {
         self
     }
 
+    /// The engine that computes instances only for the constants that requests name as `demand` says
+    /// (otherwise [`Demand::Auto`]).
+    pub fn by_demand(mut self, demand: Demand) -> ColumnEngine<D> {
+        self.demand = demand;
+        self
+    }
+
     /// The engine that keeps at most so many elements of the instances that no request asked
-    /// for, but only the computation of another one (otherwise 2²⁷, 512 MiB).
+    /// for, but only the computation of another one, and of what was computed for single constants of one instance
+    /// (otherwise 2²⁷, 512 MiB, of each).
     pub fn keeping_aside(mut self, elements: usize) -> ColumnEngine<D> {
-        self.kept = Cache::new(elements);
+        (self.kept, self.aside) = (Cache::new(elements), elements);
         self
     }
 
@@ -483,6 +527,56 @@ impl<D: Device> ColumnEngine<D> {
         self.plans_on(&self.load, &requests)
     }
 
+    /// The rules of an instance, with the columns of the instances they read. `None` if it is to be computed on the
+    /// CPU.
+    fn rules(&self, inst: &Instance) -> Result<Option<Planned<D::Buffer>>, String> {
+        let Some(instances) = self.instances.as_ref().filter(|_| self.computes_instances) else {
+            return Ok(None);
+        };
+        let mut given = Vec::new();
+        let mut known = |other: &Instance| {
+            let columns = self.kept.read(other).and_then(|store| store.columns.clone());
+            given.extend(columns.clone());
+            columns.is_some()
+        };
+        let Some(InstanceRules { rules, made, given: names }) = instances.rules(inst, &mut known)? else {
+            return Ok(None);
+        };
+        let root = made.first().ok_or("rules that make no instance")?.0.clone();
+        let others = made.into_iter().skip(1).collect();
+        let given = names.into_iter().map(|(name, _)| name).zip(given).collect();
+        Ok(Some(Planned { rules, root, others, given }))
+    }
+
+    /// Evaluates rules on this engine's device and keeps the instances besides the root that they
+    /// make: the columns of the root, and what the evaluation reports.
+    #[allow(clippy::type_complexity)]
+    fn evaluated(
+        &self,
+        p: &Symbol,
+        Planned { rules, root, others, given }: Planned<D::Buffer>,
+        claim: &Claim<'_, Arc<Store<D::Buffer>>>,
+    ) -> Result<(Columns<D::Buffer>, datalog::Evaluation), String> {
+        let mut found = None;
+        let mut keep = |name: &Symbol, columns: Columns<D::Buffer>| {
+            if *name == root {
+                found = Some(columns);
+            } else if let Some(made) = others.get(name) {
+                let size = columns.size();
+                claim.keep(made, Arc::new(Store::of(&made.0, columns)), Some(size));
+            }
+        };
+        let asked = others.keys().chain([&root]).cloned().collect();
+        let evaluation = datalog::evaluate_from(&self.device, &rules, &given, &asked, &mut keep)
+            .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
+        self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
+        if evaluation.components.iter().any(|c| c.dense.is_some()) {
+            self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
+        }
+        let columns = found.ok_or_else(|| format!("the instance of `{p}` was not computed on the device"))?;
+        Ok((columns, evaluation))
+    }
+
     /// The store of the instance `p[V̄]`, computed when a batch first asks for it. Before a
     /// new one is, those whose sets no task holds any more are released. Another thread that
     /// asks for the same one, or for one that shares with it what is not computed yet, waits.
@@ -491,54 +585,156 @@ impl<D: Device> ColumnEngine<D> {
         let Some(instances) = &self.instances else {
             return Err(format!("`{p}` has no extension: it is not GPU-eligible"));
         };
-        // The rules, with the columns of the instances they read; `None`: on the CPU.
         let plan = || {
-            let mut given = Vec::new();
-            let mut known = |other: &Instance| {
-                let columns = self.kept.read(other).and_then(|store| store.columns.clone());
-                given.extend(columns.clone());
-                columns.is_some()
-            };
-            if !self.computes_instances {
-                return Ok((None, vec![inst.clone()]));
-            }
-            let Some(rules) = instances.rules(inst, &mut known)? else {
-                return Ok((None, vec![inst.clone()]));
-            };
-            let makes = rules.made.iter().map(|(_, i)| i.clone()).collect();
-            Ok((Some((rules, given)), makes))
+            let planned = self.rules(inst)?;
+            let others = planned.iter().flat_map(|planned| planned.others.values());
+            let makes = [inst].into_iter().chain(others).cloned().collect();
+            Ok((planned, makes))
         };
         self.kept.ask(inst, plan, |planned, claim| {
-            let Some((InstanceRules { rules, made, given: names }, given)) = planned else {
-                self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
-                let rows = instances.rows(p, &inst.1)?;
-                let store =
-                    Arc::new(Store::new(&self.device, &BTreeMap::from([(p.clone(), Tuples::from(rows))]))?);
-                claim.keep(inst, store.clone(), None);
-                return Ok(store);
-            };
-            let given = names.into_iter().map(|(name, _)| name).zip(given).collect();
-            let made: BTreeMap<Symbol, Instance> = made.into_iter().collect();
-            let mut root = None;
-            let mut keep = |name: &Symbol, columns: Columns<D::Buffer>| {
-                let Some(made) = made.get(name) else { return };
-                let asked = made == inst;
-                let size = columns.size();
-                let store = Arc::new(Store::of(&made.0, columns));
-                if asked {
-                    root = Some(store.clone());
+            let store = match planned {
+                Some(planned) => Store::of(p, self.evaluated(p, planned, claim)?.0),
+                None => {
+                    self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
+                    let rows = Tuples::from(instances.rows(p, &inst.1)?);
+                    Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?
                 }
-                claim.keep(made, store, (!asked).then_some(size));
             };
-            let asked = made.keys().cloned().collect();
-            let evaluation = datalog::evaluate_from(&self.device, &rules, &given, &asked, &mut keep)
-                .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
-            self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
-            if evaluation.components.iter().any(|c| c.dense.is_some()) {
-                self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
-            }
-            root.ok_or_else(|| format!("the instance of `{p}` was not computed on the device"))
+            let store = Arc::new(store);
+            claim.keep(inst, store.clone(), None);
+            Ok(store)
         })
+    }
+
+    /// The rows of the instance that have one of the constants `asked` at the argument `g`, as a store; and about how
+    /// long that took and, if it is to `weigh`, how long the whole instance would take. `None` if
+    /// the recursion is of another form.
+    #[allow(clippy::type_complexity)]
+    fn part(
+        &self,
+        inst: &Instance,
+        g: usize,
+        asked: &[Term],
+        weigh: bool,
+    ) -> Result<Option<(Store<D::Buffer>, (u64, Option<u64>))>, String> {
+        let p = &inst.0;
+        // What is claimed is this part, under a name of its own: nobody takes it for the instance. (The constants
+        // are no set value there, or the claim would belong to a set that no task holds.)
+        let key = |part: &Symbol| {
+            let asked = Term::Tup(asked.iter().cloned().collect());
+            (part.clone(), inst.1.iter().cloned().chain([asked]).collect())
+        };
+        let part_of = Symbol::new(&format!("{p}?{g}"));
+        let plan = || {
+            let Some(Planned { rules, root, mut others, given }) = self.rules(inst)? else {
+                return Ok((None, Vec::new()));
+            };
+            let Some(part) = restrict(&rules, &root, g, asked) else { return Ok((None, Vec::new())) };
+            others.retain(|name, _| part.rules.arity.contains_key(name));
+            let makes = [key(&part_of)].into_iter().chain(others.values().cloned()).collect();
+            Ok((Some(Planned { rules: part.rules, root: part.pred, others, given }), makes))
+        };
+        let (mut planned, claim) = match self.kept.claim(&key(&part_of), plan)? {
+            Claimed::Planned(Some(planned), claim) => (planned, claim),
+            Claimed::Planned(None, _) | Claimed::Kept(_) => return Ok(None),
+        };
+        planned.rules.weigh = weigh;
+        let (columns, evaluation) = self.evaluated(p, planned, &claim)?;
+        self.computed[3].fetch_add(1, AtomicOrdering::Relaxed);
+        let mut took = (0, None);
+        for apart in evaluation.components.iter().filter_map(|c| c.apart) {
+            took = (took.0 + apart.took, took.1.max(apart.whole));
+        }
+        Ok(Some((Store::of(p, columns), took)))
+    }
+
+    /// The stores that the requests on an instance read, each with its requests: the instance, or
+    /// where it pays the rows with the constants that all requests name at one argument.
+    #[allow(clippy::type_complexity)]
+    fn stores<'r>(
+        &self,
+        inst: &Instance,
+        requests: Vec<(usize, &'r Request)>,
+    ) -> Result<Vec<(Arc<Store<D::Buffer>>, Vec<(usize, &'r Request)>)>, String> {
+        if !self.computes_instances || self.demand == Demand::Never {
+            return Ok(vec![(self.instance(inst)?, requests)]);
+        }
+        if let Some(store) = self.kept.there(inst) {
+            return Ok(vec![(store, requests)]);
+        }
+        // The constants at an argument, each once, if every request has one there.
+        let constants = |g: usize| -> Option<Vec<&Term>> {
+            let at = |(_, request): &(usize, &'r Request)| match &request.args[g] {
+                Arg::Const(c) => Some(c),
+                _ => None,
+            };
+            let mut constants: Vec<&Term> = requests.iter().map(at).collect::<Option<_>>()?;
+            constants.sort_by(|a, b| canon_cmp(a, b));
+            constants.dedup();
+            Some(constants)
+        };
+        let least = if self.demand == Demand::Always { 0 } else { FACTS };
+        let arity = requests.iter().map(|(_, request)| request.args.len()).min().unwrap_or(0);
+        // Why the whole does not fit, if it was tried.
+        let mut too_large = None;
+        for g in 0..arity {
+            if lock(&self.whole_only).contains(&(inst.0.clone(), g)) {
+                continue;
+            }
+            let Some(constants) = constants(g) else { continue };
+            let Some((parts, facts)) = self.parts.of(inst, least) else { break };
+            // The stores with the constants that were asked for before, and the other constants.
+            let mut there: Vec<(&Term, Arc<Store<D::Buffer>>)> = Vec::new();
+            let mut asked: Vec<Term> = Vec::new();
+            let (pays, weigh) = {
+                let parts = lock(&parts);
+                for c in constants {
+                    match parts.with(g, c) {
+                        Some(store) => there.push((c, store)),
+                        None => asked.push(c.clone()),
+                    }
+                }
+                (self.demand == Demand::Always || parts.pay(asked.len(), facts), parts.weigh())
+            };
+            if !asked.is_empty() {
+                if !pays && too_large.is_none() {
+                    match self.instance(inst) {
+                        // The rows that a few constants have may fit where all do not.
+                        Err(why) if is_a_limit(&why) => {
+                            lock(&parts).too_large();
+                            too_large = Some(why);
+                        }
+                        whole => {
+                            self.parts.forget(inst);
+                            return Ok(vec![(whole?, requests)]);
+                        }
+                    }
+                }
+                let Some((store, took)) = self.part(inst, g, &asked, weigh)? else {
+                    lock(&self.whole_only).insert((inst.0.clone(), g));
+                    continue;
+                };
+                let (elements, store) = (store.elements(), Arc::new(store));
+                lock(&parts).enter((g, &asked, store.clone()), elements, facts, took, self.aside);
+                there.extend(asked.iter().map(|c| (c, store.clone())));
+            }
+            // The requests by the store that has their rows.
+            let mut by_store: Vec<(Arc<Store<D::Buffer>>, Vec<(usize, &'r Request)>)> = Vec::new();
+            for (slot, request) in requests {
+                let store = there.iter().find(|(c, _)| matches!(&request.args[g], Arg::Const(d) if d == *c));
+                let (_, store) = store.ok_or("a request without its part")?;
+                match by_store.iter_mut().find(|(other, _)| Arc::ptr_eq(other, store)) {
+                    Some((_, requests)) => requests.push((slot, request)),
+                    None => by_store.push((store.clone(), vec![(slot, request)])),
+                }
+            }
+            return Ok(by_store);
+        }
+        self.parts.forget(inst);
+        match too_large {
+            Some(why) => Err(why),
+            None => Ok(vec![(self.instance(inst)?, requests)]),
+        }
     }
 
     /// The number of relation instances kept on the device.
@@ -546,10 +742,16 @@ impl<D: Device> ColumnEngine<D> {
         self.kept.len()
     }
 
+    /// The number of relation instances of which only what requests asked for is kept.
+    pub fn instances_in_part(&self) -> usize {
+        self.parts.len()
+    }
+
     /// How the relation instances this engine asked for so far were computed.
     pub fn instances_computed(&self) -> Computed {
-        let [on_device, dense, on_cpu] = self.computed.each_ref().map(|c| c.load(AtomicOrdering::Relaxed));
-        Computed { on_device, dense, on_cpu }
+        let [on_device, dense, on_cpu, in_part] =
+            self.computed.each_ref().map(|c| c.load(AtomicOrdering::Relaxed));
+        Computed { on_device, dense, on_cpu, in_part }
     }
 
     /// The plans of the requests `(slot, request)` on one store.
@@ -842,6 +1044,8 @@ impl<D: Device> Engine for ColumnEngine<D> {
             let known = self.load.relations.contains_key(&request.pred);
             match instance_of(request, known, self.instances.as_ref())? {
                 None => at_load.push((slot, request)),
+                // Whatever the instance is.
+                Some((_, at)) if at.is_void() => {}
                 Some((vs, at)) => {
                     at_instances.entry((request.pred.clone(), vs)).or_default().push((slot, at))
                 }
@@ -851,10 +1055,11 @@ impl<D: Device> Engine for ColumnEngine<D> {
             self.run(&self.load, &plan, &mut answers)?;
         }
         for (inst, requests) in &at_instances {
-            let store = self.instance(inst)?;
-            let requests: Vec<(usize, &Request)> = requests.iter().map(|(slot, r)| (*slot, r)).collect();
-            for plan in self.plans_on(&store, &requests)? {
-                self.run(&store, &plan, &mut answers)?;
+            let requests = requests.iter().map(|(slot, r)| (*slot, r)).collect();
+            for (store, requests) in self.stores(inst, requests)? {
+                for plan in self.plans_on(&store, &requests)? {
+                    self.run(&store, &plan, &mut answers)?;
+                }
             }
         }
         Ok(answers)

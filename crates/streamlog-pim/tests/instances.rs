@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use streamlog_core::{Program, Symbol, Term};
 use streamlog_delta::conformance::Rng;
+use streamlog_delta::datalog::Dense;
 use streamlog_delta::{
-    Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instance, InstanceRules, Instances, Parallel,
-    Request, RowEngine, Rows,
+    Arg, ColumnEngine, Cores, Cpu, Demand, Device, Engine, Host, Instance, InstanceRules, Instances,
+    Parallel, Request, RowEngine, Rows,
 };
 use streamlog_pim::relations::Relations;
 
@@ -67,6 +68,8 @@ fn relations(prog: &Program) -> Relations {
 /// read an instance that was there, and how many were computed on the CPU.
 struct Counted {
     relations: Relations,
+    /// The plan of the rules.
+    dense: Dense,
     ruled: AtomicUsize,
     shared: AtomicUsize,
     rows: AtomicUsize,
@@ -75,7 +78,8 @@ struct Counted {
 impl Counted {
     fn new(prog: &Program) -> Arc<Counted> {
         let zero = || AtomicUsize::new(0);
-        Arc::new(Counted { relations: relations(prog), ruled: zero(), shared: zero(), rows: zero() })
+        let relations = relations(prog);
+        Arc::new(Counted { relations, dense: Dense::Auto, ruled: zero(), shared: zero(), rows: zero() })
     }
 }
 
@@ -92,7 +96,8 @@ impl Instances for Counted {
         inst: &Instance,
         known: &mut dyn FnMut(&Instance) -> bool,
     ) -> Result<Option<InstanceRules>, String> {
-        let rules = Instances::rules(&self.relations, inst, known)?;
+        let mut rules = Instances::rules(&self.relations, inst, known)?;
+        rules.iter_mut().for_each(|made| made.rules.dense = self.dense);
         self.ruled.fetch_add(1, SeqCst);
         let given = rules.as_ref().is_some_and(|r| r.given.iter().any(|(_, i)| i.0.as_str() == "reach"));
         self.shared.fetch_add(given as usize, SeqCst);
@@ -144,14 +149,15 @@ fn request(rng: &mut Rng, pred: &str, [s, t, q, l]: [&Term; 4]) -> Request {
     Request { pred: Symbol::new(pred), args, project }
 }
 
-fn compared<D: Device>(device: D, seed: u64) -> [usize; 4] {
+fn compared<D: Device>(device: D, seed: u64, demand: Demand) -> [usize; 5] {
     let prog = program(SOURCE);
     let rng = &mut Rng::new(seed);
     let counted = Counted::new(&prog);
     let engine = ColumnEngine::new(device, &Default::default())
         .unwrap()
         .with_instances(Some(counted.clone()))
-        .computing_instances();
+        .computing_instances()
+        .by_demand(demand);
     let graph = |rng: &mut Rng| {
         let pairs: Vec<_> = (0..rng.below(9)).map(|_| (name(rng), name(rng))).collect();
         arcs(&prog, &pairs)
@@ -168,13 +174,16 @@ fn compared<D: Device>(device: D, seed: u64) -> [usize; 4] {
         // The knowledge changes: a set goes, another one comes.
         match rng.below(8) {
             0 => graphs[rng.below(2)] = graph(rng),
+            // Parts are of closures that are not there yet.
+            3..6 if demand == Demand::Always => graphs[rng.below(2)] = graph(rng),
             1 => names[rng.below(2)] = few(rng),
             2 => numbers[rng.below(2)] = few_numbers(rng),
             _ => {}
         }
         let batch: Vec<Request> = (0..1 + rng.below(3))
             .map(|_| {
-                let pred = QUERIED[rng.below(QUERIED.len())];
+                let closure = demand == Demand::Always && rng.chance(60);
+                let pred = if closure { "reach" } else { QUERIED[rng.below(QUERIED.len())] };
                 let [s, t, q, l] = [0; 4].map(|_| rng.below(2));
                 request(rng, pred, [&graphs[s], &graphs[t], &names[q], &numbers[l]])
             })
@@ -199,24 +208,34 @@ fn compared<D: Device>(device: D, seed: u64) -> [usize; 4] {
     let kept = engine.instances_kept();
     assert!(kept <= 3, "{kept} instances kept: more than `reach`, `zone` and `above`");
     assert_eq!(counted.rows.load(SeqCst), 0, "an instance was computed on the CPU");
-    [counted.ruled.load(SeqCst), counted.shared.load(SeqCst), nonempty, kept]
+    let in_part = engine.instances_computed().in_part;
+    [counted.ruled.load(SeqCst), counted.shared.load(SeqCst), nonempty, kept, in_part]
 }
 
 /// Requests on instances that share sets, in any order, while the sets change: each answer is
 /// what the definition gives, whatever was computed before and kept, by whichever codes.
 #[test]
 fn an_answer_does_not_depend_on_what_other_instances_left_on_the_device() {
-    let mut total = [0; 4];
-    for seed in 0..12 {
-        let on_cpu = compared(Cpu, seed);
-        // What is computed and what is read is the same on every device.
-        assert_eq!(compared(Cores::with(3, 1), seed), on_cpu, "seed {seed}");
-        assert_eq!(compared(Parallel(Host), seed), on_cpu, "seed {seed}");
-        total.iter_mut().zip(on_cpu).for_each(|(t, n)| *t += n);
+    // Whole instances as such small ones always are, and then only what is asked for, wherever that is possible.
+    for demand in [Demand::Auto, Demand::Always] {
+        let mut total = [0; 5];
+        for seed in 0..12 {
+            let on_cpu = compared(Cpu, seed, demand);
+            // What is computed and what is read is the same on every device.
+            assert_eq!(compared(Cores::with(3, 1), seed, demand), on_cpu, "seed {seed}");
+            assert_eq!(compared(Parallel(Host), seed, demand), on_cpu, "seed {seed}");
+            total.iter_mut().zip(on_cpu).for_each(|(t, n)| *t += n);
+        }
+        let [ruled, shared, nonempty, _, in_part] = total;
+        eprintln!(
+            "{ruled} instances computed, {shared} of them from a closure that was there, {in_part} in part"
+        );
+        assert!(ruled > shared && nonempty > 200, "{total:?}");
+        match demand {
+            Demand::Always => assert!(in_part > 50 && shared > 100, "{total:?}"),
+            _ => assert!(in_part == 0 && shared * 3 > ruled, "{total:?}"),
+        }
     }
-    let [ruled, shared, nonempty, _] = total;
-    eprintln!("{ruled} instances computed, {shared} of them from a closure that was there");
-    assert!(shared * 3 > ruled && ruled > shared && nonempty > 300, "{total:?}");
 }
 
 fn engine_on<D: Device>(device: D, prog: &Program) -> (ColumnEngine<D>, Arc<Counted>) {
@@ -482,4 +501,255 @@ fn calls_with_one_pattern_read_one_table() {
     assert_eq!(tables("reach", &[&s]), [1, 4], "`arc(X, Y)` and `arc(X, X)` in `S`");
     assert_eq!(tables("loop", &[&s, &t]), [1, 1, 2], "`arc(X, X)` in each set, and `arc(X, _)` in `T`");
     assert_eq!(tables("loop", &[&s, &s]), [1, 4], "one set twice");
+}
+
+/// The names of a chain that is long enough for parts of its closure to pay.
+fn long() -> Vec<String> {
+    (0..200).map(|i| format!("n{i:03}")).collect()
+}
+
+fn long_chain(prog: &Program) -> Term {
+    let names = long();
+    chain(prog, &names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// `reach` at a set, from one name or to one.
+fn one(s: &Term, name: &str, argument: usize) -> Request {
+    let constant = Arg::Const(string(name));
+    let args = if argument == 0 { [constant, Arg::Var(2)] } else { [Arg::Var(1), constant] };
+    let args = [Arg::Const(s.clone())].into_iter().chain(args).collect();
+    Request { pred: Symbol::new("reach"), args, project: vec![2 - argument] }
+}
+
+/// What is computed for one constant is read for it again, and never for another one or for all; and with
+/// the set it goes.
+#[test]
+fn a_part_is_never_taken_for_the_whole() {
+    let prog = program(SOURCE);
+    let (engine, _) = engine_on(Cpu, &prog);
+    let (s, names) = (long_chain(&prog), long());
+    let computed = || {
+        let computed = engine.instances_computed();
+        (computed.on_device, computed.in_part)
+    };
+    let row = |name: &String| vec![string(name)];
+    let from = |i: usize| -> Vec<Vec<Term>> { names[i + 1..].iter().map(row).collect() };
+    let to = |i: usize| -> Vec<Vec<Term>> { names[..i].iter().map(row).collect() };
+    let answers = |batch: &[Request]| -> Vec<Vec<Vec<Term>>> {
+        engine.evaluate(batch).unwrap().iter().map(|answer| answer.rows()).collect()
+    };
+    assert_eq!(answers(&[one(&s, "n150", 0)]), [from(150)]);
+    assert_eq!((computed(), engine.instances_kept(), engine.instances_in_part()), ((1, 1), 0, 1));
+    assert_eq!(answers(&[one(&s, "n150", 0), one(&s, "n150", 0)]), [from(150), from(150)]);
+    assert_eq!(computed(), (1, 1), "it is there");
+    // Another name, one that is in no arc, and the same name at the other argument.
+    assert_eq!(answers(&[one(&s, "n150", 0), one(&s, "n199", 0)]), [from(150), vec![]]);
+    assert_eq!(answers(&[one(&s, "nobody", 0)]), [Vec::<Vec<Term>>::new()]);
+    assert_eq!(answers(&[one(&s, "n150", 1)]), [to(150)]);
+    assert_eq!((computed(), engine.instances_kept(), engine.instances_in_part()), ((4, 4), 0, 1));
+    // An equal set that another task made is asked about on its own.
+    let equal = long_chain(&prog);
+    assert_eq!(answers(&[one(&equal, "n150", 0)]), [from(150)]);
+    assert_eq!((computed(), engine.instances_in_part()), ((5, 5), 2));
+    // All of them, which is then read for every question.
+    assert_eq!(ask(&engine, "reach", &[&s], 2).len(), 199 * 200 / 2);
+    assert_eq!((computed(), engine.instances_kept()), ((6, 5), 1));
+    assert_eq!(answers(&[one(&s, "n020", 0), one(&s, "n020", 1)]), [from(20), to(20)]);
+    assert_eq!(answers(&[one(&equal, "n021", 0)]), [from(21)]);
+    assert_eq!(computed(), (6, 5));
+    // What was asked with a void argument, or for no constant at the same place, is no part.
+    let t = long_chain(&prog);
+    let nothing = Request { args: vec![Arg::Const(t.clone()), Arg::Void, Arg::Var(2)], ..one(&t, "n001", 0) };
+    assert_eq!(answers(&[nothing]), [Vec::<Vec<Term>>::new()]);
+    assert_eq!(computed(), (6, 5));
+    drop((s, equal, t));
+    let t = chain(&prog, &names[..150].iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(answers(&[one(&t, "n147", 0)]), [names[148..150].iter().map(row).collect::<Vec<_>>()]);
+    assert_eq!(
+        (engine.instances_kept(), engine.instances_in_part()),
+        (0, 1),
+        "of the sets that are gone nothing is"
+    );
+}
+
+/// The parts of an instance take a bounded room: with more the ones before are forgotten, but not before the batch that needs
+/// them is answered.
+#[test]
+fn a_batch_keeps_the_parts_that_it_needs() {
+    let prog = program(SOURCE);
+    let (engine, _) = engine_on(Cpu, &prog);
+    // Room for one part of 189 rows of two columns, not for a second one.
+    let engine = engine.keeping_aside(400);
+    let (s, names) = (long_chain(&prog), long());
+    let asked = |of: &[usize], in_part: usize| {
+        let batch: Vec<Request> = of.iter().map(|i| one(&s, &names[*i], 0)).collect();
+        let found: Vec<usize> = engine.evaluate(&batch).unwrap().iter().map(|answer| answer.len()).collect();
+        assert_eq!(found, of.iter().map(|i| 199 - i).collect::<Vec<_>>());
+        assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (in_part, 0));
+    };
+    asked(&[10], 1);
+    asked(&[10, 100], 2);
+    asked(&[100, 100], 2);
+    asked(&[10], 3);
+}
+
+/// A program that goes on asking about one set gets the whole at some time: after so many parts as take as long. One that
+/// asks for many constants at once gets it then.
+#[test]
+fn many_questions_about_a_set_are_answered_from_the_whole() {
+    let prog = program(SOURCE);
+    let names = long();
+    for argument in [0, 1] {
+        let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+        let s = long_chain(&prog);
+        for (i, name) in names.iter().enumerate() {
+            let rows = engine.evaluate(&[one(&s, name, argument)]).unwrap()[0].len();
+            assert_eq!(rows, if argument == 0 { 199 - i } else { i }, "{name}, argument {argument}");
+        }
+        let computed = engine.instances_computed();
+        assert!((2..100).contains(&computed.in_part), "{computed:?}");
+        assert_eq!((computed.on_device, engine.instances_kept()), (computed.in_part + 1, 1), "{computed:?}");
+        assert_eq!(engine.instances_in_part(), 0, "the parts are not needed any more");
+
+        let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+        let batch: Vec<Request> = names[..20].iter().map(|name| one(&s, name, argument)).collect();
+        let found: Vec<usize> = engine.evaluate(&batch).unwrap().iter().map(|answer| answer.len()).collect();
+        let expected = (0..20).map(|i| if argument == 0 { 199 - i } else { i });
+        assert_eq!(found, expected.collect::<Vec<_>>());
+        assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (0, 1));
+    }
+}
+
+/// `cpu` with room for so many bytes.
+struct Cramped(usize);
+
+impl Device for Cramped {
+    type Buffer = Buffer;
+    fn name(&self) -> &str {
+        "cramped"
+    }
+    fn room(&self) -> Option<usize> {
+        Some(self.0)
+    }
+    as_cpu! {
+        upload(data: &[u32]) -> Buffer;
+        download(buffer: &Buffer, len: usize) -> Vec<u32>;
+        assemble(parts: &[(&Buffer, usize, usize)]) -> Buffer;
+        matches(store: &Buffer, plan: &Buffer, pairs: usize) -> Buffer;
+        scan(x: &Buffer, n: usize) -> (Buffer, usize);
+        compact(flags: &Buffer, positions: &Buffer, n: usize, total: usize) -> Buffer;
+        project(store: &Buffer, plan: &Buffer, pairs: &Buffer, found: usize, width: usize) -> Buffer;
+        gather(table: &Buffer, rows: usize, cols: usize, index: &Buffer, m: usize) -> Buffer;
+        sort(table: &Buffer, rows: usize, cols: usize) -> Buffer;
+        unique(table: &Buffer, rows: usize, cols: usize) -> Buffer;
+        join(a: &Buffer, n: usize, b: &Buffer, m: usize, cols: usize) -> (Buffer, Buffer, usize);
+        difference(a: &Buffer, n: usize, b: &Buffer, m: usize, cols: usize) -> Buffer;
+        merge(a: &Buffer, n: usize, b: &Buffer, m: usize, cols: usize) -> Buffer;
+        filter(table: &Buffer, rows: usize, cols: usize, tests: &[u32]) -> Buffer;
+        reduce(table: &Buffer, rows: usize, cols: usize, keys: usize, op: u32, value: usize) -> (Buffer, usize);
+        arith(table: &Buffer, rows: usize, cols: usize, op: u32, operands: &[u32]) -> (Buffer, Buffer);
+        product(a: &Buffer, b: &Buffer, n: usize) -> Buffer;
+    }
+}
+
+/// The rows of a few constants are computed where those of all do not fit on the device, also if they are more than
+/// a part is computed for otherwise.
+#[test]
+fn a_part_that_fits_answers_where_the_whole_does_not() {
+    let prog = program(SOURCE);
+    let names = long();
+    // The closure has 19,900 rows, a table of which takes 20 bytes a row. (The joins ask for the room
+    // that is left with far more rows only, and with many threads they are chosen for so few links.)
+    let mut counted = Arc::into_inner(Counted::new(&prog)).expect("the only one");
+    counted.dense = Dense::Apart;
+    let engine = ColumnEngine::new(Cramped(200 << 10), &Default::default()).unwrap();
+    let engine = engine.with_instances(Some(Arc::new(counted))).computing_instances();
+    let s = long_chain(&prog);
+    let batch: Vec<Request> = (0..10).map(|i| one(&s, &names[19 * i], 0)).collect();
+    let rows = |engine: &dyn Engine, batch: &[Request]| -> Vec<usize> {
+        engine.evaluate(batch).unwrap().iter().map(|answer| answer.len()).collect()
+    };
+    assert_eq!(rows(&engine, &batch), (0..10).map(|i| 199 - 19 * i).collect::<Vec<_>>());
+    assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (1, 0));
+    // It is not tried again.
+    for (i, name) in names.iter().enumerate() {
+        assert_eq!(rows(&engine, &[one(&s, name, 0)]), [199 - i]);
+    }
+    assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (191, 0));
+    // All of them were asked for, and that is an error: the engine that stands in computes them.
+    let all = Request { args: vec![Arg::Const(s.clone()), Arg::Var(1), Arg::Var(2)], ..one(&s, "n000", 0) };
+    let why = engine.evaluate(&[all]).unwrap_err();
+    assert!(streamlog_delta::engine::is_a_limit(&why), "{why}");
+}
+
+/// Random graphs that are large enough for parts of their closures: one question after the other, alone and several in a
+/// batch, from a name, to one, or both, or about all; each answer is that of the engine over rows.
+#[test]
+fn an_answer_does_not_depend_on_which_parts_are_there() {
+    let prog = program(SOURCE);
+    let mut in_part = 0;
+    for seed in 0..6 {
+        let rng = &mut Rng::new(seed);
+        let (on_cpu, _) = engine_on(Cpu, &prog);
+        let (on_cores, _) = engine_on(Cores::with(3, 1), &prog);
+        let (on_host, _) = engine_on(Parallel(Host), &prog);
+        let engines: [&dyn Engine; 3] = [&on_cpu, &on_cores, &on_host];
+        let reference = RowEngine::new(Default::default()).with_instances(Some(Arc::new(relations(&prog))));
+        let of = [60, 90, 150][rng.below(3)];
+        let name = |rng: &mut Rng| format!("n{:03}", rng.below(of));
+        let graphs: Vec<Term> = (0..3)
+            .map(|_| {
+                let pairs: Vec<_> = (0..130 + rng.below(100)).map(|_| (name(rng), name(rng))).collect();
+                arcs(&prog, &pairs)
+            })
+            .collect();
+        for step in 0..40 {
+            let batch: Vec<Request> = (0..1 + rng.below(3) / 2)
+                .map(|_| {
+                    let mut request = one(&graphs[rng.below(3)], &name(rng), rng.below(2));
+                    match rng.below(40) {
+                        0 => request.args[1..].clone_from_slice(&[Arg::Var(1), Arg::Var(2)]),
+                        1..5 => request.args[1..].fill(Arg::Const(string(&name(rng)))),
+                        _ => {}
+                    }
+                    request.project = (0..3).filter(|j| request.args[*j] == Arg::Var(*j)).collect();
+                    request
+                })
+                .collect();
+            let expected = reference.evaluate(&batch).unwrap();
+            for engine in engines {
+                assert_eq!(engine.evaluate(&batch).unwrap(), expected, "seed {seed}, step {step}: {batch:?}");
+            }
+        }
+        in_part += engines.map(|engine| engine.instances_computed().in_part).iter().sum::<usize>();
+    }
+    eprintln!("{in_part} parts computed");
+    assert!(in_part > 100, "{in_part}");
+}
+
+/// Several threads ask at once about one set, for constants and for all.
+#[test]
+fn threads_that_ask_for_parts_at_once_get_their_answers() {
+    let prog = program(SOURCE);
+    let names = long();
+    for round in 0..5 {
+        let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+        let s = long_chain(&prog);
+        std::thread::scope(|scope| {
+            for t in 0..6usize {
+                let (engine, s, names) = (&engine, &s, &names);
+                scope.spawn(move || {
+                    for k in 0..12 {
+                        let i = (37 * k + 11 * t + round) % 199;
+                        if t == 5 && k == 6 {
+                            assert_eq!(ask(engine, "reach", &[s], 2).len(), 19_900);
+                        }
+                        let found = engine.evaluate(&[one(s, &names[i], t % 2)]).unwrap();
+                        assert_eq!(found[0].len(), if t % 2 == 0 { 199 - i } else { i });
+                    }
+                });
+            }
+        });
+        assert_eq!(engine.instances_kept(), 1, "the whole one");
+    }
 }

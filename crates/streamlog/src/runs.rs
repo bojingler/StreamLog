@@ -1129,8 +1129,8 @@ pub fn neural_engine_plan(device: &str) -> Option<String> {
 /// How the relation instances of a run were computed (`run --counters`), and on which device.
 pub fn instances_report(c: &streamlog_delta::Computed, device: &str) -> String {
     format!(
-        "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan), {} on the CPU\n",
-        c.on_device, c.dense, c.on_cpu
+        "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan, {} only for the constants asked for), {} on the CPU\n",
+        c.on_device, c.dense, c.in_part, c.on_cpu
     )
 }
 

@@ -201,6 +201,9 @@ pub struct Rules {
     /// The predicates whose rows an earlier evaluation left on the device
     /// ([`evaluate_from`]): neither tables nor derived here.
     pub given: BTreeSet<Symbol>,
+    /// Whether a recursion that is evaluated value by value, for some values only ([`crate::demand`]), also says
+    /// what all of them would take ([`ApartReport::whole`]): a sample of them is gone through for that.
+    pub weigh: bool,
 }
 
 /// Whether a component of `ext(p)` may take the dense plan (A8, `plans/0.4-w5-dense.md`): a
@@ -462,6 +465,11 @@ fn kinds(rules: &Rules, p: &Symbol) -> Vec<Kind> {
         Some(types) => types.iter().map(|t| if *t == Ty::Int { Kind::Int } else { Kind::Rank }).collect(),
         None => vec![Kind::Rank; rules.arity.get(p).copied().unwrap_or(0)],
     }
+}
+
+/// Whether the constant can stand at the argument `j` of `p` on a device: a number may have no code.
+pub(crate) fn has_code(rules: &Rules, p: &Symbol, j: usize, c: &Term) -> bool {
+    kinds(rules, p).get(j) != Some(&Kind::Int) || matches!(int_code(c), Ok(Some(_)))
 }
 
 /// The offset of a number's code: `n + 2³¹` is at least zero for `n ≥ −2³¹`.
@@ -867,6 +875,11 @@ pub struct ApartReport {
     pub argument: usize,
     /// How many values of it have rows.
     pub values: usize,
+    /// About how long that takes, in nanoseconds, by the rows and the inferences that there were: the same on every run.
+    pub took: u64,
+    /// The same for the whole recursion, by a sample, where [`Rules::weigh`] asks for it: from each constant that
+    /// a step leads from. `u64::MAX` if it would have more rows than a table may have.
+    pub whole: Option<u64>,
 }
 
 /// The plan that a component took instead of joins.
@@ -2717,7 +2730,7 @@ fn component<D: Device>(
                 let values = Values::of(form, argument, ahead, &first);
                 if rules.dense != Dense::Always && (rules.dense == Dense::Apart || values.pay()) {
                     let constants = &ahead.domain.constants;
-                    let ended = value_by_value(&run, p, &values, constants, report, started)?;
+                    let ended = value_by_value(&run, p, &values, rules.weigh, constants, report, started)?;
                     return Ok(Ended::Whole(ended));
                 }
             }
@@ -3430,27 +3443,46 @@ impl Values {
     /// rows, inferences and rounds there will be, unless there are so few values that the most they can take
     /// is less than the matrices do.
     fn pay(&self) -> bool {
-        let n = self.first.rows();
+        let of = self.choice(&self.first);
+        let n = of.n;
         // Four matrices, as in `Ahead::pays`: without memory for them the joins would go on.
         let bytes = 4 * size_of::<u32>() * n * n.div_ceil(32);
         if n > DENSE_MOST || streamlog_memory::room().is_some_and(|room| bytes >= room / 2) {
             return true;
         }
-        /// So many values are looked at.
-        const SAMPLE: usize = 64;
-        let pairs = self.steps.all.len() + self.steps.differing.len();
-        let of = Choice {
-            n,
-            argument: self.argument,
-            pairs,
-            values: values_with_rows(&self.first),
-            threads: streamlog_memory::processors(),
-        };
         // A value has a row with each constant at most, and goes on from each once.
-        let most = Takes { rows: n as f64, derived: pairs as f64, ..Takes::default() };
+        let most = Takes { rows: n as f64, derived: of.pairs as f64, ..Takes::default() };
         of.value_by_value(most) || of.value_by_value(sampled(n, &self.first, &self.steps, SAMPLE))
     }
+
+    /// What the choice looks at, for a recursion that begins with the rows of `first`.
+    fn choice(&self, first: &List) -> Choice {
+        Choice {
+            n: first.rows(),
+            argument: self.argument,
+            pairs: self.steps.all.len() + self.steps.differing.len(),
+            values: values_with_rows(first),
+            threads: streamlog_memory::processors(),
+        }
+    }
+
+    /// About how long the recursion takes that begins with every step, in nanoseconds: the whole one, of which this
+    /// may have some values only. `u64::MAX` if it has more than `most` rows.
+    fn whole(&self, most: usize) -> u64 {
+        let Steps { all, differing } = &self.steps;
+        let first = if all.len() > 0 { all } else { differing };
+        let of = self.choice(first);
+        let takes = sampled(of.n, first, &self.steps, SAMPLE);
+        if of.values as f64 * takes.rows > most as f64 {
+            return u64::MAX;
+        }
+        let matrices = if of.n > DENSE_MOST { f64::INFINITY } else { of.by_matrices(takes) };
+        of.by_values(takes).min(matrices) as u64
+    }
 }
+
+/// So many values are looked at to tell what all of them take.
+const SAMPLE: usize = 64;
 
 /// What the choice between the values of an argument and matrices looks at, besides what a value takes.
 struct Choice {
@@ -3505,12 +3537,14 @@ impl Choice {
 fn value_by_value<D: Device>(
     on: &Evaluator<'_, D>,
     p: &Symbol,
-    Values { argument, first, steps }: &Values,
+    values: &Values,
+    weigh: bool,
     constants: &[u32],
     mut report: Vec<RoundReport>,
     started: std::time::Instant,
 ) -> Res<Evaluated<D>> {
-    let (n, argument) = (constants.len(), *argument);
+    let Values { argument, first, steps } = values;
+    let (n, argument, of) = (constants.len(), *argument, values.choice(first));
 
     // The table of the rows, and what the threads have found of it.
     let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
@@ -3518,7 +3552,16 @@ fn value_by_value<D: Device>(
     let found = for_each_value(n, first, steps, most).map_err(|()| {
         format!("a table of more than {most} rows and 3 columns is too large for the device")
     })?;
-    let (rows, values) = (found.rows(), found.values());
+    let rows = found.rows();
+    let mean = |sum: f64| sum / of.values.max(1) as f64;
+    let derived = found.derived.iter().sum::<u64>() as f64;
+    let took = of.by_values(Takes { rows: mean(rows as f64), derived: mean(derived), ..Takes::default() });
+    let took = ApartReport {
+        argument,
+        values: found.values(),
+        took: took as u64,
+        whole: weigh.then(|| values.whole(most)),
+    };
     let mut inferences = on.inferences;
     // A round derives from what the one before added; the last one adds nothing.
     for (round, derived) in found.derived.iter().enumerate() {
@@ -3543,8 +3586,7 @@ fn value_by_value<D: Device>(
     }
     let table = Lies::Host(Coded { data: Arc::new(data), rows, cols: 3 });
     let rounds = report.len();
-    let took = Took::Apart(ApartReport { argument, values });
-    Ok((vec![(p.clone(), table)], rounds, inferences, report, Some(took)))
+    Ok((vec![(p.clone(), table)], rounds, inferences, report, Some(Took::Apart(took))))
 }
 
 /// `f(0)`, …, `f(n - 1)` in this order, computed at the same time on up to as many threads

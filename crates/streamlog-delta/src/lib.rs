@@ -14,6 +14,7 @@
 //! - [`parallel`]: the primitives built from those kernels, over the launcher of a GPU
 //!   API; and the launcher that runs the kernels on the host.
 //! - [`datalog`]: `ext(p)` itself, computed bottom-up through the primitives of a device.
+//! - [`demand`]: a recursion computed only for the constants that requests name.
 //! - [`pace`]: what work costs on a device, and where of several it is finished first.
 //! - [`conformance`]: the differential tests that a device must pass against `cpu`.
 //!
@@ -26,6 +27,7 @@ pub mod columnar;
 pub mod conformance;
 pub mod cores;
 pub mod datalog;
+pub mod demand;
 pub mod device;
 pub mod engine;
 pub mod kernels;
@@ -38,8 +40,11 @@ pub mod tuples;
 pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
 pub use cores::{Cores, Scoped, Workers};
+pub use demand::Demand;
 pub use device::{Cpu, Device, Multiplier, Products, Together, WithProduct};
-pub use engine::{Cache, Claim, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows};
+pub use engine::{
+    Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows,
+};
 pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};
 pub use request::{Answer, Arg, Request, answer};

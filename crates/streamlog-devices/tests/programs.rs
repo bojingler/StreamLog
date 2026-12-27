@@ -373,3 +373,70 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
     }
     assert!(redone > 0, "the failing member took no batch");
 }
+
+/// Questions that name a constant, on graphs large enough for that alone to be computed (`streamlog_delta::demand`):
+/// the closure by a step before it and by one behind it, and a recursion of both kinds with three columns. Every device
+/// gives the rows of the definition, and has computed parts.
+#[test]
+fn a_question_about_a_constant_gives_the_same_on_every_device() {
+    use streamlog_delta::{Arg, Request, RowEngine};
+    let source = "
+        :- pred down(+set(pair(int, string)), +set(pair(string, int)), -int, -int).
+        down(S, T, X, Y) :- member(pair(X, L), S), member(pair(L, Y), T).
+        down(S, T, X, Y) :- member(pair(X, L), S), member(pair(L, Z), T), down(S, T, Z, Y).
+        :- pred reach(+set(pair(int, int)), -int, -int).
+        reach(S, X, Y) :- member(pair(X, Y), S).
+        reach(S, X, Z) :- reach(S, X, Y), member(pair(Y, Z), S).
+        :- pred walk(+set(pair(int, int)), -int, -int, -int).
+        walk(S, X, Y, 0) :- member(pair(X, Y), S).
+        walk(S, X, Z, 1) :- walk(S, X, Y, 0), member(pair(Y, Z), S).
+        walk(S, X, Z, C) :- member(pair(X, Y), S), walk(S, Y, Z, C).
+        :- ext out : ch(int).
+        main :- _A = @gpu all(Y : down({}, {}, 1, Y)), _B = @gpu all(Y : reach({}, 1, Y)),
+            _C = @gpu all(Y : walk({}, 1, Y, _)), out ! 0.
+        ";
+    let mut prog = streamlog_syntax::load_kl1(source).unwrap_or_else(|d| panic!("{d:?}"));
+    streamlog_check::elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}"));
+    let roots = ["down", "reach", "walk"].map(streamlog_core::Symbol::new);
+    let relations = || Some(Arc::new(streamlog_pim::relations::Relations::new(&prog, &roots)) as Arc<_>);
+    let value = |text: &str| streamlog_syntax::parse_value(&prog, text).unwrap_or_else(|e| panic!("{e:?}"));
+    let rng = &mut Rng::new(29);
+    let mut questions: Vec<Request> = Vec::new();
+    for _ in 0..3 {
+        let n = [70, 110, 160][rng.below(3)];
+        let mut pairs = |pair: &dyn Fn(usize, usize) -> String| {
+            let all: Vec<String> =
+                (0..150 + rng.below(60)).map(|_| pair(rng.below(n), rng.below(n))).collect();
+            value(&format!("{{{}}}", all.join(", ")))
+        };
+        let links = pairs(&|x, y| format!("pair({x}, {y})"));
+        let to = pairs(&|x, l| format!("pair({x}, \"n{l}\")"));
+        let from = pairs(&|l, y| format!("pair(\"n{l}\", {y})"));
+        for k in 0..12 {
+            let (sets, pred, columns) =
+                [(vec![&to, &from], "down", 2), (vec![&links], "reach", 2), (vec![&links], "walk", 3)][k % 3]
+                    .clone();
+            let first = sets.len();
+            let mut args: Vec<Arg> = sets.into_iter().map(|set| Arg::Const(set.clone())).collect();
+            args.extend((first..first + columns).map(Arg::Var));
+            args[first + k % 2] = Arg::Const(value(&rng.below(n).to_string()));
+            let project = (0..args.len()).filter(|j| args[*j] == Arg::Var(*j)).collect();
+            questions.push(Request { pred: streamlog_core::Symbol::new(pred), args, project });
+        }
+    }
+    let reference = RowEngine::new(Default::default()).with_instances(relations());
+    let expected: Vec<_> =
+        questions.iter().map(|q| reference.evaluate(std::slice::from_ref(q)).unwrap()).collect();
+    assert!(expected.iter().filter(|answer| !answer[0].is_empty()).count() > 20, "few answers");
+    for device in devices() {
+        let engine =
+            engine(device, &Default::default(), relations()).unwrap_or_else(|e| panic!("{device}: {e}"));
+        for (question, expected) in questions.iter().zip(&expected) {
+            let found = engine.evaluate(std::slice::from_ref(question));
+            assert_eq!(found.as_ref(), Ok(expected), "`{device}`: {question:?}");
+        }
+        let computed = engine.instances_computed();
+        eprintln!("`{device}`: {computed:?}");
+        assert!(computed.in_part > 15 && computed.on_cpu == 0, "`{device}`: {computed:?}");
+    }
+}
