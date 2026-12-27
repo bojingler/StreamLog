@@ -706,7 +706,8 @@ impl Term {
 
     /// Whether dropping the term goes further down than to its subterms.
     fn is_deep(&self) -> bool {
-        self.subterms().iter().any(Term::is_compound) && !self.has_other_owners()
+        // In this order: of a large set that somebody else has, too, no element is looked at.
+        !self.has_other_owners() && self.subterms().iter().any(Term::is_compound)
     }
 
     /// The position of the variant in the declaration, which a derived `Ord` compares first.
@@ -740,11 +741,16 @@ impl Clone for Term {
     }
 }
 
-/// Moves the terms that are deep to `into`, the first one last: it is then dropped first, and of a list the
-/// element before the rest, so that not every element waits there for the end of the list.
+/// Drops the terms, but moves those that are deep to `into`, the first one last: it is then dropped first, and of
+/// a list the element before the rest, so that not every element waits there for the end of the list. Each
+/// is gone to once: in a large set that is most of the work.
 fn take_deep(terms: &mut [Term], into: &mut Vec<Term>) {
-    let deep = terms.iter_mut().rev().filter(|t| t.is_deep());
-    into.extend(deep.map(|t| std::mem::replace(t, Term::Int(Integer::ZERO))));
+    for t in terms.iter_mut().rev() {
+        let t = std::mem::replace(t, Term::Int(Integer::ZERO));
+        if t.is_deep() {
+            into.push(t);
+        }
+    }
 }
 
 impl Drop for Term {
@@ -766,7 +772,7 @@ impl Drop for Term {
                 }
             }
         }
-        if !self.subterms().iter().any(Term::is_deep) {
+        if !self.is_deep() {
             return;
         }
         let mut stack = Vec::new();
@@ -1162,5 +1168,23 @@ mod tests {
         assert_eq!(canon_cmp(&s1, &s12), Ordering::Less);
         assert_eq!(canon_cmp(&s12, &s2), Ordering::Less);
         assert_eq!(canon_cmp(&Term::set(vec![]), &s1), Ordering::Less);
+    }
+
+    /// One of several references to a large value is dropped 40,000 times. With a look at every element that would
+    /// be some four thousand million looks, and without them it is done in milliseconds.
+    #[test]
+    fn dropping_one_of_several_references_looks_at_no_element() {
+        let int = Term::int;
+        for pairs in [false, true] {
+            let element = |i| if pairs { Term::Tup(vec![int(i), int(i + 1)].into()) } else { int(i) };
+            let set = Term::set((0..100_000).map(element).collect());
+            let begun = std::time::Instant::now();
+            for _ in 0..20_000 {
+                drop(Term::Tup(vec![set.clone(), int(1)].into()));
+                drop(set.clone());
+            }
+            let took = begun.elapsed();
+            assert!(took.as_secs() < 3, "pairs {pairs}: {took:?}");
+        }
     }
 }
