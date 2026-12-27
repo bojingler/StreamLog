@@ -317,6 +317,22 @@ exit:
 | | Linux | 0.397 | 0.391 | | | | | | |
 | | Windows | 0.345 | 0.342 | | | | | | |
 
+**Questions about a relation that changes**: a task holds a graph as a set, adds a link in every round and asks about the new graph,
+as `examples/knowledge/reachability.kl1` does. Since `1.0.0-beta.13` only what a question asks for is computed, not the closure of
+the whole graph. In milliseconds a round, the new link included, on the M4 Max with `cores` (2026-12-27, medians of three or five runs):
+
+| Asked in every round | 10,000 links, 5,000 nodes | 100,000 links, 100,000 nodes |
+| --- | ---: | ---: |
+| the direct neighbours of a node | 0.84 | 6.0 |
+| every node that it reaches | 0.86 | 5.8 |
+| every node that reaches it | 0.86 | 5.4 |
+| what a node reaches, for 10 nodes one after the other | 4.7 | 41 |
+| the same for 30 nodes | 11.4 | |
+| the same for 100 nodes | 44.0 | |
+
+What a node reaches takes about as long as its neighbours: most of a round goes into the set, not into the recursion. With many
+questions about the same graph the whole closure is the cheaper way in the end, and the engine goes over to it.
+
 **Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a pure predicate; each number
 costs a call, two comparisons and two additions, and in the second column of each machine also the square of the number.
 An integer of up to 61 bits stands in the cell of its variable; a larger one is kept apart from it, and beyond 64 bits as a

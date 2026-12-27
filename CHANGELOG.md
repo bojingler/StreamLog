@@ -45,6 +45,35 @@ the language, and no answer changes.
 
 - *Releasing a long list took more memory*, two fifths of what the list had, at the moment at which the program let go of it.
 
+#### Measured
+
+A service that holds a graph as a set, adds a link in every round and asks about the new graph. Milliseconds a round on the M4 Max
+with `cores`, `1.0.0-beta.12` and this version in turn on the silent machine:
+
+| Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
+| --- | ---: | ---: | ---: | ---: |
+| | `beta.12` | `beta.13` | `beta.12` | `beta.13` |
+| the direct neighbours of a node | 3.63 | 0.84 | 38.6 | 6.0 |
+| every node that it reaches | 20.99 | 0.86 | 93.8 | 5.8 |
+| every node that reaches it | 21.45 | 0.86 | 96.1 | 5.4 |
+| what a node reaches, for 10 nodes one after the other | 23.81 | 4.68 | 103.7 | 41.5 |
+| the same for 30 nodes | 28.60 | 11.42 | | |
+| the same for 100 nodes | 45.82 | 44.04 | | |
+
+With 100 questions about each graph there is little to gain: the first ones are answered one by one, then the closure is computed after all.
+Programs without such questions are as fast as before: the classics of `examples/`, the batches of `streamlog bench` and `exposure.kl1` need as many
+instructions or up to 5 % fewer, and the times of six public graphs, of closures and of a table of a million rows differ by a few percent, either way.
+
+#### Verified
+
+- On Linux with an RTX 4090: 790 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, 375 on the
+  reference machine, and every device check. On an Apple M4 Max: 791 tests, the cases and the device checks, `metal`, `opencl` and `ane` included; after that only
+  the release of values changed, and the tests of the crates concerned were run again. Windows, loom and the Lean proofs: by
+  continuous integration, which has no GPU.
+- What a query asks for is compared with the definition: 24,000 random recursions, some 35,600 of them computed in part, on every plan, gave no wrong answer.
+  Of 13 faults that were put into the new code on purpose, the tests find all.
+- Programs that grow without end were stopped by the default limit inside Linux containers of 512 MiB, 1 GiB and 4 GiB.
+
 ## [1.0.0-beta.12] - 2026-12-26
 
 The seventh published beta. **It mends a fault in the workspace server, `streamlog mcp`, and it is easier to report one.** Nothing changed in the
