@@ -37,7 +37,7 @@
 //! instance: a request reads it if its constant is among those it was computed for.
 
 use crate::datalog::{self, Coding, Columns, Kind};
-use crate::demand::{Demand, FACTS, Shares, lock, restrict};
+use crate::demand::{Demand, FACTS, Next, Shares, lock, restrict};
 use crate::device::{ANY, CONST, Device, HEAD, NONE, Resting, SAME, one_after_the_other};
 use crate::engine::{
     Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of,
@@ -256,6 +256,29 @@ struct Planned<B> {
     given: BTreeMap<Symbol, Columns<B>>,
 }
 
+/// What was computed of instances on a device for single constants.
+type PartsOn<B> = Shares<Arc<Store<B>>, Arc<Planned<B>>>;
+
+impl<B> Planned<B> {
+    /// The same rules reading these of their tables on the device.
+    fn with(&self, tables: BTreeMap<Symbol, Columns<B>>) -> Planned<B> {
+        let mut rules = self.rules.clone();
+        rules.tables.retain(|name, _| !tables.contains_key(name));
+        rules.given.extend(tables.keys().cloned());
+        let given = self.given.iter().map(|(name, columns)| (name.clone(), columns.clone())).chain(tables);
+        Planned { rules, root: self.root.clone(), others: self.others.clone(), given: given.collect() }
+    }
+}
+
+/// The rows of a part, and what else its evaluation gave.
+struct Computation<B> {
+    store: Store<B>,
+    /// About how long it took and, if that was asked, how long the whole instance would take, in nanoseconds.
+    took: (u64, Option<u64>),
+    /// The rules of the instance with the facts that the evaluation has left on the device.
+    facts: Option<Arc<Planned<B>>>,
+}
+
 /// Whether so many elements can be numbered on a device.
 fn sized(elements: usize) -> Result<(), String> {
     if elements as u64 >= u64::from(NONE) {
@@ -383,7 +406,7 @@ pub struct ColumnEngine<D: Device> {
     /// Whether only the rows of an instance that requests ask for may be computed.
     demand: Demand,
     /// What was computed so of the instances, and at which arguments that is not possible, by the predicate.
-    parts: Shares<Arc<Store<D::Buffer>>>,
+    parts: PartsOn<D::Buffer>,
     whole_only: Mutex<BTreeSet<(Symbol, usize)>>,
     /// How many instances were computed on the device, how many of those took the dense
     /// plan, how many were computed on the CPU, and of how many on the device only a part was.
@@ -549,24 +572,28 @@ impl<D: Device> ColumnEngine<D> {
     }
 
     /// Evaluates rules on this engine's device and keeps the instances besides the root that they
-    /// make: the columns of the root, and what the evaluation reports.
+    /// make: the columns of the root, and what the evaluation reports. `tables` are tables of the rules whose columns
+    /// are wanted too.
     #[allow(clippy::type_complexity)]
     fn evaluated(
         &self,
         p: &Symbol,
         Planned { rules, root, others, given }: Planned<D::Buffer>,
+        tables: &mut BTreeMap<Symbol, Option<Columns<D::Buffer>>>,
         claim: &Claim<'_, Arc<Store<D::Buffer>>>,
     ) -> Result<(Columns<D::Buffer>, datalog::Evaluation), String> {
         let mut found = None;
+        let asked = others.keys().chain([&root]).chain(tables.keys()).cloned().collect();
         let mut keep = |name: &Symbol, columns: Columns<D::Buffer>| {
             if *name == root {
                 found = Some(columns);
+            } else if let Some(table) = tables.get_mut(name) {
+                *table = Some(columns);
             } else if let Some(made) = others.get(name) {
                 let size = columns.size();
                 claim.keep(made, Arc::new(Store::of(&made.0, columns)), Some(size));
             }
         };
-        let asked = others.keys().chain([&root]).cloned().collect();
         let evaluation = datalog::evaluate_from(&self.device, &rules, &given, &asked, &mut keep)
             .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
         self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
@@ -593,7 +620,7 @@ impl<D: Device> ColumnEngine<D> {
         };
         self.kept.ask(inst, plan, |planned, claim| {
             let store = match planned {
-                Some(planned) => Store::of(p, self.evaluated(p, planned, claim)?.0),
+                Some(planned) => Store::of(p, self.evaluated(p, planned, &mut BTreeMap::new(), claim)?.0),
                 None => {
                     self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
                     let rows = Tuples::from(instances.rows(p, &inst.1)?);
@@ -606,17 +633,15 @@ impl<D: Device> ColumnEngine<D> {
         })
     }
 
-    /// The rows of the instance that have one of the constants `asked` at the argument `g`, as a store; and about how
-    /// long that took and, if it is to `weigh`, how long the whole instance would take. `None` if
-    /// the recursion is of another form.
-    #[allow(clippy::type_complexity)]
+    /// The rows of the instance, whose sets have so many `facts`, that have one of the constants `asked` at the
+    /// argument `g`. `None` if the recursion is of another form.
     fn part(
         &self,
-        inst: &Instance,
+        (inst, facts): (&Instance, usize),
         g: usize,
         asked: &[Term],
-        weigh: bool,
-    ) -> Result<Option<(Store<D::Buffer>, (u64, Option<u64>))>, String> {
+        next: &Next<Arc<Planned<D::Buffer>>>,
+    ) -> Result<Option<Computation<D::Buffer>>, String> {
         let p = &inst.0;
         // What is claimed is this part, under a name of its own: nobody takes it for the instance. (The constants
         // are no set value there, or the claim would belong to a set that no task holds.)
@@ -626,26 +651,50 @@ impl<D: Device> ColumnEngine<D> {
         };
         let part_of = Symbol::new(&format!("{p}?{g}"));
         let plan = || {
-            let Some(Planned { rules, root, mut others, given }) = self.rules(inst)? else {
+            let whole = match &next.facts {
+                Some(facts) => facts.clone(),
+                None => match self.rules(inst)? {
+                    Some(planned) => Arc::new(planned),
+                    None => return Ok((None, Vec::new())),
+                },
+            };
+            let Some(part) = restrict(&whole.rules, &whole.root, g, asked) else {
                 return Ok((None, Vec::new()));
             };
-            let Some(part) = restrict(&rules, &root, g, asked) else { return Ok((None, Vec::new())) };
-            others.retain(|name, _| part.rules.arity.contains_key(name));
+            let read = |name: &&Symbol| part.rules.arity.contains_key(*name);
+            let others: BTreeMap<Symbol, Instance> = whole
+                .others
+                .iter()
+                .filter(|(name, _)| read(name))
+                .map(|(n, i)| (n.clone(), i.clone()))
+                .collect();
             let makes = [key(&part_of)].into_iter().chain(others.values().cloned()).collect();
-            Ok((Some(Planned { rules: part.rules, root: part.pred, others, given }), makes))
+            let given = whole.given.iter().map(|(name, columns)| (name.clone(), columns.clone())).collect();
+            let planned = Planned { rules: part.rules, root: part.pred, others, given };
+            Ok((Some((whole, planned)), makes))
         };
-        let (mut planned, claim) = match self.kept.claim(&key(&part_of), plan)? {
-            Claimed::Planned(Some(planned), claim) => (planned, claim),
+        let (whole, mut planned, claim) = match self.kept.claim(&key(&part_of), plan)? {
+            Claimed::Planned(Some((whole, planned)), claim) => (whole, planned, claim),
             Claimed::Planned(None, _) | Claimed::Kept(_) => return Ok(None),
         };
-        planned.rules.weigh = weigh;
-        let (columns, evaluation) = self.evaluated(p, planned, &claim)?;
+        planned.rules.weigh = next.weigh;
+        // The tables that the part reads of the instance. Not if these are far larger than its sets, for each of which they
+        // would be there; nor if the instance computes others besides, which are kept only as long as there is room.
+        let mut tables: BTreeMap<Symbol, Option<Columns<D::Buffer>>> = BTreeMap::new();
+        let read = || whole.rules.tables.iter().filter(|(name, _)| planned.rules.tables.contains_key(*name));
+        let rows: usize = read().map(|(_, rows)| rows.len()).sum();
+        if next.keep && whole.others.is_empty() && rows <= 4 * facts {
+            tables.extend(read().map(|(name, _)| (name.clone(), None)));
+        }
+        let (columns, evaluation) = self.evaluated(p, planned, &mut tables, &claim)?;
+        let tables: BTreeMap<_, _> = tables.into_iter().filter_map(|(name, c)| Some((name, c?))).collect();
+        let facts = (!tables.is_empty()).then(|| Arc::new(whole.with(tables)));
         self.computed[3].fetch_add(1, AtomicOrdering::Relaxed);
         let mut took = (0, None);
         for apart in evaluation.components.iter().filter_map(|c| c.apart) {
             took = (took.0 + apart.took, took.1.max(apart.whole));
         }
-        Ok(Some((Store::of(p, columns), took)))
+        Ok(Some(Computation { store: Store::of(p, columns), took, facts }))
     }
 
     /// The stores that the requests on an instance read, each with its requests: the instance, or
@@ -686,7 +735,7 @@ impl<D: Device> ColumnEngine<D> {
             // The stores with the constants that were asked for before, and the other constants.
             let mut there: Vec<(&Term, Arc<Store<D::Buffer>>)> = Vec::new();
             let mut asked: Vec<Term> = Vec::new();
-            let (pays, weigh) = {
+            let (pays, next) = {
                 let parts = lock(&parts);
                 for c in constants {
                     match parts.with(g, c) {
@@ -694,7 +743,7 @@ impl<D: Device> ColumnEngine<D> {
                         None => asked.push(c.clone()),
                     }
                 }
-                (self.demand == Demand::Always || parts.pay(asked.len(), facts), parts.weigh())
+                (self.demand == Demand::Always || parts.pay(asked.len(), facts), parts.next())
             };
             if !asked.is_empty() {
                 if !pays && too_large.is_none() {
@@ -710,12 +759,18 @@ impl<D: Device> ColumnEngine<D> {
                         }
                     }
                 }
-                let Some((store, took)) = self.part(inst, g, &asked, weigh)? else {
+                let Some(Computation { store, took, facts: left }) =
+                    self.part((inst, facts), g, &asked, &next)?
+                else {
                     lock(&self.whole_only).insert((inst.0.clone(), g));
                     continue;
                 };
                 let (elements, store) = (store.elements(), Arc::new(store));
-                lock(&parts).enter((g, &asked, store.clone()), elements, facts, took, self.aside);
+                let coded = if next.facts.is_some() { 0 } else { facts };
+                let mut parts = lock(&parts);
+                parts.enter((g, &asked, store.clone()), elements, (coded, facts), took, self.aside);
+                parts.keep(left);
+                drop(parts);
                 there.extend(asked.iter().map(|c| (c, store.clone())));
             }
             // The requests by the store that has their rows.

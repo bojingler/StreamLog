@@ -26,7 +26,8 @@
 //!
 //! **When** ([`Demand`]). A part costs the coding of the facts, as the whole does, and then little. So the part is computed for
 //! few constants, and the whole for many, or as soon as the parts of an instance have taken as long as the whole would: a program that goes on
-//! asking about the same sets never waits for more than twice what the better way takes, as far as the estimates hold.
+//! asking about the same sets never waits for more than twice what the better way takes, as far as the estimates hold. The facts
+//! stay on the device from the second part on, so that further ones need not code them again.
 
 use crate::datalog::{Atom, Rule, Rules, Slot, computed_of, has_code, test_of};
 use crate::engine::Instance;
@@ -304,8 +305,9 @@ const CODED: u64 = 100;
 /// So many parts are computed of an instance whose whole nobody can estimate.
 const UNWEIGHED: usize = 4;
 
-/// What was computed of an instance for the constants that requests named. `S` is where the rows are.
-pub(crate) struct Parts<S> {
+/// What was computed of an instance for the constants that requests named. `S` is where the rows are, and `F` the
+/// rules of the instance with its facts as they are on the device.
+pub(crate) struct Parts<S, F> {
     /// By the argument and the constant.
     found: BTreeMap<(usize, Term), S>,
     /// The elements of all of them.
@@ -315,15 +317,17 @@ pub(crate) struct Parts<S> {
     spent: u64,
     /// What the whole would take; `u64::MAX` if it has more rows than a table may have.
     whole: Option<u64>,
+    /// From the second part on, if the instance reads nothing but its facts.
+    facts: Option<F>,
 }
 
-impl<S> Default for Parts<S> {
-    fn default() -> Parts<S> {
-        Parts { found: BTreeMap::new(), elements: 0, computed: 0, spent: 0, whole: None }
+impl<S, F> Default for Parts<S, F> {
+    fn default() -> Parts<S, F> {
+        Parts { found: BTreeMap::new(), elements: 0, computed: 0, spent: 0, whole: None, facts: None }
     }
 }
 
-impl<S: Clone> Parts<S> {
+impl<S: Clone, F: Clone> Parts<S, F> {
     /// Where the rows with the constant at the argument are, if they were computed.
     pub fn with(&self, g: usize, c: &Term) -> Option<S> {
         // A key to look for would be a copy; there are few.
@@ -341,19 +345,31 @@ impl<S: Clone> Parts<S> {
         }
     }
 
-    /// Whether the next part is to say what the whole would take. The first one is not: most sets are asked
-    /// about once.
-    pub fn weigh(&self) -> bool {
-        self.computed > 0 && self.whole.is_none()
+    /// What the next part begins with. The first one is not to look further than to itself: most sets are asked about once.
+    pub fn next(&self) -> Next<F> {
+        match &self.facts {
+            Some(facts) => Next { facts: Some(facts.clone()), weigh: self.whole.is_none(), keep: false },
+            None => Next {
+                facts: None,
+                weigh: self.computed > 0 && self.whole.is_none(),
+                keep: self.computed > 0,
+            },
+        }
     }
 
-    /// Enters a part with `elements` elements. `took` is the estimate of its evaluation, and `whole` that of the
-    /// whole one. All parts together have at most `limit` elements: with more the ones before are forgotten.
+    /// The facts, as a part has left them on the device.
+    pub fn keep(&mut self, facts: Option<F>) {
+        self.facts = self.facts.take().or(facts);
+    }
+
+    /// Enters a part with `elements` elements, for which so many `facts` were coded. `took` is the estimate of its
+    /// evaluation, and `whole` that of the whole one, whose facts will be coded, all of them. All parts together have at most
+    /// `limit` elements: with more the ones before are forgotten.
     pub fn enter(
         &mut self,
         (g, asked, store): (usize, &[Term], S),
         elements: usize,
-        facts: usize,
+        (coded, facts): (usize, usize),
         (took, whole): (u64, Option<u64>),
         limit: usize,
     ) {
@@ -364,9 +380,8 @@ impl<S: Clone> Parts<S> {
         self.elements += elements;
         self.found.extend(asked.iter().map(|c| ((g, c.clone()), store.clone())));
         self.computed += 1;
-        let coded = CODED * facts as u64;
-        self.spent = self.spent.saturating_add(took).saturating_add(coded);
-        self.whole = whole.map(|whole| whole.saturating_add(coded)).or(self.whole);
+        self.spent = self.spent.saturating_add(took).saturating_add(CODED * coded as u64);
+        self.whole = whole.map(|whole| whole.saturating_add(CODED * facts as u64)).or(self.whole);
     }
 
     /// The whole has turned out to have too many rows.
@@ -375,25 +390,37 @@ impl<S: Clone> Parts<S> {
     }
 }
 
+/// What a part begins with.
+pub(crate) struct Next<F> {
+    /// The facts on the device; otherwise they are coded.
+    pub facts: Option<F>,
+    /// Whether it says what the whole would take.
+    pub weigh: bool,
+    /// Whether it leaves the facts on the device.
+    pub keep: bool,
+}
+
 /// The instances of which parts were computed, each by the addresses of its sets. While a weak reference to a set is
 /// there no other one has its address. Two sets that are equal and not one in memory count as different here, which is
 /// quickly decided and changes no answer.
-pub(crate) struct Shares<S>(Mutex<BTreeMap<Address, Share<S>>>);
+pub(crate) struct Shares<S, F>(Mutex<BTreeMap<Address, Share<S, F>>>);
 
 /// The predicate of an instance and where its sets are.
 type Address = (Symbol, Vec<usize>);
 
-struct Share<S> {
+struct Share<S, F> {
     sets: Vec<Weak<[Term]>>,
-    parts: Arc<Mutex<Parts<S>>>,
+    parts: Shared<Parts<S, F>>,
 }
+
+type Shared<T> = Arc<Mutex<T>>;
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<S> Default for Shares<S> {
-    fn default() -> Shares<S> {
+impl<S, F> Default for Shares<S, F> {
+    fn default() -> Shares<S, F> {
         Shares(Mutex::new(BTreeMap::new()))
     }
 }
@@ -407,10 +434,10 @@ fn address(p: &Symbol, sets: &[&Arc<[Term]>]) -> Address {
     (p.clone(), sets.iter().map(|set| Arc::as_ptr(set).cast::<Term>().addr()).collect())
 }
 
-impl<S> Shares<S> {
+impl<S, F> Shares<S, F> {
     /// The parts of the instance, and the facts it has: the elements of its sets. If it is new, those of sets that no
     /// task holds any more go first. `None` for an instance without sets, or with fewer facts than `least`.
-    pub fn of(&self, inst: &Instance, least: usize) -> Option<(Arc<Mutex<Parts<S>>>, usize)> {
+    pub fn of(&self, inst: &Instance, least: usize) -> Option<(Shared<Parts<S, F>>, usize)> {
         let sets = sets(inst)?;
         let facts = sets.iter().map(|set| set.len()).sum();
         if facts < least {
@@ -425,7 +452,7 @@ impl<S> Shares<S> {
             .into_iter()
             .partition(|(_, share)| share.sets.iter().all(|set| set.strong_count() > 0));
         *shares = kept;
-        let parts = Arc::<Mutex<Parts<S>>>::default();
+        let parts = Shared::<Parts<S, F>>::default();
         let sets = sets.into_iter().map(Arc::downgrade).collect();
         shares.insert(key, Share { sets, parts: parts.clone() });
         drop(shares);

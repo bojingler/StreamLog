@@ -572,6 +572,32 @@ fn a_part_is_never_taken_for_the_whole() {
     );
 }
 
+/// From the second question about a set on, its facts stay on the device: nothing is asked of the machine for a further one, also
+/// for one about a name that is in no fact, which shifts the ranks of the others.
+#[test]
+fn further_questions_read_the_facts_on_the_device() {
+    let prog = program(SOURCE);
+    let names = long();
+    for argument in [0, 1] {
+        let (engine, counted) = engine_on(Cores::with(3, 1), &prog);
+        let engine = engine.by_demand(Demand::Always);
+        let s = long_chain(&prog);
+        for (k, i) in [150, 20, 199, 0, 77].into_iter().enumerate() {
+            let rows = engine.evaluate(&[one(&s, &names[i], argument)]).unwrap()[0].rows();
+            let expected = if argument == 0 { &names[i + 1..] } else { &names[..i] };
+            assert_eq!(rows, expected.iter().map(|name| vec![string(name)]).collect::<Vec<_>>());
+            assert_eq!(counted.ruled.load(SeqCst), 2.min(k + 1), "question {k}");
+            assert_eq!(engine.instances_computed().in_part, k + 1);
+        }
+        for (nobody, k) in [("a", 6), ("n0775", 7), ("z", 8)] {
+            assert!(engine.evaluate(&[one(&s, nobody, argument)]).unwrap()[0].is_empty());
+            assert_eq!((counted.ruled.load(SeqCst), engine.instances_computed().in_part), (2, k));
+        }
+        let found = engine.evaluate(&[one(&s, &names[78], argument)]).unwrap()[0].len();
+        assert_eq!(found, if argument == 0 { 121 } else { 78 });
+    }
+}
+
 /// The parts of an instance take a bounded room: with more the ones before are forgotten, but not before the batch that needs
 /// them is answered.
 #[test]
