@@ -309,11 +309,11 @@ pub fn xpu_engine(
 
 /// The bytes that buffers may still take on a GPU that shares the machine's memory and holds
 /// `held` bytes of it: what is left of the `most` it can use well, and of the memory limit of the
-/// process, which does not count these buffers. Without this such a GPU hands out more than the
-/// machine has.
+/// process, which counts these buffers ([`streamlog_memory::Beside`]). Without this such a GPU hands out more than
+/// the machine has.
 #[cfg(any(unix, windows))]
 fn shared_room(most: usize, held: usize) -> usize {
-    streamlog_memory::room().unwrap_or(usize::MAX).min(most).saturating_sub(held)
+    streamlog_memory::room().unwrap_or(usize::MAX).min(most.saturating_sub(held))
 }
 
 /// A GPU is opened once in a process, when it is first asked for: opening compiles the

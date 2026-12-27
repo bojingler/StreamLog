@@ -19,23 +19,29 @@
 //! exits with the status given, which is what the command line does (status 5, a resource
 //! stop).
 //!
-//! What is counted is what the program asks of the allocator. The system allocator rounds
-//! requests up and keeps some memory of its own, so the resident size of the process is
-//! somewhat larger. Each thread counts locally and adds its count to the total every
+//! What is counted is what the system's allocator takes for each block that the program asks for: it rounds the size up, and
+//! may put something of its own before it. A cell of a list has 48 bytes and takes 64 of most systems, so a count of the
+//! bytes asked for would miss a quarter of a long list (as it did until `1.0.0-beta.12`). The allocator also keeps
+//! memory that was given back, so the resident size of the process is somewhat larger still. Each thread counts locally and adds its count to the total every
 //! 64 KiB, so the total may be off by that much per live thread; the counter costs no
 //! shared write on most allocations. When a thread ends, what it has not yet added is added
 //! (since 0.3.38): before, threads that came and went left their remainders behind, and a
 //! device that started some 1,500 threads a round made the total drift by about 290 KB a
 //! round with nothing allocated.
 //!
-//! Without [`Counting`] installed, nothing is counted and [`exceeded`] is always `false`.
+//! What a process holds in the memory of the machine by another way, as the buffers of a GPU that shares it, counts
+//! while its [`Beside`] lives.
 //!
-//! Beside the memory the crate knows the other thing that a process takes from its machine:
-//! [`processors`], how many threads it can run at once.
+//! Without [`Counting`] installed, nothing else is counted, and without a limit [`exceeded`] is always `false`.
+//!
+//! The crate also knows what a process can take from its machine: [`installed`], how much memory there is
+//! for it, and [`processors`], how many threads it can run at once.
 
+mod installed;
 mod pages;
 mod processors;
 
+pub use installed::installed;
 pub use pages::large_pages;
 pub use processors::processors;
 
@@ -122,6 +128,17 @@ fn own_count() -> Option<isize> {
     Some(LOCAL.get()).filter(|own| *own != FLUSHED)
 }
 
+/// The bytes that the system's allocator takes for a block of `size` bytes: multiples of 16, and besides Apple's with 8
+/// bytes before each block and 32 in all at least, as in the GNU C library. (Those of other systems differ a little.)
+#[inline]
+fn taken(size: usize) -> usize {
+    if cfg!(target_vendor = "apple") {
+        size.next_multiple_of(16)
+    } else {
+        (size + 8).next_multiple_of(16).max(32)
+    }
+}
+
 /// The global allocator that counts. It passes every call on to the system allocator.
 pub struct Counting;
 
@@ -153,6 +170,25 @@ pub fn exit_at_limit(status: i32, message: String) {
     let _ = AT_LIMIT.set((status, message));
 }
 
+/// Bytes of the machine's memory that the process holds and did not get from [`Counting`]: they are in use while this
+/// lives. Nothing is refused here; who takes much asks for the [`room`] first.
+#[derive(Debug)]
+pub struct Beside(isize);
+
+impl Beside {
+    pub fn new(bytes: usize) -> Beside {
+        let bytes = isize::try_from(bytes).unwrap_or(isize::MAX);
+        IN_USE.fetch_add(bytes, Ordering::Relaxed);
+        Beside(bytes)
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        IN_USE.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
 /// The bytes in use, as the threads have reported them so far.
 pub fn in_use() -> usize {
     IN_USE.load(Ordering::Relaxed).max(0) as usize
@@ -173,7 +209,7 @@ pub fn room() -> Option<usize> {
     limited.then(|| usize::try_from(soft - IN_USE.load(Ordering::Relaxed)).unwrap_or(0))
 }
 
-/// Counts an allocation of `size` bytes. `false` if it would pass the limit.
+/// Counts an allocation that takes `size` bytes more. `false` if it would pass the limit.
 #[inline]
 fn grow(size: usize) -> bool {
     // A layout's size is at most `isize::MAX`.
@@ -243,14 +279,14 @@ fn at_limit(size: usize) {
 // destructor of `FLUSH`, guarded against coming back here (`own_count`).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if !grow(layout.size()) {
+        if !grow(taken(layout.size())) {
             at_limit(layout.size());
             return std::ptr::null_mut();
         }
         // SAFETY: the caller's guarantees for `layout` are those `System.alloc` needs.
         let ptr = unsafe { System.alloc(layout) };
         if ptr.is_null() {
-            shrink(layout.size());
+            shrink(taken(layout.size()));
         } else if layout.size() >= pages::LARGE {
             large_pages(ptr, layout.size());
         }
@@ -258,14 +294,14 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if !grow(layout.size()) {
+        if !grow(taken(layout.size())) {
             at_limit(layout.size());
             return std::ptr::null_mut();
         }
         // SAFETY: as in `alloc`.
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if ptr.is_null() {
-            shrink(layout.size());
+            shrink(taken(layout.size()));
         } else if layout.size() >= pages::LARGE {
             large_pages(ptr, layout.size());
         }
@@ -275,24 +311,24 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` was allocated by this allocator, that is by `System`, with `layout`.
         unsafe { System.dealloc(ptr, layout) };
-        shrink(layout.size());
+        shrink(taken(layout.size()));
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let old = layout.size();
-        if new_size > old && !grow(new_size - old) {
-            at_limit(new_size - old);
+        let (old, new_taken) = (taken(layout.size()), taken(new_size));
+        if new_taken > old && !grow(new_taken - old) {
+            at_limit(new_size - layout.size());
             return std::ptr::null_mut();
         }
         // SAFETY: `ptr` was allocated by `System` with `layout`, and the caller's
         // guarantees for `new_size` are those `System.realloc` needs.
         let new = unsafe { System.realloc(ptr, layout, new_size) };
         if new.is_null() {
-            if new_size > old {
-                shrink(new_size - old);
+            if new_taken > old {
+                shrink(new_taken - old);
             }
-        } else if new_size < old {
-            shrink(old - new_size);
+        } else if new_taken < old {
+            shrink(old - new_taken);
         }
         new
     }
@@ -308,6 +344,18 @@ mod tests {
     /// One test, since the counter and the limit belong to the whole process.
     #[test]
     fn the_bytes_in_use_are_counted_and_the_limit_is_kept() {
+        // Many small blocks, with what the allocator takes for each; when they grow or go, that goes along.
+        let before = in_use();
+        let mut cells: Vec<Vec<u8>> = (0..1 << 20).map(|_| Vec::with_capacity(48)).collect();
+        let of_cells = (1 << 20) * (size_of::<Vec<u8>>() + taken(48));
+        assert!(in_use().abs_diff(before + of_cells) < 1 << 20, "{before} then {}", in_use());
+        cells.iter_mut().for_each(|cell| cell.reserve_exact(100));
+        let of_cells = (1 << 20) * (size_of::<Vec<u8>>() + taken(100));
+        assert!(in_use().abs_diff(before + of_cells) < 1 << 20, "{before} then {}", in_use());
+        cells.iter_mut().for_each(Vec::shrink_to_fit);
+        drop(cells);
+        assert!(in_use().abs_diff(before) < 1 << 20, "{before} then {}", in_use());
+
         let before = in_use();
         let block = vec![1u8; 64 << 20];
         let during = in_use();
@@ -341,12 +389,22 @@ mod tests {
         drop(most);
         assert!(!exceeded());
         assert!(more.try_reserve_exact(8 << 20).is_ok());
-        drop(more);
+        more = Vec::new();
         set_soft_limit(in_use() + (1 << 20));
         assert!(!exceeded());
         let past = vec![4u8; 2 << 20];
         assert!(exceeded());
         drop(past);
+        // What is held by another way counts while it is held.
+        let base = in_use();
+        set_limit(Some(base + (32 << 20)));
+        let beside = Beside::new(30 << 20);
+        assert!(exceeded() && in_use() >= base + (30 << 20));
+        assert!(more.try_reserve_exact(8 << 20).is_err());
+        drop(beside);
+        assert!(!exceeded() && in_use() < base + (1 << 20));
+        assert!(more.try_reserve_exact(8 << 20).is_ok());
+        drop(more);
         set_limit(None);
         assert_eq!((limit(), room()), (None, None));
     }

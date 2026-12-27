@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
+use streamlog_memory::Beside;
 
 /// A platform, device, context, queue, program, kernel, buffer or event.
 type Handle = *mut c_void;
@@ -155,6 +156,8 @@ pub struct ClBuffer {
     raw: Handle,
     len: usize,
     owner: Arc<Inner>,
+    /// It counts against the memory limit of the process if it is in the memory of the machine.
+    _held: Option<Beside>,
 }
 
 // SAFETY: a memory object may be used from any thread; its contents are only read or
@@ -341,7 +344,8 @@ impl OpenCl {
         };
         ok("clCreateBuffer", status)?;
         self.0.held.fetch_add(bytes, Ordering::Relaxed);
-        Ok(ClBuffer { raw, len, owner: self.0.clone() })
+        let held = self.0.shared.map(|_| Beside::new(bytes));
+        Ok(ClBuffer { raw, len, owner: self.0.clone(), _held: held })
     }
 
     fn read(&self, buffer: &ClBuffer, first: usize, out: &mut [u32]) -> Result<(), String> {
@@ -374,8 +378,7 @@ impl Launcher for OpenCl {
         "opencl"
     }
 
-    /// A GPU that shares the machine's memory may hand out more than there is, and its buffers
-    /// do not count against the memory limit of the process.
+    /// A GPU that shares the machine's memory may hand out more than there is.
     fn room(&self) -> Option<usize> {
         self.0.shared.map(|most| crate::shared_room(most, self.0.held.load(Ordering::Relaxed)))
     }

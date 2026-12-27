@@ -19,6 +19,7 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
+use streamlog_memory::Beside;
 
 /// The threads of a group at most. Metal allows 1,024, but an index of many kernels works on a
 /// whole block of elements, so a grid is short, and groups that large leave cores without work
@@ -66,6 +67,8 @@ pub struct Metal(Arc<Inner>);
 pub struct MetalBuffer {
     raw: Object,
     len: usize,
+    /// It counts against the memory limit of the process if the GPU shares the memory of the machine.
+    _held: Option<Beside>,
 }
 
 impl Metal {
@@ -180,8 +183,7 @@ impl Launcher for Metal {
         "metal"
     }
 
-    /// Metal hands out more memory than the machine has, and its buffers do not count against
-    /// the memory limit of the process.
+    /// Metal hands out more memory than the machine has.
     fn room(&self) -> Option<usize> {
         // SAFETY: `currentAllocatedSize` takes no argument and returns an NSUInteger.
         let held = || unsafe { send!(self.0.device.0, c"currentAllocatedSize"; usize) };
@@ -199,7 +201,7 @@ impl Launcher for Metal {
         if raw.is_null() {
             return Err(format!("Metal could not allocate a buffer of {len} elements"));
         }
-        Ok(MetalBuffer { raw: Object(raw), len })
+        Ok(MetalBuffer { raw: Object(raw), len, _held: self.0.shared.map(|_| Beside::new(bytes)) })
     }
 
     fn upload(&self, data: &[u32]) -> Result<MetalBuffer, String> {

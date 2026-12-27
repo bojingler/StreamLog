@@ -31,8 +31,8 @@
 //! streamlog --version
 //! ```
 //!
-//! Every command takes `--max-memory <MiB> | none` (default 8192): the memory the process
-//! may use (`streamlog_memory`). A run that passes seven eighths of it stops with status 5
+//! Every command takes `--max-memory <MiB> | none` (default: four fifths of the machine's memory):
+//! the memory the process may use (`streamlog_memory`). A run that passes seven eighths of it stops with status 5
 //! at its next safe point, and any command that reaches the limit itself exits with status
 //! 5 at once.
 //!
@@ -140,9 +140,10 @@ const USAGE: &str = "usage:
                   [--dense <n,…> [--parts <k>] [--density <percent>] [--joins]]
   streamlog --version
 
-Every command takes --max-memory <MiB> | none (default 8192): the memory the process may
-use. A run that passes seven eighths of it stops with status 5, and so does any command
-that reaches the limit itself.
+Every command takes --max-memory <MiB> | none (default: four fifths of the memory of the
+machine or the container, for mcp at most 2048): the memory the process may use. A run that
+passes seven eighths of it stops with status 5, and so does any command that reaches the
+limit itself.
 
 A file ending in .kl1 is read in the KL1-flavoured syntax, any other file in the formal syntax.
 `run` executes the program on the parallel runtime, `ref run` on the reference machine.
@@ -804,20 +805,24 @@ fn version() -> String {
 #[global_allocator]
 static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;
 
-/// The memory limit without `--max-memory`, in MiB.
-const DEFAULT_MAX_MEMORY: usize = 8192;
+/// The memory limit without `--max-memory`, in MiB: four fifths of what the machine or the container has
+/// ([`streamlog_memory::installed`]). The rest is for the system, and for what its allocator keeps beside what is counted.
+fn default_max_memory(of: Option<usize>) -> usize {
+    /// Where the system does not say what there is.
+    const UNKNOWN: usize = 8192;
+    of.map_or(UNKNOWN, |bytes| ((bytes / 5 * 4) >> 20).max(1))
+}
 
-/// The limit of `streamlog mcp`, which an assistant starts without being asked: lower.
+/// The limit of `streamlog mcp`, which an assistant starts without being asked, is no higher than this.
 const DEFAULT_MAX_MEMORY_SERVER: usize = 2048;
 
 /// Takes `--max-memory <MiB> | none` out of the arguments, wherever it is, and sets the
 /// limit of the process: the default, the number given, or none.
 fn memory_limit(args: &mut Vec<String>) -> Result<(), String> {
-    let mut mib = Some(if args.first().map(String::as_str) == Some("mcp") {
-        DEFAULT_MAX_MEMORY_SERVER
-    } else {
-        DEFAULT_MAX_MEMORY
-    });
+    let mut mib = Some(default_max_memory(streamlog_memory::installed()));
+    if args.first().map(String::as_str) == Some("mcp") {
+        mib = mib.map(|mib| mib.min(DEFAULT_MAX_MEMORY_SERVER));
+    }
     // What stands after `--` is for the program.
     let own = args.iter().position(|a| a == "--").unwrap_or(args.len());
     if let Some(at) = args[..own].iter().position(|a| a == "--max-memory") {
@@ -1047,6 +1052,13 @@ fn command() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::process::Command;
+
+    #[test]
+    fn the_memory_limit_is_four_fifths_of_what_there_is() {
+        const GIB: usize = 1 << 30;
+        let limits = [Some(16 * GIB), Some(GIB / 2), Some(1), None].map(super::default_max_memory);
+        assert_eq!(limits, [13_107, 409, 1, 8192]);
+    }
 
     /// The test runs itself again, as a process that panics.
     #[test]
